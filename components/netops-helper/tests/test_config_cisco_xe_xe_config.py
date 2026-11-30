@@ -99,7 +99,7 @@ def test_live_pair_with_separate_startup_compression_header(env, shape):
 
 
 @pytest.mark.parametrize('model,expected', [('c9300', 'C9300-48P'), ('c9800', None), ('iol-xe-switch', 'Linux')])
-def test_other_xe_identities_read_with_firmware_warning(env, model, expected):
+def test_other_xe_identities_read_as_untested(env, model, expected):
     answers = device('iol-xe-switch')
     # For the vendor examples, replay the vendor identity with measured IOS XE configuration framing.
     answers['show version'] = fixture(f'{model}-version')

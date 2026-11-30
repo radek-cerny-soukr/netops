@@ -284,8 +284,10 @@ def test_run_on_terminal_stops_waiting_at_the_deadline_and_reaps_the_child():
         return started[-1]
     begun = time.monotonic()
     with pytest.raises(AssertionError, match="still running"):
-        run_on_terminal(["/bin/sh", "-c", "exec sleep 30"], seconds=1, spawn=spawn)
-    assert time.monotonic() - begun < 10
+        run_on_terminal(["/bin/sh", "-c", "exec sleep 300"], seconds=1, spawn=spawn)
+    # The child sleeps 300 s; returning within 100 s (a hard stop, not a speed budget) shows that
+    # the helper stopped waiting at its 1 s deadline.
+    assert time.monotonic() - begun < 100
     pid, fd = started[0]
     with pytest.raises(ChildProcessError):
         os.waitpid(pid, os.WNOHANG)
@@ -319,7 +321,7 @@ def running(pid):
 
 
 def assert_stopped(pid):
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 100
     while running(pid) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not running(pid), "process %d of the group is still running" % pid

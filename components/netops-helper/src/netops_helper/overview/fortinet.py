@@ -489,7 +489,7 @@ def _switches_https(facts, enrolled):
             if not _cli_poe(facts, child):
                 child["_missing"].append(("poe", reason, "switch_health"))
         else:
-            _switch_health(child, matches[0], row)
+            _switch_health(facts, child, matches[0], row)
         children.append(child)
     for serial in enrolled:
         if serial not in serials:
@@ -509,7 +509,7 @@ def _serial_counts(rows, *keys):
     return counts
 
 
-def _switch_health(child, row, status_row):
+def _switch_health(facts, child, row, status_row):
     child["read_ids"].append("switch_health")
     summary = row.get("summary") if isinstance(row.get("summary"), dict) else {}
 
@@ -576,7 +576,7 @@ def _switch_health(child, row, status_row):
         child["poe"] = {"budget_w": total, "used_w": round(used, 2), "available_w": round(total - used, 2)}
     elif poe is None and budget == 0:
         child["_missing"].append(("poe", "not_applicable", "switch_status"))
-    else:
+    elif not _cli_poe(facts, child):
         child["_missing"].append(("poe", "source_limit", "switch_health"))
 
 
@@ -704,8 +704,10 @@ def _aps_https(facts, observed):
             child["_missing"].append(("version", "unparsed", "managed_ap"))
         if child["reported_state"] != "connected":
             # A disconnected AP reports zero placeholders and old samples, not current metrics.
+            # Its operating PoE mode is such a placeholder too; fans are not in the monitor at all.
             child["_missing"] += [(field, "unreachable", "managed_ap") for field in
-                                  ("uptime_seconds", "cpu", "memory", "temperatures", "interfaces")]
+                                  ("uptime_seconds", "cpu", "memory", "temperatures", "power", "interfaces")]
+            child["_missing"].append(("fans", "source_limit", "managed_ap"))
             children.append(child)
             continue
         reboot = row.get("last_reboot_time_raw")
@@ -729,7 +731,8 @@ def _aps_https(facts, observed):
                                       "read_ids": ["managed_ap"]} for index, value in enumerate(sensors, 1)]
         else:
             child["_missing"].append(("temperatures", "source_limit", "managed_ap"))
-        child["_missing"] += [(field, "source_limit", "managed_ap") for field in ("fans", "power")]
+        child["_missing"].append(("fans", "source_limit", "managed_ap"))
+        _ap_power(child, row.get("poe_mode_oper"))
         wired = row.get("wired")
         errors = []
         if isinstance(wired, list) and wired and all(isinstance(port, dict) for port in wired):
@@ -751,6 +754,23 @@ def _aps_https(facts, observed):
         child["_missing"].append(("interfaces.admin_up_down", "source_limit", "managed_ap"))
         children.append(child)
     return children
+
+
+# Operating PoE mode of a connected FortiAP (`poe_mode_oper` of the managed AP monitor). `full` runs every radio
+# and port; `high` and `low` are the reduced power modes in which the access point limits radios or ports
+# (FortiOS `wireless-controller wtp` option `poe-mode`). Measured values: `full` and `high` on FortiOS 8.0.2.
+_AP_POWER_MODES = {"full": "ok", "high": "warning", "low": "warning"}
+
+
+def _ap_power(child, mode):
+    """The PoE input of an access point as its one power entry; an unknown mode stays visible as unparsed."""
+    if not isinstance(mode, str) or not mode:
+        child["_missing"].append(("power", "source_limit", "managed_ap"))
+        return
+    state = _AP_POWER_MODES.get(mode, "unknown")
+    child["power"] = [{"name": "poe", "state": state, "mode": mode, "read_ids": ["managed_ap"]}]
+    if state == "unknown":
+        child["_missing"].append(("power", "unparsed", "managed_ap"))
 
 
 def _aps_cli(facts):

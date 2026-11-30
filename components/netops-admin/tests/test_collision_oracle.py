@@ -113,14 +113,20 @@ DANGLING_POLICY = (
 )
 
 
-@pytest.mark.parametrize("key", ["srv-web", "servers", "web-in", "grouped-host", "ghost-host", "ghost-zone",
-                                 "ghost-svc", "internal", "GHOST-HOST"])
-def test_fortios_create_still_refuses_names_and_references(fortios_snapshot, key):
+@pytest.mark.parametrize("key", ["srv-web", "servers", "web-in", "grouped-host", "ghost-host", "GHOST-HOST"])
+def test_fortios_create_refuses_address_names_and_references(fortios_snapshot, key):
     snapshot = replace(fortios_snapshot, "config firewall policy\n", DANGLING_POLICY + "config firewall policy\n")
     with pytest.raises(Rejected) as caught:
         plan(snapshot, key=key)
     assert caught.value.reasons in (["name %r is already used in the configuration" % key],
                                     ["key %r differs only in letter case from an existing object" % key])
+
+
+@pytest.mark.parametrize("key", ["ghost-zone", "ghost-svc", "internal"])
+def test_fortios_address_create_allows_names_in_the_interface_or_service_namespace(fortios_snapshot, key):
+    """Dangling references to interfaces or services leave the address namespace available."""
+    snapshot = replace(fortios_snapshot, "config firewall policy\n", DANGLING_POLICY + "config firewall policy\n")
+    assert plan(snapshot, key=key)["key"] == key
 
 
 def test_fortios_create_refuses_a_name_used_by_an_entry_of_another_table(fortios_snapshot):

@@ -42,3 +42,22 @@
   `x440g2-12p-10g4_33.7.1.6/ports_configuration.txt` onto a targeted query.
   `x440__port-13-info.out` is the relevant excerpt from the live
   `show ports 13 information detail` on the lab ExtremeXOS switch (2026-11-19).
+
+## Global jumbo frame size and an MLAG peer without an address (2026-11-25)
+
+Captured on the same ExtremeXOS VM 33.6.1.14 switch (OpenSSH exec; the check account for `show` commands
+other than `show configuration`, which only the write account may read), each change returned at once and the
+running configuration compared equal with the one before (SHA-256), with no unsaved difference.
+
+- `exosvm-jumbo-9216__show-ports-information.txt`, `exosvm-jumbo-9000__show-ports-information.txt`: the check
+  account's `show ports information` at the default frame size and after `configure jumbo-frame-size 9000`. The
+  `Jumbo Size` column shows the switch-wide size on every port, also on ports without jumbo frames; the check
+  account is refused `show configuration vlan` ("This user does not have permissions for this command.").
+- `exosvm-jumbo-9000__vsc.out`: the VLAN module line that `configure jumbo-frame-size 9000` leaves in the running
+  configuration. ExtremeXOS saves it as `configure jumbo-frame-size size 9000` (the other lines of the module are
+  omitted).
+- `exosvm-unaddressed__show-mlag-peer.txt`, `exosvm-unaddressed__show-configuration-mlag.txt`: the check account's
+  `show mlag peer` and the write account's `show configuration mlag` after `create mlag peer measurement-peer`
+  next to the active pair peer. A peer without an address shows empty VLAN, virtual router and address fields and
+  `Alternate path information: None`. Peer, VLAN and address names use the mapping of `exosvm__*` (peer `host04`,
+  ISC VLAN `host02`, alternate VLAN `host03`); the display name of port 12 is replaced.

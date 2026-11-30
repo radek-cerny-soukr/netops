@@ -86,7 +86,7 @@ class DiagnosticBlock(TestCase):
             self.assertEqual(session.call_args.kwargs["connect_timeout_seconds"], 20)
             return result, audit.call_args_list
 
-    def test_measured_802_identity_and_untested_neighbor_warnings(self):
+    def test_measured_802_identity_and_untested_neighbor_without_warnings(self):
         status = STATUS.replace("FortiGate-VM64-KVM v7.6.7,build3704",
                                 "FortiGate-VM64 v8.0.2,build0251")
         for recipe in ("sniffer", "flow"):
@@ -110,8 +110,8 @@ class DiagnosticBlock(TestCase):
                 self.assertEqual(support["status"], "untested")
                 self.assertEqual(support["model"], identity[0])
                 self.assertEqual(support["device_version"], "%s build%s" % identity[1:])
-                self.assertTrue(support["message"])
-                self.assertEqual(result["warnings"], [{"code": "firmware_untested", "message": support["message"]}])
+                self.assertIsNone(support["message"])
+                self.assertNotIn("warnings", result)
                 self.assertTrue(any(c.startswith("diagnose sniffer packet ") for c in shell.commands))
                 self.assertEqual(result["cleanup"], "verified")
                 self.assertNotIn("auth-canary-91", json.dumps(result)+repr(audit))

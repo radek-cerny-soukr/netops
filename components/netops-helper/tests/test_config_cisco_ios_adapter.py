@@ -42,10 +42,8 @@ def test_real_iosvl2_is_read_as_untested():
     support = ad.firmware_support(firmware)
     assert support['status'] == 'untested' and support['model'] == 'IOSv'
     assert support['device_version'] == '15.2(20200924:215240) (vios_l2-ADVENTERPRISEK9-M)'
-    assert support['message'] == (
-        'Cisco IOS 15.2(20200924:215240) (vios_l2-ADVENTERPRISEK9-M) on IOSv is not among the versions '
-        'config_read was tested on (IOSv 15.9(3)M12 fc1 (VIOS-ADVENTERPRISEK9-M)). It may or may not work as '
-        'designed and tested; check the result.')
+    assert support['message'] is None
+    assert support['tested_versions'] == ['IOSv 15.9(3)M12 fc1 (VIOS-ADVENTERPRISEK9-M)']
 
 
 def test_catalyst_header_and_hardware_are_read_as_untested():
@@ -61,7 +59,7 @@ def test_catalyst_header_and_hardware_are_read_as_untested():
     assert firmware == (None, '15.0(2)SE11', 'fc3', 'C2960-LANBASEK9-M')
     support = ad.firmware_support(firmware)
     assert support['status'] == 'untested' and support['model'] is None
-    assert support['message'].startswith('Cisco IOS 15.0(2)SE11 fc3 (C2960-LANBASEK9-M) is not among')
+    assert support['message'] is None
 
 
 def test_crlf_and_prompt_lines():

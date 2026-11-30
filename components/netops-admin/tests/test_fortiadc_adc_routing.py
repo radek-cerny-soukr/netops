@@ -173,7 +173,31 @@ def test_certificate_import_requires_approval_and_checks_uploaded_leaf(tmp_path,
         settled, = execute.recover(runtime, "adc")
         assert settled["result"] == "confirmed" and runtime.store.blocked("adc") is None and uploads == [1]
         return
-    confirmed = fortiadc_certificate_import.import_certificate(runtime, device, "import-test", cert_path, key_path, preview["plan_sha256"])
+    if scenario == "confirmed":
+        from netops_admin import config
+
+        lab = config.Device(name="lab", platform="fortios", address="192.0.2.2", port=22,
+                            host_key_fingerprint="SHA256:" + "A" * 43, vault=device.vault,
+                            credential=device.credential, check_credential=device.check_credential,
+                            firmware=None, safeguard_seconds=180, confirm_margin_seconds=45, protected={})
+        runtime.config = replace(runtime.config, devices={**runtime.config.devices, lab.name: lab},
+                                 lab_measurement={lab.name: lab.host_key_fingerprint})
+        monkeypatch.setattr(config, "load_config", lambda path: runtime.config)
+        monkeypatch.setattr(cli, "build_runtime", lambda config, **kwargs: runtime)
+        args = ["certificate-import", "--config", "unused", "--device", "adc", "--name", "import-test",
+                "--certificate", str(cert_path), "--key", str(key_path)]
+        before_preview = runtime.audit.path.read_bytes()
+        assert cli.main(args) == 0
+        assert json.loads(capsys.readouterr().out)["plan_sha256"] == preview["plan_sha256"]
+        assert runtime.audit.path.read_bytes() == before_preview
+        assert cli.main([*args, "--confirm", preview["plan_sha256"]]) == 0
+        confirmed = json.loads(capsys.readouterr().out)
+        new_events = runtime.audit.path.read_bytes()[len(before_preview):].splitlines()
+        transition = json.loads(new_events[0])
+        assert (transition["device"], transition["action"]) == ("lab", "lab-measurement: enabled")
+    else:
+        confirmed = fortiadc_certificate_import.import_certificate(
+            runtime, device, "import-test", cert_path, key_path, preview["plan_sha256"])
     if scenario == "lost_readback":
         assert confirmed["result"] == "unknown" and uploads == [1]
         change_id = confirmed["change_id"]
@@ -198,6 +222,8 @@ def test_certificate_import_requires_approval_and_checks_uploaded_leaf(tmp_path,
         assert runtime.store.blocked("adc") is None and uploads == [1]
         return
     assert confirmed["result"] == "confirmed" and uploads == [1]
+    assert runtime.store.operation(confirmed["change_id"])["plan"]["table"] == fortiadc.CERT_TABLE
+    assert getattr(wire, "audit_reads", 0) == 0
     with pytest.raises(Rejected) as already:
         fortiadc_certificate_import.import_certificate(runtime, device, "IMPORT-TEST", cert_path, key_path)
     assert already.value.reason_codes == ["fortiadc_certificate_exists"] and uploads == [1]

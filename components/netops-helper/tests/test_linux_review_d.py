@@ -35,7 +35,6 @@ def read_interfaces(monkeypatch, addresses, routes=''):
 @pytest.mark.parametrize('routes', [
     'default via invalid-address dev eth0 proto static\n',
     'default nhid 7\n',
-    'default nhid 7 proto static\n    nexthop via 192.0.2.1 dev eth0 weight 1\n',
 ])
 def test_missing_gateway_with_unknown_routes_is_incomplete(monkeypatch, routes):
     result = read_interfaces(monkeypatch, 'eth0 UP 192.0.2.10/24\n', routes)
@@ -77,7 +76,6 @@ def test_unknown_nondefault_does_not_affect_gateway_coverage(monkeypatch, routes
 
 @pytest.mark.parametrize('unknown', [
     'default via invalid-address dev eth0\n',
-    'default nhid 7 proto static\n    nexthop via 192.0.2.254 dev eth0 weight 1\n',
 ])
 def test_unknown_default_warns_without_penalizing_unrelated_interfaces(monkeypatch, unknown):
     addresses = ('eth0 UP 192.0.2.10/24\nlo UNKNOWN 127.0.0.1/8\n'

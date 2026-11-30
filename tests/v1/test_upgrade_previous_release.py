@@ -141,6 +141,18 @@ class PreviousReleaseUpgrade(unittest.TestCase):
         self.assertEqual(str(caught.exception), PREVIOUS_STATE_HINT)
         self.assertEqual(self.snapshot(), before)
 
+    def test_start_upgrades_1013_state_to_1014(self):
+        settings = dict(self.settings, product_version="1.0.13")
+        self.store(settings)
+        with patch.object(state, "__version__", "1.0.14"):
+            with self.assertRaisesRegex(state.StateCompatibilityError, r"start NetOps 1\.0\.14 to upgrade"):
+                state.read_state_settings(self.root)
+            self.start()
+        self.assertEqual(json.loads(self.path.read_bytes()), dict(settings, product_version="1.0.14"))
+        self.assertEqual(json.loads((self.path.parent / "upgrade-pending.json").read_bytes()),
+                         {"from": "1.0.13", "to": "1.0.14"})
+        self.assertEqual(self.gateway_start.call_args.kwargs, {"upgraded_from": "1.0.13"})
+
     def test_only_exact_previous_software_schema_tuple_is_admitted(self):
         cases = [
             ("1.0.13", {"version": 1, "product_version": "1.0.14"}),

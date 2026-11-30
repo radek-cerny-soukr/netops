@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from fake_exos import FakeExos
+from fake_exos import FakeExos, fixture as port_fixture, without_management_vr
 from netops_admin import engine, execute, mcp_server
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
@@ -32,7 +32,7 @@ def fixture(device, command, phase="before"):
 
 class ServiceExos(FakeExos):
     def __init__(self, device, table):
-        super().__init__()
+        super().__init__(vr_profile="vm" if device == "exosvm" else "x440")
         self.device, self.table = device, table
         self.key, self.read, self.module, self.add, self.remove, _attrs = SCENARIOS[table]
         output = fixture(device, "show running-services", "active")
@@ -91,6 +91,8 @@ class ServiceExos(FakeExos):
 
     def check_query_status(self, command):
         self.checks.append(command)
+        if command in ("show virtual-router", "show vlan"):
+            return super().check_query_status(command)
         if command == DIFF and self.check_diff is not None:
             return self.check_diff
         if command in ("show switch", DIFF):
@@ -135,7 +137,72 @@ def test_confirmed_service_and_exact_undo(tmp_path, device, firmware, table):
                             expected_plan_sha256=undo["plan_sha256"])
     assert returned["result"] == "confirmed", returned
     assert transport.snapshot() == baseline and transport.saves == 0 and not transport.timers
-    assert transport.checks == [read] * 6
+    assert [command for command in transport.checks if command != "show virtual-router"] == [read] * 6
+    assert "show virtual-router" in transport.checks
+
+
+def test_service_in_a_missing_system_vr_is_refused_before_readback(tmp_path):
+    transport = ServiceExos("x440", "ntp-server")
+    transport.firmware = "33.7.1.6"
+    transport.vr_profile = "x435"
+    runtime = make_runtime(tmp_path, transport, firmware=transport.firmware)
+    change = request(table="ntp-server", key=transport.key, op="create", changes={})
+
+    preview = execute.preview(runtime, "sw", change)
+
+    assert preview["reason_codes"] == ["exos_service_scope"], preview
+    assert transport.checks == ["show virtual-router", "show vlan"]
+    assert not transport.applied_blocks
+
+
+def test_service_in_an_unlisted_vr_names_the_requested_vr(tmp_path):
+    """The refusal compares every requested VR; its message does not call the missing VR a system VR."""
+    transport = ServiceExos("x440", "ntp-server")
+    transport.firmware = "33.7.1.6"
+    transport.vr_profile = "x435"
+    runtime = make_runtime(tmp_path, transport, firmware=transport.firmware)
+    change = request(table="ntp-server", key=transport.key, op="create", changes={})
+
+    preview = execute.preview(runtime, "sw", change)
+
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["exos_service_scope"], preview
+    assert preview["reasons"] == ["The switch does not list the requested VR: VR-Mgmt"], preview
+    assert not transport.applied_blocks and transport.saves == 0
+
+
+def test_unlisted_user_vr_is_named_as_a_requested_vr():
+    from netops_admin import exos_services
+
+    transport = ServiceExos("x440", "ntp-server")
+    with pytest.raises(Rejected) as refused:
+        exos_services.check_service_vrs(transport, exos_services.NTP, ("VR-Default", "VR-Lab"))
+    assert refused.value.reasons == ["The switch does not list the requested VR: VR-Lab"]
+    assert refused.value.reason_codes == ["exos_service_scope"]
+    assert transport.checks == ["show virtual-router"]
+
+
+@pytest.mark.parametrize("missing", ["VR-Mgmt", "VR-Lab"])
+def test_service_in_vr_default_refuses_an_incomplete_inventory(tmp_path, missing):
+    class OmittedRouter(ServiceExos):
+        def snapshot(self):
+            text = super().snapshot()
+            if missing == "VR-Lab":
+                text += 'create virtual-router "VR-Lab"\n'
+            return text
+
+        def check_query(self, command):
+            if command == "show virtual-router" and missing == "VR-Mgmt":
+                return without_management_vr(super().check_query(command))
+            return super().check_query(command)
+
+    transport = OmittedRouter("exosvm", "dns-server")
+    runtime = make_runtime(tmp_path, transport)
+    change = request(table="dns-server", key=transport.key, op="create", changes={})
+    preview = execute.preview(runtime, "sw", change)
+
+    assert preview["result"] == "rejected", preview
+    assert preview["reason_codes"] == ["exos_service_readback_unreadable"], preview
+    assert not transport.applied_blocks and transport.saves == 0
 
 
 def test_x440_dns_undo_with_approved_impact_and_active_save_preview(tmp_path, monkeypatch):
@@ -200,12 +267,32 @@ def test_measured_sntp_and_ntp_status_are_distinct():
 
     class Cli:
         def check_query_status(self, command):
+            if command == "show virtual-router":
+                return 250, port_fixture("vm__virtual-routers.out")
             return 0, fixture("exosvm", command)
 
     sntp = exos_services.observe(Cli(), "sntp-server", "primary")
     assert sntp["server"] and sntp["vr"] == "VR-Mgmt"
     assert exos_services.observe(Cli(), "sntp-server", "secondary") is None
     assert exos_services.observe(Cli(), "ntp", "VR-Mgmt") == {"admin-state": "disabled"}
+
+
+def test_ntp_readback_refuses_to_query_a_missing_system_vr(monkeypatch):
+    from netops_admin import exos_services
+
+    access = FakeExos(vr_profile="x435")
+    check = access.check_query_status
+    commands = []
+
+    def read(command):
+        commands.append(command)
+        return check(command)
+
+    monkeypatch.setattr(access, "check_query_status", read)
+    with pytest.raises(Rejected) as denied:
+        exos_services.observe(access, "ntp", "VR-Mgmt")
+    assert denied.value.reason_codes == ["exos_service_scope"]
+    assert commands == ["show virtual-router"]
 
 
 @pytest.mark.parametrize("dirty", [False, True])
@@ -367,6 +454,8 @@ class SntpExos(ServiceExos):
         return super()._command(words, automatic)
 
     def check_query_status(self, command):
+        if command == "show virtual-router":
+            return super().check_query_status(command)
         assert command == self.read
         # Derived from the real response by replacing only the primary server and VR fields.
         return 0, self.original.replace(self.primary_line, "Primary server:%s  %s" % self.current)

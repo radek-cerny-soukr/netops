@@ -63,9 +63,9 @@ def test_profile_is_measured_exact_and_opt_in():
         assert not profile.attributes["tcp-portrange"].referenced_update
         assert not profile.attributes["udp-portrange"].referenced_update
         assert profile.attributes["comment"].referenced_update
-        assert profile.rollback_evidence.startswith("Measured directly on devices:")
-        assert "referenced-delete refusal (-23)" in profile.rollback_evidence
-        assert "Not measured: the safeguard firing a POST inverse" in profile.rollback_evidence
+        assert profile.rollback_evidence.startswith("Create, update")
+        assert "referenced delete), and update and delete of the protected HTTPS" in profile.rollback_evidence
+        assert "measured" not in profile.rollback_evidence.lower()
     for name in ("ALL", "HTTP", "HTTPS", "SSH", "DNS", "PING", "ALL_TCP", "ALL_UDP", "ALL_ICMP", "webproxy"):
         assert name in profile.protected_keys
     # STARTUP-1: other builds are untested, not refused
@@ -232,9 +232,14 @@ def test_existing_service_outside_the_profile_is_refused(tmp_path):
 
 
 def test_create_of_a_name_in_use_is_refused(tmp_path):
+    """A name of the service name space (a custom service, compared without case) refuses the create; an address of
+    the same name (srv-web, another FortiOS name space) does not."""
     device = FakeFortiOS()
-    reasons = rejected(tmp_path, device, service(key="srv-web"))
-    assert "srv-web" not in device.services and reasons
+    device.services["web-8080"] = {"tcp-portrange": "8080"}
+    reasons = rejected(tmp_path, device, service(key="WEB-8080"))
+    assert "WEB-8080" not in device.services and reasons
+    preview = execute.preview(runtime(tmp_path / "address-name", FakeFortiOS()), "lab", service(key="srv-web"))
+    assert preview["result"] == "ready", preview
 
 
 def test_firing_reverts_a_create_on_the_cli_script_firmware(tmp_path):
@@ -261,17 +266,19 @@ def test_measured_must_be_boolean():
 def test_unmeasured_profile_does_not_require_provisional_or_exact_versions():
     data = _service_profile_data()
     data.update(measured=False, provisional=False, exact_versions=False)
+    data.pop("measured_evidence")
     profile = profiles.parse_profile(data)
     support = profiles.firmware_support(profile, profile.versions[0])
     assert not profile.measured and not profile.provisional and not profile.exact_versions
     assert support["status"] == "untested" and support["tested_versions"] == []
-    assert engine.firmware_prechecks(profile, support) == ["Live verification is pending for this Admin profile."]
 
 
-def test_a_profile_without_the_field_is_measured():
+def test_a_profile_without_the_field_is_refused():
+    # O10 (A1.4): measured has no default; a missing field fails the load of the profile
     data = _service_profile_data()
     data.pop("measured")
-    assert profiles.parse_profile(data).measured is True
+    with pytest.raises(profiles.ProfileError, match="missing \\['measured'\\]"):
+        profiles.parse_profile(data)
 
 
 def test_simulation_switch_must_be_a_boolean(tmp_path):
@@ -286,38 +293,30 @@ def test_only_the_runtime_knows_the_simulation_switch():
             assert "simulate_unmeasured_profiles" not in entry.read_text(encoding="utf-8"), entry.name
 
 
-def _untouchable(_device):
-    raise AssertionError("the device must not be contacted for an unmeasured profile")
-
-
 @pytest.mark.parametrize("firmware", [("7.6.8", "3744"), ("8.0.2", "0251")])
 @pytest.mark.parametrize("op,key,changes", [
     ("create", "TCP-8443", {"tcp-portrange": "8443"}),
     ("update", "SRV-A", {"comment": "x"}),
     ("delete", "SRV-A", {}),
 ])
-def test_production_runtime_refuses_an_unmeasured_profile_before_any_device_access(tmp_path, monkeypatch, firmware, op, key, changes):
+def test_production_runtime_runs_an_unmeasured_profile_like_a_measured_one(tmp_path, monkeypatch, firmware, op, key, changes):
+    # Admin 1.0.14: a profile without live verification is not refused (no profile_not_measured); its preview
+    # equals the preview of the measured profile and carries no qualification notice.
     loaded = profiles.load_profiles()
-    loaded[("fortios", TABLE)] = replace(loaded[("fortios", TABLE)], measured=False, provisional=True)
-    monkeypatch.setattr(execute, "load_profiles", lambda: loaded)
-    device = FakeFortiOS()
+    measured = loaded[("fortios", TABLE)]
+    device = FakeFortiOS() if firmware[0] == "7.6.8" else FakeFortiOSWebhook()
     device.firmware = firmware
     device.services["SRV-A"] = {"uuid": device._uuid(), "tcp-portrange": "8443"}
-    before = device.snapshot()
-    services = {name: dict(values) for name, values in device.services.items()}
-    rt = runtime(tmp_path, device, simulate_unmeasured_profiles=False)
-    assert rt.config.devices["lab"].opt_in == (TABLE,)
-    rt.access_factory = _untouchable
     req = service(key=key, op=op, changes=changes)
-    for call in (execute.preview, execute.apply):
-        with pytest.raises(Rejected) as caught:
-            call(rt, "lab", req)
-        assert caught.value.reason_codes == ["profile_not_measured"]
-        assert "not measured on a device" in " ".join(caught.value.reasons)
-    assert device.services == services and not device.applied_blocks
-    assert not device.stitches and not device.triggers and not device.actions
-    assert device.snapshot() == before
-    assert rt.store.records() == []
+    reference = execute.preview(runtime(tmp_path / "measured", device, simulate_unmeasured_profiles=False), "lab", req)
+    loaded[("fortios", TABLE)] = replace(measured, measured=False, measured_evidence=(), provisional=True)
+    monkeypatch.setattr(execute, "load_profiles", lambda: loaded)
+    rt = runtime(tmp_path, device, simulate_unmeasured_profiles=False)
+    result = execute.preview(rt, "lab", req)
+    assert result["result"] == reference["result"] == "ready", result
+    assert result["commands"] == reference["commands"] and result["prechecks"] == reference["prechecks"]
+    assert not any("not measured" in check or "verification" in check for check in result["prechecks"])
+    assert not device.applied_blocks
 
 
 def test_production_runtime_still_runs_the_measured_address_profile(tmp_path):
@@ -327,11 +326,19 @@ def test_production_runtime_still_runs_the_measured_address_profile(tmp_path):
     assert record["result"] == "confirmed" and "new-host" in device.addresses
 
 
-@pytest.mark.parametrize("firmware", [("7.6.8", "3744"), ("8.0.2", "0251")])
-def test_production_preview_accepts_the_measured_service_profile(tmp_path, firmware):
+@pytest.mark.parametrize(("firmware", "model", "measured"), [
+    (("7.6.8", "3744"), "60F", True),
+    (("8.0.2", "0251"), "80F", True),
+    (("7.6.8", "3744"), "80F", False),
+])
+def test_production_preview_shows_no_measurement_notice_for_any_model(tmp_path, firmware, model, measured):
     device = FakeFortiOS() if firmware[0] == "7.6.8" else FakeFortiOSWebhook()
     device.firmware = firmware
+    snapshot = device.snapshot
+    device.snapshot = lambda: snapshot().replace("FGT60F-", f"FGT{model}-", 1)
     result = execute.preview(runtime(tmp_path, device), "lab", service())
     assert result["result"] == "ready"
-    assert engine.MEASURED_PRECHECK % f"{firmware[0]} build{firmware[1]}" in result["prechecks"]
+    version = f"{firmware[0]} build{firmware[1]}"
+    assert not any(check.startswith("profile measured on firmware") or version in check for check in result["prechecks"])
+    assert result["firmware_support"]["status"] == "tested"
     assert not device.applied_blocks and "TCP-8443" not in device.services

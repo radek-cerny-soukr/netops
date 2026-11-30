@@ -811,7 +811,7 @@ def test_vendor_interface_rendering_is_canonical_and_exact() -> None:
             f"unsafe Cisco interface was accepted: {platform} {value!r}"
         )
 
-    # ROUTER-PORTS r3: on IOS the short and the full name of one enrolled port are the same port (both
+    # On IOS the short and the full name of one enrolled port are the same port (both
     # sides canonicalized by the slot validator); another port and other platforms stay exact.
     assert render_read_query(
         "cisco_ios",

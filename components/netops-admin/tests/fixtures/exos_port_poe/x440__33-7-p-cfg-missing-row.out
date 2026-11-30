@@ -1,0 +1,4 @@
+Port Configuration
+Port     Virtual    Port  Link   AutoNeg     Speed      Duplex   Flow  Load   Media
+Port State: D-Disabled, E-Enabled, L-License Disabled
+Media: !-Unsupported, $-Unlicensed, #-LRM/MACsec Adapter, ?-Mismatches Partition

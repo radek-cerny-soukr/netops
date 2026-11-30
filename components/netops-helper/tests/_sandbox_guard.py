@@ -305,7 +305,10 @@ class Sandbox:
         def creating(label):
             def factory(original):
                 def guarded(src, dst, *args, **kwargs):
-                    sandbox.target(label, dst, kwargs.get("dir_fd"), special_follow=False, follow=False)
+                    if label == "os.link":
+                        sandbox.source(label, src, kwargs.get("src_dir_fd"))
+                    sandbox.target(label, dst, kwargs.get("dst_dir_fd", kwargs.get("dir_fd")),
+                                   special_follow=False, follow=False)
                     return original(src, dst, *args, **kwargs)
                 return guarded
             return factory

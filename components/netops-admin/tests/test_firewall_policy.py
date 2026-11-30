@@ -400,7 +400,7 @@ def test_policy_on_a_group_without_protected_members_is_planned(tmp_path):
 
 
 @pytest.mark.parametrize("firmware", [("8.0.0", "0167"), ("7.6.7", "3704")])
-def test_policy_on_an_untested_build_runs_with_a_warning(tmp_path, firmware):
+def test_policy_on_an_untested_build_runs(tmp_path, firmware):
     device = type("Other", (FakeFortiOS800,), {"firmware": firmware})()
     record = apply_approved(runtime(tmp_path, device), "lab", policy())
     assert record["result"] == "confirmed", record

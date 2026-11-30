@@ -10,8 +10,25 @@ declared port names.
 The audit checks Telnet, NX-API HTTP, VTY idle timeout and login blocking. It
 checks SNMP communities and the effective algorithms of SNMPv3 users, including
 users mapped automatically from the local account database. NX-OS 9.3 uses DES
-when an SNMPv3 configuration specifies `priv` without the AES option. The NTP
-and syslog presence checks consider configured destinations and their VRFs.
+when an SNMPv3 configuration specifies `priv` without the AES option. Rows under
+the `NOTIFICATION TARGET USERS` heading of `show snmp user` are remote-engine
+users for informs and are outside the login check.
+
+For `snmp.v3-auth-priv`, a live result requires the verified SNMP family. When
+`show snmp user` supplies operational evidence, the local-user table must have
+recognized rows and the boundary before `NOTIFICATION TARGET USERS`. A
+header-only response, an unrecognized row or a role-filtered table leaves
+`not-evaluated`, normally with `visibility-unproven`. An explicit collection
+failure reason takes precedence when the auxiliary command is unavailable.
+
+On a verified complete 9.3 snapshot, an omitted default login method is `local` and login blocking is
+off: `show running-config all` on 9.3(12) prints
+`aaa authentication login default local` and no `aaa authentication rejected`
+line, so the lockout rule reports `disabled`. The separate `aaa authentication
+login default fallback` command configures fallback independently of the login method. Missing
+AAA visibility leaves `mgmt.lockout` `not-evaluated` with `visibility-unproven`.
+
+The NTP and syslog presence checks consider configured destinations and their VRFs.
 Reachability and time synchronization require operational monitoring.
 
 Provide `audit_intent` in the policy file to check expected management prefixes,
@@ -27,12 +44,19 @@ and can request disabled discovery transmission, a broadcast storm limit or
 avoidance of VLAN 1. A trunk role can request an effective native VLAN. The
 native VLAN, allowed VLAN list and native tagging are distinct settings.
 An unused role checks administrative shutdown on a physical Ethernet port.
-NX-OS 9.3(x) prints neither `switchport mode access` nor the default access
-VLAN. A port with `switchport access vlan` and no mode line is an access port,
-and a VLAN other than 1 passes. A port without that line is in VLAN 1. For such
-a port, only a verified complete snapshot proves the Layer 2 default and the
-enabled admin state. An exact `[no] system default switchport [shutdown]` line
-overrides them.
+NX-OS 9.3(x) can omit `switchport mode access` and the default access VLAN.
+When the interface section is verified, `switchport` or `switchport access vlan`
+with no mode line establishes the implicit access mode. For a bare interface,
+the Layer 2 default also needs the global switchport setting or its verified
+default. If the mode is missing from an unverified snapshot, `l2.default-vlan`
+and `l2.trunk-native` leave `not-evaluated` with `visibility-unproven` wherever
+the result depends on that mode. A trunk can retain a saved access VLAN. An
+explicit access VLAN other than 1 excludes an access VLAN 1 finding regardless
+of mode. Exact `[no] system default switchport` and `[no] system default
+switchport shutdown` lines override the platform defaults for Layer 2 mode
+and administrative shutdown, respectively. Inferring that a port with no
+local shutdown setting is administratively enabled requires a verified
+complete snapshot.
 
 Running-config output from accounts with unverified visibility can support a
 direct finding when the relevant commands are explicit. Missing commands and

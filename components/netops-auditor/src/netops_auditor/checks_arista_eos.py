@@ -212,6 +212,11 @@ def _without(network, exclusions):
 def _ssh_acl(tree, version, name, expected, port):
     family = "ip" if version == 4 else "ipv6"
     parents = ((family, "access-list", name),)
+    standard = _last(tree, family, "access-list", "standard", name, exact=True)
+    if standard is not None and standard.mode == "set":
+        if _last(tree, *parents[0], exact=True) is not None:
+            return None  # One name cannot be proven to select a single list.
+        parents = (standard.tokens,)
     entries = {}
     for item in (item for item in tree.commands if item.parents == parents):
         words = item.tokens
@@ -233,15 +238,19 @@ def _ssh_acl(tree, version, name, expected, port):
         decision, *tail = words
         if decision not in ("permit", "deny") or not tail:
             return None
-        if tail[0] not in ("tcp", "ip", "ipv6"):
+        if standard is not None:
+            # A standard list matches only the source of every protocol.
+            protocol = "ip"
+        elif tail[0] not in ("tcp", "ip", "ipv6"):
             return None
-        protocol, *tail = tail
+        else:
+            protocol, *tail = tail
         try:
             src, tail = _network(tail, version)
-            dest, tail = _network(tail, version)
+            dest, tail = (src, tail) if standard is not None else _network(tail, version)
         except ValueError:
             return None
-        if dest.prefixlen:
+        if standard is None and dest.prefixlen:
             return None
         if protocol == "tcp" and len(tail) >= 2 and tail[0] == "eq":
             service = tail[1]
@@ -295,15 +304,17 @@ def _access_acl(tree, context):
                 if scope == vrf:
                     binding = item
             obj = f"{vrf}:ipv{version}"
-            if binding is None and not verified:
-                yield "ssh-acl-binding-unproven"
+            if not verified:
+                yield "ssh-acl-binding-unproven" if binding is None else "ssh-acl-contents-unproven"
             elif binding is None or binding.mode != "set":
                 yield _hit(SSH, obj, "ssh-acl-unbound", binding)
+            elif not _verified(context, family + " access-list"):
+                yield "ssh-acl-contents-unproven"
             else:
                 result = _ssh_acl(tree, version, binding.tokens[2], networks, port)
                 if result is False:
                     yield _hit(SSH, obj, "ssh-acl-admits-other-sources", binding)
-                elif result is None or not _verified(context, family + " access-list"):
+                elif result is None:
                     yield "ssh-acl-contents-unproven"
 
 
@@ -404,18 +415,26 @@ def _snmp_community(tree, context):
         yield "snmp-communities-or-scope-unproven"
 
 
+# EOS 4.36 aligns the colons of `show snmp user` and names the fields Authentication, Privacy and Group.
+SNMP_FIELDS = {"group name": "group", "authentication protocol": "authentication",
+               "privacy protocol": "privacy"}
+
+
 def _snmp_aux(context, username, group):
     if context.visibility("snmp users").state != VISIBLE or context.snapshot is None:
         return None
     text = context.snapshot.auxiliary.get("snmp users", "")
-    for row in re.split(r"(?im)^\s*User name:\s*", text)[1:]:
+    for row in re.split(r"(?im)^[ \t]*User name[ \t]*:[ \t]*", text)[1:]:
         name, _, values = row.partition("\n")
         if name.strip() != username:
             continue
-        fields = dict(re.findall(r"(?m)^\s*([\w ]+):[ \t]*([^\r\n]+)", values))
-        if fields.get("Security model", "").lower() != "v3" or fields.get("Group name") != group:
+        fields = {}
+        for field, value in re.findall(r"(?m)^[ \t]*([A-Za-z][A-Za-z ]*?)[ \t]*:[ \t]*([^\r\n]+)", values):
+            field = field.lower()
+            fields[SNMP_FIELDS.get(field, field)] = value.strip()
+        if fields.get("security model", "").lower() != "v3" or fields.get("group") != group:
             continue
-        protocols = [fields.get(field, "").lower() for field in ("Authentication protocol", "Privacy protocol")]
+        protocols = [fields.get(field, "").lower() for field in ("authentication", "privacy")]
         if all(protocols):
             return all(protocol not in ("none", "noauth", "nopriv", "not configured") for protocol in protocols)
     return None
@@ -428,10 +447,11 @@ def _snmp_v3(tree, context):
         if enabled is None:
             yield "snmp-v3-scope-unproven"
         return
+    if not _verified(context, "snmp"):
+        yield "snmp-v3-users-unproven"
+        return
     groups = _snmp_entries(tree, "group")
     users = _snmp_entries(tree, "user")
-    if not users and not _verified(context, "snmp"):
-        yield "snmp-v3-users-unproven"
     weak = []
     for user in users.values():
         words = user.tokens
@@ -444,6 +464,9 @@ def _snmp_v3(tree, context):
             continue
         level = group.tokens[4:5]
         tail = words[5:]
+        if tail[:1] == ("localized",):
+            # The running configuration stores keys localized to an engine ID before auth and priv.
+            tail = tail[2:]
         auth = bool(re.match(r"^auth [^ ]+ .+ priv [^ ]+ .+$", " ".join(tail)))
         if not auth:
             auth = _snmp_aux(context, words[2], words[3])

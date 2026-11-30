@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+import ipaddress
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from netops_admin.errors import Rejected, shown
@@ -10,24 +11,26 @@ from netops_admin.jsontext import loads
 from netops_auditor.management import load_policy
 from netops_core.hostkey import HostKeyError, checked_public_key
 from netops_core.inputs import InputError, read_regular
+from netops_core.validation import unprintable_character
 
 CONFIG_VERSION = 1
 CONFIG_MAX_BYTES = 1024 * 1024
 SAFEGUARD_MAX_SECONDS = 900
 CONFIG_FIELDS = frozenset(("version", "state_dir", "audit_file", "export_status_file", "export_status_require_audit_file",
-                           "notify", "limits", "devices", "mcp_undo"))
+                           "notify", "limits", "devices", "mcp_undo", "lab_measurement"))
 DEVICE_FIELDS = frozenset((
     "platform", "address", "port", "host_key_fingerprint", "vault", "credential", "firmware",
     "safeguard_seconds", "confirm_margin_seconds", "protected", "legacy_ssh", "accounts", "check_credential",
     "check_address", "audit_policy", "schema", "opt_in", "wlans", "host_key",
     "fortiadc_https_port", "fortiadc_https_sha256",
+    "management_sources", "rescue_admin",
 ))
-# system interface and router static (1.0.12 firewall routing admin) change the network path: opt-in and protected system interface
+# system interface and router static change the network path: opt-in and protected system interface
 IPSEC_TABLES = ("vpn ipsec phase2-interface", "ipsec-tunnel")
 NAT_TABLES = ("firewall vip", "firewall ippool")
-# 1.0.13 A1-R: router static6 is on the management path like router static; system dns changes name resolution
+# router static6 is on the management path like router static; system dns changes name resolution
 PATH_TABLES = ("firewall policy", "system interface", "router static", *IPSEC_TABLES, *NAT_TABLES, "router static6")
-OPT_IN_TABLES = (*PATH_TABLES, "firewall service custom", "system dns")
+OPT_IN_TABLES = (*PATH_TABLES, "firewall service custom", "system dns", "system ntp", "system ntp/ntpserver", "system admin")
 ADMIN_PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus")
 # platforms whose device entry must list the expected local accounts (the snapshot shows them)
 ACCOUNT_LIST_PLATFORMS = ("exos", "eos", "ios", "iosxe", "nxos", "junos")
@@ -74,11 +77,14 @@ class Device:
     audit_policy: dict | None = None
     schema: dict | None = None
     opt_in: tuple = ()
-    # Ruckus Unleashed: the WLANs Admin may write; every other WLAN is refused (1.0.12 wireless wlans)
+    # Ruckus Unleashed: the WLANs Admin may write; every other WLAN is refused
     wlans: tuple = ()
     host_key: str | None = None
     fortiadc_https_port: int = 443
     fortiadc_https_sha256: str | None = None
+    management_sources: dict | None = None
+    rescue_admin: dict | None = None
+    protected_device: bool = False
 
 
 @dataclass(frozen=True)
@@ -98,13 +104,21 @@ class Config:
     limits: dict
     devices: dict
     export_status_require_audit_file: bool = False
-    # 1.0.12 execution access r2, decision of the administrator 2026-11-18: the MCP tools admin_undo, admin_unblock_preview and
+    # decision of the administrator 2026-11-18: the MCP tools admin_undo, admin_unblock_preview and
     # admin_unblock are off unless the configuration opts in; the operator commands do not depend on it
     mcp_undo: bool = False
+    lab_measurement: dict = field(default_factory=dict)
 
 
 def summary(config) -> dict:
     return {"export_status_require_audit_file": config.export_status_require_audit_file}
+
+
+def lab_device_enabled(lab_measurement, device) -> bool:
+    if device.platform != "fortios" or device.protected_device or device.name not in lab_measurement:
+        return False
+    pin = lab_measurement[device.name]
+    return isinstance(pin, str) and PIN.fullmatch(pin) is not None and pin == device.host_key_fingerprint
 
 
 def _require(condition, message, *, field="config", code="invalid"):
@@ -120,10 +134,64 @@ def _absolute(value, label, *, field=None):
     return value
 
 
+def _network_text(value, label, *, field, code="text"):
+    """A host, address or URL that may reach the resolver: a non-empty string without NUL or control characters."""
+    _require(isinstance(value, str) and value.strip() != "", "%s must be a non-empty string" % label, field=field, code=code)
+    problem = unprintable_character(value)
+    _require(problem is None, "%s must not contain %s" % (label, problem), field=field, code="control-character")
+    return value
+
+
 def _integer(value, label, low, high, *, field=None):
     _require(isinstance(value, int) and not isinstance(value, bool) and low <= value <= high,
              "%s must be an integer in %d..%d" % (label, low, high), field=field or "config." + label.replace(" ", "."), code='integer')
     return value
+
+
+def _trusthost_fields(data, accounts, check_address, opt_in):
+    from netops_admin.fortios_tab_admin import ACCOUNT, TABLE, canonical_network
+
+    sources = data.get("management_sources")
+    rescue = data.get("rescue_admin")
+    if sources is None and rescue is None and TABLE not in opt_in and not (
+        {"management_sources", "rescue_admin"} & data.keys()
+    ):
+        return None, None
+    _require(data["platform"] == "fortios" and isinstance(sources, dict)
+             and sources.keys() == {"ipv4", "ipv6"}, "management_sources requires FortiOS and ipv4 and ipv6 lists",
+             field="config.devices[].management_sources")
+    try:
+        parsed = {}
+        for label, family in (("ipv4", 4), ("ipv6", 6)):
+            values = sources[label]
+            if not isinstance(values, list):
+                raise ValueError
+            parsed[label] = tuple(str(canonical_network(value, family, default=True)) for value in values)
+            if len(set(parsed[label])) != len(values):
+                raise ValueError
+        if not any(parsed.values()):
+            raise ValueError
+    except ValueError:
+        _require(False, "management_sources requires distinct canonical CIDRs and at least one source",
+                 field="config.devices[].management_sources")
+    _require(isinstance(rescue, dict) and rescue.keys() == {"name", "address", "credential"}
+             and all(isinstance(value, str) and value for value in rescue.values())
+             and ACCOUNT.fullmatch(rescue["name"])
+             and rescue["name"].casefold() not in {account.casefold() for account in accounts}
+             and rescue["credential"] not in (data["credential"], data["check_credential"]),
+             "rescue_admin requires an independent name, address and vault credential",
+             field="config.devices[].rescue_admin")
+    try:
+        address = ipaddress.ip_address(rescue["address"])
+        if address.is_unspecified or address.is_loopback or address.is_multicast or "%" in str(address):
+            raise ValueError
+    except ValueError:
+        _require(False, "rescue_admin address must be a usable management IP literal",
+                 field="config.devices[].rescue_admin.address")
+    _require(str(address) not in (data["address"], check_address),
+             "rescue_admin must name an independent management address",
+             field="config.devices[].rescue_admin.address")
+    return parsed, {**rescue, "address": str(address)}
 
 
 def _device(name, data) -> Device:
@@ -132,8 +200,9 @@ def _device(name, data) -> Device:
              "device %s has unknown fields" % name, field='config.devices[]', code='unknown-fields')
     for field in ("platform", "address", "host_key_fingerprint", "vault", "credential", "check_credential"):
         _require(field in data, "device %s needs %s" % (name, field), field="config.devices[]." + field, code='required')
+    _network_text(data["address"], "device %s address" % name, field="config.devices[].address")
     _require(data["platform"] in ADMIN_PLATFORMS, "device %s platform must be fortios, exos, eos, ios, iosxe, fortiadc, nxos, junos or ruckus" % name, field='config.devices[].platform', code='admin-platform')
-    _require(PIN.fullmatch(str(data["host_key_fingerprint"])) is not None,
+    _require(isinstance(data["host_key_fingerprint"], str) and PIN.fullmatch(data["host_key_fingerprint"]) is not None,
              "device %s host_key_fingerprint must be an OpenSSH SHA256 pin" % name, field='config.devices[].host_key_fingerprint', code='ssh-pin')
     public_key = data.get("host_key")
     if "host_key" in data:
@@ -142,6 +211,9 @@ def _device(name, data) -> Device:
         except HostKeyError as exc:
             _require(False, "device %s: %s" % (name, exc), field="config.devices[].host_key", code="ssh-public-key")
     protected = data.get("protected", {})
+    protected_device = protected is True
+    if protected_device:
+        protected = {}
     _require(isinstance(protected, dict) and all(
         isinstance(table, str) and isinstance(names, list) and all(isinstance(item, str) for item in names)
         for table, names in protected.items()
@@ -168,6 +240,9 @@ def _device(name, data) -> Device:
              and len(set(accounts)) == len(accounts), "device %s accounts must be distinct names" % name, field='config.devices[].accounts', code='distinct-names')
     _require(data["platform"] not in ACCOUNT_LIST_PLATFORMS or accounts, "device %s: %s needs the expected accounts" % (name, PLATFORM_NAMES.get(data["platform"])), field='config.devices[].accounts', code='required')
     check_address = data.get("check_address")
+    if check_address is not None:
+        _network_text(check_address, "device %s check_address" % name, field="config.devices[].check_address",
+                      code="different-address")
     _require(check_address is None or (isinstance(check_address, str) and check_address
                                         and check_address != data["address"]),
              "device %s check_address must be another address than address" % name, field='config.devices[].check_address', code='different-address')
@@ -217,8 +292,9 @@ def _device(name, data) -> Device:
               and re.fullmatch(r"[a-f0-9]{64}", adc_pin) is not None),
              "FortiADC certificate management requires a lowercase SHA-256 HTTPS certificate pin",
              field="config.devices[].fortiadc_https_sha256", code="digest")
+    management_sources, rescue_admin = _trusthost_fields(data, accounts, check_address, opt_in)
     return Device(
-        name=name, platform=data["platform"], address=str(data["address"]),
+        name=name, platform=data["platform"], address=data["address"],
         port=_integer(data.get("port", 22), "port", 1, 65535, field="config.devices[].port"),
         host_key_fingerprint=data["host_key_fingerprint"], vault=_absolute(data["vault"], "vault", field="config.devices[].vault"),
         credential=str(data["credential"]), firmware=firmware, safeguard_seconds=safeguard,
@@ -227,6 +303,8 @@ def _device(name, data) -> Device:
         check_address=check_address, audit_policy=policy, schema=schema_binding,
         opt_in=tuple(opt_in), wlans=tuple(wlans), host_key=public_key,
         fortiadc_https_sha256=adc_pin,
+        management_sources=management_sources, rescue_admin=rescue_admin,
+        protected_device=protected_device,
         fortiadc_https_port=_integer(data.get("fortiadc_https_port", 443), "fortiadc_https_port", 1, 65535,
                                     field="config.devices[].fortiadc_https_port"),
     )
@@ -254,7 +332,8 @@ def load_config(path) -> Config:
     if notify is not None:
         _require(isinstance(notify, dict) and not set(notify) - NOTIFY_FIELDS and "server" in notify
                  and "topic_file" in notify, "notify needs server and topic_file only", field='config.notify', code='notify-fields')
-        _require(str(notify["server"]).startswith("https://"), "notify server must use https", field='config.notify.server', code='https')
+        _network_text(notify["server"], "notify server", field="config.notify.server", code="https")
+        _require(notify["server"].startswith("https://"), "notify server must use https", field='config.notify.server', code='https')
         _require(isinstance(notify.get("x509_strict", True), bool), "notify x509_strict must be true or false", field='config.notify.x509_strict', code='boolean')
         timeout = notify.get("timeout_seconds", 10)
         low, high = NOTIFY_TIMEOUT_SECONDS
@@ -273,12 +352,24 @@ def load_config(path) -> Config:
     _require(isinstance(require_audit_file, bool), "export_status_require_audit_file must be true or false", field='config.export_status_require_audit_file', code='boolean')
     mcp_undo = data.get("mcp_undo", False)
     _require(isinstance(mcp_undo, bool), "mcp_undo must be true or false", field='config.mcp_undo', code='boolean')
+    devices = {name: _device(name, value) for name, value in devices.items()}
+    lab_measurement = data.get("lab_measurement", {})
+    _require(isinstance(lab_measurement, dict), "lab_measurement must map FortiOS lab devices to their SSH pins",
+             field="config.lab_measurement", code="object")
+    for name in lab_measurement:
+        device = devices.get(name)
+        _require(device is None or not device.protected_device, "lab_measurement is forbidden on a protected device",
+                 field="config.lab_measurement", code="lab-protected")
+        _require(device is not None and lab_device_enabled(lab_measurement, device),
+                 "lab_measurement must name a configured FortiOS device and repeat its SSH pin",
+                 field="config.lab_measurement", code="ssh-pin")
     return Config(
         state_dir=_absolute(data.get("state_dir"), "state_dir"),
         audit_file=_absolute(data.get("audit_file"), "audit_file"),
         export_status_file=None if export_status is None else _absolute(export_status, "export_status_file"),
         notify=notify, limits=limits,
-        devices={name: _device(name, value) for name, value in devices.items()},
+        devices=devices,
         export_status_require_audit_file=require_audit_file,
         mcp_undo=mcp_undo,
+        lab_measurement=lab_measurement,
     )

@@ -1,4 +1,4 @@
-"""1.0.13 A3: the FortiOS simulator for firewall address6, firewall addrgrp6 and router static6.
+"""the FortiOS simulator for firewall address6, firewall addrgrp6 and router static6.
 
 Built on fake_fortios_tables (show omits defaults, edit is an upsert, -23 for a referenced object) with the layout the
 check account read on FortiGate-60F 7.6.8 build3744 (fixtures/fortios_a3, PROVENANCE.md):
@@ -72,11 +72,28 @@ class A3Mixin:
             if attrs.get("blackhole") == "enable":
                 attrs["vrf"] = "0"
 
+    # further prefixes of wan1 (config ip6-extra-addr) and interfaces with their body lines (a VLAN on wan1), set by a
+    # test of the protected IPv6 paths
+    wan1_extra = ()
+    interface_lines = {}
+    show_local_in6 = True
+
     def _a3_snapshot(self, text):
+        if self.show_local_in6 and not any("local-in-policy6" in line for line in self.snapshot_extra):
+            text += "config firewall local-in-policy6\nend\n"
         # the IPv6 address of wan1 (config ipv6 below the interface)
-        return text.replace('    edit "wan1"\n    next\n',
-                            '    edit "wan1"\n        config ipv6\n            set ip6-address %s\n'
-                            '        end\n    next\n' % WAN1_IPV6, 1)
+        extra = ""
+        if self.wan1_extra:
+            extra = ("            config ip6-extra-addr\n" + "".join(
+                "                edit %s\n                next\n" % prefix for prefix in self.wan1_extra)
+                + "            end\n")
+        text = text.replace('    edit "wan1"\n    next\n',
+                            '    edit "wan1"\n        config ipv6\n            set ip6-address %s\n%s'
+                            '        end\n    next\n' % (WAN1_IPV6, extra), 1)
+        for name, lines in self.interface_lines.items():
+            text = text.replace('config system interface\n', 'config system interface\n    edit "%s"\n%s    next\n'
+                                % (name, "".join("        %s\n" % line for line in lines)), 1)
+        return text
 
 
 class FakeFortiOSA3(A3Mixin, FakeFortiOSTables):

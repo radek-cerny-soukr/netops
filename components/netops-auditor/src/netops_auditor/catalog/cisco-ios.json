@@ -61,6 +61,7 @@
       ],
       "title": "A remote VTY session can remain idle for more than ten minutes.",
       "remediation": "Set an EXEC timeout of at most ten minutes on each active VTY line.",
+      "known_false_positives": "A role-filtered snapshot can hide active VTY ranges or their inbound transport. Unknown transport leaves that line without a timeout finding.",
       "refs": [
         "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
       ]
@@ -177,6 +178,7 @@
       ],
       "title": "No external NTP server or peer is configured.",
       "remediation": "Configure an external NTP server or peer appropriate for the management routing scope.",
+      "known_false_positives": "Role-filtered and offline snapshots leave NTP source coverage unproven, even when they show a source.",
       "refs": [
         "https://sec.cloudapps.cisco.com/security/center/resources/IOS_XE_hardening"
       ]

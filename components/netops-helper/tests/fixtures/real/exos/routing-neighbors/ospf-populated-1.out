@@ -1,0 +1,7 @@
+Neighbor ID     Pri State              Up/Dead Time             Address         Interface
+          BFD Session State
+==========================================================================================
+192.0.2.2         1 FULL      /DROTHER 00:00:00:11/00:00:00:01  192.0.2.2       host01
+          None
+
+Total number of neighbors: 1 (All neighbors in Full state)

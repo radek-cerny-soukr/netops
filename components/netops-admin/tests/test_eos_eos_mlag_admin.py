@@ -15,6 +15,20 @@ FIXTURES = Path(__file__).parent / "fixtures" / "eos_eos_mlag_admin"
 PORT = "Ethernet12"
 CHANNEL = "Port-Channel900"
 MLAG_SECTION = "mlag configuration"
+# the address of the anonymized MLAG control SVI: the peer of a-mlag.json (192.0.2.2) is in its subnet
+LOCAL_ADDRESS = "ip address 192.0.2.1/24"
+
+
+def oob_management(device):
+    """Management0 in its own VRF with SSH only there (as test_eos_eos_port_maintenance_r2.py models it): with
+    management in the default VRF, Admin takes every addressed default-VRF SVI, so also the MLAG control SVI, as a
+    management path (port_management_vlan, the refusal of the live mlag-peer measurement)."""
+    device._set("Management0", re.compile("^vrf "), "vrf MGMT")
+    device.ssh_source = "198.51.100.42"
+    device.ssh_status = device.ssh_status.replace(
+        "SSHD status for Default VRF: enabled",
+        "SSHD status for Default VRF: disabled\nSSHD status for VRF MGMT: enabled",
+    )
 
 
 def capture(name):
@@ -320,6 +334,10 @@ def test_e21_stage_peer_settings_and_restore_unconfigured_state(tmp_path):
     peer = json.loads(capture("a-mlag.json"))["peerAddress"]
     device._add_interface("Port-Channel200")
     device._add_interface("Vlan4094")
+    # EOS takes the peer address only in the subnet of the addressed local interface (measured warnings, see
+    # test_eos_mlag_peer_local_subnet.py)
+    device._set("Vlan4094", re.compile("^ip address"), LOCAL_ADDRESS)
+    oob_management(device)
     device.saved = list(device.lines)
     round_trip(tmp_path, device, change("mlag-peer", "global", {
         "local-interface": "Vlan4094", "peer-address": peer, "peer-link": "Port-Channel200",
@@ -361,7 +379,7 @@ def test_e22_stp_readback_failure_after_write_reverts(tmp_path, reply):
     assert not device.sessions and device.timer is None
 
 
-def test_e22_vendor_rapid_pvst_priority_and_untested_firmware_warning(tmp_path):
+def test_e22_vendor_rapid_pvst_priority_and_untested_firmware(tmp_path):
     device = LabEOS()
     device.lines[device.lines.index("spanning-tree mode mstp")] = "spanning-tree mode rapid-pvst"
     device.firmware = "4.37.1F"
@@ -445,6 +463,7 @@ def test_refusals_before_any_write(tmp_path, table, key, changes, setup, code):
         device.insert(*capture("a-mlag-peer.txt").splitlines(), "!")
         device._add_interface("Port-Channel200")
         device._add_interface("Vlan4094")
+        device._set("Vlan4094", re.compile("^ip address"), LOCAL_ADDRESS)
     if setup == "cut_mlag":
         device.write_answers["show mlag interfaces | json"] = capture("a-mlag-interfaces.json")[:-4]
     device.saved = list(device.lines)

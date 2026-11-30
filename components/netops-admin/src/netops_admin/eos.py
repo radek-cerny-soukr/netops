@@ -1,5 +1,5 @@
 """Arista EOS plan adapter: interface description, admin state, speed, MTU and PoE, port VLAN membership and VLANs from
-show running-config; the port bounce and the PoE cycle (1.0.12 eos port maintenance) as operations of their own tables.
+show running-config; the port bounce and the PoE cycle as operations of their own tables.
 
 Measured on cEOS 4.36.1F (verification, private measurement record): the running configuration is a
 flat list of top-level statements, each followed by its own lines indented by three spaces and closed by a
@@ -34,7 +34,7 @@ VLAN_HEADER = re.compile(r"^vlan ([0-9,-]+)$")
 VLAN_RANGE = re.compile(r"^vlan ([1-9][0-9]{0,3})-([1-9][0-9]{0,3})$")
 DEFAULT_VLAN = "1"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-# 1.0.12 eos port maintenance: tables changed only by their own operation (profiles.ACTIONS): the port bounce owns the shutdown line, the
+# eos port maintenance: tables changed only by their own operation (profiles.ACTIONS): the port bounce owns the shutdown line, the
 # PoE cycle the line "poe disabled" (measured shutdown on cEOS 4.36.1F; poe disabled from the Arista EOS manual)
 BOUNCE_TABLE = "port-bounce"
 POE_TABLE = "inline-power"
@@ -44,25 +44,26 @@ OWN_LINES = {
                   re.compile(r"^mtu [0-9]+$"), re.compile(r"^poe disabled$")),
     BOUNCE_TABLE: (re.compile(r"^(?:no )?shutdown$"),),
     POE_TABLE: (re.compile(r"^poe disabled$"),),
-    # 1.0.12 eos switchport admin: the whole membership of the port (measured on cEOS 4.36.1F, private measurement record)
+    # eos switchport admin: the whole membership of the port (measured on cEOS 4.36.1F, private measurement record)
     "vlan-membership": (re.compile(r"^(?:no )?switchport (?:access vlan|mode|trunk allowed vlan|trunk native vlan|"
                                    r"phone vlan)(?: .+)?$"),
                         re.compile(r"^(?:no )?dot1x (?:pae authenticator|port-control(?: .+)?|"
                                    r"mac based authentication)$")),
 }
-# 1.0.12 eos switchport admin (E04/E46): membership lines of show running-config and their attributes; any other switchport or dot1x
+# eos switchport admin (E04/E46): membership lines of show running-config and their attributes; any other switchport or dot1x
 # line of the port is configuration outside the profile
 MODES = {"switchport mode access": "access", "switchport mode trunk": "trunk",
          "switchport mode trunk phone": "trunk phone"}
 DEFAULT_MODE = "access"
 MEMBERSHIP_LINES = re.compile(r"^(?:switchport|dot1x) ")
-# 1.0.12 eos switchport admin r2 (E05/E46): lines that EOS keeps on an access port after "switchport mode access" and does not use
+NATIVE_TAG = "switchport trunk native vlan tag"
+# eos switchport admin r2 (E05/E46): lines that EOS keeps on an access port after "switchport mode access" and does not use
 # there (measured: fixtures/eos_g122/show-running-config-interfaces-Ethernet12__access-stale-phone.txt); they stay as
 # they are and are compared as the rest of the configuration
 PHONE_TRUNK = re.compile(r"^switchport phone trunk (?:tagged|untagged)$")
 DOT1X_PAE = "dot1x pae authenticator"
 DOT1X_AUTO = "dot1x port-control auto"
-# 1.0.12 eos switchport admin (EP19): a port description is stored literally with any printable character (also diacritics);
+# eos switchport admin (EP19): a port description is stored literally with any printable character (also diacritics);
 # '?' opens the help of the interactive CLI, a control character or a tab is dropped and a trailing space is cut
 DESCRIPTION_REFUSED = re.compile(r"[?\x00-\x1f\x7f-\x9f]")
 VLAN_TABLE = "vlan"
@@ -70,7 +71,7 @@ VLAN_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 TRUNK = re.compile(r"^switchport (?:mode (?!access$)\S+|trunk )")
 LAG = re.compile(r"^channel-group ")
 ROUTED = re.compile(r"^no switchport$")
-# 1.0.12 eos port maintenance (E23): the speed values of "speed ?" and "speed auto ?" on cEOS 4.36.1F (private measurement record);
+# eos port maintenance (E23): the speed values of "speed ?" and "speed auto ?" on cEOS 4.36.1F (private measurement record);
 # a forced speed disables autonegotiation, "auto" enables it, "auto SPEED" advertises one speed. The value is allowed
 # without a hardware entry for plain auto. Explicit rates require support in show interfaces N hardware.
 # EOS refused "speed auto 1g" on a port without autonegotiation (probe2).
@@ -95,7 +96,7 @@ class Entry:
         self.name = name
         self.attributes = {}
         self.unsupported = []
-        # eos switchport admin r2: left-over lines of an access port that EOS does not use (outside the profile state, kept as they are)
+        # eos switchport admin: left-over lines of an access port that EOS does not use (outside the profile state, kept as they are)
         self.leftover = []
 
 
@@ -137,7 +138,7 @@ class Snapshot:
             raise SnapshotRejected(["snapshot was taken on EOS %s, not on the configured %s" % (found, firmware)],
                                    SNAPSHOT_FIRMWARE_MISMATCH)
         self.firmware = found
-        self.hostname = DEVICE_LINE.search(text).group(1)
+        self.hostname, self.model = DEVICE_LINE.search(text).group(1, 2)
         self.inventory = None
         self.lines = [line.rstrip() for line in lines]
         self.blocks, self.interfaces, self.vlans = [], {}, {DEFAULT_VLAN}
@@ -239,6 +240,8 @@ class Snapshot:
                 _once(entry, "poe", "disabled", block)
             elif table == POE_TABLE and line == "poe disabled":
                 _once(entry, "admin-state", "disabled", block)
+            elif table == "vlan-membership" and line == NATIVE_TAG:
+                continue  # Preserve native tagging as part of the rest of the configuration.
             elif table == "vlan-membership" and PHONE_TRUNK.match(line):
                 phone_trunk.append(line)
             elif table == "vlan-membership" and MEMBERSHIP_LINES.match(line):
@@ -340,7 +343,7 @@ class Snapshot:
 def _own(table: str, line: str, siblings) -> bool:
     """A line of the port that the profile state renders. A left-over "dot1x pae authenticator" without port-control
     auto (eos switchport admin r2) is not: it stays and is compared as the rest of the configuration."""
-    if table == "vlan-membership" and line == DOT1X_PAE and DOT1X_AUTO not in siblings:
+    if table == "vlan-membership" and (line == NATIVE_TAG or line == DOT1X_PAE and DOT1X_AUTO not in siblings):
         return False
     return any(pattern.match(line) for pattern in OWN_LINES.get(table, ()))
 
@@ -566,6 +569,12 @@ def vlan_prechecks(snapshot, op: str, key: str, after) -> list:
     _vlan_id(key)
     if after and after.get("name"):
         _vlan_name(after["name"])
+    if op == "create" and after and after.get("name"):
+        used = sorted(vid for vid, entry in snapshot.entries(VLAN_TABLE).items()
+                      if vid != key and entry.attributes.get("name") == after["name"])
+        if used:
+            raise Rejected(["VLAN name %s is already used by VLAN %s" % (after["name"], ", ".join(used))],
+                           reason_codes=["vlan_in_use"])
     if op == "delete" and "Vlan" + key in snapshot.interfaces:
         raise Rejected(["VLAN %s has the routed interface Vlan%s; it is not deleted" % (key, key)])
     return []
@@ -617,9 +626,8 @@ def prechecks(snapshot, profile, op: str, key: str, after, undo=False) -> list:
         if any(LAG.match(line) for line in lines):
             raise Rejected(["port %s is a member of a port-channel; the change is refused" % key],
                            reason_codes=["port_lag_member"])
-        # eos switchport admin: the membership of a trunk is changed (the runtime checks require endpoint_impact); the admin state
-        # of a trunk stays refused
-        if profile.table != "vlan-membership" and any(TRUNK.match(line) for line in lines):
+        # Live checks prove endpoint eligibility for one-shot actions on a trunk.
+        if profile.table != "vlan-membership" and not profile.action and any(TRUNK.match(line) for line in lines):
             raise Rejected(["port %s is a trunk; a trunk is treated as an uplink and is not changed" % key],
                            reason_codes=["port_uplink"])
         if any(ROUTED.match(line) for line in lines):
@@ -627,6 +635,11 @@ def prechecks(snapshot, profile, op: str, key: str, after, undo=False) -> list:
     if profile.table == "vlan-membership":
         membership_prechecks(before, after, undo)
         state = after or {}
+        if NATIVE_TAG in lines:
+            changed = {field for field in before.keys() | state.keys() if before.get(field) != state.get(field)}
+            if changed != {"allowed-vlans"} or not before.get("allowed-vlans") or not state.get("allowed-vlans"):
+                raise Rejected(["an interface with native tagging only supports replacing its explicit allowed list"],
+                               reason_codes=["action_unsupported"])
         if entry is not None and entry.leftover and (
                 state.get("mode", DEFAULT_MODE) != DEFAULT_MODE
                 or any(state.get(name) != before.get(name) for name in ("dot1x", "mab"))):
@@ -698,6 +711,12 @@ def snapshot_after(text: str, plan) -> str:
         while start < len(lines) and lines[start].startswith(" "):
             siblings.append(lines[start].strip())
             start += 1
+        if table == "vlan-membership" and NATIVE_TAG in siblings:
+            # The planner only replaces an existing allowed list on this trunk.
+            offset = next(i for i, line in enumerate(siblings) if line.startswith("switchport trunk allowed vlan "))
+            index = start - len(siblings) + offset
+            lines[index] = INDENT + _line("allowed-vlans", state["allowed-vlans"])
+            return "\n".join(lines)
     result, inside = [], False
     for line in lines:
         if line and not line.startswith(" "):
@@ -887,20 +906,24 @@ def table_rows(text: str, first_column: str) -> tuple:
     return None, None
 
 
-def lldp_ports(text: str) -> set:
-    """Local ports with an LLDP neighbor in show lldp neighbors (measured layout: Port, Neighbor Device ID, ...)."""
+def lldp_rows(text: str) -> list[str]:
+    """One local port per row in show lldp neighbors."""
     header = re.search(r"^Port\s+Neighbor Device ID\s+Neighbor Port ID\s+TTL\s*$", text, re.MULTILINE)
     if header is None:
         raise unreadable("LLDP neighbor list")
-    found = set()
+    found = []
     for line in text[header.end():].split("\n"):
         words = line.split()
         if not words or set(line.strip()) <= {"-", " "}:
             continue
         if not re.fullmatch(r"[A-Za-z]+[0-9]+(?:/[0-9]+)*", words[0]) or not words[-1].isdigit():
             raise unreadable("LLDP neighbor list")
-        found.add(words[0])
+        found.append(words[0])
     return found
+
+
+def lldp_ports(text: str) -> set:
+    return set(lldp_rows(text))
 
 
 def learned_macs(text: str) -> int:

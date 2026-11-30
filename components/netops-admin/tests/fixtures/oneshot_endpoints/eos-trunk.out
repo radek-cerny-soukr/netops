@@ -1,0 +1,9 @@
+Name: Et12
+Switchport: Enabled
+Administrative Mode: trunk
+Operational Mode: trunk
+Access Mode VLAN: 1 (default)
+Trunking Native Mode VLAN: 30 (AP-DATA)
+Administrative Native VLAN tagging: disabled
+Trunking VLANs Enabled: 30,40
+VLAN forwarding mode: allowedVlansOnly

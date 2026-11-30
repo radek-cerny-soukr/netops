@@ -130,15 +130,61 @@ def read(row, read_id):
     return next(item for item in row["reads"] if item["id"] == read_id)
 
 
+def test_named_inventory_groups_filter_and_page_real_exos_results(setup):
+    alpha = device("alpha", 10, standalone=True)
+    excluded = device("bravo", 11)
+    charlie = device("charlie", 12, standalone=True)
+    router = device("router-a", 13)
+    ungrouped = device("ungrouped", 14)
+    alpha["helper"]["inventory_groups"] = ["lab-a", "shared"]
+    excluded["helper"]["inventory_groups"] = ["lab-b"]
+    charlie["helper"]["inventory_groups"] = ["lab-c"]
+    router["helper"].update(device_types=["router"], inventory_groups=["lab-a"])
+    setup.configure(alpha, excluded, charlie, router, ungrouped)
+    setup.handlers.update({alpha["address"]: answers(VM), charlie["address"]: answers(VM)})
+
+    arguments = {
+        "targets": [entry["name"] for entry in (alpha, excluded, charlie, router, ungrouped)],
+        "inventory_groups": ["lab-c", "missing-z", "lab-a", "missing-a"],
+        "groups": ["switch"],
+        "limit": 1,
+    }
+    first = setup.call(arguments)
+    assert first["selection"] == {
+        "matched": 2, "returned": 1, "remaining": 1, "next_after": "alpha", "unverified": 0,
+        "unknown_inventory_groups": ["missing-a", "missing-z"],
+    }
+    assert first["status"] == "partial"
+    second = setup.call(dict(arguments, after=first["selection"]["next_after"]))
+    assert second["selection"] == dict(first["selection"], remaining=0, next_after=None)
+    assert second["status"] == "complete"
+    for page, target in ((first, "alpha"), (second, "charlie")):
+        row, = page["devices"]
+        assert (row["target"], row["status"], row["model"]) == (target, "complete", "EXOS-VM")
+    assert {host for host, _ in setup.calls} == {alpha["address"], charlie["address"]}
+
+    setup.calls.clear()
+    empty = setup.call({"inventory_groups": ["missing-a"]})
+    assert empty["status"] == "complete"
+    assert empty["selection"]["unknown_inventory_groups"] == ["missing-a"]
+    assert empty["devices"] == [] and not setup.calls
+
+    filtered = setup.call({"inventory_groups": ["lab-a"], "targets": ["bravo"]})
+    assert filtered["selection"]["unknown_inventory_groups"] == []
+    assert filtered["devices"] == [] and not setup.calls
+
+
 def test_physical_switch_reports_every_field_from_real_captures(setup):
     table = answers(X440)
     table[command("interface_transceiver", interface="13")] = 0, (DOM / "sample_a-port13.txt").read_text()
     table[command("interface_transceiver", interface="14")] = 0, (DOM / "sample_b-port14.txt").read_text()
+    # The undeclared copper port is read after the declared optical ports; it adds no entry.
+    table[command("interface_transceiver", interface="1")] = 0, (X440 / "interface_transceiver.txt").read_text()
     row = one(setup, table, interfaces=("1", "13", "14"), optical_ports=("13", "14"), optics=True)
 
     assert row["status"] == "complete", row["missing"]
     assert row["reachability"] == "reachable"
-    assert [item["status"] for item in row["reads"]] == ["ok"] * 18
+    assert [item["status"] for item in row["reads"]] == ["ok"] * 19
     assert [command for _, command in setup.calls] == [*table]  # One SSH exec per planned catalogue read.
     assert (row["version"], row["model"], row["uptime_seconds"]) == (
         "33.7.1.6", "X440G2-12p-10G4", 20 * 86400 + 7 * 3600 + 39 * 60 + 3)
@@ -220,7 +266,7 @@ def test_unrecognized_stacking_answers_stay_unparsed(setup):
 
 
 def test_virtual_stacking_answer_on_a_physical_switch_stays_unparsed(setup):
-    """Review finding 2: the EXOS-VM statement (real capture, exit 250) is not a stacking answer of a
+    """The EXOS-VM statement (real capture, exit 250) is not a stacking answer of a
     physical switch. Derived: the X440 support listing reports current stacking support Enabled."""
     table = answers(X440)
     edit(table, "stacking_support", "stacking-support:          Disabled           Disabled",
@@ -257,6 +303,20 @@ def test_mlag_remote_link_down_degrades_an_up_checkpoint(setup):
     assert row["redundancy"] == [{"kind": "mlag", "state": "degraded", "members": 1,
                                   "read_ids": ["mlag_peer", "mlag_ports"]}]
     assert {item["code"] for item in row["findings"]} >= {"redundancy_degraded"}
+
+
+def test_mlag_remote_virtual_link_is_not_reported_as_a_healthy_pair(setup):
+    """`Virtual`: the peer has no physical port in the group (legend of the real capture). Derived copy of the
+    live pair member with only the Remote Link of group 104 changed; the live pair reports `Up`."""
+    table = answers(VM)
+    table[command("mlag_peer")] = capture("extreme_exos/mlag_peer/vm-pair-member")
+    table[command("mlag_ports")] = capture("extreme_exos/mlag_ports/derived_remote_virtual")
+    table[command("ports")] = capture("extreme_exos/ports/vm-pair-member")
+    row = one(setup, table)
+    assert row["redundancy"] == [{"kind": "mlag", "state": "unknown", "members": 1,
+                                  "read_ids": ["mlag_peer", "mlag_ports"]}]
+    assert read(row, "mlag_peer")["status"] == read(row, "mlag_ports")["status"] == "ok"
+    assert not any(item["code"] == "redundancy_degraded" for item in row["findings"])
 
 
 def test_mlag_peer_without_port_source_or_checkpoint_is_not_a_healthy_peer(setup):
@@ -439,14 +499,108 @@ def test_x440_deadline_preserves_priority_reads(setup, monkeypatch, license_seco
         assert now - 100.0 == pytest.approx(30)
 
 
-def test_configured_standalone_switch_omits_redundancy_reads(setup):
-    # The X440 captures show current stacking support Disabled and zero MLAG groups with no peer.
-    row = one(setup, answers(X440), standalone=True)
+def test_x440_live_read_times_leave_a_small_reserve_for_optics(setup, monkeypatch):
+    """Read-only SSH times (seconds) measured on the physical X440 on 2026-11-25, one connection per command.
+
+    The sixteen catalogue reads took 27.5 s together, so the 30 s target budget leaves about 2.5 s: the first
+    optical read still runs, the next one is cut by the budget and reported as `timeout`."""
+    measured = {"version": 1.367, "switch": 1.446, "ports": 2.076, "ports_rx_errors": 1.519, "ports_tx_errors": 1.501,
+                "temperature": 1.376, "fans": 1.404, "power": 1.377, "inline_power": 1.800,
+                "cpu_monitoring": 3.397, "memory": 3.343, "stacking": 1.387, "stacking_support": 1.382,
+                "mlag_peer": 1.379, "mlag_ports": 1.406, "licenses": 1.371}
+    table = answers(X440)
+    durations = {command(query): measured[query] for query in BASE}
+    for port, seconds, sample in (("13", 1.393, DOM / "sample_a-port13.txt"),
+                                  ("1", 1.400, X440 / "interface_transceiver.txt")):
+        table[command("interface_transceiver", interface=port)] = 0, sample.read_text()
+        durations[command("interface_transceiver", interface=port)] = seconds
+    now = 100.0
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now))
+
+    def delayed(cmd, allowed):
+        nonlocal now
+        delay = durations[cmd]
+        now += min(allowed, delay)
+        if delay >= allowed:
+            raise TimeoutError()
+        return table[cmd]
+
+    row = one(setup, delayed, interfaces=("1", "13"), optics=True)
+    assert {query: read(row, query)["status"] for query in BASE} == dict.fromkeys(BASE, "ok")
+    assert sum(measured.values()) == pytest.approx(27.531)
+    assert read(row, "interface_transceiver:1")["status"] == "ok"
+    assert [item["port"] for item in row["temperatures"] if item["kind"] == "optic"] == ["13"]
+    assert reasons(row, "temperatures") == {("timeout", "interface_transceiver:2")}
+    assert row["status"] == "partial" and now - 100.0 == pytest.approx(30)
+
+
+@pytest.mark.parametrize(("directory", "answered"), [
+    (X440, ()), (X435, ("stacking", "mlag_peer", "mlag_ports")), (VM, ("stacking",)),
+], ids=["x440", "x435", "exos-vm"])
+def test_configured_standalone_switch_is_checked_after_the_other_reads(setup, directory, answered):
+    """Real answers: X440 stacking support Disabled and zero MLAG groups; X435 has neither command (exit 254);
+    EXOS-VM states that stacking is not implemented (exit 250) and prints zero MLAG groups."""
+    row = one(setup, answers(directory), standalone=True)
     read_ids = [item["id"] for item in row["reads"]]
-    assert {"stacking", "stacking_support", "mlag_peer", "mlag_ports"}.isdisjoint(read_ids)
-    assert read_ids == [*BASE[:11], "licenses"]
-    assert len(setup.calls) == 12 and row["status"] == "complete"
-    assert row["redundancy"] is None and reasons(row, "redundancy") == {("not_applicable", None)}
+    checks = ("stacking", "mlag_peer", "mlag_ports")
+    assert read_ids == [*BASE[:11], "licenses", *checks]
+    assert [cmd for _, cmd in setup.calls][-3:] == [command(query) for query in checks]
+    assert "stacking_support" not in read_ids
+    # A recognized "no such capability" answer is an empty read and names itself; the X440 answers are tables.
+    assert row["redundancy"] is None
+    assert reasons(row, "redundancy") == {("not_applicable", None), *(("not_applicable", key) for key in answered)}
+    assert {key: read(row, key)["status"] for key in checks} == {
+        key: "empty" if key in answered else "ok" for key in checks}
+    assert row["status"] == "complete"
+
+
+def test_declared_standalone_still_reports_configured_mlag_peer_with_zero_groups(setup):
+    table = answers(X440)
+    rc, peer = capture("extreme_exos/mlag_peer/vm-pair-member")
+    # Derived: the peer remains configured while the physical switch's captured group table is empty.
+    table[command("mlag_peer")] = rc, peer.replace("MLAG ports        : 1", "MLAG ports        : 0")
+    row = one(setup, table, standalone=True)
+    assert row["status"] == "partial"
+    assert ("not_applicable", None) not in reasons(row, "redundancy")
+    assert {"kind": "mlag", "state": "ok", "members": 0, "read_ids": ["mlag_peer", "mlag_ports"]} in row["redundancy"]
+    assert read(row, "mlag_peer")["status"] == "ok"
+
+
+@pytest.mark.parametrize("identity", ["other-model", "other-version", "ambiguous-model"])
+def test_x435_unsupported_reads_require_the_measured_identity(setup, identity):
+    table = answers(X435 if identity != "other-model" else X440)
+    if identity == "other-version":
+        edit(table, "version", "-patch1-11", "-patch1-12")
+    if identity == "ambiguous-model":
+        rc, switch = table[command("switch")]
+        table[command("switch")] = rc, switch + "\nSystem Type: X440G2-12p-10G4\n"
+    x435 = answers(X435)
+    for query in ("stacking", "mlag_peer", "mlag_ports"):
+        table[command(query)] = x435[command(query)]
+    row = one(setup, table, standalone=True)
+    assert row["status"] == "partial"
+    assert reasons(row, "redundancy") == {("unparsed", query) for query in ("stacking", "mlag_peer", "mlag_ports")}
+
+
+def test_stale_standalone_declaration_is_not_reported_as_absent_redundancy(setup):
+    """The X440 is declared standalone, but its MLAG read (real capture of a pair member, one group) shows a
+    configured group: the declaration is contradicted and `redundancy` is not `not_applicable`."""
+    table = answers(X440)
+    table[command("mlag_ports")] = capture("extreme_exos/mlag_ports/vm-pair-member")
+    row = one(setup, table, standalone=True)
+    assert ("not_applicable", None) not in reasons(row, "redundancy")
+    assert ("unparsed", "mlag_ports") in reasons(row, "redundancy")
+    assert read(row, "mlag_ports")["status"] == "incomplete"
+    assert row["redundancy"] == [{"kind": "stack", "state": "standalone", "read_ids": ["stacking"]}]
+    assert row["status"] == "partial"
+
+
+def test_standalone_declaration_without_a_verifying_read_stays_unconfirmed(setup):
+    table = answers(X440)
+    table[command("mlag_ports")] = 0, REFUSED
+    row = one(setup, table, standalone=True)
+    assert reasons(row, "redundancy") == {("permission_denied", "mlag_ports"), ("unparsed", "mlag_peer")}
+    assert row["status"] == "partial"
 
 
 @pytest.mark.parametrize("copper", [False, True], ids=["optical-only", "mixed-media"])
@@ -464,14 +618,27 @@ def test_optics_skip_copper_and_report_ninth_optical_port(setup, copper):
     dom_commands = [cmd for _, cmd in setup.calls if "transceiver information detail" in cmd]
     assert dom_commands == [command("interface_transceiver", interface=port) for port in optical[:8]]
     assert [item["port"] for item in row["temperatures"] if item["kind"] == "optic"] == list(optical[:8])
-    assert {"field": "temperatures", "reason": "source_limit", "omitted_count": 1} in row["missing"]
+    # The declared ports come first; the undeclared copper port is still counted among the omitted ports.
+    omitted = 2 if copper else 1
+    assert {"field": "temperatures", "reason": "source_limit", "omitted_count": omitted} in row["missing"]
     assert row["status"] == "partial"
 
 
-def test_optics_without_media_enrollment_reports_limited_coverage(setup):
-    row = one(setup, answers(X440), interfaces=("1", "13"), optics=True)
-    assert all(item["source"]["query"] != "interface_transceiver" for item in row["reads"])
-    assert {"field": "temperatures", "reason": "source_limit", "omitted_count": 2} in row["missing"]
+def test_optics_without_media_declaration_prefers_known_cages_in_full_inventory(setup):
+    table = answers(X440)
+    interfaces = tuple(str(port) for port in range(1, 17))
+    copper = (X440 / "interface_transceiver.txt").read_text()
+    optic = (DOM / "sample_a-port13.txt").read_text()
+    for port in interfaces:
+        # Derived port IDs keep the full replay bounded while using the recorded DDMI and optical forms.
+        sample = optic.replace("Port :  13", f"Port :  {port}") if int(port) >= 13 else copper
+        table[command("interface_transceiver", interface=port)] = 0, sample
+    row = one(setup, table, interfaces=interfaces, optics=True)
+    expected = ["13", "14", "15", "16", "1", "2", "3", "4"]
+    assert [cmd for _, cmd in setup.calls if "transceiver information detail" in cmd] == [
+        command("interface_transceiver", interface=port) for port in expected]
+    assert [item["port"] for item in row["temperatures"] if item["kind"] == "optic"] == expected[:4]
+    assert {"field": "temperatures", "reason": "source_limit", "omitted_count": 8} in row["missing"]
 
 
 def test_unreachable_switch_leaves_the_other_result_complete(setup):
@@ -596,7 +763,7 @@ X440_LIVE_SECONDS = {"version": 1.421, "switch": 1.498, "ports": 2.145, "ports_r
 
 
 def test_default_call_does_not_queue_the_x440_behind_other_targets(setup, monkeypatch):
-    """The 1.0.13 integration call queued the X440 as the tenth target; its reads started 28 s into the 45 s budget
+    """An earlier default call queued the X440 as the tenth target; its reads started 28 s into the 45 s budget
     and every read after the sixth timed out. A default page now holds one parallel round, and on its own page the
     X440 completes all 16 reads within its 30-second target budget."""
     setup.configure(*(device(f"vm-{index}", 10 + index) for index in range(4)), device("x440", 20))
@@ -622,3 +789,33 @@ def test_default_call_does_not_queue_the_x440_behind_other_targets(setup, monkey
     assert [item["status"] for item in row["reads"]] == ["ok"] * len(BASE)
     assert row["status"] == "complete"
     assert now - 100.0 == pytest.approx(sum(X440_LIVE_SECONDS.values())) and now - 100.0 < model.TARGET_SECONDS
+
+
+@pytest.mark.parametrize("has_budget", [False, True])
+def test_planned_exos_exec_accepts_absent_deadline(monkeypatch, has_budget):
+    from contextlib import ExitStack
+    from threading import Event
+    from conftest import _target
+
+    auth = _target("extreme_exos", "version")
+    credential = engine.DeviceCredential(auth)
+    returned = ssh.Result(0, b"switch version\n", "", "", "")
+    calls = []
+
+    def send(*args, session, timeout_seconds, **kwargs):
+        assert isinstance(session, ssh._CommandSession)
+        assert timeout_seconds == engine._SSH_READ_TIMEOUT_SECONDS
+        calls.append(session)
+        return returned
+
+    monkeypatch.setattr(ssh, "run_command", send)
+    with ExitStack() as stack:
+        context = {"stack": stack, "credential": credential}
+        stack.callback(engine._PLANNED_EXOS_EXEC.reset, engine._PLANNED_EXOS_EXEC.set(context))
+        budget = SimpleNamespace(sessions=0, cancelled=Event()) if has_budget else None
+        stack.callback(engine._OVERVIEW_BUDGET.reset, engine._OVERVIEW_BUDGET.set(budget))
+        for _ in range(2):
+            assert engine._exec_command(auth, auth.host, "pin", credential, "show version", "extreme_exos") is returned
+        assert calls == [context["session"]] * 2
+        if budget is not None:
+            assert budget.sessions == 1

@@ -68,5 +68,10 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Live write and return on ExtremeXOS 33.6.1.14 / 33.7.1.6 (2026-11-19): A VLAN-scoped DHCP relay or pool was changed, read back and undone. switch access control X23: scoped DHCPv4 pool on ExtremeXOS VM 33.6.1.14 33.6.1.14 and lab X440-G2 33.7.1.6. The independent check account reads operational DHCP configuration and port state. Explicit lease removal needs an empty result because the CLI resets the complete pool."
+  "rollback_evidence": "Scoped DHCPv4 pool. The independent check account reads operational DHCP configuration and port state. Explicit lease removal needs an empty result because the CLI resets the complete pool. The timed UPM safeguard returns an unconfirmed change; undo applies the inverse and the check account reads the object back.",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-19", "operations": ["apply", "undo"]},
+    {"platform": "X440-G2", "version": "33.7.1.6", "date": "2026-11-19", "operations": ["apply", "undo"]}
+  ]
 }

@@ -58,6 +58,9 @@ class FortiSwitchLab(FakeFortiOS):
         if command == f"show {fortios.MANAGED_SWITCH} {SERIAL}":
             return self.port_config()
         prefix = exec_fortios.SWITCH_INFO
+        if command == f"{prefix} status":
+            return (f"Managed Switch : {SERIAL}  0\nVersion: FortiSwitch-108E v7.4.9,build0946\n"
+                    f"Serial-Number: {SERIAL}\n")
         if command == f"{prefix} trunk status {SERIAL}":
             return capture("trunk")
         if command == f"{prefix} lldp neighbors-summary {SERIAL}":
@@ -144,18 +147,27 @@ def test_port_undo_does_not_write_when_the_last_port_read_is_incomplete(tmp_path
 def test_bounce_through_mcp_proves_the_down_and_restored_states(tmp_path, monkeypatch):
     lab = FortiSwitchLab()
     runtime = make_runtime(tmp_path, lab)
+    start = lab.clock
+    runtime.monotonic = lambda: (lab.clock - start).total_seconds()
     monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
     args = arguments(table=fortios.SWITCH_BOUNCE, key=KEY, op="update", changes={"status": "down"})
     before = lab.snapshot()
     plan = call("admin_preview", args)
     assert plan["result"] == "ready" and not lab.applied_blocks
     assert plan["firmware_support"]["status"] == "tested"
+    assert not any("live verification" in check or "automated tests only" in check for check in plan["prechecks"])
     assert call("admin_apply", args)["reason_codes"] == ["plan_changed"]
     result = call("admin_apply", {**args, "expected_plan_sha256": plan["plan_sha256"]})
     assert result["result"] == "confirmed", result
-    assert result["readback"] == {"before": {"admin": "up", "link": "down"},
-                                  "down": {"admin": "down", "link": "down"},
-                                  "after": {"admin": "up", "link": "down"}}
+    assert result["readback"] == {
+        "before": {"admin": "up", "link": "down"},
+        "down": {"admin": "down", "link": "down"},
+        "after": {"admin": "up", "link": "down"},
+        "samples": {
+            "down": [{"elapsed_ms": 0, "admin": "down", "link": "down", "outcome": "accepted"}],
+            "after": [{"elapsed_ms": 0, "admin": "up", "link": "down", "outcome": "accepted"}],
+        },
+    }
     assert lab.snapshot() == before
     assert not lab.stitches
 
@@ -169,14 +181,15 @@ def test_bounce_stays_unconfirmed_when_the_switch_never_shows_down(tmp_path):
     req = ask(table=fortios.SWITCH_BOUNCE, changes={"status": "down"})
     plan = exec_fortios.preview(runtime, "lab", "port-bounce", req)
     result = exec_fortios.apply(runtime, "lab", "port-bounce", req, expected_plan_sha256=plan["plan_sha256"])
-    assert result["result"] == "reverted"
-    assert result["reason"] == "cycle effect unverified"
+    assert result["result"] == "unknown"
+    assert result["reason_codes"] == ["action_effect_unverified"]
+    assert result["device_blocked"] is True
     assert not lab.port_fields and not lab.stitches
 
 
 @pytest.mark.parametrize(("port", "protected", "code"), [
     ("port1", {}, "port_protected"),
-    ("port3", {"interface": ["port3"]}, "port_protected"),
+    ("port3", {"interface": [SERIAL + ":port3"]}, "port_protected"),
     ("port4", {"interface": [SERIAL + ":port4"]}, "port_protected"),
     ("port4", {}, "endpoint_impact_required"),
 ])
@@ -219,13 +232,16 @@ def test_scope_digest_includes_unmanaged_port_attributes():
     assert verdict["object_matches"] and verdict["result"] == "mismatch"
 
 
-def test_active_endpoint_impact_is_bound_but_cannot_authorize_a_bridge(tmp_path):
+def test_active_endpoint_impact_is_bound_and_admits_a_bridge_as_downstream_switch(tmp_path):
+    # Admin 1.0.14: a bridge neighbor on FortiLink is a downstream switch admitted by endpoint_impact
     lab = FortiSwitchLab()
     runtime = make_runtime(tmp_path, lab)
     endpoint = SERIAL + ":port4"
     req = ask(table=fortios.SWITCH_BOUNCE, key=endpoint, changes={"status": "down"}, endpoint_impact=endpoint)
     result = exec_fortios.preview(runtime, "lab", "port-bounce", req)
-    assert result["reason_codes"] == ["port_protected"]
+    assert result["result"] == "ready", result
+    assert result["cycle_state"]["downstream_switch"]
+    assert any("downstream switch" in check for check in result["prechecks"])
     # Derive a station neighbor from the captured port4 row, retaining the live column format.
     lab.lldp_override = capture("lldp").replace("BRWS", "S   ")
     result = exec_fortios.preview(runtime, "lab", "port-bounce", req)

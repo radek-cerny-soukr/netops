@@ -328,3 +328,38 @@ def test_webhook_inverse_contains_typed_mac_subtable():
         "name": key("mac"), "type": "mac",
         "macaddr": [{"macaddr": address} for address in CASES["mac"]["macaddr"]],
     }
+
+
+# ------------------------------------------------------------------------------------------- name spaces (N22 in_use)
+
+class NamedObjects(FakeFortiOS):
+    """The simulated FortiGate with a policy naming an interface, a service and a schedule, and an administrator."""
+
+    def __init__(self):
+        super().__init__()
+        self.policies["2"] = {"srcintf": "port1", "dstintf": "port2", "srcaddr": "all", "dstaddr": "srv-web",
+                              "schedule": "always", "service": "HTTP", "action": "accept", "status": "disable"}
+        self.services["web-8080"] = {"tcp-portrange": "8080"}
+
+
+@pytest.mark.parametrize("table,key,changes,used_by", [
+    (ADDRESS, "port1", {"subnet": "192.0.2.81/32"}, None),              # an interface name (table and srcintf)
+    (ADDRESS, "HTTP", {"subnet": "192.0.2.82/32"}, None),               # a service name (table and service)
+    (ADDRESS, "always", {"subnet": "192.0.2.83/32"}, None),             # a schedule named by a policy
+    ("firewall service custom", "srv-web", {"tcp-portrange": "8081"}, None),  # an address name
+    (ADDRESS, "srv-web", {"subnet": "192.0.2.84/32"}, "the address itself"),
+    (GROUP, "srv-web", {"member": ["all"]}, "an address of the same name space"),
+    ("firewall service custom", "web-8080", {"tcp-portrange": "8082"}, "the service itself"),
+    (ADDRESS, "admin-example", {"subnet": "192.0.2.85/32"}, "a table of no known name space"),
+])
+def test_a_create_name_collides_only_within_its_fortios_name_space(table, key, changes, used_by):
+    """N22 (in_use): a name that only an object or a reference of another FortiOS name space holds does not refuse
+    the create; a name of the same name space, or of a table outside every known name space, still does."""
+    snapshot = NamedObjects().snapshot().encode()
+    plan_request = request(table=table, op="create", key=key, changes=changes, request_id="in-use-%s" % key.lower())
+    if used_by is None:
+        plan = engine.build_plan("fortios", snapshot, plan_request)
+        assert plan["op"] == "create" and plan["key"] == key
+        return
+    with pytest.raises(Rejected, match="already used in the configuration"):
+        engine.build_plan("fortios", snapshot, plan_request)

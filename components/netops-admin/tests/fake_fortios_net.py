@@ -1,4 +1,4 @@
-"""Simulated FortiGate-60F 7.6.8 build3744 with system interface and router static (1.0.12 FIREWALL-ROUTING-ADMIN, verification).
+"""Simulated FortiGate-60F 7.6.8 build3744 with system interface and router static (Firewall routing admin, verification).
 
 The interface and route tables start from the anonymised `show system interface` and `show router static` of the lab
 FortiGate-60F (fixtures/fortios_7_6_8_net). Only the measured behaviour of that build is simulated (verification,

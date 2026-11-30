@@ -23,10 +23,11 @@ from netops_admin.eos import hardware_speeds as eos_speeds
 FIRMWARE = "4.36.1F"
 HOSTNAME = "host01"
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_4_36_1F"
-# 1.0.12 EOS-SWITCHPORT-ADMIN: VLAN, trunk, phone VLAN, 802.1X and UTF-8 description outputs of cEOSLab 4.36.1F (Ethernet12)
+# Eos switchport admin: VLAN, trunk, phone VLAN, 802.1X and UTF-8 description outputs of cEOSLab 4.36.1F (Ethernet12)
 EOS_SWITCHPORT_ADMIN = Path(__file__).parent / "fixtures" / "eos_eos_switchport_admin"
-# 1.0.12 EOS-PORT-MAINTENANCE: hardware, MTU, PoE and status outputs of cEOSLab 4.36.1F (Ethernet12) and the Arista EOS manual
+# Eos port maintenance: hardware, MTU, PoE and status outputs of cEOSLab 4.36.1F (Ethernet12) and the Arista EOS manual
 EOS_PORT_MAINTENANCE = Path(__file__).parent / "fixtures" / "eos_eos_port_maintenance"
+EOS_MLAG_ADMIN = Path(__file__).parent / "fixtures" / "eos_eos_mlag_admin"
 START_EPOCH = 1794781830.0  # show clock | json of the measurement (2026-11-15 22:30:30 UTC)
 
 
@@ -36,6 +37,10 @@ def fixture(name: str) -> str:
 
 def eos_switchport_admin(name: str) -> str:
     return (EOS_SWITCHPORT_ADMIN / name).read_text(encoding="utf-8")
+
+
+def eos_mlag_admin(name: str) -> str:
+    return (EOS_MLAG_ADMIN / name).read_text(encoding="utf-8")
 
 
 def eos_port_maintenance(name: str) -> str:
@@ -304,7 +309,7 @@ class FakeEos:
         raise AssertionError("unexpected configuration line %r" % line)
 
     def _eos_switchport_admin_line(self, name, words, line) -> str:
-        """1.0.12 EOS-SWITCHPORT-ADMIN: mode, trunk, phone VLAN and 802.1X lines as measured (canonical lines in running-config; a
+        """Eos switchport admin: mode, trunk, phone VLAN and 802.1X lines as measured (canonical lines in running-config; a
         missing native or phone VLAN gives the measured warning)."""
         mode_line = re.compile(r"^switchport mode ")
         if words[:2] == ["switchport", "mode"]:
@@ -331,7 +336,7 @@ class FakeEos:
         return ""
 
     def _eos_port_maintenance_line(self, name, words, line) -> str:
-        """1.0.12 EOS-PORT-MAINTENANCE: speed, mtu and poe lines with the measured refusals of cEOS 4.36.1F (fixtures/eos_eos_port_maintenance)."""
+        """Eos port maintenance: speed, mtu and poe lines with the measured refusals of cEOS 4.36.1F (fixtures/eos_eos_port_maintenance)."""
         if words[:1] == ["speed"] and len(words) >= 2:
             speeds = eos_speeds(self.hardware_answer(name), name)
             if words[1] == "auto" and len(words) == 3 and "auto" not in speeds:
@@ -508,6 +513,17 @@ class FakeEos:
             text = text.replace("MAC-based authentication: enabled", "MAC-based authentication: disabled")
         return text
 
+    def check_query_status(self, command):
+        try:
+            return 0, self.check_query(command)
+        except AccessError:
+            match = re.fullmatch(r"show poe interface (\S+)", command)
+            if match and not self.check_unreadable:
+                status, text = self.poe_answer(match[1])
+                if status:
+                    return status, text
+            raise
+
     def query_status(self, command):
         """Exit status and answer (ssh exec): a missing VLAN answers with exit status 1 (measured, eos_eos_switchport_admin)."""
         match = re.fullmatch(r"show vlan id ([0-9]+)", command)
@@ -518,6 +534,17 @@ class FakeEos:
         if match:
             self._fire()
             return self.poe_answer(match.group(1))
+        match = re.fullmatch(r"show management ssh vrf (\S+)", command)
+        if match:
+            # cEOSLab 4.36.1F (eos_eos_mlag_admin/oob-*): a VRF with its own SSH block answers its state alone, another
+            # VRF answers with exit status 1
+            self._fire()
+            line = next((item for item in self.ssh_status.splitlines()
+                         if item.startswith("SSHD status for VRF %s:" % match.group(1))), None)
+            if line is None:
+                return 1, "%% VRF %s not found under SSH management at line 1\n" % match.group(1)
+            return 0, eos_mlag_admin("oob-show-management-ssh-vrf-MGMT.txt").replace(
+                "SSHD status for VRF MGMT: enabled", line)
         return 0, self.query(command)
 
     def sessions_json(self) -> str:
@@ -587,6 +614,12 @@ class FakeEos:
             raise AccessError("check account unavailable")
         if self.check_override is not None and command in self.check_override:
             return self.check_override[command]
+        match = re.fullmatch(r"show poe interface (\S+)", command)
+        if match:
+            status, text = self.poe_answer(match.group(1))
+            if status:
+                raise AccessError("PoE read refused by the check account")
+            return text
         match = re.fullmatch(r"show dot1x interface (\S+)", command)
         if match:
             return self.dot1x_answer(match.group(1))

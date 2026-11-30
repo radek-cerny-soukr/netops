@@ -1,4 +1,7 @@
-"""Port bounce (1.0.12 junos port maintenance J11) and PoE cycle (J10) of one Junos port.
+"""Port bounce and PoE cycle (J10) of one Junos port.
+
+New requests use the shared one-shot journal. The timer-based runner below describes
+the historical operation whose records still need recovery.
 
 Both run as one journaled operation through the same admission as apply (target, enrollment, budgets, blocking, audit
 log, notification) and behind the commit confirmed safeguard of exec_junos.py. The plan is a plan of an action-only
@@ -23,13 +26,14 @@ from __future__ import annotations
 
 import json
 
-from netops_admin import audit_gate, engine, exec_junos, execute, fortios, junos, prediction
+from netops_admin import audit_gate, endpoint_neighbors, engine, exec_junos, execute, fortios, junos, oneshot, prediction
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
 BOUNCE = "port-bounce"
 POE = "poe-cycle"
 TABLES = {BOUNCE: junos.BOUNCE_TABLE, POE: junos.POE_CYCLE_TABLE}
+ACTION_CHANGES = {action: {"admin-state": "disabled"} for action in TABLES}
 OFF_WAIT_SECONDS = 10
 HOLD_SECONDS = 5
 LINK_WAIT_SECONDS = 30
@@ -87,13 +91,15 @@ def apply(runtime, device_name: str, action: str, cycle_request, *, expected_pla
     return execute._apply_counted(runtime, device_name, cycle_request, expected_plan=expected_plan, action=action)
 
 
-def _state(access, action, port) -> dict:
+def _state(access, action, port, *, check=False) -> dict:
     if action == BOUNCE:
-        row = junos.interface_row(access.check_query("show interfaces %s terse" % port), port)
+        row = junos.interface_row(exec_junos._read(access, "show interfaces %s terse" % port, query=access.check_query), port)
         if row is None:
             raise Rejected(["the switch does not report interface %s" % port], reason_codes=["port_usage_unreadable"])
         return {"admin": row["admin"], "link": row["link"]}
-    state = junos.poe_state(exec_junos._read(access, "show poe interface %s" % port), port)
+    command = "show poe interface %s" % port
+    answer = exec_junos._read(access, command, query=access.check_query if check else None)
+    state = junos.poe_state(answer, port)
     if state is None:
         raise Rejected(["port %s has no PoE controller" % port], reason_codes=["poe_not_capable"])
     return state
@@ -119,6 +125,56 @@ def _back(action, before, state) -> bool:
 
 def _shown(state) -> str:
     return "%s/%s" % ((state["admin"], state["link"]) if "admin" in state else (state["configured"], state["state"]))
+
+
+def oneshot_plan(profile, key, before):
+    off = junos.render_update(profile, key, {"admin-state": "disabled"}, [])
+    on = junos.render_update(profile, key, {}, ["admin-state"])
+    for commands in (off, on):
+        commands[-2] = 'commit comment "netops-port-action"'
+    wait = LINK_WAIT_SECONDS if profile.action == BOUNCE else POE_ON_WAIT_SECONDS
+    return oneshot.off_on_plan(profile.action, off, on, pause=HOLD_SECONDS, on_seconds=wait)
+
+
+def _action_off(action, state):
+    if action == BOUNCE:
+        return state == {"admin": "down", "link": "down"}
+    return state["configured"] == "disabled" and state["state"] in ("disabled", "off")
+
+
+def _action_restored(action, before, state):
+    return _on(action, state) and _back(action, before, state)
+
+
+def _action_ready(plan, state):
+    expected = plan["cycle_state"]
+    if plan["oneshot"]["action"] == BOUNCE:
+        return state["admin"] == "up" and state["link"] == expected["link"]
+    return state["configured"] == "enabled" and state["state"] == expected["poe"] == "powered"
+
+
+def _action_send(access, commands, spec):
+    def answered(number, answer):
+        if number == 3 and exec_junos.pending_banner(answer):
+            raise Rejected(["a Junos commit confirmed is pending"])
+
+    oneshot.send(access, commands, spec, mutation_line=len(commands) - 2, answered=answered)
+
+
+def _action_state(access, action, port):
+    return _state(access, action, port, check=True)
+
+
+def _action_link(access, action, port, state):
+    link = state["link"] if action == BOUNCE else _state(access, BOUNCE, port, check=True)["link"]
+    return endpoint_neighbors.link_flag(link, ("up",), ("down",))
+
+
+ONESHOT_DRIVER = oneshot.OffOn(
+    _action_state, _action_off, _action_restored, _action_ready, _action_send,
+    "On the console, delete the interface or PoE disable statement as shown in the on step, then commit.",
+    read_neighbors=exec_junos.port_neighbors, read_link=_action_link, neighbor_ages=exec_junos.port_neighbor_ages,
+)
 
 
 def _observe(runtime, deadline, access, action, port, wanted, seconds):

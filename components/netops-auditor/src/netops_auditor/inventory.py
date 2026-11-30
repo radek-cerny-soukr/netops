@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from netops_core import inventory as core
+from netops_core.validation import unprintable_character
 
 from .findings import FingerprintError, checked_component
 from .platforms import PLATFORMS, catalog_key
@@ -63,6 +64,11 @@ def _checked_source(where: str, channel: str, value):
             "%s: source must name the device as %shost[:port] for channel %s, got %s"
             % (where, REST_SCHEME, CHANNEL_REST, _shape(value))
         , field='inventory.devices[].auditor.source', code='https')
+    problem = unprintable_character(value) if channel == CHANNEL_REST else None
+    if problem is not None:
+        raise InventoryError(
+            "%s: source must not contain %s for channel %s" % (where, problem, CHANNEL_REST)
+        , field='inventory.devices[].auditor.source', code='control-character')
     return value
 
 
@@ -131,6 +137,13 @@ def _checked_common(where: str, channel: str, entry) -> None:
             "%s: host_key_fingerprint must pin the host key for channel %s, there is no first"
             " contact trust" % (where, CHANNEL_SSH)
         , field='inventory.devices[].host_key_fingerprint', code='pin-required')
+    if catalog_key(entry.platform) == "fortiadc" and entry.host_key is None:
+        # A FortiADC collection opens a held interactive session that verifies the enrolled public key
+        # itself (Core hostkey.pinned_line); a fingerprint alone is not enough to build that pin.
+        raise InventoryError(
+            "%s: host_key must hold the enrolled public host key matching host_key_fingerprint for"
+            " platform fortiadc over channel %s" % (where, CHANNEL_SSH)
+        , field='inventory.devices[].host_key', code='pin-required')
 
 
 def section(entry) -> AuditorSection:

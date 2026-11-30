@@ -1,4 +1,4 @@
-"""1.0.12 XE-ETHERCHANNEL (XE-M028 EtherChannel/LACP membership) on IOL-L2 XE 17.18.2 over real anonymised answers.
+"""Xe etherchannel (XE-M028 EtherChannel/LACP membership) on IOL-L2 XE 17.18.2 over real anonymised answers.
 
 The fixtures (fixtures/ios_xe_etherchannel) were captured on Cisco IOL-L2 XE 17.18.2 in GNS3 by independent CLI sessions of
 the write account and the privilege-1 check account. The raw measurements are private. The Helper anonymizer

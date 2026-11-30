@@ -1,4 +1,4 @@
-"""IOS port rates, STP detail, LACP member state, PoE detail, DOM and per-port neighbors (1.0.12 router ports).
+"""IOS port rates, STP detail, LACP member state, PoE detail, DOM and per-port neighbors.
 
 Registered next to eos_ports/exos_ports so the generic switch_read paths, filters and coverage of
 tables.py apply. Formats are those measured on IOSvL2 15.2 (rates, STP, neighbors, load-balance) and
@@ -80,8 +80,11 @@ def rates(table, text):
     rows, current, bandwidth = [], None, None
     for raw in text.splitlines():
         value = raw.strip()
-        match = re.fullmatch(r'(\S+) is (?:up|down|administratively down|reset), line protocol is (?:up|down)(?: \([\w -]+\))?', value)
+        match = port_errors.IOS_DETAIL_HEADER.fullmatch(value)
         if match:
+            if match[2] == 'deleted':
+                current = None
+                continue
             try:
                 name = t.port(match[1])
             except ValueError:

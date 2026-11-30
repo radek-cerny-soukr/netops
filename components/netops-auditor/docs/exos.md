@@ -42,10 +42,30 @@ a setting that has no line:
 
 The defaults are the lines of `show configuration detail` that `show
 configuration` leaves out, measured on ExtremeXOS 33.6.1.14 and 33.7.1.6.
+On X435-8P-4S and X440G2-12p-10G4 (33.7.1.6-patch1-11) and EXOS-VM
+(33.6.1.14), `show configuration detail cfgmgr` reports the enabled 20-minute
+CLI idle timer. The normal `show configuration cfgmgr`
+omits both timer lines at their defaults.
 The port state and broadcast limit come from `show ports configuration`
 and `show ports information detail`. A disabled port is printed as
 `disable port <ports>`. A configuration file, an unproven module or an
-unreadable version keeps such a rule as a coverage gap. STP domain
+unreadable version keeps such a rule as a coverage gap. HTTP is the
+exception: its default can only add a finding, so a file or the Admin audit
+gate applies it when the dump itself shows the whole `thttpd` module in the
+form the switches print (on all three switches `show configuration detail`
+printed `enable web http` and `show management` reported web access on TCP
+port 80). The dump shows it when every module header is an exact line
+`# Module <name> configuration.` ending in LF, every module is one of the
+modules that the measured and archived dumps of EXOS-VM 33.6.1.14, X440G2-12p-10G4
+and X435-8P-4S 33.7.1.6 print, each header appears once and in their order,
+`thttpd` is directly followed by `twamp` (the dump may end there), and the
+dump ends with LF and holds no CR or other control character. Headers inside
+a UPM profile body do not count. A dump that ends inside `thttpd`, a header
+that is forged (unknown module, other spacing or case, trailing text, CR),
+repeated or out of order, a module other than `twamp` after `thttpd`, or a
+dump without the `thttpd` module and without an HTTP command keeps the rule
+`not-evaluated` with `http-listener-unproven`. A collection with metadata
+decides only by its own proof. STP domain
 membership by the default `s0` auto-bind is not inferred: BPDU Restrict
 needs explicit `configure stpd ... add vlan ... ports` lines.
 

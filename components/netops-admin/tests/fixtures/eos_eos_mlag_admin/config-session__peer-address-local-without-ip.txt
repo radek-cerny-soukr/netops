@@ -1,0 +1,4 @@
+
+> peer-address 192.0.2.9
+
+! Local interface must have an IP address configured at line 6

@@ -36,7 +36,7 @@ import hashlib
 import ipaddress
 import re
 
-from netops_admin import ios, ios_acl, ios_save
+from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, ios, ios_acl, ios_save, oneshot
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
@@ -189,11 +189,11 @@ def _identity_prechecks(access, device, *, controller=False) -> tuple[list, dict
     return reasons, running
 
 
-def prechecks(access, device, snapshot_text, spec, *, saving=False, allow_unsaved=False) -> list:
+def prechecks(access, device, snapshot_text, spec, *, saving=False, allow_unsaved=False, port_action=False) -> list:
     try:
         reasons, _ = _identity_prechecks(access, device)
         found = pending(access)
-        if found is None and not saving:
+        if found is None and not (saving or port_action):
             ios.archive(_query(access, QUERY_ARCHIVE, "archive"))
     except Rejected as exc:
         if (saving or allow_unsaved) and exc.reason_codes == ["unspecified_refusal"]:
@@ -205,7 +205,7 @@ def prechecks(access, device, snapshot_text, spec, *, saving=False, allow_unsave
                         "global, so Admin neither starts its own nor confirms it"
                         % (found["user"], found["configured"].strftime("%H:%M:%S"), found["zone"], found["minutes"])],
                        reason_codes=["rollback_timer_pending"])
-    if saving:
+    if saving or port_action:
         return reasons
     if allow_unsaved:
         return reasons
@@ -418,7 +418,7 @@ def _read(access, command: str, what: str) -> str:
 
 
 def _in_use_prechecks(access, snapshot, plan, management_vlans, undo) -> None:
-    """1.0.12 ios static routing (IOS): an L3 interface that carries traffic of connected devices is not changed blindly.
+    """ios static routing (IOS): an L3 interface that carries traffic of connected devices is not changed blindly.
 
     A new subinterface or SVI only adds a VLAN tag or a gateway address. Disruptive changes to an existing VLAN with
     learned MACs or a subinterface with a known neighbor are refused. An active parent without discovery neighbors
@@ -488,7 +488,7 @@ def _in_use_prechecks(access, snapshot, plan, management_vlans, undo) -> None:
 
 
 def _state_prechecks(access, device, plan, snapshot_text, undo=False) -> list:
-    """1.0.12 xe static routing: a static route or an L3 interface never touches the management path: the management interface
+    """xe static routing: a static route or an L3 interface never touches the management path: the management interface
     (local address of the SSH session) and its subinterfaces are refused, and in the VRF of the management interface
     a destination or an interface address may not overlap the management subnet or the SSH client address. A default
     route through the management interface does not refuse other routes (firewall routing admin lesson); default routes themselves are
@@ -554,7 +554,7 @@ def _loopback_management_egress(access, snapshot, tcp, management):
 
 
 def _acl_checks(access, device, plan, snapshot_text, pending_interfaces=()) -> list:
-    """1.0.12 ios access control: an ACL rule list or an interface attachment never cuts the management path blindly.
+    """ios access control: an ACL rule list or an interface attachment never cuts the management path blindly.
 
     The interfaces concerned are those the ACL is attached to (or the attachment itself). An interface that carries
     the SSH sessions (or is in a management VRF) takes the change only when the inbound ACL still permits SSH from
@@ -806,7 +806,7 @@ def _port_read(read, command, what, code="port_usage_unreadable", *, xe=False):
 
 
 def poe_answer(access, key: str, *, check=False) -> dict:
-    """1.0.12 ios port maintenance: the row of port N in show power inline N (Cisco Catalyst manual layout: Interface, Admin, Oper, Power,
+    """ios port maintenance: the row of port N in show power inline N (Cisco Catalyst manual layout: Interface, Admin, Oper, Power,
     Device, Class, Max). The write account reads it before a PoE change; the check account (operational commands only,
     `netops-ro` does not read the configuration) reads it for the readback. A switch without PoE refuses the command
     (measured on IOSvL2: 'Line has invalid autocommand'); a port without a row has no PoE: poe_not_capable."""
@@ -828,7 +828,7 @@ def poe_answer(access, key: str, *, check=False) -> dict:
 
 
 def link_state(access, key: str) -> str:
-    """1.0.12 ios port maintenance: the Status column of show interfaces N status of the check account."""
+    """ios port maintenance: the Status column of show interfaces N status of the check account."""
     xe = getattr(getattr(access, "device", access), "platform", None) == "iosxe"
     text = _port_read(access.check_query, "show interfaces %s status" % key, "link status of " + key, xe=xe)
     status = ios.status_row(text, key)
@@ -837,20 +837,39 @@ def link_state(access, key: str) -> str:
     return status
 
 
+def _port_neighbor_counts(query, key, *, xe=False, require_complete=True):
+    lldp = ios.lldp_rows(_port_read(query, QUERY_LLDP, "LLDP neighbors", xe=xe),
+                        require_complete=require_complete).count(ios.short_name(key))
+    cdp = ios.cdp_rows(_port_read(query, QUERY_CDP, "CDP neighbors", xe=xe),
+                      require_complete=require_complete).count(ios.cdp_name(key))
+    return lldp, cdp
+
+
+def port_neighbors(query, key, *, counts=None, trunk=False, xe=False):
+    def normalize(name):
+        return oneshot.port_name("iosxe" if xe else "ios", name)
+
+    lldp_count, cdp_count = _port_neighbor_counts(query, key, xe=xe) if counts is None else counts
+    return cisco_endpoint_neighbors.cisco_endpoints(
+        lambda command: _port_read(query, command, "neighbor detail", xe=xe),
+        key, lldp_count, cdp_count, normalize, trunk=trunk)
+
+
 def _port_action_prechecks(access, device, plan, snapshot_text) -> list:
-    """1.0.12 ios port maintenance: port bounce (IOS-C021), PoE change (IOS-M023) and PoE cycle (IOS-M024) of one Ethernet port with the
-    protections of ios switchports: the management interface and VLAN and a port-channel member are never changed; a trunk or
-    dynamic port, an LLDP/CDP neighbor, learned MAC addresses or a connected bounce port need endpoint_impact naming the
-    port. A switch is recognised by the answer of show interfaces N switchport, not by the name of its image."""
+    """Preflight a bounce, PoE mode change or PoE cycle of one Ethernet port."""
     key, table = plan["key"], plan["table"]
     snapshot = ios.load(snapshot_text, device.firmware)
     snapshot.platform = device.platform
     if key not in snapshot.interfaces:
         raise Rejected(ios.absent(snapshot, table, key))
     xe = device.platform == "iosxe"
-    management, management_vlans = _management(access, snapshot, require_all=xe)
-    if xe:
+    oneshot_action = bool(plan.get("oneshot"))
+    management, management_vlans = _management(access, snapshot, require_all=xe or oneshot_action)
+    if xe or oneshot_action:
         management_vlans.update(_inventory_management_vlans(device))
+    if oneshot_action:
+        # An addressed SVI can route a management session even when the SSH local address is on another interface.
+        management_vlans.update(name[4:] for name in snapshot.addresses().values() if re.fullmatch(r"Vlan[0-9]+", name))
     if key in management:
         raise Rejected(["interface %s carries the management address; Admin never changes it" % key],
                        reason_codes=["port_management_interface"])
@@ -858,7 +877,10 @@ def _port_action_prechecks(access, device, plan, snapshot_text) -> list:
     poe = poe_answer(access, key) if table in ios.POE_TABLES else None  # a port without PoE is refused first
     answer = _port_read(access.query, "show interfaces %s switchport" % key, "switchport state of " + key, xe=xe)
     shown = None
+    trunk = tagged = False
     if xe and ios.refused(answer):
+        raise Rejected(["port %s does not report an enabled switchport" % key], reason_codes=["port_routed"])
+    if oneshot_action and ios.refused(answer):
         raise Rejected(["port %s does not report an enabled switchport" % key], reason_codes=["port_routed"])
     if not ios.refused(answer):
         try:
@@ -868,25 +890,37 @@ def _port_action_prechecks(access, device, plan, snapshot_text) -> list:
             raise ios.unreadable("switchport state of " + key) from None
         if shown is not None and shown["mode"] == "routed":
             raise Rejected(["port %s is a routed port, not a switch port" % key], reason_codes=["port_routed"])
+        if membership is None:
+            raise ios.unreadable("switchport state of " + key)
         names = {membership["access-vlan"], membership["voice-vlan"]}
         operational = ios.switchport_operational_mode(answer, key, xe=xe)
-        if membership["mode"] == "trunk" or operational == "trunk":
+        trunk = membership["mode"] == "trunk" or operational == "trunk"
+        tagged = trunk or membership["voice-vlan"].isdecimal()
+        if trunk:
             names |= {str(vlan) for vlan in ios.vlan_numbers(membership["allowed-vlans"])} | {membership["native-vlan"]}
         if names & management_vlans:
             raise Rejected(["port %s carries a management VLAN" % key], reason_codes=["port_management_vlan"])
-    uplink = shown is not None and (shown["mode"] != "static access" or (xe and operational == "trunk"))
-    if uplink and not impact and not xe:
+    uplink = shown is not None and (shown["mode"] != "static access"
+                                    or ((xe or oneshot_action) and operational == "trunk"))
+    if oneshot_action and uplink and not trunk:
+        raise Rejected(["port %s is treated as an uplink" % key], reason_codes=["port_uplink"])
+    # A StackWise Virtual link or dual-active detection link is configured on the interface itself.
+    if oneshot_action and (any(line.startswith("stackwise-virtual ") for line in snapshot.interface_lines(key))
+                           or oneshot.port_protected(device.platform, key, (device.audit_policy or {}).get("protected_ports", ()))):
+        raise Rejected(["port %s is a stack link or protected" % key],
+                       reason_codes=["port_protected"])
+    if not oneshot_action and uplink and not impact and not xe:
         raise Rejected(["port %s is treated as an uplink" % key], reason_codes=["port_uplink"])
     status = link_state(access, key)
-    if table == ios.BOUNCE_TABLE and status == "disabled":
-        raise Rejected(["port %s is administratively disabled; a bounce needs it enabled" % key],
+    if (oneshot_action or table == ios.BOUNCE_TABLE) and status == "disabled":
+        raise Rejected(["port %s is administratively disabled" % key],
                        reason_codes=["port_disabled"])
-    if xe and table == ios.BOUNCE_TABLE and status not in ("connected", "notconnect"):
+    if (xe or oneshot_action) and table == ios.BOUNCE_TABLE and status not in ("connected", "notconnect"):
         raise ios.unreadable("operational link status of " + key)
-    if xe and not impact and (status == "connected" or (poe is not None and poe["oper"] == "on")):
+    if xe and not oneshot_action and not impact and (status == "connected" or (poe is not None and poe["oper"] == "on")):
         raise Rejected(["port %s is active; the operation requires endpoint_impact naming the port" % key],
                        reason_codes=["endpoint_impact_required"])
-    if uplink and not impact:
+    if not oneshot_action and uplink and not impact:
         raise Rejected(["port %s is treated as an uplink" % key], reason_codes=["port_uplink"])
     state = {"link": status}
     if table in ios.POE_TABLES:
@@ -904,24 +938,36 @@ def _port_action_prechecks(access, device, plan, snapshot_text) -> list:
                 raise Rejected(["port %s has no powered device to restart (Oper %s)" % (key, poe["oper"])],
                                reason_codes=["poe_device_not_powered"])
             state["poe"] = poe["oper"]
-    lldp = ios.short_name(key) in ios.lldp_ports(_port_read(access.query, QUERY_LLDP, "LLDP neighbors", xe=xe))
-    cdp = ios.cdp_name(key) in ios.cdp_ports(_port_read(access.query, QUERY_CDP, "CDP neighbors", xe=xe))
+    counts = _port_neighbor_counts(access.query, key, xe=xe, require_complete=oneshot_action)
+    discovered = any(counts)
+    if oneshot_action:
+        count, identities = port_neighbors(access.query, key, counts=counts, trunk=trunk, xe=xe)
+        endpoint_neighbors.guard_switch(plan, count, identities, "port_uplink" if tagged else "port_lldp_neighbor")
+        if tagged and count != 1:
+            raise Rejected(["tagged port %s requires exactly one confirmed endpoint" % key], reason_codes=["port_uplink"])
+        if discovered and not impact:
+            raise Rejected(["port %s requires endpoint_impact naming the port" % key],
+                           reason_codes=["endpoint_impact_required"])
+        endpoint_neighbors.bind(plan, identities)
+        if endpoint_neighbors.approved_switch(plan):
+            plan["port_impact"]["discovery_tagged"] = trunk
     macs = 0 if shown is None else ios.learned_macs(
         _port_read(access.query, "show mac address-table interface %s" % key, "MAC address table", xe=xe), key)
     if cycle:
-        state.update(lldp=str(lldp or cdp), learned_macs=str(macs))
+        state.update(lldp=str(discovered), learned_macs=str(macs))
         plan["cycle_state"] = state
-    if (lldp or cdp) and not impact:
+    if discovered and not oneshot_action and not impact:
         raise Rejected(["port %s has an LLDP/CDP neighbor (uplink or managed device); the change is refused" % key],
                        reason_codes=["port_lldp_neighbor"])
     if macs and not impact:
         raise Rejected(["port %s has learned MAC addresses; changing a port in use is refused" % key],
                        reason_codes=["port_learned_mac"])
-    if table == ios.BOUNCE_TABLE and status == "connected" and not impact:
-        raise Rejected(["port %s has an active link; a bounce requires endpoint_impact naming the port" % key],
+    if not impact and ((table == ios.BOUNCE_TABLE and status == "connected")
+                       or (oneshot_action and table == ios.POE_CYCLE_TABLE)):
+        raise Rejected(["the active port %s requires endpoint_impact naming the port" % key],
                        reason_codes=["endpoint_impact_required"])
     plan["prechecks"].append(("endpoint impact explicitly accepted on %s (MACs %d, LLDP/CDP neighbor %s); traffic, phone "
-                              "or AP connectivity may be interrupted" % (key, macs, lldp or cdp)) if impact else
+                              "or AP connectivity may be interrupted" % (key, macs, discovered)) if impact else
                              "port %s is a free port (no LLDP/CDP neighbor, no learned MAC address) and does not carry "
                              "the management address (%s); link %s" % (key, ", ".join(sorted(management)), status))
     return []
@@ -1305,6 +1351,17 @@ def _owned(access, record, found) -> bool:
             and found["minutes"] == item.get("minutes") and found["type"] == ABSOLUTE)
 
 
+def enrollment_pending_timer(access, record) -> str | None:
+    """Identify the verified timer or prove that no timer is pending."""
+    found = pending(access)
+    if found is None:
+        return None
+    if not _owned(access, record, found):
+        raise Rejected(["the enrollment revert timer state cannot be verified: a different timer is pending"])
+    return "%s %s, %s, %d min, user %s" % (found["configured"].strftime("%Y-%m-%d %H:%M:%S"), found["zone"],
+                                          found["type"], found["minutes"], found["user"])
+
+
 def before_write(access, record, left, device):
     """None when the change may be written: the own timer is still pending (read now) and, on the monotonic clock
     of Admin, enough of it is left for the write, the readback and the confirmation margin; else the reason."""
@@ -1405,7 +1462,8 @@ def remove_safeguard(access, record, spec) -> bool:
 
 def safeguard_absent(access, record) -> bool:
     try:
-        return not _owned(access, record, pending(access))
+        found = pending(access)
+        return found is None if record.get("kind") == "enrollment" else not _owned(access, record, found)
     except Exception:
         return False
 

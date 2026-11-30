@@ -372,7 +372,7 @@ def test_unreadable_management_evidence_refuses_with_a_filter_reason(tmp_path):
     assert execute.preview(runtime, NAME, req)["reason_codes"] == ["junos_filter_readback_unreadable"]
 
 
-def test_untested_firmware_is_a_warning_not_a_block():
+def test_untested_firmware_is_not_a_block():
     text = (BASELINE + config()).replace(FIRMWARE, "27.1R1.2")
     change = plan(request("firewall-filter", KEY4, {"terms": TERMS4}), text, "27.1R1.2")
     assert change["firmware_support"]["status"] == "untested"

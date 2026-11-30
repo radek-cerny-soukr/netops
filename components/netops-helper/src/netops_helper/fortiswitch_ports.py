@@ -48,17 +48,21 @@ def parse(table, text):
             seen = set()
             continue
         speed = re.fullmatch(r'(?:full|half)-duplex, (\d+) (Mb|Gb)/s, link type is (?:auto|manual)', value)
-        counts = re.fullmatch(r'(input|output)\s*:\s*\d+ bytes, \d+ packets, (\d+) errors, (\d+) drops, \d+ oversizes', value)
+        counts = re.fullmatch(r'(input|output)\s*:\s*(\d+) bytes, \d+ packets, (\d+) errors, (\d+) drops, \d+ oversizes', value)
         if current is not None and speed and 'speed' not in seen:
             seen.add('speed')
             if table == 'interface':
                 current['speed'] = speed[1] + ('M' if speed[2] == 'Mb' else 'G')
+            else:
+                current['link_speed_bps'] = int(speed[1]) * (10**6 if speed[2] == 'Mb' else 10**9)
             continue
         if current is not None and counts and counts[1] not in seen:
             seen.add(counts[1])
             if table == 'interface_errors':
-                current['rx_errors' if counts[1] == 'input' else 'tx_errors'] = int(counts[2])
-                current['discards_in' if counts[1] == 'input' else 'discards_out'] = int(counts[3])
+                direction = counts[1] == 'input'
+                current['rx_octets' if direction else 'tx_octets'] = int(counts[2])
+                current['rx_errors' if direction else 'tx_errors'] = int(counts[3])
+                current['discards_in' if direction else 'discards_out'] = int(counts[4])
             continue
         if current is not None and any(re.fullmatch(pattern, value) for pattern in (
                 r'Interface Type is .+', r'Address is [0-9A-Fa-f:]+,(?: None loopback)?',

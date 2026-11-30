@@ -3,6 +3,9 @@ from contextlib import nullcontext
 from dataclasses import replace
 from unittest import TestCase, mock
 import json
+import os
+from pathlib import Path
+import runpy
 import unittest
 
 from netops_core.hostkey import fingerprint_of
@@ -419,6 +422,10 @@ class ConfigurationBlock(TestCase):
         import hashlib
         import inspect
         from netops_helper import configuration, proxy
+        with mock.patch.dict(os.environ):
+            os.environ.pop('NETOPS_HELPER_AUDIT_PATH', None)
+            runpy.run_path(str(Path(__file__).with_name('test_f3_unreachable_ssh.py')))
+            self.assertNotIn('NETOPS_HELPER_AUDIT_PATH', os.environ)
         self.assertIn('snapshot_id', inspect.signature(engine.config_read).parameters,
                       'H1_SNAPSHOT_PAGING_MISSING')
         configuration._SNAPSHOTS.clear()

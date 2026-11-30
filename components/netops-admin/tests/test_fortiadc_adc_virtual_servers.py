@@ -10,8 +10,8 @@ from test_fortiadc_adc_pool_members import Wire
 
 FIXTURES = Path(__file__).with_name("fixtures") / "fortiadc_adc_virtual_servers"
 CLIENT = "192.0.2.100"
-SMTP = "LAB_VS_SMTP"
-HTTPS = "LAB_VS_HTTPS"
+SMTP = "LAP_VS_CHAR"
+HTTPS = "LAP_VS_BRAVO"
 SOURCE = {"source-ip": CLIENT}
 WAF_CLIENT = "192.0.2.249"
 WAF_RELEASE = f"execute waf block-ip release vs-name {HTTPS} ip {WAF_CLIENT}"
@@ -188,7 +188,7 @@ def test_apply_rechecks_rows_before_clear_and_restores_only_its_filter(tmp_path,
     assert not wire.selected
 
 
-def test_firmware_warning_preserves_a_ready_preview(tmp_path):
+def test_untested_firmware_preserves_a_ready_preview(tmp_path):
     wire = ClearWire("session")
     wire.answers["get system status"] = wire.answers["get system status"].replace("v7.6.7", "v7.6.8")
     runtime = make_runtime(tmp_path, wire)

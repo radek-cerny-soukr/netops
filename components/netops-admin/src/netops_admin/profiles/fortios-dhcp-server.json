@@ -7,6 +7,9 @@
   "exact_versions": true,
   "provisional": true,
   "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-23", "operations": ["apply", "undo", "rollback"]}
+  ],
   "ops": [
     "create",
     "update",
@@ -152,7 +155,7 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Verified live through Admin on the FortiGate-60F 7.6.8 build3744: create with status disable on a test VLAN, update to status enable with endpoint_impact, readback by the check account and undo of both (the undo of the create deletes the disabled server without ranges); the safeguard returned an interrupted status change at its expiry and admin recover settled it as reverted.",
+  "rollback_evidence": "A server is created with status disable; status enable is an update with endpoint_impact. The check account reads the server back, and the undo of a create deletes the disabled server without ranges. The timed safeguard returns an interrupted status change at its expiry, and admin recover settles the result.",
   "table_scoped_key": true,
   "create_values": {
     "status": "disable"

@@ -18,7 +18,7 @@ import pytest
 from netops_auditor import cli, collect, fortios_audit
 from netops_core.session import fortinet_session
 from test_channel_events_on_failure import (
-    CONSOLE, DEVICE, DUMP, HOST, IDENTITY, KEY_BLOB, KEY_PIN, PREFLIGHT, SHOW, STATUS, TENANT, Credential,
+    CONSOLE, DEVICE, DUMP, HOST, IDENTITY, KEY_BLOB, KEY_PIN, LOGIN, PREFLIGHT, SHOW, STATUS, TENANT, Credential,
     targeted, write_inventory, write_vault,
 )
 
@@ -26,6 +26,8 @@ from test_channel_events_on_failure import (
 ROUTES = Path(__file__).resolve().parents[2] / (
     "netops-admin/tests/fixtures/fortios_7_6_8_net/show-router-static__baseline.txt"
 )
+READBACKS = Path(__file__).parent / "fixtures" / "fortios-taxonomy"
+LDAP_COMMAND = "show full-configuration user ldap"
 PUBLIC_KEY = "ssh-ed25519 " + KEY_BLOB
 FAKE_CLIENT = r"""
 from pathlib import Path
@@ -86,11 +88,12 @@ for line in sys.stdin.buffer:
 """
 
 
-def _fake_client(tmp_path, monkeypatch, console, snapshot):
+def _fake_client(tmp_path, monkeypatch, console, snapshot, *, readbacks=None):
     log = tmp_path / "client.log"
     answers = {"get system status": IDENTITY, "get system console": console, "show": snapshot}
     answers.update({step.command: targeted(snapshot or b"", step.command)
                     for step in fortios_audit.SSH_STEPS if step.command not in answers})
+    answers.update(readbacks or {})
     script = (
         f"#!{sys.executable}\nLOG = {str(log)!r}\nKEY_LINE = {f'{HOST} {PUBLIC_KEY}'!r}\n"
         f"ANSWERS = {answers!r}\n" + FAKE_CLIENT
@@ -132,7 +135,10 @@ def test_collect_starts_one_ssh_and_no_scan(tmp_path, monkeypatch, capsys, stand
     start = routes.index(b"config router static\n")
     end = routes.index(b"\nend\n", start) + len(b"\nend\n")
     snapshot = DUMP.encode() + routes[start:end]
-    log = _fake_client(tmp_path, monkeypatch, console, snapshot)
+    admin_command = "show full-configuration system admin"
+    admin = (READBACKS / "admin-full.conf").read_bytes()
+    ldap = (READBACKS / "ldap-empty-full.conf").read_bytes()
+    log = _fake_client(tmp_path, monkeypatch, console, snapshot, readbacks={admin_command: admin, LDAP_COMMAND: ldap})
     code, actual_rows = _cli_collect(tmp_path, host_key=PUBLIC_KEY)
     out, err = capsys.readouterr()
     assert (code, err) == (cli.EXIT_OK, "")
@@ -143,6 +149,8 @@ def test_collect_starts_one_ssh_and_no_scan(tmp_path, monkeypatch, capsys, stand
         _event(SHOW, "ok", snapshot),
     ]
     assert len(actual_rows) == len(fortios_audit.SSH_STEPS)
+    assert _event(f"{LOGIN}@{HOST} {admin_command}", "ok", admin) in actual_rows
+    assert _event(f"{LOGIN}@{HOST} {LDAP_COMMAND}", "ok", ldap) in actual_rows
     assert log.read_text().splitlines() == ["ssh", *[
         "command: " + step.command for step in fortios_audit.SSH_STEPS
     ]]
@@ -172,7 +180,11 @@ def test_disconnect_on_show_preserves_the_preflight_event(tmp_path, monkeypatch,
 @pytest.mark.parametrize("standard", (True, False), ids=("standard", "more"))
 def test_collection_leaves_the_borrowed_session_open(tmp_path, monkeypatch, standard):
     console = CONSOLE if standard else CONSOLE.replace(b": standard", b": more")
-    log = _fake_client(tmp_path, monkeypatch, console, DUMP.encode())
+    readbacks = {
+        "show full-configuration system admin": (READBACKS / "admin-full.conf").read_bytes(),
+        LDAP_COMMAND: (READBACKS / "ldap-empty-full.conf").read_bytes(),
+    }
+    log = _fake_client(tmp_path, monkeypatch, console, DUMP.encode(), readbacks=readbacks)
     target = SimpleNamespace(platform="fortios", address=HOST, port=22,
                              host_key_fingerprint=KEY_PIN, host_key=PUBLIC_KEY)
     credential = Credential()
@@ -182,6 +194,15 @@ def test_collection_leaves_the_borrowed_session_open(tmp_path, monkeypatch, stan
         snapshot, events = collect.collect_ssh(*args, session=opened)
         assert snapshot.text == DUMP
         assert [event.outcome for event in events] == ["ok"] * len(commands)
+        # The full readbacks reach the visibility metadata and the effective tree.
+        metadata = snapshot.metadata
+        assert metadata.visibility(fortios_audit.ADMIN) == fortios_audit.VERIFIED
+        assert metadata.visibility("user ldap") == fortios_audit.VERIFIED
+        effective = fortios_audit.effective_tree(metadata.tree, SimpleNamespace(snapshot=metadata))
+        account = effective.section(fortios_audit.ADMIN).entries["netadmin"]
+        assert account.value("remote-auth") == "disable"
+        assert metadata.tree.section(fortios_audit.ADMIN).entries["netadmin"].value("remote-auth") is None
+        assert effective.section("user ldap") is not None and not effective.section("user ldap").entries
         assert opened.run("get system console").stdout == console
         commands.append("command: get system console")
     assert log.read_text().splitlines() == ["ssh", *commands]

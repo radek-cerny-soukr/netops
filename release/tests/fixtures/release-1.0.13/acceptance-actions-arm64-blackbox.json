@@ -1,0 +1,95 @@
+{
+ "schema": "netops-acceptance-blackbox/1",
+ "url": "https://localhost:8443/mcp",
+ "summary": {
+  "PASS": 14
+ },
+ "checks": [
+  {
+   "check": "plain-http-refused",
+   "spec": "F12",
+   "status": "PASS",
+   "detail": "plain HTTP failed: RemoteDisconnected"
+  },
+  {
+   "check": "system-trust-rejects",
+   "spec": "F13",
+   "status": "PASS",
+   "detail": "system trust store rejects the server: unable to get local issuer certificate"
+  },
+  {
+   "check": "hostname-verified",
+   "spec": "F13",
+   "status": "PASS",
+   "detail": "address 127.0.0.1 not covered by the certificate is rejected"
+  },
+  {
+   "check": "legacy-tls-refused-TLSv1.1",
+   "spec": "F12",
+   "status": "PASS",
+   "detail": "TLSv1.1 refused: SSLEOFError"
+  },
+  {
+   "check": "legacy-tls-refused-TLSv1",
+   "spec": "F12",
+   "status": "PASS",
+   "detail": "TLSv1 refused: SSLEOFError"
+  },
+  {
+   "check": "auth-no-token",
+   "spec": "F12/F14",
+   "status": "PASS",
+   "detail": "HTTP 401"
+  },
+  {
+   "check": "auth-wrong-token",
+   "spec": "F12/F14",
+   "status": "PASS",
+   "detail": "HTTP 401"
+  },
+  {
+   "check": "auth-empty-token",
+   "spec": "F12/F14",
+   "status": "PASS",
+   "detail": "HTTP 401"
+  },
+  {
+   "check": "auth-token-in-query",
+   "spec": "F12/F14",
+   "status": "PASS",
+   "detail": "HTTP 401"
+  },
+  {
+   "check": "auth-token-in-query-access_token",
+   "spec": "F12/F14",
+   "status": "PASS",
+   "detail": "HTTP 401"
+  },
+  {
+   "check": "ca-name-constraints",
+   "spec": "F13",
+   "status": "PASS",
+   "detail": "critical name constraints: 1 permitted DNS subtree(s); all IPv4 addresses excluded: True; all IPv6 addresses excluded: True"
+  },
+  {
+   "check": "ca-pathlen-zero",
+   "spec": "F13",
+   "status": "PASS",
+   "detail": "CA:TRUE, pathlen:0"
+  },
+  {
+   "check": "leaf-certificate",
+   "spec": "F13",
+   "status": "PASS",
+   "detail": "7 days, TLSv1.3, SAN contains localhost"
+  },
+  {
+   "check": "mcp-initialize-and-list",
+   "spec": "F12",
+   "status": "PASS",
+   "detail": "server NetOps, 50 tools"
+  }
+ ],
+ "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+ "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
+}

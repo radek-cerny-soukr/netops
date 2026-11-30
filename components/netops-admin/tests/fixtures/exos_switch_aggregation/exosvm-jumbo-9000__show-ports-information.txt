@@ -1,0 +1,33 @@
+                                        ELSM/
+Port      Flags               Link       OAM/   Link Num  Num   Num Jumbo QOS     Load
+                              State     MACsec   UPS STP VLAN Proto  Size profile Master
+========================================================================================
+1         Em------e--fMB----- active    - / -/ -   1   0    2     0  9000 none
+2         Em------e--fMB----- active    - / -/ -   1   0    1     1  9000 none
+3         Ew------e--fMB----- active    - / -/ -   1   0    2     0  9000 none
+4         Em------e--fMB----- active    - / -/ -   1   0    1     1  9000 none
+5         Em-lr---e--fMB--G-- active    - / -/ -   2   0    1     1  9000 none    5 r
+6         Em------e--fMB----- active    - / -/ -   1   1    1     1  9000 none
+7         Em------e--fMB----- active    - / -/ -   1   1    1     1  9000 none
+8         Em------e--fMB----- ready     - / -/ -   0   1    1     1  9000 none
+9         Em------e--fMB----- ready     - / -/ -   0   1    1     1  9000 none
+10        Em------e--fMB----- ready     - / -/ -   0   1    1     1  9000 none
+11        Em------e--fMB----- ready     - / -/ -   0   1    1     1  9000 none
+port-des> Em------e--fMB----- ready     - / -/ -   0   0    1     0  9000 none
+========================================================================================
+> indicates Port Display Name truncated past 8 characters
+Flags : a - Load Sharing Algorithm address-based,
+        B - Broadcast Flooding Enabled,
+        D - Port Disabled, e - Extreme Discovery Protocol Enabled,
+        E - Port Enabled, f - Unicast Flooding Enabled,
+        G - MLAG Enabled, i - Isolation,
+        j - Jumbo Frame Enabled, l - Load Sharing Enabled,
+        L - Extreme Link Status Monitoring Enabled,
+        m - MACLearning Enabled, M - Multicast Flooding Enabled,
+        n - Ingress TOS Enabled, o - Dot1p Replacement Enabled,
+        O - Ethernet OAM Enabled, p - Load Sharing Algorithm port-based,
+        P - Software redundant port(Primary),
+        r - Load Sharing Algorithm round-robin,
+        R - Software redundant port(Redundant),
+        s - diffserv Replacement Enabled, S - MACsec Enabled,
+        v - Vman Enabled

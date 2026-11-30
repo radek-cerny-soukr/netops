@@ -1,6 +1,6 @@
-show load-balance virtual-server LAB_VS_HTTPS
+show load-balance virtual-server LAP_VS_BRAVO
 config load-balance virtual-server
-  edit "LAB_VS_HTTPS"
+  edit "LAP_VS_BRAVO"
     set type l7-load-balance
     set interface port2
     set ip 203.0.113.10

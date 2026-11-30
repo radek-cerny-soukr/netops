@@ -1,0 +1,86 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": false,
+  "table": "wireless-controller vap",
+  "ops": [
+    "create",
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$",
+  "attributes": {
+    "ssid": {
+      "type": "text",
+      "max_length": 32,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,31}$",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": false
+    },
+    "security": {
+      "type": "text",
+      "max_length": 19,
+      "pattern": "^(wpa2-only-personal|wpa3-sae|wpa3-sae-transition)$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "pmf": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^(disable|enable|optional)$",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "default": "disable"
+    },
+    "schedule": {
+      "type": "text",
+      "max_length": 35,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,34}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "default": "always"
+    },
+    "passphrase-ref": {
+      "type": "secret-ref",
+      "writes": "passphrase",
+      "length": [
+        8,
+        64
+      ],
+      "alphabet": "wpa-passphrase",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "sae-password-ref": {
+      "type": "secret-ref",
+      "writes": "sae-password",
+      "length": [
+        8,
+        63
+      ],
+      "alphabet": "fortios-printable",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "rollback_evidence": "A secret-create creates an unassigned VAP (no wtp-profile and no override of a wtp names it). Both accounts read the encrypted credentials for the selected security mode. Undo removes the VAP and its derived interface only while their identities still match the create and nothing names them. Security mode and credentials never change."
+}

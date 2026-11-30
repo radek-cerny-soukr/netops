@@ -8,6 +8,9 @@ import ipaddress
 import json
 import re
 
+from netops_core.port_protection import EXOS_PORT as PORT, valid_protected_port
+from netops_core.port_protection import vlan_identifier
+
 from .engine import EVALUATED, NOT_EVALUATED, UNSUPPORTED, check
 from .inputs import InputError, read_regular
 from .platforms import PLATFORMS
@@ -30,9 +33,12 @@ RULES = {
         "port-description": ("low", "ports"),
     },
 }
+PORT_PROTECTION_PLATFORMS = frozenset({"eos", "junos", "ios", "iosxe", "nxos"})
+PORT_PROTECTION_FIELDS = {"protected_ports", "management_vlans"}
 POLICY_FIELDS = {
-    "fortios": {"address_networks", "dhcp_networks", "protected_groups"},
+    "fortios": {"address_networks", "dhcp_networks", "protected_groups", "protected_ports"},
     "exos": {"vlan_tags", "port_vlans", "protected_ports", "management_vlans", "description_glob"},
+    **dict.fromkeys(PORT_PROTECTION_PLATFORMS, PORT_PROTECTION_FIELDS),
 }
 MAX_POLICY_BYTES = 262144
 POLICY_FIELD = {"address-policy": "address_networks", "vlan-policy": "vlan_tags",
@@ -41,7 +47,6 @@ POLICY_NOT_CONFIGURED = "policy-not-configured"
 SCOPE_REASON = "fortios.scope.vdom-unsupported"
 FACTORY_ADDRESSES = {"all": ipaddress.IPv4Network("0.0.0.0/0"), "none": ipaddress.IPv4Network("0.0.0.0/32")}
 RESERVED_VLANS = {"default": "1", "mgmt": None}
-PORT = r"[1-9][0-9]{0,3}(?::[1-9][0-9]{0,3})?"
 ALL_PORTS = "all"
 MEMBERSHIP_LIST = "membership-list"
 MEMBERSHIP_FORM = "membership-form"
@@ -67,9 +72,9 @@ def _require(ok, message):
         raise PolicyError(message)
 
 
-def _names(value):
+def _names(value, pattern=r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}"):
     return isinstance(value, list) and len(value) <= 4096 and all(
-        isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", item)
+        isinstance(item, str) and re.fullmatch(pattern, item)
         for item in value
     ) and len(value) == len(set(value))
 
@@ -86,17 +91,31 @@ def _networks(value):
 
 
 def validate_policy(data, platform):
-    _require(platform in RULES, "unsupported policy platform")
+    _require(platform in POLICY_FIELDS, "unsupported policy platform")
     _require(isinstance(data, dict), "policy must be an object")
     _require(set(data) <= {"version", "platform", "required_rules"} | POLICY_FIELDS[platform],
              "unknown policy fields")
     _require(type(data.get("version")) is int and data["version"] == 1, "policy version must be 1")
     _require(data.get("platform") == platform, "policy platform mismatch")
     required = data.get("required_rules", [])
-    _require(_names(required) and set(required) <= set(RULES[platform]), "unknown required rules")
-    for field in ("protected_groups", "protected_ports", "management_vlans"):
-        if field in data:
-            _require(_names(data[field]), "invalid protected object list")
+    _require(_names(required) and set(required) <= RULES.get(platform, {}).keys(), "unknown required rules")
+    if "protected_ports" in data:
+        protected = data["protected_ports"]
+        problem = "invalid protected port list"
+        if platform == "fortios":
+            problem += "; FortiOS protected_ports requires a nonempty list of unique FortiSwitch SERIAL:portN keys"
+        _require(isinstance(protected, list) and 0 < len(protected) <= 4096
+                 and all(isinstance(port, str) and len(port) <= 128 and valid_protected_port(platform, port)
+                         for port in protected)
+                 and len(set(protected)) == len(protected), problem)
+    if "management_vlans" in data:
+        vlans = data["management_vlans"]
+        _require(isinstance(vlans, list) and 0 < len(vlans) <= 4096, "invalid management VLAN list")
+        vlans = [_management_vlan(vlan, platform) for vlan in vlans]
+        _require(len(set(vlans)) == len(vlans), "duplicate management VLAN")
+        data = {**data, "management_vlans": vlans}
+    if "protected_groups" in data:
+        _require(_names(data["protected_groups"]), "invalid protected object list")
     if "address_networks" in data:
         _networks(data["address_networks"])
     if "dhcp_networks" in data:
@@ -115,7 +134,7 @@ def validate_policy(data, platform):
         mapping = data["port_vlans"]
         _require(isinstance(mapping, dict) and len(mapping) <= 4096, "invalid port_vlans")
         for port, modes in mapping.items():
-            _require(isinstance(port, str) and re.fullmatch(r"[1-9][0-9]{0,3}(?::[1-9][0-9]{0,3})?", port),
+            _require(isinstance(port, str) and re.fullmatch(PORT, port),
                      "invalid policy port")
             _require(isinstance(modes, dict) and set(modes) == {"tagged", "untagged"}
                      and all(_names(names) for names in modes.values()), "invalid port VLAN allowlist")
@@ -123,6 +142,20 @@ def validate_policy(data, platform):
         _require(isinstance(data["description_glob"], str) and 0 < len(data["description_glob"]) <= 128,
                  "description_glob must be a bounded glob")
     return json.loads(json.dumps(data))
+
+
+def _management_vlan(value, platform):
+    if platform == "exos":
+        _require(isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", value),
+                 "invalid management VLAN name")
+        return value
+    if type(value) is int or (isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}", value)):
+        number = int(value)
+        _require(_vlan(number), "invalid management VLAN ID")
+        return vlan_identifier(number)
+    _require(platform == "junos" and isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,62}", value)
+             and value.casefold() not in {"all", "none"}, "invalid management VLAN name")
+    return vlan_identifier(value)
 
 
 def _read_policy(path):

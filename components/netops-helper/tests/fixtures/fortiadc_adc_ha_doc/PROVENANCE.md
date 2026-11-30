@@ -11,4 +11,4 @@ All three files must pass tests/support/anonymize_fixture.py.
 Truncated/unknown replies in the tests are deliberate corruptions of these excerpts.
 No live HA pair was changed or tested by adc ha.
 
-Integration 461 (2026-11-17): the fixture files were renamed from `*.txt` to `*.out` (repository convention; contents unchanged).
+2026-11-17: the fixture files were renamed from `*.txt` to `*.out` (repository convention; contents unchanged).

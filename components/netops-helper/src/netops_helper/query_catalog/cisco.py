@@ -168,14 +168,14 @@ IOS_QUERIES.update(_IOS_PORT_QUERIES)
 
 
 # router security: scoped forwarding lookups and operational security reads on classic IOS.
-_G55_MAC = {"mac": Slot(None, "mac_literal")}
-_G55_HOST = {"address": Slot(None, "ipv4_neighbor")}
-IOS_G55_QUERIES = {
-    "mac_table_address": Query("show mac address-table address {mac}", _G55_MAC, "Show forwarding entries for one MAC address."),
+_IOS_SECURITY_MAC = {"mac": Slot(None, "mac_literal")}
+_IOS_SECURITY_HOST = {"address": Slot(None, "ipv4_neighbor")}
+IOS_SECURITY_QUERIES = {
+    "mac_table_address": Query("show mac address-table address {mac}", _IOS_SECURITY_MAC, "Show forwarding entries for one MAC address."),
     "mac_table_interface": Query("show mac address-table interface {interface}", CISCO_IOS_SWITCHPORT, "Show forwarding entries on one enrolled port."),
     "mac_table_vlan": Query("show mac address-table vlan {vlan_id}", VLAN_ID, "Show forwarding entries in one VLAN."),
-    "arp_lookup": Query("show ip arp {address}", _G55_HOST, "Show the default IPv4 ARP entry for one address. An empty output means no entry was reported.", empty_allowed=True),
-    "arp_lookup_vrf": Query("show ip arp vrf {vrf} {address}", {**_VRF, **_G55_HOST}, "Show one IPv4 ARP entry in an enrolled VRF. An empty output means no entry was reported.", empty_allowed=True),
+    "arp_lookup": Query("show ip arp {address}", _IOS_SECURITY_HOST, "Show the default IPv4 ARP entry for one address. An empty output means no entry was reported.", empty_allowed=True),
+    "arp_lookup_vrf": Query("show ip arp vrf {vrf} {address}", {**_VRF, **_IOS_SECURITY_HOST}, "Show one IPv4 ARP entry in an enrolled VRF. An empty output means no entry was reported.", empty_allowed=True),
     "arp_table_vrf": Query("show ip arp vrf {vrf}", _VRF, "Show the IPv4 ARP cache in an enrolled VRF. An empty output means no entries were reported.", high_volume=True, empty_allowed=True),
     "ipv6_neighbors_interface": Query("show ipv6 neighbors {interface}", _ROUTING_INTERFACE, "Show IPv6 neighbors on one enrolled interface. An empty output means no neighbors were reported.", empty_allowed=True),
     "ipv6_neighbors_vrf": Query("show ipv6 neighbors vrf {vrf}", _VRF, "Show IPv6 neighbors in one enrolled VRF. An empty output means no neighbors were reported.", high_volume=True, empty_allowed=True),
@@ -183,7 +183,7 @@ IOS_G55_QUERIES = {
     "ipv4_access_lists": Query("show ip access-lists", NO_SLOTS, "Show IPv4 ACL rules and reported hit counters. An empty output means no lists were reported.", high_volume=True, empty_allowed=True),
     "ipv6_access_lists": Query("show ipv6 access-list", NO_SLOTS, "Show IPv6 ACL rules and reported hit counters. An empty output means no lists were reported.", high_volume=True, empty_allowed=True),
     "dhcp_server_bindings": Query("show ip dhcp binding", NO_SLOTS, "Show local DHCP server leases and expiration times.", high_volume=True),
-    "dhcp_server_binding_address": Query("show ip dhcp binding {address}", _G55_HOST, "Look up a local DHCP server lease by IPv4 address."),
+    "dhcp_server_binding_address": Query("show ip dhcp binding {address}", _IOS_SECURITY_HOST, "Look up a local DHCP server lease by IPv4 address."),
     "dhcp_server_pools": Query("show ip dhcp pool", NO_SLOTS, "Show DHCP pool capacity, leased addresses and excluded addresses. An empty output means no pools were reported.", high_volume=True, empty_allowed=True),
     "dhcp_server_conflicts": Query("show ip dhcp conflict", NO_SLOTS, "Show IPv4 address conflicts detected by the local DHCP server.", high_volume=True),
     "dhcp_server_statistics": Query("show ip dhcp server statistics", NO_SLOTS, "Show DHCP server counters for bindings and received and sent messages."),
@@ -197,7 +197,7 @@ IOS_G55_QUERIES = {
     "arp_inspection_statistics": Query("show ip arp inspection statistics", NO_SLOTS, "Show per-VLAN Dynamic ARP Inspection forwarding, drops and validation counters.", high_volume=True),
     "ip_source_guard": Query("show ip verify source", NO_SLOTS, "Show IP Source Guard filter modes and bindings.", high_volume=True),
 }
-IOS_QUERIES.update(IOS_G55_QUERIES)
+IOS_QUERIES.update(IOS_SECURITY_QUERIES)
 
 
 IOS_XE_QUERIES: dict[str, Query] = {
@@ -271,7 +271,7 @@ IOS_XE_HEALTH_READS = {
 }
 IOS_XE_QUERIES.update(IOS_XE_HEALTH_READS)
 
-IOS_G54_QUERIES = {
+IOS_HEALTH_READS = {
     **{name: replace(query) for name, query in IOS_XE_HEALTH_READS.items() if name != XE_LOG_HISTORY},
     XE_LOG_HISTORY: replace(
         IOS_XE_HEALTH_READS[XE_LOG_HISTORY],
@@ -279,7 +279,7 @@ IOS_G54_QUERIES = {
         slots={**XE_LOG_SLOTS, **CISCO_IOS_INTERFACE},
     ),
 }
-IOS_QUERIES.update(IOS_G54_QUERIES)
+IOS_QUERIES.update(IOS_HEALTH_READS)
 
 
 # xe routing: verified read-only IOS XE routing diagnostics.
@@ -323,7 +323,7 @@ IOS_XE_PROBE_QUERIES = {
 IOS_XE_QUERIES.update(IOS_XE_PROBE_QUERIES)
 
 # router diagnostics: operational QoS, NAT, and VPN. Catalyst MLS counters are a separate IOS read.
-IOS_G57_SHARED = {
+IOS_XE_SHARED_QOS_NAT_VPN = {
     "qos_policy": Query("show policy-map interface {interface}", _ROUTING_INTERFACE,
                         "Show per-class QoS traffic, queue depth and drops on one enrolled interface. An empty output means no attached policy.",
                         high_volume=True, empty_allowed=True),
@@ -340,14 +340,14 @@ IOS_G57_SHARED = {
     "ipsec_sa": Query("show crypto ipsec sa", NO_SLOTS, "Show IPsec selectors, packet counters and installed SAs.",
                       high_volume=True),
 }
-IOS_G57_QUERIES = {
-    **IOS_G57_SHARED,
+IOS_QOS_NAT_VPN_QUERIES = {
+    **IOS_XE_SHARED_QOS_NAT_VPN,
     "qos_queues": Query("show mls qos interface {interface} statistics", CISCO_IOS_PHYSICAL_INTERFACE,
                         "Show egress queue and policer counters on one enrolled port on supported Catalyst switches.",
                         high_volume=True),
 }
-IOS_QUERIES.update(IOS_G57_QUERIES)
-IOS_XE_QUERIES.update({name: replace(query) for name, query in IOS_G57_SHARED.items()})
+IOS_QUERIES.update(IOS_QOS_NAT_VPN_QUERIES)
+IOS_XE_QUERIES.update({name: replace(query) for name, query in IOS_XE_SHARED_QOS_NAT_VPN.items()})
 # xe diagnostics: Catalyst IOS XE reports hardware queue statistics through FED.
 IOS_XE_QUERIES["qos_queues"] = Query(
     "show platform hardware fed switch active qos queue stats interface {interface}",
@@ -369,21 +369,21 @@ IOS_XE_PORT_QUERIES["etherchannel_detail"] = Query(
 IOS_XE_QUERIES.update(IOS_XE_PORT_QUERIES)
 
 # xe security shares the IOS forwarding and security commands except for IOS XE access sessions.
-IOS_XE_G73_QUERIES = {
-    **{name: replace(query) for name, query in IOS_G55_QUERIES.items()},
-    "mac_table_interface": replace(IOS_G55_QUERIES["mac_table_interface"], slots=CISCO_XE_SWITCHPORT),
-    "port_security_interface": replace(IOS_G55_QUERIES["port_security_interface"], slots=CISCO_XE_PHYSICAL_INTERFACE),
+XE_SECURITY_QUERIES = {
+    **{name: replace(query) for name, query in IOS_SECURITY_QUERIES.items()},
+    "mac_table_interface": replace(IOS_SECURITY_QUERIES["mac_table_interface"], slots=CISCO_XE_SWITCHPORT),
+    "port_security_interface": replace(IOS_SECURITY_QUERIES["port_security_interface"], slots=CISCO_XE_PHYSICAL_INTERFACE),
     "authentication_sessions_interface": replace(
-        IOS_G55_QUERIES["authentication_sessions_interface"],
+        IOS_SECURITY_QUERIES["authentication_sessions_interface"],
         command="show access-session interface {interface} details",
         slots=CISCO_XE_PHYSICAL_INTERFACE,
     ),
-    "dot1x_interface": replace(IOS_G55_QUERIES["dot1x_interface"], slots=CISCO_XE_PHYSICAL_INTERFACE),
-    "ip_source_guard": replace(IOS_G55_QUERIES["ip_source_guard"], empty_allowed=True),
+    "dot1x_interface": replace(IOS_SECURITY_QUERIES["dot1x_interface"], slots=CISCO_XE_PHYSICAL_INTERFACE),
+    "ip_source_guard": replace(IOS_SECURITY_QUERIES["ip_source_guard"], empty_allowed=True),
 }
-IOS_XE_QUERIES.update(IOS_XE_G73_QUERIES)
+IOS_XE_QUERIES.update(XE_SECURITY_QUERIES)
 
-NXOS_G95_QUERIES = frozenset({
+NXOS_MANAGEMENT_QUERIES = frozenset({
     "dns_hosts", "snmp_statistics", "snmp_engine_id", "aaa_authentication",
     "radius_statistics", "tacacs_statistics", "users", "ssh_server", "configuration_sessions",
 })
@@ -470,7 +470,7 @@ _NXOS_LOG_FILTERS = {
     "end_date": Slot(None, "log_date"), "end_time": Slot(None, "log_time"),
     "severity": Slot(None, "log_severity"), **CISCO_NXOS_INTERFACE,
 }
-NXOS_G93_QUERIES = {
+NXOS_OPERATIONAL_QUERIES = {
     "processes_cpu": Query("show processes cpu", NO_SLOTS, "Show process CPU and five-second, one-minute and five-minute CPU utilization.", high_volume=True),
     NXOS_LOG_HISTORY: Query(
         "show logging last {count}", {"count": Slot(None, "nxos_log_count"), **_NXOS_LOG_FILTERS},
@@ -484,7 +484,7 @@ NXOS_G93_QUERIES = {
     "vrrpv3_detail": Query("show vrrpv3 detail", NO_SLOTS, "Show VRRPv3 state, timers, transitions and tracked objects; empty output means no VRRPv3 groups were reported.", high_volume=True, empty_allowed=True),
     "object_tracking": Query("show track", NO_SLOTS, "Show tracked objects, their reported state and consumers; empty output means no tracked objects were reported.", high_volume=True, empty_allowed=True),
 }
-NXOS_QUERIES.update(NXOS_G93_QUERIES)
+NXOS_QUERIES.update(NXOS_OPERATIONAL_QUERIES)
 NXOS_QUERIES["ntp_associations"] = Query(
     "show ntp peer-status", NO_SLOTS, "Show NTP peer selection, stratum, reachability and delay; empty output means no peer state was reported.", empty_allowed=True,
 )
@@ -571,7 +571,7 @@ NXOS_QUERIES.update({
 _NX_IPV4_NEIGHBOR = {"address": Slot(None, "ipv4_neighbor")}
 _NX_IPV6_NEIGHBOR = {"address": Slot(None, "ipv6_neighbor")}
 _NX_ACL_NAME = {"name": Slot(None, "nxos_acl_name")}
-NXOS_G94_QUERIES = {
+NXOS_FORWARDING_QUERIES = {
     "mac_table_address": Query("show mac address-table address {mac}", {"mac": Slot(None, "mac_literal")}, "Show forwarding entries for one MAC address."),
     "mac_table_vlan": Query("show mac address-table vlan {vlan_id}", VLAN_ID, "Show forwarding entries in one VLAN.", high_volume=True),
     "arp_lookup": Query("show ip arp {address}", _NX_IPV4_NEIGHBOR, "Show one IPv4 ARP entry in the default VRF."),
@@ -592,19 +592,19 @@ NXOS_G94_QUERIES = {
     "arp_inspection_statistics": Query("show ip arp inspection statistics", NO_SLOTS, "Show DAI counters across VLANs. An empty output means no reported statistics.", high_volume=True, empty_allowed=True),
     "arp_inspection_statistics_vlan": Query("show ip arp inspection statistics vlan {vlan_id}", VLAN_ID, "Show DAI counters for one VLAN. An empty output means no reported statistics.", empty_allowed=True),
 }
-NXOS_QUERIES.update(NXOS_G94_QUERIES)
+NXOS_QUERIES.update(NXOS_FORWARDING_QUERIES)
 
 _NXOS_QOS_PORT = {"interface": Slot("interfaces", "cisco_nxos_ethernet")}
-NXOS_G96_QUERIES = {
+NXOS_QOS_HARDWARE_QUERIES = {
     "qos_queues": Query("show queuing interface {interface}", _NXOS_QOS_PORT, "Show queue traffic and drop counters for one enrolled Ethernet port."),
     "qos_policy": Query("show policy-map interface {interface}", _NXOS_QOS_PORT, "Show the effective QoS policies and their classes on one enrolled Ethernet port."),
     "priority_flow_control": Query("show interface priority-flow-control", NO_SLOTS, "Show PFC administrative and operational state and pause frame counts by port.", high_volume=True),
     "tcam_utilization": Query("show hardware access-list resource utilization", NO_SLOTS, "Show TCAM and ACL hardware resource utilization by module and instance.", high_volume=True),
     "hardware_capacity": Query("show hardware capacity", NO_SLOTS, "Show platform capacity, including structured ACL hardware utilization where reported.", high_volume=True),
 }
-NXOS_QUERIES.update(NXOS_G96_QUERIES)
+NXOS_QUERIES.update(NXOS_QOS_HARDWARE_QUERIES)
 
-NXOS_G97_QUERIES = {
+NXOS_OVERLAY_QUERIES = {
     "nve_peers": Query("show nve peers", NO_SLOTS, "Show remote VXLAN VTEPs and their NVE peer state.", high_volume=True),
     "nve_vni": Query("show nve vni", NO_SLOTS, "Show VXLAN VNI state and the reported bridge-domain or VRF mapping.", high_volume=True),
     "nve_interface_detail": Query("show nve interface nve1 detail", NO_SLOTS, "Show nve1 encapsulation, learning mode, and source interface details."),
@@ -612,13 +612,13 @@ NXOS_G97_QUERIES = {
     "evpn_bgp_prefix": Query("show bgp l2vpn evpn {prefix}", {"prefix": Slot(None, "ip_literal")}, "Look up BGP EVPN paths and route distinguishers by IPv4 or IPv6 address.", high_volume=True),
     "evpn_mac_ip": Query("show l2route evpn mac-ip all", NO_SLOTS, "Show EVPN MAC/IP bindings with their topology, producer, and next hops.", high_volume=True),
 }
-NXOS_QUERIES.update(NXOS_G97_QUERIES)
+NXOS_QUERIES.update(NXOS_OVERLAY_QUERIES)
 
 
 # Privilege 15 is needed for the IOS XE logging buffer on the lab image. The
 # clock is a separately enrolled input to the date filter.
 IOS_ADMIN_READS = frozenset({XE_LOG_HISTORY, "clock", "snmp_engine_id"})
-IOS_XE_ADMIN_READS = frozenset(IOS_XE_PROBE_QUERIES) | IOS_XE_G73_QUERIES.keys() | {XE_LOG_HISTORY, "clock", "ip_interface_details", "snmp_engine_id"}
+IOS_XE_ADMIN_READS = frozenset(IOS_XE_PROBE_QUERIES) | XE_SECURITY_QUERIES.keys() | {XE_LOG_HISTORY, "clock", "ip_interface_details", "snmp_engine_id"}
 
 
 # wireless controller: Catalyst 9800 operational reads. Other IOS XE products may reject them.

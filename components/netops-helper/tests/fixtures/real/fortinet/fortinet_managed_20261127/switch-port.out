@@ -1,0 +1,133 @@
+Vdom: root
+
+S000SSSS00000002:
+Port(port1) is HW Admin up, SW Admin up, line protocol is up
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:07, None loopback
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+full-duplex, 1000 Mb/s, link type is auto
+input  : 92599567703 bytes, 90339237 packets, 0 errors, 4695 drops, 0 oversizes
+         89829991 unicasts, 167069 multicasts, 342177 broadcasts, 0 unknowns
+output : 54734027229 bytes, 56199636 packets, 0 errors, 0 drops, 0 oversizes
+         54347267 unicasts, 880430 multicasts, 971939 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port2) is HW Admin up, SW Admin up, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:08, None loopback
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+half-duplex, 0 Mb/s, link type is auto
+input  : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts, 0 unknowns
+output : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port3) is HW Admin up, SW Admin up, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:09, None loopback
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+half-duplex, 0 Mb/s, link type is auto
+input  : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts, 0 unknowns
+output : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port4) is HW Admin up, SW Admin up, line protocol is up
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:0A, None loopback
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+full-duplex, 1000 Mb/s, link type is auto
+input  : 53075791432 bytes, 52551999 packets, 0 errors, 759 drops, 0 oversizes
+         51470301 unicasts, 110610 multicasts, 971088 broadcasts, 0 unknowns
+output : 91921834372 bytes, 88496337 packets, 0 errors, 0 drops, 0 oversizes
+         86984764 unicasts, 1174279 multicasts, 337294 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port5) is HW Admin up, SW Admin up, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:0B, None loopback
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+half-duplex, 0 Mb/s, link type is auto
+input  : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts, 0 unknowns
+output : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port6) is HW Admin down, SW Admin down, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:0C, None loopback
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+half-duplex, 0 Mb/s, link type is auto
+input  : 1867 bytes, 11 packets, 0 errors, 1 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 11 broadcasts, 0 unknowns
+output : 7121 bytes, 21 packets, 0 errors, 0 drops, 0 oversizes
+         3 unicasts, 11 multicasts, 7 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port7) is HW Admin up, SW Admin up, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:0D, None loopback
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+half-duplex, 0 Mb/s, link type is auto
+input  : 70498 bytes, 1099 packets, 0 errors, 13 drops, 0 oversizes
+         0 unicasts, 13 multicasts, 1086 broadcasts, 0 unknowns
+output : 251527 bytes, 808 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 671 multicasts, 137 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port8) is HW Admin up, SW Admin up, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:0E, None loopback
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+half-duplex, 0 Mb/s, link type is auto
+input  : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts, 0 unknowns
+output : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port9) is HW Admin up, SW Admin up, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:0F,
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+full-duplex, 1000 Mb/s, link type is manual
+input  : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts, 0 unknowns
+output : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(port10) is HW Admin up, SW Admin up, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:10,
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+full-duplex, 1000 Mb/s, link type is manual
+input  : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts, 0 unknowns
+output : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+Port(internal) is HW Admin up, SW Admin up, line protocol is up
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:02,
+MTU 10000 bytes, Encapsulation IEEE 802.3/Ethernet-II
+full-duplex, 1000 Mb/s, link type is auto
+input  : 2058572081 bytes, 5296087 packets, 0 errors, 400708 drops, 0 oversizes
+         2877497 unicasts, 2017563 multicasts, 401027 broadcasts, 0 unknowns
+output : 552565670 bytes, 3085453 packets, 0 errors, 0 drops, 0 oversizes
+         2845189 unicasts, 239387 multicasts, 877 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers

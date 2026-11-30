@@ -1,0 +1,7 @@
+bridge 'internal'  prio 32768  mac 00:00:5E:00:53:01  vd 'root'
+  root prio 32768  mac 00:00:5E:00:53:01  cost 0
+  port 'internal1'  role designated  state forward  cost 20000  edge yes  rx 0  tx 205591
+  port 'internal2'  down
+  port 'internal3'  down
+  port 'internal4'  down
+  port 'internal5'  down

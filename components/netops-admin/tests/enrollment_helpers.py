@@ -1,4 +1,4 @@
-from netops_admin import enrollment, engine, execute
+from netops_admin import admin_accounts, enrollment, engine, execute
 
 
 def certify(runtime, target, name):
@@ -6,7 +6,7 @@ def certify(runtime, target, name):
     try:
         text = target.snapshot()
         firmware = engine.adapter_for(device.platform).load(text, device.firmware).firmware
-        accounts = execute._adapter(device.platform).accounts_check(target, device, text)
+        accounts = admin_accounts.observe(runtime, execute._adapter(device.platform), target, device, text)
     except Exception:
         return runtime
     runtime.store.save_enrollment(name, {

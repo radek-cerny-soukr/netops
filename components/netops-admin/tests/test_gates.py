@@ -42,6 +42,35 @@ def _new_import_errors(tree, name, line):
     module.write_text(text + "\n" + line, encoding="utf-8")
     return sorted(set(gates.import_errors(tree)) - before)
 
+
+def test_import_gate_reuses_unchanged_analysis_and_reports_edits(tmp_path, monkeypatch):
+    package = tmp_path / "src" / "netops_admin"
+    package.mkdir(parents=True)
+    existing = package / "existing.py"
+    edited = package / "edited.py"
+    existing.write_text("import re\n", encoding="utf-8")
+    edited.write_text("import json\n", encoding="utf-8")
+    real_parse = gates.ast.parse
+    parsed = []
+
+    def parse(source, filename="<unknown>", *args, **kwargs):
+        parsed.append(filename)
+        return real_parse(source, filename, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gates.ast, "parse", parse)
+        assert gates.import_errors(tmp_path) == []
+        edited.write_text("import socket\n", encoding="utf-8")
+        expected = ["src/netops_admin/edited.py:1 imports socket"]
+        errors = gates.import_errors(tmp_path)
+        assert errors == expected
+        errors.clear()
+        assert gates.import_errors(tmp_path) == expected
+        edited.unlink()
+        assert gates.import_errors(tmp_path) == []
+    assert parsed == ["src/netops_admin/edited.py", "src/netops_admin/existing.py", "src/netops_admin/edited.py"]
+
+
 def test_access_may_import_the_core_platforms_module(tree):
     assert _new_import_errors(tree, "access.py", "from netops_core import platforms\n") == []
 

@@ -1,0 +1,16 @@
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+gretap0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+ port5:      90       1    0    0    0     0          0         0     1040      12    0    0    0     0       0          0
+  gre0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+ port1: 5197006    1381    0    0    0     0          0         0    90383    1125    0    0    0     0       0          0
+  sit0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+  imq0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+erspan0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+ port4:      90       1    0    0    0     0          0         0     1040      12    0    0    0     0       0          0
+  vtb0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+haport0:       0       0    0    0    0     0          0         0        0       0    0    6    0     0       0          0
+ bond0:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0
+ port3:     110       1    0    0    0     0          0         0     2220      38    0    0    0     0       0          0
+    lo:   12563      51    0    0    0     0          0         0    12563      51    0    0    0     0       0          0
+ port2:     110       1    0    0    0     0          0         0     1040      12    0    0    0     0       0          0

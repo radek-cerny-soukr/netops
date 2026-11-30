@@ -65,7 +65,10 @@ def test_documented_tables_and_unknown_line(fixture):
         result = t.parse(fixture.stem, table, 'fixture', output)
         assert result['status'] == 'ok', result
         assert result['records'], result
-        assert set(result['records'][0]) == set(t.FIELDS[table])
+        fields = set(t.FIELDS[table])
+        if table == 'lldp_neighbor' and fixture.stem != 'extreme_exos':
+            fields.remove('neighbor_port_subtype')
+        assert set(result['records'][0]) == fields
         assert len(result['sources'][0]['content_sha256']) == 64
         unknown = t.parse(fixture.stem, table, 'fixture', output.rstrip('\n') + '\nNEW UNRECOGNIZED OUTPUT\n')   # live captures end without a newline
         assert unknown['status'] == 'unparsed'
@@ -182,12 +185,12 @@ def test_route_filter_is_a_catalogue_selector_and_multi_next_hops_are_preserved(
     assert {row['next_hop'] for row in r['records']} == {'192.0.2.1', '192.0.2.2'}
 
 
-def test_lldp_multiple_management_ips_are_not_silently_overwritten():
+def test_lldp_multiple_ipv4_addresses_keep_the_preferred_address_and_coverage():
     output = 'Local Intf: Gi1/0/1\nSystem Name: lab-peer\nIP: 192.0.2.1\nIP: 192.0.2.2\n'
     r = t.parse('cisco_ios', 'lldp_neighbor', 'lldp_neighbors', output)
-    assert r['status'] == 'unparsed'
+    assert r['status'] == 'ok' and not r['unparsed']
     assert r['records'][0]['management_ip'] == '192.0.2.1'
-    assert r['unparsed'][0]['text'] == 'IP: 192.0.2.2'
+    assert r['records'][0]['management_ips'] == ['192.0.2.1', '192.0.2.2']
 
 
 def test_junos_mac_vlan_join_uses_authorized_template(monkeypatch):
@@ -275,10 +278,9 @@ def test_routing_peer_and_layer_two_tables_are_bound_where_the_catalogue_prints_
         assert t.request(profile, table)[0] is not None
     # Common Junos has no spanning-tree template (ELS only); EXOS also has the sharing LAG source.
     assert (t.request('juniper_junos', table)[0] is not None) == (table != 'stp_port')
-    assert t.request('extreme_exos', table)[0] == ('lag_summary' if table == 'lag' else 'stp_ports' if table == 'stp_port' else None)
-    for profile in (() if table in ('stp_port', 'lag') else ('extreme_exos',)):
-        assert t.request(profile, table)[0] is None
-        assert t.parse(profile, table, None, '', status='unsupported')['status'] == 'unsupported'
+    expected_exos = {'lag': 'lag_summary', 'stp_port': 'stp_ports',
+                     'ospf_neighbor': 'ospf_neighbors', 'bgp_peer': 'bgp_summary'}
+    assert t.request('extreme_exos', table)[0] == expected_exos[table]
     # FIREWALL-ROUTING (FP-07): the FortiGate itself reads its routing peers and one enrolled aggregate.
     if table == 'lag':
         with pytest.raises(ValueError):

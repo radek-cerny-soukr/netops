@@ -11,19 +11,21 @@ import time
 from netops_core import tested
 from netops_core.target_lock import target_lock, TargetBusy, TargetLockError
 
+from netops_admin import endpoint_neighbors
 from netops_admin import (
     audit, audit_gate, engine, enrollment, eos_l2, eos_save, eos_services,
     exec_eos, exec_exos, exec_exos_acl, exec_fortiadc, exec_fortios, exec_ios, exos_save, exos_services,
     exec_junos, exec_nxos, exec_ruckus, exec_schema_fortios, fortiadc, fortiadc_certificate_import,
     fortios, ios, ios_save, junos_clear, prediction, schema_runtime,
 )
-from netops_admin import eos_clear, fortios_lease, fortios_tables, nxos_clear
+from netops_admin import admin_accounts, eos_clear, fortios_lease, fortios_ntp, fortios_redact, fortios_tab_admin, fortios_tables, nxos_clear, oneshot, secret_object
+from netops_admin.slots import RESULT_REMOVED, SECRET_CREATE, SECRET_KINDS, SECRET_REMOVE
 from netops_admin.schema_request import Transaction
 from netops_admin.blocking import (BLOCKING_REASONS, BLOCKING_RESULTS, MCP_UNBLOCK_RESULTS, MCP_UNBLOCK_SIDE, blocks,
                                    unblock_digest)
-from netops_admin.access import AccessError, operation
-from netops_admin.config import SAFEGUARD_MAX_SECONDS
-from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, BudgetExhausted, Rejected, SnapshotRejected,
+from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, operation
+from netops_admin.config import SAFEGUARD_MAX_SECONDS, lab_device_enabled
+from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, BudgetExhausted, Rejected, SnapshotRejected,
                                  StateUnreadable, shown)
 from netops_admin.profiles import find_profile, load_profiles
 from netops_admin.request import BATCH, ProfileBatch, inverse_profile_changes, parse_request, profile_undo_request
@@ -34,12 +36,22 @@ EXPIRY_POLL_SECONDS = 10
 EXPIRY_WAIT_SLACK_SECONDS = 60
 EXPIRY_WAIT_LIMIT_SECONDS = SAFEGUARD_MAX_SECONDS + EXPIRY_GRACE_SECONDS + EXPIRY_WAIT_SLACK_SECONDS
 READ_FLOOR_SECONDS = 1.0
+# IOL-L2 XE enrollment took 219.3 s with a 180 s timer. Allow a full minute for completion and polling,
+# including a five-second window for the last SSH read.
+IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS = 60
+IOS_ENROLLMENT_FINAL_READ_SECONDS = 5
 UNDELIVERED = ("pending", "failed", "sending")
 ADAPTERS = {"fortios": exec_fortios, "exos": exec_exos, "eos": exec_eos, "ios": exec_ios, "iosxe": exec_ios, "fortiadc": exec_fortiadc, "nxos": exec_nxos,
             "junos": exec_junos, "ruckus": exec_ruckus}
 FIRE_AT_FORMAT = "%Y-%m-%d %H:%M:%S"
 HOUR = 3600
 ANY_STATE = object()
+
+
+class BatchUndoIdentity(dict):
+    """The expected state of the undo of a profile batch: each step of the original batch whose created object is
+    bound to the UUID both accounts read back (engine.tracks_registered_fortios_uuid), by its index, mapped to the
+    UUID its step result journaled (None when the journal holds none). The rest is checked step by step (ANY_STATE)."""
 DAY = 86400
 REUSED_REQUEST = "request_id was already used for a different request"
 UNDO_DONE = ("undo of this change has already been performed; "
@@ -49,19 +61,21 @@ PLAN_CHANGED = ("the fresh plan differs from the previewed plan (another device 
                 " changed since the preview); run a new preview and approve its plan_sha256")
 NO_UNDO = "a PoE cycle returns the configuration to its state before the operation; it has no undo"
 NO_UNDO_BOUNCE = "a port bounce returns the configuration to its state before the operation; it has no undo"
-# operations that end on the configuration before them (1.0.12 eos port maintenance: the EOS port bounce too)
+# operations that end on the configuration before them (the EOS port bounce too)
 CYCLE_KINDS = ("poe-cycle", "port-bounce")
+FORTIOS_SYSLOG = "log syslogd setting"  # fortios_tab_services.SYSLOG, registered when the registry loads
 CLEAR_KIND = "exos-clear"
 CLEAR_KINDS = {"exos": CLEAR_KIND, "fortiadc": "fortiadc-clear", "junos": junos_clear.KIND, "nxos": nxos_clear.KIND,
                "eos": eos_clear.KIND, "fortios": fortios_lease.KIND, **dict.fromkeys(ios.PLATFORMS, "ios-clear")}
 CLEAR_RETURN = "irreversible"
 SAVE_KINDS = {"eos": eos_save.KIND, "exos": exos_save.KIND, "nxos": engine.nxos.SAVE_KIND,
               **dict.fromkeys(ios.PLATFORMS, ios_save.KIND)}
-IRREVERSIBLE_KINDS = (*CLEAR_KINDS.values(), fortios.IPSEC_RECOVERY_KIND, *SAVE_KINDS.values())
+# secret-remove is here only for undo_not_applicable; its execution and recover are secret_object's
+IRREVERSIBLE_KINDS = (*CLEAR_KINDS.values(), fortios.IPSEC_RECOVERY_KIND, *SAVE_KINDS.values(), SECRET_REMOVE)
 UNBLOCK_CHANGED = ("the block, its operation or the state read on the device differs from the approved"
                    " admin_unblock_preview; run a new preview and approve its unblock_sha256")
 MAX_UNBLOCK_REASON = 500
-# 1.0.12 execution access r2 (review finding 1): the hash of an MCP undo or unblock is accepted only for the last preview of that
+# the hash of an MCP undo or unblock is accepted only for the last preview of that
 # kind this server issued for the device, once, within this time and while the journal of the device is unchanged
 PREVIEW_TICKET_SECONDS = 600
 PREVIEW_NOT_ISSUED = ("the hash is not the one of the last admin_%s_preview this server issued for the device, or"
@@ -98,14 +112,21 @@ def _redeem_preview(runtime, device_name: str, kind: str, subject: str, sha256: 
 
 class Runtime:
     def __init__(self, config, access_factory, notifier=None, sleep=time.sleep, monotonic=time.monotonic, *, require_export=True,
-                 simulate_unmeasured_profiles=False):
+                 simulate_unmeasured_profiles=False, simulate_trust_check_login_failure=False):
         if type(require_export) is not bool:
             raise ValueError("require_export must be a boolean")
         if type(simulate_unmeasured_profiles) is not bool:
             raise ValueError("simulate_unmeasured_profiles must be a boolean")
+        if type(simulate_trust_check_login_failure) is not bool:
+            raise ValueError("simulate_trust_check_login_failure must be a boolean")
         self.require_export = require_export
         # Only tests against simulated devices set this; the CLI and the MCP server never pass it.
         self.simulate_unmeasured_profiles = simulate_unmeasured_profiles
+        # Acceptance test hook: the new login of the check account after a trusthost write fails without
+        # contacting the device, so the timed return of the safeguard is proved; the login before the change and the
+        # verification after the return are not affected. Like the switch above it is set only by a Python harness;
+        # the CLI and the MCP server never pass it.
+        self.simulate_trust_check_login_failure = simulate_trust_check_login_failure
         self.config = config
         self.access_factory = access_factory
         self.notifier = notifier
@@ -113,6 +134,22 @@ class Runtime:
         self.monotonic = monotonic
         self.store = Store(config.state_dir)
         self.audit = audit.AuditLog(config.audit_file)
+        # every FortiOS access of this runtime tags secrets with the key of its state
+        self.access_factory = _keyed(access_factory, self.store)
+
+
+def _keyed(factory, store):
+    """The key is opened for a FortiOS access only: a lost or damaged key stops FortiOS
+    operations with state_unreadable and leaves the other adapters alone."""
+    if factory is None:
+        return None
+
+    def opened(device):
+        access = factory(device)
+        if hasattr(type(access), "secret_tag_key") and getattr(device, "platform", None) == "fortios":
+            access.secret_tag_key = store.secret_tag_key()
+        return access
+    return opened
 
 
 @contextmanager
@@ -148,7 +185,7 @@ def _spec(record):
     adapter = _adapter(record["plan"]["platform"], schema_runtime.is_plan(record["plan"]), record["plan"]["table"])
     others = getattr(adapter, "plan_hostnames", None)
     if others is not None:
-        # 1.0.12 junos port ownership: a Junos host-name change shows the new name in the prompt right after its commit
+        # a Junos host-name change shows the new name in the prompt right after its commit
         return adapter.prompt_spec(record["hostname"], others(record["plan"], record["hostname"]))
     return adapter.prompt_spec(record["hostname"])
 
@@ -177,7 +214,16 @@ def export_state(config) -> tuple:
                               require_audit_file=config.export_status_require_audit_file)
 
 
-def _finish(runtime, record, result, reason=None, differences=None, reason_code=None, *, verified_clear_config=False):
+def _audit_start(runtime, record, **fields):
+    identity = {key: record[key] for key in ("change_id", "request_id", "device")}
+    runtime.audit.event("start", **identity, **fields,
+                        **({"lab_measurement": True} if record.get("profile_measurement") else {}))
+    if record.get("profile_measurement"):
+        runtime.audit.event("change", **identity, plan_sha256=fields["plan_sha256"], lab_measurement=True)
+
+
+def _finish(runtime, record, result, reason=None, differences=None, reason_code=None, *, verified_clear_config=False,
+            reason_codes=None, reason_details=None, block=False, verified_measurement=False):
     record["status"] = "finished"
     record["finished_at_epoch"] = time.time()
     record["result"] = result
@@ -192,13 +238,22 @@ def _finish(runtime, record, result, reason=None, differences=None, reason_code=
                     step["result"] = "reverted"
     if result == "rejected":
         # a refusal recorded here carries the same machine fields as a refusal raised before the operation
-        record["reason_codes"] = [reason_code or "unspecified_refusal"]
+        record["reason_codes"] = list(reason_codes) if reason_codes else [reason_code or "unspecified_refusal"]
+        record["reason_details"] = list(reason_details or [])
+    elif result == "unknown" and reason_code is not None:
+        record["reason_codes"] = [reason_code]
         record["reason_details"] = []
     record["differences"] = differences or []
+    measurement = record.get("profile_measurement")
+    if verified_measurement and measurement and result in ("confirmed", RESULT_REMOVED):
+        record["measured_evidence"] = [{"platform": measurement["platform"], "version": measurement["version"],
+                                        "date": audit.now_utc()[:10], "operations": [measurement["operation"]],
+                                        "change_id": record["change_id"], "device": record["device"],
+                                        "plan_sha256": record["plan"]["plan_sha256"], "lab": True}]
     state, _why = export_state(runtime.config)
     record["audit_delivery"] = "pending" if state in ("acknowledged", "pending") else state
     record["notification"] = "pending" if runtime.notifier is not None else "not-configured"
-    if blocks(result, reason) and not verified_clear_config:
+    if block or (blocks(result, reason) and not verified_clear_config):
         runtime.store.block(record["device"], record["change_id"], reason or result)
         record["device_blocked"] = True
     elif result == "unknown":
@@ -209,7 +264,11 @@ def _finish(runtime, record, result, reason=None, differences=None, reason_code=
         status="finished", result=result, reason=reason, differences=len(record["differences"]),
         notification=record["notification"], audit_delivery=record["audit_delivery"],
         safeguard=record.get("safeguard", {}).get("fire_at"),
+        **({"lab_measurement": True} if measurement else {}),
+        **({"measured_evidence": record["measured_evidence"]} if "measured_evidence" in record else {}),
     )
+    if result == "confirmed" and admin_accounts.is_plan(record.get("plan", {})):
+        admin_accounts.finalize(runtime, record)
     if runtime.notifier is not None:
         _deliver_notification(runtime, record)
     return record
@@ -295,28 +354,42 @@ class _Deadline:
     def tighten(self, end, expired) -> None:
         self.end, self.expired = min(self.end, end), expired
 
-    def read(self, access, query, *arguments):
-        if self.left() < 0:
+    def read(self, access, query, *arguments, floor=READ_FLOOR_SECONDS):
+        left = self.left()
+        if left < 0 or (floor == 0 and left == 0):
             raise Rejected([self.expired])
-        limited = hasattr(access, "read_seconds")
-        if limited:
-            previous, access.read_seconds = access.read_seconds, max(self.left(), READ_FLOOR_SECONDS)
-        try:
-            answer = query(access, *arguments)
-        finally:
-            if limited:
-                access.read_seconds = previous
+        answer = self.query(access, query, *arguments, floor=floor)
         if self.left() < 0:
             raise Rejected([self.expired])
         return answer
 
+    def query(self, access, query, *arguments, floor=READ_FLOOR_SECONDS):
+        limited = hasattr(access, "read_seconds")
+        strict = floor == 0 and hasattr(access, "read_time_left")
+        if limited:
+            previous, access.read_seconds = access.read_seconds, max(self.left(), floor)
+        if strict:
+            previous_clock, access.read_time_left = access.read_time_left, self.left
+        try:
+            return query(access, *arguments)
+        finally:
+            if strict:
+                access.read_time_left = previous_clock
+            if limited:
+                access.read_seconds = previous
+
     def pause(self, wanted) -> None:
-        left = self.left()
-        if left <= 0:
+        if not self.poll(wanted):
             raise Rejected([self.expired])
-        pause = min(max(min(wanted, left), 1), EXPIRY_POLL_SECONDS)
+
+    def poll(self, wanted, *, reserve=0) -> bool:
+        left = self.left() - reserve
+        if left <= 0:
+            return False
+        pause = min(max(wanted, 1), left, EXPIRY_POLL_SECONDS)
         self.runtime.sleep(pause)
         self.unslept -= pause
+        return True
 
 
 def _firing_slack(adapter) -> int:
@@ -335,6 +408,7 @@ def _firing_slack(adapter) -> int:
 # COMPENSATING                      bool       False: _compensating selects an inverse write without a device timer.
 # AUDIT_RULES                       bool       True: _audited_rules enables the auditor rules; readiness._doctor
 #                                             checks audit policy (False reports AUDIT_NOT_RUN[2] as unverified).
+#                                             FortiADC (True) reads its export before and after (_fortiadc_post_audit).
 # REVERT_NOW_KEEPS_SAFEGUARD          bool       False: _keeps_safeguard requires cleanup after an immediate return.
 # REVERT_AFTER_EXPIRY                bool       False: _settle_after_expiry may return a mismatching object again.
 # INSTALL_JOURNAL                   bool       False: _execute supplies install_safeguard with a journal save callback.
@@ -345,6 +419,9 @@ def _firing_slack(adapter) -> int:
 #                                             _settle_after_expiry calls it only with REVERT_NOW_SECONDS available.
 # revoke_token(access, record, spec) callable   None (skip): _settle_after_expiry revokes an unproven safeguard's
 #                                             token; bool result (None means no revocation to report).
+# cleanup_pending(record)            callable   None (no instruction): _execute names in step safeguard_cleanup_pending
+#                                             what an unverified installation it could not remove leaves on the device
+#                                             and that recover removes it; returns str or None.
 # discard_installation(access, record, spec)
 #                                  callable   None (normal cleanup): _execute/recover select _discard_installation
 #                                             to remove a partial installation; returns (cleaned: bool, detail).
@@ -364,8 +441,9 @@ def _firing_slack(adapter) -> int:
 # before_write(access, record, left, device) -> str | None: _execute refuses with a reason or permits the write.
 # line_allowed(left) -> bool: _execute's per-line fallback when line_guard_for is absent.
 # `line_guard` belongs to access, not the adapter: _execute installs the guard for access.apply and clears it in finally.
-# COMPENSATING=True also requires RETURN_MECHANISM (str) and AUDIT_NOT_RUN (rule, state, detail), consumed by
-# _execute_compensating and _preview/_prepared. Common mandatory adapter methods are outside this optional contract.
+# COMPENSATING=True also requires RETURN_MECHANISM (str); AUDIT_NOT_RUN (rule, state, detail), consumed by
+# _execute_compensating and _preview/_prepared, is required only with AUDIT_RULES=False (not FortiADC).
+# Common mandatory adapter methods are outside this optional contract.
 
 def _watched(adapter) -> bool:
     """The adapter watches its on-device timer on the monotonic clock of Admin and by reading the timer, never by
@@ -424,12 +502,62 @@ def _wait_for_expiry(runtime, adapter, access, record, due) -> None:
 
 
 def _wait_for_proof(runtime, adapter, access, record, deadline) -> None:
+    fired = getattr(adapter, "safeguard_fired", None)
+    if fired is None:
+        # an adapter without a readable end of its timer (FortiOS: a one-shot automation stitch stays configured after
+        # it ran, FIRING_OBSERVED false) is never asked; the wait ends at the planned fire time plus grace and the
+        # settlement decides from the state of the object alone, with no claim that the safeguard fired
+        return
     pending = False
-    while not deadline.read(access, adapter.safeguard_fired, record):
+    while not deadline.read(access, fired, record):
         deadline.pause(deadline.left())
         pending = True
     if pending:
         runtime.sleep(EXPIRY_GRACE_SECONDS)
+
+
+def _wait_for_ios_enrollment_expiry(runtime, access, record, due):
+    """Return the timer deadline for readback, or report the last timer observation as a refusal."""
+    safeguard = record.get("safeguard") or {}
+    minutes = safeguard.get("minutes")
+    if (safeguard.get("verified") is not True or type(minutes) is not int
+            or not exec_ios.MIN_MINUTES <= minutes <= SAFEGUARD_MAX_SECONDS // 60):
+        raise Rejected(["the IOS enrollment revert timer has no verified duration within the limit"],
+                       reason_codes=["revert_timer_read_failed"])
+    final_read = IOS_ENROLLMENT_FINAL_READ_SECONDS
+    # _timer_end is shortened for write safety. Restore the allowance for the verified whole-minute timer.
+    due += minutes * 60 * exec_ios.DRIFT_FRACTION
+    end = due + IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS
+    deadline = _Deadline(runtime, end - runtime.monotonic(), "the IOS enrollment revert timer wait limit was reached")
+    deadline.tighten(end, deadline.expired)
+    waited = False
+    while True:
+        try:
+            identity = deadline.read(access, exec_ios.enrollment_pending_timer, record, floor=0)
+        except Exception as exc:
+            reason_code = "revert_timer_read_failed"
+            reason = "could not read the IOS revert timer at the enrollment wait limit (%s)" % type(exc).__name__
+        else:
+            if identity is None:
+                remaining = due - runtime.monotonic()
+                if remaining > 0:
+                    if not deadline.poll(remaining, reserve=final_read):
+                        raise Rejected(["the IOS revert timer duration has not elapsed on the Admin clock"],
+                                       reason_codes=["revert_timer_read_failed"])
+                    waited = True
+                    continue
+                if waited:
+                    # With a late rollback, use the remaining time for verification before spending it on grace.
+                    grace = min(EXPIRY_GRACE_SECONDS, deadline.left() - final_read)
+                    if grace > 0:
+                        runtime.sleep(grace)
+                        deadline.unslept -= grace
+                return deadline
+            reason_code = "revert_timer_still_active"
+            reason = "the IOS revert timer is still active at the enrollment wait limit (%s)" % identity
+        if not deadline.poll(EXPIRY_POLL_SECONDS, reserve=final_read):
+            raise Rejected([reason], reason_codes=[reason_code])
+        waited = True
 
 
 def _persist(runtime, adapter, access, record) -> bool:
@@ -439,7 +567,7 @@ def _persist(runtime, adapter, access, record) -> bool:
         return True
     xe_service = plan["platform"] == "iosxe" and any(
         step["table"] in ios.ios_services.TABLES for step in plan.get("batch_steps", (plan,)))
-    if xe_service or (adapter is exec_exos and plan["table"] in exos_services.TABLES):
+    if xe_service or (adapter is exec_exos and plan["table"] in exec_exos.RUNNING_ONLY):
         _step(runtime, record, "running_configuration_only")
         return True
     try:
@@ -462,6 +590,21 @@ def _audited_rules(adapter) -> bool:
 
 def _adc_write_session_lost(adapter, access):
     return adapter is exec_fortiadc and getattr(access, "write_session_lost", lambda: False)()
+
+
+# a FortiADC clear changes runtime state only; it reads no full export and Admin compares the
+# configuration by the local SHA-256 of its four-section snapshot with ENC values masked, not by a device checksum
+AUDIT_CLEAR = ("fortiadc.session-clear", "not-evaluated",
+               "runtime-only; configuration compared by local SHA-256 of the 4-section Admin snapshot with ENC values"
+               " masked")
+
+
+def _fortiadc_audit_read(access):
+    """The FortiADC export for the auditor rules before a write: a lost write session refuses as an unreadable read."""
+    try:
+        return access.fortiadc_audit_read()
+    except AuditSessionLost as exc:
+        raise fortiadc_audit_rejected(exc.failure) from None
 
 
 def _defer_adc_compensation(runtime, record, reason):
@@ -610,6 +753,10 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
 # a failure that is returned by the expiry of the timer although the adapter can return at once: the enrollment
 # self-test is left unconfirmed on purpose, and recover decides by the state of the timer
 EXPIRY_ONLY_REASONS = ("enrollment self-test", "interrupted")
+UNVERIFIED_CYCLE = ("interrupted after an unverified confirmation; the port is back on its configuration before, "
+                    "the cycle is not confirmed")
+UNPROVEN_IDENTITY = ("interrupted; the device shows the change under an identity it assigned (uuid_changed) and the"
+                     " journal record of an earlier version holds no identity checked before the confirmation")
 
 
 def _keeps_safeguard(adapter) -> bool:
@@ -696,6 +843,8 @@ def _adopt_change_head(runtime, adapter, access, record, until) -> None:
 
 
 def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_failure="not persisted"):
+    if fortios_ntp.applies(plan):
+        return fortios_ntp.settle(runtime, access, record, plan, runtime.config.devices[record["device"]], reason=reason)
     adapter = _adapter(plan["platform"], schema_runtime.is_plan(plan), plan["table"])
     if _compensating(adapter):
         return _compensate(runtime, adapter, access, record, plan, reason)
@@ -713,15 +862,39 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
             settled = _revert_now(runtime, adapter, access, record, plan, reason)
             if settled is not None:
                 return settled
+    ios_enrollment = adapter is exec_ios and record.get("kind") == "enrollment" and reason != "interrupted"
+    ios_deadline = None
+    if ios_enrollment:
+        try:
+            ios_deadline = _wait_for_ios_enrollment_expiry(runtime, access, record, due)
+        except Rejected as exc:
+            code, detail = exc.reason_codes[0], exc.reasons[0]
+            _step(runtime, record, code, detail)
+            return _finish(runtime, record, "unknown", detail, reason_code=code)
+
+    def settle_read(query, *args):
+        if ios_deadline is not None:
+            return ios_deadline.read(access, query, *args, floor=0)
+        return query(access, *args)
+
     try:
-        _wait_for_expiry(runtime, adapter, access, record, due)
-        after_expiry = access.snapshot()
-        verdict = engine.verify(plan, after_expiry.encode("utf-8"), expect="before")
+        if not ios_enrollment:
+            _wait_for_expiry(runtime, adapter, access, record, due)
+        after_expiry = settle_read(lambda reader: reader.snapshot())
+        verdict = admin_accounts.verify(runtime, plan, after_expiry.encode("utf-8"), "before")
+        if admin_accounts.is_plan(plan) and verdict["object_matches"]:
+            device = runtime.config.devices[record["device"]]
+            accounts = admin_accounts.observe(runtime, adapter, access, device, after_expiry)
+            admin_accounts.validate_record(runtime, device, record, accounts, "before")
+            admin_accounts.verify_fresh(access, device, plan, "before", adapter.clock, time.monotonic)
         if verdict["object_matches"]:
             warnings = _checked_policy_return(access, plan, verdict)
             if warnings:
                 record["warnings"] = warnings
-        banner_lost = _exec_banner_lost(access, record, plan, after_expiry, verdict)
+        banner_lost = settle_read(_exec_banner_lost, record, plan, after_expiry, verdict)
+        if (not banner_lost and verdict["result"] != "match" and not verdict["object_matches"]
+                and not adapter.FIRING_OBSERVED and ios_enrollment):
+            ios_disarmed = settle_read(adapter.safeguard_disarmed, record)
     except Exception as exc:
         _step(runtime, record, "revert_unverified", type(exc).__name__)
         return _finish(runtime, record, "unknown", reason)
@@ -735,14 +908,21 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
         if settled is not None:
             return settled
     if (verdict["result"] != "match" and not verdict["object_matches"] and not adapter.FIRING_OBSERVED
-            and not adapter.safeguard_disarmed(access, record)):
+            and not (ios_disarmed if ios_enrollment else adapter.safeguard_disarmed(access, record))):
         _step(runtime, record, "safeguard_kept", "firing not proven")
         revoke = getattr(adapter, "revoke_token", None)
         revoked = None if revoke is None else revoke(access, record, _spec(record))
         if revoked is not None:
             _step(runtime, record, "safeguard_token_revoked" if revoked else "safeguard_token_revoke_unverified")
         return _finish(runtime, record, "unknown", reason, verdict["differences"])
-    cleaned = adapter.remove_safeguard(access, record, _spec(record))
+    if ios_enrollment:
+        # An expiry proof must not send a confirmation if a later read shows a pending timer.
+        try:
+            cleaned = settle_read(exec_ios.safeguard_absent, record)
+        except Rejected:
+            cleaned = False
+    else:
+        cleaned = adapter.remove_safeguard(access, record, _spec(record))
     _step(runtime, record, "safeguard_removed" if cleaned else "safeguard_removal_unverified")
     if verdict["result"] == "match":
         if not cleaned:
@@ -811,7 +991,8 @@ def _budgets(runtime, device, changes=1, *, records=None) -> None:
     if len(records) >= limits["journal_records"]:
         raise BudgetExhausted(["the journal holds its maximum number of operations; archive it before new changes"], reason_details=[{"code": "budget_exhausted", "budget": "journal_records"}])
     counted = [record for record in records if "safeguard" in record or record.get("status") == "running"
-               or (record.get("kind") in (*IRREVERSIBLE_KINDS, fortiadc_certificate_import.KIND)
+               or ((record.get("kind") in (*IRREVERSIBLE_KINDS, fortiadc_certificate_import.KIND, *SECRET_KINDS)
+                    or (record.get("plan") or {}).get("oneshot"))
                    and any(step["step"] == "change_start" for step in record["steps"]))]
     started = [(record.get("budget_at_epoch", record.get("created_at_epoch")) or 0, record.get("budget_changes", 1)) for record in counted]
     mine = [(record.get("budget_at_epoch", record.get("created_at_epoch")) or 0, record.get("budget_changes", 1)) for record in counted
@@ -850,13 +1031,11 @@ def _write_preflight(runtime, device, changes=1):
 
 
 def _check_accounts(runtime, adapter, access, device, text, *, preview=False):
-    known = runtime.store.baseline(device.name)
     try:
-        accounts = adapter.accounts_check(access, device, text)
-        if known is not None and known != accounts:
-            raise Rejected(["the administrator accounts changed since the last operation"])
+        accounts = admin_accounts.observe(runtime, adapter, access, device, text)
+        admin_accounts.check_baseline(runtime, device, accounts, preview=preview)
     except Rejected as exc:
-        if not preview and not isinstance(exc, SnapshotRejected):
+        if not preview and not isinstance(exc, (SnapshotRejected, StateUnreadable)):
             _block_accounts(runtime, device)
         raise
     return accounts
@@ -870,7 +1049,8 @@ def _expected_plan(request, expected_plan_sha256):
     return expected_plan_sha256
 
 
-def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expected_plan_sha256=None) -> dict:
+def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expected_plan_sha256=None, *,
+          changeset_owner=None, allow_lab=False) -> dict:
     # expected_plan_sha256 binds the apply to an approved preview; like expected_before it stays outside
     # Request.fingerprint, so a repeated request_id returns its operation whatever hash is sent
     try:
@@ -897,14 +1077,16 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
         _count_rejection(runtime)
         raise
     ticket = (("save", request.fingerprint()) if getattr(request, "op", None) == "save" else None)
-    return _apply_counted(runtime, device_name, request, expected_before, expected_plan=expected_plan, ticket=ticket)
+    return _apply_counted(runtime, device_name, request, expected_before, expected_plan=expected_plan, ticket=ticket,
+                          changeset_owner=changeset_owner, allow_lab=allow_lab)
 
 
 def _apply_counted(runtime, device_name: str, request, expected_before=ANY_STATE, undo=False, expected_plan=None,
-                   action=None, undo_plan=None, ticket=None) -> dict:
+                   action=None, undo_plan=None, ticket=None, changeset_owner=None, *, allow_lab=False) -> dict:
     try:
         return _apply(runtime, device_name, request, expected_before, undo=undo, expected_plan=expected_plan,
-                      action=action, undo_plan=undo_plan, ticket=ticket)
+                      action=action, undo_plan=undo_plan, ticket=ticket, changeset_owner=changeset_owner,
+                      allow_lab=allow_lab)
     except BudgetExhausted:
         raise
     except Rejected:
@@ -964,7 +1146,7 @@ def _action(device, request, action) -> None:
         return
     if getattr(request, "op", None) == "clear":
         if device.platform == "fortios" and request.table == fortios_lease.TABLE:
-            # 1.0.12 dhcp dns FG-37: a lease release moves a client off its address: the request names the address
+            # a lease release moves a client off its address: the request names the address
             if request.endpoint_impact is None:
                 raise Rejected(["releasing a DHCP lease affects its client; endpoint_impact naming the request key is"
                                 " required"], reason_codes=["endpoint_impact_required"])
@@ -998,7 +1180,7 @@ def _action(device, request, action) -> None:
                            reason_codes=["action_unsupported"])
         return
     if owner == action and device.platform in ios.PLATFORMS and action is not None:
-        # 1.0.12 ios port maintenance: the IOS cycles take the one change admin-state=disabled
+        # the IOS cycles take the one change admin-state=disabled
         if request.op != "update" or request.changes != {"admin-state": "disabled"}:
             raise Rejected(["IOS cycles require update with admin-state=disabled"], reason_codes=["action_unsupported"])
         return
@@ -1016,18 +1198,35 @@ def _action(device, request, action) -> None:
                     % (action, request.table, device.platform)], reason_codes=["action_unsupported"])
 
 
-def _measured(runtime, device, request) -> None:
-    if isinstance(request, Transaction) or runtime.simulate_unmeasured_profiles:
-        return
-    if isinstance(request, ProfileBatch):
-        for change in request.changes:
-            _measured(runtime, device, change)
-        return
-    profile = load_profiles().get((device.platform, request.table))
-    if profile is not None and not profile.measured:
-        raise Rejected(["profile %s %r is not measured on a device; it is refused until the measurement is done"
-                        " (opt_in does not enable it)" % (device.platform, request.table)],
-                       reason_codes=["profile_not_measured"])
+def _measured(runtime, device, request, *, allow_lab=False) -> bool:
+    """Report whether this is a lab measurement; a profile without live verification is never refused."""
+    if isinstance(request, (Transaction, ProfileBatch)) or runtime.simulate_unmeasured_profiles:
+        return False
+    return _profile_measurement(runtime, device, request.table, allow_lab=allow_lab)
+
+
+def _profile_measurement(runtime, device, table, *, allow_lab=False) -> bool:
+    profile = load_profiles().get((device.platform, table))
+    return bool(allow_lab and profile is not None and not profile.measured and not profile.action
+                and not oneshot.kind(profile, device.platform)
+                and lab_device_enabled(runtime.config.lab_measurement, device))
+
+
+def _measurement_target(text, operation) -> dict:
+    match = fortios.HEADER.match(text.lstrip("\ufeff").split("\n", 1)[0].strip())
+    if match is None or len(match["model"]) > 64:
+        raise SnapshotRejected(["the FortiOS snapshot does not identify the measurement target"], SNAPSHOT_INCOMPLETE)
+    model = match["model"]
+    if model.startswith("FWF"):
+        model = "FortiWiFi-" + model[3:]
+    elif model.startswith("FGR"):
+        model = "FortiGate-Rugged-" + model[3:]
+    elif model.startswith("FGT"):
+        model = "FortiGate-" + model[3:]
+    elif re.match(r"FG(?:VM|[0-9])", model):
+        model = "FortiGate-" + model[2:]
+    return {"platform": model,
+            "version": "%s build%s" % (match["version"], match["build"]), "operation": operation}
 
 
 def _target(runtime, device_name: str, request):
@@ -1063,10 +1262,10 @@ def _journaled(runtime, device, request):
     return found[0] if found else None
 
 
-def preview(runtime, device_name: str, request) -> dict:
+def preview(runtime, device_name: str, request, *, allow_lab=False) -> dict:
     ticket = (("save", request.fingerprint()) if getattr(request, "op", None) == "save" else None)
     try:
-        result, refused = _preview(runtime, device_name, request, ticket=ticket)
+        result, refused = _preview(runtime, device_name, request, ticket=ticket, allow_lab=allow_lab)
     except BudgetExhausted:
         raise
     except Rejected:
@@ -1078,13 +1277,13 @@ def preview(runtime, device_name: str, request) -> dict:
 
 
 def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo=False, action=None,
-             undo_plan=None, ticket=None):
-    # ticket (kind, subject): the preview is issued for the bound MCP action (1.0.12 execution access r2); every such preview first
+             undo_plan=None, ticket=None, plan_out=None, *, changeset=False, allow_lab=False):
+    # ticket (kind, subject): the preview is issued for the bound MCP action; every such preview first
     # withdraws the earlier one of the device, and only a ready preview is issued
     device = _target(runtime, device_name, request)
     _action(device, request, action)
     _opt_in(device, request, undo)
-    _measured(runtime, device, request)
+    measurement = _measured(runtime, device, request, allow_lab=allow_lab and not changeset)
     adapter = _adapter(device.platform, isinstance(request, Transaction), request.table)
     with runtime.store.lock(device.name), _target_lock(device), ExitStack() as stack:
         if ticket is not None:
@@ -1096,14 +1295,28 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
                 return {"result": "known-request", "device": device.name, "change_id": known["change_id"],
                         "reasons": ["request_id already started an operation; apply returns it without running again"]}, False
             prepared = _prepared(runtime, device, adapter, request, expected_before, False, stack, missing,
-                                 undo=undo, undo_plan=undo_plan, action=action)
+                                 undo=undo, undo_plan=undo_plan, action=action, changeset=changeset,
+                                 measurement=measurement)
+            if measurement:
+                _measurement_target(prepared[1], "undo" if undo else "apply")
+            # the current leases of a DHCP address range, read for the preview only (never bound into the plan)
+            leases = exec_fortios.preview_leases(prepared[0], prepared[4]) if adapter is exec_fortios else None
         except Rejected as exc:
+            if isinstance(exc, secret_object.VaultValueInPlan):
+                runtime.audit.event("preview-rejected", device=device.name, platform=device.platform,
+                                    table=request.table, op=request.op, reason_code=exc.default_code)
             return ({"result": "rejected", "device": device.name, "reasons": list(exc.reasons), "reason_codes": list(exc.reason_codes), "reason_details": list(exc.reason_details)},
                     not isinstance(exc, BudgetExhausted))
         if ticket is not None and not missing:
             _issue_preview(runtime, device.name, ticket[0], ticket[1], prepared[4]["plan_sha256"])
+        if plan_out is not None and not missing:
+            if callable(plan_out):
+                plan_out(prepared[4], prepared[1])
+            else:
+                plan_out.append(prepared[4])
     plan, audit_before, coverage = prepared[4], prepared[5], prepared[7]
     irreversible = plan["op"] in ("clear", "save")
+    action = plan.get("oneshot")
     return {
         "result": "rejected" if missing else "ready",
         "reasons": [reason for exc in missing for reason in exc.reasons],
@@ -1121,9 +1334,12 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
         "inverse_commands": len(plan["inverse"]),
         "prechecks": list(plan["prechecks"]),
         "rollback_evidence": plan["rollback_evidence"],
+        **({"lab_measurement": True} if measurement else {}),
+        **({"oneshot": action} if action else {}),
         **({"cycle_state": plan["cycle_state"]} if "cycle_state" in plan else {}),
         **({"port_impact": plan["port_impact"]} if "port_impact" in plan else {}),
-        **({"endpoint_impact": plan["endpoint_impact"]} if plan["table"] == ios.WIRELESS_CLIENT else {}),
+        **({"endpoint_impact": plan["endpoint_impact"]} if "endpoint_impact" in plan
+           and (action or plan["table"] == ios.WIRELESS_CLIENT) else {}),
         **({"operations": [
             {field: step[field] for field in ("table", "op", "key", "predicted", "commands", "inverse",
                                             "prechecks", "firmware_support", "endpoint_impact", "port_impact")
@@ -1135,11 +1351,12 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
         "audit_findings_before": audit_gate.finding_count(audit_before),
         "audit_unevaluated": audit_gate.unevaluated(audit_before),
         "audit_coverage": coverage,
-        "safeguard_seconds": None if irreversible else device.safeguard_seconds,
+        "safeguard_seconds": None if irreversible or action or plan.get("secret_operation") else device.safeguard_seconds,
         **({"return_mechanism": CLEAR_RETURN} if irreversible else
            {"return_mechanism": adapter.RETURN_MECHANISM} if _compensating(adapter) else {}),
-        # 1.0.12 adc pool members r2: the FortiADC virtual servers whose service the change stops (maintain or disable)
+        # the FortiADC virtual servers whose service the change stops (maintain or disable)
         **({"service_outage": list(plan["service_outage"])} if "service_outage" in plan else {}),
+        **({"dhcp_leases": leases} if leases is not None else {}),
     }, bool(missing)
 
 
@@ -1161,19 +1378,21 @@ def _clear_target(platform, request):
 
 
 def _prepared(runtime, device, adapter, request, expected_before, enrolling, stack, missing=None, undo=False,
-              expected_plan=None, undo_plan=None, ticket=None, action=None):
+              expected_plan=None, undo_plan=None, ticket=None, action=None, *, changeset=False, measurement=False):
+    if undo_plan is not None:
+        admin_accounts.require_device(device, undo_plan)
     config = runtime.config
     transaction = isinstance(request, Transaction)
     batch = isinstance(request, ProfileBatch)
     clear_target = clear_firmware = None
     ha_role = None
     saving = not transaction and request.op == "save"
-    g66 = adapter is exec_ios and not transaction and (saving or request.table in ios.ios_services.TABLES)
+    ios_service_change = adapter is exec_ios and not transaction and (saving or request.table in ios.ios_services.TABLES)
     xe_service = device.platform == "iosxe" and (
-        (g66 and not saving) or (batch and any(step.table in ios.ios_services.TABLES for step in request.changes)))
+        (ios_service_change and not saving) or (batch and any(step.table in ios.ios_services.TABLES for step in request.changes)))
     guard = getattr(adapter, "request_prechecks", None)
     if guard is not None and not transaction:
-        # 1.0.12 wireless wlans: a request the platform refuses by its target alone (Ruckus: a WLAN Admin may not write) is
+        # a request the platform refuses by its target alone (Ruckus: a WLAN Admin may not write) is
         # refused before the device is contacted
         guard(device, request)
     if not transaction and request.op == "clear":
@@ -1182,6 +1401,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     ios_clear = clear_target is not None and adapter is exec_ios
     count = len(request.operations) if transaction else len(request.changes) if batch else 1
     export = _write_preflight(runtime, device, count)
+    audit_input = None
     try:
         access = stack.enter_context(operation(runtime.access_factory(device)))
         if transaction:
@@ -1199,18 +1419,23 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                                reason_codes=["clear_scope_unverified"])
             profiles = adapter.clear_query(access, "show system accprofile")
             accounts = _check_accounts(runtime, adapter, access, device, profiles, preview=missing is not None)
-            before_text = _snapshot(access, adapter, request.table) if device.audit_policy else ""
+            before_text = ""
+            if device.audit_policy:
+                before_text, audit_input = exec_fortios.snapshot_for_audit(access)
         else:
-            before_text = _snapshot(access, adapter, request.table)
+            if device.platform == "fortios" and not saving:
+                before_text, audit_input = exec_fortios.snapshot_for_audit(access)
+            else:
+                before_text = _snapshot(access, adapter, request.table)
             if adapter is exec_fortiadc:
-                ha_role = fortiadc.require_ha_write(access)
+                ha_role = fortiadc.require_ha_write(access, preview=missing is not None)
                 if ha_role == "primary" and expected_plan is None and missing is None and not enrolling and not undo:
                     raise Rejected(["FortiADC HA apply requires the approved preview's plan_sha256"],
                                    reason_codes=["fortiadc_ha_preview_required"])
             accounts = _check_accounts(runtime, adapter, access, device, before_text, preview=missing is not None)
             # a clear installs no safeguard, so the safeguard of someone else's operation does not concern it
             lease_clear = clear_target is not None and adapter is exec_fortios and request.table == fortios_lease.TABLE
-            leftovers = ([] if g66 or lease_clear or (clear_target is not None and adapter in (exec_ios, exec_nxos, exec_junos, exec_eos))
+            leftovers = ([] if ios_service_change or lease_clear or (clear_target is not None and adapter in (exec_ios, exec_nxos, exec_junos, exec_eos))
                          else adapter.leftovers(access))
             if leftovers:
                 raise Rejected(["a safeguard of an earlier operation is still installed: %s" % ", ".join(leftovers)])
@@ -1222,8 +1447,11 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 clear_firmware, reasons = adapter.clear_device_prechecks(access, device, before_text), []
             elif clear_target is not None and adapter is exec_junos:
                 reasons = adapter.prechecks(access, device, before_text, spec, clearing=True)
-            elif adapter is exec_exos and (saving or request.table in exos_services.TABLES):
+            elif adapter is exec_exos and (saving or request.table in exec_exos.RUNNING_ONLY):
                 reasons = adapter.prechecks(access, device, before_text, spec, allow_unsaved=True)
+            elif adapter is exec_ios and action in CYCLE_KINDS and oneshot.kind(
+                    load_profiles().get((device.platform, request.table)), device.platform):
+                reasons = adapter.prechecks(access, device, before_text, spec, port_action=True)
             elif xe_service:
                 reasons = adapter.prechecks(access, device, before_text, spec, allow_unsaved=True)
             elif saving:
@@ -1234,8 +1462,13 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 raise Rejected(reasons)
             ports = (adapter.ports(access, request.table, request.changes) if adapter is exec_exos
                      else adapter.ports(access, request.table))
+    except AuditSessionLost as exc:
+        if adapter is exec_fortiadc and clear_target is not None:
+            raise Rejected(["the FortiADC configuration could not be read before the clear"],
+                           reason_codes=["clear_readback_unreadable"]) from None
+        raise fortiadc_audit_rejected(exc.failure) from None
     except SnapshotRejected as exc:
-        if g66 and exc.category != SNAPSHOT_FIRMWARE_MISMATCH:
+        if ios_service_change and exc.category != SNAPSHOT_FIRMWARE_MISMATCH:
             code = ios_save.UNREADABLE if saving else "ios_service_read_unreadable"
             raise Rejected(["the IOS running configuration is incomplete or unreadable"], reason_codes=[code]) from None
         raise
@@ -1244,13 +1477,15 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     except Exception as exc:
         if batch and isinstance(exc, AccessError):
             raise adapter.batch_read_error(exc) from None
+        if adapter is exec_exos and request.table == "vlan" and isinstance(exc, (AccessError, OSError, EOFError)):
+            raise StateUnreadable(["the ExtremeXOS VLAN preflight could not read the device"]) from None
         if adapter is exec_nxos and isinstance(exc, AccessError) and (
                 saving or request.table in engine.nxos.SERVICE_TABLES):
             raise exec_nxos.service_read_error(exc, saving=saving) from None
         if adapter is exec_ios and not transaction and request.table in ios.DHCP_TABLES and isinstance(
                 exc, (AccessError, TimeoutError)):
             raise exec_ios.dhcp_read_failure(exc) from None
-        if g66 and isinstance(exc, AccessError):
+        if ios_service_change and isinstance(exc, AccessError):
             timed_out = re.search(r"timeout|timed out|within", str(exc), re.I)
             code = (ios_save.TIMEOUT if timed_out else ios_save.UNREADABLE) if saving else (
                 "ios_service_read_timeout" if timed_out else "ios_service_read_unreadable")
@@ -1339,36 +1574,76 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         plan = engine.build_plan(device.platform, before_text.encode("utf-8"), request,
                                  firmware=device.firmware, protected=device.protected, enrollment_probe=enrolling,
                                  ports=ports, undo=undo, device=device.name, undo_plan=undo_plan,
-                                 manual_policy_uuid=manual_uuid)
+                                 manual_policy_uuid=manual_uuid,
+                                 **({"trusthost_key": runtime.store.secret_tag_key()}
+                                    if adapter is exec_fortios and request.table == fortios_tab_admin.TABLE else {}))
+        if plan.get("secret_operation") == SECRET_CREATE:
+            # the vault values are read once for the operation; the plan binds their tags
+            secret_object.bind_create(runtime, device, access, plan)
+        elif adapter is exec_fortios and plan["op"] == "update" and fortios_tables.secret_attrs(plan["table"]):
+            secret_object.check_update(runtime, access, plan)
+    if adapter is exec_fortiadc and expected_plan is not None and ticket is None and not (saving or clear_target or batch):
+        # FortiADC: HA role, then the approved hash, then the prechecks that read the member health (as the direct
+        # pool member commands); the hash binds nothing the prechecks add
+        early = {**plan, "fortiadc_ha_role": ha_role} if ha_role == "primary" else plan
+        if engine.plan_digest(early) != expected_plan:
+            raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"],
+                           reason_details=[{"code": "plan_changed", "expected": expected_plan,
+                                            "actual": engine.plan_digest(early)}])
     try:
         reasons = [] if saving or clear_target or batch else adapter.plan_prechecks(
             access, device, plan, before_text,
             **({"undo": True} if undo and adapter in (exec_ios, exec_eos, exec_fortiadc, exec_exos, exec_nxos) else {}))
+        if plan.get("oneshot"):
+            plan["oneshot"] = oneshot.with_neighbor_return(plan["oneshot"], plan)
+        if endpoint_neighbors.approved_switch(plan):
+            if adapter is exec_nxos and exec_nxos.timer_seconds(device) < exec_nxos.switch_bounce_budget(device):
+                raise Rejected([exec_nxos.SWITCH_MARGIN_REASON], reason_codes=[exec_nxos.SWITCH_MARGIN_CODE])
+        if changeset and adapter is exec_exos and plan["table"] == "vlan" and plan["op"] == "create" and not undo:
+            exec_exos.changeset_vlan_ports(access, plan, before_text)
+        if admin_accounts.is_plan(plan):
+            other_admins = admin_accounts.bind_plan(access, device, plan, accounts, adapter.clock, time.monotonic)
+            if missing is not None and other_admins:
+                plan["prechecks"].append("Other visible administrators: " + json.dumps(other_admins))
     except Rejected:
         raise
     except Exception as exc:
         raise Rejected(["the device could not be read before any change: %s" % exc]) from None
     if reasons:
         raise Rejected(reasons)
+    scoped_proof = None
+    if adapter is exec_fortios and plan.get("oneshot"):
+        def scoped_proof():
+            return enrollment.verify_oneshot(runtime, device, access, before_text, accounts, plan["firmware"])[0]
     if missing is not None:
         try:
-            enrollment.require(runtime, device, accounts, plan["firmware"])
+            enrollment.require(runtime, device, accounts, plan["firmware"], oneshot_proof=scoped_proof)
         except Rejected as exc:
             missing.append(exc)
     elif not enrolling:
-        enrollment.require(runtime, device, accounts, plan["firmware"])
+        enrollment.require(runtime, device, accounts, plan["firmware"], migrate=True, oneshot_proof=scoped_proof)
     elif runtime.notifier is None or (export not in ("acknowledged", "pending")
                                       and (runtime.require_export or export != "not-configured")):
         requirement = "a healthy configured audit export" if runtime.require_export else "an available operation audit"
         raise Rejected(["enrollment requires notification and " + requirement])
     # a FortiOS batch is written step by step, so the limit applies to each step (the safeguard script limit to all)
     sized = ([step for step in plan["batch_steps"]] if batch and plan["platform"] == "fortios" else [plan])
+    if plan.get("oneshot"):
+        sized = [dict(step, inverse=[]) for step in plan["oneshot"]["steps"]]
     if any(len(step[field]) > config.limits["plan_commands"] for step in sized for field in ("commands", "inverse")):
         raise Rejected(["the plan holds more than %d commands" % config.limits["plan_commands"]])
+    if undo_plan is not None and engine.legacy_fortios(undo_plan):
+        _require_legacy_after(access, undo_plan)
+    if isinstance(expected_before, BatchUndoIdentity):
+        _require_batch_identity(undo_plan, expected_before, before_text)
+        expected_before = ANY_STATE
     if undo_plan and engine.tracks_registered_fortios_uuid(undo_plan):
         uuid = fortios.object_uuid(expected_before.get("uuid"))
         if uuid is None:
-            raise Rejected(["the original operation has no verified object identity"])
+            # an operation journaled without the UUID read back after its create (before the identity binding, or a
+            # record edited by hand) cannot prove that the current object is the one it created
+            raise Rejected(["the original operation has no verified object identity"],
+                           reason_codes=["undo_identity_mismatch"])
         snapshot = fortios.load(before_text, plan["firmware"])
         entry = (snapshot.entries(plan["table"]) or {}).get(plan["key"])
         if entry is None or fortios.object_uuid(entry.value("uuid")) != uuid:
@@ -1395,22 +1670,25 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             observed = {name: value for name, value in observed.items() if name not in engine.ruckus.SECURITY_FIELDS}
         if (undo_plan and plan["platform"] == "fortios" and plan["table"] == fortios.POLICY_TABLE
                 and undo_plan["op"] == "create" and expected_before is not None and "uuid" not in expected_before):
+            # the identity of the created policy was checked against the journaled UUID above
             observed = {name: value for name, value in observed.items() if name != "uuid"}
         if observed != expected_before:
             raise Rejected(["the object differs from the state the undo was planned against"])
     if undo_plan and "exos_acl_file_sha256" in plan:
         if plan["exos_acl_file_sha256"] != undo_plan.get("exos_acl_file_sha256"):
             engine.exos_acl.unsafe("ExtremeXOS policy file changed since the original attachment operation")
-    if device.platform == "exos" and action in CYCLE_KINDS:
+    if device.platform == "exos" and action in CYCLE_KINDS and not plan.get("oneshot"):
         plan["cycle_action"] = action
     if ha_role == "primary":
         plan["fortiadc_ha_role"] = ha_role
         plan["prechecks"].append("FortiADC primary with a synchronized secondary")
+    if measurement:
+        plan["lab_measurement_pin"] = device.host_key_fingerprint
     if {"cycle_state", "port_impact", "cycle_action", "acl_attachment_links", "link_before",
-        "exos_acl_file_sha256", "fortiadc_ha_role"}.intersection(plan):
+        "exos_acl_file_sha256", "fortiadc_ha_role", "accounts_fp", "lab_measurement_pin"}.intersection(plan):
         plan["plan_sha256"] = engine.plan_digest(plan)
     if expected_plan is not None and ticket is not None:
-        # 1.0.12 execution access r2: MCP undo - the hash must be the one of the issued undo preview (used up here), and the
+        # MCP undo - the hash must be the one of the issued undo preview (used up here), and the
         # refusal never names the current plan_sha256, which the action would accept
         _redeem_preview(runtime, device.name, ticket[0], ticket[1], expected_plan, "plan_changed")
         if plan["plan_sha256"] != expected_plan:
@@ -1420,30 +1698,59 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"],
                        reason_details=[{"code": "plan_changed", "expected": expected_plan,
                                         "actual": plan["plan_sha256"]}])
+    raw_text = None
     try:
         policy = device.audit_policy
         plan["device"] = device.name
-        if clear_target is not None or saving:
-            predicted_text = before_text
+        # FortiOS planning and auditing use the two forms of the same read.
+        raw_text = (exec_fortios.audit_source(access, before_text, audit_input)
+                    if device.platform == "fortios" and not saving and before_text else None)
+        audit_text = raw_text or before_text
+        if clear_target is not None or saving or plan.get("oneshot"):
+            predicted_text = audit_text
         elif batch:
-            predicted_text = batch_prediction
+            # the raw prediction of a FortiOS batch applies its steps to the raw text, as build_batch did to the
+            # public one (no step writes a secret, rule 7)
+            predicted_text = (_raw_batch_prediction(raw_text, plan) if raw_text is not None and device.platform == "fortios"
+                              else batch_prediction)
+        elif adapter is exec_fortiadc:
+            # no predicted FortiADC text; the rules read the device export before and after
+            predicted_text = None
         else:
-            predicted_text = (prediction.audited(prediction.snapshot_after(before_text, plan), plan)
+            predicted_text = (prediction.audited(prediction.snapshot_after(audit_text, plan), plan)
                               if transaction or _audited_rules(adapter) else None)
         if fos_clear and not policy:
             rule, why = "fortios.session-clear", "runtime-only, configuration verified by device checksum"
             audit_before = {audit_gate.UNEVALUATED + rule: (rule, audit_gate.NOT_EVALUATED, why)}
             coverage, predicted_findings = {rule: audit_gate.NOT_EVALUATED}, []
+        elif adapter is exec_fortiadc and clear_target is not None:
+            rule, state, why = AUDIT_CLEAR
+            audit_before = {audit_gate.UNEVALUATED + rule: (rule, state, why)}
+            coverage, predicted_findings = {rule: state}, []
+        elif adapter is exec_fortiadc:
+            audited = _fortiadc_audit_read(access)
+            audit_before = audit_gate.baseline(device.platform, audited.text, device.name, None, context=audited.context)
+            coverage = audit_gate.evaluate(device.platform, audited.text, None, audit_gate.plan_tables(plan),
+                                           audit_before, context=audited.context)
+            predicted_findings = []
         elif not transaction and not _audited_rules(adapter):
             rule, state, why = adapter.AUDIT_NOT_RUN
             audit_before, coverage = {audit_gate.UNEVALUATED + rule: (rule, state, why)}, {rule: state}
             predicted_findings = []
         elif transaction:
-            audit_before, _before_coverage = schema_runtime.audit_snapshot(plan, before_text, policy, None,
+            audit_before, _before_coverage = schema_runtime.audit_snapshot(plan, audit_text, policy, None,
                                                                            audit_gate.BASELINE)
             predicted_findings, coverage = schema_runtime.after_audit(plan, audit_before, predicted_text, policy)
         else:
-            audit_before = audit_gate.baseline(device.platform, prediction.audited(before_text, plan), device.name, policy)
+            audit_before = audit_gate.baseline(device.platform, prediction.audited(audit_text, plan), device.name, policy)
+            if undo_plan and admin_accounts.exact_undo(plan, undo_plan):
+                # The original trusthost state may carry the finding its change removed.
+                original = runtime.store.operation(undo_plan.get("safeguard_id"))
+                historical = (original or {}).get("audit_before") or {}
+                restored = audit_gate.baseline(device.platform, predicted_text, device.name, policy)
+                audit_before.update({key: item for key, item in restored.items()
+                                     if item[0] == "fortios.mgmt.admin-no-trusthost"
+                                     and tuple(item) == tuple(historical.get(key, ()))})
             if (undo_plan and adapter is exec_exos and plan["table"] == exos_services.SYSLOG
                     and undo_plan["op"] == "create" and plan["op"] == "delete"
                     and plan["rest_sha256"] == undo_plan["rest_sha256"]):
@@ -1451,22 +1758,38 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 restored = audit_gate.baseline(device.platform, predicted_text, device.name, policy)
                 audit_before.update({key: item for key, item in restored.items()
                                      if item[0] == "exos.logging.no-syslog-target"})
+            if (undo_plan and adapter is exec_fortios and plan["table"] == FORTIOS_SYSLOG
+                    and plan["predicted"]["after"] == undo_plan["predicted"]["before"]
+                    and plan.get("rest_sha256") is not None and plan["rest_sha256"] == undo_plan.get("rest_sha256")):
+                # the undo of a syslog enabled from its defaults returns exactly the approved state before it, which
+                # had no syslog target: that return may restore the finding the change removed
+                restored = audit_gate.baseline(device.platform, predicted_text, device.name, policy)
+                audit_before.update({key: item for key, item in restored.items()
+                                     if item[0] == "fortios.logging.no-syslog-target"})
             coverage = audit_gate.evaluate(device.platform, predicted_text, policy, audit_gate.plan_tables(plan),
                                            audit_before)
             audit_gate.check_policy(plan, policy, predicted_text, audit_before)
-            predicted_findings = audit_gate.new_blocking(device.platform, audit_before, predicted_text, device.name, policy)
+            predicted_findings = audit_gate.new_blocking(device.platform, audit_before, predicted_text, device.name, policy,
+                                                         None, admin_accounts.audit_tolerance(plan))
         if predicted_findings:
             raise Rejected(["predicted audit findings: " + ", ".join(predicted_findings)])
-    except Rejected:
+    except Rejected as exc:
+        if raw_text is not None:
+            # a message of the gate over the raw text names no value the boundary hides (O5/N34)
+            exc.reasons = [fortios_redact.scrub(reason, raw_text) for reason in exc.reasons]
         raise
     except Exception as exc:
         raise Rejected(["the auditor could not evaluate the snapshot before the change (%s)"
                         % type(exc).__name__]) from None
     if clear_target is not None or saving or batch:
         return access, before_text, accounts, hostname, plan, audit_before, policy, coverage
+    secret_edit = adapter is exec_fortios and plan["op"] == "update" and fortios_tables.secret_attrs(plan["table"])
     try:
-        observed = (adapter.observe(access, plan, before=True)
-                    if "acl_attachment_links" in plan or "policy_order" in plan else adapter.observe(access, plan))
+        if secret_edit:
+            observed, _ = secret_object.read_target(access.check_query_status, plan)
+        else:
+            observed = (adapter.observe(access, plan, before=True)
+                        if "acl_attachment_links" in plan or "policy_order" in plan else adapter.observe(access, plan))
         seen = engine.observed_state(plan, observed)
     except Rejected as exc:
         raise Rejected(["the check account answer about the object before the change was refused: %s"
@@ -1474,8 +1797,14 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     except Exception as exc:
         raise Rejected(["the check account could not read the object before the change (%s)"
                         % type(exc).__name__]) from None
-    if seen != engine.check_view(plan, plan["predicted"]["before"]):
+    before = engine.check_view(plan, plan["predicted"]["before"])
+    if seen != before:
         raise Rejected(["the check account sees the object in another state than the snapshot"])
+    if secret_edit:
+        observed, _ = secret_object.read_target(access.query_status, plan)
+        if engine.observed_state(plan, observed) != before:
+            raise Rejected(["the write account sees the object in another state than the snapshot"],
+                           reason_codes=[secret_object.CHANGED])
     return access, before_text, accounts, hostname, plan, audit_before, policy, coverage
 
 
@@ -1500,7 +1829,7 @@ def _plan_required(device, request, expected_plan, *, undo=False, enrolling=Fals
         reason = "fortios_ipsec_preview_required"
     elif (device.platform == "fortios" and not isinstance(request, (Transaction, ProfileBatch))
           and fortios_tables.hooks(request.table) is not None):
-        # 1.0.13 A1-R: every table of the FortiOS registry keeps the preview code of its registration
+        # every table of the FortiOS registry keeps the preview code of its registration
         reason = fortios_tables.hooks(request.table).preview_code
     else:
         reason = "plan_changed"
@@ -1510,29 +1839,37 @@ def _plan_required(device, request, expected_plan, *, undo=False, enrolling=Fals
 
 
 def _apply(runtime, device_name: str, request, expected_before, enrolling=False, undo=False, expected_plan=None,
-           action=None, undo_plan=None, ticket=None) -> dict:
+           action=None, undo_plan=None, ticket=None, changeset_owner=None, *, allow_lab=False) -> dict:
+    if changeset_owner is not None and expected_plan is None:
+        raise Rejected(["A changeset operation requires its approved plan_sha256"], reason_codes=["plan_changed"])
     device = _target(runtime, device_name, request)
     _action(device, request, action)
     _opt_in(device, request, undo)
-    _measured(runtime, device, request)
+    measurement = _measured(runtime, device, request, allow_lab=allow_lab and changeset_owner is None and not enrolling)
     adapter = _adapter(device.platform, isinstance(request, Transaction), request.table)
     fingerprint = request.fingerprint()
     with runtime.store.lock(device.name), _target_lock(device), ExitStack() as stack:
         batch = isinstance(request, ProfileBatch)
-        _plan_required(device, request, expected_plan, undo=undo, enrolling=enrolling)
+        _plan_required(device, request, expected_plan, undo=undo and not measurement, enrolling=enrolling)
         known = _known(runtime, device, request, action)
         if known is not None:
+            if changeset_owner is not None:
+                raise Rejected([REUSED_REQUEST], reason_codes=["request_id_reused"],
+                               reason_details=[{"code": "request_id_reused", "change_id": known["change_id"]}])
             return known
         access, before_text, accounts, hostname, plan, audit_before, policy, coverage = _prepared(
             runtime, device, adapter, request, expected_before, enrolling, stack, undo=undo, expected_plan=expected_plan,
-            undo_plan=undo_plan, ticket=ticket, action=action)
+            undo_plan=undo_plan, ticket=ticket, action=action, changeset=changeset_owner is not None,
+            measurement=measurement)
         clear = plan["op"] == "clear"
         saving = plan["op"] == "save"
         irreversible = clear or saving
         profile = (None if isinstance(request, Transaction) or irreversible or batch
                    else find_profile(plan["platform"], plan["table"], plan["firmware"]))
         change_id = secrets.token_hex(16)
-        if not irreversible:
+        secret_create = plan.get("secret_operation") == SECRET_CREATE
+        safeguarded = not irreversible and not plan.get("oneshot") and not secret_create
+        if safeguarded:
             plan["safeguard_id"] = change_id
         if adapter is exec_exos_acl:
             access.bind_plan(plan)
@@ -1542,11 +1879,16 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
             "change_id": change_id, "request_id": request.request_id, "request_sha256": fingerprint,
             "device": device.name, "status": "running", "result": None, "hostname": hostname,
             "plan": plan, "steps": [], "created_at": audit.now_utc(), "created_at_epoch": time.time(), "budget_at_epoch": runtime.store.budget_now(),
-            "kind": (clear_kind if clear else SAVE_KINDS[device.platform] if saving
+            "kind": (clear_kind if clear else SAVE_KINDS[device.platform] if saving else SECRET_CREATE if secret_create
                      else ("enrollment" if enrolling else (action or "change"))),
             "budget_changes": len(request.operations) if isinstance(request, Transaction) else len(request.changes) if batch else 1,
-            "audit_before": audit_before, "audit_policy": policy, "audit_coverage": coverage, "accounts": accounts,
+            "audit_before": audit_before, "audit_policy": policy, "audit_coverage": coverage,
+            **admin_accounts.journal_fields(accounts),
         }
+        if changeset_owner is not None:
+            record["changeset_owner"] = changeset_owner
+        if measurement:
+            record["profile_measurement"] = _measurement_target(before_text, "undo" if undo else "apply")
         if device.platform == "ios" and not irreversible:
             record["exec_banner_before"] = exec_ios.has_exec_banner(before_text, plan["firmware"])
         if batch:
@@ -1567,26 +1909,32 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
         elif irreversible:
             audit_changes = {}
         else:
+            if admin_accounts.is_plan(plan) and not undo:
+                attribute_changes = fortios_tab_admin.slot_changes(attribute_changes)
             restore_defaults = engine.default_restorations(profile, attribute_changes, op=plan["op"], undo=undo)
             canonical = engine.canonical_changes(profile, attribute_changes, restore_defaults)
-            audit_changes = audit.summarized_changes(profile, canonical)
+            audit_changes = audit.summarized_changes(profile, canonical, restore_defaults)
         with runtime.store.admission():
             known = _known(runtime, device, request, action)
             if known is not None:
+                if changeset_owner is not None:
+                    raise Rejected([REUSED_REQUEST], reason_codes=["request_id_reused"],
+                                   reason_details=[{"code": "request_id_reused", "change_id": known["change_id"]}])
                 return known
             _budgets(runtime, device, record["budget_changes"])
             runtime.store.save(record)
-            runtime.store.save_baseline(device.name, accounts)
+            admin_accounts.save_baseline(runtime, device.name, accounts,
+                                         pending=change_id if admin_accounts.is_plan(plan) else None)
             runtime.store.remember_request(request.request_id, change_id, fingerprint, device.name)
-        runtime.audit.event(
-            "start", change_id=change_id, request_id=request.request_id, device=device.name,
+        _audit_start(
+            runtime, record,
             platform=plan["platform"], firmware=plan["firmware"], table=plan["table"], op=plan["op"],
             key=plan["key"], request_sha256=fingerprint, plan_sha256=plan["plan_sha256"],
             snapshot_sha256=plan["snapshot_sha256"], reason_characters=plan["reason_characters"],
             user_request_characters=plan["user_request_characters"],
             changes=audit_changes,
             commands=len(plan["commands"]), inverse_commands=len(plan["inverse"]),
-            safeguard=None if irreversible else adapter.safeguard_label(change_id),
+            safeguard=adapter.safeguard_label(change_id) if safeguarded else None,
             **({"firmware_tested": tested.is_tested(plan["firmware_support"])} if "firmware_support" in plan else {}),
         )
         try:
@@ -1613,7 +1961,12 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
                                reason_code="notification_unavailable")
             _step(runtime, record, "enrollment_notification_verified")
             runtime.store.clear_enrollment(device.name)
+        if secret_create:
+            # no safeguard, no inverse; the object is removed only by its undo (secret-remove)
+            return secret_object.execute_create(runtime, adapter, access, record, plan, device)
         result = _execute(runtime, adapter, access, record, plan, device, undo=undo)
+        # A confirmed update of an object with a secret writes the new version of its identity
+        secret_object.note_update(runtime, result)
         return enrollment.complete(runtime, device, access, result) if enrolling else result
 
 
@@ -1873,10 +2226,25 @@ def _execute_clear(runtime, access, record, request) -> dict:
                        verified_clear_config=plan["platform"] == "iosxe")
     relearned = 0 if adc else sum(1 for entry in record["readback"].get("entries", ()) if entry.get("relearned"))
     if relearned:
-        # Review finding 1: live traffic learned the target again after the clear; this is not a mismatch
+        # live traffic learned the target again after the clear; this is not a mismatch
         _step(runtime, record, "relearned", "%d entries learned again after the clear" % relearned)
     _step(runtime, record, "postcheck_passed")
     return _finish(runtime, record, "confirmed")
+
+
+def _require_batch_identity(undo_plan, identity, before_text):
+    """The undo of a profile batch deletes a created object only while it still holds the UUID its step journaled;
+    a step journaled without it (before the binding) proves no identity. Checked before any write."""
+    for index, journaled in sorted(identity.items()):
+        step = undo_plan["batch_steps"][index - 1]
+        uuid = fortios.object_uuid(journaled)
+        if uuid is None:
+            raise Rejected(["step %d of the original batch has no verified object identity" % index],
+                           reason_codes=["undo_identity_mismatch"])
+        entry = (fortios.load(before_text, step["firmware"]).entries(step["table"]) or {}).get(step["key"])
+        if entry is None or fortios.object_uuid(entry.value("uuid")) != uuid:
+            raise Rejected(["the object identity of step %d differs from the original creation" % index],
+                           reason_codes=["undo_identity_mismatch"])
 
 
 def _postcheck_observed(runtime, adapter, access, plan, device, due, *, created_uuid=None):
@@ -1887,9 +2255,13 @@ def _postcheck_observed(runtime, adapter, access, plan, device, due, *, created_
                                            min(due - device.confirm_margin_seconds, runtime.monotonic() + 10))
     if adapter is not exec_eos or plan["table"] != eos_services.NTP:
         observed = adapter.observe(access, plan, **({"operational": True} if adapter is exec_junos else {}))
-        if (engine.tracks_registered_fortios_uuid(plan)
-                and fortios.object_uuid((observed or {}).get("uuid")) != created_uuid):
-            raise Rejected(["the two accounts read different identities for the created object"])
+        if engine.tracks_registered_fortios_uuid(plan):
+            seen_uuid = fortios.object_uuid((observed or {}).get("uuid"))
+            if created_uuid is None or seen_uuid is None:
+                # an identity neither account read is no identity: two missing UUIDs never match
+                raise Rejected(["the accounts read no identity for the created object"])
+            if seen_uuid != created_uuid:
+                raise Rejected(["the two accounts read different identities for the created object"])
         return engine.observed_state(plan, observed)
     deadline = min(runtime.monotonic() + 30, due - device.confirm_margin_seconds)
     expected = engine.check_view(plan, plan["predicted"]["after"])
@@ -1916,6 +2288,7 @@ def _batch_write(runtime, adapter, access, record, plan, device, spec, due, undo
             if number == 1:
                 _start_batch_step(runtime, record, index)
 
+        created_uuid = None
         try:
             current = access.snapshot()
             if engine.verify(step, current.encode("utf-8"), "before")["result"] != "match":
@@ -1935,7 +2308,9 @@ def _batch_write(runtime, adapter, access, record, plan, device, spec, due, undo
             verdict = engine.verify(step, access.snapshot().encode("utf-8"))
             if verdict["result"] != "match":
                 raise Rejected(["batch step configuration readback differs"])
-            seen = _postcheck_observed(runtime, adapter, access, step, device, due)
+            # a created policy step is checked against the UUID the write account read back, as a single create
+            created_uuid = verdict.get("fortios_object_uuid")
+            seen = _postcheck_observed(runtime, adapter, access, step, device, due, created_uuid=created_uuid)
             expected = engine.check_view(step, step["predicted"]["after"])
             if verdict.get("warnings"):
                 # a firewall policy the device recreated under a UUID of its own
@@ -1952,6 +2327,9 @@ def _batch_write(runtime, adapter, access, record, plan, device, spec, due, undo
             return _batch_return(runtime, adapter, access, record, plan, device, spec, due,
                                  steps[:index if attempted else index - 1])
         result["result"] = "verified"
+        if created_uuid is not None:
+            # the journaled identity of the created object: the undo of the batch deletes only the object holding it
+            result["fortios_object_uuid"] = created_uuid
         _step(runtime, record, "batch_step_verified", str(index))
     return None
 
@@ -2009,13 +2387,47 @@ def _checked_policy_return(access, plan, verdict):
 
 
 def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict:
+    if plan.get("oneshot"):
+        return oneshot.run(runtime, adapter, access, record, plan, device)
     change_id, spec = record["change_id"], _spec(record)
+    if adapter is exec_nxos and record.get("kind") == "port-bounce":
+        try:
+            oneshot.recheck(access, device, adapter, plan)
+        except Rejected as exc:
+            return _finish(runtime, record, "rejected", exc.reasons[0], reason_codes=exc.reason_codes)
+        except Exception as exc:
+            _step(runtime, record, "action_preflight_failed", type(exc).__name__)
+            return _finish(runtime, record, "rejected", "could not recheck the port before the bounce",
+                           reason_code="state_unreadable")
+    trusthost = admin_accounts.is_plan(plan)
+    if trusthost:
+        try:
+            current = admin_accounts.check_write_state(runtime, adapter, access, device, record, plan)
+            checked_plan = plan.copy()
+            admin_accounts.bind_plan(access, device, checked_plan, current, adapter.clock, time.monotonic)
+            if checked_plan != plan:
+                raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+        except Rejected as exc:
+            # A coded refusal of the repeated checks (fortios_trusthost_cuts_management,
+            # fortios_session_source_unknown, fortios_admin_scope) keeps its code and reason; an uncoded one is a change
+            if exc.reason_codes and exc.reason_codes != ["unspecified_refusal"]:
+                return _finish(runtime, record, "rejected", "; ".join(exc.reasons) or PLAN_CHANGED,
+                               reason_codes=exc.reason_codes, reason_details=exc.reason_details)
+            return _finish(runtime, record, "rejected", PLAN_CHANGED, reason_code="plan_changed")
+        except Exception:
+            return _finish(runtime, record, "rejected", PLAN_CHANGED, reason_code="plan_changed")
     if _compensating(adapter):
         return _execute_compensating(runtime, adapter, access, record, plan, device, undo=undo)
     staged = adapter is exec_eos and exec_eos.changes_in_session(plan)
     atomic_batch = adapter is exec_junos and "batch_steps" in plan
     watched = _watched(adapter)
-    if watched:
+    ntp_clock = None
+    if fortios_ntp.applies(plan):
+        try:
+            ntp_clock = fortios_ntp.safeguard(runtime, access, record, device)
+        except Rejected as exc:
+            return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
+    elif watched:
         record["safeguard"] = {"fire_at": adapter.FIRE_AT_TEXT, "name": adapter.safeguard_label(change_id)}
     else:
         try:
@@ -2106,26 +2518,43 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
         cleaned = adapter.remove_safeguard(access, record, spec)
         if cleaned and not _persist(runtime, adapter, access, record):
             return _finish(runtime, record, "reverted", "not persisted")
+        pending = None if cleaned else getattr(adapter, "cleanup_pending", lambda _record: None)(record)
+        if pending is not None:
+            _step(runtime, record, "safeguard_cleanup_pending", pending)
         return _finish(runtime, record, "reverted" if cleaned else "unknown", "safeguard not verified")
     runtime.store.save(record)
     _step(runtime, record, "safeguard_verified")
+    if trusthost:
+        try:
+            left = (_fire_at(record) - adapter.clock(access)).total_seconds()
+            refused = adapter.before_write(access, record, left, device)
+        except Exception:
+            refused = "the trusthost safeguard could not be verified before writing"
+        if refused is not None:
+            _step(runtime, record, "change_not_written", refused)
+            return admin_accounts.stop_before_write(runtime, adapter, access, record, plan, device)
+        try:
+            admin_accounts.check_write_state(runtime, adapter, access, device, record, plan)
+        except Exception:
+            _step(runtime, record, "change_not_written", PLAN_CHANGED)
+            return admin_accounts.stop_before_write(runtime, adapter, access, record, plan, device)
     if record.get("kind") in CYCLE_KINDS and device.platform == "fortios":
         return exec_fortios.run_switch_cycle(runtime, adapter, access, record, plan, device, due)
     if record.get("kind") == "port-bounce" and device.platform == "nxos":
         return exec_nxos.run_bounce(runtime, adapter, access, record, plan, device, due)
     if record.get("kind") in CYCLE_KINDS and device.platform == "eos":
-        # 1.0.12 eos port maintenance (E07/E08): PoE cycle and port bounce of an EOS port
+        # PoE cycle and port bounce of an EOS port
         from netops_admin import eos_cycle
         return eos_cycle.run(runtime, adapter, access, record, plan, device, due)
     if record.get("kind") in CYCLE_KINDS and device.platform == "junos":
-        # 1.0.12 junos port maintenance (J10/J11): PoE cycle and port bounce of a Junos port
+        # PoE cycle and port bounce of a Junos port
         from netops_admin import junos_cycle
         return junos_cycle.run(runtime, adapter, access, record, plan, device, due, requested)
     if record.get("kind") in CYCLE_KINDS and device.platform == "exos":
         from netops_admin import exos_poe
         return exos_poe.run(runtime, adapter, access, record, plan, device, due)
     if record.get("kind") in CYCLE_KINDS and device.platform in ios.PLATFORMS:
-        # 1.0.12 ios port maintenance (IOS-C021, IOS-M024): port bounce and PoE cycle of an IOS or IOS XE port
+        # port bounce and PoE cycle of an IOS or IOS XE port
         from netops_admin import ios_cycle
         return ios_cycle.run(runtime, adapter, access, record, plan, device, due)
     if adapter is exec_fortios and plan["table"] == fortios.SWITCH_PORT:
@@ -2147,6 +2576,14 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
             access.line_guard = guard(plan["commands"], lambda: timer_end - runtime.monotonic())
         else:
             access.line_guard = lambda: adapter.line_allowed(timer_end - runtime.monotonic())
+    def ntp_checkpoint(phase=None):
+        if ntp_clock is None:
+            return None
+        return fortios_ntp.clock_checkpoint(runtime, access, record, plan, device, ntp_clock, phase=phase)
+
+    completed = ntp_checkpoint("before-write")
+    if completed is not None:
+        return completed
     if not atomic_batch:
         _step(runtime, record, "change_start")
     sent = runtime.monotonic()
@@ -2185,11 +2622,18 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
             timer_end = due = _restarted_end(adapter, device, record, requested, sent, answered)
     cause = "administrator table"
     try:
-        after_text = access.snapshot()
-        if adapter.accounts_check(access, device, after_text) != record["accounts"]:
+        audit_input = None
+        if device.platform == "fortios":
+            after_text, audit_input = exec_fortios.snapshot_for_audit(access)
+        else:
+            after_text = access.snapshot()
+        accounts = admin_accounts.observe(runtime, adapter, access, device, after_text)
+        if trusthost:
+            admin_accounts.validate_record(runtime, device, record, accounts, "after")
+        elif not admin_accounts.match(record, accounts):
             raise Rejected(["the administrator accounts changed during the operation"])
         cause = "postcheck rejected"
-        verdict = engine.verify(plan, after_text.encode("utf-8"), expect="after")
+        verdict = admin_accounts.verify(runtime, plan, after_text.encode("utf-8"), "after")
     except Rejected as exc:
         cause = getattr(exc, "category", cause)
         _step(runtime, record, "postcheck_failed", cause)
@@ -2197,6 +2641,9 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
     except Exception as exc:
         _step(runtime, record, "postcheck_failed", type(exc).__name__)
         return _settle_after_expiry(runtime, access, record, plan, "postcheck unavailable", due)
+    completed = ntp_checkpoint()
+    if completed is not None:
+        return completed
     if verdict["result"] != "match":
         _step(runtime, record, "postcheck_failed", "%d differences" % len(verdict["differences"]))
         record["postcheck_differences"] = verdict["differences"]
@@ -2206,7 +2653,10 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
     _step(runtime, record, "postcheck_passed")
     try:
         policy = record.get("audit_policy")
-        audited = prediction.audited(after_text, plan)
+        # the postcheck of every FortiOS plan reads the raw text too
+        raw_after = (exec_fortios.audit_source(access, after_text, audit_input)
+                     if device.platform == "fortios" else None)
+        audited = prediction.audited(raw_after or after_text, plan)
         if schema_runtime.is_plan(plan):
             found, record["audit_coverage"] = schema_runtime.after_audit(plan, record["audit_before"], audited, policy)
         else:
@@ -2214,7 +2664,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
                                                            record["audit_before"])
             audit_gate.check_policy(plan, policy, audited, record["audit_before"])
             found = audit_gate.new_blocking(device.platform, record["audit_before"], audited, device.name, policy,
-                                            fortios.SAFEGUARD_PREFIX + record["change_id"][:12] + "-")
+                                            fortios.SAFEGUARD_PREFIX + record["change_id"][:12] + "-",
+                                            admin_accounts.audit_tolerance(plan))
     except audit_gate.Incomplete as exc:
         _step(runtime, record, "audit_incomplete", exc.summary)
         return _settle_after_expiry(runtime, access, record, plan, "audit incomplete", due)
@@ -2222,7 +2673,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
         _step(runtime, record, "audit_failed", type(exc).__name__)
         return _settle_after_expiry(runtime, access, record, plan, "audit unavailable", due)
     if found:
-        record["audit_findings"] = found
+        record["audit_findings"] = ([fortios_redact.scrub(item, raw_after) if isinstance(item, str) else item
+                                     for item in found] if raw_after is not None else found)
         _step(runtime, record, "audit_failed", "%d new findings" % len(found))
         return _settle_after_expiry(runtime, access, record, plan, "audit finding", due)
     _step(runtime, record, "audit_passed", "%d rules, %d findings before, none new%s"
@@ -2250,26 +2702,39 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
         detail = type(exc).__name__
         if (isinstance(exc, Rejected) and exc.reason_codes and device.platform == "fortios"
                 and fortios_tables.hooks(plan.get("table")) is not None):
-            # 1.0.13 A1-R r2: the readback of a registered table names its refusal code (fortios_service_readback_unreadable)
+            # the readback of a registered table names its refusal code (fortios_service_readback_unreadable)
             detail += " (%s)" % ", ".join(exc.reason_codes)
         _step(runtime, record, "check_identity_failed", detail)
         return _settle_after_expiry(runtime, access, record, plan, "check identity unavailable", due)
+    completed = ntp_checkpoint()
+    if completed is not None:
+        return completed
     _step(runtime, record, "check_identity_passed")
+    if trusthost:
+        try:
+            sessions = admin_accounts.verify_fresh(access, device, plan, "after", adapter.clock, time.monotonic,
+                                                   fail_check=runtime.simulate_trust_check_login_failure)
+        except Exception as exc:
+            _step(runtime, record, "trust_login_failed", type(exc).__name__)
+            return _settle_after_expiry(runtime, access, record, plan, "new administrator login unverified", due)
+        _step(runtime, record, "trust_fresh_logins", sessions)
     if record.get("kind") == "enrollment":
         return _settle_after_expiry(runtime, access, record, plan, "enrollment self-test", due)
-    try:
-        if watched:
-            remaining = timer_end - runtime.monotonic()
-        else:
-            remaining = (_fire_at(record) - adapter.clock(access)).total_seconds()
-    except Exception:
-        remaining = -1
-    if remaining < device.confirm_margin_seconds:
-        _step(runtime, record, "confirm_skipped", "too close to the safeguard")
-        return _settle_after_expiry(runtime, access, record, plan, "no time left to confirm", due)
+    if ntp_clock is None:
+        try:
+            remaining = (timer_end - runtime.monotonic() if watched
+                         else (_fire_at(record) - adapter.clock(access)).total_seconds())
+        except Exception:
+            remaining = -1
+        if remaining < device.confirm_margin_seconds:
+            _step(runtime, record, "confirm_skipped", "too close to the safeguard")
+            return _settle_after_expiry(runtime, access, record, plan, "no time left to confirm", due)
     try:
         last = access.snapshot().encode("utf-8")
-        final = engine.verify(plan, last, expect="after")
+        final = admin_accounts.verify(runtime, plan, last, "after")
+        if trusthost and (_fire_at(record) - adapter.clock(access)).total_seconds() < device.confirm_margin_seconds:
+            _step(runtime, record, "confirm_skipped", "too close to the trusthost safeguard")
+            return _settle_after_expiry(runtime, access, record, plan, "no time left to confirm", due)
     except Exception as exc:
         _step(runtime, record, "final_check_failed", type(exc).__name__)
         return _settle_after_expiry(runtime, access, record, plan, "final check unavailable", due)
@@ -2277,30 +2742,64 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
             or final.get("fortios_object_uuid") != created_uuid):
         _step(runtime, record, "final_check_failed", "%d differences" % len(final["differences"]))
         record["final_check_differences"] = final["differences"]
-        fired = ("safeguard fired during confirmation" if _returned(plan, last, access=access, record=record)
+        fired = (_returned_reason(adapter) if not trusthost and _returned(plan, last, access=access, record=record)
                  else "foreign change")
         return _settle_after_expiry(runtime, access, record, plan, fired, due)
     if created_uuid is not None:
         record["fortios_object_uuid"] = created_uuid
+    if new_identity:
+        # the identity the device assigned (FortiOS policy UUID) is bound before the confirmation, so recover after an
+        # interruption confirms only this object, as the final and removal checks below do
+        record["confirm_identity"] = new_identity
+    completed = ntp_checkpoint("before-confirm")
+    if completed is not None:
+        return completed
     _step(runtime, record, "confirm_start")
     if not adapter.remove_safeguard(access, record, spec):
         _step(runtime, record, "confirm_unverified")
         return _settle_after_expiry(runtime, access, record, plan, "confirmation unverified", due)
     try:
-        text = access.snapshot().encode("utf-8")
-        removed = engine.verify(plan, text, expect="after")
+        after_removal = access.snapshot()
+        text = after_removal.encode("utf-8")
+        removed = admin_accounts.verify(runtime, plan, text, "after")
+        if trusthost:
+            accounts = admin_accounts.observe(runtime, adapter, access, device, after_removal)
+            admin_accounts.validate_record(runtime, device, record, accounts, "after")
+            if not adapter.safeguard_absent(access, record):
+                raise Rejected(["trusthost safeguard cleanup could not be verified"])
     except Exception as exc:
         _step(runtime, record, "removal_check_failed", type(exc).__name__)
+        if ntp_clock is not None:
+            return fortios_ntp.settle(runtime, access, record, plan, device,
+                                      reason="NTP state could not be verified after the safeguard was removed")
         return _finish(runtime, record, "unknown", "final check unavailable")
+    completed = ntp_checkpoint("after-confirm")
+    if completed is not None:
+        return completed
     if (removed["result"] != "match" or removed.get("warnings", []) != new_identity
             or removed.get("fortios_object_uuid") != created_uuid):
         _step(runtime, record, "removal_check_failed", "%d differences" % len(removed["differences"]))
-        if _returned(plan, text, access=access, record=record):
-            return _finish(runtime, record, "reverted", "safeguard fired during confirmation")
+        if ntp_clock is not None:
+            return fortios_ntp.settle(runtime, access, record, plan, device,
+                                      reason="NTP state differs after the safeguard was removed")
+        if not trusthost and _returned(plan, text, access=access, record=record):
+            return _finish(runtime, record, "reverted", _returned_reason(adapter))
         return _finish(runtime, record, "unknown", "foreign change after the safeguard was removed",
                        removed["differences"])
     if new_identity:
         record["warnings"] = new_identity
+    if adapter is exec_exos and plan["table"] in exec_exos.SEPARATE_SAVE:
+        # A whole-device EXOS save has no condition binding it to the snapshot.
+        # Check the last observable running state and leave persistence to its own approved plan.
+        try:
+            running = engine.verify(plan, access.snapshot().encode("utf-8"), expect="after")
+        except Exception as exc:
+            _step(runtime, record, "pre_persist_check_failed", type(exc).__name__)
+            return _finish(runtime, record, "unknown", "running configuration could not be verified; save skipped")
+        if running["result"] != "match":
+            _step(runtime, record, "pre_persist_check_failed", "%d differences" % len(running["differences"]))
+            return _finish(runtime, record, "unknown", "running configuration changed; save skipped",
+                           running["differences"])
     if not _persist(runtime, adapter, access, record):
         return _finish(runtime, record, "confirmed", "not persisted")
     if record["steps"][-1]["step"] == "configuration_saved":
@@ -2312,7 +2811,42 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
         if saved["result"] != "match":
             _step(runtime, record, "saved_check_failed", "%d differences" % len(saved["differences"]))
             return _finish(runtime, record, "confirmed", "foreign change during save", saved["differences"])
-    return _finish(runtime, record, "confirmed")
+    return _finish(runtime, record, "confirmed", verified_measurement=True)
+
+
+def _fortiadc_post_audit(runtime, adapter, access, record, plan, device):
+    """the FortiADC export read after the write against the audit before; None when it passed.
+
+    An unreadable export returns the change (audit unavailable), an incomplete evaluation too (audit incomplete), a
+    new blocking finding as well (audit finding); a lost write session leaves the return to recover."""
+    before = record["audit_before"]
+    try:
+        after = access.fortiadc_audit_read()
+        record["audit_coverage"] = audit_gate.evaluate(device.platform, after.text, None, audit_gate.plan_tables(plan),
+                                                       before, context=after.context)
+        found = audit_gate.new_blocking(device.platform, before, after.text, device.name, None, context=after.context)
+    except AuditSessionLost as exc:
+        _step(runtime, record, "audit_failed", exc.failure)
+        return _defer_adc_compensation(runtime, record, "audit unavailable")
+    except audit_gate.Incomplete as exc:
+        _step(runtime, record, "audit_incomplete", exc.summary)
+        return _compensate(runtime, adapter, access, record, plan, "audit incomplete")
+    except Rejected as exc:
+        failure = next((detail.get("class") for detail in exc.reason_details if isinstance(detail, dict)
+                        and detail.get("code") == audit_gate.AUDIT_UNREADABLE), None)
+        _step(runtime, record, "audit_failed", failure or "unreadable")
+        return _compensate(runtime, adapter, access, record, plan, "audit unavailable")
+    except Exception as exc:
+        _step(runtime, record, "audit_failed", type(exc).__name__)
+        return _compensate(runtime, adapter, access, record, plan, "audit unavailable")
+    if found:
+        record["audit_findings"] = found
+        _step(runtime, record, "audit_failed", "%d new findings" % len(found))
+        return _compensate(runtime, adapter, access, record, plan, "audit finding")
+    _step(runtime, record, "audit_passed", "%d rules, %d findings before, none new%s"
+          % (audit_gate.rule_count(device.platform), audit_gate.finding_count(before),
+             audit_gate.unevaluated_note(before)))
+    return None
 
 
 def _execute_compensating(runtime, adapter, access, record, plan, device, undo=False) -> dict:
@@ -2353,7 +2887,12 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
         record["postcheck_differences"] = verdict["differences"]
         return _compensate(runtime, adapter, access, record, plan, "prediction mismatch")
     _step(runtime, record, "postcheck_passed")
-    _step(runtime, record, "audit_not_run", adapter.AUDIT_NOT_RUN[2])
+    if adapter is exec_fortiadc:
+        returned = _fortiadc_post_audit(runtime, adapter, access, record, plan, device)
+        if returned is not None:
+            return returned
+    else:
+        _step(runtime, record, "audit_not_run", adapter.AUDIT_NOT_RUN[2])
     if adapter is exec_fortiadc and plan.get("fortiadc_ha_role") == "primary":
         try:
             exec_fortiadc.verify_ha_sync(access, runtime.sleep)
@@ -2387,6 +2926,17 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
     return _finish(runtime, record, "confirmed")
 
 
+FIRED_DURING_CONFIRMATION = "safeguard fired during confirmation"
+RETURNED_DURING_CONFIRMATION = "the state before the change returned during confirmation; firing not observed"
+
+
+def _returned_reason(adapter) -> str:
+    """The reason of a confirmation that found the state before the change again. Only an adapter that reads the end
+    of its own timer (FIRING_OBSERVED) may name the safeguard as its cause; on FortiOS (a one-shot stitch stays
+    configured after it ran) and classic IOS the equal state alone does not prove who returned it."""
+    return FIRED_DURING_CONFIRMATION if getattr(adapter, "FIRING_OBSERVED", False) else RETURNED_DURING_CONFIRMATION
+
+
 def _returned(plan, text, *, access=None, record=None) -> bool:
     try:
         verdict = engine.verify(plan, text, expect="before")
@@ -2401,9 +2951,32 @@ def _returned(plan, text, *, access=None, record=None) -> bool:
         return False
 
 
-def _stored_plan(runtime, record) -> dict:
+def _raw_batch_prediction(raw_text, plan):
+    """The predicted raw text of a FortiOS batch for the audit gate: its steps applied in order to the raw text."""
+    text = raw_text
+    for step in plan["batch_steps"]:
+        text = prediction.snapshot_after(text, step)
+    return text
+
+
+def _require_legacy_after(access, plan) -> None:
+    """the undo of a FortiOS record of Admin 1.0.13 starts only when the
+    device still holds the state after that operation, compared by legacy_match over the raw text of this held session
+    (object and rest, as the record hashed them). A changed identity (a uuid warning), a mismatch or a comparison that
+    cannot run refuses the undo before any write."""
+    outcome = exec_fortios.legacy_match(access, plan, "after")
+    if outcome.get("result") == "match" and not outcome.get("warnings"):
+        return
+    if outcome.get("result") == "mismatch" or outcome.get("warnings"):
+        raise Rejected(["the configuration differs from the state after the operation of Admin 1.0.13 this undo"
+                        " reverts"])
+    raise Rejected(["the configuration could not be compared with the operation of Admin 1.0.13 this undo reverts"],
+                   reason_codes=[fortios_redact.LEGACY_OFFLINE])
+
+
+def _stored_plan(runtime, record, *, allow_legacy_poe_reset=False) -> dict:
     try:
-        return engine._read_plan(record.get("plan"))
+        return engine._read_plan(record.get("plan"), allow_legacy_poe_reset=allow_legacy_poe_reset)
     except Rejected:
         raise runtime.store.unreadable(runtime.store.operations / ("%s.json" % record["change_id"])) from None
 
@@ -2413,6 +2986,9 @@ def undo_request(record, reason: str):
         raise Rejected([NO_UNDO if record["kind"] == "poe-cycle" else NO_UNDO_BOUNCE], reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") in (eos_save.KIND, engine.nxos.SAVE_KIND, ios_save.KIND):
         raise Rejected([eos_save.NO_UNDO], reason_codes=["undo_not_applicable"])
+    if record is not None and record.get("kind") == SECRET_REMOVE:
+        raise Rejected(["the removal of an object with a secret is irreversible: the object and its secret do not"
+                        " return"], reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") in IRREVERSIBLE_KINDS:
         operation = "save" if record["kind"] == exos_save.KIND else "clear"
         raise Rejected(["%s is irreversible" % operation], reason_codes=["undo_not_applicable"])
@@ -2421,16 +2997,26 @@ def undo_request(record, reason: str):
     if record is None or record.get("status") != "finished" or record.get("result") != "confirmed":
         raise Rejected(["only a confirmed operation can be undone"])
     plan = engine._read_plan(record.get("plan"))
+    if (schema_runtime.legacy(plan) if schema_runtime.is_plan(plan) else
+            "batch_steps" in plan and engine.legacy_fortios(plan)):
+        # a schema transaction or a FortiOS batch of 1.0.13 hashed the
+        # unredacted configuration and has no live comparison of its own; its undo is refused before any read or write
+        raise Rejected(["this operation was written by Admin 1.0.13 over the unredacted configuration; its undo cannot"
+                        " be compared with the device after the upgrade"], reason_codes=[fortios_redact.LEGACY_OFFLINE])
     if schema_runtime.is_plan(plan):
         return schema_runtime.undo_request(record, reason)
     if "batch_steps" in plan:
         changes = [_profile_undo(record, step, reason)[0] for step in reversed(plan["batch_steps"])]
+        results = record.get("batch_results") or []
+        identity = BatchUndoIdentity(
+            (index, (results[index - 1] if index <= len(results) else {}).get("fortios_object_uuid"))
+            for index, step in enumerate(plan["batch_steps"], 1) if engine.tracks_registered_fortios_uuid(step))
         body = {"device": record["device"], "table": BATCH, "op": "update", "key": BATCH,
                 "reason": reason, "user_request": "undo of operation %s" % record["change_id"],
                 "request_id": "undo-%s" % record["change_id"], "changes": [
                     {"table": step.table, "op": step.op, "key": step.key, "changes": step.changes,
                      **({"endpoint_impact": step.endpoint_impact} if step.endpoint_impact else {})} for step in changes]}
-        return parse_request(json.dumps(body).encode("utf-8")), ANY_STATE
+        return parse_request(json.dumps(body).encode("utf-8")), identity or ANY_STATE
     request, expected = _profile_undo(record, plan, reason)
     if engine.tracks_registered_fortios_uuid(plan):
         expected = {**expected, "uuid": record.get("fortios_object_uuid")}
@@ -2448,12 +3034,12 @@ def _profile_undo(record, plan, reason):
             and any(line.startswith("set ") and line.endswith(" %s %s" % (engine.junos.MEMBERS, engine.junos.DEFAULT_VLAN))
                     for line in plan["inverse"])):
         raise Rejected(["the original plan does not record whether default VLAN membership was explicit"])
-    g43 = engine.exos.plan_kind(before, after) if plan["platform"] == "exos" else None
-    if g43 == "rename":
-        # 1.0.12 switch rest: the undo of a rename renames the VLAN back, so it is addressed by the new name
+    vlan_kind = engine.exos.plan_kind(before, after) if plan["platform"] == "exos" else None
+    if vlan_kind == "rename":
+        # the undo of a rename renames the VLAN back, so it is addressed by the new name
         key = after["name"]
-    if plan["op"] == "create" and g43 == "ports":
-        # 1.0.12 switch rest: a VLAN created with its ports is deleted by a request that names those ports
+    if plan["op"] == "create" and vlan_kind == "ports":
+        # a VLAN created with its ports is deleted by a request that names those ports
         op, changes = "delete", {name: after[name] for name in engine.exos.PORT_ATTRIBUTES if name in after}
     elif plan["op"] == "move":
         position = fortios.position_at(plan["policy_order"]["before"], key)
@@ -2489,14 +3075,24 @@ def _profile_undo(record, plan, reason):
     return request, after
 
 
-def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None) -> dict:
-    # expected_plan_sha256 (1.0.12 execution access, MCP admin_undo) binds the undo to the plan_sha256 of the approved
+def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, changeset_owner=None, allow_lab=False) -> dict:
+    # expected_plan_sha256 (MCP admin_undo) binds the undo to the plan_sha256 of the approved
     # admin_undo_preview: a fresh undo plan that differs is refused with plan_changed before any write.
-    # execution access r2: the hash is accepted only as the one of the last undo preview issued for this change, once, fresh and
+    # the hash is accepted only as the one of the last undo preview issued for this change, once, fresh and
     # for the unchanged journal of the device; the operator command admin undo passes no hash and needs none
     original = runtime.store.operation(change_id)
+    if original is not None and original.get("kind") == SECRET_CREATE:
+        # the undo of a create with a secret is secret-remove, with the hash in the CLI too
+        try:
+            return secret_object.undo(runtime, original, reason, expected_plan_sha256,
+                                      allow_lab=allow_lab and changeset_owner is None)
+        except BudgetExhausted:
+            raise
+        except Rejected:
+            _count_rejection(runtime)
+            raise
     stored = (_stored_plan(runtime, original)
-              if original is not None and original.get("kind") != fortiadc_certificate_import.KIND
+              if original is not None and original.get("kind") not in (*CYCLE_KINDS, fortiadc_certificate_import.KIND)
               and original.get("status") == "finished" and original.get("result") == "confirmed"
               else None)
     request, expected = undo_request(original, reason)
@@ -2508,27 +3104,39 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None) -> dic
     try:
         return _apply_counted(runtime, original["device"], request, expected_before=expected, undo=True,
                               expected_plan=expected_plan, undo_plan=stored,
-                              ticket=None if expected_plan is None else ("undo", change_id))
+                              ticket=None if expected_plan is None else ("undo", change_id),
+                              changeset_owner=changeset_owner, allow_lab=allow_lab)
     except Rejected as exc:
-        if exc.reasons == [REUSED_REQUEST]:
+        if changeset_owner is None and exc.reasons == [REUSED_REQUEST]:
             raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
         raise
 
 
-def preview_undo(runtime, change_id: str, reason: str, issue=False) -> dict:
+def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab=False) -> dict:
     """Every check of undo without a change: nothing is written to the device, the journal or a notification.
 
     issue (MCP admin_undo_preview with mcp_undo enabled): a ready preview is recorded as the one whose plan_sha256
-    admin_undo accepts (1.0.12 execution access r2)."""
+    admin_undo accepts."""
     original = runtime.store.operation(change_id)
+    if original is not None and original.get("kind") == SECRET_CREATE:
+        try:
+            result = secret_object.preview_undo(runtime, original, reason, issue=issue, allow_lab=allow_lab)
+        except BudgetExhausted:
+            raise
+        except Rejected:
+            _count_rejection(runtime)
+            raise
+        if result["result"] != "ready":
+            _count_rejection(runtime)
+        return result
     try:
         stored = (_stored_plan(runtime, original)
-                  if original is not None and original.get("kind") != fortiadc_certificate_import.KIND
+                  if original is not None and original.get("kind") not in (*CYCLE_KINDS, fortiadc_certificate_import.KIND)
                   and original.get("status") == "finished" and original.get("result") == "confirmed"
                   else None)
         request, expected = undo_request(original, reason)
         result, refused = _preview(runtime, original["device"], request, expected_before=expected, undo=True,
-                                   undo_plan=stored, ticket=("undo", change_id) if issue else None)
+                                   undo_plan=stored, ticket=("undo", change_id) if issue else None, allow_lab=allow_lab)
     except BudgetExhausted:
         raise
     except Rejected as exc:
@@ -2559,6 +3167,10 @@ def recover(runtime, device_name: str) -> list:
             if record.get("kind") == fortiadc_certificate_import.KIND:
                 settled.append(fortiadc_certificate_import.recover(runtime, device, record))
                 continue
+            if record.get("kind") in SECRET_KINDS:
+                # recover of a create or a removal with a secret only reads
+                settled.append(secret_object.recover(runtime, device, record))
+                continue
             if record.get("kind") in IRREVERSIBLE_KINDS:
                 steps = {step["step"] for step in record["steps"]}
                 if "change_start" in steps:
@@ -2567,12 +3179,18 @@ def recover(runtime, device_name: str) -> list:
                                    _finish(runtime, record, "unknown", "interrupted; %s outcome unverified" % record["plan"]["op"]))
                     continue
             if "safeguard" not in record:
+                if (record.get("plan") or {}).get("oneshot"):
+                    plan = _stored_plan(runtime, record, allow_legacy_poe_reset=True)
+                    adapter = _adapter(plan["platform"], False, plan["table"])
+                    settled.append(oneshot.recover(runtime, device, record, plan, adapter))
+                    continue
                 _step(runtime, record, "recovery_start")
                 settled.append(_finish(runtime, record, "rejected", "interrupted before any mutation",
                                        reason_code="interrupted_before_mutation"))
                 continue
             with ExitStack() as stack:
                 plan = _stored_plan(runtime, record)
+                admin_accounts.require_device(device, plan)
                 adapter = _adapter(plan["platform"], schema_runtime.is_plan(plan), plan["table"])
                 steps = {step["step"] for step in record.get("steps", [])}
                 _step(runtime, record, "recovery_start")
@@ -2597,6 +3215,18 @@ def recover(runtime, device_name: str) -> list:
                     else:
                         settled.append(_finish(runtime, record, "unknown", "interrupted; device unreachable"))
                     continue
+                if fortios_ntp.applies(plan):
+                    if "change_start" not in steps and exec_fortios.safeguard_absent(access, record):
+                        settled.append(_finish(runtime, record, "rejected", "interrupted before any mutation",
+                                               reason_code="interrupted_before_mutation"))
+                    else:
+                        settled.append(fortios_ntp.settle(runtime, access, record, plan, device,
+                                                          reason="NTP operation interrupted"))
+                    continue
+                if admin_accounts.is_plan(plan):
+                    settled.append(admin_accounts.recover(runtime, device, adapter, access, record, plan,
+                                                          monotonic=time.monotonic))
+                    continue
                 if (getattr(adapter, "discard_installation", None) is not None
                         and "change_start" not in {step.get("step") for step in record.get("steps", [])}):
                     # the change was never sent: the safeguard (also an unfinished installation, which can block the
@@ -2617,9 +3247,13 @@ def recover(runtime, device_name: str) -> list:
                         continue
                     _step(runtime, record, "safeguard_removed")
                     present = False
+                # the live run did not take its confirmation as proven: recover never turns it into confirmed, in
+                # any branch below (also the cycle branches, whose before side is the end of the cycle)
+                unverified = "confirm_unverified" in steps
                 if present and record.get("kind") in CYCLE_KINDS and device.platform == "exos" and any(
-                        step.get("step") == "confirm_start" for step in record.get("steps", [])):
-                    # the cycle may be done although its safeguard is installed: confirmed only on fresh proof
+                        step.get("step") == "confirm_start" for step in record.get("steps", [])) and not unverified:
+                    # the cycle may be done although its safeguard is installed: confirmed only on fresh proof; after
+                    # an unverified confirmation the safeguard returns the port as for any interrupted change
                     from netops_admin import exos_poe
                     settled.append(exos_poe.recover_installed(runtime, adapter, access, record, plan, device))
                     continue
@@ -2639,24 +3273,41 @@ def recover(runtime, device_name: str) -> list:
                     text = _snapshot(access, adapter, plan["table"]).encode("utf-8")
                     after = engine.verify(plan, text, expect="after")
                     is_after = after["result"] == "match"
+                    # Check the legacy journal independently of the registered object UUID comparison.
+                    warnings = after.get("warnings", [])
+                    identity_unproven = bool(is_after and warnings and "confirm_identity" not in record)
                     if is_after and "fortios_object_uuid" in record:
                         is_after = after.get("fortios_object_uuid") == record["fortios_object_uuid"]
                     if adapter is exec_fortios:
                         is_before = _returned(plan, text, access=access, record=record)
                     else:
                         is_before = engine.verify(plan, text, expect="before")["result"] == "match"
-                    if is_after and after.get("warnings"):
-                        expected = {**plan["predicted"]["after"], "uuid": after["warnings"][0]["new_uuid"]}
+                    if is_after and "confirm_identity" in record and warnings != record["confirm_identity"]:
+                        # another identity than the one the run checked before its confirmation: not this change
+                        is_after = False
+                    if identity_unproven:
+                        # a record of an earlier version holds no identity checked before its confirmation: a newly
+                        # read identity (FortiOS uuid_changed) may be another object with the same settings
+                        is_after = False
+                    if is_after and warnings:
+                        expected = {**plan["predicted"]["after"], "uuid": warnings[0]["new_uuid"]}
                         is_after = engine.observed_state(plan, adapter.observe(access, plan)) == expected
                         if is_after:
-                            record["warnings"] = after["warnings"]
+                            record["warnings"] = warnings
                 except Exception:
                     if _ruckus_relay_update(adapter, plan) and "change_start" in steps and "confirm_start" not in steps:
                         settled.append(_defer_ruckus_relay_compensation(runtime, record))
                     else:
                         settled.append(_finish(runtime, record, "unknown", "interrupted; state unreadable"))
                     continue
-                if eos_cycle_operation:
+                if unverified and record.get("kind") in CYCLE_KINDS:
+                    # the port is back on its configuration before, which is also how a done cycle looks: without the
+                    # proven confirmation that is no proof of the cycle; nothing is written, the device stays blocked
+                    settled.append(_finish(runtime, record, "unknown", UNVERIFIED_CYCLE if is_before else
+                                           "interrupted after an unverified confirmation; state matches neither side"))
+                elif identity_unproven:
+                    settled.append(_finish(runtime, record, "unknown", UNPROVEN_IDENTITY))
+                elif eos_cycle_operation:
                     settled.append(eos_cycle.recover_disarmed(runtime, adapter, access, record, is_before))
                 elif device.platform == "nxos" and record.get("kind") == "port-bounce" and "confirm_start" in steps:
                     settled.append(exec_nxos.recover_bounce(runtime, adapter, access, record, plan, is_before))
@@ -2668,6 +3319,13 @@ def recover(runtime, device_name: str) -> list:
                     saved = _persist(runtime, adapter, access, record)
                     settled.append(_finish(runtime, record, "confirmed",
                                            "confirmed before the interruption" if saved else "not persisted"))
+                elif is_after and "confirm_unverified" in steps:
+                    # the run did not take its confirmation as proven (the device refused or warned on the
+                    # confirmation line, or the end of the own safeguard was not proven) and was settling the change
+                    # when it was interrupted; the device shows the change, but recover never turns that into
+                    # confirmed: the result is unknown and the device stays blocked for a person to inspect
+                    settled.append(_finish(runtime, record, "unknown",
+                                           "interrupted after an unverified confirmation; the device shows the change"))
                 elif is_after and "confirm_start" in steps:
                     saved = _persist(runtime, adapter, access, record)
                     reason = "confirmed before the interruption" if saved else "not persisted"
@@ -2775,6 +3433,8 @@ def _unverified_safeguard(runtime, device_name: str):
     if record is None or (record.get("status"), record.get("result"), record.get("reason")) != (
             "finished", "unknown", "safeguard not verified"):
         return None
+    if fortios_ntp.applies(record["plan"]):
+        return None
     names = [step.get("step") for step in record.get("steps", [])]
     if "safeguard_not_verified" not in names or "change_start" in names or names[-1:] == ["safeguard_removed"]:
         return None
@@ -2783,6 +3443,7 @@ def _unverified_safeguard(runtime, device_name: str):
 
 def _remove_unverified_safeguard(runtime, device, record) -> dict:
     plan = _stored_plan(runtime, record)
+    admin_accounts.require_device(device, plan)
     adapter = _adapter(plan["platform"], schema_runtime.is_plan(plan), plan["table"])
     _step(runtime, record, "recovery_start")
     try:
@@ -2817,17 +3478,40 @@ def unblock(runtime, device_name: str, reason: str) -> bool:
     return removed or waived > 0
 
 
+def since_on_sent(record, now=None):
+    """Seconds since the journaled on_sent step of a one-shot action, or None without one.
+
+    The journal stores whole UTC seconds taken after the on command was acknowledged, so one second is taken off for
+    the truncation. The estimate uses the wall clock, so a forward step increases it and a backward step decreases it. If
+    the estimate is negative, no LLDP age is below it."""
+    sent = [event.get("at") for event in record.get("steps", []) if event.get("step") == "on_sent"]
+    if not sent or not isinstance(sent[-1], str):
+        return None
+    try:
+        at = datetime.datetime.strptime(sent[-1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+    return (time.time() if now is None else now) - at.timestamp() - 1
+
+
 def _unblock_check(runtime, device):
-    """1.0.12 execution access: read the actual device for MCP admin_unblock; returns the block, its operation, the side and digest.
+    """read the actual device for MCP admin_unblock; returns the block, its operation, the side and digest.
 
     Only the block of an unknown operation of a profile plan qualifies, and only when the write account reads the
     device exactly on the after side of its plan, the check account reads the same object state, no safeguard is
-    left and the administrator accounts equal the baseline. Nothing is written. 1.0.12 execution access r2 (review finding 2):
-    a revert-failed operation, a schema transaction and the state before stay the operator commands."""
+    left and the administrator accounts equal the baseline. Nothing is written.
+    A revert-failed operation, a schema transaction and the state before stay the operator commands."""
     blocked = runtime.store.blocked(device.name)
     if blocked is None:
         return None
     record = runtime.store.operation(blocked["change_id"]) if blocked.get("change_id") else None
+    if record is not None and record.get("device") == device.name and record.get("status") == "finished":
+        plan = record.get("plan")
+        if not plan and record.get("kind") != fortiadc_certificate_import.KIND:
+            raise Rejected(["operation %s has no stored plan; inspect the device, then run the operator command"
+                            " admin unblock" % record["change_id"]], reason_codes=["unblock_operator_only"])
+        if record.get("result") == "reverted" and plan and fortios_ntp.applies(plan):
+            raise Rejected([fortios_ntp.OPERATOR_UNBLOCK], reason_codes=["unblock_operator_only"])
     if (record is None or record.get("device") != device.name or record.get("status") != "finished"
             or record.get("result") not in MCP_UNBLOCK_RESULTS):
         raise Rejected(["the block of device %s (%s, operation %s, result %s) is not the block of an unknown"
@@ -2850,6 +3534,11 @@ def _unblock_check(runtime, device):
     if "batch_steps" in plan:
         raise Rejected(["check the state of each profile batch step and run the operator command admin unblock"],
                        reason_codes=["unblock_operator_only"])
+    if admin_accounts.is_plan(plan):
+        raise Rejected(["trusthost operation %s on device %s ended without a verified result. A person must check"
+                        " the administrator slots and management access through the rescue account before running"
+                        " the operator command admin unblock" % (record["change_id"], device.name)],
+                       reason_codes=["unblock_operator_only"])
     adapter = _adapter(plan["platform"], schema_runtime.is_plan(plan), plan["table"])
     try:
         with operation(runtime.access_factory(device)) as access:
@@ -2859,23 +3548,31 @@ def _unblock_check(runtime, device):
                 access = exec_exos_acl.wrap_access(access, plan["key"])
                 access.bind_plan(plan)
             text = _snapshot(access, adapter, plan["table"])
-            accounts = adapter.accounts_check(access, device, text)
+            accounts = admin_accounts.observe(runtime, adapter, access, device, text)
             leftovers = adapter.leftovers(access)
+            if fortios_ntp.applies(plan) and not exec_fortios.safeguard_absent(access, record):
+                leftovers = sorted({*leftovers, exec_fortios.safeguard_label(record["change_id"])})
             side = engine.observed_side(plan, text.encode("utf-8"))
             kwargs = {"side": side} if adapter is exec_junos and plan["table"] in engine.junos_g140.TABLES else {}
             if "policy_order" in plan:
                 kwargs["before"] = side == "before"
             seen = engine.observed_state(plan, adapter.observe(access, plan, **kwargs)) if side is not None else None
+            if plan.get("oneshot") and not oneshot.driver_for(plan).oneshot_restored(
+                    access, plan, record.get("cycle", {}), since_on=since_on_sent(record)):
+                raise Rejected(["the port or its powered endpoint has not returned"])
     except Exception as exc:
         detail = "; ".join(exc.reasons) if isinstance(exc, Rejected) else type(exc).__name__
         raise Rejected(["the actual state of device %s could not be verified: %s" % (device.name, detail)],
                        reason_codes=["unblock_state_unverified"]) from None
-    known = runtime.store.baseline(device.name)
-    if known is not None and known != accounts:
+    try:
+        admin_accounts.check_baseline(runtime, device, accounts, preview=True, reconcile=False)
+    except Rejected:
         raise Rejected(["the administrator accounts changed since the last operation; a person investigates and"
                         " lifts the block with the operator command admin unblock"],
-                       reason_codes=["unblock_operator_only"])
+                       reason_codes=["unblock_operator_only"]) from None
     if leftovers:
+        if fortios_ntp.applies(plan):
+            raise Rejected([fortios_ntp.OPERATOR_UNBLOCK], reason_codes=["unblock_state_unverified"])
         raise Rejected(["a safeguard is still installed on the device: %s; a person runs admin recover"
                         % ", ".join(leftovers)], reason_codes=["unblock_state_unverified"])
     if side is None:
@@ -2887,7 +3584,7 @@ def _unblock_check(runtime, device):
                         " investigates, runs admin recover if needed and lifts the block with the operator command"
                         " admin unblock" % record["change_id"]], reason_codes=["unblock_operator_only"])
     expected = plan["predicted"][side]
-    if device.platform == "eos" and plan["table"] in (eos_l2.STP_PORT, eos_l2.STP_VLAN):
+    if plan.get("oneshot") or (device.platform == "eos" and plan["table"] in (eos_l2.STP_PORT, eos_l2.STP_VLAN)):
         expected = engine.check_view(plan, expected)
     if seen != expected:
         raise Rejected(["the check account sees the object in another state than the write account (%s side of"
@@ -2925,7 +3622,7 @@ def preview_unblock(runtime, device_name: str, issue=False) -> dict:
     """Every check of admin_unblock without a change: the device is read, nothing is written or journaled.
 
     issue (MCP admin_unblock_preview with mcp_undo enabled): the earlier preview of the device is withdrawn and a ready
-    one is recorded as the one whose unblock_sha256 admin_unblock accepts (1.0.12 execution access r2)."""
+    one is recorded as the one whose unblock_sha256 admin_unblock accepts."""
     try:
         device = _unblock_device(runtime, device_name)
         with runtime.store.lock(device.name), _target_lock(device):
@@ -2945,7 +3642,7 @@ def preview_unblock(runtime, device_name: str, issue=False) -> dict:
 
 
 def unblock_observed(runtime, device_name: str, reason: str, expected_unblock_sha256) -> dict:
-    """1.0.12 execution access, MCP admin_unblock: lift the block approved by its admin_unblock_preview after reading the device again.
+    """MCP admin_unblock: lift the block approved by its admin_unblock_preview after reading the device again.
 
     Unlike the operator command admin unblock it keeps the account baseline and undelivered notifications, and lifts
     only the block of an unknown or revert-failed operation; the operation result is not changed."""
@@ -2961,7 +3658,7 @@ def unblock_observed(runtime, device_name: str, reason: str, expected_unblock_sh
             if checked is None:
                 return {"result": "not-blocked", "device": device.name}
             blocked, record, side, state, digest = checked
-            # 1.0.12 execution access r2 (review finding 1): only the hash of the issued preview, once; the refusal never names
+            # only the hash of the issued preview, once; the refusal never names
             # the current digest, which the action would accept
             _redeem_preview(runtime, device.name, "unblock", record["change_id"], expected_unblock_sha256,
                             "unblock_changed")

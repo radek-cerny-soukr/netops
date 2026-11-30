@@ -307,7 +307,7 @@ def test_inconsistent_policy_is_refused_without_writes(tmp_path, changes):
     assert device.applied_blocks == []
 
 
-def test_untested_nat_firmware_warns_and_retains_webhook_inverse():
+def test_untested_nat_firmware_is_planned_and_retains_webhook_inverse():
     device = LabCLI()
     device.firmware = ("8.0.3", "0300")
     values = measured("vip", VIP, VIP_KEY)

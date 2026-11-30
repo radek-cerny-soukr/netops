@@ -197,7 +197,7 @@ class FakeFortiOS:
                  "config firewall address"]
         for name, attributes in self.addresses.items():
             lines.append('    edit "%s"' % name)
-            for key in ("uuid", "comment", "subnet"):
+            for key in ("uuid", "comment", "subnet", "allow-routing"):
                 if key in attributes:
                     value = attributes[key]
                     lines.append('        set %s %s' % (key, quoted(value) if key == "comment" else value))

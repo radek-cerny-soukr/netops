@@ -1,0 +1,7 @@
+#
+# Module thttpd configuration.
+#
+enable web http
+enable web https
+configure ssl certificate hash-algorithm sha512 
+configure web authentication token default-ttl 86400

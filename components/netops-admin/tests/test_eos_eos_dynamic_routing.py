@@ -394,7 +394,7 @@ def test_incomplete_postcheck_expires_and_restores_baseline(tmp_path):
     assert cli.saved_while_pending == 0
 
 
-def test_other_firmware_warns_without_blocking(tmp_path):
+def test_other_firmware_runs_without_blocking(tmp_path):
     cli = MeasuredRoutingEos()
     cli.firmware = "4.36.2F"
     cli.lines = [line.replace("EOS-4.36.1F", "EOS-4.36.2F") for line in cli.lines]

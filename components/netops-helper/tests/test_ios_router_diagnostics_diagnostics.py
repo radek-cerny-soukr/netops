@@ -235,12 +235,12 @@ def test_enrollment_checked_before_transport(invoke):
     assert result['error']['data']['category'] == 'policy_scope'
 
 
-def test_current_firmware_warning_keeps_operational_result(invoke):
+def test_current_firmware_support_keeps_operational_result(invoke):
     version = capture('iosv', 'version').replace('15.9(3)M12', '15.9(3)M99')
     result = invoke('iosv', 'nat_statistics', capture('vendor', 'nat_statistics'), version=version)
     assert result['ok'] and result['status'] == 'ok'
     assert result['firmware_support']['status'] == 'untested'
-    assert result['warnings'][0]['code'] == 'firmware_untested'
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
 
 
 def test_short_and_wrapped_sa_keys_are_removed_before_paging(invoke):

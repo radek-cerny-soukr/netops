@@ -1,7 +1,10 @@
 {
   "platform": "exos",
   "table": "ntp",
-  "measured": false,
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-25", "operations": ["apply", "undo"]}
+  ],
   "versions": [
     "33.6.1.14",
     "33.7.1.6"
@@ -29,6 +32,6 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Live verification pending: The NTP process state was never written live. Per-VR NTP enable/disable. Active SNTP must be disabled separately to avoid interference. Readback uses the check account. Changes are applied to running configuration.",
+  "rollback_evidence": "Per-VR NTP enable or disable; changes are applied to the running configuration. The check account reads show ntp vr <VR>, and undo returns the earlier state and the original running configuration SHA-256. Admin refuses to enable NTP while the SNTP client is enabled.",
   "implicit_keys": true
 }

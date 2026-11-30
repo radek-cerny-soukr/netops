@@ -61,13 +61,11 @@ class IOS:
             elif len(item.parents) == 1:
                 self.children.setdefault(header, []).append(item)
         self.aux = context.snapshot.auxiliary if context.snapshot else {}
-        view = self.aux.get("cli view", "")
-        privileged = (self.has_aux("privilege") and self.has_aux("cli view")
-                      and re.search(r"(?m)^Current privilege level is 15[ \t]*$", self.aux["privilege"]))
-        unrestricted = re.search(r"(?mi)^Current view is ['\"]?root['\"]?[ \t]*$|^No view is active[ \t]*!", view)
+        unrestricted = (self.has_aux("privilege") and self.has_aux("cli view")
+                        and l1_cli.ios_full_privilege(self.aux["privilege"], self.aux["cli view"]))
         self.verified = bool(context.snapshot and context.snapshot.complete and (
             any(value.reason == "verified-profile" for value in context.snapshot.sections.values())
-            or privileged and unrestricted
+            or unrestricted
         ))
         version = last(self.top, "version")
         self.known_version = bool(version and len(version.tokens) == 2
@@ -206,7 +204,9 @@ def ssh_version(ios, result):
 def idle_timeout(ios, result):
     for number, commands in vty_scope(ios, result).items():
         modes, _ = transports(commands)
-        if modes == set() or toggle(last(commands, "exec")) is False:
+        if toggle(last(commands, "exec")) is False:
+            continue
+        if not result.need(modes is not None, "VTY transport") or not modes:
             continue
         cmd = last(commands, "exec-timeout")
         values = cmd.tokens[1:] if cmd and cmd.mode == "set" else ()
@@ -409,19 +409,32 @@ def snmp_v3(ios, result):
         result.hit("active-v3-users", "snmp", count=weak, state="auth-priv-missing")
 
 
+def ntp_target(args):
+    """Split `[vrf NAME] [ip | ipv6] HOST ...` into the VRF, the host and the index of the options."""
+    vrf, index = "", 0
+    if args[:1] == ("vrf",):
+        if len(args) < 2:
+            return None
+        vrf, index = args[1], 2
+    # IOS prints the address family keyword before a host name that it resolves at configuration time.
+    if args[index:index + 1] in (("ip",), ("ipv6",)):
+        index += 1
+    if len(args) <= index or args[index] in {"ACCESS-DENIED", "SECRET-DATA"}:
+        return None
+    return vrf, args[index], index + 1
+
+
 def ntp_sources(ios):
     def identity(args):
-        if args[:1] == ("vrf",):
-            return (args[1], args[2]) if len(args) >= 3 else None
-        return ("", args[0]) if args and args[0] not in {"ACCESS-DENIED", "SECRET-DATA"} else None
+        target = ntp_target(args)
+        return target[:2] if target else None
     return [cmd for kind in ("server", "peer")
             for cmd in active(ios.top, ("ntp", kind), identity).values()]
 
 
-@rule("no-ntp-source", "ntp")
+@rule("no-ntp-source", "ntp", scope=lambda tree: True)
 def no_ntp(ios, result):
-    sources = ntp_sources(ios)
-    if not sources and result.need(ios.full("ntp"), "external NTP source visibility"):
+    if result.need(ios.full("ntp"), "external NTP source visibility") and not ntp_sources(ios):
         result.hit("ntp", "ntp", ios.get("ntp", "master"), count=0)
 
 
@@ -440,7 +453,7 @@ def ntp_auth(ios, result):
     trusted = active(ios.top, ("ntp", "trusted-key"), number)
     weak = []
     for cmd in sources:
-        tail = cmd.tokens[5:] if cmd.tokens[2] == "vrf" else cmd.tokens[3:]
+        tail = cmd.tokens[2 + ntp_target(cmd.tokens[2:])[2]:]
         key = tail[tail.index("key") + 1:][:1] if "key" in tail else ()
         definition = keys.get(key[0]) if key else None
         if enabled is False or not key and "key" not in tail or (

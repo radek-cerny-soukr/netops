@@ -16,6 +16,7 @@ EXOS_BASE = (
     "configure vlan users add ports 10 untagged\n"
     "#\n# Module ems configuration.\n#\nconfigure syslog add 192.0.2.9 local1\n"
     "#\n# Module netTools configuration.\n#\nconfigure sntp-client primary 192.0.2.1\nenable sntp-client\n"
+    "#\n# Module thttpd configuration.\n#\ndisable web http\n"
     "#\n# Module telnetd configuration.\n#\ndisable telnet\n"
 )
 EXOS_RULES = {rule.id for rule in load_catalog("exos")}

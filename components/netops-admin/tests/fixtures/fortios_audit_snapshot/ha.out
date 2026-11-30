@@ -1,0 +1,11 @@
+config system ha
+    set group-id 20
+    set group-name "example-ha"
+    set mode a-p
+    set password <redacted-secret>
+    set hbdev "internal5" 50 "internal6" 50
+    set session-pickup enable
+    set override disable
+    set priority 129
+    set monitor "wan1"
+end

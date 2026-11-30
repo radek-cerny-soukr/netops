@@ -50,5 +50,5 @@
       "required_on_create": false
     }
   },
-  "rollback_evidence": "xe port maintenance (XE-M025): power inline never, a five-second hold and restoration of the prior mode and limit run under one device revert timer. The check account must see power off and then on, and running configuration must match the original. The operation was not measured on PoE hardware; IOL XE refuses show power inline. There is no separate undo."
+  "rollback_evidence": "Uses power inline never followed by the original power inline mode and limit. A port without PoE is refused (poe_not_capable) before any write."
 }

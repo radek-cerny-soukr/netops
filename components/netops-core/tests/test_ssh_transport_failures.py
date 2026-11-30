@@ -173,3 +173,18 @@ def test_ssh_preserves_stderr_auth_error_if_client_log_is_missing(client):
     assert "CANARY" not in str(error.value)
     _reaped_pid(marker)
     assert list(marker.parent.glob(f"{ssh.WORKSPACE_PREFIX}*")) == []
+
+
+def test_ssh_separate_diagnostics_exclude_remote_stderr_from_auth_classification(client):
+    marker = client(
+        "ssh",
+        "Path(sys.argv[sys.argv.index('-E') + 1]).touch()\n"
+        f"os.write(2, {AUTH_FAILURE!r})\nsys.exit(255)\n",
+    )
+
+    with pytest.raises(ssh.SshError) as error:
+        _run_ssh(separate_client_log=True)
+
+    assert error.value.rc == 255 and error.value.final == ""
+    assert ssh.AUTH_REFUSED not in str(error.value)
+    _reaped_pid(marker)

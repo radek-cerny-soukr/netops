@@ -21,11 +21,6 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-os.environ.setdefault(
-    "NETOPS_HELPER_AUDIT_PATH",
-    os.path.join(tempfile.mkdtemp(prefix="f3-helper-audit-"), "audit.jsonl"),
-)
-
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
@@ -139,7 +134,7 @@ class ForeignKeySshServer:
             pass
         finally:
             self.listener.close()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 50  # hard stop for the cleanup; threads normally end at once
         self.thread.join(max(0, deadline - time.monotonic()))
         with self.lock:
             connections, workers = list(self.connections), list(self.workers)
@@ -320,10 +315,9 @@ class HelperSshRead(_Case):
     def setUp(self):
         audit_directory = tempfile.TemporaryDirectory(prefix="f3-helper-audit-")
         self.addCleanup(audit_directory.cleanup)
-        recorder = mock.patch.object(helper_audit, "_RECORDER", Recorder(
-            os.path.join(audit_directory.name, "audit.jsonl"), "helper"))
-        recorder.start()
-        self.addCleanup(recorder.stop)
+        audit_path = os.path.join(audit_directory.name, "audit.jsonl")
+        self.enterContext(mock.patch.dict(os.environ, NETOPS_HELPER_AUDIT_PATH=audit_path))
+        self.enterContext(mock.patch.object(helper_audit, "_RECORDER", Recorder(audit_path, "helper")))
         engine._CONNECTION_LANES.clear()
         engine._HOST_KEY_LINE_CACHE.clear()
         self.addCleanup(engine._HOST_KEY_LINE_CACHE.clear)

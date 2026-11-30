@@ -1,4 +1,4 @@
-"""1.0.12 EOS-PORT-MAINTENANCE: bounce, PoE and link parameters of an Arista EOS port (E06, E07, E08, E23).
+"""Eos port maintenance: bounce, PoE and link parameters of an Arista EOS port (E06, E07, E08, E23).
 
 Every case runs the real path (execute.preview/apply/undo or eos_cycle.preview/apply, engine plan, exec_eos prechecks,
 postcheck and check-account readback) against FakeEos, whose answers come from outputs measured on cEOS
@@ -164,6 +164,31 @@ def test_poe_disable_on_a_poe_port_previews_applies_and_undoes(tmp_path):
     assert "port Ethernet12 has PoE: PSE enabled, powered" in preview["prechecks"]
 
 
+def test_untested_eos_operation_sends_no_firmware_warning(tmp_path, monkeypatch):
+    from netops_admin import notify
+
+    device = FakeEos()
+    device.poe_ports[PORT] = "powered"
+    runtime = make_runtime(tmp_path, device)
+    topic = tmp_path / "topic"
+    topic.write_text("NTFY_TOPIC=fixture-topic\n")
+    runtime.notifier = notify.NtfyNotifier("https://ntfy.example", str(topic), 1)
+    sent = []
+
+    def deliver(payload):
+        sent.append(payload["body"])
+        return "sent"
+
+    monkeypatch.setattr(notify, "_deliver", deliver)
+    change = port(changes={"poe": "disabled"}, request_id="eos-poe-notification")
+    preview = execute.preview(runtime, "lab-ceos", change)
+    assert preview["firmware_support"]["tested_versions"] == []
+    record = execute.apply(runtime, "lab-ceos", change, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed" and record["notification"] == "sent"
+    body, = sent
+    assert "tested" not in body and "warning" not in body
+
+
 def test_poe_answer_of_the_manual_and_unreadable_answers():
     assert eos.poe_state(eos_port_maintenance("show-poe-interface-Ethernet46__arista-doc.txt"), "Ethernet46") == {
         "configured": "enabled", "state": "powered", "class": "class0", "power": "1.40W"}
@@ -196,15 +221,14 @@ def test_bounce_previews_without_a_write_and_confirms_with_the_link_back(tmp_pat
     device = FakeEos()
     lines, saved = list(device.lines), list(device.saved)
     runtime = make_runtime(tmp_path, device)
-    preview = eos_cycle.preview(runtime, "lab-ceos", eos_cycle.BOUNCE, bounce())
+    preview = eos_cycle.preview(runtime, "lab-ceos", eos_cycle.BOUNCE, bounce(endpoint_impact=PORT))
     assert preview["result"] == "ready", preview
     assert preview["cycle_commands"] == ["configure terminal", "interface %s" % PORT, "shutdown", "end",
                                          "configure terminal", "interface %s" % PORT, "no shutdown", "end"]
     assert device.applied_blocks == [] and device.saved == saved
-    record = apply_cycle(runtime, eos_cycle.BOUNCE, bounce(), preview)
+    record = apply_cycle(runtime, eos_cycle.BOUNCE, bounce(endpoint_impact=PORT), preview)
     assert record["result"] == "confirmed" and record.get("reason") is None, (record.get("reason"), steps(record))
-    order = ["port_before", "change_applied", "postcheck_passed", "port_off_observed", "off_held",
-             "port_enable_verified", "port_on_observed", "confirm_start"]
+    order = ["off_sent", "off_observed", "on_sent", "on_observed", "postcheck_passed"]
     assert [name for name in steps(record) if name in order] == order
     assert record["cycle"]["before"] == {"status": "connected"} and record["cycle"]["after"] == {"status": "connected"}
     assert "disabled" in device.status_reads and device.status_reads[-1] == "connected"
@@ -217,8 +241,8 @@ def test_bounce_previews_without_a_write_and_confirms_with_the_link_back(tmp_pat
 def test_bounce_reports_a_link_that_does_not_come_back(tmp_path):
     device = FakeEos()
     device.link_after_bounce = "notconnect"
-    record = apply_cycle(make_runtime(tmp_path, device), eos_cycle.BOUNCE, bounce())
-    assert record["result"] == "confirmed" and record["reason"] == eos_cycle.LINK_NOT_BACK, steps(record)
+    record = apply_cycle(make_runtime(tmp_path, device), eos_cycle.BOUNCE, bounce(endpoint_impact=PORT))
+    assert record["result"] == "unknown" and record["reason_codes"] == ["action_up_failed"], steps(record)
     assert "shutdown" not in device.interface(PORT)
 
 
@@ -229,7 +253,7 @@ def test_bounce_lost_check_read_is_returned_by_the_safeguard(tmp_path):
         if "shutdown" in lines:
             fake.check_unreadable = True
     device.on_apply = lose_check_account
-    record = apply_cycle(make_runtime(tmp_path, device), eos_cycle.BOUNCE, bounce())
+    record = apply_cycle(make_runtime(tmp_path, device), eos_cycle.BOUNCE, bounce(endpoint_impact=PORT))
     assert record["result"] != "confirmed", steps(record)
     assert "shutdown" not in device.interface(PORT) and device.timer is None
 
@@ -249,20 +273,21 @@ def test_bounce_refusals_before_any_write(tmp_path, setup, code):
     assert device.applied_blocks == []
 
 
-def test_bounce_with_endpoint_impact_is_allowed_on_a_port_with_a_neighbor(tmp_path):
+def test_bounce_with_endpoint_impact_is_refused_on_a_port_with_a_neighbor(tmp_path):
     device = FakeEos()
     device.lldp_extra.append("Et12")
     preview = eos_cycle.preview(make_runtime(tmp_path, device), "lab-ceos", eos_cycle.BOUNCE,
                                 bounce(endpoint_impact=PORT))
-    assert preview["result"] == "ready", preview
+    assert preview["reason_codes"] == ["port_lldp_neighbor"]
 
 
-def test_bounce_of_a_protected_interface_and_with_a_short_safeguard_is_refused(tmp_path):
+def test_bounce_of_a_protected_interface_and_short_timer(tmp_path):
     device = FakeEos()
     assert codes(eos_cycle.preview, make_runtime(tmp_path / "p", device, protected={"interface": [PORT]}), "lab-ceos",
-                 eos_cycle.BOUNCE, bounce()) == ["port_protected"]
-    assert codes(eos_cycle.preview, runtime_for(tmp_path / "s", device, safeguard_seconds=120), "lab-ceos",
-                 eos_cycle.BOUNCE, bounce()) == ["safeguard_margin_insufficient"]
+                 eos_cycle.BOUNCE, bounce(endpoint_impact=PORT)) == ["port_protected"]
+    plan = eos_cycle.preview(runtime_for(tmp_path / "s", device, safeguard_seconds=120), "lab-ceos",
+                             eos_cycle.BOUNCE, bounce(endpoint_impact=PORT))
+    assert plan["result"] == "ready" and plan["safeguard_seconds"] is None
     assert device.applied_blocks == []
 
 
@@ -282,23 +307,24 @@ def poe_cycle(**fields):
 def test_poe_cycle_on_a_switch_without_poe_is_refused_before_any_write(tmp_path):
     device = FakeEos()
     assert codes(eos_cycle.preview, runtime_for(tmp_path, device, safeguard_seconds=240), "lab-ceos", eos_cycle.POE,
-                 poe_cycle()) == ["poe_not_capable"]
+                 poe_cycle(endpoint_impact=PORT)) == ["poe_not_capable"]
     assert device.applied_blocks == []
 
 
-def test_shipped_poe_cycle_is_refused_before_the_timer_budget(tmp_path):
+def test_shipped_poe_cycle_checks_hardware_and_preview_hash(tmp_path):
     device = FakeEos()
     runtime = make_runtime(tmp_path, device)
-    for call in (eos_cycle.preview, eos_cycle.apply):
-        assert codes(call, runtime, "lab-ceos", eos_cycle.POE, poe_cycle()) == ["profile_not_measured"]
+    assert codes(eos_cycle.preview, runtime, "lab-ceos", eos_cycle.POE, poe_cycle()) == ["poe_not_capable"]
+    assert codes(eos_cycle.apply, runtime, "lab-ceos", eos_cycle.POE, poe_cycle()) == ["plan_changed"]
     assert not device.applied_blocks and runtime.store.records() == []
 
 
-def test_poe_cycle_needs_a_safeguard_that_covers_the_on_wait(tmp_path):
+def test_poe_cycle_needs_no_timer_margin(tmp_path):
     device = FakeEos()
     device.poe_ports[PORT] = "powered"
-    assert codes(eos_cycle.preview, make_runtime(tmp_path, device, simulate_unmeasured_profiles=True), "lab-ceos", eos_cycle.POE, poe_cycle()) == [
-        "safeguard_margin_insufficient"]
+    plan = eos_cycle.preview(make_runtime(tmp_path, device), "lab-ceos", eos_cycle.POE,
+                             poe_cycle(endpoint_impact=PORT))
+    assert plan["result"] == "ready" and plan["safeguard_seconds"] is None
     assert eos_cycle.cycle_seconds(eos_cycle.POE) == 169 and eos_cycle.cycle_seconds(eos_cycle.BOUNCE) == 109
 
 
@@ -309,16 +335,14 @@ def test_poe_cycle_powers_off_and_on_and_reports_the_powered_device(tmp_path, af
     device.poe_after_cycle = after
     lines = list(device.lines)
     runtime = runtime_for(tmp_path, device, safeguard_seconds=240)
-    preview = eos_cycle.preview(runtime, "lab-ceos", eos_cycle.POE, poe_cycle())
+    preview = eos_cycle.preview(runtime, "lab-ceos", eos_cycle.POE, poe_cycle(endpoint_impact=PORT))
     assert preview["result"] == "ready", preview
     assert preview["cycle_commands"][2] == "poe disabled" and preview["cycle_commands"][6] == "no poe disabled"
     assert device.applied_blocks == []
-    record = apply_cycle(runtime, eos_cycle.POE, poe_cycle(), preview)
-    assert record["result"] == ("reverted" if reason else "confirmed")
-    assert record.get("reason") == reason, steps(record)
-    order = ["poe_before", "poe_off_observed", "off_held", "poe_enable_verified", "poe_on_observed", "confirm_start"]
-    assert [name for name in steps(record) if name in order] == order
-    assert record["cycle"]["off"]["configured"] == "disabled" and record["cycle"]["after"]["state"] == after
+    record = apply_cycle(runtime, eos_cycle.POE, poe_cycle(endpoint_impact=PORT), preview)
+    assert record["result"] == ("unknown" if reason else "confirmed")
+    assert record["cycle"]["down"]["configured"] == "disabled"
+    assert record["cycle"]["current" if reason else "after"]["state"] == after
     assert device.lines == lines and device.saved == lines
 
 
@@ -341,8 +365,13 @@ def test_cli_port_bounce_and_poe_cycle_on_eos(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(config, "load_config", lambda _path: runtime.config)
     monkeypatch.setattr(cli, "build_runtime", lambda _config, **_kwargs: runtime)
     base = ["--config", str(tmp_path / "admin.json"), "--device", "lab-ceos", "--port", PORT,
-            "--reason", "client hangs", "--user-request", "bounce port 12"]
+            "--reason", "client hangs", "--user-request", "bounce port 12", "--endpoint-impact", PORT]
+    runtime.config.lab_measurement["separate-fortios-lab"] = "SHA256:" + "A" * 43
+    before_preview = runtime.audit.path.read_bytes() if runtime.audit.path.exists() else b""
     assert cli.main(["port-bounce"] + base + ["--request-id", "eos-port-maintenance-cli-1", "--preview"]) == 0
+    after_preview = runtime.audit.path.read_bytes() if runtime.audit.path.exists() else b""
+    assert after_preview == before_preview
+    assert not (runtime.store.root / "lab-measurement.json").exists()
     shown = json.loads(capsys.readouterr().out)
     assert shown["result"] == "ready" and shown["operation"] == "port-bounce" and device.applied_blocks == []
     assert cli.main(["port-bounce"] + base + ["--request-id", "eos-port-maintenance-cli-2", "--expect-plan-sha256", shown["plan_sha256"]]) == 0
@@ -351,14 +380,17 @@ def test_cli_port_bounce_and_poe_cycle_on_eos(monkeypatch, tmp_path, capsys):
     device.lldp_extra.append("Et12")
     assert cli.main(["port-bounce"] + base + ["--request-id", "eos-port-maintenance-cli-3", "--preview"]) == cli.EXIT_REJECTED
     assert json.loads(capsys.readouterr().out)["reason_codes"] == ["port_lldp_neighbor"]
-    assert cli.main(["port-bounce"] + base + ["--request-id", "eos-port-maintenance-cli-4", "--preview", "--endpoint-impact", PORT]) == 0
-    assert json.loads(capsys.readouterr().out)["result"] == "ready"
+    assert cli.main(["port-bounce"] + base + ["--request-id", "eos-port-maintenance-cli-4", "--preview", "--endpoint-impact", PORT]) == cli.EXIT_REJECTED
+    assert json.loads(capsys.readouterr().out)["reason_codes"] == ["port_lldp_neighbor"]
     # poe-cycle of the EXOS command reaches the EOS operation; the lab switch has no PoE (measured answer)
     runtime.config.devices["lab-ceos"] = dataclasses.replace(runtime.config.devices["lab-ceos"], safeguard_seconds=240)
     from enrollment_helpers import certify
     certify(runtime, device, "lab-ceos")
     written = len(device.applied_blocks)
+    before_preview = runtime.audit.path.read_bytes()
+    runtime.config.lab_measurement.clear()
     assert cli.main(["poe-cycle"] + base + ["--request-id", "eos-port-maintenance-cli-5", "--preview"]) == cli.EXIT_REJECTED
     assert json.loads(capsys.readouterr().out)["reason_codes"] == ["poe_not_capable"]
     assert len(device.applied_blocks) == written
+    assert runtime.audit.path.read_bytes() == before_preview
     assert not any("poe disabled" in line for block in device.applied_blocks for line in block)

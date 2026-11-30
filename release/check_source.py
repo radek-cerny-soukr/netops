@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -37,7 +38,11 @@ def pinned_vendored_schema(relative, text):
 
 ESCAPE_SEQUENCE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))")
 
-# Report matching shapes by type and location without echoing line contents.
+# Report matching shapes by type and location without echoing line contents. The patterns describe general shapes
+# of lab identifiers; they do not list the names of any particular lab. A list of concrete names can be passed with
+# --private-names (see load_private_names); this public gate neither holds nor prints such a list.
+NETWORK_PLATFORM = (r"(?:v?junos|vsrx|srx|v?mx|nxos|n9kv|ios(?:v(?:l2)?|xe|xr)?|iol(?:xe|l2)?|c?eos|veos|exos|x4[0-9]{2}"
+                    r"|forti[a-z]*|fgt|fg|fsw|fap|fad|fadc|ruckus|unleashed|vyos|csr[0-9]*v?)")
 LAB_IDENTIFIER_PATTERNS = (
     ("vm number", re.compile(r"\bVM[ _-]?[0-9]{3}\b", re.IGNORECASE)),
     # a host name such as rpi<N>-<role>; the model abbreviation RPi5 on its own stays allowed
@@ -55,53 +60,87 @@ LAB_IDENTIFIER_PATTERNS = (
         re.IGNORECASE,
     )),
     ("evidence path", re.compile(r"task-evidence/", re.IGNORECASE)),
-    ("device alias", re.compile(
-        r"(?<![a-z0-9])(?:d-(?:vjunos|nxos|iosvl2|iosv|iolxe|ceos|exos|fortiadc|fortios|fgt)"
-        r"(?:-[a-z0-9]+)*|b04-[a-z0-9][a-z0-9-]*|esxi-lab[a-z0-9-]*|fgt-801)(?![a-z0-9])",
-        re.IGNORECASE,
-    )),
+    # A lab alias of a device: a site or role prefix (one letter, optionally with two or three digits) and a hyphen
+    # before a network platform name, such as `x-junos` or `k12-fortigate-2`. A numbered prefix is an alias in any
+    # case (`K12-FORTIGATE` as a device prints it); a single letter only in lower case, so that catalog keys such as
+    # `C-NXOS` stay allowed.
+    ("device alias", re.compile(r"(?<![A-Za-z0-9-])(?:[a-z]|[A-Za-z][0-9]{2,3})-(?i:" + NETWORK_PLATFORM
+                                + r")(?:-[A-Za-z0-9]+)*(?![A-Za-z0-9])")),
+    # a host name from a platform abbreviation and a number only, such as `fsw-123`; models such as FG-60F end in a letter
+    ("device alias", re.compile(r"(?<![a-z0-9-])(?:fgt|fg|fsw|fap|fad|fadc|exos|srx)-[0-9]{3,}(?![a-z0-9])", re.IGNORECASE)),
+    # a hypervisor host of a lab, such as `pve-lab2` or `esxi_lab`
+    ("lab host", re.compile(r"(?<![a-z0-9])(?:esxi|proxmox|pve|hyper-?v|vsphere|vcenter)[-_]?lab[a-z0-9-]*", re.IGNORECASE)),
 )
-
-# Names of the maintainer's lab (hosts, devices, domain, test kit, temporary accounts and profiles) are kept
-# only as SHA-256 fingerprints of the lowercase token, so this public gate does not publish them itself.
-LAB_IDENTIFIER_FINGERPRINTS = {
-    "3a321923989772675264c7b12ac8dd102af59e2829f019c73f3d5d98a7c1fbf3": "host name",
-    "13015d079f0842c20f910818ba42801d6c22f60fd06491cda807174d179d2e48": "host name",
-    "df96faf3f0903da7e99986a2b13813b289d79f9a07b982a2ec846d943751bdd1": "host name",
-    "378a4a3f2c2380c72ab7c90671c43d018955185c2acc1a6cc0844c943672c936": "host name",
-    "172421c1c87292bc98a8a17ea4e4ad631e6df65c5e2a7c7da3f306a714bf0d29": "host name",
-    "a4ee1eef94d828af0d1beb34de5a3731e5b057596d04a9ee106fed3a025c2507": "lab name",
-    "ee641363d4dc946df7a620f6b4ee237b8c81e6b699a74dd7dd1c8de5edc2f470": "lab name",
-    "b2e2af04179af933c71f903ec20acab578474a0d7b9dc6d3ac9dfecfb5a21f25": "domain name",
-    "a3053e5e355c09213744b410db1fe0173f0dea2fa1d94d8486e5c396514771a8": "device name",
-    "9ff1baad71a3b50caff4ca0b9cf8ab6db94144a3b9f65e76bcc51d3b1adc98bb": "device name",
-    "3d819eaa0398212d59d5ac1f429571c50c6ad2c22d3480efa474319cf942db37": "device name",
-    "9a45c68e83e05380986c2a4a53ff3039e80e7f8c04bee61437aaa9387191975c": "device name",
-    "ba13f1eddf678ecb447e471d30cddf1ddb34c293bcd6b38f3410049e59221bd6": "device name",
-    "b6aae1020fee3b322ddedc901e402e160af33fc327d588e58a6d600710124392": "device name",
-    "7a7398ea50e105e78d264eb35e934e72743ad791b48f8e1e043bf4bc0801c16e": "device name",
-    "f112f6027d1604855e8a16300b7b90eae9feb8f8f0e17258249d89669cb9b226": "device name",
-    "06c99cb7954912952fa6153383dffedd6090b3a39a49370d9fb669ac153bedf5": "account name",
-    "79390ec03b017d01508f21ba70022b3b54c6a7a06a8858ba070c13e8268bf744": "account name",
-    "d0dd14c00677d357b3827220be2041f39dd5cdad44252bb89b01b7368393184d": "account name",
-    "28041b42f958646fcf60b0164a42953fd5bf7d740d202c20bf0c12af1ec60806": "account name",
-    "b2443a6c7d4b05e8c4776aab9dc2c9f75ff765bc8a710e7284260d5a9ac892d9": "lab name",
-    "4d194064386b83dd6b9e41e2efc4fea7adbce819dd51b8d07c3e7101a7ba8be4": "lab name",
-}
 
 LAB_TOKEN = re.compile(r"[\w.-]+")
 LAB_TOKEN_SEPARATOR = re.compile(r"([.-])")
 LAB_ESCAPED_WHITESPACE = re.compile(r"\\[nrt]")
 LAB_GROUP = re.compile(r"\bg[0-9]{2,3}(?:r[0-9]+|[a-z])?\b", re.IGNORECASE)
 LAB_FIXTURE_GROUP = re.compile(r"(?<![a-z0-9])g[0-9]{2,3}(?:r[0-9]+|[a-z])?(?![a-z0-9])", re.IGNORECASE)
+PRIVATE_NAME_KINDS = frozenset({"host name", "lab name", "domain name", "device name", "account name"})
 
-# Worker records are tracked on task branches. The product branch carries neither
-# these records nor the inputs used to produce them.
-LAB_SCAN_EXEMPT = frozenset({
-    "TASK.md", "RESULT.md", "ref/src/release-check.sh",
-    "release/check_source.py", "release/tests/test_source_gate.py",
-})
-LAB_WORKER_REFERENCE = "b9e8351a690a20841eb671364c3788d2c9715ede9d4735a43e58e1872fa89c09"
+# Files that the lab identifier check skips, each with its purpose and the branches that carry it. Every other
+# check of this gate still applies to them. In a release run (--release) the task branch records are scanned like
+# every other file: a release tree carries none of them.
+LAB_SCAN_EXEMPT = {
+    "TASK.md": ("the assignment of a worker task", "task branches only"),
+    "RESULT.md": ("the result record of a worker task", "task branches only"),
+    "ref/src/release-check.sh": ("the maintainer's evidence check that a worker runs before committing a result",
+                                 "task branches only"),
+    "release/check_source.py": ("this gate: it holds the shapes it searches for", "every branch"),
+    "release/tests/test_source_gate.py": ("the tests of these shapes", "every branch"),
+}
+TASK_BRANCH_ONLY = "task branches only"
+
+# Internal task markers (work package codes, review rounds, integration runs and test evidence of the maintainer's
+# process) in comments, docstrings and text. They are reported; whether they block is decided in check().
+TASK_MARKER_PATTERNS = (
+    # a version and a work package code: `1.0.9 Z7`, `1.0.9 Z7-R r2`, `1.0.9 Z7-q2`
+    ("work package", re.compile(r"\b1\.0\.[0-9]+ [A-Z][0-9]+[a-z]?(?:-[A-Za-z0-9]+)*\b")),
+    # a version and an upper-case work package name: `1.0.9 FOO-BAR-BAZ`
+    ("work package", re.compile(r"\b1\.0\.[0-9]+ (?!(?:NX-OS|IOS-XE|IOS-XR)\b)[A-Z]{2,}(?:-[A-Z0-9]+)+\b")),
+    # a comment, docstring or parenthesis that opens with a version and a lower-case work package name:
+    # `# 1.0.9 port rules:`, `(1.0.9 port rules r2)`
+    ("work package", re.compile(
+        r"(?:#|\"\"\"|\()[ \t]*1\.0\.[0-9]+ (?!(?:and|or|to|for|and earlier|and later)\b)[a-z][a-z0-9]*(?: [a-z][a-z0-9]*)+"
+        r"(?: [A-Z][A-Z0-9-]*[0-9]+)?(?: r[0-9]+(?:/r[0-9]+)*)?(?: \([^)\n]*\))?[:,)]")),
+    # a review round of a work item: `Z7-R r2:`, `port rules r2 (review finding 1)`
+    ("review round", re.compile(r"(?<=[A-Za-z0-9]) r[0-9]+(?:/r[0-9]+)*(?= \(review finding\b|:)")),
+    ("review round", re.compile(r"\breview finding [0-9]+\b")),
+    ("design reference", re.compile(r"\(design [A-Z]\b|\bdesign [A-Z] [0-9]")),
+    ("integration run", re.compile(r"\bIntegration [0-9]{2,}\b")),
+    ("test evidence", re.compile(r"\bIT case\b|\btask evidence\b")),
+)
+TASK_MARKER = "task marker"
+RELEASE_STATE = "release-state text"
+
+class ReportedFinding(str):
+    """A finding of a check that reports before the 1.0.14 freeze: task markers (A1.8) and release-state text (DK1).
+
+    The class is given where the finding is made. Whether a finding blocks never depends on its formatted text, so a
+    path or a line that happens to contain the same words cannot turn another finding into a report.
+    """
+
+def load_private_names(path):
+    """Concrete names to refuse, one per line: `<kind><TAB><name>` or `<name>` (kind `lab name`); `#` starts a comment.
+
+    The operator's non-public check keeps this list outside the product and passes it with --private-names. Names
+    are compared in lower case with the same tokens as before (whole words and their `-`/`.` separated runs); a
+    finding names only the kind and the line, never the name.
+    """
+    names = {}
+    for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        kind, separator, name = line.rpartition("\t")
+        kind = kind.strip() if separator else "lab name"
+        name = name.strip().lower()
+        if kind not in PRIVATE_NAME_KINDS or not name or not LAB_TOKEN.fullmatch(name):
+            raise ValueError("private names line %d: expected `<kind><TAB><name>` with a kind of %s" % (
+                number, ", ".join(sorted(PRIVATE_NAME_KINDS))))
+        names[name] = kind
+    return names
 
 def lab_token_candidates(line):
     """Lowercase words of a line (letters, digits, `_`, `-`, `.`) and every run of their `-`/`.` separated parts."""
@@ -113,19 +152,31 @@ def lab_token_candidates(line):
                 if candidate:
                     yield candidate
 
-def lab_identifier_types(line, group_pattern=LAB_GROUP):
+def lab_identifier_types(line, group_pattern=LAB_GROUP, private_names=None):
     types = [kind for kind, pattern in LAB_IDENTIFIER_PATTERNS if pattern.search(line)]
     if group_pattern.search(line):
         types.append("group reference")
-    types += [LAB_IDENTIFIER_FINGERPRINTS.get(hashlib.sha256(candidate.encode("utf-8")).hexdigest())
-              for candidate in lab_token_candidates(line)]
+    if private_names:
+        types += [private_names.get(candidate) for candidate in lab_token_candidates(line)]
     return [kind for kind in dict.fromkeys(types) if kind]
 
-def lab_identifier_errors(relative, text):
-    if relative in LAB_SCAN_EXEMPT or (
-        relative.startswith("ref/")
-        and hashlib.sha256(relative.encode(errors="surrogateescape")).hexdigest() == LAB_WORKER_REFERENCE
-    ):
+def lab_scan_exempt(relative, release=False):
+    purpose = LAB_SCAN_EXEMPT.get(relative)
+    return purpose is not None and not (release and purpose[1] == TASK_BRANCH_ONLY)
+
+def python_group_names(text):
+    """Line number -> (start, end) columns of Python NAME tokens shaped like a group reference (`g12`, `g12r2`)."""
+    names = {}
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.NAME and LAB_GROUP.fullmatch(token.string):
+                names.setdefault(token.start[0], []).append((token.start[1], token.end[1]))
+    except (tokenize.TokenError, SyntaxError):
+        pass  # still scan every line of partial or malformed Python
+    return names
+
+def lab_identifier_errors(relative, text, private_names=None, release=False):
+    if lab_scan_exempt(relative, release):
         return []
     path = Path(relative)
     group_pattern = LAB_FIXTURE_GROUP if "fixtures" in path.parts else LAB_GROUP
@@ -133,18 +184,12 @@ def lab_identifier_errors(relative, text):
     # conveys the task ID as part of the required log location.
     checked_path = "/".join(path.parts[2:]) if path.parts[:1] == ("task-evidence",) else relative
     path_group = LAB_FIXTURE_GROUP if "tests" in path.parts else LAB_GROUP
-    errors = [f"{relative}:0: lab identifier ({kind})" for kind in lab_identifier_types(checked_path, path_group)]
-    python_names = {}
-    if path.suffix.lower() == ".py":
-        try:
-            for token in tokenize.generate_tokens(io.StringIO(text).readline):
-                if token.type == tokenize.NAME and LAB_GROUP.fullmatch(token.string):
-                    python_names.setdefault(token.start[0], []).append((token.start[1], token.end[1]))
-        except (tokenize.TokenError, SyntaxError):
-            pass  # still scan every line of partial or malformed Python
+    errors = [f"{relative}:0: lab identifier ({kind})"
+              for kind in lab_identifier_types(checked_path, path_group, private_names)]
+    python_names = python_group_names(text) if path.suffix.lower() == ".py" else {}
     for number, line in enumerate(text.split("\n"), 1):
         for start, end in python_names.get(number, ()):
-            # Internal Python bindings are code. Group annotations are text.
+            # A Python binding shaped like a group reference is a task marker (task_marker_errors), not a lab name.
             line = line[:start] + " " * (end - start) + line[end:]
         variants = [line]
         try:
@@ -153,8 +198,21 @@ def lab_identifier_errors(relative, text):
             pass  # privacy_text already reports the unusable escape for this file
         variants.extend(LAB_ESCAPED_WHITESPACE.sub(" ", variant) for variant in tuple(variants))
         types = dict.fromkeys(kind for variant in dict.fromkeys(variants)
-                              for kind in lab_identifier_types(variant, group_pattern))
+                              for kind in lab_identifier_types(variant, group_pattern, private_names))
         errors += [f"{relative}:{number}: lab identifier ({kind})" for kind in types]
+    return errors
+
+def task_marker_errors(relative, text, release=False):
+    """Internal task markers by line and kind (A1.8); the line contents are not repeated."""
+    if lab_scan_exempt(relative, release):
+        return []
+    errors = []
+    python_names = python_group_names(text) if Path(relative).suffix.lower() == ".py" else {}
+    for number, line in enumerate(text.split("\n"), 1):
+        kinds = [kind for kind, pattern in TASK_MARKER_PATTERNS if pattern.search(line)]
+        if number in python_names:
+            kinds.append("group identifier")
+        errors += [ReportedFinding(f"{relative}:{number}: {TASK_MARKER} ({kind})") for kind in dict.fromkeys(kinds)]
     return errors
 
 def decode_text_escapes(text):
@@ -246,9 +304,17 @@ def tested_client_results(clients, version):
     heading = re.search(r"^\*\*Tested for NetOps " + re.escape(version) + r" \(\d{4}-\d{2}-\d{2}\)\*\*[^\n]*$", clients, re.M)
     if not heading:
         return None
+    # The table may follow paragraphs of the same subsection (for example a link to the signed reports); the
+    # subsection ends at the next heading or at the next bold "**Tested for NetOps ...**" or "**NetOps ...**" label.
     lines = clients[heading.end():].split("\n")
-    while lines and not lines[0].strip():
-        lines.pop(0)
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith("|"):
+            lines = lines[index:]
+            break
+        if MARKDOWN_HEADING.fullmatch(line) or re.match(r"\*\*(?:Tested for )?NetOps [0-9]", line):
+            return []
+    else:
+        return []
     header = table_cells(lines[0]) if lines else None
     separator = table_cells(lines[1]) if len(lines) > 1 else None
     if (not header or "Result" not in header or not separator or len(separator) != len(header)
@@ -263,22 +329,192 @@ def tested_client_results(clients, version):
         results.append(cells[column] if column < len(cells) else "")
     return results
 
-def client_acceptance_errors(clients, version, notes_exist):
+# DK1: release texts of the current version state the release as it is. Phrases that promise a future state or call
+# it pending are refused in the current version's README, release notes, testing guide and support matrix; sections
+# and lines that describe only earlier versions are historical and stay as they were written.
+RELEASE_STATE_PHRASES = (
+    ("pending", re.compile(r"\bis pending\b|\bpending (?:acceptance|release|publication|signature|results?)\b", re.I)),
+    ("will be published", re.compile(r"\bwill be (?:published|added|recorded|released|signed|announced)\b", re.I)),
+    ("results will be", re.compile(r"\bresults? will be\b", re.I)),
+    ("prepared for release", re.compile(r"\bprepared for (?:the )?release\b", re.I)),
+    ("until then", re.compile(r"\buntil then\b", re.I)),
+    ("to be added", re.compile(r"\bto be (?:added|published|released|signed|announced)\b", re.I)),
+    ("runs on the release candidate", re.compile(r"\bruns (?:once )?on the release candidate\b", re.I)),
+    ("before the maintainer signs", re.compile(r"\bbefore the maintainer signs\b", re.I)),
+    ("asserts no result", re.compile(r"\basserts no\b", re.I)),
+)
+RELEASE_STATE_FILES = ("README.md", "docs/testing-1.0.md", "docs/verified-support.md")
+PRODUCT_VERSION = re.compile(r"(?<![\d.])1\.0\.[0-9]+(?![\d])")
+
+MARKDOWN_HEADING = re.compile(r" {0,3}(#{1,6}) +(.*?)[ \t]*#*[ \t]*")
+MARKDOWN_LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|[0-9]+[.)])[ \t]+")
+MARKDOWN_QUOTE = re.compile(r" {0,3}>")
+MARKDOWN_CONTINUATION = re.compile(r"[ \t]*(?:>[ \t]?)*")
+
+def release_text_blocks(text):
+    """The blocks of a Markdown text in order: (heading level, 0 for other blocks; heading title; [(number, line)]).
+
+    A heading and a table row are blocks of one line. A paragraph or a list item runs with its continuation lines up to
+    a blank line, a heading, a table row, the next list item or the start of a quote.
+    """
+    blocks, current = [], None
+    for number, line in enumerate(text.splitlines(), 1):
+        heading = MARKDOWN_HEADING.fullmatch(line)
+        if not line.strip():
+            current = None
+        elif heading:
+            blocks.append((len(heading.group(1)), heading.group(2), [(number, line)]))
+            current = None
+        elif line.lstrip().startswith("|"):
+            blocks.append((0, "", [(number, line)]))
+            current = None
+        elif (current is None or MARKDOWN_LIST_ITEM.match(line)
+              or (MARKDOWN_QUOTE.match(line) and not MARKDOWN_QUOTE.match(current[2][0][1]))):
+            current = (0, "", [(number, line)])
+            blocks.append(current)
+        else:
+            current[2].append((number, line))
+    return blocks
+
+# A dated post-release update of a release text (as in the release notes of 1.0.13): a heading
+# "Post-release update (YYYY-MM-DD)", the statement that the text above is the release text as tagged and that this
+# section applies where the two differ, and labelled paragraphs such as "**Acceptance result.** ...".
+ADDENDUM_HEADING = re.compile(r"Post-release update \([0-9]{4}-[0-9]{2}-[0-9]{2}\)")
+ADDENDUM_STATEMENT = re.compile(r"\bThe text above is the release text as tagged\b.*\bthis section applies\b", re.I)
+ADDENDUM_LABEL = re.compile(r"\*\*([^*]+?)\.?\*\*")
+ADDENDUM_RESULT = re.compile(
+    rf"({PRODUCT_VERSION.pattern})(?:(?!{PRODUCT_VERSION.pattern}|[;!?]|\.(?:\s|$)).)*?"
+    r"\b(?:passed|failed|PASS|FAIL)\b"
+)
+
+def section_end(blocks, index):
+    """The index after the last block of the section that the heading block at `index` opens."""
+    level = blocks[index][0]
+    return next((after for after in range(index + 1, len(blocks)) if 0 < blocks[after][0] <= level), len(blocks))
+
+def replaced_sections(blocks, version):
+    """Indexes of the blocks of the original sections that a valid dated post-release update replaces.
+
+    The update is valid when it states that the text above is the release text as tagged and that it applies where
+    the two differ. A labelled paragraph must name the version before its result in the same clause, with no
+    intervening version or release-state phrase. It replaces the nearest matching heading in the tagged text
+    before the first dated update ("**Acceptance result.**" replaces "## Acceptance").
+    """
+    replaced = set()
+    tagged_end = len(blocks)
+    for index, (level, title, _) in enumerate(blocks):
+        if not level or not ADDENDUM_HEADING.fullmatch(title):
+            continue
+        tagged_end = min(tagged_end, index)
+        update = range(index + 1, section_end(blocks, index))
+        texts = [block_text(blocks[inner][2])[0] for inner in update]
+        if not any(ADDENDUM_STATEMENT.search(text) for text in texts):
+            continue
+        for text in texts:
+            label = ADDENDUM_LABEL.match(text)
+            if (not label or version not in ADDENDUM_RESULT.findall(text[label.end():])
+                    or any(pattern.search(text) for _, pattern in RELEASE_STATE_PHRASES)):
+                continue
+            label_text = label.group(1).strip().lower()
+            for above in range(tagged_end - 1, -1, -1):
+                heading = blocks[above][1].strip().lower()
+                if blocks[above][0] and heading and (label_text == heading or label_text.startswith(heading + " ")):
+                    replaced.update(range(above, min(section_end(blocks, above), tagged_end)))
+                    break
+    return replaced
+
+def block_text(lines):
+    """The text of a block on one line and the offset at which each of its lines starts there."""
+    parts, starts, offset = [], [], 0
+    for index, (_, line) in enumerate(lines):
+        part = line.strip() if index == 0 else line[MARKDOWN_CONTINUATION.match(line).end():].strip()
+        starts.append(offset)
+        parts.append(part)
+        offset += len(part) + 1
+    return " ".join(parts), starts
+
+def release_state_errors(relative, text, version):
+    """Paragraphs, list items and table rows about the current version that describe its release as pending or
+    future (DK1).
+
+    The whole release notes of the version are current. Elsewhere a block is current if it or its section names the
+    version; the section is the nearest heading up the heading hierarchy that names a version, so a subheading without
+    a version stays in the section of its parent. In README, a block that names no version in a section that names
+    none is current as well (README describes one release). A finding names the line where the phrase starts.
+
+    An original section that a valid dated post-release update replaces (replaced_sections) is the release text as
+    tagged: it is historical. The update itself is checked like any other text.
+    """
+    whole = relative == "release/notes-" + version + ".md"
+    readme = relative == "README.md"
+    sections = []  # (level, versions) of the headings above the block, outermost first
+    found = []
+    blocks = release_text_blocks(text)
+    historical = replaced_sections(blocks, version)
+    for index, (level, _, lines) in enumerate(blocks):
+        joined, starts = block_text(lines)
+        versions = set(PRODUCT_VERSION.findall(joined))
+        if level:
+            while sections and sections[-1][0] >= level:
+                sections.pop()
+            sections.append((level, versions))
+        context = next((named for _, named in reversed(sections) if named), set())
+        current = whole or version in versions or version in context or (readme and not versions and not context)
+        if not current or index in historical:
+            continue
+        for index, (label, pattern) in enumerate(RELEASE_STATE_PHRASES):
+            for match in pattern.finditer(joined):
+                line = max(position for position, start in enumerate(starts) if start <= match.start())
+                found.append((lines[line][0], index, label))
+    return [ReportedFinding(f"{relative}:{number}: {RELEASE_STATE} ({label}) about NetOps {version}")
+            for number, _, label in sorted(dict.fromkeys(found))]
+
+def release_state_text_errors(root, version):
+    errors = []
+    for relative in (*RELEASE_STATE_FILES, "release/notes-" + version + ".md"):
+        path = root / relative
+        if path.is_file():
+            errors += release_state_errors(relative, path.read_text(encoding="utf-8"), version)
+    return errors
+
+def signed_reports_line(line, version):
+    """The permanent README statement before results are tabulated: the client results are the signed reports.
+
+    `**NetOps <version>:** ...` that names the signed acceptance reports and `netops-<version>-SHA256SUMS`, without
+    a phrase of RELEASE_STATE_PHRASES. It stays true before and after the release.
+    """
+    return (line.startswith("**NetOps " + version + ":** ")
+            and re.search(r"\bsigned\b", line) is not None
+            and re.search(r"\bacceptance reports?\b", line) is not None
+            and ("netops-" + version + "-SHA256SUMS") in line
+            and not any(pattern.search(line) for _, pattern in RELEASE_STATE_PHRASES))
+
+def client_acceptance_errors(clients, version, notes_exist=True):
+    """Client acceptance of the version in README "Tested MCP clients" (release runs only).
+
+    Accepted: a result table under "**Tested for NetOps <version> (<date>)**" with a PASS or FAIL result, or the
+    permanent statement of signed_reports_line. The former pending-acceptance line is release-state text (DK1).
+    `notes_exist` is kept for callers of the earlier signature; the pending line is no longer accepted with notes.
+    """
     results = tested_client_results(clients, version)
     tested = results is not None
     deferred = ("**NetOps " + version + ":** client acceptance with Codex CLI and Claude Code is pending. "
                 "It runs on the release candidate image before the maintainer signs the release checksum list. "
                 "The results will be published in the [release notes](release/notes-" + version + ".md#acceptance).")
-    pending = deferred in clients.splitlines()
+    lines = clients.splitlines()
+    pending = deferred in lines
+    signed = any(signed_reports_line(line, version) for line in lines)
     if tested and pending:
         return ["README claims and defers client results of " + version + ": Tested MCP clients has both a result table and the pending-acceptance line"]
-    if pending:
-        return [] if notes_exist else ["README defers client results of " + version + " to release/notes-" + version + ".md, which does not exist"]
     if tested:
         if any(re.match(r"(PASS|FAIL)\b", result) for result in results):
             return []
         return ["README Tested MCP clients for " + version + " has no client result"]
-    return ["README Tested MCP clients has neither a result table for NetOps " + version + " nor the exact pending-acceptance line of NetOps " + version]
+    if signed:
+        return []
+    if pending:
+        return [ReportedFinding(RELEASE_STATE + " (pending) about NetOps " + version + ": README Tested MCP clients defers the client results to the release; state the result table or the signed acceptance reports")]
+    return ["README Tested MCP clients has neither a result table for NetOps " + version + " nor the statement that the signed acceptance reports of NetOps " + version + " hold the client results"]
 
 def support_errors(readme, verified, version, notes_exist=False):
     supported = section(readme, "## Supported devices and firmware")
@@ -309,10 +545,85 @@ def workflow_branch_errors(texts, version):
                 errors.append(name + " names candidate branch " + found + ", not " + expected)
     return errors
 
-def check(root, release=False):
+class SourceTreeError(Exception):
+    """The root is neither a usable git checkout nor an export (I08); the message says which and why."""
+
+def source_files(root):
+    """(relative paths, mode) - the tracked files of a git checkout ("git"), or every file under an export ("export").
+
+    A directory is an export when it is not the top level of a git work tree and has no `.git`. A `.git` that git
+    cannot read (for example an unsafe owner) is an error rather than a silent export scan.
+    """
+    root = Path(root)
+    try:
+        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True)
+    except OSError:
+        top = None
+    if top is not None and top.returncode == 0 and top.stdout.strip():
+        toplevel = Path(top.stdout.decode(errors="surrogateescape").strip())
+        if toplevel.resolve() == root.resolve():
+            proc = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True)
+            if proc.returncode != 0:
+                raise SourceTreeError("git ls-files failed in " + str(root) + ": " + first_line(proc.stderr))
+            return proc.stdout.decode(errors="surrogateescape").split(chr(0))[:-1], "git"
+    if (root / ".git").exists():
+        reason = first_line(top.stderr) if top is not None else "git is not installed"
+        raise SourceTreeError(str(root) + " has .git but git cannot list its files (" + reason + "); run the gate in a "
+                              "readable checkout, or in an export without .git")
+    if not root.is_dir():
+        raise SourceTreeError(str(root) + " is not a directory")
+    names = []
+    for directory, subdirectories, files in os.walk(root):
+        base = Path(directory).relative_to(root)
+        for name in list(subdirectories):
+            if (Path(directory) / name).is_symlink():
+                names.append((base / name).as_posix())
+                subdirectories.remove(name)
+        subdirectories.sort()
+        names += [(base / name).as_posix() for name in files]
+    return sorted(names), "export"
+
+def first_line(stderr):
+    text = stderr.decode(errors="replace").strip() if stderr else ""
+    return text.splitlines()[0] if text else "no message"
+
+def reported_finding(error):
+    """A finding of the checks that report before the 1.0.14 freeze, by the class it was given when it was made."""
+    return isinstance(error, ReportedFinding)
+
+# Helper packages whose public tools are published only with their implementation: the shipped build never
+# carries a placeholder that raises NotImplementedError, and the wheel lists every one of them.
+HELPER_TOOL_PACKAGES = ("history", "backup", "topology", "clients")
+
+
+def helper_package_errors(root):
+    errors = []
+    packages = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["packages"]
+    base = root / "components/netops-helper/src/netops_helper"
+    for name in HELPER_TOOL_PACKAGES:
+        directory = base / name
+        listed = "netops_helper." + name in packages
+        if not (directory / "__init__.py").is_file():
+            continue  # a listed but missing package already fails the wheel build and the selftest import
+        if not listed:
+            errors.append("Helper tool package is not in the wheel: netops_helper." + name)
+        for path in sorted(directory.rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Name) and node.id == "NotImplementedError":
+                    errors.append("placeholder NotImplementedError in shipped Helper package: "
+                                  + str(path.relative_to(root)))
+                    break
+    return errors
+
+
+def check(root, release=False, until_freeze=False, private_names=None, reports=None):
+    """Blocking findings of the source gate.
+
+    Task markers (A1.8) and release-state text (DK1) block a release run. Outside a release run, and in a release run
+    with until_freeze=True (the integrations before the freeze), they are appended to `reports` instead.
+    """
     rules = legacy(root)
-    proc = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True)
-    names = proc.stdout.decode(errors="surrogateescape").split(chr(0))[:-1]
+    names, _ = source_files(root)
     errors = []
     for relative in names:
         path = root / relative
@@ -325,7 +636,8 @@ def check(root, release=False):
             # Unknown extensions and binaries can still contain readable identifiers.
             # Keep the existing UTF-8 requirement for files covered by the privacy rules.
             text = raw.decode("utf-8", errors="replace")
-            errors.extend(lab_identifier_errors(relative, text))
+            errors.extend(lab_identifier_errors(relative, text, private_names, release))
+            errors.extend(task_marker_errors(relative, text, release))
             if not privacy_checked:
                 continue
             text = raw.decode("utf-8")
@@ -347,6 +659,8 @@ def check(root, release=False):
     if release:
         errors.extend(support_errors(readme_text, (root / "docs/verified-support.md").read_text(encoding="utf-8"), version,
                                        (root / "release" / ("notes-" + version + ".md")).is_file()))
+        errors.extend(release_state_text_errors(root, version))
+    errors.extend(helper_package_errors(root))
     errors.extend(workflow_branch_errors({name: (root / ".github/workflows" / name).read_text(encoding="utf-8")
                                           for name in ("ci.yml", "candidate.yml", "codeql.yml")}, version))
     for role in ("core", "helper", "auditor", "admin"):
@@ -369,16 +683,38 @@ def check(root, release=False):
                         errors.append("Core may import only the shared product version")
                 elif name.split(".")[0] not in sys.stdlib_module_names | {"netops_core"}:
                     errors.append("unexpected Core dependency in " + str(path.relative_to(root)))
-    return errors
+    if release and not until_freeze:
+        return errors
+    if reports is not None:
+        reports.extend(error for error in errors if reported_finding(error))
+    return [error for error in errors if not reported_finding(error)]
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Source gate: privacy, lab identifiers, task markers, versions and release texts")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
-    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--release", action="store_true",
+                        help="also check the release texts of the current version; task markers and release-state text block")
+    parser.add_argument("--until-freeze", action="store_true",
+                        help="with --release: report task markers and release-state text without failing (integrations before the freeze)")
+    parser.add_argument("--private-names", metavar="FILE",
+                        help="non-public list of concrete lab names (`<kind><TAB><name>` per line) kept outside the product")
     args = parser.parse_args()
-    errors = check(Path(args.root), args.release)
+    root = Path(args.root)
+    try:
+        private_names = load_private_names(args.private_names) if args.private_names else None
+        _, mode = source_files(root)
+        reports = []
+        errors = check(root, args.release, args.until_freeze, private_names, reports)
+    except (OSError, ValueError, SourceTreeError) as error:
+        print("source gate cannot run: " + str(error))
+        print("source_gate=FAIL")
+        return 2
+    print("source_tree=" + mode)
+    for report in reports:
+        print("REPORT " + report)
     for error in errors:
         print(error)
+    print("source_gate_reported=" + str(len(reports)))
     print("source_gate=" + ("FAIL" if errors else "PASS"))
     return 1 if errors else 0
 

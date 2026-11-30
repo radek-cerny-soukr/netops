@@ -13,24 +13,19 @@ VM_FINDING = "lab identifier (vm number)"
 SYNTHETIC_HOST = "synthetic-lab-host"
 SYNTHETIC_DOMAIN = "synthetic.zone"
 
-def fingerprint(token):
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-def synthetic_fingerprints():
-    """A test copy of the fingerprint list with neutral tokens that name no real lab."""
-    return mock.patch.dict(gate.LAB_IDENTIFIER_FINGERPRINTS,
-                           {fingerprint(SYNTHETIC_HOST): "host name", fingerprint(SYNTHETIC_DOMAIN): "domain name"})
+# A private name list as the operator's non-public check passes it (--private-names), with neutral tokens.
+SYNTHETIC_NAMES = {SYNTHETIC_HOST: "host name", SYNTHETIC_DOMAIN: "domain name"}
 
 class PublicLabIdentifiers(unittest.TestCase):
-    def scan_file(self, relative, text):
+    def scan_file(self, relative, text, private_names=None):
         with TemporaryDirectory() as directory:
             path = Path(directory) / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
-            return gate.lab_identifier_errors(relative, path.read_text(encoding="utf-8"))
+            return gate.lab_identifier_errors(relative, path.read_text(encoding="utf-8"), private_names)
 
-    def assert_line_findings(self, value, kinds, relative="docs/example.md"):
-        findings = self.scan_file(relative, f"heading\n\nexample `{value}` in text\n")
+    def assert_line_findings(self, value, kinds, relative="docs/example.md", private_names=None):
+        findings = self.scan_file(relative, f"heading\n\nexample `{value}` in text\n", private_names)
         self.assertEqual(findings, [f"{relative}:3: lab identifier ({kind})" for kind in kinds])
         for finding in findings:
             self.assertNotIn(value.lower(), finding.lower())
@@ -62,29 +57,30 @@ class PublicLabIdentifiers(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(self.scan_file("docs/example.md", f"example `{value}` in text\n"), [])
 
-    def test_fingerprinted_lab_names_match_whole_tokens_and_their_parts(self):
-        with synthetic_fingerprints():
-            for value, kinds in (
-                (SYNTHETIC_HOST, ("host name",)),
-                (SYNTHETIC_HOST.upper(), ("host name",)),
-                (SYNTHETIC_HOST + "-wsl", ("host name",)),
-                ("node." + SYNTHETIC_HOST + ".", ("host name",)),
-                ("nas." + SYNTHETIC_DOMAIN, ("domain name",)),
-                (SYNTHETIC_HOST + "." + SYNTHETIC_DOMAIN, ("host name", "domain name")),
-            ):
-                with self.subTest(value=value):
-                    self.assert_line_findings(value, kinds)
-            for value in ("x" + SYNTHETIC_HOST, SYNTHETIC_HOST + "x", SYNTHETIC_HOST + "_extra",
-                          "synthetic lab host", "synthetic.zones"):
-                with self.subTest(value=value):
-                    self.assertEqual(self.scan_file("docs/example.md", value), [])
+    def test_private_names_match_whole_tokens_and_their_parts(self):
+        for value, kinds in (
+            (SYNTHETIC_HOST, ("host name",)),
+            (SYNTHETIC_HOST.upper(), ("host name",)),
+            (SYNTHETIC_HOST + "-wsl", ("host name",)),
+            ("node." + SYNTHETIC_HOST + ".", ("host name",)),
+            ("nas." + SYNTHETIC_DOMAIN, ("domain name",)),
+            (SYNTHETIC_HOST + "." + SYNTHETIC_DOMAIN, ("host name", "domain name")),
+        ):
+            with self.subTest(value=value):
+                self.assert_line_findings(value, kinds, private_names=SYNTHETIC_NAMES)
+                # without the private list the product gate checks only general shapes
+                self.assertEqual(self.scan_file("docs/example.md", value), [])
+        for value in ("x" + SYNTHETIC_HOST, SYNTHETIC_HOST + "x", SYNTHETIC_HOST + "_extra",
+                      "synthetic lab host", "synthetic.zones"):
+            with self.subTest(value=value):
+                self.assertEqual(self.scan_file("docs/example.md", value, SYNTHETIC_NAMES), [])
 
     def test_escaped_identifiers_keep_their_line_number(self):
         escaped = chr(92) + "u0056M987"
-        with synthetic_fingerprints():
-            host = SYNTHETIC_HOST.replace("h", chr(92) + "x68")
-            self.assertEqual(self.scan_file("docs/example.json", '{\n  "a": "' + escaped + '",\n  "b": "' + host + '"\n}\n'),
-                             ["docs/example.json:2: " + VM_FINDING, "docs/example.json:3: lab identifier (host name)"])
+        host = SYNTHETIC_HOST.replace("h", chr(92) + "x68")
+        self.assertEqual(self.scan_file("docs/example.json", '{\n  "a": "' + escaped + '",\n  "b": "' + host + '"\n}\n',
+                                        SYNTHETIC_NAMES),
+                         ["docs/example.json:2: " + VM_FINDING, "docs/example.json:3: lab identifier (host name)"])
 
     def test_embedded_capture_keeps_its_source_line(self):
         text = '{"reply": "banner\\r\\nFGT000000000001# "}\n'
@@ -94,12 +90,72 @@ class PublicLabIdentifiers(unittest.TestCase):
         )
         self.assertEqual(self.scan_file("tests/fixtures/reply.json", text.replace("FGT000000000001", "FGTEXAMPLE0000001")), [])
 
-    def test_fingerprint_list_holds_only_digests_of_known_types(self):
-        self.assertTrue(gate.LAB_IDENTIFIER_FINGERPRINTS)
-        for digest, kind in gate.LAB_IDENTIFIER_FINGERPRINTS.items():
-            with self.subTest(digest=digest):
-                self.assertRegex(digest, r"^[0-9a-f]{64}$")
-                self.assertIn(kind, {"host name", "lab name", "domain name", "device name", "account name"})
+    def test_the_public_gate_holds_no_name_list_and_no_digest_of_a_name(self):
+        import re
+        for name in ("LAB_IDENTIFIER_FINGERPRINTS", "LAB_WORKER_REFERENCE"):
+            self.assertFalse(hasattr(gate, name), name)
+        source = (ROOT / "release/check_source.py").read_text(encoding="utf-8")
+        # the only digests are the pins of the vendored schema files
+        self.assertEqual(set(re.findall(r"\b[0-9a-f]{64}\b", source)), set(gate.VENDORED_SCHEMA_PINS.values()))
+        self.assertNotIn("fingerprint", source.lower())
+
+    def test_the_shared_privacy_rules_hold_no_digest_of_a_name(self):
+        # scripts/check_release.py is the library of rules that the gate loads (legacy()); it is public as well
+        import re
+        source = (ROOT / "scripts/check_release.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"[0-9a-fA-F]{64}", source), [])
+        self.assertNotIn("hashlib", source)
+        self.assertNotIn("fingerprint", source.lower())
+        rules = gate.legacy(ROOT)
+        # every private marker is a readable pattern, not an object that compares a digest
+        for marker in rules.PRIVATE_MARKERS:
+            with self.subTest(marker=marker):
+                self.assertIsInstance(marker, re.Pattern)
+
+    def test_a_test_kit_alias_is_found_with_the_private_names(self):
+        # the concrete name of a test kit belongs to the operator's non-public list, not to the public rules
+        names = {"synthetic-kit": "lab name"}
+        for value in ("IT-synthetic-kit", "IT synthetic-kit", "it-Synthetic-Kit"):
+            with self.subTest(value=value):
+                self.assert_line_findings(value, ("lab name",), private_names=names)
+                self.assertEqual(self.scan_file("docs/example.md", value), [])
+
+    def test_private_name_list_format(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "names.tsv"
+            path.write_text("# operator list\n\nhost name\t" + SYNTHETIC_HOST.upper() + "\n" + SYNTHETIC_DOMAIN + "\n",
+                            encoding="utf-8")
+            self.assertEqual(gate.load_private_names(path), {SYNTHETIC_HOST: "host name", SYNTHETIC_DOMAIN: "lab name"})
+            for line in ("secret name\t" + SYNTHETIC_HOST, "host name\t", "host name\tname with space"):
+                with self.subTest(line=line):
+                    path.write_text(line + "\n", encoding="utf-8")
+                    with self.assertRaises(ValueError) as raised:
+                        gate.load_private_names(path)
+                    self.assertNotIn(SYNTHETIC_HOST, str(raised.exception))
+
+    def test_general_device_alias_and_lab_host_shapes(self):
+        for value, kind in (("x-junos", "device alias"), ("k-vjunos-2", "device alias"), ("q12-fortigate", "device alias"),
+                            ("z-iosvl2", "device alias"), ("m-ceos-peer", "device alias"), ("y-exos", "device alias"),
+                            ("fsw-123", "device alias"), ("FAP-4567", "device alias"), ("pve-lab2", "lab host"),
+                            ("ESXi_LAB", "lab host"), ("proxmox_lab9", "lab host")):
+            with self.subTest(value=value):
+                self.assert_line_findings(value, (kind,))
+        for value in ("C-NXOS", "A-EOS", "F-EOS", "FG-60F", "X440-G2", "FortiGate-80F", "FGT-60F", "gns3-lab-2026-11-08",
+                      "xx-junos", "re-exos", "iol-xe-router", "ceos-peer-a", "lab-measurements", "build-123"):
+            with self.subTest(value=value):
+                self.assertEqual(self.scan_file("docs/example.md", f"example `{value}` in text\n"), [])
+
+    def test_a_numbered_device_alias_is_found_in_any_case(self):
+        # a device prints its host name as configured, often in upper case
+        for value in ("q12-fortigate", "Q12-FORTIGATE", "Q12-FortiGate-2", "q12-FORTIGATE", "K123-VJUNOS", "m07-EXOS-1",
+                      "D07-Ceos", "z99-iosvl2"):
+            with self.subTest(value=value):
+                self.assert_line_findings(value, ("device alias",))
+        # unnumbered catalog keys and model designations stay allowed in upper case
+        for value in ("C-NXOS", "A-EOS", "F-EOS", "J-JUNOS", "FG-60F", "X440-G2", "X435-8P-4S", "FGT-60F", "N9K-C9300v",
+                      "C9300-48P", "Q1-FORTIGATE", "Q1234-FORTIGATE", "AB12-FORTIGATE"):
+            with self.subTest(value=value):
+                self.assertEqual(self.scan_file("docs/example.md", f"example `{value}` in text\n"), [])
 
     def test_public_markdown_and_docs_json_are_in_scope(self):
         for relative in ("README.md", "CHANGELOG.md", "release/notes-1.0.9.md", "docs/example.md",
@@ -329,9 +385,8 @@ class Privacy(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertTrue(gate.privacy_text(self.rules, "docs/example.md", value))
 
-    def test_test_kit_name_and_private_evidence_paths_are_refused(self):
-        for value in ("IT-" + "kufr", "IT " + "kufr", "it-" + "Kufr", "work/" + "claude-105-x/result.json",
-                      "see work/" + "codex-105-x/notes.md"):
+    def test_private_evidence_paths_are_refused(self):
+        for value in ("work/" + "claude-105-x/result.json", "see work/" + "codex-105-x/notes.md"):
             with self.subTest(value=value):
                 self.assertTrue(gate.privacy_text(self.rules, "docs/example.md", value))
         self.assertTrue(gate.privacy_text(self.rules, "work/" + "claude-105-x/result.json", "neutral"))
@@ -574,6 +629,109 @@ class SharedProductBoundaries(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.root), "add", "."], check=True, capture_output=True)
         self.assertEqual(gate.check(self.root), [f"{relative}:1: {VM_FINDING}" for relative in sorted(public)])
 
+    def copy_release_texts(self):
+        """The untracked texts that a release run reads besides the tracked files of the temporary tree."""
+        import shutil
+        for name in ("docs/verified-support.md",):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, self.root / name)
+
+    def test_every_exemption_is_readable_with_its_purpose_and_branch(self):
+        for relative, (purpose, branch) in gate.LAB_SCAN_EXEMPT.items():
+            with self.subTest(relative=relative):
+                self.assertTrue((ROOT / relative).is_file() or branch == gate.TASK_BRANCH_ONLY)
+                self.assertTrue(purpose)
+                self.assertIn(branch, {gate.TASK_BRANCH_ONLY, "every branch"})
+        # nothing below ref/ is exempt apart from the named evidence check
+        self.assertEqual([name for name in gate.LAB_SCAN_EXEMPT if name.startswith("ref/")], ["ref/src/release-check.sh"])
+
+    def test_a_release_run_scans_the_task_branch_records(self):
+        import subprocess
+
+        for relative in ("TASK.md", "RESULT.md", "ref/src/release-check.sh"):
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("Verified vm987.\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True, capture_output=True)
+        self.assertEqual(gate.check(self.root), [])
+        self.copy_release_texts()
+        findings = [error for error in gate.check(self.root, release=True) if VM_FINDING in error]
+        self.assertEqual(findings, [f"{relative}:1: {VM_FINDING}" for relative in ("RESULT.md", "TASK.md", "ref/src/release-check.sh")])
+
+    def test_a_path_cannot_turn_a_blocking_finding_into_a_report(self):
+        # The class of a finding is given where it is made; the words of the reporting classes in a path do not count.
+        import subprocess
+
+        cases = (
+            ("docs/release-state text (draft).md", "Copied from /home/" + "operator/notes.\n",
+             "private marker in docs/release-state text (draft).md"),
+            ("docs/a: task marker (b).md", "Verified VM987.\n", "docs/a: task marker (b).md:1: " + VM_FINDING),
+            ("docs/x: release-state text (y).md", "Verified VM987.\n", "docs/x: release-state text (y).md:1: " + VM_FINDING),
+        )
+        self.copy_release_texts()
+        for relative, text, finding in cases:
+            with self.subTest(relative=relative):
+                path = self.root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+                subprocess.run(["git", "-C", str(self.root), "add", relative], check=True, capture_output=True)
+                for run in ({}, {"release": True, "until_freeze": True}):
+                    reports = []
+                    self.assertIn(finding, gate.check(self.root, reports=reports, **run))
+                    self.assertNotIn(finding, reports)
+                    self.assertFalse(gate.reported_finding(finding))
+                path.unlink()
+                subprocess.run(["git", "-C", str(self.root), "rm", "-q", "--cached", relative], check=True, capture_output=True)
+
+    def test_task_markers_are_reported_and_block_only_a_release_run(self):
+        import subprocess
+
+        relative = "src/netops/example.py"
+        (self.root / relative).write_text('"""1.0.9 Z7-R: a docstring."""\ng99 = 1\n', encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.root), "add", relative], check=True, capture_output=True)
+        expected = [f"{relative}:1: task marker (work package)", f"{relative}:2: task marker (group identifier)"]
+        self.copy_release_texts()
+        reports = []
+        self.assertEqual(gate.check(self.root, reports=reports), [])
+        self.assertEqual(reports, expected)
+        reports = []
+        blocking = gate.check(self.root, release=True, until_freeze=True, reports=reports)
+        self.assertFalse([error for error in blocking if "task marker" in error])
+        self.assertEqual(reports[:2], expected)
+        self.assertEqual([error for error in gate.check(self.root, release=True) if "task marker" in error], expected)
+
+    def test_an_export_without_git_is_scanned_file_by_file(self):
+        import shutil, subprocess, tempfile
+
+        export = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, export, True)
+        tracked = subprocess.run(["git", "-C", str(self.root), "ls-files"], check=True, capture_output=True, text=True).stdout.split()
+        for name in tracked:
+            (export / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.root / name, export / name)
+        self.assertEqual(gate.source_files(export), (sorted(tracked), "export"))
+        self.assertEqual(gate.check(export), [])
+        (export / "docs").mkdir()
+        (export / "docs/untracked.md").write_text("Verified VM987.\n", encoding="utf-8")
+        (export / "docs/link.md").symlink_to(export / "README.md")
+        self.assertEqual(gate.check(export), ["tracked path is not a single regular file: docs/link.md",
+                                              "docs/untracked.md:1: " + VM_FINDING])
+
+    def test_an_export_inside_another_checkout_is_still_scanned(self):
+        nested = self.root / "export"
+        nested.mkdir()
+        (nested / "notes.md").write_text("neutral\n", encoding="utf-8")
+        self.assertEqual(gate.source_files(nested), (["notes.md"], "export"))
+
+    def test_an_unreadable_git_checkout_is_a_clear_error(self):
+        import shutil
+
+        shutil.rmtree(self.root / ".git")
+        (self.root / ".git").write_text("gitdir: missing\n", encoding="utf-8")
+        with self.assertRaises(gate.SourceTreeError) as raised:
+            gate.check(self.root)
+        self.assertIn("has .git but git cannot list its files", str(raised.exception))
+
     def test_task_artifacts_keep_the_other_source_checks(self):
         import subprocess
 
@@ -626,6 +784,24 @@ class SharedProductBoundaries(unittest.TestCase):
         p=self.root/"components/netops-helper/src/netops_helper/__init__.py"
         p.write_text('__version__ = "1.0.0"\n')
         self.assertIn("component does not import product version: helper",gate.check(self.root))
+
+    def test_helper_tool_packages_ship_in_the_wheel_without_placeholders(self):
+        import subprocess
+        base = self.root / "components/netops-helper/src/netops_helper"
+        for name in gate.HELPER_TOOL_PACKAGES:
+            (base / name).mkdir()
+            (base / name / "__init__.py").write_text("TOOLS = {}\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True, capture_output=True)
+        self.assertEqual(gate.check(self.root), [])
+        (base / "history/capture.py").write_text("def run(plan):\n    raise NotImplementedError\n", encoding="utf-8")
+        metadata = self.root / "pyproject.toml"
+        metadata.write_text(metadata.read_text().replace('"netops_helper.clients", ', ""))
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True, capture_output=True)
+        self.assertEqual(gate.check(self.root), [
+            "placeholder NotImplementedError in shipped Helper package: "
+            "components/netops-helper/src/netops_helper/history/capture.py",
+            "Helper tool package is not in the wheel: netops_helper.clients",
+        ])
 
     def test_clean_tree_with_vendored_schemas_passes_and_a_changed_byte_fails(self):
         import shutil, subprocess
@@ -717,6 +893,12 @@ TESTED = ("**Tested for NetOps %s (2026-01-02)** against a build.\n\n| Client | 
 PENDING = ("**NetOps %s:** client acceptance with Codex CLI and Claude Code is pending. "
            "It runs on the release candidate image before the maintainer signs the release checksum list. "
            "The results will be published in the [release notes](release/notes-%s.md#acceptance).\n")
+SIGNED = ("**NetOps %s:** the client acceptance results with Codex CLI and Claude Code are the signed acceptance reports "
+          "(`acceptance-*.json`) of the release, covered by `netops-%s-SHA256SUMS`.\n")
+
+def blocking(errors):
+    """Findings that block before the freeze: release-state text (DK1) only reports until then."""
+    return [error for error in errors if not gate.reported_finding(error)]
 
 class ReleaseSupportText(unittest.TestCase):
     def setUp(self):
@@ -728,7 +910,7 @@ class ReleaseSupportText(unittest.TestCase):
         # as check_source.check: the pending-acceptance line is accepted only when the release notes exist
         self.notes_exist = (ROOT / f"release/notes-{self.version}.md").is_file()
     def test_current_support_text_names_the_live_verification(self):
-        self.assertEqual(gate.support_errors(self.readme, self.verified, self.version, self.notes_exist), [])
+        self.assertEqual(blocking(gate.support_errors(self.readme, self.verified, self.version, self.notes_exist)), [])
     def test_stale_or_incomplete_support_text_is_refused(self):
         # A synthetic section, so that the mutations do not depend on how many live lines and platforms
         # the current README names; the current README itself is checked by the test above.
@@ -763,8 +945,12 @@ class ReleaseSupportText(unittest.TestCase):
             return gate.support_errors(base + clients, verified, version, notes)
         for label, clients, notes, ok in (
                 ("result table", TESTED % v, False, True),
-                ("pending line", PENDING % (v, v), True, True),
+                ("pending line", PENDING % (v, v), True, False),
                 ("pending line, no notes file", PENDING % (v, v), False, False),
+                ("signed reports statement", SIGNED % (v, v), False, True),
+                ("signed reports statement of another version", SIGNED % ("0.9.9", "0.9.9"), True, False),
+                ("signed reports statement without the checksum list", (SIGNED % (v, v)).replace("netops-" + v + "-SHA256SUMS", "the checksum list"), True, False),
+                ("signed reports statement with a promise", (SIGNED % (v, v)).replace("are the signed", "will be published as the signed"), True, False),
                 ("both", TESTED % v + "\n" + PENDING % (v, v), True, False),
                 ("neither", "For NetOps %s, no client application was tested.\n" % v, True, False),
                 ("table without result row", TESTED.split("|---")[0] % v, True, False),
@@ -786,21 +972,24 @@ class ReleaseSupportText(unittest.TestCase):
                 result = errors(clients, notes)
                 self.assertEqual(result == [], ok, result)
         self.assertTrue(any("claims and defers" in e for e in errors(TESTED % v + PENDING % (v, v))))
+        # the former pending line is release-state text: it reports until the freeze and blocks a release afterwards
+        self.assertEqual([gate.reported_finding(e) for e in errors(PENDING % (v, v))], [True])
         self.assertIn("README Tested MCP clients for " + v + " has no client result",
                       errors((TESTED % v).replace("| PASS |", "| |")))
     def test_current_readme_has_a_client_result(self):
         import re
         clients = gate.section(self.readme, "#### Tested MCP clients")
-        self.assertEqual(gate.client_acceptance_errors(clients, self.version, self.notes_exist), [])
-        # either a result table with a PASS or FAIL result, or the exact pending-acceptance line with existing notes
+        self.assertEqual(blocking(gate.client_acceptance_errors(clients, self.version)), [])
+        # a result table with a PASS or FAIL result, the signed reports statement, or (until the freeze, reported as
+        # release-state text) the former pending-acceptance line
         results = gate.tested_client_results(clients, self.version)
         pending = (PENDING % (self.version, self.version)).rstrip("\n") in clients.splitlines()
+        signed = any(gate.signed_reports_line(line, self.version) for line in clients.splitlines())
         if results is not None:
             self.assertFalse(pending)
             self.assertTrue(any(re.match(r"(PASS|FAIL)\b", r) for r in results), results)
         else:
-            self.assertTrue(pending)
-            self.assertTrue(self.notes_exist)
+            self.assertTrue(signed or pending)
     def test_every_live_line_of_the_current_release_is_checked(self):
         import re
         lines = [line for line in self.readme.splitlines() if line.startswith("Live verification of NetOps %s " % self.version)]
@@ -831,6 +1020,274 @@ class ReleaseSupportText(unittest.TestCase):
         section_errors = lambda errors: [e for e in errors if "Tested MCP clients" in e]
         self.assertEqual(section_errors(gate.check(root, release=False)), [])
         self.assertTrue(section_errors(gate.check(root, release=True)))
+
+class ReleaseStateText(unittest.TestCase):
+    """DK1: the release texts of the current version do not describe its release as pending or future."""
+    V = "1.0.42"
+    PHRASES = (
+        ("pending", "The client acceptance is pending."),
+        ("pending", "Its pending acceptance runs later."),
+        ("will be published", "The results will be published in the notes."),
+        ("results will be", "Its results will be the acceptance reports."),
+        ("prepared for release", "the source version prepared for release."),
+        ("until then", "until then this section asserts nothing."),
+        ("to be added", "The client table is to be added."),
+        ("runs on the release candidate", "The acceptance runs once on the release candidate image."),
+        ("before the maintainer signs", "It runs before the maintainer signs the list."),
+        ("asserts no result", "This section asserts no acceptance result."),
+    )
+
+    def test_every_phrase_is_refused_on_a_line_about_the_current_version(self):
+        for label, sentence in self.PHRASES:
+            for relative in ("README.md", "docs/testing-1.0.md", "docs/verified-support.md"):
+                with self.subTest(label=label, relative=relative):
+                    text = "# Title\n\n- **Acceptance of %s:** %s\n" % (self.V, sentence)
+                    errors = gate.release_state_errors(relative, text, self.V)
+                    self.assertIn(f"{relative}:3: release-state text ({label}) about NetOps {self.V}", errors)
+                    self.assertTrue(all(gate.reported_finding(error) for error in errors))
+                    self.assertNotIn(sentence.lower(), " ".join(errors).lower())
+
+    def test_permanent_statements_pass(self):
+        for relative, text in (
+                ("README.md", "This README describes NetOps %s.\n" % self.V),
+                ("README.md", SIGNED % (self.V, self.V)),
+                ("docs/testing-1.0.md", "- **Acceptance of %s:** the signed acceptance reports (`acceptance-*.json`) record the results.\n" % self.V),
+                ("release/notes-%s.md" % self.V, "## Acceptance\n\nThe signed acceptance reports of %s record the client results.\n" % self.V),
+                # a technical use of the word in a current section
+                ("docs/verified-support.md", "## NetOps %s\n\nNo `rollback pending` row and no timer was pending.\n" % self.V)):
+            with self.subTest(relative=relative, text=text[:40]):
+                self.assertEqual(gate.release_state_errors(relative, text, self.V), [])
+
+    def test_historical_sections_and_lines_stay_as_written(self):
+        old = "1.0.41"  # an earlier release of the product series 1.0.x
+        cases = (
+            ("docs/verified-support.md", "## Live verification of NetOps %s\n\nThe acceptance is pending.\n" % old),
+            ("docs/testing-1.0.md", "## Release verification\n\n- **Acceptance of %s:** the acceptance is pending.\n" % old),
+            ("docs/testing-1.0.md", "## Release verification\n\nThe acceptance is pending.\n"),
+            ("README.md", "## History\n\nNetOps %s was prepared for release.\n" % old),
+            ("README.md", "## Earlier releases (%s)\n\nThe results will be published.\n" % old),
+            ("release/notes-%s.md" % old, "The results will be published.\n"),
+        )
+        for relative, text in cases:
+            with self.subTest(relative=relative, text=text[:50]):
+                self.assertEqual(gate.release_state_errors(relative, text, self.V), [])
+        # the current version in the heading of a section brings its lines into scope
+        text = "## Admin profiles in NetOps %s\n\nThe live verification is pending.\n" % self.V
+        self.assertEqual(gate.release_state_errors("docs/verified-support.md", text, self.V),
+                         ["docs/verified-support.md:3: release-state text (pending) about NetOps " + self.V])
+        # README describes the current release: a line without a version is current outside historical sections
+        self.assertEqual(gate.release_state_errors("README.md", "## Status\n\nThe results will be published.\n", self.V),
+                         ["README.md:3: release-state text (will be published) about NetOps " + self.V,
+                          "README.md:3: release-state text (results will be) about NetOps " + self.V])
+        # the whole release notes of the current version are current
+        self.assertTrue(gate.release_state_errors("release/notes-%s.md" % self.V, "Until then nothing.\n", self.V))
+
+    def finding(self, relative, number, label):
+        return f"{relative}:{number}: release-state text ({label}) about NetOps {self.V}"
+
+    def test_a_line_break_does_not_hide_the_release_state_of_a_paragraph(self):
+        v, old = self.V, "1.0.41"
+        for relative in ("docs/testing-1.0.md", "docs/verified-support.md"):
+            with self.subTest(relative=relative):
+                # the version in the first line of a paragraph, the release state on its continuation line
+                text = "## Release verification\n\nThe acceptance of NetOps %s\nis pending.\n" % v
+                self.assertEqual(gate.release_state_errors(relative, text, v), [self.finding(relative, 4, "pending")])
+                # a phrase split by the line break, the line of its start
+                text = ("## Release verification\n\nThe acceptance of NetOps %s runs on the\nrelease candidate image; the results\n"
+                        "will be published\nlater.\n" % v)
+                self.assertEqual(gate.release_state_errors(relative, text, v), [
+                    self.finding(relative, 3, "runs on the release candidate"), self.finding(relative, 4, "results will be"),
+                    self.finding(relative, 5, "will be published")])
+                # a list item and its indented continuation lines are one block
+                text = "## Release verification\n\n- **NetOps %s:** the Admin\n  measurement is\n  pending.\n- Other.\n" % v
+                self.assertEqual(gate.release_state_errors(relative, text, v), [self.finding(relative, 4, "pending")])
+                # a quoted paragraph keeps its quote markers on the continuation line
+                text = "## Release verification\n\n> NetOps %s: the results will\n> be published.\n" % v
+                self.assertEqual(gate.release_state_errors(relative, text, v), [
+                    self.finding(relative, 3, "will be published"), self.finding(relative, 3, "results will be")])
+                # the same wrapped texts about an earlier release stay as written
+                for historical in ("## Release verification\n\nThe acceptance of NetOps %s\nis pending.\n" % old,
+                                   "## Release verification\n\n- **NetOps %s:** passed.\n- **NetOps %s:** the acceptance is\n"
+                                   "  pending.\n" % (v, old),
+                                   "## Release verification\n\nNetOps %s passed.\n\nThe next acceptance is pending.\n" % v):
+                    self.assertEqual(gate.release_state_errors(relative, historical, v), [], historical)
+        # README: a paragraph that names an earlier release is historical on each of its lines
+        text = "## History\n\nNetOps %s was\nprepared for release, and its results\nwill be published.\n" % old
+        self.assertEqual(gate.release_state_errors("README.md", text, v), [])
+
+    def test_a_subheading_without_a_version_stays_in_its_section(self):
+        v, old = self.V, "1.0.41"
+        # the current section reaches into its subheadings
+        for relative in ("docs/testing-1.0.md", "docs/verified-support.md"):
+            with self.subTest(relative=relative):
+                text = "## NetOps %s\n\n### Admin tables\n\nThe live verification is pending.\n" % v
+                self.assertEqual(gate.release_state_errors(relative, text, v), [self.finding(relative, 5, "pending")])
+                text = "## NetOps %s\n\n### Admin tables\n\n#### FortiOS\n\n- The results\n  will be published.\n" % v
+                self.assertEqual(gate.release_state_errors(relative, text, v), [
+                    self.finding(relative, 7, "results will be"), self.finding(relative, 8, "will be published")])
+                # a sibling section without a version leaves the current section
+                text = "## NetOps %s\n\nPassed.\n\n## Release verification\n\nThe acceptance is pending.\n" % v
+                self.assertEqual(gate.release_state_errors(relative, text, v), [])
+        # an earlier release in README: its subheadings stay historical
+        text = "# NetOps\n\n## Changes in %s\n\n### Details\n\nThe results will be published.\n" % old
+        self.assertEqual(gate.release_state_errors("README.md", text, v), [])
+        # a README section after it that names no version is current again
+        text += "\n## Status\n\nThe results\nwill be published.\n"
+        self.assertEqual(gate.release_state_errors("README.md", text, v), [
+            self.finding("README.md", 11, "results will be"), self.finding("README.md", 12, "will be published")])
+
+    def test_an_indented_heading_supplies_the_version_to_its_subheading(self):
+        relative = "docs/testing-1.0.md"
+        for indent in range(4):
+            with self.subTest(indent=indent):
+                text = (" " * indent + "## NetOps 1.0.13\n\n"
+                        "### Admin verification\n\nThe acceptance is pending.\n")
+                self.assertEqual(gate.release_state_errors(relative, text, "1.0.13"),
+                                 [f"{relative}:5: release-state text (pending) about NetOps 1.0.13"])
+
+    def test_a_quote_can_start_immediately_after_a_paragraph(self):
+        relative = "docs/testing-1.0.md"
+        for gap in ("", "\n"):
+            with self.subTest(gap=gap):
+                text = ("## Release verification\n\nThe archived sandbox refresh is pending.\n"
+                        + gap + "> NetOps 1.0.13 passed all acceptance checks.\n")
+                self.assertEqual(gate.release_state_errors(relative, text, "1.0.13"), [])
+
+    def test_a_release_run_reports_until_the_freeze_and_blocks_afterwards(self):
+        import shutil, subprocess, tempfile
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        files = ["pyproject.toml", "src/netops/__init__.py", "scripts/check_release.py", "README.md", "docs/verified-support.md",
+                 ".github/workflows/ci.yml", ".github/workflows/candidate.yml", ".github/workflows/codeql.yml"]
+        for role in ("core", "helper", "auditor", "admin"):
+            files += ["components/netops-" + role + "/pyproject.toml", "components/netops-" + role + "/src/netops_" + role + "/__init__.py"]
+        for name in files:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, root / name)
+        import tomllib
+        version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+        notes = root / ("release/notes-" + version + ".md")
+        notes.parent.mkdir(parents=True, exist_ok=True)
+        notes.write_text("# NetOps %s\n\n## Acceptance\n\nThe signed acceptance reports record the results.\n" % version, encoding="utf-8")
+        subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+        state = lambda errors: [e for e in errors if "release-state text" in e and e.startswith("release/notes-")]
+        self.assertEqual(state(gate.check(root, release=True)), [])
+        notes.write_text(notes.read_text(encoding="utf-8") + "The client results will be published later.\n", encoding="utf-8")
+        expected = ["release/notes-%s.md:6: release-state text (will be published) about NetOps %s" % (version, version),
+                    "release/notes-%s.md:6: release-state text (results will be) about NetOps %s" % (version, version)]
+        self.assertEqual(state(gate.check(root, release=True)), expected)
+        reports = []
+        self.assertEqual(state(gate.check(root, release=True, until_freeze=True, reports=reports)), [])
+        self.assertEqual(state(reports), expected)
+        self.assertEqual(state(gate.check(root)), [])
+
+POST_RELEASE = ROOT / "release/tests/fixtures/post-release-1.0.13"
+
+class PostReleaseTexts(unittest.TestCase):
+    """DK1 with the published texts of 1.0.13 after the release (fixtures, see their PROVENANCE.md)."""
+    V = "1.0.13"
+    NOTES = "release/notes-1.0.13.md"
+    TAGGED = (("until then", 20), ("runs on the release candidate", 20), ("before the maintainer signs", 20),
+              ("asserts no result", 20))
+
+    def setUp(self):
+        self.notes = (POST_RELEASE / "notes-1.0.13.md").read_text(encoding="utf-8")
+        self.readme = (POST_RELEASE / "README.md").read_text(encoding="utf-8")
+        self.update = self.notes.index("## Post-release update (2026-11-24)")
+        self.result = next(line for line in self.notes.splitlines() if line.startswith("**Acceptance result.**"))
+
+    def findings(self, pairs, relative=None):
+        return ["%s:%d: release-state text (%s) about NetOps %s" % (relative or self.NOTES, number, label, self.V)
+                for label, number in pairs]
+
+    def test_a_dated_update_with_the_result_makes_the_tagged_acceptance_historical(self):
+        self.assertEqual(gate.release_state_errors(self.NOTES, self.notes, self.V), [])
+        # the tagged text that the update replaces is the placeholder of line 20
+        self.assertEqual(gate.release_state_errors(self.NOTES, self.notes[:self.update], self.V), self.findings(self.TAGGED))
+
+    def test_the_placeholder_section_without_a_valid_update_is_refused(self):
+        statement = "The text above is the release text as tagged and is not changed; where the two differ, this section applies."
+        self.assertIn(statement, self.notes)
+        for label, notes in (
+                ("no update", self.notes[:self.update]),
+                ("undated heading", self.notes.replace("## Post-release update (2026-11-24)", "## Post-release update")),
+                ("no statement that the update applies", self.notes.replace(statement, "This section was added later.")),
+                ("no result", self.notes.replace(self.result, "**Acceptance result.** The acceptance of 1.0.13 is recorded "
+                                                               "in the acceptance reports.")),
+                ("result of another version", self.notes.replace(self.result, self.result.replace("1.0.13", "1.0.12"))),
+                ("only a reference to this release", self.notes.replace(
+                    self.result, "**Acceptance result.** NetOps 1.0.12 passed. See NetOps 1.0.13.")),
+                ("other label", self.notes.replace("**Acceptance result.**", "**Installation result.**"))):
+            with self.subTest(label=label):
+                self.assertEqual(gate.release_state_errors(self.NOTES, notes, self.V), self.findings(self.TAGGED))
+
+    def test_a_later_update_does_not_exempt_text_in_an_earlier_update(self):
+        older_update = ("## Post-release update (2026-11-23)\n\n"
+                        "### Acceptance\n\nThe results of NetOps 1.0.13 will be published.\n\n")
+        notes = self.notes[:self.update] + older_update + self.notes[self.update:]
+        self.assertEqual(gate.release_state_errors(self.NOTES, notes, self.V),
+                         self.findings((("will be published", 26),)))
+
+    def test_only_the_nearest_tagged_section_matching_the_label_is_exempt(self):
+        notes = "## Acceptance\n\nThe acceptance is pending.\n\n" + self.notes
+        self.assertEqual(gate.release_state_errors(self.NOTES, notes, self.V), self.findings((("pending", 3),)))
+
+    def test_the_update_itself_and_the_other_sections_are_checked(self):
+        # a promise in the update: it is reported, and the update no longer replaces the tagged section
+        notes = self.notes.replace(self.result, self.result + " The installation results will be added later.")
+        self.assertEqual(gate.release_state_errors(self.NOTES, notes, self.V),
+                         self.findings(self.TAGGED + (("will be published", 26), ("results will be", 26))))
+        # a section that the update does not replace stays current
+        line = next(line for line in self.notes.splitlines() if line.startswith("- To upgrade, back up"))
+        notes = self.notes.replace(line, line + " Until then, keep 1.0.12.")
+        self.assertEqual(gate.release_state_errors(self.NOTES, notes, self.V), self.findings((("until then", 14),)))
+
+    def test_the_readme_of_the_update_passes(self):
+        self.assertEqual(gate.release_state_errors("README.md", self.readme, self.V), [])
+        clients = gate.section(self.readme, "#### Tested MCP clients")
+        self.assertEqual(gate.tested_client_results(clients, self.V), ["PASS 99/99", "PASS 99/99"])
+        self.assertEqual(gate.client_acceptance_errors(clients, self.V), [])
+        self.assertEqual(gate.support_errors(self.readme, "Live verification of NetOps %s." % self.V, self.V), [])
+
+    def test_the_client_table_may_follow_a_paragraph_of_its_subsection(self):
+        # the dated introduction, then a paragraph with the link to the signed reports, then the table
+        intro = next(line for line in self.readme.splitlines() if line.startswith("**Tested for NetOps 1.0.13 (2026-11-24)**"))
+        head, separator, reports = intro.partition(" The client reports are")
+        self.assertTrue(separator)
+        readme = self.readme.replace(intro, head + "\n\nThe client reports are" + reports)
+        clients = gate.section(readme, "#### Tested MCP clients")
+        self.assertEqual(gate.tested_client_results(clients, self.V), ["PASS 99/99", "PASS 99/99"])
+        self.assertEqual(gate.support_errors(readme, "Live verification of NetOps %s." % self.V, self.V), [])
+        # the Result column is still required
+        changed = clients.replace("| Client | Version | Platform | Result |", "| Client | Version | Platform | Outcome |")
+        self.assertEqual(gate.tested_client_results(changed, self.V), [])
+        self.assertEqual(gate.client_acceptance_errors(changed, self.V),
+                         ["README Tested MCP clients for 1.0.13 has no client result"])
+
+    def test_a_table_of_another_subsection_does_not_count(self):
+        v, table = self.V, "| Client | Result |\n|---|---|\n| Codex CLI | PASS |\n"
+        for label, clients in (
+                ("next version label", "**Tested for NetOps %s (2026-11-24)** on the image.\n\nSee the reports.\n\n"
+                                       "**Tested for NetOps 1.0.12 (2026-11-01)**\n\n" % v + table),
+                ("bold version line", "**Tested for NetOps %s (2026-11-24)** on the image.\n\n**NetOps 1.0.12:** passed.\n\n" % v
+                                      + table),
+                ("heading", "**Tested for NetOps %s (2026-11-24)** on the image.\n\n#### Earlier clients\n\n" % v + table),
+                ("no table", "**Tested for NetOps %s (2026-11-24)** on the image.\n\nSee the reports.\n" % v)):
+            with self.subTest(label=label):
+                self.assertEqual(gate.tested_client_results(clients, v), [])
+                self.assertEqual(gate.client_acceptance_errors(clients, v),
+                                 ["README Tested MCP clients for %s has no client result" % v])
+
+    def test_an_indented_heading_ends_the_client_results_subsection(self):
+        clients = gate.section(self.readme, "#### Tested MCP clients")
+        table = clients.index("| Client | Version | Platform | Result |")
+        for indent in range(4):
+            with self.subTest(indent=indent):
+                changed = clients[:table] + " " * indent + "##### Results for NetOps 1.0.12\n\n" + clients[table:]
+                self.assertEqual(gate.client_acceptance_errors(changed, self.V),
+                                 ["README Tested MCP clients for 1.0.13 has no client result"])
 
 class CandidateBranchTriggers(unittest.TestCase):
     def setUp(self):

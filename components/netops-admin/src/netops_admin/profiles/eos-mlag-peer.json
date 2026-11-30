@@ -1,7 +1,10 @@
 {
   "platform": "eos",
   "table": "mlag-peer",
-  "measured": false,
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "cEOSLab", "version": "4.36.1F", "date": "2026-11-25", "operations": ["apply", "undo"]}
+  ],
   "versions": [
     "4.36.1F"
   ],
@@ -43,6 +46,6 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Live verification pending: The live pair verified MLAG IDs; its peer parameter changes have automated coverage. eos mlag admin: changes selected parameters of an inactive MLAG domain. Domain ID, heartbeat and other peer configuration are preserved. The EOS session timer and scoped peer readback apply.",
+  "rollback_evidence": "Admin removes or sets the peer address (no peer-address / peer-address) in a session behind the commit timer, the check account reads show mlag | json, and undo restores the earlier peer address and the running configuration of the state before. A peer address outside the subnet of the local interface makes EOS print a warning in the session, which Admin treats as a failed change and returns. Admin changes only an inactive or disabled MLAG domain; domain ID, heartbeat and other peer configuration are preserved, and the SVI of the local interface must not be on the SSH management path.",
   "implicit_keys": true
 }

@@ -11,11 +11,11 @@ import types
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from functools import partial
 
 from netops_core import hostkey, prompt, ssh
 from netops_core import legacy_ssh as legacy
 from netops_core.session import FORTINET_LOGIN_SECONDS, SessionError, fortinet_session
+from netops_core.validation import unprintable_character
 
 from . import l1_cli, l1_exos, l1_fortios, l1_junos, platforms
 from .platforms import (
@@ -30,6 +30,7 @@ CHANNEL_REST = "fortios-rest"
 CHANNEL_SSH = "ssh"
 PLATFORM_FORTIOS = "fortios"
 PLATFORM_EXOS = "exos"
+PLATFORM_FORTIADC = "fortiadc"
 OUTCOME_OK = "ok"
 OUTCOME_FAILED = "failed"
 COMPLETENESS_SECTION = "snapshot"
@@ -49,6 +50,11 @@ TLS_FINGERPRINT_LENGTH = 64
 TLS_FINGERPRINT_CHARS = frozenset("0123456789abcdef")
 SSH_PORT = 22
 SSH_TIMEOUT_SECONDS = 120.0
+# SSH collection limits, set from a measured FortiOS configuration dump rather than copied from the
+# REST body cap (docs/channels.md, "Limits of an SSH collection"). The byte budget is shared by all
+# commands of one collection; the idle limit ends a command after that long without output.
+SSH_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+SSH_IDLE_TIMEOUT_SECONDS = 15.0
 
 
 class CollectError(Exception):
@@ -70,7 +76,7 @@ class Snapshot:
     platform: str
     channel: str
     source: str
-    sha256: str
+    sha256: str = field(repr=False)
     size_bytes: int
     collected_at: str
     profile: str
@@ -83,7 +89,7 @@ class ChannelEvent:
     device: str
     channel: str
     request: str
-    response_sha256: str
+    response_sha256: str = field(repr=False)
     response_bytes: int
     started_at: str
     finished_at: str
@@ -222,24 +228,34 @@ def _checked_tls_fingerprint(value):
 
 
 def _rest_target(host) -> tuple:
-    text = _checked_text("host", host).strip()
+    if not isinstance(host, str) or not host:
+        raise CollectError("host must be a non-empty string")
+    problem = unprintable_character(host)
+    if problem is not None:
+        raise CollectError("host must not contain %s" % problem)
+    text = host.strip()
+    if not text:
+        raise CollectError("host must be a non-empty string")
     if "@" in text:
         raise CollectError("host must not carry credentials, name a credential store record")
     if text.lower().startswith(REST_SCHEME):
         text = text[len(REST_SCHEME):]
     elif "://" in text:
-        raise CollectError("host must be reached over https, got %r" % (host,))
+        raise CollectError("host must be reached over https")
     text = text.rstrip("/")
-    if not text or any(mark in text for mark in ("/", "?", "#", " ", "\t")):
-        raise CollectError("host must be a bare host or host:port, got %r" % (host,))
+    if not text or any(mark in text for mark in ("/", "?", "#", " ")):
+        raise CollectError("host must be a bare host or host:port")
     name, port = text, REST_PORT
     if ":" in text:
         name, _, digits = text.partition(":")
-        if not (digits.isascii() and digits.isdigit()) or not 0 < int(digits) < 65536:
-            raise CollectError("host port must be a number between 1 and 65535, got %r" % (host,))
-        port = int(digits)
+        try:
+            port = int(digits) if digits.isascii() and digits.isdigit() else 0
+        except ValueError:
+            port = 0
+        if not 1 <= port <= 65535:
+            raise CollectError("host port must be a number between 1 and 65535")
     if not name:
-        raise CollectError("host must be a bare host or host:port, got %r" % (host,))
+        raise CollectError("host must be a bare host or host:port")
     return name, port, "%s%s" % (REST_SCHEME, text)
 
 
@@ -564,6 +580,8 @@ SSH_STEPS = {
     ),
     "arista-eos": (SSHStep(RUNNING, snapshot=True), SNMP_USERS,
                    SSHStep("show users detail | json", section="session role")),
+    # The FortiADC steps live in the mandatory fortiadc_audit module (identity, then the export).
+    PLATFORM_FORTIADC: (),
     "juniper-junos": (
         SSHStep(JUNOS_CONFIG, snapshot=True), SSHStep(JUNOS_INHERITANCE, section="inheritance"),
         SSHStep("show cli authorization", section="session role"),
@@ -610,7 +628,7 @@ def _ssh_source(login, address, port) -> str:
     return "%s@%s:%s" % (login, address, port)
 
 
-def _ssh_step(device, request, command, clock, required, execute) -> tuple:
+def _ssh_step(device, request, command, clock, required, execute, *, fortios_snapshot=False) -> tuple:
     started_at = _moment(clock)
 
     def failed(digest=EMPTY_SHA256, size=0):
@@ -621,6 +639,9 @@ def _ssh_step(device, request, command, clock, required, execute) -> tuple:
     try:
         result = execute(command)
     except (ssh.SshError, SessionError) as error:
+        reason = _ssh_failure(error)
+        if fortios_snapshot and reason in ("output-limit", "timeout", "pager"):
+            return b"", failed(), reason
         raise CollectError("%s: %s" % (request, error), failed()) from None
     if result.rc != 0:
         raise CollectError(
@@ -634,7 +655,13 @@ def _ssh_step(device, request, command, clock, required, execute) -> tuple:
         raise CollectError("%s returned an empty answer" % request, failed(digest, len(data)))
     return data, _finished(
         device, request, started_at, clock, digest, len(data), OUTCOME_OK, CHANNEL_SSH
-    )
+    ), ""
+
+
+def _incomplete_ssh(device, platform, inventory_platform, source, login, reason, event):
+    return Snapshot(device, platform, CHANNEL_SSH, source, event.response_sha256,
+                    event.response_bytes, event.finished_at, login, "",
+                    SnapshotMetadata(inventory_platform, integrity_reason=reason))
 
 
 def collect_ssh(
@@ -653,22 +680,25 @@ def collect_ssh(
     host_key=None,
     session=None,
     inventory_platform=None,
-    max_response_bytes=REST_MAX_BODY_BYTES,
+    max_response_bytes=SSH_MAX_RESPONSE_BYTES,
 ) -> tuple:
     """Collect over SSH, optionally borrowing the caller's pinned FortiOS session.
 
     The caller retains ownership of an open session and supplies the matching
     target and credential metadata. Otherwise Core verifies the enrolled key
-    before opening a FortiOS session for the two reads.
+    before opening a FortiOS session for the collection.
     """
     _checked_text("device", device)
     steps = _checked_platform(platform)
+    if platform == PLATFORM_FORTIADC:
+        return _collect_fortiadc(device, address, port, credential, host_key_fingerprint, host_key, legacy_ssh,
+                                 timeout, session, max_response_bytes, now)
     if platform == PLATFORM_FORTIOS:
         implementation = platforms.optional_collector(platform)
         if implementation is not None:
             steps = implementation.SSH_STEPS
     modern = platform in EXEC_PLATFORMS
-    budget = _checked_budget(max_response_bytes)
+    remaining = _checked_budget(max_response_bytes)
     seconds = _checked_timeout(timeout)
     _checked_credential(credential)
     try:
@@ -703,42 +733,58 @@ def collect_ssh(
                     )
                     session = stack.enter_context(fortinet_session(
                         target, credential, connect_timeout_seconds=min(seconds, FORTINET_LOGIN_SECONDS),
-                        timeout_seconds=seconds, idle_timeout_seconds=min(seconds, 15.0),
-                        capture_max_bytes=budget,
+                        timeout_seconds=seconds, idle_timeout_seconds=min(seconds, SSH_IDLE_TIMEOUT_SECONDS),
+                        capture_max_bytes=remaining,
                     ))
-                execute = partial(session.run, timeout_seconds=seconds)
             else:
                 host_key_line = hostkey.scan(
                     address, port, host_key_fingerprint, seconds, run=keyscan, legacy=profile
                 )
-                if modern:
-                    def execute(command, remaining):
-                        available = deadline - time.monotonic()
-                        if available <= 0:
-                            raise ssh.SshError("SSH collection timeout")
-                        return ssh.run_command(
-                            address, port, login, credential, host_key_line, command,
-                            legacy_ssh=profile, timeout_seconds=available,
-                            idle_timeout_seconds=min(available, 15.0), capture_max_bytes=remaining,
-                            suppress_login_banner=True, run=run,
-                        )
-                else:
-                    execute = partial(
-                        ssh.run_command, address, port, login, credential, host_key_line,
-                        legacy_ssh=profile, timeout_seconds=seconds, run=run,
-                    )
         except hostkey.HostKeyError as error:
             raise CollectError(str(error), failed()) from None
         except SessionError as error:
             raise CollectError("%s %s: %s" % (source, steps[0].command, error), failed()) from None
+
+        def execute(command):
+            nonlocal remaining
+            if remaining <= 0:
+                raise ssh.OutputLimitError()
+            available = deadline - time.monotonic()
+            if available <= 0:
+                raise ssh.SshError("SSH collection timeout")
+            idle = min(available, SSH_IDLE_TIMEOUT_SECONDS)
+            try:
+                if platform == PLATFORM_FORTIOS:
+                    result = session.run(command, timeout_seconds=available, idle_timeout_seconds=idle,
+                                         capture_max_bytes=remaining, respect_session_limits=True)
+                else:
+                    result = ssh.run_command(
+                        address, port, login, credential, host_key_line, command, legacy_ssh=profile,
+                        timeout_seconds=available, idle_timeout_seconds=idle, capture_max_bytes=remaining,
+                        suppress_login_banner=modern, separate_client_log=modern, run=run,
+                    )
+            except SessionError as error:
+                remaining -= error.transcript_bytes
+                raise
+            except ssh.SshError as error:
+                remaining -= error.response_bytes
+                raise
+            used = getattr(result, "transcript_bytes", None)
+            if used is None:
+                used = len(result.stdout)
+            remaining -= used
+            if remaining < 0:
+                raise ssh.OutputLimitError()
+            return result
+
         if modern:
             return _collect_exec(device, platform, inventory_platform or platform, steps,
-                                 source, login, clock, execute, budget)
+                                 source, login, clock, execute)
         builder = implementation.snapshot_metadata if platform == PLATFORM_FORTIOS and implementation else None
-        return _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder, budget)
+        return _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder)
 
 
-def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder, budget) -> tuple:
+def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder) -> tuple:
     events, payload, taken, marked = [], b"", None, False
     answers, visibility = {}, {}
     for step in steps:
@@ -749,8 +795,7 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
         request = "%s %s" % (source, _checked_command(step.command))
         if step.section and not step.snapshot:
             started = _moment(clock)
-            data, answer, reason = _read_exec(lambda command, _: execute(command), step.command, budget)
-            budget -= len(data)
+            data, answer, reason = _read_exec(execute, step.command)
             events.append(_finished(device, request, started, clock, hashlib.sha256(data).hexdigest(), len(data),
                                     OUTCOME_FAILED if reason else OUTCOME_OK, CHANNEL_SSH))
             if not reason:
@@ -758,9 +803,13 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
             visibility[step.section] = _auxiliary_visibility(reason)
             continue
         try:
-            data, event = _ssh_step(device, request, step.command, clock, step.snapshot, execute)
+            data, event, reason = _ssh_step(device, request, step.command, clock, step.snapshot, execute,
+                                            fortios_snapshot=platform == PLATFORM_FORTIOS and step.snapshot)
         except CollectError as error:
             raise CollectError(str(error), error.event, tuple(events) + (error.event,)) from None
+        if reason:
+            snapshot = _incomplete_ssh(device, platform, platform, source, login, reason, event)
+            return snapshot, tuple(events) + (event,)
         if step.field:
             answer = data.decode("utf-8", "replace")
             if step.prompt:
@@ -784,7 +833,6 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
         events.append(event)
         if step.snapshot:
             payload, taken, marked = data, event, step.prompt
-            budget -= len(data)
     if taken is None:
         marker = failed()
         raise CollectError(
@@ -816,8 +864,145 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
     if builder is not None:
         snapshot = replace(snapshot, metadata=builder(snapshot, answers, visibility))
     elif platform == PLATFORM_EXOS:
-        snapshot = replace(snapshot, metadata=_exos_metadata(text, answers))
+        metadata = _exos_metadata(text, answers)
+        snapshot = replace(snapshot, metadata=replace(metadata, sections={**metadata.sections, **visibility}))
     return snapshot, tuple(events)
+
+
+# FortiADC failure classes (docs/channels.md, "FortiADC"): the message is the fixed text of the class,
+# never the text of the underlying error, which may quote device or client output.
+FORTIADC_CLASSES = {
+    "host-key-pin": "the inventory pin is missing or does not match the enrolled host key; nothing was sent",
+    "host-key-mismatch": "the device presented a host key other than the pinned one; no password or command was sent",
+    "authentication-failed": "the device refused the credential",
+    "transport-error": "the connection closed before a prompt - check the network, the source address"
+                       " and the account's trusted hosts",
+    "timeout": "the device did not finish within the collection time budget",
+    "pager": "the answer exceeded the pager continuation limit",
+    "output-limit": "the collection exceeded its byte budget",
+    "command-refused": "the device refused the command",
+}
+_FORTIADC_LOGIN = {"host_key": "host-key-mismatch", "auth": "authentication-failed", "output_limit": "output-limit"}
+_FORTIADC_COMMAND = {"command_timeout": "timeout", "timeout": "timeout", "idle_timeout": "timeout",
+                     "page_limit": "pager", "output_limit": "output-limit"}
+
+
+def fortiadc_failure(error, login):
+    """The class of a FortiADC collection failure in the login or the command phase."""
+    if isinstance(error, hostkey.HostKeyError):
+        return "host-key-pin"
+    code = getattr(error, "code", None)
+    table = _FORTIADC_LOGIN if login else _FORTIADC_COMMAND
+    return table.get(code, "transport-error")
+
+
+def _fortiadc_error(source, command, failure, event, events):
+    text = FORTIADC_CLASSES[failure]
+    if failure == "transport-error" and command != "login":
+        text = "the transport failed during the command"
+    return CollectError("%s %s: %s: %s" % (source, command, failure, text), event, events)
+
+
+FORTIADC_MODULE_REQUIRED = "platform fortiadc needs its audit module, which is not installed"
+
+
+def _collect_fortiadc(device, address, port, credential, host_key_fingerprint, host_key, legacy_ssh,
+                      timeout, session, max_response_bytes, now):
+    """Identity, then the export, in one held session within one time and byte budget."""
+    implementation = platforms.optional_collector(PLATFORM_FORTIADC)
+    if implementation is None:
+        raise CollectError(FORTIADC_MODULE_REQUIRED)
+    identity_step, export_step = implementation.SSH_STEPS
+    identity_command, export_command = identity_step.command, export_step.command
+    budget_bytes = _checked_budget(max_response_bytes)
+    seconds = min(_checked_timeout(timeout), implementation.TOTAL_SECONDS)
+    _checked_credential(credential)
+    try:
+        profile = legacy.checked(legacy_ssh)
+    except legacy.LegacySshError as error:
+        raise CollectError(str(error)) from None
+    login = getattr(credential, "login", None)
+    source = _ssh_source(login, address, port)
+    clock = _clock(now)
+    budget = implementation.Budget(seconds, budget_bytes)
+    events = []
+
+    def event(command, started, data, outcome):
+        return _finished(device, "%s %s" % (source, command), started, clock, hashlib.sha256(data).hexdigest(),
+                         len(data), outcome, CHANNEL_SSH)
+
+    with ExitStack() as stack:
+        started = _moment(clock)
+        try:
+            if session is None:
+                target = types.SimpleNamespace(
+                    platform=PLATFORM_FORTIADC, address=address, port=port, legacy_ssh=profile,
+                    host_key_fingerprint=host_key_fingerprint, host_key=host_key,
+                )
+                seconds_left = budget.seconds()
+                session = stack.enter_context(fortinet_session(
+                    target, credential, connect_timeout_seconds=budget.login_seconds(),
+                    timeout_seconds=seconds_left, idle_timeout_seconds=min(implementation.IDLE_SECONDS, seconds_left),
+                    capture_max_bytes=budget_bytes, max_pages=implementation.MAX_PAGES,
+                ))
+            else:
+                budget.base = session.seen_bytes
+        except (hostkey.HostKeyError, SessionError, ssh.SshError, OSError) as error:
+            failed = event(identity_command, started, b"", OUTCOME_FAILED)
+            raise _fortiadc_error(source, "login", fortiadc_failure(error, True), failed, (failed,)) from None
+
+        def run(command):
+            began = _moment(clock)
+            try:
+                result = implementation.run_step(session, budget, command)
+            except implementation.BudgetSpent as error:
+                failure = _FORTIADC_COMMAND[error.code]
+            except (SessionError, ssh.SshError, OSError) as error:
+                failure = fortiadc_failure(error, False)
+            else:
+                data = bytes(result.stdout)
+                failure = ""
+                if result.rc == 1:
+                    failure = "command-refused"
+                elif result.rc != 0 or result.continuation:
+                    failure = "transport-error"
+                elif budget.remaining_bytes(session) < 0:
+                    failure = "output-limit"
+                if not failure:
+                    events.append(event(command, began, data, OUTCOME_OK))
+                    if command == identity_command and budget.remaining_bytes(session) <= 0:
+                        # Nothing is left for the export: stop before sending it.
+                        failed = event(export_command, _moment(clock), b"", OUTCOME_FAILED)
+                        events.append(failed)
+                        raise _fortiadc_error(source, export_command, "output-limit", failed, tuple(events))
+                    return data
+                failed = event(command, began, data, OUTCOME_FAILED)
+                events.append(failed)
+                raise _fortiadc_error(source, command, failure, failed, tuple(events))
+            failed = event(command, began, b"", OUTCOME_FAILED)
+            events.append(failed)
+            raise _fortiadc_error(source, command, failure, failed, tuple(events))
+
+        try:
+            audited = implementation.read(run, login)
+        except implementation.IdentityError as error:
+            refused = replace(events[-1], outcome=OUTCOME_FAILED)
+            events[-1] = refused
+            raise CollectError("%s %s: device identity not verified (%s)" % (source, identity_command, error.code),
+                               refused, tuple(events)) from None
+    if audited.integrity_reason:
+        events[-1] = replace(events[-1], outcome=OUTCOME_FAILED)
+    snapshot = Snapshot(device, PLATFORM_FORTIADC, CHANNEL_SSH, source, audited.sha256, audited.size_bytes,
+                        events[-1].finished_at, login, audited.text)
+    metadata = implementation.snapshot_metadata(snapshot, {}, {}, audited=audited)
+    return replace(snapshot, metadata=metadata), tuple(events)
+
+
+_EXOS_TERMINAL_MODULES = {
+    "X435-8P-4S": "upm",
+    "X440G2-12P-10G4": "vpex",
+    "EXOS-VM": "vpex",
+}
 
 
 def _exos_metadata(text, answers):
@@ -844,12 +1029,8 @@ def _exos_metadata(text, answers):
         models = {model.upper() for model in EXOS_MODEL.findall(answers.get("model", ""))}
     if len(models) != 1:
         return unknown_end
-    model = models.pop()
-    if model.startswith("X435-"):
-        last_module = "upm"
-    elif model == "EXOS-VM" or model.startswith("X440G2-"):
-        last_module = "vpex"
-    else:
+    last_module = _EXOS_TERMINAL_MODULES.get(models.pop())
+    if last_module is None:
         return unknown_end
     if tree.last_module != last_module:
         return incomplete
@@ -866,7 +1047,6 @@ UNAVAILABLE = re.compile(r"^(?:% (?:Invalid input|Incomplete command|Ambiguous c
 DENIED = re.compile(r"^(?:(?:% )?(?:permission denied|access denied|authorization failed"
                     r"|command authorization failed|not authorized)|Cmd exec error\.|"
                     r"Line has invalid autocommand|error: (?:permission|access) denied)", re.I)
-SSH_AUTH_REJECTED = re.compile(r"(?:\S+@\S+: )?Permission denied \([\w,-]+\)\.?", re.I)
 JUNOS_PROMPT = re.compile(r"[\w.-]+@[\w.:-]+>")
 IOS_HEADER = re.compile(r"Building configuration\.\.\.\s*\n\s*Current configuration\s*:\s*[1-9][0-9]* bytes[ \t]*\n")
 EOS_HEADER = re.compile(r"! Command: show running-config(?: at line 1)?")
@@ -915,24 +1095,24 @@ def _run_auxiliary(step, platform, tree, answers):
     return True
 
 
-def _read_exec(execute, command, remaining, *, configuration=False):
+def _ssh_failure(error):
+    if isinstance(error, SessionError):
+        return {"output_limit": "output-limit", "page_limit": "pager", "idle_timeout": "timeout",
+                "command_timeout": "timeout", "timeout": "timeout", "auth": "authentication-failed"
+                }.get(error.code, "transport-error")
+    if isinstance(error, ssh.OutputLimitError):
+        return "output-limit"
+    if error.rc == ssh.CLIENT_FAILURE_CODE and ssh.reason(error.final) in (ssh.AUTH_REFUSED, ssh.AUTH_UNSUPPORTED):
+        return "authentication-failed"
+    return "timeout" if re.search(r"timeout|within|idle", str(error), re.I) else "transport-error"
+
+
+def _read_exec(execute, command, *, configuration=False):
     try:
-        if remaining <= 0:
-            return b"", "", "output-limit"
-        result = execute(command, remaining)
-    except ssh.OutputLimitError:
-        return b"", "", "output-limit"
-    except SessionError as error:
-        reason = {"output_limit": "output-limit", "page_limit": "pager", "idle_timeout": "timeout",
-                  "command_timeout": "timeout"}.get(error.code, "transport-error")
-        return b"", "", reason
-    except ssh.SshError as error:
-        if error.rc == ssh.CLIENT_FAILURE_CODE and SSH_AUTH_REJECTED.fullmatch(error.final):
-            return b"", "", "authentication-failed"
-        return b"", "", "timeout" if re.search(r"timeout|within|idle", str(error), re.I) else "transport-error"
+        result = execute(command)
+    except (ssh.SshError, SessionError) as error:
+        return b"", "", _ssh_failure(error)
     data = result.stdout
-    if len(data) > remaining:
-        return data, "", "output-limit"
     try:
         answer = data.decode("utf-8").replace("\r\r\n", "\n").replace("\r\n", "\n")
     except UnicodeDecodeError:
@@ -974,8 +1154,14 @@ JUNOS_VERSION = re.compile(r"[0-9]+\.[0-9]+[A-Z][0-9][0-9A-Za-z.-]*")
 JUNOS_AUTHORIZATION = re.compile(r"Current user: '([^']*)' class '([^']*)'")
 # The last hierarchy of a Junos switch configuration; its own last lines are not proven.
 JUNOS_LAST_SECTION = "vlans"
-# NX-OS ends show running-config with at least two empty lines after the sections behind line vty.
-NXOS_END = re.compile(r"\n(?:[ \t]*\n){2,}\Z")
+# The observed Nexus 9000v footer includes boot and OSPF records after line vty.
+# Whitespace after an arbitrary stanza is insufficient: it also occurs inside the dump.
+NXOS_END = re.compile(
+    r"^line vty[ \t]*\n(?:[ \t]+[^\n]*\n|\n)*"
+    r"boot nxos \S+[ \t]*\n(?:[ \t]*\n)*"
+    r"router ospf \S+[ \t]*\n[ \t]+router-id (?:[0-9]{1,3}\.){3}[0-9]{1,3}[ \t]*"
+    r"\n(?:[ \t]*\n){3,}\Z", re.M,
+)
 EXOS_ERROR = re.compile(r"^(?:Error:|%|\^)")
 EXOS_VERSION = re.compile(r"^Image\s*:\s*ExtremeXOS version ([0-9]+(?:\.[0-9]+){3})(?![0-9.])", re.M)
 EXOS_MODEL = re.compile(r"^(?:System Type|Model|Switch)[ \t]*:[ \t]*(EXOS-VM|X[0-9][A-Z0-9]*-[A-Z0-9-]+)(?=[ \t]|$)",
@@ -1002,25 +1188,28 @@ def _session_full(platform, answers, login):
     if platform == "juniper-junos":
         found = JUNOS_AUTHORIZATION.match(answer.lstrip())
         return found is not None and found.group(1).strip() == login and found.group(2) == "super-user"
-    user, roles = None, set()
+    user, records = None, []
     for line in answer.splitlines():
         line = line.strip()
         if line.startswith("user:"):
             user = line[len("user:"):].strip()
-        elif line.startswith("roles:") and user == login:
-            roles.update(line[len("roles:"):].split())
-    return bool(roles & NXOS_FULL_ROLES)
+            if user == login:
+                records.append([])
+        elif user == login:
+            records[-1].append(line)
+    if len(records) != 1 or any("remote" in line.lower() for line in records[0]):
+        return False
+    roles = [line[len("roles:"):].split() for line in records[0] if line.startswith("roles:")]
+    return len(roles) == 1 and bool(NXOS_FULL_ROLES.intersection(roles[0]))
 
 
 def _documented_end(platform, tree, text):
-    if platform == "cisco-nxos":
-        return NXOS_END.search(text) is not None and _has(tree, "line", "vty")
     if platform == "juniper-junos":
         lines = [line.strip() for line in text.split("\n")]
         last = next((line for line in reversed(lines)
                      if line and not line.startswith("##") and not l1_junos.SCOPE.fullmatch(line)), "")
         return last.split()[:2] in (["set", JUNOS_LAST_SECTION], ["deactivate", JUNOS_LAST_SECTION])
-    return True  # EOS: _frame already requires the closing "end".
+    return True  # NX-OS and EOS endings are checked at collection.
 
 
 def _verified_exec(platform, tree, text, login, answers):
@@ -1032,7 +1221,16 @@ def _verified_exec(platform, tree, text, login, answers):
                  and len(version) == 1 and len(version[0]) == 1 and JUNOS_VERSION.fullmatch(version[0][0]))
     elif platform == "cisco-nxos":
         version = [item for item in tree.matching("version") if item.mode == "set" and not item.parents]
-        known = len(version) == 1 and len(version[0].tokens) > 1 and NXOS_VERSION.fullmatch(version[0].tokens[1])
+        # NX-OS 9.3 defaults to local authentication. A local account record
+        # cannot prove the session role when authentication or command authorization is overridden.
+        local_login = {
+            ("aaa", "authentication", "login", "default", "local"),
+            ("aaa", "authentication", "login", "default", "fallback", "error", "local"),
+        }
+        local = all(item.tokens in local_login and item.mode == "set"
+                    for item in tree.matching("aaa") if item.tokens[1:2] in (("authentication",), ("authorization",)))
+        known = (local and len(version) == 1 and len(version[0].tokens) > 1
+                 and NXOS_VERSION.fullmatch(version[0].tokens[1]))
     elif platform == "arista-eos":
         head = text.lstrip("\n \t").removeprefix("> show running-config\n").splitlines()[1:2]
         known = bool(head) and EOS_DEVICE.fullmatch(head[0].rstrip()) is not None
@@ -1048,8 +1246,7 @@ def _section_visibility(platform, tree, auxiliary, answers, text="", login=None)
     if platform == "cisco-ios":
         privilege = answers.get("privilege", "")
         view = answers.get("cli view", "")
-        if (re.search(r"(?m)^Current privilege level is 15\s*$", privilege)
-                and re.search(r"(?mi)^Current view is [\"']?root[\"']?\s*$", view)):
+        if l1_cli.ios_full_privilege(privilege, view):
             sections.update(dict.fromkeys(l1_cli.SECTIONS - sections.keys(), verified))
     elif _verified_exec(platform, tree, text, login, answers):
         families = l1_junos.SECTIONS if platform == "juniper-junos" else l1_cli.SECTIONS
@@ -1063,7 +1260,7 @@ def _section_visibility(platform, tree, auxiliary, answers, text="", login=None)
     return sections
 
 
-def _collect_exec(device, platform, inventory_platform, steps, source, login, clock, execute, budget):
+def _collect_exec(device, platform, inventory_platform, steps, source, login, clock, execute):
     parser = platforms.PLATFORMS[platform].parser
     events, auxiliary, answers = [], {}, {}
     tree = None
@@ -1071,13 +1268,14 @@ def _collect_exec(device, platform, inventory_platform, steps, source, login, cl
         if not step.snapshot and not _run_auxiliary(step, platform, tree, answers):
             continue
         started = _moment(clock)
-        data, answer, reason = _read_exec(execute, step.command, budget,
+        data, answer, reason = _read_exec(execute, step.command,
                                           configuration=step.snapshot or step.section == "inheritance")
-        budget -= len(data)
         if not reason and step.snapshot:
             parsed = parser.parse(answer)
             if not _frame(platform, answer, parsed):
                 reason = "truncated"
+            elif platform == "cisco-nxos" and NXOS_END.search(answer) is None:
+                reason = "unknown-end-format"
             else:
                 tree, text = parsed, answer
         if not reason and step.section == "inheritance":
@@ -1091,10 +1289,9 @@ def _collect_exec(device, platform, inventory_platform, steps, source, login, cl
                           OUTCOME_FAILED if reason else OUTCOME_OK, CHANNEL_SSH)
         events.append(event)
         if step.snapshot:
-            if reason in ("pager", "truncated"):
-                metadata = SnapshotMetadata(inventory_platform, integrity_reason=reason)
-                return Snapshot(device, platform, CHANNEL_SSH, source, event.response_sha256,
-                                len(data), event.finished_at, login, "", metadata), tuple(events)
+            if reason in ("pager", "truncated", "unknown-end-format"):
+                snapshot = _incomplete_ssh(device, platform, inventory_platform, source, login, reason, event)
+                return snapshot, tuple(events)
             if reason:
                 raise CollectError("%s: %s" % (step.command, reason), event, events)
             collected_at = event.finished_at
@@ -1116,6 +1313,7 @@ SECTION_HEADERS = {
     "juniper-junos": l1_junos.parse,
     PLATFORM_FORTIOS: ("config ", ""),
     PLATFORM_EXOS: ("# Module ", " configuration."),
+    PLATFORM_FORTIADC: ("config ", ""),
 }
 SECTION_PLATFORMS = tuple(SECTION_HEADERS)
 
@@ -1154,7 +1352,7 @@ def _fortios_statements(text) -> list:
 
 
 def _statements(text, platform) -> list:
-    if platform == PLATFORM_FORTIOS:
+    if platform in (PLATFORM_FORTIOS, PLATFORM_FORTIADC):
         return _fortios_statements(text)
     try:
         configuration = l1_exos.parse(text)
@@ -1168,7 +1366,7 @@ def unterminated_line(text, platform):
     if platform in EXEC_PLATFORMS:
         tree = SECTION_HEADERS[platform](text)
         return tree.malformed if platform == "juniper-junos" else tree.unterminated
-    if platform != PLATFORM_FORTIOS:
+    if platform not in (PLATFORM_FORTIOS, PLATFORM_FORTIADC):
         return None
     try:
         l1_fortios.parse(text)

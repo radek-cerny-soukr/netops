@@ -616,7 +616,6 @@ def test_pair_regexes_are_equivalent_on_all_short_strings():
         "split-spaces", "split-tabs-after-word", "split-label-without-colon"])
 def test_pair_regexes_are_linear_on_long_blank_runs(name, text):
     import signal
-    import time
     from netops_helper import switch_mlag_exos
     pattern = getattr(switch_mlag_exos, name)
 
@@ -625,16 +624,13 @@ def test_pair_regexes_are_linear_on_long_blank_runs(name, text):
     previous = signal.signal(signal.SIGALRM, expired)
     signal.setitimer(signal.ITIMER_REAL, 10)  # hard stop only; the verdict below is the work done, not the speed
     try:
-        started = time.perf_counter()
         for operation in ("match", "fullmatch", "search", "split"):
             getattr(pattern, operation)(text)
         if name == "_PAIR_SPLIT":
             switch_mlag_exos._pairs(text)  # production path: split, then _PAIR.match on each segment
-        elapsed = time.perf_counter() - started
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
-    # Speed-independent: 100000 characters make a quadratic pattern take tens of seconds on any machine
-    # (at 20000 characters the old code took 0.4-2.8 s), so the 10 s hard stop trips it; a linear one needs milliseconds.
-    # This bound has a reserve of three orders of magnitude for a slow or fully loaded runner.
-    assert elapsed < 5, elapsed
+    # Nothing is timed: 100000 characters make a quadratic pattern run for tens of seconds on any machine
+    # (at 20000 characters the old code took 0.4-2.8 s), so the 10 s hard stop above fails it; a linear one
+    # needs milliseconds, three orders of magnitude below the stop even on a slow or fully loaded runner.

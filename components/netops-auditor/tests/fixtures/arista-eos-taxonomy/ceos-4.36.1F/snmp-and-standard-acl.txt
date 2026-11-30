@@ -1,0 +1,31 @@
+# show running-config section snmp
+snmp-server engineID local 8000000903000000000001
+snmp-server community SECRET-DATA ro
+snmp-server group EXAMPLE-AUTH v3 auth
+snmp-server group EXAMPLE-GRP v3 priv
+snmp-server user example-auth EXAMPLE-AUTH v3 localized 8000000903000000000001 auth sha SECRET-DATA
+snmp-server user example-priv EXAMPLE-GRP v3 localized 8000000903000000000001 auth sha SECRET-DATA priv aes SECRET-DATA
+# show running-config section access-list
+ipv6 access-list standard EXAMPLE-STD6
+   10 permit 2001:db8::/32
+ip access-list standard EXAMPLE-STD
+   10 permit 192.0.2.0/24
+   20 permit host 198.51.100.7
+# show snmp user
+
+User name      : example-auth
+Security model : v3
+Engine ID      : 8000000903000000000001
+Authentication : SHA
+Privacy        : None
+Group          : EXAMPLE-AUTH
+
+User name      : example-priv
+Security model : v3
+Engine ID      : 8000000903000000000001
+Authentication : SHA
+Privacy        : AES-128
+Group          : EXAMPLE-GRP
+
+# show snmp
+SNMP agent enabled in VRFs: default

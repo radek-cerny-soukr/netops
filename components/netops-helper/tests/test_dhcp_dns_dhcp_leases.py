@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from conftest import FORTIOS_STATUS, PASSWORD, _target
 from netops_helper import engine, proxy, switch_dhcp
 from netops_helper.query_catalog.fortinet import QUERIES
@@ -17,6 +19,7 @@ from netops_helper.read_policy import _validate_query_command
 REAL = Path(__file__).parent / "fixtures/real/fortinet/fortigate60f_7.6.8_dhcp_dns"
 CAPTURES = json.loads((REAL / "captures.json").read_text())
 ALL = CAPTURES["lease_list_all"]
+WIDE = REAL.parent / "fortinet_managed_20261127" / "dhcp-leases.out"
 
 
 def _fake_ssh(monkeypatch, body, rc=0):
@@ -102,13 +105,54 @@ def test_section_without_its_header_is_incomplete():
     assert result["state"] == "incomplete" and result["total_leases"] == 1
 
 
-def test_unknown_line_shape_and_a_cell_filling_its_column_are_incomplete():
-    # derived: an extra line, and a host name that would run into the next column
+def test_unknown_line_shape_is_incomplete():
     extra = ALL + "  something new\n"
     assert switch_dhcp.fortios_leases(extra, 0, len(extra.encode()))["unreadable_lines"] == 1
-    long_name = ALL.replace("host02              FortiSwitch", "host02-xxxxxxxxxxxxxFortiSwitch")
+
+
+def test_overflow_in_a_narrow_hostname_is_incomplete():
+    # Derived: a 21-character hostname in a 20-character cell.
+    long_name = ALL.replace("host02              FortiSwitch", "host02-xxxxxxxxxxxxxxFortiSwitch")
     result = switch_dhcp.fortios_leases(long_name, 0, len(long_name.encode()))
     assert (result["state"], result["total_leases"]) == ("incomplete", 1)
+
+
+@pytest.mark.parametrize("hostname,vci,ssid,ap", [
+    ("printer-floor02-reception-west", "host16", "", ""),
+    ("host15", "V" * 30, "", ""),
+    ("printer-floor02-reception-west", "V" * 30, "S" * 20, "A" * 20),
+], ids=["hostname", "vci", "adjacent-full-cells"])
+def test_exact_width_fortios_lease_cells(monkeypatch, hostname, vci, ssid, ap):
+    # Derived from the K-FO capture, keeping its IP, MAC, server ID and expiry unchanged.
+    text = WIDE.read_text().replace(
+        f"{'host15':30}{'host16':30}{'':20}{'':20}",
+        f"{hostname:30}{vci:30}{ssid:20}{ap:20}",
+    )
+    _fake_ssh(monkeypatch, text)
+    result = _read()["dhcp_leases"]
+    assert (result["state"], result["total_leases"], result["unreadable_lines"]) == ("ok", 1, 0)
+    assert result["leases"] == [{
+        "interface": "internal", "ip": "203.0.113.236", "mac": "00:00:5e:00:53:1a",
+        "hostname": hostname, "vci": vci, "ssid": ssid or None, "ap": ap or None,
+        "server_id": 1, "expiry": "Tue Dec  1 17:57:28 2026",
+    }]
+
+
+@pytest.mark.parametrize("original,replacement", [
+    (f"{'host15':30}", "H" * 31),
+    (f"{'host16':30}", "V" * 31),
+    (f"{'1':20}", f"{' 1':20} "),
+    (f"{'1':20}", f"{'bad':20}"),
+    (f"{'1':20}", f"{'²':20}"),
+    ("Tue Dec  1", "bad date "),
+], ids=["hostname-overflow", "vci-overflow", "shifted-expiry", "invalid-server-id",
+        "non-decimal-server-id", "invalid-expiry"])
+def test_malformed_fortios_lease_cells_are_incomplete(monkeypatch, original, replacement):
+    text = WIDE.read_text().replace(original, replacement)
+    _fake_ssh(monkeypatch, text)
+    result = _read()["dhcp_leases"]
+    assert (result["state"], result["total_leases"], result["unreadable_lines"]) == ("incomplete", 0, 1)
+    assert result["leases"] == []
 
 
 def test_account_without_cli_exec_gets_a_cli_error_without_leases(monkeypatch):

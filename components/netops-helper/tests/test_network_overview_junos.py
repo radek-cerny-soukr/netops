@@ -1,12 +1,17 @@
 """Junos overview through the real bridge, with transport captures."""
 
 from collections import Counter
+import math
 from pathlib import Path
+import re
+import time
+from types import SimpleNamespace
 
 import pytest
 
 from netops_core import ssh
-from netops_helper import engine
+from netops_helper import engine, proxy, server
+from netops_helper.overview import model, runner
 from test_network_overview import setup  # noqa: F401
 from test_network_overview_eos import enrolled, overview
 
@@ -102,7 +107,7 @@ def test_empty_environment_of_a_physical_identity_stays_unparsed(setup):
 
 
 def test_stopped_vc_process_of_a_physical_identity_stays_unparsed(setup):
-    """Review finding 3: the vJunos answer (real capture) on a physical identity can be a stopped VC
+    """The vJunos answer on a physical identity can be a stopped VC
     process of a configured stack; neither the stack nor its ports become `not_applicable`."""
     setup.configure(enrolled("switch", 11, ELS, JUNOS_QUERIES.values(), interfaces=(PORT,)))
     physical = "\n".join(line for line in junos_output("show version | no-more").splitlines()
@@ -120,7 +125,7 @@ def test_stopped_vc_process_of_a_physical_identity_stays_unparsed(setup):
 
 
 def test_vjunos_failed_environment_read_with_empty_stdout_stays_unparsed(setup, monkeypatch):
-    """Review finding 4: only the measured exit 0 with empty output is the vJunos environment answer. A
+    """Only the measured exit 0 with empty output is the vJunos environment answer. A
     refused read (exit 1, empty stdout, refusal on stderr) is not a confirmed absence of sensors."""
     setup.configure(enrolled("switch", 11, ELS, JUNOS_QUERIES.values(), interfaces=(PORT,)))
     setup.handlers["192.0.2.11"] = lambda cmd, _: junos_output(cmd)
@@ -179,9 +184,28 @@ def test_junos_active_member_is_explicit_and_ambiguity_keeps_other_fields(setup)
     assert known["cpu"]["sample_seconds"] == 300
 
 
+def single_clock(monkeypatch):
+    """Freeze one monotonic clock for the call deadline (proxy, server), the runner budgets and the engine lanes.
+
+    The in-process captures have no device latency, so no budget depends on how fast the runner redacts the
+    oversized reply. An integral reading keeps every budget sum exact: with a fractional reading below a power
+    of two, `(now + 10) - now` rounds to 10.000000000000455 and exceeds the read cap the transport checks.
+    """
+    now = float(math.ceil(time.monotonic()))
+    clock = SimpleNamespace(**{name: getattr(time, name) for name in dir(time) if not name.startswith("_")})
+    clock.monotonic = lambda: now
+    for module in (proxy, server, runner, engine):
+        monkeypatch.setattr(module, "time", clock)
+    monkeypatch.setattr(engine, "_now", clock.monotonic)
+    assert (now + model.READ_SECONDS) - now == model.READ_SECONDS
+    return now
+
+
 def test_junos_refusal_truncation_budget_and_srx_group(setup, monkeypatch):
-    capture_max_bytes = 8192
-    monkeypatch.setattr(engine, "_SSH_CAPTURE_MAX_BYTES", capture_max_bytes)
+    single_clock(monkeypatch)
+    # The documented global capture cap of every SSH read, not a value lowered for this test.
+    capture_max_bytes = engine._SSH_CAPTURE_MAX_BYTES
+    assert capture_max_bytes == 2_000_000
     srx = (FIXTURES / "docs/juniper_junos/junos-security/chassis_cluster_status.out").read_text()
     setup.configure(enrolled("bounded", 11, ELS, JUNOS_QUERIES.values(), requests=3, interfaces=(PORT,)),
                     enrolled("firewall", 12, CLASSIC, (*set(JUNOS_QUERIES.values()) - {
@@ -208,3 +232,101 @@ def test_junos_refusal_truncation_budget_and_srx_group(setup, monkeypatch):
     }
     assert limit["licenses"] == []
     assert Counter(host for host, _ in setup.calls)["192.0.2.11"] == 3
+
+
+UPTIME = FIXTURES / "real/juniper_junos_els/vjunosswitch_26.2R1.7_uptime_20261125/uptime.txt"
+
+
+@pytest.mark.parametrize(("age", "seconds"), [
+    (None, 6 * 86400 + 12 * 3600 + 43 * 60),  # the live answer: `6d 12:43`
+    ("1w6d 10:00", 13 * 86400 + 10 * 3600),  # week form of the Junos command reference sample
+    ("22:54:06", 22 * 3600 + 54 * 60 + 6),  # below one day, with seconds
+])
+def test_junos_uptime_day_week_and_short_forms(setup, age, seconds):
+    live = UPTIME.read_text()
+    text = live if age is None else live.replace("(6d 12:43 ago)", f"({age} ago)")
+    setup.configure(enrolled("switch", 11, ELS, JUNOS_QUERIES.values(), interfaces=(PORT,)))
+    setup.handlers["192.0.2.11"] = lambda cmd, _: text if JUNOS_QUERIES[cmd] == "uptime" else junos_output(cmd)
+    row, = overview(setup)
+    assert row["uptime_seconds"] == seconds
+    assert next(item for item in row["reads"] if item["id"] == "uptime")["status"] == "ok"
+
+
+def test_junos_unknown_uptime_unit_stays_unparsed(setup):
+    text = UPTIME.read_text().replace("(6d 12:43 ago)", "(1y2w 10:00 ago)")  # derived: no such unit in Junos
+    setup.configure(enrolled("switch", 11, ELS, JUNOS_QUERIES.values(), interfaces=(PORT,)))
+    setup.handlers["192.0.2.11"] = lambda cmd, _: text if JUNOS_QUERIES[cmd] == "uptime" else junos_output(cmd)
+    row, = overview(setup)
+    assert row["uptime_seconds"] is None
+    assert next(item for item in row["reads"] if item["id"] == "uptime")["status"] == "incomplete"
+
+
+REDUNDANCY = FIXTURES / "docs/juniper_junos/overview-redundancy"
+CLUSTER = "show chassis cluster status | no-more"
+
+
+@pytest.mark.parametrize("answer", ["standalone", "standalone-exit-1", "empty", "denied", "lost", "unavailable", "ineligible"])
+def test_srx_cluster_distinguishes_standalone_refusals_and_peer_loss(setup, answer):
+    queries = (*set(JUNOS_QUERIES.values()) - {"poe_controller", "virtual_chassis", "virtual_chassis_ports"},
+               "chassis_cluster_status")
+    setup.configure(enrolled("firewall", 12, CLASSIC, queries, types=("firewall",)))
+    version = junos_output("show version | no-more").replace("ex9214", "srx345")
+    setup.handlers["192.0.2.12"] = lambda cmd, _: (
+        replies[answer] if cmd == CLUSTER else version if cmd == "show version | no-more" else junos_output(cmd)
+    )
+    cluster = (FIXTURES / "docs/juniper_junos/junos-security/chassis_cluster_status.out").read_text()
+    standalone = (REDUNDANCY / "standalone.out").read_text()
+    replies = {
+        "standalone": standalone,
+        "standalone-exit-1": (1, standalone),
+        "empty": "",
+        "denied": "error: permission denied: requires permission\n",
+        **{role: re.sub(r"secondary\s+no", f"{role} no", cluster) for role in ("lost", "unavailable", "ineligible")},
+    }
+    row, = overview(setup)
+    assert row["model"] == "srx345" and row["cpu"] is not None
+    read = next(item for item in row["reads"] if item["id"] == "chassis_cluster_status")
+    findings = [item for item in row["findings"] if item["code"] == "redundancy_degraded"]
+    if answer in {"empty", "denied"}:
+        assert row["redundancy"] is None and read["status"] != "ok" and not findings
+    elif answer.startswith("standalone"):
+        assert row["redundancy"] == [{"kind": "ha", "state": "standalone", "read_ids": ["chassis_cluster_status"]}]
+        assert read["status"] == ("ok" if answer == "standalone" else "empty") and not findings
+    else:
+        assert read["status"] == "ok"
+        assert [group["state"] for group in row["redundancy"]] == ["degraded", "degraded"]
+        assert all(group["members"][1]["role"] == answer for group in row["redundancy"])
+        assert findings
+
+
+@pytest.mark.parametrize(("port_case", "state", "port_status"), [
+    ("up", "ok", "ok"),
+    ("down", "degraded", "ok"),
+    ("partial", "unknown", "incomplete"),
+])
+def test_active_virtual_chassis_members_ports_and_resources(setup, port_case, state, port_status):
+    setup.configure(enrolled("switch", 11, ELS, JUNOS_QUERIES.values()))
+    version = junos_output("show version | no-more").replace("ex9214", "ex4200-48p")
+    version = "\n".join(line for line in version.splitlines() if not line.startswith("JUNOS Simulation"))
+    version = f"fpc0:\n{version}\nfpc1:\n{version.replace('ex4200-48p', 'ex4200-24t')}"
+    active = junos_output("show chassis routing-engine | no-more")
+    backup = active.replace("Current state                  Master", "Current state                  Backup")
+    ports = (REDUNDANCY / "virtual-chassis-ports.out").read_text()
+    if port_case == "down":
+        ports = ports.replace("Up      32000     1   vcp-0", "Down    32000", 1)
+    elif port_case == "partial":
+        ports = ports.split("fpc1:")[0]
+    responses = {"version": version, "routing_engine": f"fpc0:\n{active}\nfpc1:\n{backup}",
+                 "virtual_chassis": (REDUNDANCY / "virtual-chassis.out").read_text(), "virtual_chassis_ports": ports}
+    setup.handlers["192.0.2.11"] = lambda cmd, _: (
+        responses[JUNOS_QUERIES[cmd]] if JUNOS_QUERIES[cmd] in responses else junos_output(cmd)
+    )
+    row, = overview(setup)
+    assert row["model"] == "ex4200-48p" and row["cpu"]["sample_seconds"] == 300
+    chassis, = row["redundancy"]
+    assert chassis["kind"] == "virtual_chassis" and chassis["state"] == state
+    assert [(member["name"], member["role"]) for member in chassis["members"]] == [("0", "master"), ("1", "backup")]
+    assert chassis["ports"][0]["state"] == ("down" if port_case == "down" else "up")
+    reads = {item["id"]: item["status"] for item in row["reads"]}
+    assert reads["virtual_chassis"] == "ok" and reads["virtual_chassis_ports"] == port_status
+    assert any(item["code"] == "redundancy_degraded" for item in row["findings"]) == (state == "degraded")

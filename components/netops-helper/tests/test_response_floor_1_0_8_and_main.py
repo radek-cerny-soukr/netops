@@ -16,14 +16,16 @@ import json
 import pathlib
 import random
 import re
-import sys
-import time
 
 import pytest
 
+import builtins
+
+from netops import redaction_spans
 from netops.redaction_spans import Marked, edits, replace, sub
 from netops_helper import proxy_sanitize, sanitize
 from netops_helper.sanitize import redact_response
+from support.work_count import Volume, growth, hard_stop, steps, track
 
 HERE = pathlib.Path(__file__).parent
 
@@ -171,14 +173,14 @@ def test_nested_json_account_key_keeps_document_floor(wrapper, compact, value):
 
 @pytest.mark.parametrize("format", ["cli", "json"])
 @pytest.mark.parametrize("layer", ["product", "response"])
-def test_many_snmp_ranges_and_product_matches_keep_linear_time(layer, format):
+def test_many_snmp_ranges_and_product_matches_keep_linear_time(monkeypatch, layer, format):
     """Reviews: n SNMP ranges and n substitutions, CLI and JSON."""
     from netops.redaction import redact as product_redact
     from netops.redaction_spans import mask
 
     line = "set community public\nset password synthetic-canary\n"
     expected = "set community <REDACTED>\nset password [REDACTED]\n"
-    timings = []
+    work = []
     for count in (1000, 2000, 4000):
         text = (json.dumps(["set community public", "set password synthetic-canary"] * count)
                 if format == "json" else line * count)
@@ -189,19 +191,27 @@ def test_many_snmp_ranges_and_product_matches_keep_linear_time(layer, format):
             # too; preserve those existing bytes rather than require JSON output.
             wanted = MAIN.redact_response(text, ())
         value = sanitize._mark_snmp(text) if layer == "product" else text
-        samples = []
-        for _ in range(5):
-            started = time.perf_counter()
-            result = mask(product_redact(value)[0]) if layer == "product" else redact_response(value, ())
-            samples.append(time.perf_counter() - started)
-            assert result == wanted
-            assert CANARY not in result and "public" not in result
-        timings.append(min(samples))
-    print(f"{layer}/{format} n=1000/2000/4000 seconds={timings}")
-    # Use the best of five runs and generous ratios to tolerate a shared lab PC.
-    # Four times the input should be ~4x, not the ~16x of the previous algorithm.
-    assert timings[2] < max(timings[0], 0.02) * 10, timings  # linear 4x, quadratic 16x
-    assert timings[2] < max(timings[1], 0.02) * 3.5, timings
+        with hard_stop(f"{layer}/{format} n={count}"):
+            result, done = steps(lambda: mask(product_redact(value)[0]) if layer == "product"
+                                 else redact_response(value, ()))
+        assert result == wanted
+        assert CANARY not in result and "public" not in result
+        work.append(done)
+    print(f"{layer}/{format} n=1000/2000/4000 steps={work}")
+    # Work is counted in interpreter steps (calls and loop iterations), not seconds: four times the
+    # input is about four times the steps, quadratic work about 16 times; twice the input about twice.
+    assert _linear_growth(work[0], work[2], 4), work
+    assert _linear_growth(work[1], work[2], 2), work
+    # The range elements taken inside builtin copies, which the steps do not show.
+    handed = []
+    for count in (1000, 4000):
+        text = (json.dumps(["set community public", "set password synthetic-canary"] * count)
+                if format == "json" else line * count)
+        with hard_stop(f"{layer}/{format} range volume n={count}"):
+            handed.append(_range_volume(monkeypatch, lambda: mask(product_redact(sanitize._mark_snmp(text))[0])
+                                        if layer == "product" else redact_response(text, ())))
+    print(f"{layer}/{format} n=1000/4000 range elements={handed}")
+    assert handed[0] > 1000 and _linear_growth(*handed, 4), handed
 
 
 def test_inputs_inside_json_documents():
@@ -305,51 +315,74 @@ def _family(count):
     return "set community public\n" + " username a secret sha512\npassword synthetic-canary\n" * count
 
 
-def _traced():
-    monitoring = getattr(sys, "monitoring", None)
-    return sys.gettrace() is not None or (
-        monitoring is not None and any(monitoring.get_tool(tool) for tool in range(6)))
+def _linear_growth(small, large, factor):
+    # ``factor`` times the input is about ``factor`` times the counted work; quadratic work is
+    # ``factor`` squared. The counts do not depend on the machine, its load or coverage
+    # tracing, so the limit keeps a fixed 1.5x reserve over linear growth and no time allowance.
+    return large <= small * factor * 1.5
 
 
-def _linear_time(small, large, *, traced):
-    # Four times the input is about four times the work; quadratic work is about 16 times.
-    # Tracing and shared CI runners raise the observed linear ratio (6.5x under coverage,
-    # 6.06x on a hosted runner), so the limit is 10x in both modes. The absolute allowance
-    # for short samples stays, so a fast quadratic case still fails.
-    del traced
-    return large < max(0.30, small * 10) and large < 120
+def _range_volume(monkeypatch, function, *args):
+    """Range elements the redaction chain takes while ``function(*args)`` runs.
+
+    The steps count one builtin copy as one step, so a copy of the remaining ranges for every
+    range keeps them linear (review). Every range list of the chain is tracked instead: the
+    ranges of each marked text (``Marked.spans``) and every list the span and sanitizer
+    modules sort (their window orders and floor groups). Each element they hand out by
+    iteration, index, slice or copy is counted; a copy per range makes this quadratic.
+    """
+    volume = Volume()
+    new = Marked.__new__
+
+    def tracked_new(cls, value, spans=()):
+        instance = new(cls, value, spans)
+        instance.spans = track(instance.spans, volume)
+        return instance
+
+    def tracked_sorted(*args, **kwargs):
+        return track(builtins.sorted(*args, **kwargs), volume)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Marked, "__new__", tracked_new)
+        for module in (sanitize, proxy_sanitize, redaction_spans):
+            patch.setattr(module, "sorted", tracked_sorted, raising=False)
+        function(*args)
+    return volume.elements
 
 
-@pytest.mark.parametrize(("small", "large", "traced", "expected"), [
-    (0.025, 0.400, True, False),   # Quadratic growth, previously hidden by the traced floor.
-    (0.025, 0.400, False, False),  # The same quadratic growth without tracing.
-    (0.060, 0.390, True, True),    # Observed 6.5x linear growth under coverage.
-    (0.453, 2.746, False, True),   # Observed 6.06x linear growth on a hosted runner.
-    (0.200, 3.200, False, False),  # 16x growth: quadratic.
+@pytest.mark.parametrize(("small", "large", "factor", "expected"), [
+    (1_000, 4_000, 4, True),     # Exactly linear.
+    (1_000, 5_900, 4, True),     # Linear plus a per-item overhead that grows with the input.
+    (1_000, 16_000, 4, False),   # Quadratic: 16x for four times the input.
+    (1_000, 6_100, 4, False),    # Clearly superlinear.
+    (1_000, 2_000, 2, True),
+    (1_000, 4_000, 2, False),    # Quadratic for twice the input.
 ])
-def test_linear_time_decision_under_coverage(small, large, traced, expected):
-    assert _linear_time(small, large, traced=traced) is expected
+def test_linear_growth_decision(small, large, factor, expected):
+    assert _linear_growth(small, large, factor) is expected
 
 
-def test_floor_ranges_keep_linear_time():
+def test_floor_ranges_keep_linear_time(monkeypatch):
     """Review finding 2: n floor ranges in an SNMP document stay linear."""
     expected = "set community <REDACTED>\n" + " username a secret <REDACTED>\npassword <REDACTED>\n" * 3
     assert redact_response(_family(3), ()) == expected
 
-    def measured(count):
-        text = _family(count)
-        timings = []
-        for _ in range(3):
-            started = time.process_time()
-            result = redact_response(text, ())
-            timings.append(time.process_time() - started)
+    def redacted(text):
+        result = redact_response(text, ())
         assert CANARY not in result and "sha512" not in result
-        return min(timings)
+        return result
 
-    small, large = measured(2000), measured(8000)
-    # Four times the input should use about four times the CPU time. Quadratic work
-    # would take about 16 times as long. CPU time excludes scheduling delays.
-    assert _linear_time(small, large, traced=_traced()), (small, large)
+    with hard_stop("floor ranges n=2000/8000"):
+        ratio, small, large = growth(redacted, _family(2000), _family(8000))
+    print(f"floor ranges n=2000/8000 steps={small}/{large} ratio={ratio:.2f}")
+    # Four times the input is about four times the steps; quadratic work is about 16 times.
+    # The steps are counted, not timed, so a slow or loaded runner cannot change the verdict.
+    assert _linear_growth(small, large, 4), (small, large)
+    # The range elements taken by the chain, which the steps do not show inside builtin copies.
+    with hard_stop("floor range volume n=2000/8000"):
+        handed = [_range_volume(monkeypatch, redacted, _family(count)) for count in (2000, 8000)]
+    print(f"floor ranges n=2000/8000 range elements={handed}")
+    assert handed[0] > 2000 and _linear_growth(*handed, 4), handed
 
 
 def test_frozen_proxy_1_0_8_matches_302_fixtures_and_is_independent(monkeypatch):

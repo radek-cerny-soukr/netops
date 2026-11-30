@@ -1,4 +1,4 @@
-"""1.0.9 item 13: Auditor collect/run/status inside the running instance.
+"""Auditor collect/run/status inside the running instance.
 
 No device is contacted: collection uses the Auditor file channel. Workflow tests
 simulate the instance identity while a helper holds a real flock. Identity tests
@@ -444,6 +444,41 @@ class AuditorStoreLock(RunningCollectBase):
         stack.enter_context(patch.object(operator.os, "stat", side_effect=stat))
         return stack
 
+    # Captured on a loop-mounted btrfs (kernel 6.12): two subvolumes /a and /b of one superblock, each
+    # bind-mounted like a Docker volume, hold gateway/instance.lock with the same inode number 258.
+    # stat() gives the subvolume devices 0:79 and 0:81, /proc/locks and mountinfo the superblock 0:64.
+    LIVE_BTRFS_LOCKS = ("1: FLOCK  ADVISORY  WRITE 21 00:40:258 0 EOF\n"
+                        "8: FLOCK  ADVISORY  WRITE 20 00:40:258 0 EOF\n")
+    LIVE_BTRFS_MOUNTINFO = (
+        "479 534 0:64 / /btrfs rw,relatime - btrfs /dev/loop0 rw,discard=async,space_cache=v2,subvolid=5,subvol=/\n"
+        "480 534 0:64 /a /state-a rw,relatime - btrfs /dev/loop0 rw,discard=async,space_cache=v2,subvolid=256,subvol=/a\n"
+        "481 534 0:64 /b /state-b rw,relatime - btrfs /dev/loop0 rw,discard=async,space_cache=v2,subvolid=257,subvol=/b\n")
+
+    def test_live_btrfs_records_resolve_the_holder_of_each_subvolume(self):
+        with self.environment(check_identity=True):
+            descriptor = operator._open_instance_lock()
+            try:
+                ours, other = (os.makedev(0, 79), 258), (os.makedev(0, 81), 258)
+                state = os.fsdecode(os.fsencode(str(self.state)).replace(b"\\", b"\\134").replace(b" ", b"\\040"))
+                mountinfo = self.LIVE_BTRFS_MOUNTINFO.replace(" /state-a ", " %s " % state).replace(
+                    " /state-b ", " %s-b " % state)
+                # The live holders were PIDs 20 (subvolume a) and 21 (subvolume b); 1 stands for the gateway here.
+                locks = self.LIVE_BTRFS_LOCKS.replace(" 20 ", " 1 ").replace(" 21 ", " 42 ")
+                tables = {"/proc/1/fd": {"3": ours}, "/proc/42/fd": {"4": other}}
+                for identity, expected, accepted in ((ours, 1, True), (other, 42, False)):
+                    with self.subTest(identity=identity):
+                        info = SimpleNamespace(st_dev=identity[0], st_ino=identity[1])
+                        files = self.btrfs_proc_files(info)
+                        files["/proc/locks"] = locks.encode()
+                        files["/proc/self/mountinfo"] = mountinfo.encode()
+                        with self.proc_files(files), self.fd_tables(tables), \
+                                patch.object(operator.os, "fstat", return_value=info):
+                            self.assertEqual(operator._instance_lock_mount_device(descriptor), (0, 64))
+                            self.assertEqual(operator._instance_holder_pid(descriptor), expected)
+                            self.assert_instance_identity(descriptor, accepted)
+            finally:
+                os.close(descriptor)
+
     def test_btrfs_same_inode_in_another_subvolume_is_resolved_by_the_open_descriptor(self):
         # Two FLOCK records with the same superblock device (0:45) and inode: one locks the
         # instance lock (subvolume device 0:52), the other a file of another subvolume (0:53).
@@ -646,7 +681,7 @@ class RunningCollect(RunningCollectBase):
 
 
 class InterruptedWorkflow(RunningCollectBase):
-    """Ctrl+C during `docker compose exec netops netops auditor collect|run` (review finding 2)."""
+    """Ctrl+C during `docker compose exec netops netops auditor collect|run`."""
 
     def interrupt(self, *arguments):
         environment = dict(os.environ, PYTHONPATH=os.pathsep.join(path for path in sys.path if path))

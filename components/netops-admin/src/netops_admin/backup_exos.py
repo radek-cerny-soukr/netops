@@ -84,8 +84,6 @@ def run(host, port, login, pin, filename, directory, keep, confirmation, *, iden
                              model=model, function="saved configuration backup")
     result = {"result": "confirmed", "artifact": name, "retention_ok": retention_ok,
               "firmware_support": support, **_metrics(sealed)}
-    if warning := tested.warning(support):
-        result["warnings"] = [warning]
     return result
 
 

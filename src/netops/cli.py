@@ -80,7 +80,7 @@ def pending_entries(chains):
 
 def main():
     parser = argparse.ArgumentParser(prog="netops")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{version,selftest,serve,connection,health,init,configure,admin,auditor,ca,token,audit,check-intent}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{version,selftest,serve,connection,health,init,configure,admin,auditor,ca,token,audit,check-intent,capture}")
     for name in ("version", "selftest", "serve", "connection", "health"):
         commands.add_parser(name)
     worker = commands.add_parser("worker")
@@ -114,7 +114,20 @@ def main():
     intent.add_argument("--ca", required=True, help="path to the NetOps instance CA certificate")
     intent.add_argument("--token-file", required=True, help="path to the MCP access token file")
     intent.add_argument("--notify", action="store_true", help="send mismatches using NETOPS_DISCORD_WEBHOOK")
+    capture = commands.add_parser("capture", help="store Helper state snapshots or configuration backups")
+    capture.add_argument("--endpoint", required=True, help="HTTPS NetOps MCP endpoint ending in /mcp")
+    capture.add_argument("--ca", required=True, help="path to the NetOps instance CA certificate")
+    capture.add_argument("--token-file", required=True, help="path to the MCP access token file")
+    capture.add_argument("--kind", required=True, choices=("state", "config"), help="state snapshots or configuration backups")
+    capture.add_argument("--target", action="append", help="enrolled target alias (repeatable)")
+    capture.add_argument("--inventory-group", action="append", help="Helper inventory group (repeatable)")
+    capture.add_argument("--kinds", type=lambda value: [item for item in value.split(",") if item],
+                         help="comma-separated snapshot kinds (state only)")
+    capture.add_argument("--lock-file", help="lock that keeps two runs of the same kind from overlapping "
+                                             "(default: $XDG_RUNTIME_DIR or the temporary directory)")
     args = parser.parse_args()
+    if args.command == "capture" and args.kind == "config" and args.kinds:
+        parser.error("--kinds applies to --kind state only")
     if args.command == "audit":
         if args.action == "reassemble" and args.record_id is None:
             parser.error("audit reassemble requires --record-id")
@@ -124,6 +137,9 @@ def main():
         if args.command == "check-intent":
             from .intent import main as check_intent
             return check_intent(args)
+        if args.command == "capture":
+            from .capture import main as capture_main
+            return capture_main(args)
         if args.command == "version":
             print(__version__)
             return 0

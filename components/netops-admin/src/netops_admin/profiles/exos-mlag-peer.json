@@ -1,7 +1,10 @@
 {
   "platform": "exos",
   "table": "mlag-peer",
-  "measured": false,
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-25", "operations": ["apply", "undo"]}
+  ],
   "versions": [
     "33.6.1.14",
     "33.7.1.6"
@@ -37,5 +40,5 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Live verification pending: The live pair was read only; positive MLAG changes have automated coverage. Read peer existence, address and VR. An unused peer can be recreated or its previous address restored."
+  "rollback_evidence": "Admin creates, changes or deletes an MLAG peer next to the active pair peer; the check account reads it in show mlag peer (VLAN, virtual router and addresses), and undo returns the earlier state and the original running configuration SHA-256; the partner switch stays unchanged. A peer address needs a directly connected ISC VLAN, which Admin checks before any write. Admin reads peer existence, address and VR, and refuses a peer with port bindings or an active checkpoint."
 }

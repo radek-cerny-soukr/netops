@@ -77,8 +77,11 @@
       "uuid"
     ]
   },
-  "rollback_evidence": "Measured on FortiGate-60F v7.6.8,build3744 on 2026-11-23 with the full admin orchestration and the cli-script safeguard: create of an IPv6 prefix (2001:db8:a3::/64 with a comment) and of an IPv6 range (type iprange, start-ip and end-ip), update of the prefix while a disabled IPv6 policy used the object through an address group, and the undo of each (update returned to the earlier prefix, create returned by delete) ended confirmed, and the check account showed the predicted object each time. Refused before any write: apply without the approved preview hash (fortios_object_preview_required) and the delete of the object while an address group held it (fortios_object_referenced). show and show full-configuration of firewall address6 equalled the output before the run. show omits type ipprefix and ip6 ::/0; a range shows set type iprange. type fqdn and the delete request itself (outside an undo) are covered by the simulated device only. A recreated object receives a new uuid. FortiOS 8.0.1 and later: refused before any write (safeguard_no_rest_inverse), verified by preview on FortiOS 8.0.2 build0251.",
+  "rollback_evidence": "An IPv6 prefix or an IPv6 range (type iprange, start-ip and end-ip) is created, updated or deleted under the cli-script safeguard; undo returns an update to the earlier value and a create by delete, and the check account reads the predicted object. Refused before any write: apply without the approved preview hash (fortios_object_preview_required) and the delete of an object an address group holds (fortios_object_referenced). show omits type ipprefix and ip6 ::/0; a range shows set type iprange. A recreated object receives a new uuid. FortiOS 8.0.1 and later: refused before any write (safeguard_no_rest_inverse).",
   "exact_versions": true,
   "provisional": true,
-  "measured": true
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-23", "operations": ["apply", "undo"]}
+  ]
 }

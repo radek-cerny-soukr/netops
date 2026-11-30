@@ -1,7 +1,10 @@
 {
   "platform": "exos",
   "table": "jumbo-frame-size",
-  "measured": false,
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-25", "operations": ["apply", "undo"]}
+  ],
   "versions": [
     "33.6.1.14",
     "33.7.1.6"
@@ -28,6 +31,6 @@
   "reserved_values": {},
   "inverse_identity_changes": {},
   "table_scoped_key": true,
-  "rollback_evidence": "Live verification pending: Only per-port jumbo changes were measured live. Global frame size has automated coverage. The frame size applies to the entire switch. Scope checks include every configured jumbo port.",
+  "rollback_evidence": "Admin sets the switch-wide frame size (the switch saves configure jumbo-frame-size size N); the check account reads the size from the Jumbo Size column of show ports information (it may not read show configuration), and undo returns the earlier size (default 9216) and the original running configuration SHA-256. The frame size applies to the entire switch and the scope checks include every configured jumbo port.",
   "implicit_keys": true
 }

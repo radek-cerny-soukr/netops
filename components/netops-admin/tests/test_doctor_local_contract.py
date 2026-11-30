@@ -8,8 +8,9 @@ class LocalDoctorTest(unittest.TestCase):
     def test_local_does_not_select_adapter_or_contact_device(self):
         for platform in ('fortios', 'exos', 'fortiadc'):
             for schema in (None, object()):
-                device = SimpleNamespace(name='lab', platform=platform, schema=schema, protected={})
-                runtime = SimpleNamespace(config=SimpleNamespace(devices={'lab': device}), access_factory=lambda d: self.fail('remote access'))
+                device = SimpleNamespace(name='lab', platform=platform, schema=schema, protected={}, protected_device=False)
+                runtime = SimpleNamespace(config=SimpleNamespace(devices={'lab': device}, lab_measurement={}),
+                                          access_factory=lambda d: self.fail('remote access'))
                 with patch.object(readiness.execute, '_adapter', side_effect=AssertionError('adapter')), patch.object(readiness, '_local', side_effect=lambda report, runtime, device: report.add('local', readiness.OK)), patch.object(readiness, 'configuration_summary', return_value={}):
                     result = readiness.doctor(runtime, 'lab', local=True)
                 self.assertTrue(result['local_ready'])
@@ -53,20 +54,20 @@ class DoctorIntegrationTest(unittest.TestCase):
                 code = cli.main(['doctor', '--config', 'unused', '--device', 'lab', '--local'])
                 self.assertEqual(code, 0 if ready else cli.EXIT_NOT_READY)
                 self.assertEqual(json.loads(output.getvalue())['local_ready'], ready)
-                doctor.assert_called_once_with(build.return_value, 'lab', local=True)
+                doctor.assert_called_once_with(build.return_value, 'lab', local=True, allow_lab=True)
         for ready in (True, False):
             with patch.object(config, 'load_config'), patch.object(cli, 'build_runtime') as build, patch.object(readiness, 'doctor', return_value={'local_ready': True, 'ready': ready}) as doctor, patch('sys.stdout', new_callable=StringIO):
                 code = cli.main(['doctor', '--config', 'unused', '--device', 'lab'])
                 self.assertEqual(code, 0 if ready else cli.EXIT_NOT_READY)
-                doctor.assert_called_once_with(build.return_value, 'lab', local=False)
+                doctor.assert_called_once_with(build.return_value, 'lab', local=False, allow_lab=True)
 
-    def test_mcp_passes_local_to_readiness(self):
+    def test_mcp_passes_local_to_readiness_and_disables_lab_mode(self):
         from netops_admin import mcp_server
         sentinel = object()
         for arguments, expected in (({}, False), ({'local': False}, False), ({'local': True}, True)):
             with patch.object(mcp_server, 'configured_runtime', return_value=sentinel), patch.object(readiness, 'doctor', return_value={'ready': False}) as doctor:
                 self.assertEqual(mcp_server.admin_doctor('lab', **arguments), {'ready': False})
-                doctor.assert_called_once_with(sentinel, 'lab', local=expected)
+                doctor.assert_called_once_with(sentinel, 'lab', local=expected, allow_lab=False)
 
     def test_checks_carry_reason_codes_from_the_real_journal(self):
         import tempfile

@@ -109,7 +109,7 @@ class Wire:
 
     def __call__(self, host, port, login, credential, host_key_line, command, *, legacy_ssh=None,
                  timeout_seconds=None, capture_max_bytes=None, stdout_consumer=None,
-                 idle_timeout_seconds=None, run=None, now=None):
+                 idle_timeout_seconds=None, run=None, now=None, cancelled=None):
         self.calls.append((host, command, stdout_consumer is not None))
         identity = self.spec['identity']
         if stdout_consumer is None:
@@ -133,7 +133,9 @@ class Wire:
         cli = SimpleNamespace(_last_prompt=b"fixture-adc # ")
         is_adc = device.platform == "fortiadc"
 
-        def run(command, *, stdout_consumer=None, **limits):
+        def run(command, *, stdout_consumer=None, max_pages=None, **limits):
+            self.last_page_limit = max_pages
+
             def feed(chunk):
                 chunks.append(chunk)
 

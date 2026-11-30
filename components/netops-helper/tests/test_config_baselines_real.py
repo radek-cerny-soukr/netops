@@ -156,14 +156,14 @@ with pytest.MonkeyPatch.context() as patch:
 
 
 @pytest.mark.parametrize('env', ['cisco_ios'], indirect=True)
-def test_real_iosvl2_config_account_reads_with_warning_and_baseline(env, baseline_state):
+def test_real_iosvl2_config_account_reads_as_untested_with_baseline(env, baseline_state):
     # STARTUP-3 accepts IOSvL2 (untested firmware, warning); supersedes the PLATFORM-BASELINE refusal test and the 448 positive test.
     _real_ios(env, 'iosvl2')
     first = bridge_read(env)
     assert first['ok'] and first['capture_complete']
     support = first['firmware_support']
     assert support['status'] == 'untested'
-    assert first['warnings'] == [{'code': 'firmware_untested', 'message': support['message']}]
+    assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
     assert bridge_approve(env, first)['baseline_approved']
     assert bridge_diff(env, bridge_read(env))['identical']
     assert baseline_state.exists()

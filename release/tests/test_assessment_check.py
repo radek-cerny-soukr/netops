@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,6 +63,131 @@ class AssessmentCheck(unittest.TestCase):
             self.assertEqual(assessment_check.check({"status": status}, [OK])[0], 1)
 
 
+class DigestBoundAssessment(unittest.TestCase):
+    """DK10: an assessment made on specific images applies only to the same digest of the same architecture.
+
+    The record is the real OpenSSL assessment of release/vulnerability-assessments.json; its binding is the digest
+    and architecture its own evidence names (the image probe of the scanned amd64 image)."""
+
+    def setUp(self):
+        path = Path(assessment_check.__file__).resolve().with_name("vulnerability-assessments.json")
+        records = json.loads(path.read_text(encoding="utf-8"))
+        record = next(r for r in records if (r["id"], r["package"]) == ("CVE-2026-107493", "libcrypto3"))
+        # The record has no image_digests (as in 1.0.13); its evidence names the probed 1.0.13 amd64 image.
+        self.probed = "sha256:3af9095ec06347995c8b0b28df4339e2472ce0519e00fb8559fca49affa0a2f7"
+        self.assertIn("linux/amd64 " + self.probed, record["evidence"])
+        self.assertNotIn("image_digests", record)
+        self.record = dict(record)
+        self.bound = dict(self.record, image_bindings=[{"architecture": "amd64", "digest": self.probed}])
+        self.gate = {"status": "needs-assessment", "name": "linux/amd64",
+                     "assessment_required": [{k: self.record[k] for k in ("id", "package", "version", "type")}]}
+
+    def image(self, digest, architecture="amd64"):
+        return {"digest": digest, "architecture": architecture}
+
+    def test_unbound_record_keeps_its_meaning(self):
+        self.assertNotIn("image_bindings", self.record)
+        self.assertEqual(assessment_check.check(self.gate, [self.record])[0], 0)
+
+    def test_same_digest_and_architecture_is_covered(self):
+        rc, message = assessment_check.check(self.gate, [self.bound], self.image(self.probed))
+        self.assertEqual(rc, 0, message)
+
+    def test_other_architecture_fails_with_an_explanation(self):
+        rc, message = assessment_check.check(self.gate, [self.bound], self.image(self.probed, "arm64"))
+        self.assertEqual(rc, 1)
+        self.assertIn("CVE-2026-107493|libcrypto3|3.5.9-r1|apk (the assessment is bound to linux/amd64 " + self.probed, message)
+        self.assertIn("not to the scanned linux/arm64", message)
+
+    def test_rebuilt_image_fails(self):
+        # The 1.0.13 image index digest (README after release) is not the probed 1.0.12 image.
+        rebuilt = "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
+        rc, message = assessment_check.check(self.gate, [self.bound], self.image(rebuilt))
+        self.assertEqual(rc, 1)
+        self.assertIn("repeat the evidence on this image", message)
+        both = dict(self.bound, image_bindings=self.bound["image_bindings"] + [{"architecture": "amd64", "digest": rebuilt}])
+        self.assertEqual(assessment_check.check(self.gate, [both], self.image(rebuilt))[0], 0)
+
+    def test_scan_without_image_identity_fails(self):
+        gate = dict(self.gate, name="t")
+        rc, message = assessment_check.check(gate, [self.bound])
+        self.assertEqual(rc, 1)
+        self.assertIn("names no image digest and architecture", message)
+
+    def test_malformed_bindings_do_not_cover(self):
+        for bindings in ([], None, "amd64", [{"architecture": "amd64"}], [{"architecture": "amd64", "digest": "2a6b"}],
+                         [{"architecture": "AMD64", "digest": self.probed}]):
+            with self.subTest(bindings=bindings):
+                rc, message = assessment_check.check(self.gate, [dict(self.record, image_bindings=bindings)],
+                                                     self.image(self.probed))
+                self.assertEqual(rc, 1)
+                self.assertIn("image_bindings must be", message)
+
+    def test_gate_image_sources(self):
+        # The identity comes from the image record of the scan; the gate name is not an identity.
+        self.assertEqual(assessment_check.gate_image({"name": "v1.0.13 linux/arm64"}),
+                         {"digest": None, "architecture": None})
+        gate = {"name": "linux/amd64", "image": {"digest": self.probed, "architecture": "amd64"}}
+        self.assertEqual(assessment_check.gate_image(gate), self.image(self.probed))
+        self.assertEqual(assessment_check.gate_image(gate, self.probed, "amd64"), self.image(self.probed))
+        self.assertIsNone(assessment_check.gate_image({"image": {"digest": "sha256:short"}})["digest"])
+
+    def test_arguments_only_fill_a_missing_identity(self):
+        self.assertEqual(assessment_check.gate_image({"image": {"digest": None, "architecture": "amd64"}}, self.probed),
+                         self.image(self.probed))
+        self.assertEqual(assessment_check.gate_image({}, self.probed, "amd64"), self.image(self.probed))
+
+    def test_arguments_cannot_override_the_scanned_image(self):
+        # Review O4 finding 1: a different --image-digest or --architecture turned rc 1 into rc 0.
+        gate = {"image": {"digest": self.probed, "architecture": "amd64"}}
+        other = "sha256:" + "0" * 64
+        for digest, architecture, field in ((other, None, "digest"), (None, "arm64", "architecture")):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ValueError, "the scanned image has %s .* cannot override" % field):
+                    assessment_check.gate_image(gate, digest, architecture)
+        with self.assertRaisesRegex(ValueError, "conflicting image identity"):
+            assessment_check.gate_image({"image": {"digest": self.probed, "architecture": None, "conflict": "x"}})
+        with self.assertRaisesRegex(ValueError, "is not valid"):
+            assessment_check.gate_image({}, "sha256:short")
+
+    def test_command_reads_the_image_of_the_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tool = Path(directory, "assessment_check.py")
+            tool.write_bytes(Path(assessment_check.__file__).read_bytes())
+            Path(directory, "vulnerability-assessments.json").write_text(json.dumps([self.bound]))
+            gate = Path(directory, "gate.json")
+            gate.write_text(json.dumps(dict(self.gate, image={"digest": self.probed, "architecture": "arm64"})))
+            args = [sys.executable, "-B", str(tool), str(gate)]
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            self.assertIn("assessment_check=failed assessment does not apply to this image", proc.stdout)
+            proc = subprocess.run(args + ["--architecture", "amd64"], capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 2, proc.stdout)
+            self.assertIn("the scanned image has architecture arm64, not amd64", proc.stdout)
+            gate.write_text(json.dumps(dict(self.gate, image={"digest": None, "architecture": "amd64"})))
+            proc = subprocess.run(args + ["--image-digest", self.probed], capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            gate.write_text("[]")
+            self.assertEqual(subprocess.run(args, capture_output=True, text=True, timeout=60).returncode, 2)
+
+    def test_command_refuses_a_digest_argument_that_differs_from_the_scan(self):
+        # Review O4 finding 1, reproduction: the scan of another digest fails; passing the bound digest as
+        # --image-digest must not turn it into a pass.
+        other = "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
+        with tempfile.TemporaryDirectory() as directory:
+            tool = Path(directory, "assessment_check.py")
+            tool.write_bytes(Path(assessment_check.__file__).read_bytes())
+            Path(directory, "vulnerability-assessments.json").write_text(json.dumps([self.bound]))
+            gate = Path(directory, "gate.json")
+            gate.write_text(json.dumps(dict(self.gate, image={"digest": other, "architecture": "amd64"})))
+            args = [sys.executable, "-B", str(tool), str(gate)]
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            proc = subprocess.run(args + ["--image-digest", self.probed], capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 2, proc.stdout)
+            self.assertIn("assessment_check=failed ValueError: the scanned image has digest " + other, proc.stdout)
+
+
 class LoadAssessments(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -105,6 +231,58 @@ class LoadAssessments(unittest.TestCase):
         gate = {"status": "needs-assessment", "assessment_required": [dict(REQ, version="0.9")]}
         self.assertEqual(assessment_check.check(gate, records)[0], 0)
 
+    def test_scoped_repository_record_supersedes_unscoped_release_record(self):
+        digest = "sha256:" + "1" * 64
+        scoped = dict(OK, image_digests={"linux/amd64": [digest]})
+        released = dict(OK, evidence="released evidence")
+        self.asset.write_text(json.dumps([released]), encoding="utf-8")
+        self.repository.write_text(json.dumps([scoped]), encoding="utf-8")
+        self.assertEqual(assessment_check.load_assessments(
+            self.asset, image={"platform": "linux/amd64", "digest": digest}), [scoped])
+        for image in (None, {"platform": "linux/arm64", "digest": digest},
+                      {"platform": "linux/amd64", "digest": "sha256:" + "2" * 64}):
+            with self.subTest(image=image):
+                self.assertEqual(assessment_check.load_assessments(self.asset, image=image), [])
+
+    def test_required_nul_rejection_needs_a_verified_image(self):
+        digest = "sha256:" + "1" * 64
+        image = {"platform": "linux/amd64", "digest": digest}
+        self.asset.write_text(json.dumps([OK]), encoding="utf-8")
+        record = dict(OK, requires="nul-rejection")
+        self.repository.write_text(json.dumps([record]), encoding="utf-8")
+        self.assertEqual(assessment_check.load_assessments(self.asset, image=image), [])
+        record["image_digests"] = {"linux/amd64": [digest]}
+        self.repository.write_text(json.dumps([record]), encoding="utf-8")
+        self.assertEqual(assessment_check.load_assessments(self.asset, image=image), [record])
+        self.assertEqual(assessment_check.load_assessments(self.asset), [])
+        record["requires"] = "unrecognized-condition"
+        self.repository.write_text(json.dumps([record]), encoding="utf-8")
+        self.assertEqual(assessment_check.load_assessments(self.asset, image=image), [])
+
+    def test_historical_record_cannot_override_a_matching_repository_record(self):
+        digest = "sha256:" + "1" * 64
+        image = {"platform": "linux/amd64", "digest": digest}
+        historical = self.directory / "historical-vulnerability-assessments.json"
+        old = dict(OK, image_digests={"linux/amd64": [digest]})
+        historical.write_text(json.dumps([old]), encoding="utf-8")
+        current = dict(old, exploitable=True)
+        self.repository.write_text(json.dumps([current]), encoding="utf-8")
+        self.assertEqual(assessment_check.load_assessments(image=image), [current])
+
+    def test_unscoped_historical_record_fails_closed(self):
+        historical = self.directory / "historical-vulnerability-assessments.json"
+        historical.write_text(json.dumps([OK]), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "image_digests"):
+            assessment_check.load_assessments()
+
+    def test_malformed_image_scope_fails_closed(self):
+        for scope in (None, {}, [], {"linux/amd64": []}, {"linux/amd64": ["sha256:short"]},
+                      {"amd64": ["sha256:" + "1" * 64]}):
+            with self.subTest(scope=scope):
+                self.repository.write_text(json.dumps([dict(OK, image_digests=scope)]), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "image_digests"):
+                    assessment_check.load_assessments()
+
     def test_malformed_asset_or_repository_fails_closed(self):
         for path in (self.asset, self.repository):
             for content in ("{broken", "{}", '["bad"]', '[{"id": "CVE-1"}]'):
@@ -113,6 +291,17 @@ class LoadAssessments(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         assessment_check.load_assessments(self.asset)
             path.write_text("[]", encoding="utf-8")
+
+    def test_duplicate_json_keys_fail_closed_in_every_assessment_source(self):
+        historical = self.directory / "historical-vulnerability-assessments.json"
+        record = dict(OK, image_digests={"linux/amd64": ["sha256:" + "1" * 64]})
+        duplicate = '[{"id": "ignored", ' + json.dumps(record)[1:] + ']'
+        for path in (self.asset, self.repository, historical):
+            with self.subTest(path=path.name):
+                path.write_text(duplicate, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+                    assessment_check.load_assessments(self.asset)
+                path.write_text("[]", encoding="utf-8")
 
     def test_missing_repository_fails_closed(self):
         self.repository.unlink()

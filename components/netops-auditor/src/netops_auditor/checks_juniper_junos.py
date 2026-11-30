@@ -240,14 +240,12 @@ def _ntp_sources(tree):
 
 @_register("no_ntp_source", NTP, absence=True)
 def no_ntp_source(tree, context):
-    disabled = _first(tree, (*NTP, "disable"))
-    if _ntp_sources(tree) and not disabled:
-        if "system" in tree.inheritance:
-            return Result("inheritance-unresolved")
-        return Result()
-    gap = "" if disabled else _reason(tree, context, "system")
+    gap = _reason(tree, context, "system")
     if gap:
         return Result(gap)
+    disabled = _first(tree, (*NTP, "disable"))
+    if _ntp_sources(tree) and not disabled:
+        return Result()
     return Result(hits=(_hit("system", "ntp", disabled or _first(tree, NTP), "no-active-source"),))
 
 
@@ -319,40 +317,61 @@ def _port_rows(tree, name):
     return tree.matching("interfaces", name)
 
 
-def _disabled(tree, name, *, unit=True):
-    paths = [("interfaces", name)]
-    if unit:
-        paths.append(("interfaces", name, "unit", "0"))
-    return any(
-        path in tree.disabled or _first(tree, (*path, "disable")) for path in paths)
+def _disabled(tree, name, *, unit="0"):
+    paths = _interface_bases(tree, name)
+    if unit is not None:
+        paths += [(*path, "unit", unit) for path in paths]
+    return any(path in tree.disabled or _first(tree, (*path, "disable")) for path in paths)
 
 
 PORT_NUMBER = re.compile(r"([a-z]+-[0-9]+/[0-9]+/)([0-9]+)")
 
 
 def _range_member(name, rest):
-    """Return whether an interface-range member statement can include a port."""
+    """Return True, None (may include) or False for an interface-range member statement."""
     port = PORT_NUMBER.fullmatch(name)
     if rest[:1] == ("member",) and len(rest) == 2:
-        return rest[1] == name or any(mark in rest[1] for mark in "*[]")
+        if any(mark in rest[1] for mark in "*[]"):
+            return None
+        return rest[1] == name
     if rest[:1] == ("member-range",) and len(rest) == 4 and rest[2] == "to":
         low, high = PORT_NUMBER.fullmatch(rest[1]), PORT_NUMBER.fullmatch(rest[3])
         if not (port and low and high and low[1] == high[1]):
             # A range across slots or of other port names may include the port.
-            return True
+            return None
         return port[1] == low[1] and int(low[2]) <= int(port[2]) <= int(high[2])
     return False
 
 
-def _in_range(tree, name):
-    """A port in an interface-range takes settings the rules do not merge."""
+def _ranges(tree, name):
+    """Names of the interface ranges that include the port, and whether another one may include it."""
     path = ("interfaces", "interface-range")
-    return any(_range_member(name.partition(".")[0], row.tokens[len(path) + 1:])
-               for row in tree.matching(*path))
+    groups, unresolved = set(), False
+    for row in tree.matching(*path):
+        if len(row.tokens) < len(path) + 2:
+            continue
+        member = _range_member(name.partition(".")[0], row.tokens[len(path) + 1:])
+        if member:
+            groups.add(row.tokens[len(path)])
+        unresolved |= member is None
+    return sorted(groups), unresolved
+
+
+def _interface_bases(tree, name):
+    return [("interfaces", name)] + [("interfaces", "interface-range", group) for group in _ranges(tree, name)[0]]
+
+
+def _in_range(tree, name):
+    """Whether a member statement that the rules cannot resolve may include the port."""
+    return _ranges(tree, name)[1]
 
 
 def _switch_path(name):
     return ("interfaces", name, "unit", "0", "family", "ethernet-switching")
+
+
+def _range_switch_path(group):
+    return ("interfaces", "interface-range", group, "unit", "0", "family", "ethernet-switching")
 
 
 def _els(context, tree):
@@ -365,12 +384,19 @@ def _els(context, tree):
 def _l2_port(tree, context, name):
     path = _switch_path(name)
     gap = _reason(tree, context, "interfaces")
-    if not _port_rows(tree, name) and ("interfaces", name) not in tree.disabled:
+    groups, unresolved = _ranges(tree, name)
+    if not _port_rows(tree, name) and ("interfaces", name) not in tree.disabled and not groups:
         return path, None, gap or "interface-unproven"
     if _disabled(tree, name):
         return path, "disabled", ""
-    if _in_range(tree, name):
+    if unresolved:
         return path, None, gap or "interface-range-unproven"
+    switching = [group for group in groups if _first(tree, _range_switch_path(group))]
+    if switching:
+        # The rules do not merge a port's own switching statements with a range's.
+        if len(switching) > 1 or _first(tree, path):
+            return path, None, gap or "interface-range-unproven"
+        path = _range_switch_path(switching[0])
     if not _first(tree, path) or not _els(context, tree):
         return path, None, gap or "els-port-unproven"
     mode, _ = _leaf(tree, (*path, "interface-mode"))
@@ -406,7 +432,8 @@ def edge_discovery(tree, context):
     for name in _ports(context.intent, "edge", "discovery_allowed", False):
         if _disabled(tree, name):
             continue
-        if _in_range(tree, name):
+        groups, unresolved = _ranges(tree, name)
+        if unresolved or any(_first(tree, (*LLDP, "interface", group)) for group in groups):
             gap = gap or "interface-range-unproven"
             continue
         selected = next((row for port in (name, name + ".0")
@@ -415,11 +442,12 @@ def edge_discovery(tree, context):
             continue
         if selected:
             hits.append(_hit("protocols", name, selected, "lldp-enabled"))
-        elif all_ports and not all_disabled and not _reason(tree, context, "protocols", "interfaces") and _port_rows(tree, name):
+        elif all_ports and not all_disabled and not _reason(tree, context, "protocols", "interfaces") and (
+                _port_rows(tree, name) or groups):
             hits.append(_hit("protocols", name, all_ports, "lldp-enabled"))
         else:
             gap = gap or _reason(tree, context, "protocols", "interfaces")
-            if not _port_rows(tree, name):
+            if not _port_rows(tree, name) and not groups:
                 gap = gap or "interface-unproven"
     return Result(gap, tuple(hits))
 
@@ -476,7 +504,10 @@ def default_vlan(tree, context):
         elif 1 in member_ids:
             hits.append(_hit("interfaces", name, _first(tree, path), "access-vlan-one"))
         else:
-            gap = gap or port_gap or _reason(tree, context, "vlans")
+            # Every member resolved to a visible vlan-id; an unproven end of the last `vlans`
+            # hierarchy cannot give a resolved VLAN a second ID.
+            vlan_gap = _reason(tree, context, "vlans")
+            gap = gap or port_gap or ("" if vlan_gap == "visibility-unproven" else vlan_gap)
     return Result(gap, tuple(hits))
 
 
@@ -489,29 +520,38 @@ def trunk_native(tree, context):
         if "native_vlan" not in settings:
             continue
         path, mode, port_gap = _l2_port(tree, context, name)
+        if port_gap:
+            gap = gap or port_gap
+            continue
         if mode == "disabled":
             continue
         if mode != "trunk":
-            gap = gap or port_gap or "trunk-mode-unproven"
+            gap = gap or "trunk-mode-unproven"
             continue
-        native, row = _leaf(tree, ("interfaces", name, "native-vlan-id"))
+        declarations = [row for base in _interface_bases(tree, name)
+                        for row in tree.matching(*base, "native-vlan-id")]
+        if len(declarations) > 1:
+            gap = gap or "interface-range-unproven"
+            continue
+        row = declarations[0] if declarations else None
+        native = row.tokens[-1] if row else ""
         if native and native.isdecimal():
             if int(native) != settings["native_vlan"]:
                 hits.append(_hit("interfaces", name, row, "native-vlan-differs"))
             else:
                 members = _membership(tree, path, mode, _vlan_ids(tree), port_gap)
                 if members is None:
-                    gap = gap or port_gap or _reason(tree, context, "vlans") or "vlan-membership-unproven"
+                    gap = gap or _reason(tree, context, "vlans") or "vlan-membership-unproven"
                 elif int(native) not in members:
-                    member_gap = port_gap or _reason(tree, context, "vlans")
+                    member_gap = _reason(tree, context, "vlans")
                     if member_gap:
                         gap = gap or member_gap
                     else:
                         hits.append(_hit("interfaces", name, row, "native-vlan-not-member"))
-        elif not port_gap and native is None:
+        elif row is None:
             hits.append(_hit("interfaces", name, _first(tree, path), "untagged-not-admitted"))
         else:
-            gap = gap or port_gap or "native-vlan-unproven"
+            gap = gap or "native-vlan-unproven"
     return Result(gap, tuple(hits))
 
 
@@ -602,9 +642,11 @@ def unused_up(tree, context):
     gap = ""
     hits = []
     for name in _ports(context.intent, "unused"):
-        if _disabled(tree, name, unit=False):
+        if _disabled(tree, name, unit=None):
             continue
-        row = _first(tree, ("interfaces", name))
+        row = _first(tree, ("interfaces", name)) or next(
+            (member for group in _ranges(tree, name)[0]
+             if (member := _first(tree, ("interfaces", "interface-range", group)))), None)
         port_gap = _reason(tree, context, "interfaces") or ("interface-range-unproven" if _in_range(tree, name) else "")
         if "." in name or not row or port_gap:
             gap = gap or port_gap or "physical-interface-unproven"
@@ -717,7 +759,7 @@ def access_acl(tree, context):
     requested = {interface.partition(".")[0] for bindings in listeners.values() for interface in bindings}
     paths = defaultdict(set)
     for name in _entries(tree, ("interfaces",)):
-        if not (_management_path(name) or name in requested) or _disabled(tree, name):
+        if not (_management_path(name) or name in requested) or _disabled(tree, name, unit=None):
             continue
         for statement in _port_rows(tree, name):
             tokens = statement.tokens
@@ -727,8 +769,11 @@ def access_acl(tree, context):
         return Result(gap or "management-path-unproven")
     hits = []
     covered_listeners = set()
+    filtered_loopback = set()
     for name, families in sorted(paths.items()):
         for unit, family in sorted(families):
+            if _disabled(tree, name, unit=unit):
+                continue
             applicable = [service for service, bindings in listeners.items()
                           if bindings.intersection({name, name + "." + unit})
                           or not bindings and _management_path(name)]
@@ -771,14 +816,14 @@ def access_acl(tree, context):
                 hits.append(_hit("interfaces", key, row, "management-prefixes-differ"))
             if None in statuses:
                 gap = gap or "management-filter-terms-unproven"
+            elif name == "lo0" and unit == "0":
+                filtered_loopback.add(family)
     if services.keys() - covered_listeners:
         gap = gap or "management-listener-path-unproven"
     if any(not bindings for bindings in listeners.values()):
         # An unbound service also answers on addressed in-band units (irb, routed ports);
         # only a loopback input filter of that family covers them.
-        unfiltered = _in_band_families(tree) - {
-            family for family in ("inet", "inet6")
-            if _first(tree, ("interfaces", "lo0", "unit", "0", "family", family, "filter"))}
+        unfiltered = _in_band_families(tree) - filtered_loopback
         if unfiltered:
             gap = gap or "in-band-management-unproven"
     return Result(gap, tuple(hits))
@@ -786,7 +831,8 @@ def access_acl(tree, context):
 
 def _in_band_families(tree):
     return {row.tokens[5] for name in _entries(tree, ("interfaces",))
-            if name != "interface-range" and not _management_path(name) and not _disabled(tree, name)
+            if name != "interface-range" and not _management_path(name) and not _disabled(tree, name, unit=None)
             for row in _port_rows(tree, name)
             if len(row.tokens) >= 7 and row.tokens[2] == "unit" and row.tokens[4] == "family"
-            and row.tokens[5] in ("inet", "inet6") and row.tokens[6] == "address"}
+            and row.tokens[5] in ("inet", "inet6") and row.tokens[6] == "address"
+            and not _disabled(tree, name, unit=row.tokens[3])}

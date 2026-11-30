@@ -1,0 +1,216 @@
+Building configuration...
+
+  
+Current configuration : 5837 bytes
+!
+! Last configuration change at 14:59:37 UTC Fri Nov 20 2026 by example-admin
+! NVRAM config last updated at 14:59:51 UTC Fri Nov 20 2026 by example-admin
+!
+version 15.9
+service timestamps debug datetime msec
+service timestamps log datetime msec
+no service password-encryption
+!
+hostname router-example
+!
+boot-start-marker
+boot-end-marker
+!
+!
+vrf definition blue
+ description probe VRF
+ rd 65001:69
+ !
+ address-family ipv4
+ exit-address-family
+ !
+ address-family ipv6
+ exit-address-family
+!
+enable secret 9 SECRET-DATA
+!
+no aaa new-model
+!
+!
+!
+mmi polling-interval 60
+no mmi auto-configure
+no mmi pvc
+mmi snmp-timeout 180
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+no ip domain lookup
+ip domain name example.net
+ip cef
+ipv6 unicast-routing
+ipv6 cef
+!
+multilink bundle-name authenticated
+!
+!
+!
+!
+archive
+ path flash:archive
+ maximum 14
+username example-ro secret 9 SECRET-DATA
+username example-admin privilege 15 secret 9 SECRET-DATA
+!
+redundancy
+!
+lldp run
+!
+track 54 ip sla 69 reachability
+!
+! 
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+!
+interface Loopback0
+ ip address 203.0.113.201 255.255.255.255
+ ipv6 address 2001:DB8:0:255::1/128
+ ipv6 ospf 69 area 0
+!
+interface Loopback52
+ description VRF blue probe target
+ vrf forwarding blue
+ ip address 192.0.2.252 255.255.255.0
+ ipv6 address 2001:DB8:252::1/64
+!
+interface Loopback53
+ description global IPv6 probe target
+ no ip address
+ ipv6 address 2001:DB8:253::1/64
+!
+interface GigabitEthernet0/0
+ ip address 192.0.2.51 255.255.255.0
+ duplex auto
+ speed auto
+ media-type rj45
+!
+interface GigabitEthernet0/1
+ no ip address
+ duplex auto
+ speed auto
+ media-type rj45
+!
+interface GigabitEthernet0/1.10
+ encapsulation dot1Q 10
+ ip address 198.51.100.1 255.255.255.0
+ ipv6 address FE80::1 link-local
+ ipv6 address 2001:DB8:0:10::1/64
+ ipv6 nd ra suppress all
+ ipv6 ospf 69 area 0
+ bfd interval 999 min_rx 999 multiplier 10
+!
+interface GigabitEthernet0/1.20
+ encapsulation dot1Q 20
+ ip address 203.0.113.1 255.255.255.0
+!
+interface GigabitEthernet0/2
+ description VRF blue link to peer-example Eth0/2
+ vrf forwarding blue
+ ip address 198.51.100.129 255.255.255.0
+ duplex auto
+ speed auto
+ media-type rj45
+ ipv6 address 2001:DB8:69::1/64
+ ipv6 nd ra suppress all
+!
+interface GigabitEthernet0/3
+ no ip address
+ shutdown
+ duplex auto
+ speed auto
+ media-type rj45
+!
+interface GigabitEthernet0/3.3954
+ encapsulation dot1Q 3954
+ ip address 203.0.113.54 255.255.255.0
+ standby 54 ip 203.0.113.41
+ vrrp 55 ip 203.0.113.42
+!
+router ospf 29
+ router-id 203.0.113.201
+ passive-interface Loopback0
+ network 198.51.100.0 0.0.0.255 area 0
+ network 203.0.113.201 0.0.0.0 area 0
+!
+router bgp 65001
+ bgp router-id 203.0.113.201
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 198.51.100.7 remote-as 65007
+ neighbor 198.51.100.7 description peer-example
+ neighbor 198.51.100.7 fall-over bfd
+ neighbor 2001:DB8:0:10::7 remote-as 65007
+ neighbor 2001:DB8:0:10::7 description peer-example IPv6
+ !
+ address-family ipv4
+  network 198.51.100.0 mask 255.255.255.0
+  network 203.0.113.128 mask 255.255.255.0
+  network 203.0.113.192 mask 255.255.255.0
+  neighbor 198.51.100.7 activate
+ exit-address-family
+ !
+ address-family ipv6
+  network 2001:DB8:69:11::/64
+  neighbor 2001:DB8:0:10::7 activate
+ exit-address-family
+!
+ip forward-protocol nd
+!
+!
+no ip http server
+no ip http secure-server
+ip route 0.0.0.0 0.0.0.0 192.0.2.1
+ip route 203.0.113.128 255.255.255.0 Null0
+ip route 203.0.113.192 255.255.255.0 Null0
+ip ssh version 2
+!
+ip sla 69
+ icmp-echo 203.0.113.130 source-ip 198.51.100.1
+ip sla schedule 69 life forever start-time now
+ipv6 route 2001:DB8:69:11::/64 Null0
+ipv6 router ospf 69
+ router-id 203.0.113.201
+!
+ipv6 ioam timestamp
+!
+!
+!
+control-plane
+!
+!
+line con 0
+line aux 0
+line vty 0 4
+ exec-timeout 15 0
+ login local
+ transport input ssh
+line vty 5 15
+ login local
+ transport input ssh
+!
+no scheduler allocate
+ntp server 198.51.100.7
+!
+end

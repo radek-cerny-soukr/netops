@@ -1,0 +1,10 @@
+Vdom: root
+
+S224EPTF00000001:
+Port(port24) is HW Admin up, SW Admin down, line protocol is down
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5e:00:53:01, None loopback
+MTU 9216 bytes, Encapsulation IEEE 802.3/Ethernet-II
+half-duplex, 1000 Mb/s, link type is auto
+input  : 0 bytes, 0 packets, 0 errors, 0 drops, 0 oversizes
+         0 unicasts, 0 multicasts, 0 broadcasts, 0 unknowns

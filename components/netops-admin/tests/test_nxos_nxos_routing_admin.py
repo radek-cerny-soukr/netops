@@ -321,7 +321,7 @@ def test_invalid_targets_refused(table, key, changes):
         engine.build_plan("nxos", FakeNxos().running().encode(), layer3_request(table, key, changes))
 
 
-def test_version_support_warns_without_blocking():
+def test_version_support_is_reported_without_blocking():
     raw = FakeNxos().running().replace("9.3(12)", "9.3(11)").encode()
     plan = engine.build_plan("nxos", raw, layer3_request("static-route", ROUTE, {"next-hop": HOP}))
     assert plan["firmware_support"]["status"] == "untested"
@@ -491,7 +491,7 @@ def test_routed_port_refuses_conversion_when_l2_access_vlan_would_be_lost(tmp_pa
     assert fake._config() == before and not fake.applied_blocks
 
 
-# ---- NXOS-ROUTING-ADMIN r3: address conflicts measured on nexus9300v (private measurement record) ----
+# ---- Address conflicts measured on Nexus 9300v ----
 
 def conflict_device():
     """The measured SVI Vlan3900 (192.0.2.1/28, 2001:db8:3900::1/64) next to the free Ethernet1/3."""

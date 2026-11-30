@@ -1,0 +1,11 @@
+VDOM: root
+Managed Switch : S224EPTF00000001     0
+
+Port(3) Power:0.00W,	Power-Status: Searching
+Power-Up Mode: Normal Mode
+Remote Power Device Type: PD None
+Power Class: 0
+Defined Max Power: 0.0W, Priority: Low.
+Voltage: 0.00V
+Current: 0mA
+Temperature: 42.50 Centigrade

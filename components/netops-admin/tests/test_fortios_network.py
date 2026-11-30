@@ -1,4 +1,4 @@
-"""1.0.12 FIREWALL-ROUTING-ADMIN (FG-08..FG-11): Admin FortiOS system interface (alias/description, admin up/down, VLAN create/delete)
+"""Firewall routing admin (FG-08..FG-11): Admin FortiOS system interface (alias/description, admin up/down, VLAN create/delete)
 and router static (create/update/disable/delete) on the measured FortiGate-60F 7.6.8 build3744 (verification).
 
 The device is FakeFortiOSNet: the real anonymised interface and route tables of the lab 60F plus the measured
@@ -26,7 +26,22 @@ ROUTE = {"dst": "198.51.100.192/26", "gateway": "198.51.100.138", "device": "n43
 PROTECTED = {"system interface": ["host01", "wan1"]}
 
 
-def runtime(tmp_path, device, **fields):
+# The lab capture shows the protected wan1 with mode dhcp: no read of Admin shows its subnet, so Admin changes no route
+# there (test_no_route_changes_while_a_protected_interface_gets_its_ipv4_address_dynamically). The other tests give
+# wan1 a static address disjoint from the VLANs used here and by the MCP undo tests that share runtime().
+STATIC_UPLINK = "198.51.100.154 255.255.255.248"
+
+
+def static_uplink(device):
+    entry = device.net[IF]["wan1"]
+    if entry["attrs"].get("mode") == "dhcp":
+        entry["attrs"].pop("mode")
+        device._set(IF, entry, "ip", STATIC_UPLINK)
+
+
+def runtime(tmp_path, device, uplink="static", **fields):
+    if uplink == "static":
+        static_uplink(device)
     fields.setdefault("opt_in", (IF, RT))
     fields.setdefault("protected", PROTECTED)
     return make_runtime(tmp_path, device, **fields)
@@ -123,8 +138,9 @@ def test_create_renders_the_measured_command_order_with_role_undefined():
 
 def test_preview_writes_nothing(tmp_path):
     device = FakeFortiOSNet()
+    rt = runtime(tmp_path, device)
     before = device.snapshot()
-    result = execute.preview(runtime(tmp_path, device), "lab", ask(IF, "n439-v", changes=dict(VLAN)))
+    result = execute.preview(rt, "lab", ask(IF, "n439-v", changes=dict(VLAN)))
     assert result["result"] == "ready", result
     assert 'set role "undefined"' in "\n".join(result["commands"])
     assert result["firmware_support"]["status"] == "tested"
@@ -236,8 +252,9 @@ def test_device_refusal_of_a_referenced_interface_delete_is_not_a_change(tmp_pat
 ])
 def test_management_path_and_invalid_values_are_refused_before_any_write(tmp_path, table, key, op, changes, fragment):
     device = FakeFortiOSNet()
+    rt = runtime(tmp_path, device)
     before = device.snapshot()
-    reasons = rejected(runtime(tmp_path, device), ask(table, key, op, changes))
+    reasons = rejected(rt, ask(table, key, op, changes))
     assert fragment in reasons
     assert not device.applied_blocks and device.snapshot() == before
 
@@ -381,3 +398,154 @@ def test_isolated_readback_compares_a_changed_role():
     plan = {"op": "update", "predicted": {"before": state, "after": dict(state, alias="x")}}
     assert engine.is_isolated_plan(profile, plan)
     assert "role" not in engine.full_state(profile, dict(attributes, role="undefined"))
+
+
+# --- default routes and routes through the management path: further variants --------------------------------------
+
+SDWAN = ["config system sdwan", "    set status enable", "    config zone", '        edit "virtual-wan-link"',
+         "        next", "    end", "    config members", "        edit 1", '            set interface "wan1"',
+         '            set zone "virtual-wan-link"', "        next", "    end", "end"]
+
+
+def _route(fake, seq, **attrs):
+    fake.net[RT][seq] = {"attrs": dict(attrs), "nested": []}
+
+
+def _refused_without_write(rt, device, request_):
+    before, blocks = device.snapshot(), len(device.applied_blocks)
+    reasons = rejected(rt, request_)
+    assert len(device.applied_blocks) == blocks and device.snapshot() == before
+    return reasons
+
+
+def test_a_default_route_through_the_management_path_shown_with_its_dst_stays_protected(tmp_path):
+    """The default route through wan1 printed with an explicit dst 0.0.0.0 0.0.0.0 is the same protected route as the
+    one show prints without dst: it is never changed, and it does not refuse the other routes."""
+    device, rt, _record = created(tmp_path)
+    _route(device, "1", dst="0.0.0.0 0.0.0.0", gateway="203.0.113.254", device="wan1")
+    assert approved_apply(rt, "lab", ask(RT, "439", changes=dict(ROUTE),
+                                         request_id="req-n23-v4-01"))["result"] == "confirmed"
+    assert "leaves through interface wan1" in _refused_without_write(
+        rt, device, ask(RT, "1", "update", {"comment": "x"}, "req-n23-v4-02"))
+    assert "leaves through interface wan1" in _refused_without_write(
+        rt, device, ask(RT, "1", "update", {"status": "disable"}, "req-n23-v4-03"))
+
+
+def test_a_default_route_through_another_interface_is_never_changed(tmp_path):
+    """A default route that does not leave through the management path is still a default route: no update, no
+    disable and no delete (with or without the dst shown)."""
+    device, rt, _record = created(tmp_path)
+    _route(device, "2", gateway="198.51.100.138", device="n439-v", distance="50")
+    _route(device, "3", dst="0.0.0.0 0.0.0.0", gateway="198.51.100.138", device="n439-v", distance="60")
+    for seq, number in (("2", 4), ("3", 7)):
+        assert "never changes a default route" in _refused_without_write(
+            rt, device, ask(RT, seq, "update", {"comment": "x"}, "req-n23-v4-%02d" % number))
+        assert "never changes a default route" in _refused_without_write(
+            rt, device, ask(RT, seq, "update", {"status": "disable"}, "req-n23-v4-%02d" % (number + 1)))
+        assert _refused_without_write(rt, device, ask(RT, seq, "delete", {}, "req-n23-v4-%02d" % (number + 2)))
+
+
+@pytest.mark.parametrize("dst", ["0.0.0.0/0", "0.0.0.0 0.0.0.0", "0.0.0.0/0.0.0.0"])
+def test_a_new_default_route_in_any_spelling_is_refused(tmp_path, dst):
+    device, rt, _record = created(tmp_path)
+    reasons = _refused_without_write(rt, device, ask(RT, "22", changes=dict(ROUTE, dst=dst),
+                                                     request_id="req-n23-v4-10"))
+    assert "never changes a default route" in reasons or "dst" in reasons, reasons
+
+
+def test_a_route_moved_to_the_default_destination_is_refused(tmp_path):
+    device, rt, _record = created(tmp_path)
+    assert approved_apply(rt, "lab", ask(RT, "439", changes=dict(ROUTE),
+                                         request_id="req-n23-v4-11"))["result"] == "confirmed"
+    assert "never changes a default route" in _refused_without_write(
+        rt, device, ask(RT, "439", "update", {"dst": "0.0.0.0/0"}, "req-n23-v4-12"))
+
+
+def test_a_route_through_an_sdwan_zone_of_the_management_path_refuses_overlaps(tmp_path):
+    """A route that leaves through the SD-WAN zone whose member is the protected wan1 carries the management path like
+    a route through wan1 itself: a more specific route into its destination is refused before any write."""
+    device, rt, _record = created(tmp_path)
+    device.snapshot_extra = list(SDWAN)
+    _route(device, "23", dst="198.51.100.160 255.255.255.240", **{"sdwan-zone": "virtual-wan-link"})
+    assert "overlaps route 23" in _refused_without_write(
+        rt, device, ask(RT, "439", changes=dict(ROUTE, dst="198.51.100.160/29"), request_id="req-n23-v4-13"))
+    # a destination beside it is still planned
+    assert approved_apply(rt, "lab", ask(RT, "439", changes=dict(ROUTE),
+                                         request_id="req-n23-v4-14"))["result"] == "confirmed"
+
+
+def test_a_route_to_a_named_address_through_the_management_path_refuses_overlaps(tmp_path):
+    """A route through wan1 whose destination is a firewall address (dstaddr, no dst) is not a default route: a more
+    specific route into the subnet of that address is refused; a destination Admin cannot resolve refuses every route
+    change (fail-closed)."""
+    device, rt, _record = created(tmp_path)
+    # FortiOS takes a firewall address as the destination of a static route only with allow-routing enable
+    device.addresses["mgmt-net"] = {"uuid": device._uuid(), "subnet": "198.51.100.160 255.255.255.240",
+                                   "allow-routing": "enable"}
+    _route(device, "24", dstaddr="mgmt-net", gateway="203.0.113.254", device="wan1")
+    assert "overlaps route 24" in _refused_without_write(
+        rt, device, ask(RT, "439", changes=dict(ROUTE, dst="198.51.100.160/29"), request_id="req-n23-v4-15"))
+    assert approved_apply(rt, "lab", ask(RT, "439", changes=dict(ROUTE),
+                                         request_id="req-n23-v4-16"))["result"] == "confirmed"
+    _route(device, "25", dstaddr="mgmt-fqdn", gateway="203.0.113.254", device="wan1")
+    assert "route 25" in _refused_without_write(
+        rt, device, ask(RT, "440", changes=dict(ROUTE, dst="198.51.100.176/28"), request_id="req-n23-v4-17"))
+
+
+@pytest.mark.parametrize("attribute, value", [
+    ("internet-service-fortiguard", "Fortinet-FortiGuard"),
+    ("internet-service", "65646"),
+    ("internet-service-custom", "netops-isdb"),
+    ("internet-service-id", "65646"),  # the name of older builds
+])
+def test_a_route_to_an_internet_service_through_the_management_path_refuses_every_route_change(tmp_path, attribute,
+                                                                                               value):
+    """FortiOS 7.6 and 8.0 (CLI reference, config router static) give the destination of a route also as an entry of an
+    Internet Service database: internet-service (id), internet-service-custom and internet-service-fortiguard, with dst
+    omitted. Such a route through wan1 is no default route but a destination Admin cannot resolve: every route change
+    is refused before any write (it was taken for a default route and left out of the checks before)."""
+    device, rt, _record = created(tmp_path)
+    _route(device, "26", gateway="198.51.100.153", device="wan1", **{attribute: value})
+    reasons = _refused_without_write(rt, device, ask(RT, "440", changes=dict(ROUTE, dst="198.51.100.176/28"),
+                                                     request_id="req-n23-v4-20"))
+    assert "route 26 leaves through the management path to a destination Admin cannot resolve" in reasons, reasons
+    assert "never changes a default route" not in reasons
+
+
+@pytest.mark.parametrize("mode", ["dhcp", "pppoe"])
+def test_no_route_changes_while_a_protected_interface_gets_its_ipv4_address_dynamically(tmp_path, mode):
+    """The protected wan1 of the capture gets its address by DHCP (or PPPoE):
+    its subnet is not in the configuration and no read of Admin shows it, so a route into it (the network Admin may
+    reach the device from) cannot be checked. Fail-closed: every router static change is refused before any write,
+    while system interface stays managed."""
+    device = FakeFortiOSNet()
+    rt = runtime(tmp_path, device, uplink="capture")
+    wan1 = device.net[IF]["wan1"]["attrs"]
+    assert wan1["mode"] == "dhcp" and "ip" not in wan1
+    wan1["mode"] = mode
+    assert approved_apply(rt, "lab", ask(IF, "n439-v", changes=dict(VLAN)))["result"] == "confirmed"
+    expected = "protected interface wan1 (mode %s) gets its IPv4 address dynamically" % mode
+    for number, changes in enumerate((dict(ROUTE), dict(ROUTE, dst="198.51.100.160/27"))):
+        reasons = _refused_without_write(rt, device, ask(RT, "439", changes=changes,
+                                                         request_id="req-n23-dyn-%s-%d" % (mode, number)))
+        assert expected in reasons, reasons
+    assert "n439-v" in device.net[IF] and "439" not in device.net[RT]
+
+
+def test_a_route_is_not_changed_or_undone_once_the_protected_interface_gets_its_address_by_dhcp(tmp_path):
+    """A route Admin created while wan1 had a static address: after wan1 turns to DHCP (the earlier ip still shown
+    beside mode dhcp is not the address in use), its update, delete and undo are refused before any write."""
+    device, rt, _record = created(tmp_path)
+    record = approved_apply(rt, "lab", ask(RT, "439", changes=dict(ROUTE), request_id="req-n23-dyn-10"))
+    assert record["result"] == "confirmed"
+    entry = device.net[IF]["wan1"]
+    device._set(IF, entry, "mode", "dhcp")
+    assert entry["attrs"]["ip"] == STATIC_UPLINK and list(entry["attrs"])[:3] == ["vdom", "mode", "ip"]
+    expected = "protected interface wan1 (mode dhcp) gets its IPv4 address dynamically"
+    assert expected in _refused_without_write(rt, device, ask(RT, "439", "update", {"comment": "x"}, "req-n23-dyn-11"))
+    assert expected in _refused_without_write(rt, device, ask(RT, "439", "delete", {}, "req-n23-dyn-12"))
+    before, blocks = device.snapshot(), len(device.applied_blocks)
+    with pytest.raises(Rejected) as caught:
+        execute.undo(rt, record["change_id"], "remove the route again")
+    assert expected in " ".join(caught.value.reasons), caught.value.reasons
+    assert len(device.applied_blocks) == blocks and device.snapshot() == before and "439" in device.net[RT]

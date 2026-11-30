@@ -339,8 +339,6 @@ def run(host, port, login, pin, directory, keep, confirmation):
     result = {"result": "confirmed", "artifact": name, "retention_ok": retention_ok,
               "firmware_support": support, **_metrics(sealed)}
     warnings = []
-    if warning := tested.warning(support):
-        warnings.append(warning)
     if comparison_skipped:
         warnings.append("FortiOS backup section comparison skipped: no previous archive could be authenticated"
                         " with the current key. Existing archives are preserved.")

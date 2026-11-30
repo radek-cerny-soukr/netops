@@ -28,7 +28,7 @@ STARTUP_COMMAND = 'show startup-config'
 DIFF_COMMAND = 'show archive config differences nvram:startup-config system:running-config'
 LIVE_DIFF = ('startup', 'running')
 IDENTITY_COMMANDS = ('show version',)
-# The identity config_read was tested on (startup: a list of tested identities, not a gate).
+# The identity config_read was tested on.
 TESTED = ('Linux', '17.18.2', 'fc3')
 TESTED_NAME = 'Cisco IOS XE'
 IMAGE_FAMILY = 'X86_64BI_LINUX-ADVENTERPRISEK9-M'

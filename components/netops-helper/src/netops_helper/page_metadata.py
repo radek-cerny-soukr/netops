@@ -14,10 +14,18 @@ PAGED_TOOLS = frozenset(("ssh_read", "schema_read"))
 PAGE_METADATA = ("total_bytes", "offset", "returned_bytes", "next_offset", "complete", "content_sha256")
 # Configuration pages (the export an Auditor imports) carry the same numbers and hashes without
 # `complete`; their snapshot and filter digests are engine-computed too.
-CONFIGURATION_PAGED_TOOLS = frozenset(("config_read", "config_diff"))
+CONFIGURATION_PAGED_TOOLS = frozenset(("config_read", "config_diff", "config_drift"))
 CONFIGURATION_PAGE_METADATA = ("total_bytes", "offset", "returned_bytes", "next_offset", "content_sha256")
 CONFIGURATION_DIGESTS = ("snapshot_sha256", "filter_sha256")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# Structured pages read from the Helper's own snapshot store (history_changes, client_inventory). The window
+# bounds, the selection token and the counters are computed by the Helper from its store, not from device text; a
+# continuation must send them back unchanged, so redaction may not turn them into markers. `since_at` is
+# present on history_changes pages only.
+HISTORY_PAGED_TOOLS = frozenset(("history_changes", "client_inventory"))
+HISTORY_PAGE_METADATA = ("as_of", "selection_sha256", "offset", "next_offset", "returned", "total")
+HISTORY_OPTIONAL_METADATA = ("since_at",)
+_UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
 # switch_read interface_errors: `counter_baseline` is an engine-built token (base64url of compressed,
 # already redacted integers and port names) that the client passes back unchanged as `baseline`.
 # Response redaction of the opaque text would break the next delta, so it is kept out like a hash.
@@ -35,8 +43,32 @@ def _digest(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
+def _utc(value: object) -> bool:
+    return isinstance(value, str) and _UTC.fullmatch(value) is not None
+
+
+def _history_metadata(structured: object) -> dict[str, Any] | None:
+    if not isinstance(structured, dict) or structured.get("ok") is not True:
+        return None
+    if not all(name in structured for name in HISTORY_PAGE_METADATA):
+        return None
+    metadata = {name: structured[name] for name in HISTORY_PAGE_METADATA}
+    metadata.update((name, structured[name]) for name in HISTORY_OPTIONAL_METADATA if name in structured)
+    offset, next_offset = metadata["offset"], metadata["next_offset"]
+    if not (
+        _utc(metadata["as_of"]) and ("since_at" not in metadata or _utc(metadata["since_at"]))
+        and _digest(metadata["selection_sha256"])
+        and _count(offset) and _count(metadata["returned"]) and _count(metadata["total"])
+        and (next_offset is None or (_count(next_offset) and next_offset > offset))
+    ):
+        return None
+    return metadata
+
+
 def page_metadata(structured: object, tool: str = "ssh_read") -> dict[str, Any] | None:
     """The typed metadata of a successful page of `tool`, or None when any field has another shape."""
+    if tool in HISTORY_PAGED_TOOLS:
+        return _history_metadata(structured)
     if tool in BASELINE_TOOLS:
         if not isinstance(structured, dict) or structured.get("ok") is not True:
             return None

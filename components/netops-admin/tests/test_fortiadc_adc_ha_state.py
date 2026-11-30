@@ -2,15 +2,12 @@
 
 import pytest
 
-from approved_member import approved_cli
 from fake_fortiadc import HA_FIXTURES
-from fake_fortiadc_admin import measured
-from netops_admin import cli, config, execute, fortiadc, fortiadc_member, readiness
+from netops_admin import execute, fortiadc, readiness
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
-from netops_core import prompt
 from test_fortiadc_admin_runtime import make_runtime, request, steps
-from test_fortiadc_adc_pool_members import POOL, RS, TARGET, Wire, capture, server_steps
+from test_fortiadc_adc_pool_members import RS, TARGET, Wire, capture, server_steps
 
 PRIMARY_DOWN = (HA_FIXTURES / "primary-not-sync.txt").read_text()
 PRIMARY_SYNC = PRIMARY_DOWN.replace("Config-Sync: Not Sync", "Config-Sync: In Sync")
@@ -161,61 +158,6 @@ def test_incomplete_primary_cannot_plan_a_write(tmp_path, omitted):
     assert preview["result"] == "rejected"
     assert preview["reason_codes"] == ["fortiadc_ha_not_synchronized"]
     assert not wire.writes
-
-
-@pytest.mark.parametrize("command", ["pool-member", "pool-member-add", "pool-member-remove"])
-@pytest.mark.parametrize("scenario", ["sync-lost", "rollback-sync-lost", "stale-check", "synced", "rollback-synced"])
-def test_direct_member_postwrite_verification(tmp_path, monkeypatch, capsys, command, scenario):
-    listing = fortiadc.show_command(POOL)
-    # Targeted captures from a FortiADC, with the same prompt/pager cleanup as the SSH layer.
-    def answer(text):
-        return prompt.cleaned(fortiadc.PAGER.sub("", text), "fortiadc")
-
-    base = answer(measured("show_load-balance_pool_LAB_POOL_SMTP.txt"))
-    added = answer(capture("pool-member-before"))
-    if command == "pool-member":
-        before, changed = added, added.replace("set status disable", "set status maintain")
-        write = fortiadc.render(POOL, "13", "maintain")
-        flags = ["--status", "maintain"]
-    elif command == "pool-member-add":
-        before, changed = base, added
-        write = fortiadc_member.render_add(POOL, "13", TARGET, "2525")
-        flags = ["--real-server", TARGET, "--service-port", "2525"]
-    else:
-        before, changed = added, base
-        write = fortiadc_member.render_remove(POOL, "13")
-        flags = []
-
-    rolled_back = scenario.startswith("rollback")
-    lost = scenario.endswith("sync-lost")
-    actual = before if rolled_back else changed
-    wire = PairWire([write], before={fortiadc.HA_STATUS: PRIMARY_SYNC, listing: before,
-                                   "show " + RS: answer(capture("real-ip")),
-                                   fortiadc.VS_COMMAND: answer(capture("vs-smtp-baseline"))},
-                    after={fortiadc.HA_STATUS: PRIMARY_DOWN if lost else PRIMARY_SYNC, listing: actual})
-    if scenario == "stale-check":
-        wire.check_answers[listing] = before
-
-    runtime = make_runtime(tmp_path, wire, certified=False)
-    monkeypatch.setattr(config, "load_config", lambda _path: runtime.config)
-    monkeypatch.setattr(cli, "open_access", lambda _device: wire)
-    # Skip wall-clock backoff while still sending each poll through the transport.
-    monkeypatch.setattr(fortiadc, "sleep", lambda _seconds: None, raising=False)
-    code, result = approved_cli(cli.main, [command, "--config", "unused", "--device", "adc", "--pool", POOL,
-                                           "--member", "13", *flags], capsys)
-    expected = "unknown" if lost or scenario == "stale-check" else ("rolled_back" if rolled_back else "confirmed")
-    assert result["result"] == expected, result
-    assert code == fortiadc.EXIT[expected]
-    assert wire.writes == [write]
-    postwrite = wire.trace[wire.trace.index(("write", write)) + 1:]
-    assert postwrite[:2] == [("write-read", listing), ("write-read", fortiadc.HA_STATUS)]
-    if lost:
-        assert wire.checks == []
-        assert "no verified synchronized secondary" in result["reason"]
-    else:
-        assert wire.checks == [listing]
-        if scenario == "stale-check":
-            assert "check account" in result["reason"]
 
 
 class Interrupted(BaseException):

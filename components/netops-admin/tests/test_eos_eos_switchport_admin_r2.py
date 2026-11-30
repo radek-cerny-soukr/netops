@@ -1,4 +1,4 @@
-"""1.0.12 EOS-SWITCHPORT-ADMIN r2: regressions of the blocking findings of the review on Arista EOS (cEOSLab 4.36.1F).
+"""Eos switchport admin: regressions of the blocking findings of the review on Arista EOS (cEOSLab 4.36.1F).
 
 Every case runs the real path (execute.preview/apply/undo, engine plan, exec_eos prechecks and check-account readback)
 against FakeEos, whose answers come from outputs measured on cEOS (fixtures/eos_eos_switchport_admin, private measurement record and

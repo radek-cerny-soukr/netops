@@ -54,7 +54,7 @@ def test_what_a_device_writes_on_standard_error_never_reaches_the_ssh_message():
 
     assert PEER_CANARY not in str(error)
     assert PEER_CANARY not in repr(error)
-    assert "the device refused the credential" in str(error)
+    assert UNKNOWN_REASON in str(error)
     assert PEER_CANARY in error.said
 
 

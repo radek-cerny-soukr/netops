@@ -438,7 +438,7 @@ def test_linux_detail_unknown_metadata_is_still_unparsed(metadata):
 
 @pytest.mark.parametrize('unsupported', [
     'blackhole 198.51.100.0/24\n',
-    '203.0.113.0/24 proto static\n    nexthop via 192.0.2.2 dev eno1 weight 1\n',
+    '    nexthop via 192.0.2.2 dev eno1 weight 1\n',  # a next hop without its multipath header
 ])
 def test_linux_partial_routes_keep_gateway_and_unknowns_in_route_table(monkeypatch, unsupported):
     addresses = next(c for c in CAPTURES if c['query'] == 'addresses')
@@ -459,3 +459,122 @@ def test_linux_partial_routes_keep_gateway_and_unknowns_in_route_table(monkeypat
     assert routes_result['status'] == 'unparsed' and not routes_result['coverage']['complete']
     assert routes_result['unparsed']
     assert any(row['text'].strip() in unsupported for row in routes_result['unparsed'])
+
+
+LINKS_ROUTES = Path(__file__).parent / 'fixtures/real/linux-links-routes-20261125'
+
+
+def _route_capture(stdout):
+    return {'query': 'routes', 'command': 'ip route show', 'table': 'route', 'rc': 0, 'stdout': stdout}
+
+
+def test_multipath_routes_are_one_record_per_next_hop(monkeypatch):
+    """Live `ip route show` with two multipath routes: every next hop is a record with the shared prefix."""
+    capture = _route_capture((LINKS_ROUTES / 'ns-ip-route-show.txt').read_text())
+    fake_transport(monkeypatch, capture)
+    result = read_capture(capture)
+    assert result['status'] == 'ok' and result['unparsed'] == []
+    assert result['coverage']['complete']
+    assert [(row['prefix'], row['next_hop'], row['interface'], row['protocol']) for row in result['records']] == [
+        ('0.0.0.0/0', '192.0.2.1', 'dummy0', 'static'),
+        ('0.0.0.0/0', '198.51.100.1', 'dummy1', 'static'),
+        ('192.0.2.0/24', None, 'dummy0', 'kernel'),
+        ('198.51.100.0/24', None, 'dummy1', 'kernel'),
+        ('203.0.113.0/24', '192.0.2.1', 'dummy0', None),
+        ('203.0.113.0/24', '198.51.100.1', 'dummy1', None),
+    ]
+
+
+def test_multipath_header_without_next_hops_is_unparsed():
+    lines = (LINKS_ROUTES / 'ns-ip-route-show.txt').read_text().splitlines()
+    cut = '\n'.join(lines[:-2]) + '\n'  # derived: the capture ends after the last header
+    result = tables.parse('linux', 'route', 'routes', cut)
+    assert result['status'] == 'unparsed' and not result['coverage']['complete']
+    assert result['unparsed'] == [{'line': 6, 'text': '203.0.113.0/24'}]
+    assert {row['prefix'] for row in result['records']} == {'0.0.0.0/0', '192.0.2.0/24', '198.51.100.0/24'}
+
+
+@pytest.mark.parametrize('line', [
+    '\tnexthop via 192.0.2.1 dev dummy0 weight x',
+    '\tnexthop via 192.0.2.1 weight 1',
+    '\tnexthop via 192.0.2.1 dev dummy0 future-attribute 1',
+])
+def test_unknown_next_hop_shape_is_unparsed(line):
+    lines = (LINKS_ROUTES / 'ns-ip-route-show.txt').read_text().splitlines()
+    lines[-1] = line  # derived copy of the live answer
+    result = tables.parse('linux', 'route', 'routes', '\n'.join(lines) + '\n')
+    assert result['status'] == 'unparsed'
+    assert result['unparsed'] == [{'line': 6, 'text': lines[5]}, {'line': 8, 'text': line}]
+
+
+def test_fdb_entries_with_vxlan_destination_are_parsed(monkeypatch):
+    """Live `bridge fdb show` with VXLAN flood entries `dst <address>`."""
+    body = (LINKS_ROUTES / 'ns-bridge-fdb-show.txt').read_text()
+    capture = {'query': 'bridge_fdb', 'command': 'bridge fdb show', 'table': 'mac_entry', 'rc': 0, 'stdout': body}
+    fake_transport(monkeypatch, capture)
+    result = read_capture(capture)
+    assert result['coverage']['complete'] and result['unparsed'] == []
+    remote = [row for row in result['records'] if row['port'] == 'vxlan42' and row['mac'] == '00:00:00:00:00:00']
+    assert {row['remote_endpoint'] for row in remote} == {'192.0.2.7', '198.51.100.7'}
+    assert len(result['records']) == len(body.splitlines())
+
+
+def test_fdb_destination_must_be_an_address():
+    body = '00:00:00:00:00:00 dev vxlan42 dst vxlan-peer self permanent\n'  # derived negative copy
+    result = tables.parse('linux', 'mac_entry', 'bridge_fdb', body)
+    assert result['status'] == 'unparsed'
+
+
+@pytest.mark.parametrize('name', ['host-ip-brief-link.txt', 'ns-ip-brief-link.txt'])
+def test_brief_links_with_fallback_sit0_are_complete(name):
+    """Live `ip -brief link`: `sit0@NONE DOWN 0.0.0.0 <NOARP>` has an IPv4 link address, not a MAC."""
+    body = (LINKS_ROUTES / name).read_text()
+    result = tables.parse('linux', 'interface', 'links', body)
+    assert result['status'] == 'ok' and result['unparsed'] == []
+    sit0, = [row for row in result['records'] if row['name'] == 'sit0']
+    assert (sit0['mac'], sit0['admin_status'], sit0['oper_status']) == (None, 'down', 'down')
+    assert len(result['records']) == len(body.splitlines())
+
+
+def test_brief_link_address_that_is_neither_mac_nor_ip_is_unparsed():
+    result = tables.parse('linux', 'interface', 'links', 'sit0@NONE DOWN 0.0.0.x <NOARP>\n')
+    assert result['status'] == 'unparsed'
+
+
+@pytest.mark.parametrize(('header', 'via'), [
+    ('default nhid 42 proto static metric 100', '192.0.2.1'),
+    ('default proto static metric 100', 'inet6 fe80::1'),
+])
+def test_expanded_linux_multipath_with_nhid_or_ipv6_next_hop(monkeypatch, header, via):
+    lines = (LINKS_ROUTES / 'ns-ip-route-show.txt').read_text().splitlines()
+    lines[0] = header
+    lines[1] = lines[1].replace('192.0.2.1', via)
+    capture = _route_capture('\n'.join(lines) + '\n')
+    fake_transport(monkeypatch, capture)
+    result = read_capture(capture)
+    assert result['coverage']['complete']
+    defaults = [row for row in result['records'] if row['prefix'] == '0.0.0.0/0']
+    assert [(row['next_hop'], row['interface'], row['weight']) for row in defaults] == [
+        (via.split()[-1], 'dummy0', 1), ('198.51.100.1', 'dummy1', 2),
+    ]
+
+
+def test_partial_multipath_default_never_confirms_a_gateway(monkeypatch):
+    # Reuse the live address layout; match its interface name to the namespace route capture.
+    addresses = next(c for c in CAPTURES if c['query'] == 'addresses')
+    body = addresses['stdout'].replace('eno1', 'dummy0')
+    links = (LINKS_ROUTES / 'ns-ip-brief-link.txt').read_text()
+    lines = (LINKS_ROUTES / 'ns-ip-route-show.txt').read_text().splitlines()
+    lines[2] = lines[2].replace('dummy1 weight 2', 'dummy0 weight unknown')
+    commands = {'uname -a': IDENTITY, addresses['command']: body,
+                'ip -brief link': links, 'ip route show': '\n'.join(lines)}
+    monkeypatch.setattr(engine, 'read_from_device', lambda auth, profile, cmd: (0, commands[cmd]))
+    monkeypatch.setattr(engine, 'record', lambda *a, **k: None)
+    auth = replace(target('addresses'), enabled_queries=('addresses', 'links', 'routes'))
+    result = engine.switch_read(auth, 'ip_interface')
+    assert not result['coverage']['complete']
+    assert 'routes_partial' in result['warnings']
+    assert all(row['gateway'] is None for row in result['records'] if row['interface'] == 'dummy0')
+    route = engine.switch_read(auth, 'route')
+    assert not route['coverage']['complete']
+    assert any(row['next_hop'] == '192.0.2.1' for row in route['records'])

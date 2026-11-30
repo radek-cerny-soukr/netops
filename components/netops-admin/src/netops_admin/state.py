@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 from contextlib import contextmanager
 import json
 import math
@@ -41,6 +42,104 @@ MAX_STATE_BYTES = 16 * 1024 * 1024
 PREVIEW_KINDS = ("undo", "unblock", "save")
 PREVIEW_FIELDS = ("device", "kind", "subject", "sha256", "generation")
 LOCK_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
+SECRET_TAG_KEY = "secret-tag.key"
+SECRET_TAG_KEY_BYTES = 32
+# the permanent note that this state directory founded its key; with it, a missing key is a
+# lost key (state_unreadable), never a first upgrade. It holds a check value of the key, never the key.
+SECRET_TAG_FOUNDED = "secret-tag.founded"
+SECRET_TAG_FORMAT = "netops-admin-secret-tag-key/1"
+SECRET_TAG_LOCK = ".secret-tag.lock"
+SECRET_TAG_RESTORE = ("restore secret-tag.key of this state directory from its backup (32 bytes, mode 0600, owned by"
+                      " the Admin account); a new key would make every plan and baseline bound to the old one unusable")
+
+
+def _key_check(key: bytes) -> str:
+    return hashlib.sha256(b"netops-admin secret-tag key check\0" + key).hexdigest()
+
+
+def _key_unusable(problem: str):
+    return StateUnreadable(["the secret tag key of the state directory %s; %s" % (problem, SECRET_TAG_RESTORE)])
+
+
+def _read_founded(path: Path):
+    document = read_json(path)
+    if document is None:
+        return None
+    if (not isinstance(document, dict) or set(document) != {"format", "key_check"}
+            or document["format"] != SECRET_TAG_FORMAT or not isinstance(document["key_check"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", document["key_check"]) is None):
+        raise _key_unusable("note %s is not readable" % SECRET_TAG_FOUNDED)
+    return document["key_check"]
+
+
+def _found_key(path: Path) -> None:
+    """The first upgrade to 1.0.14: 32 random bytes in a private temporary file, published under the lock with a
+    link that never replaces an existing key (a second process sees either no key or the complete one)."""
+    data = secrets.token_bytes(SECRET_TAG_KEY_BYTES)
+    temporary = path.with_name(".%s.%s.tmp" % (path.name, secrets.token_hex(8)))
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, FILE_MODE)
+    try:
+        try:
+            if os.write(descriptor, data) != len(data):
+                raise OSError("short write of the secret tag key")
+            os.fchmod(descriptor, FILE_MODE)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    _fsync_directory(path.parent)
+
+
+def _load_key(path: Path) -> bytes:
+    # O_NONBLOCK: a FIFO in place of the key does not block the open; fstat refuses it before any read
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        status = os.fstat(descriptor)
+        if (not stat.S_ISREG(status.st_mode) or stat.S_IMODE(status.st_mode) != FILE_MODE
+                or status.st_size != SECRET_TAG_KEY_BYTES or status.st_uid != os.getuid()):
+            raise _key_unusable("is not a regular 32-byte file of mode 0600 owned by the Admin account")
+        data = os.read(descriptor, SECRET_TAG_KEY_BYTES + 1)
+    finally:
+        os.close(descriptor)
+    if len(data) != SECRET_TAG_KEY_BYTES:
+        raise _key_unusable("cannot be read completely")
+    return data
+
+
+def secret_tag_key(root: Path, *, already_used=None) -> bytes:
+    """The key of the FortiOS secret tags (fortios_redact): ``root/secret-tag.key``, exactly 32 raw random bytes (no
+    text encoding, no line end), a regular file of mode 0600 owned by the Admin account. Never shown or exported.
+
+    Under the lock ``.secret-tag.lock``: without the key and without the note ``secret-tag.founded`` this is the first
+    upgrade - the key is founded and the note written. A missing key after the note, a key of another size, type,
+    owner or mode, or a key whose check value differs from the note raise ``StateUnreadable`` with the hint to restore
+    the original key from the backup; a new key is never founded silently."""
+    root = Path(root)
+    path = root / SECRET_TAG_KEY
+    descriptor = _lock_descriptor(root / SECRET_TAG_LOCK)
+    try:
+        try:
+            # Report lock failures as state_unreadable.
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            founded = _read_founded(root / SECRET_TAG_FOUNDED)
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                if founded is not None or (already_used is not None and already_used()):
+                    raise _key_unusable("is missing after it was founded") from None
+                _found_key(path)
+            key = _load_key(path)
+            if founded is None:
+                write_atomic(root / SECRET_TAG_FOUNDED, {"format": SECRET_TAG_FORMAT, "key_check": _key_check(key)})
+            elif not secrets.compare_digest(founded, _key_check(key)):
+                raise _key_unusable("is not the key this state directory founded")
+            return key
+        except (OSError, ValueError) as exc:
+            raise _key_unusable("cannot be used (%s)" % (getattr(exc, "strerror", None) or type(exc).__name__)) from None
+    finally:
+        os.close(descriptor)
 
 
 def _text(value) -> bool:
@@ -55,6 +154,14 @@ def _optional(document, names, valid) -> bool:
     return all(document.get(name) is None or valid(document[name]) for name in names)
 
 
+def _valid_account_fingerprints(document) -> bool:
+    if "fp_version" not in document:
+        return "trust" not in document
+    return (type(document["fp_version"]) is int and document["fp_version"] == 2
+            and all(isinstance(document.get(field), str) and re.fullmatch(r"[0-9a-f]{64}", document[field])
+                    for field in ("accounts", "trust")))
+
+
 def _operation_valid(document, name: str) -> bool:
     steps = document.get("steps", [])
     safeguard = document.get("safeguard", {})
@@ -63,6 +170,7 @@ def _operation_valid(document, name: str) -> bool:
         all(_text(document.get(field)) for field in OPERATION_FIELDS)
         and document["change_id"] == name and document["status"] in OPERATION_STATUSES
         and _optional(document, OPERATION_TEXTS, _text)
+        and _valid_account_fingerprints(document)
         and _optional(document, OPERATION_NUMBERS, _number)
         and ("budget_changes" not in document or type(document["budget_changes"]) is int and 1 <= document["budget_changes"] <= 32)
         and _optional(document, OPERATION_LISTS, lambda value: isinstance(value, list))
@@ -100,6 +208,10 @@ def _fsync_directory(path: Path) -> None:
 
 def _write_atomic(path: Path, document) -> None:
     data = (json.dumps(document, sort_keys=True, ensure_ascii=True, indent=1) + "\n").encode("ascii")
+    _write_atomic_bytes(path, data)
+
+
+def _write_atomic_bytes(path: Path, data: bytes) -> None:
     temporary = path.with_name(".%s.%s.tmp" % (path.name, secrets.token_hex(8)))
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
     try:
@@ -189,6 +301,12 @@ class Store:
         except (OSError, ValueError) as exc:
             raise StateUnreadable(["the state directory cannot be used: %s"
                                    % (getattr(exc, "strerror", None) or type(exc).__name__)]) from None
+
+    def secret_tag_key(self) -> bytes:
+        """1.0.14: the HMAC key of the FortiOS secret tags (state.secret_tag_key). It is opened
+        when a FortiOS access needs it, so a lost key stops FortiOS operations only (state_unreadable), never the
+        local state of the other adapters."""
+        return secret_tag_key(self.root, already_used=self._fingerprints_use_secret_tag_key)
 
     def budget_now(self):
         try:
@@ -340,9 +458,46 @@ class Store:
             os.close(descriptor)
 
     def baseline(self, device: str):
-        document = self._document(self.baselines / ("%s.json" % device),
-                                  valid=lambda document: isinstance(document.get("accounts"), str))
+        document = self.baseline_document(device)
         return None if document is None else document.get("accounts")
+
+    def baseline_document(self, device: str):
+        def valid(document):
+            return (isinstance(document.get("accounts"), str) and _valid_account_fingerprints(document)
+                    and ("pending_trust_change" not in document
+                         or isinstance(document["pending_trust_change"], str)
+                         and CHANGE_NAME.fullmatch(document["pending_trust_change"]) is not None))
+
+        return self._document(self.baselines / ("%s.json" % device), valid=valid)
+
+    def _fingerprints_use_secret_tag_key(self) -> bool:
+        if any((self.baseline_document(item.stem) or {}).get("fp_version") == 2
+               for item in self.baselines.glob("*.json")):
+            return True
+        from netops_admin.enrollment import ONESHOT_PROTOCOL
+
+        with _atomic_lock(self.enrollments):
+            scoped = set()
+            for path in sorted(self.enrollments.glob("*.json")):
+                stem = path.stem
+                namespaced = stem.startswith(".oneshot.")
+                name = stem.removeprefix(".oneshot.")
+                legacy = stem.removesuffix(".oneshot")
+                if not (DEVICE_NAME.fullmatch(name) or DEVICE_NAME.fullmatch(legacy)):
+                    continue
+                certificate = self._document(path)
+                if certificate is None:
+                    continue
+                if namespaced:
+                    scoped.add(name)
+                elif certificate.get("protocol") == ONESHOT_PROTOCOL:
+                    if legacy == stem or legacy in scoped or DEVICE_NAME.fullmatch(legacy) is None:
+                        continue
+                elif DEVICE_NAME.fullmatch(name) is None:
+                    continue
+                if certificate.get("fp_version") == 2:
+                    return True
+        return False
 
     def _removed(self, path: Path) -> bool:
         try:
@@ -354,20 +509,126 @@ class Store:
         _fsync_directory(path.parent)
         return True
 
-    def save_baseline(self, device: str, fingerprint: str) -> None:
-        write_atomic(self.baselines / ("%s.json" % device), {"device": device, "accounts": fingerprint})
+    def save_baseline(self, device: str, fingerprint: str, trust=None, *, pending=None) -> None:
+        document = {"device": device, "accounts": fingerprint}
+        if trust is not None:
+            document.update(trust=trust, fp_version=2)
+            if pending is not None:
+                document["pending_trust_change"] = pending
+        write_atomic(self.baselines / ("%s.json" % device), document)
 
     def clear_baseline(self, device: str) -> None:
         self._removed(self.baselines / ("%s.json" % device))
 
-    def enrollment(self, device: str):
-        return self._document(self.enrollments / ("%s.json" % device))
+    def _lab_measurement_state(self, path):
+        try:
+            document = parse(read_regular(path, MAX_STATE_BYTES, follow=False))
+        except FileNotFoundError:
+            return None, None
+        except (OSError, ValueError, InputError):
+            raise self.unreadable(path) from None
+        if not isinstance(document, dict) or not {"active"} <= document.keys() <= {"active", "pending"}:
+            raise self.unreadable(path)
+        active = document["active"]
+        if (not isinstance(active, list)
+                or not all(isinstance(name, str) and DEVICE_NAME.fullmatch(name) for name in active)
+                or len(set(active)) != len(active)):
+            raise self.unreadable(path)
+        pending = document.get("pending")
+        if "pending" in document and (
+                not isinstance(pending, dict) or set(pending) != {"device", "enabled", "id"}
+                or not isinstance(pending["device"], str) or not DEVICE_NAME.fullmatch(pending["device"])
+                or type(pending["enabled"]) is not bool
+                or pending["enabled"] == (pending["device"] in active)
+                or not isinstance(pending["id"], str) or not CHANGE_NAME.fullmatch(pending["id"])):
+            raise self.unreadable(path)
+        return set(active), pending
 
-    def save_enrollment(self, device: str, certificate):
-        write_atomic(self.enrollments / ("%s.json" % device), certificate)
+    def audit_lab_measurement(self, audit, configured, *, restore=False):
+        """Serialize comparison, durable audit, and checkpoint for CLI transitions."""
+        path = self.root / "lab-measurement.json"
+
+        def finish(transition):
+            name, enabled = transition["device"], transition["enabled"]
+            audit.event("administrative", device=name, once=True, transition_id=transition["id"],
+                        action="lab-measurement: enabled" if enabled else "lab-measurement: disabled")
+            if enabled:
+                active.add(name)
+            else:
+                active.remove(name)
+            _write_atomic(path, {"active": sorted(active)})
+
+        try:
+            # The operator instance lock, when present, is already held. Audit
+            # locks are acquired inside this lock and never call into Store.
+            with _atomic_lock(self.root):
+                try:
+                    active, pending = self._lab_measurement_state(path)
+                except StateUnreadable:
+                    if not restore:
+                        raise
+                    active, pending = None, None
+                if active is None:
+                    active = audit.lab_measurement_history() if restore else set()
+                    if restore or not configured:
+                        audit.check_writable()
+                        _write_atomic(path, {"active": sorted(active)})
+                if pending is None and active == configured.keys():
+                    return
+                audit.check_writable()
+                if pending is not None:
+                    finish(pending)
+                for name in sorted(active.symmetric_difference(configured)):
+                    transition = {"device": name, "enabled": name in configured, "id": secrets.token_hex(16)}
+                    _write_atomic(path, {"active": sorted(active), "pending": transition})
+                    finish(transition)
+        except OSError:
+            raise Rejected(["the lab measurement transition could not be recorded durably"]) from None
+
+    def _enrollment_path(self, device, oneshot):
+        # Configured aliases start with a letter or digit.
+        return self.enrollments / ((".oneshot." if oneshot else "") + device + ".json")
+
+    def _legacy_enrollment(self, path, oneshot):
+        from netops_admin.enrollment import ONESHOT_PROTOCOL
+
+        certificate = self._document(path)
+        if certificate is not None and (certificate.get("protocol") == ONESHOT_PROTOCOL) == oneshot:
+            return certificate
+        return None
+
+    def enrollment(self, device: str, *, oneshot=False):
+        path = self._enrollment_path(device, oneshot)
+        with _atomic_lock(self.enrollments):
+            if oneshot:
+                certificate = self._document(path)
+                if certificate is not None:
+                    return certificate
+                return self._legacy_enrollment(self._enrollment_path(device + ".oneshot", False), True)
+            return self._legacy_enrollment(path, False)
+
+    def save_enrollment(self, device: str, certificate, *, oneshot=False):
+        path = self._enrollment_path(device, oneshot)
+        with _atomic_lock(self.enrollments):
+            if not oneshot and device.endswith(".oneshot"):
+                # Preserve the old scoped record before reusing its filename for the regular alias.
+                scoped = self._enrollment_path(device.removesuffix(".oneshot"), True)
+                if self._document(scoped) is None:
+                    legacy = self._legacy_enrollment(path, True)
+                    if legacy is not None:
+                        _write_atomic(scoped, legacy)
+            _write_atomic(path, certificate)
 
     def clear_enrollment(self, device: str):
-        self._removed(self.enrollments / ("%s.json" % device))
+        with _atomic_lock(self.enrollments):
+            legacy = self._enrollment_path(device + ".oneshot", False)
+            if self._legacy_enrollment(legacy, True) is not None:
+                self._removed(legacy)
+            # Delete the fallback first so an interrupted clear cannot make it visible again.
+            self._removed(self._enrollment_path(device, True))
+            regular = self._enrollment_path(device, False)
+            if self._legacy_enrollment(regular, False) is not None:
+                self._removed(regular)
 
     def blocked(self, device: str):
         return self._document(self.blocks / ("%s.json" % device), valid=_block_valid)
@@ -375,7 +636,7 @@ class Store:
     def block(self, device: str, change_id: str, reason: str) -> None:
         write_atomic(self.blocks / ("%s.json" % device), {"device": device, "change_id": change_id, "reason": reason})
 
-    # 1.0.12 execution access r2 (review finding 1): the last MCP undo or unblock preview this server issued for a device. Its hash
+    # the last MCP undo or unblock preview this server issued for a device. Its hash
     # is accepted once, only for that preview; the action takes (removes) the record whether it matches or not.
     def _preview_path(self, device: str, kind: str) -> Path:
         if not isinstance(device, str) or DEVICE_NAME.fullmatch(device) is None or kind not in PREVIEW_KINDS:

@@ -7,6 +7,10 @@
   "exact_versions": true,
   "provisional": true,
   "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-23", "operations": ["apply", "undo"]},
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-25", "operations": ["apply", "undo"]}
+  ],
   "ops": [
     "update"
   ],
@@ -25,7 +29,6 @@
     },
     "server": {
       "type": "text",
-      "default": "",
       "required_on_create": false,
       "update": true,
       "unset": true,
@@ -74,7 +77,6 @@
     },
     "source-ip": {
       "type": "text",
-      "default": "",
       "required_on_create": false,
       "update": true,
       "unset": true,
@@ -87,6 +89,6 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Verified live through Admin on the FortiGate-60F 7.6.8 build3744 with syslog enabled: update of facility, readback by the check account and undo restoring the default by an explicit set; disabling without endpoint_impact and disabling the only syslog target (audit gate) were refused before any write. A syslogd at all defaults is missing from the whole show and is refused as an incomplete snapshot. port and mode are never updated: on end FortiOS 7.6.8 asks to confirm a port other than the default of the mode (514 udp, 601 legacy-reliable), a question the Admin write does not answer (measured live: the write ends in change_failed and the device is blocked); the target of an enabled syslog moves by server, with endpoint_impact.",
+  "rollback_evidence": "Update of the syslog setting under the timed safeguard; undo restores a default by an explicit set, the check account reads the setting back. A syslogd at all defaults is missing from the whole show: enabling it sets status enable first and a server, and its undo unsets the server, then sets status disable (set server \"\" is a value parse error), after which the whole show omits the section again. While disabled, the section neither shows nor takes its other attributes (command parse error) and keeps their values for the next enable; an enable without a server is refused (Attribute 'server' MUST be set.). port and mode are never updated: with a port other than the default of the mode (514 udp, 601 legacy-reliable) FortiOS asks to confirm it on every end of the section and sets the default port on another answer, so Admin refuses every change while such a port is shown. Disabling without endpoint_impact and disabling the only syslog target (audit gate) are refused before any write. The target of an enabled syslog moves by server, with endpoint_impact.",
   "implicit_keys": true
 }

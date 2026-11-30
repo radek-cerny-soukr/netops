@@ -6,14 +6,17 @@ each response was removed in the files. The fake transport reinstates
 the hostname anchor consumed by DeviceAccess before its final prompt suffix.
 IPv4 addresses were replaced together with
 `components/netops-helper/tests/support/anonymize_fixture.py --check`.
+The virtual server names of the lab were replaced afterwards by the length-preserving names listed in
+`../fortiadc_adc_pool_members/README.md` (NetOps 1.0.14, §19), also inside the terminal line wrap of
+`persistence-select.out`.
 
 - `session-*.out` and `persistence-*.out` record the neutral filter,
   unfiltered list, verified VS/source selection, selected list, L4 clear,
-  empty selected list, filter reset, and unfiltered readback. The SMTP entry
-  was the target and the DNS entry remained. Both were seeded by test jump host.
+  empty selected list, filter reset, and unfiltered readback. The entry of
+  `LAP_VS_CHAR` was the target and the entry of `LAP_VS_ALF` remained. Both were seeded by test jump host.
 - `waf-filter-default.out` and `waf-list-empty.out` record the idle filter
   and the empty table before the WAF test request. `waf-list-blocked.out`
-  records a present block for the secondary test jump host address on LAB_VS_HTTPS.
+  records a present block for the secondary test jump host address on LAP_VS_BRAVO.
   `waf-release.out` is the command response from a separate CLI measurement
   for that address. The confirmed unit case combines those measured frames
   with the empty table. The remaining-row case matches the live Admin

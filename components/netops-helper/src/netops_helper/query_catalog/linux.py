@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .model import INTERFACE, NO_SLOTS, Query, SERVICE
+from .overview_linux import QUERIES as OVERVIEW_QUERIES
 
 
 class _LinuxQueries(dict[str, Query]):
@@ -28,6 +29,7 @@ QUERIES: dict[str, Query] = _LinuxQueries({
     "filesystems": Query("df -h", NO_SLOTS, "Show mounted filesystem usage."),
     "memory": Query("free -m", NO_SLOTS, "Show memory usage in MiB."),
     "links": Query("ip -brief link", NO_SLOTS, "Summarize network link state.", high_volume=True),
+    "overview_link_statistics": OVERVIEW_QUERIES["overview_link_statistics"],
     "addresses": Query("ip -brief address", NO_SLOTS, "Summarize interface addresses.", high_volume=True),
     "routes": Query(
         "ip route show", NO_SLOTS, "Show the IPv4 routing table.", high_volume=True,

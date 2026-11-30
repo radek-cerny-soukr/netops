@@ -17,6 +17,8 @@ import ipaddress
 import re
 from dataclasses import dataclass
 
+from netops_core.port_protection import IOS_PORT_NAMES as SHORT_NAMES
+
 from netops_admin import ios_acl, ios_services
 from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
                                  SnapshotRejected)
@@ -43,7 +45,7 @@ DEFAULT_VLAN = "1"
 # VLANs 1002-1005 are the reserved FDDI/Token Ring VLANs (act/unsup in show vlan brief); no Ethernet access VLAN
 RESERVED_VLANS = frozenset(("1002", "1003", "1004", "1005"))
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-# 1.0.12 ios port maintenance: the port bounce owns the shutdown line, the PoE tables the line "power inline auto|never|static [max N]"
+# ios port maintenance: the port bounce owns the shutdown line, the PoE tables the line "power inline auto|never|static [max N]"
 # (IOS keeps one such line; "power inline port priority", "police" and the other power inline lines stay outside)
 BOUNCE_TABLE = "port-bounce"
 POE_TABLE = "inline-power"
@@ -531,6 +533,12 @@ def prechecks(snapshot, profile, op: str, key: str, after, *, before=None) -> li
         block = next((block for block in snapshot.blocks if block.header == "vlan " + key), None)
         if block and any(not child.strip().startswith("name ") for child in block.children):
             raise Rejected(["VLAN holds configuration outside the name profile"])
+        if op == "create" and after is not None:
+            used = {vid for vid, entry in (snapshot.entries("vlan") or {}).items()
+                    if entry.attributes.get("name") == after.get("name")}
+            if used:
+                raise Rejected(["VLAN name %s is already used by VLAN %s" % (after["name"], ", ".join(sorted(used)))],
+                               reason_codes=["vlan_in_use"])
         return []
     kind = interface_kind(snapshot, key)
     if kind == "management":
@@ -763,10 +771,6 @@ SWITCHPORT_STATE = re.compile(r"^Switchport:\s*(\S+)\s*$", re.MULTILINE)
 VLAN_MISSING = re.compile(r"^VLAN id ([0-9]+) not found in current VLAN database\s*$", re.MULTILINE)
 MAC_ROW = re.compile(r"^\s*([0-9]+)\s+[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\s+\S+\s+(\S+)", re.MULTILINE)
 TCP_ROW = re.compile(r"^\S+\s+([0-9.]+)\.22\s+\S+\s+ESTAB\s*$", re.MULTILINE)
-SHORT_NAMES = (("TenGigabitEthernet", "Te"), ("TwentyFiveGigE", "Twe"), ("FortyGigabitEthernet", "Fo"),
-               ("HundredGigE", "Hu"), ("TwoGigabitEthernet", "Tw"), ("FiveGigabitEthernet", "Fi"),
-               ("GigabitEthernet", "Gi"), ("FastEthernet", "Fa"), ("Ethernet", "Et"), ("Port-channel", "Po"),
-               ("Vlan", "Vl"), ("Loopback", "Lo"), ("Serial", "Se"))
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
@@ -884,12 +888,12 @@ def description_row(text: str, key: str, *, include_protocol=False, require_tabl
     return None
 
 
-def lldp_ports(text: str, *, require_complete=False) -> set:
+def lldp_rows(text: str, *, require_complete=False) -> list[str]:
     """Local ports with an LLDP neighbor in show lldp neighbors; the Device ID column is cut to 20 characters and
     may run into the Local Intf column, so the columns are taken by the header positions."""
     stripped = text.strip()
     if stripped.startswith("% LLDP is not enabled"):
-        return set()
+        return []
     lines = text.replace("\r", "").split("\n")
     header = next((line for line in lines if line.startswith("Device ID") and "Local Intf" in line), None)
     if header is None or "Total entries displayed:" not in text:
@@ -905,14 +909,18 @@ def lldp_ports(text: str, *, require_complete=False) -> set:
         found.append(local)
     if require_complete and re.findall(r"^Total entries displayed:\s*([0-9]+)[ \t]*$", text.replace("\r", ""), re.M) != [str(len(found))]:
         raise unreadable("LLDP neighbor list")
-    return set(found)
+    return found
 
 
-def cdp_ports(text: str, *, require_complete=False) -> set:
+def lldp_ports(text: str, *, require_complete=False) -> set:
+    return set(lldp_rows(text, require_complete=require_complete))
+
+
+def cdp_rows(text: str, *, require_complete=False) -> list[str]:
     """Local ports with a CDP neighbor (Gig 0/0, Eth 0/1); a long Device ID stands on its own line."""
     stripped = text.strip()
     if stripped.startswith("% CDP is not enabled"):
-        return set()
+        return []
     lines = text.replace("\r", "").split("\n")
     header = next((line for line in lines if line.startswith("Device ID") and "Local Intrfce" in line), None)
     if header is None or "Total cdp entries displayed" not in text:
@@ -934,7 +942,11 @@ def cdp_ports(text: str, *, require_complete=False) -> set:
         found.append(local)
     if require_complete and re.findall(r"^Total cdp entries displayed\s*:\s*([0-9]+)[ \t]*$", text.replace("\r", ""), re.M) != [str(len(found))]:
         raise unreadable("CDP neighbor list")
-    return set(found)
+    return found
+
+
+def cdp_ports(text: str, *, require_complete=False) -> set:
+    return set(cdp_rows(text, require_complete=require_complete))
 
 
 def learned_macs(text: str, key: str, *, require_complete=False) -> int:
@@ -960,7 +972,7 @@ def learned_macs(text: str, key: str, *, require_complete=False) -> int:
 
 
 def vlan_macs(text: str, vid: str) -> int:
-    """Unicast MAC addresses of the VLAN in show mac address-table vlan N (1.0.12 ios static routing: an SVI in use)."""
+    """Unicast MAC addresses of the VLAN in show mac address-table vlan N (ios static routing: an SVI in use)."""
     if "Mac Address Table" not in text or not re.search(r"Vlan\s+Mac Address\s+Type\s+Ports", text):
         raise unreadable("MAC address table")
     return sum(1 for vlan, _port in MAC_ROW.findall(text) if vlan == vid)
@@ -1008,15 +1020,17 @@ def vlan_exists(text: str, vlan: str) -> bool:
 
 def ip_interfaces(text: str) -> dict:
     """IPv4 address -> interface of show ip interface brief (also an address learned by DHCP)."""
+    return dict(ip_interface_addresses(text))
+
+
+def ip_interface_addresses(text):
     columns, rows = table_rows(text, "Interface")
     if columns is None or not columns[1][0].startswith("IP-Address"):
         raise unreadable("interface address list")
-    found = {}
     for row in rows:
         words = row.split()
         if len(words) >= 2 and re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", words[1]):
-            found[words[1]] = words[0]
-    return found
+            yield words[1], words[0]
 
 
 def session_addresses(text: str) -> set:
@@ -1203,8 +1217,8 @@ def poe_row(text: str, key: str):
     return None
 
 
-# ---- 1.0.12 xe static routing: static routes (XE-M026) and L3 interfaces (XE-M027) of IOS XE ----
-# 1.0.12 ios static routing (IOS-M025, IOS-M026): the same tables on IOS, measured on IOSv 15.9(3)M12 (router, Cisco IOSv 15.9(3)M12) and IOSvL2
+# ---- 1.0.12 xe static routing: static routes and L3 interfaces of IOS XE ----
+# IOS static routing: the same tables on IOS, measured on IOSv 15.9(3)M12 (router, Cisco IOSv 15.9(3)M12) and IOSvL2
 # 15.2(20200924:215240) (switch, Cisco IOSvL2 15.2), verification, private measurement record The lines and answers are
 # those of IOS XE with three measured differences: the router image has no SVI while the switch image has one (a new
 # "interface Vlan<vid>" starts with "shutdown", so an enabled SVI is created with "no shutdown"); the legend of show
@@ -1228,7 +1242,7 @@ STATE_TABLES = (ROUTE_TABLE, L3_TABLE, *DHCP_TABLES)
 BATCH_TABLES = frozenset(("interface", "vlan", "vlan-membership", "inline-power", "etherchannel-member",
                           *STATE_TABLES, *ios_acl.TABLES, *ios_services.TABLES))
 VRF_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
-# 1.0.12 ios static routing: an SVI (interface Vlan<vid>) is a key of the IOS profile only (the IOS XE profile key_pattern refuses it)
+# ios static routing: an SVI (interface Vlan<vid>) is a key of the IOS profile only (the IOS XE profile key_pattern refuses it)
 SVI = re.compile(r"^Vlan([0-9]{1,4})$")
 L3_KEY = re.compile(r"^(?:Loopback[0-9]{1,10}|Vlan[0-9]{1,4}|%s\.[0-9]{1,10})$" % ETHERNET.pattern[1:-1])
 SUBINTERFACE = re.compile(r"^(%s)\.[0-9]{1,10}$" % ETHERNET.pattern[1:-1])
@@ -1748,7 +1762,7 @@ def cef_egress(text: str, peer: str) -> set[str]:
     return ports
 
 
-# ---- 1.0.12 xe etherchannel: EtherChannel/LACP membership of a physical port (XE-M028) ----
+# ---- 1.0.12 xe etherchannel: EtherChannel/LACP membership of a physical port ----
 # Measured on IOL-L2 XE 17.18.2 (switch, GNS3 Cisco IOL-L2 XE 17.18.2, verification-r2, private measurement record):
 # "channel-group N mode active|passive" (N 1-48, "interface port-channel ?" and "channel-group ?" answer <1-48>) on a
 # port outside any group creates the missing port-channel ("Creating a port-channel interface Port-channel 41"; the
@@ -1758,7 +1772,7 @@ def cef_egress(text: str, peer: str) -> set[str]:
 # <cr>) and then the new group. "no channel-group" leaves the port-channel interface in place; "no interface
 # Port-channelN" removes it together with the membership of every member port. The check account (privilege 1)
 # reads "show interfaces <port> etherchannel" ("Etherchannel not enabled on this port" outside any group).
-# 1.0.12 ios etherchannel (IOS-M027), IOSvL2 15.2(20200924:215240) (switch, GNS3 Cisco IOSvL2 15.2, verification,
+# IOS EtherChannel measured on IOSvL2 15.2(20200924:215240) (switch, GNS3 Cisco IOSvL2 15.2, verification,
 # private measurement record): the same lines and the same table serve classic IOS. Differences measured there: "channel-group ?"
 # answers <1-255> but "interface port-channel ?" only <1-48> (a larger group is refused by the device with "Command
 # rejected (Port-channel49, Gi1/1): Invalid group(slot) number" and nothing changes); a member in another group is moved

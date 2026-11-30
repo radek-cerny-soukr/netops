@@ -1,4 +1,4 @@
-"""Arista EOS targeted clear (1.0.12 eos targeted clear): the counters of one Ethernet port, one dynamic MAC address, one ARP or IPv6
+"""Arista EOS targeted clear: the counters of one Ethernet port, one dynamic MAC address, one ARP or IPv6
 neighbor entry and one BGP soft refresh of one neighbor.
 
 Syntax verified on cEOS 4.36.1F by the interactive help of the device (`?`, nothing was executed for the help;

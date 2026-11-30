@@ -8,6 +8,7 @@ import pytest
 from fake_exos import FakeExos
 from netops_admin import engine, exos, exos_g44
 from netops_admin.request import parse_request
+from test_execute_exos import after_removal, before_save, foreign_description
 from test_exos_switch_vlan_admin import args, audit_policy, preview_apply, setup, undo
 from test_mcp_server import call
 
@@ -246,7 +247,7 @@ def test_stp_priority_protects_ssh_path_in_default_domain(monkeypatch, tmp_path)
     assert not switch.applied_blocks
 
 
-def test_untested_firmware_warns_without_blocking_preview(monkeypatch, tmp_path):
+def test_untested_firmware_does_not_block_preview(monkeypatch, tmp_path):
     switch = Links()
     switch.firmware = "33.8.0"
     setup(monkeypatch, tmp_path, switch, firmware=switch.firmware)
@@ -526,6 +527,7 @@ class PeerLinks(Links):
     def check_query(self, command):
         if command == "show mlag peer" and self.peer:
             text = reading("exosvm__show-mlag-peer.txt").split("Alternate path information:")[0]
+            text += "Alternate path information: None\n"
             count = int(self.binding) if self.reported_bindings is None else self.reported_bindings
             return text.replace("Checkpoint Status : Up", "Checkpoint Status : " + self.checkpoint).replace(
                 "MLAG ports        : 1", "MLAG ports        : %d" % count)
@@ -590,3 +592,307 @@ def test_mlag_binding_create_and_undo_preserves_the_peer(monkeypatch, tmp_path):
     assert switch.binding
     undo(switch, applied)
     assert switch.snapshot() == before
+
+
+def test_jumbo_frame_size_saved_form_matches_the_plan():
+    # ExtremeXOS VM 33.6.1.14 accepts configure jumbo-frame-size 9000 and saves it with the keyword size
+    body = reading("before__vsc.out") + "# Module vsm configuration.\n"
+    request = parse_request(
+        b'{"device":"sw","table":"jumbo-frame-size","key":"global","op":"update","changes":{"size":9000},'
+        b'"reason":"isolated validation","user_request":"lab","request_id":"switch-aggregation-mtu-saved"}')
+    plan = engine.build_plan("exos", body.encode(), request, firmware="33.6.1.14", ports=["10"])
+    assert plan["commands"] == ["configure jumbo-frame-size 9000"]
+    assert plan["inverse"] == ["configure jumbo-frame-size 9216"]
+    updated = reading("exosvm-jumbo-9000__vsc.out") + "# Module vsm configuration.\n"
+    assert engine.verify(plan, updated.encode(), expect="after")["result"] == "match"
+    assert engine.verify(plan, body.encode(), expect="before")["result"] == "match"
+
+
+@pytest.mark.parametrize("size", ["9216", "9000"])
+def test_jumbo_frame_size_is_read_by_the_check_account(size):
+    text = reading("exosvm-jumbo-%s__show-ports-information.txt" % size)
+    assert exos_g44.jumbo_readback(text, range(1, 13)) == {"size": size}
+
+
+@pytest.mark.parametrize("mutation", ["footer", "mixed", "heading", "column"])
+def test_incomplete_jumbo_frame_size_readback_refuses(mutation):
+    text = reading("exosvm-jumbo-9000__show-ports-information.txt")
+    if mutation == "footer":
+        lines = text.splitlines()
+        last = max(index for index, line in enumerate(lines) if line.startswith("====="))
+        text = "\n".join(lines[:last]) + "\n"
+    elif mutation == "mixed":
+        text = text.replace(" 9000 none", " 9216 none", 1)
+    elif mutation == "heading":
+        text = text.replace("Jumbo", "Frame", 1)
+    else:
+        text = text.replace("Proto  Size", "Proto  Mtu ", 1)
+    with pytest.raises(engine.Rejected) as caught:
+        exos_g44.jumbo_readback(text, range(1, 13))
+    assert caught.value.reason_codes == ["port_usage_unreadable"]
+
+
+class JumboLinks(Links):
+    """The switch-wide frame size with the captured saved line and the check account's port table."""
+
+    def __init__(self):
+        super().__init__()
+        self.port_numbers = [str(number) for number in range(1, 13)]
+        self.size = exos_g44.JUMBO_DEFAULT
+
+    def snapshot(self):
+        base = super().snapshot()
+        if self.size != exos_g44.JUMBO_DEFAULT:
+            line = reading("exosvm-jumbo-%s__vsc.out" % self.size).splitlines()[1]
+            base = base.replace("# Module ems configuration.", line + "\n# Module ems configuration.")
+        return base
+
+    def check_query(self, command):
+        if command == "show ports information":
+            return reading("exosvm-jumbo-%s__show-ports-information.txt" % self.size)
+        return super().check_query(command)
+
+    def answer(self, command):
+        if command == "show configuration vlan":
+            raise AssertionError("the frame size is read by the check account")
+        return super().answer(command)
+
+    def _command(self, words, automatic):
+        if words[:2] == ["configure", "jumbo-frame-size"] and words[2:] in (["9000"], ["9216"]):
+            self.size, self.unsaved = words[2], True
+            return True
+        return super()._command(words, automatic)
+
+
+def test_global_jumbo_frame_size_apply_check_readback_and_undo(monkeypatch, tmp_path):
+    switch = JumboLinks()
+    setup(monkeypatch, tmp_path, switch)
+    before = switch.snapshot()
+    preview, applied = preview_apply(switch, args("jumbo-frame-size", {"size": 9000}, "global"))
+    assert preview["commands"] == ["configure jumbo-frame-size 9000"]
+    assert switch.size == "9000" and "configure jumbo-frame-size size 9000" in switch.snapshot()
+    undo(switch, applied)
+    assert switch.size == exos_g44.JUMBO_DEFAULT and switch.snapshot() == before
+
+
+def test_global_jumbo_frame_size_check_mismatch_reverts(monkeypatch, tmp_path):
+    switch = JumboLinks()
+    setup(monkeypatch, tmp_path, switch)
+    real = switch.check_query
+
+    def stale(command):
+        if command == "show ports information":
+            return reading("exosvm-jumbo-9216__show-ports-information.txt")
+        return real(command)
+
+    switch.check_query = stale
+    request = args("jumbo-frame-size", {"size": 9000}, "global")
+    preview = call("admin_preview", request)
+    applied = call("admin_apply", dict(request, expected_plan_sha256=preview["plan_sha256"]))
+    assert applied["result"] != "confirmed", applied
+    assert switch.size == exos_g44.JUMBO_DEFAULT
+
+
+def test_unaddressed_mlag_peer_reads_as_a_peer_without_attributes():
+    peers = exos_g44.peers_readback(reading("exosvm-unaddressed__show-mlag-peer.txt"))
+    assert peers["measurement-peer"] == ({}, "Down", set(), 0)
+    assert peers["host04"] == ({"peer-ip": "192.0.2.2", "vr": "VR-Default"}, "Up", {"host02", "host03"}, 1)
+
+
+def test_partly_empty_mlag_peer_row_refuses():
+    text = reading("exosvm-unaddressed__show-mlag-peer.txt")
+    head, tail = text.split("MLAG Peer         : measurement-peer")
+    tail = re.sub(r"^VLAN( +): +Virtual Router( +): *$", r"VLAN\1: host05                 Virtual Router\2: VR-Default",
+                  tail, count=1, flags=re.M)
+    with pytest.raises(engine.Rejected) as caught:
+        exos_g44.peers_readback(head + "MLAG Peer         : measurement-peer" + tail)
+    assert caught.value.reason_codes == ["port_usage_unreadable"]
+
+
+class UnaddressedPeer(Links):
+    """The measured pair peer of the EXOS VM and a new peer created without an address."""
+
+    def __init__(self):
+        super().__init__()
+        self.created = False
+
+    def snapshot(self):
+        base = super().snapshot()
+        lines = [line for line in reading("exosvm-unaddressed__show-configuration-mlag.txt").splitlines()
+                 if line.strip() and not line.startswith("#")]
+        if not self.created:
+            lines.remove('create mlag peer "measurement-peer"')
+        return base.replace("# Module vsm configuration.\n",
+                            "# Module vsm configuration.\n" + "".join(line + "\n" for line in lines))
+
+    def check_query(self, command):
+        if command == "show mlag peer":
+            return reading("exosvm-unaddressed__show-mlag-peer.txt" if self.created else "exosvm__show-mlag-peer.txt")
+        if command == "show mlag ports":
+            return reading("exosvm__show-mlag-ports.txt")
+        return super().check_query(command)
+
+    def _command(self, words, automatic):
+        command = shlex.join(words)
+        if command == "create mlag peer measurement-peer" and not self.created:
+            self.created = True
+        elif command == "delete mlag peer measurement-peer" and self.created:
+            self.created = False
+        else:
+            return super()._command(words, automatic)
+        self.unsaved = True
+        return True
+
+
+def test_mlag_peer_created_without_address_is_read_back_and_undone(monkeypatch, tmp_path):
+    switch = UnaddressedPeer()
+    setup(monkeypatch, tmp_path, switch)
+    before = switch.snapshot()
+    preview, applied = preview_apply(switch, args("mlag-peer", {}, "measurement-peer", op="create"))
+    assert preview["commands"] == ["create mlag peer measurement-peer"]
+    assert switch.created
+    undo(switch, applied)
+    assert not switch.created and switch.snapshot() == before
+
+
+def guarded_request(table):
+    if table == "jumbo-frame-size":
+        return JumboLinks(), args(table, {"size": 9000}, "global")
+    return UnaddressedPeer(), args(table, {}, "measurement-peer", op="create")
+
+
+@pytest.mark.parametrize("table", ["jumbo-frame-size", "mlag-peer"])
+def test_apply_and_undo_skip_the_save_that_could_persist_a_foreign_write(monkeypatch, tmp_path, table):
+    switch, request = guarded_request(table)
+    runtime = setup(monkeypatch, tmp_path, switch)
+    before_save(switch, foreign_description)
+    before = switch.snapshot()
+    _, applied = preview_apply(switch, request)
+    assert applied["steps"][-1] == "running_configuration_only"
+    assert switch.saves == 0 and switch.unsaved
+    undo(switch, applied)
+    assert switch.saves == 0 and switch.snapshot() == before
+    assert runtime.store.blocked("sw") is None
+
+
+@pytest.mark.parametrize("table", ["jumbo-frame-size", "mlag-peer"])
+@pytest.mark.parametrize("operation", ["apply", "undo"])
+def test_change_between_removal_check_and_persistence_stops(monkeypatch, tmp_path, table, operation):
+    switch, request = guarded_request(table)
+    runtime = setup(monkeypatch, tmp_path, switch)
+    if operation == "apply":
+        preview = call("admin_preview", request)
+    else:
+        _, applied = preview_apply(switch, request)
+        request = {"change_id": applied["change_id"], "reason": "restore original state"}
+        preview = call("admin_undo_preview", request)
+    assert preview["result"] == "ready"
+    snapshot = switch.snapshot
+    pending = []
+    after_removal(switch, lambda _: pending.append(True))
+
+    def concurrent_snapshot():
+        answer = snapshot()
+        if pending:
+            pending.pop()
+            foreign_description(switch)
+        return answer
+
+    switch.snapshot = concurrent_snapshot
+    saves = switch.saves
+    result = call("admin_" + operation, dict(request, expected_plan_sha256=preview["plan_sha256"]))
+    assert result["result"] == "unknown" and "configuration changed" in result["reason"], result
+    assert switch.saves == saves and switch.unsaved
+    assert switch.vlans["DATA"]["description"] == "someone else"
+    assert runtime.store.blocked("sw")["reason"] == result["reason"]
+
+
+@pytest.mark.parametrize("fault", ["jumbo-status", "jumbo-row", "peer-status", "peer-partial"])
+def test_operational_check_cannot_confirm_on_failed_or_partial_exos_read(monkeypatch, tmp_path, fault):
+    table = "jumbo-frame-size" if fault.startswith("jumbo") else "mlag-peer"
+    switch, request = guarded_request(table)
+    setup(monkeypatch, tmp_path, switch)
+    query = switch.check_query
+    command = "show ports information" if table == "jumbo-frame-size" else "show mlag peer"
+
+    def check_query_status(line):
+        answer = query(line)
+        changed = switch.size == "9000" if table == "jumbo-frame-size" else switch.created
+        if line != command or not changed:
+            return 0, answer
+        if fault.endswith("status"):
+            return 1, answer
+        if fault == "jumbo-row":
+            return 0, re.sub(r"(?m)^7 +[^\n]+\n", "", answer, count=1)
+        return 0, answer.rsplit("Alternate path information: None", 1)[0]
+
+    def check_query(line):
+        return check_query_status(line)[1]
+
+    switch.check_query = check_query
+    switch.check_query_status = check_query_status
+    preview = call("admin_preview", request)
+    assert preview["result"] == "ready", preview
+    result = call("admin_apply", dict(request, expected_plan_sha256=preview["plan_sha256"]))
+    assert result["result"] == "reverted" and result["reason"] == "check identity unavailable", result
+    assert "check_identity_failed" in result["steps"]
+    assert switch.saves == 0
+
+
+@pytest.mark.parametrize("fault", ["peer-status", "ports-status", "alternate-missing", "alternate-tail"])
+def test_mlag_preflight_refuses_unproven_operational_inventory(monkeypatch, tmp_path, fault):
+    switch, request = guarded_request("mlag-peer")
+    setup(monkeypatch, tmp_path, switch)
+    query = switch.check_query
+
+    def check_query_status(command):
+        text = query(command)
+        if (command, fault) in (("show mlag peer", "peer-status"), ("show mlag ports", "ports-status")):
+            return 1, text
+        if command == "show mlag peer" and fault == "alternate-missing":
+            return 0, text.split("Alternate path information:", 1)[0]
+        if command == "show mlag peer" and fault == "alternate-tail":
+            return 0, text.rsplit("Hello Timeouts", 1)[0]
+        return 0, text
+
+    switch.check_query_status = check_query_status
+    switch.check_query = lambda line: check_query_status(line)[1]
+    result = call("admin_preview", request)
+    assert result["result"] == "rejected" and result["reason_codes"] == ["port_usage_unreadable"], result
+    assert not switch.applied_blocks
+
+
+@pytest.mark.parametrize(("firmware", "model", "measured"), [
+    ("33.7.1.6", "X440G2-12p-10G4", False),
+    ("33.6.1.14", "X440G2-12p-10G4", False),
+    ("33.6.1.14", None, False),
+    ("33.6.1.14", "EXOS-VM", True),
+])
+@pytest.mark.parametrize("table", ["jumbo-frame-size", "mlag-peer", "ntp"])
+def test_exos_preview_matches_measurement_to_version_and_model(monkeypatch, tmp_path, firmware, model, measured, table):
+    if table == "ntp":
+        class NtpSwitch(FakeExos):
+            def snapshot(self):
+                return super().snapshot().replace("enable sntp-client\n", "") + "# Module ntp configuration.\n"
+
+            def check_query(self, command):
+                if command == "show ntp vr VR-Default":
+                    capture = FIXTURES.parent / "exos_switch_dhcp" / "exosvm-ntp-vr-vr-mgmt__before.txt"
+                    return capture.read_text().replace("VR-Mgmt", "VR-Default")
+                return super().check_query(command)
+
+        switch = NtpSwitch()
+        request = args(table, {"admin-state": "enabled"}, "VR-Default")
+    else:
+        switch, request = guarded_request(table)
+    switch.firmware = firmware
+    answer = switch.answer
+    if model is not None:
+        switch.answer = lambda command: (
+            answer(command) + f"System Type:      {model}\n" if command == "show switch" else answer(command))
+    setup(monkeypatch, tmp_path, switch, firmware=firmware)
+    preview = call("admin_preview", request)
+    assert preview["result"] == "ready", preview
+    assert preview["firmware_support"]["status"] == "tested"
+    assert not any(check.startswith("profile measured on firmware ") or "tested versions" in check
+                   for check in preview["prechecks"])

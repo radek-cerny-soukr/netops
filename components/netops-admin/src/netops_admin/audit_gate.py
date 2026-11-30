@@ -3,19 +3,22 @@ from __future__ import annotations
 import hashlib
 import json
 
-from netops_auditor import checks_exos, checks_fortios, l1_exos, l1_fortios, management
+from netops_auditor import checks_exos, checks_fortiadc, checks_fortios, l1_exos, l1_fortios, management
 from netops_auditor.engine import EVALUATED, NOT_EVALUATED, SECTION_MISSING, evaluate as evaluate_rules, load_catalog
 from netops_auditor.state import evaluation_complete
 
 from netops_admin import exos
 from netops_admin.errors import Rejected
 
-PARSERS = {"fortios": l1_fortios, "exos": l1_exos}
-# Admin platforms for which the Auditor holds no rule catalog: the audit gate has nothing to evaluate there, it
-# reports 0 rules and 0 findings, and an audit policy is refused (it could not be enforced)
-WITHOUT_RULES = ("eos", "ios", "iosxe", "nxos", "junos")
-NO_POLICY = "the Auditor holds no rules for %s; an audit policy cannot be enforced on this platform"
-CHECKS = (checks_exos, checks_fortios)
+PARSERS = {"fortios": l1_fortios, "exos": l1_exos, "fortiadc": l1_fortios}
+# These platforms use the port protection policy in Admin prechecks and have no Auditor rule catalog.
+WITHOUT_RULES = management.PORT_PROTECTION_PLATFORMS
+# importing the check modules registers their rules, also when this module is imported on its own
+CHECKS = (checks_exos, checks_fortios, checks_fortiadc)
+# the FortiADC rules read the live export of the write account and its snapshot context; a text
+# without the context of exactly that text is never evaluated
+FORTIADC = "fortiadc"
+AUDIT_UNREADABLE = "fortiadc_audit_unreadable"
 TENANT = "netops-admin"
 BLOCKING_SEVERITIES = ("high", "medium")
 TABLE_RULES = {
@@ -30,6 +33,7 @@ UNEVALUATED = "not-evaluated:"
 BASELINE = "baseline"
 NOT_VISIBLE = "admin-visibility-unproven"
 OWN_SAFEGUARD_RULE = "fortios.mgmt.netops-safeguard-leftover"
+TRUSTHOST_RULE = "fortios.mgmt.admin-no-trusthost"
 
 
 class Incomplete(Rejected):
@@ -39,7 +43,7 @@ class Incomplete(Rejected):
 
 
 def _required(policy, table) -> set:
-    # 1.0.12 firewall commit: a profile batch names every table of its steps
+    # firewall commit: a profile batch names every table of its steps
     rules = set((policy or {}).get("required_rules", []))
     for name in (table if isinstance(table, tuple) else (table,)):
         rules |= TABLE_RULES.get(name, set())
@@ -61,9 +65,34 @@ def unevaluated(before) -> dict:
 
 def tolerated(before, rule, item) -> bool:
     reason = item["reason"] or item["status"]
+    if item["status"] == NOT_EVALUATED and checks_fortiadc.inherent_gap(rule, reason):
+        # the provenance of a factory certificate is learned from no export; its reason carries the bindings of the
+        # SSL profiles, which change outside Admin, so no equality with the side before is asked
+        return True
     if item["status"] != NOT_EVALUATED or not (reason == NOT_VISIBLE or reason.startswith(SECTION_MISSING + ": ")):
         return False
     return before == BASELINE or unevaluated(before).get(rule) == reason
+
+
+def _recorded_reason(rule, reason) -> str:
+    # the journal and the preview keep the inherent reason without the bindings it names
+    return checks_fortiadc.REASON_FACTORY if checks_fortiadc.inherent_gap(rule, reason) else reason
+
+
+def _sha256(text) -> str:
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _with_context(platform, text, policy, context):
+    """The policy the FortiADC rules read: its snapshot context, which must belong to exactly this text."""
+    if platform != FORTIADC:
+        return policy
+    if context is None or not isinstance(context, checks_fortiadc.SnapshotContext) or not isinstance(text, str) \
+            or context.sha256 != _sha256(text):
+        raise Rejected(["the FortiADC export has no snapshot context of its own; the auditor rules were not evaluated"],
+                       reason_codes=[AUDIT_UNREADABLE],
+                       reason_details=[{"code": AUDIT_UNREADABLE, "class": "context-missing"}])
+    return checks_fortiadc.attach(policy, context)
 
 
 def finding_count(before) -> int:
@@ -86,19 +115,23 @@ def _without_rules(platform, policy) -> bool:
     if platform not in WITHOUT_RULES:
         return False
     if policy:
-        raise Rejected([NO_POLICY % platform])
+        try:
+            management.validate_policy(policy, platform)
+        except management.PolicyError as exc:
+            raise Rejected(["invalid port protection policy for %s: %s" % (platform, exc)]) from None
     return True
 
 
-def rule_status(platform: str, text: str, device: str, policy=None, table=None, before=None) -> tuple:
+def rule_status(platform: str, text: str, device: str, policy=None, table=None, before=None, context=None) -> tuple:
     if _without_rules(platform, policy):
         return [], {}
     parser = PARSERS.get(platform)
     if parser is None:
         raise Rejected(["the auditor holds no rules for %s" % platform])
+    rules_policy = _with_context(platform, text, policy, context)
     tree = parser.parse(text)
     rules = load_catalog(platform)
-    found, states = evaluate_rules(tree, TENANT, device, rules, policy)
+    found, states = evaluate_rules(tree, TENANT, device, rules, rules_policy)
     required, prefix = _required(policy, table), "%s.management." % platform
     statuses = {}
     for rule in rules:
@@ -124,28 +157,36 @@ def _own(finding, own) -> bool:
             and dict(finding.evidence).get("name", "").startswith(own))
 
 
-def findings(platform: str, text: str, device: str, policy=None, before=None, own=None) -> dict:
-    found, statuses = rule_status(platform, text, device, policy, before=before)
+def signature(evidence) -> str:
+    return hashlib.sha256(json.dumps(dict(evidence), sort_keys=True).encode()).hexdigest()
+
+
+def findings(platform: str, text: str, device: str, policy=None, before=None, own=None, evidence=None, *, context=None) -> dict:
+    found, statuses = rule_status(platform, text, device, policy, before=before, context=context)
     result = {}
     for finding in found:
         if _own(finding, own):
             continue
-        signature = hashlib.sha256(json.dumps(dict(finding.evidence), sort_keys=True).encode()).hexdigest()
-        result[finding.fingerprint()] = (finding.rule_id, finding.severity, signature)
+        result[finding.fingerprint()] = (finding.rule_id, finding.severity, signature(finding.evidence))
+        if evidence is not None:
+            evidence[finding.fingerprint()] = dict(finding.evidence)
     if before == BASELINE:
         prefix = "%s.management." % platform
         for rule, item in sorted(statuses.items()):
             if item["required"] and not rule.startswith(prefix) and tolerated(before, rule, item):
-                result[UNEVALUATED + rule] = (rule, item["status"], item["reason"] or item["status"])
+                result[UNEVALUATED + rule] = (rule, item["status"], _recorded_reason(rule, item["reason"] or item["status"]))
     return result
 
 
-def baseline(platform: str, text: str, device: str, policy=None) -> dict:
-    return findings(platform, text, device, policy, BASELINE)
+def baseline(platform: str, text: str, device: str, policy=None, context=None) -> dict:
+    return findings(platform, text, device, policy, BASELINE, context=context)
 
 
-def new_blocking(platform: str, before, after_text: str, device: str, policy=None, own=None) -> list:
-    after = findings(platform, after_text, device, policy, before, own)
+def new_blocking(platform: str, before, after_text: str, device: str, policy=None, own=None, tolerated=None, *, context=None) -> list:
+    """Rules of the blocking findings that are new or changed after the change. tolerated(before, after, evidence)
+    may accept a changed finding the operation proves not to be worse (for example, the trusthost slots of one account)."""
+    evidence = {}
+    after = findings(platform, after_text, device, policy, before, own, evidence, context=context)
     result = set()
     for fingerprint, value in after.items():
         if value[1] not in BLOCKING_SEVERITIES:
@@ -153,13 +194,20 @@ def new_blocking(platform: str, before, after_text: str, device: str, policy=Non
         if fingerprint not in before:
             result.add(value[0])
         elif isinstance(before, dict) and tuple(before[fingerprint]) != tuple(value):
+            if tolerated is not None and tolerated(tuple(before[fingerprint]), tuple(value), evidence[fingerprint]):
+                continue
             result.add(value[0])
     return sorted(result)
 
 
-def evaluate(platform, text, policy, table, before=None):
+def evaluate(platform, text, policy, table, before=None, context=None):
     if _without_rules(platform, policy):
         return {}
+    if platform == FORTIADC:
+        # no management coverage: the Auditor holds no FortiADC policy; the coverage is the state of
+        # each of the eight rules
+        _found, statuses = rule_status(platform, text, TENANT, policy, table, before, context=context)
+        return {rule: item["status"] for rule, item in statuses.items()}
     tree = PARSERS[platform].parse(text)
     coverage = management.coverage(platform, tree, policy)
     missing = sorted(name for name in _required(policy, table) if coverage.get(name) != "evaluated")
@@ -171,7 +219,8 @@ def evaluate(platform, text, policy, table, before=None):
 
 
 def check_policy(plan, policy, text, prior=None):
-    if not policy:
+    if not policy or plan.get("platform") == FORTIADC:
+        # the Auditor supports no FortiADC policy
         return
     if "batch_steps" in plan:
         for step in plan["batch_steps"]:
@@ -186,10 +235,10 @@ def check_policy(plan, policy, text, prior=None):
         raise Rejected(["the requested object is protected by the audit policy"])
     if plan["platform"] == "exos" and table == "vrrp" and key.split(":", 1)[0].casefold() in {
             v.casefold() for v in policy.get("management_vlans", [])}:
-        # 1.0.12 switch ip routing: VRRP on a management VLAN is a change of the management VLAN
+        # switch ip routing: VRRP on a management VLAN is a change of the management VLAN
         raise Rejected(["the requested object is protected by the audit policy"])
     if plan["platform"] == "exos" and table == "vrrp" and policy.get("protected_ports"):
-        # 1.0.12 switch ip routing r2 (review finding 3): VRRP changes its VLAN; a protected member port of that VLAN protects it
+        # switch ip routing: VRRP changes its VLAN; a protected member port of that VLAN protects it
         vlan = key.split(":", 1)[0]
         members = exos.vlan_ports(exos.Snapshot(text, plan["firmware"]), vlan)
         ports = set(" ".join(members.values()).split())

@@ -1,0 +1,187 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "release"))
+import enrollment_diff  # noqa: E402
+from git_tree import Tree  # noqa: E402
+
+FIXTURES = HERE / "fixtures" / "docs-gate"
+TOOL = ROOT / "release" / "enrollment_diff.py"
+GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+
+def snapshot(version):
+    return enrollment_diff.load_snapshot(FIXTURES / ("enrollment-%s.json" % version))
+
+
+def git(directory, *args):
+    subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True, env=GIT_ENV)
+
+
+class ReleasedBindings(unittest.TestCase):
+    """Snapshots of the release tags (fixtures/docs-gate/PROVENANCE.md)."""
+
+    def test_1012_to_1013_requires_re_enrollment_for_the_profile_hashes(self):
+        result = enrollment_diff.compare(snapshot("1.0.12"), snapshot("1.0.13"))
+        self.assertTrue(result["re_enroll"])
+        self.assertEqual((result["profiles"]["from"], result["profiles"]["to"]), (178, 188))
+        self.assertEqual((len(result["profiles"]["added"]), len(result["profiles"]["changed"])), (10, 178))
+        self.assertEqual(result["profiles"]["removed"], [])
+        self.assertEqual(len(result["reasons"]), 1, result["reasons"])
+        self.assertIn("10 added, 178 changed", result["reasons"][0])
+        self.assertEqual((result["from"]["version"], result["to"]["version"]), ("1.0.12", "1.0.13"))
+
+    def test_1011_to_1012_matches_the_released_notes(self):
+        result = enrollment_diff.compare(snapshot("1.0.11"), snapshot("1.0.12"))
+        self.assertTrue(result["re_enroll"])
+        self.assertEqual((len(result["profiles"]["added"]), len(result["profiles"]["changed"])), (158, 19))
+        # The released notes state the same numbers.
+        notes = (FIXTURES / "1.0.12-notes-1.0.12.md").read_text(encoding="utf-8")
+        self.assertIn("1.0.12 adds 158 profile files and changes 19", notes)
+        joined = "\n".join(result["reasons"])
+        self.assertIn("enrollment code changed: binding()", joined)
+        self.assertIn("Device fields added: fortiadc_https_port, fortiadc_https_sha256, host_key, wlans", joined)
+
+    def test_1010_to_1011_keeps_enrollments_as_the_notes_say(self):
+        result = enrollment_diff.compare(snapshot("1.0.10"), snapshot("1.0.11"))
+        self.assertFalse(result["re_enroll"], result["reasons"])
+        notes = (FIXTURES / "1.0.11-notes-1.0.11.md").read_text(encoding="utf-8")
+        self.assertIn("Enrollments made with 1.0.10 stay valid after the upgrade", notes)
+        self.assertIn("stay valid", enrollment_diff.summary(result))
+
+    def test_same_release_needs_nothing(self):
+        result = enrollment_diff.compare(snapshot("1.0.13"), snapshot("1.0.13"))
+        self.assertFalse(result["re_enroll"])
+        self.assertEqual(result["reasons"], [])
+
+    def test_protocol_change_requires_re_enrollment(self):
+        changed = dict(snapshot("1.0.13"), protocol="netops-enrollment/2")
+        result = enrollment_diff.compare(snapshot("1.0.13"), changed)
+        self.assertTrue(result["re_enroll"])
+        self.assertIn("netops-enrollment/1 -> netops-enrollment/2", result["reasons"][0])
+
+    def test_malformed_snapshot_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "s.json")
+            for value in ({}, {"schema": "other"}, dict(snapshot("1.0.13"), profiles=[])):
+                path.write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    enrollment_diff.load_snapshot(path)
+
+
+class SourceTrees(unittest.TestCase):
+    """Snapshots read from Git revisions and the working tree of a repository with the real Admin sources."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        admin = self.repo / enrollment_diff.ADMIN
+        (admin / "profiles").mkdir(parents=True)
+        for path in (enrollment_diff.ENROLLMENT, enrollment_diff.CONFIG):
+            shutil.copyfile(ROOT / path, self.repo / path)
+        profiles = sorted((ROOT / enrollment_diff.PROFILES).glob("*.json"))[:3]
+        self.assertEqual(len(profiles), 3)
+        for profile in profiles:
+            shutil.copyfile(profile, admin / "profiles" / profile.name)
+        self.profiles = [p.name for p in profiles]
+        (admin / "profiles" / "README.txt").write_text("not a profile\n")
+        (admin / "profiles" / "nested").mkdir()
+        shutil.copyfile(profiles[0], admin / "profiles" / "nested" / "ignored.json")
+        (self.repo / "pyproject.toml").write_text('[project]\nname = "netops"\nversion = "1.0.13"\n')
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "release")
+        git(self.repo, "tag", "v1.0.13")
+
+    def edit(self, path, old, new):
+        file = self.repo / path
+        text = file.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        file.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    def test_git_revision_and_working_tree_give_the_same_snapshot(self):
+        tagged, current = enrollment_diff.snapshot(Tree(self.repo, "v1.0.13")), enrollment_diff.snapshot(Tree(self.repo))
+        self.assertEqual(sorted(tagged["profiles"]), self.profiles)
+        self.assertEqual(tagged["protocol"], "netops-enrollment/1")
+        self.assertEqual(tagged["version"], "1.0.13")
+        for key in ("protocol", "code", "fields", "profiles"):
+            self.assertEqual(tagged[key], current[key], key)
+        self.assertFalse(enrollment_diff.compare(tagged, current)["re_enroll"])
+
+    def test_changed_profile_byte_requires_re_enrollment(self):
+        profile = self.repo / enrollment_diff.PROFILES / self.profiles[1]
+        profile.write_bytes(profile.read_bytes() + b"\n")
+        result = enrollment_diff.compare(enrollment_diff.snapshot(Tree(self.repo, "v1.0.13")),
+                                         enrollment_diff.snapshot(Tree(self.repo)))
+        self.assertTrue(result["re_enroll"])
+        self.assertEqual(result["profiles"]["changed"], [self.profiles[1]])
+
+    def test_new_device_field_requires_re_enrollment(self):
+        self.edit(enrollment_diff.CONFIG, "    fortiadc_https_sha256: str | None = None\n",
+                  "    fortiadc_https_sha256: str | None = None\n    site: str | None = None\n")
+        result = enrollment_diff.compare(enrollment_diff.snapshot(Tree(self.repo, "v1.0.13")),
+                                         enrollment_diff.snapshot(Tree(self.repo)))
+        self.assertEqual(result["reasons"], ["Device fields added: site"])
+
+    def test_comment_or_docstring_in_binding_changes_nothing(self):
+        signature = "def binding(device, accounts, firmware, config, *, legacy_fortios=False):\n"
+        self.edit(enrollment_diff.ENROLLMENT, signature,
+                  signature + "    \"\"\"Hash of the enrollment inputs.\"\"\"\n"
+                  "    # explained\n")
+        result = enrollment_diff.compare(enrollment_diff.snapshot(Tree(self.repo, "v1.0.13")),
+                                         enrollment_diff.snapshot(Tree(self.repo)))
+        self.assertFalse(result["re_enroll"], result["reasons"])
+
+    def test_binding_code_change_requires_re_enrollment(self):
+        self.edit(enrollment_diff.ENROLLMENT, '"export_status_file": config.export_status_file}',
+                  '"export_status_file": config.export_status_file, "limits": config.limits}')
+        result = enrollment_diff.compare(enrollment_diff.snapshot(Tree(self.repo, "v1.0.13")),
+                                         enrollment_diff.snapshot(Tree(self.repo)))
+        self.assertEqual(result["reasons"], ["enrollment code changed: binding()"])
+
+    def test_cli_writes_result_and_snapshot(self):
+        (self.repo / enrollment_diff.PROFILES / self.profiles[0]).unlink()
+        output, written = self.repo / "upgrade.json", self.repo / "snapshot.json"
+        proc = subprocess.run([sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13",
+                               "--output", str(output), "--write-snapshot", str(written)],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("re-enroll=yes", proc.stdout)
+        result = json.loads(output.read_text())
+        self.assertEqual(result["profiles"]["removed"], [self.profiles[0]])
+        self.assertEqual(enrollment_diff.load_snapshot(written)["ref"], "working-tree")
+        # Fingerprints of both sides let docs_gate refuse a result computed from other inputs (DK3).
+        self.assertEqual(result["to"]["binding"], enrollment_diff.fingerprint(enrollment_diff.load_snapshot(written)))
+        self.assertEqual(result["from"]["binding"],
+                         enrollment_diff.fingerprint(enrollment_diff.snapshot(Tree(self.repo, "v1.0.13"))))
+        self.assertNotEqual(result["from"]["binding"], result["to"]["binding"])
+
+    def test_cli_unknown_ref_or_missing_sources_is_rc_2(self):
+        for args in (["--from-ref", "v9.9.9"], ["--from-snapshot", str(self.repo / "missing.json")]):
+            proc = subprocess.run([sys.executable, "-B", str(TOOL), "--root", str(self.repo), *args],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 2, proc.stdout)
+            self.assertIn("enrollment_diff=ERROR", proc.stdout)
+        (self.repo / enrollment_diff.ENROLLMENT).unlink()
+        proc = subprocess.run([sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13"],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+
+    def test_repository_tree_is_readable(self):
+        current = enrollment_diff.snapshot(Tree(ROOT))
+        self.assertEqual(current["protocol"], "netops-enrollment/1")
+        self.assertGreater(len(current["profiles"]), 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

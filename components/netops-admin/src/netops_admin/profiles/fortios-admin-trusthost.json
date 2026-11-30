@@ -1,0 +1,166 @@
+{
+  "platform": "fortios",
+  "table": "system admin",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "provisional": true,
+  "measured": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+  "protected_keys": [],
+  "attributes": {
+    "trusthost1": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost2": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost3": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost4": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost5": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost6": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost7": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost8": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost9": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "trusthost10": {
+      "type": "ipv4-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost1": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost2": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost3": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost4": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost5": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost6": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost7": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost8": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost9": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    },
+    "ip6-trusthost10": {
+      "type": "ipv6-network",
+      "unset": true,
+      "update": true,
+      "referenced_update": false,
+      "required_on_create": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "table_scoped_key": true,
+  "rollback_evidence": "Apply sets one trusted host slot of the administrator (IPv4 trusthostN or IPv6 ip6-trusthostN) with the approved preview hash under the timed safeguard, and undo restores the earlier value of the slot. The check account reads the slot back; the other slots stay unchanged. The rescue SSH session uses a different ingress and source from the primary sessions.",
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-28", "operations": ["apply", "undo"]}
+  ]
+}

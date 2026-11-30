@@ -285,6 +285,33 @@ def test_bounce_through_mcp_returns_and_verifies_port(device, tmp_path, monkeypa
     assert refusal.value.reason_codes == ["undo_not_applicable"]
 
 
+@pytest.mark.parametrize("variant", ("match", "other-model", "other-firmware"))
+def test_bounce_is_ready_on_any_chassis_without_a_qualification_notice(device, tmp_path, monkeypatch, variant):
+    measured = device.firmware
+    if variant == "other-firmware":
+        device.firmware = "10.3(4a)"
+        device.body = [line.replace(measured, device.firmware) if line.startswith("version ") else line
+                       for line in device.body]
+    device.saved = device._config()
+    runtime = make_runtime(tmp_path, device, firmware=device.firmware, safeguard=300)
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    args = dict(device="lab-nxos", table=BOUNCE, op="update", key=KEY, changes={"admin-state": "disabled"},
+                reason="verify bounce qualification", user_request="bounce the test port", request_id="nxos-model")
+    if variant == "other-model":
+        query = device.query
+        monkeypatch.setattr(device, "query", lambda command: query(command).replace("C9300v Chassis", "C93180YC-EX Chassis")
+                            if command == exec_nxos.QUERY_VERSION else query(command))
+    preview = mcp_server.admin_preview(**args)
+    assert preview["result"] == "ready" and preview["safeguard_seconds"] > 0, preview
+    for check in preview["prechecks"]:
+        for text in ("live verification", "automated tests only", "tested versions", "measured on firmware"):
+            assert text not in check, check
+    doctor = mcp_server.admin_doctor("lab-nxos")
+    operation = "port-bounce (with a safeguard)"
+    assert doctor["operations"][BOUNCE] == operation
+    assert doctor["firmware_support"][BOUNCE]["tested_versions"] == [measured]
+
+
 def test_bounce_attempts_an_inverse_even_when_off_readback_times_out(device, tmp_path):
     runtime = configured(device, tmp_path)
     state = device._config()

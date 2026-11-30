@@ -1,5 +1,6 @@
 """EOS port-channel, MLAG and spanning-tree profile state and rendering."""
 
+import ipaddress
 import re
 
 from netops_admin.errors import Rejected
@@ -216,6 +217,10 @@ def prechecks(snapshot, table, key, before, after, protected):
             if side and side.get("peer-link") and not re.fullmatch(CHANNEL_NAME, side["peer-link"]):
                 raise Rejected(["the peer-link profile supports Port-Channel interfaces"],
                                reason_codes=["eos_l2_dependency"])
+        if after and after.get("peer-address"):
+            _peer_in_local_subnet(snapshot, after)
+        if before:
+            _inverse_writable(snapshot, before, after or {})
     if table == STP_VLAN:
         if "spanning-tree mode rapid-pvst" not in snapshot.lines:
             raise Rejected(["VLAN bridge priority requires Rapid-PVST"], reason_codes=["eos_stp_mode"])
@@ -224,6 +229,54 @@ def prechecks(snapshot, table, key, before, after, protected):
                 raise Rejected(["spanning tree is disabled on the VLAN"], reason_codes=["eos_stp_mode"])
         if after and int(after["priority"]) % 4096:
             raise Rejected(["bridge priority must be a multiple of 4096"], reason_codes=["eos_l2_dependency"])
+
+
+LOCAL_ADDRESS = re.compile(r"ip address ([0-9.]+/[0-9]{1,2})")
+
+
+def _peer_in_local_subnet(snapshot, after):
+    """EOS takes `peer-address` only in the subnet of the primary IPv4 address of the local interface. Otherwise it
+    keeps the line and only warns ("! Local interface must have an IP address configured", "! Peer address must be
+    in local-interface's subnet"; also "! Interface VlanN not configured" for a missing SVI, measured on cEOSLab
+    4.36.1F), and Admin, which takes every "! " answer as a refused line, would fail the change after the write. The
+    preview refuses such a request before anything is sent."""
+    local = after.get("local-interface")
+    lines = snapshot.interface_lines(local) if local in snapshot.interfaces else []
+    addresses = [ipaddress.IPv4Interface(match[1]) for line in lines if (match := LOCAL_ADDRESS.fullmatch(line))]
+    if len(addresses) != 1:
+        raise Rejected(["the MLAG peer address needs a local interface with one primary IPv4 address (EOS warns"
+                        " 'Local interface must have an IP address configured')"], reason_codes=["eos_l2_dependency"])
+    peer = ipaddress.IPv4Address(after["peer-address"])
+    local_address, = addresses
+    if peer not in local_address.network or peer == local_address.ip or peer in (
+            local_address.network.network_address, local_address.network.broadcast_address) and \
+            local_address.network.prefixlen < 31:
+        raise Rejected(["the MLAG peer address must be another host in the subnet of the local interface %s (EOS"
+                        " warns 'Peer address must be in local-interface's subnet')" % local],
+                       reason_codes=["eos_l2_dependency"])
+
+
+def _inverse_writable(snapshot, before, after):
+    """The undo returns the whole MLAG peer section to its state before: it writes the changed lines back and removes
+    the lines the change added. The planner of that undo checks the whole state before like any requested state, so
+    it is checked here, before the write. EOS keeps a `peer-address` outside the subnet of the addressed local
+    interface, or without a local interface, only with a warning, which Admin takes as a refused line: a change whose
+    state before cannot be written again without such a warning (a stored peer address outside the subnet, a stored
+    peer address without a local interface - also when the change only adds the local interface and the undo would
+    remove it again -, a local interface without one primary IPv4 address or without its SVI) is refused in the
+    preview, also when it repairs or removes that peer address."""
+    if all(before.get(name) == after.get(name) for name in set(before) | set(after)):
+        return
+    try:
+        if before.get("local-interface") and before["local-interface"] not in snapshot.interfaces:
+            raise Rejected(["EOS warns 'Interface %s not configured'" % before["local-interface"]],
+                           reason_codes=["eos_l2_dependency"])
+        if before.get("peer-address"):
+            _peer_in_local_subnet(snapshot, before)
+    except Rejected as exc:
+        raise Rejected(["the MLAG peer settings before the change cannot be restored without an EOS warning, so the"
+                        " undo of this change would fail; correct them on the switch outside Admin first: "
+                        + exc.reasons[0]], reason_codes=["eos_l2_dependency"]) from None
 
 
 def render(table, key, before, after):

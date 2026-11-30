@@ -60,6 +60,13 @@ class FakeFortiADC:
                                                 "security": "read"}}
         self.rights_answers = {}
         self.rights_queries = []
+        # U1b pre/post audit: the real 7.6.7 export with the write account (fortiadc_audit_fixture), a text that
+        # replaces it before or after the first write, and a failure raised instead of a read
+        self.audit_reads = 0
+        self.audit_text = None
+        self.audit_text_after_apply = None
+        self.audit_failure = None
+        self.audit_failure_after_apply = None
 
     def check_query(self, command):
         self.check_queries.append(command)
@@ -91,10 +98,34 @@ class FakeFortiADC:
             lines = lines[:self.pager_at] + ["--More-- \r         \r" + lines[self.pager_at]] + lines[self.pager_at + 1:]
         return "\n".join(lines) + "\n"
 
+    def audit_export(self):
+        import fortiadc_audit_fixture
+
+        if self.applied_blocks and self.audit_text_after_apply is not None:
+            return self.audit_text_after_apply
+        if self.audit_text is not None:
+            return self.audit_text
+        return fortiadc_audit_fixture.export(self.credential.login)
+
+    def fortiadc_audit_read(self):
+        """The validated export as DeviceAccess.fortiadc_audit_read returns it (same Auditor validation)."""
+        import fortiadc_audit_fixture
+
+        self.audit_reads += 1
+        failure = self.audit_failure_after_apply if self.applied_blocks else None
+        failure = failure or self.audit_failure
+        if failure is not None:
+            raise failure
+        return fortiadc_audit_fixture.read(self.credential.login, self.audit_export())
+
     def query(self, command):
         self.queries.append(command)
         if command == "get system ha-status":
             return STANDALONE_HA
+        if command == "show full-configuration":
+            # the export of the audit read through a session (DeviceAccess with the OpenSSH fixture)
+            self.audit_reads += 1
+            return self.audit_export()
         if self.unreadable or (self.unreadable_after_apply and self.applied_blocks):
             raise RuntimeError("device unavailable")
         if VS_STAT.fullmatch(command):

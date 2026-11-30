@@ -82,9 +82,7 @@ def test_derived_foreign_wellformed_is_untested(old, new, model, release):
     assert firmware[:2] == (model, release) and meta == ad.metadata() and ad.firmware_record(firmware)
     support = ad.firmware_support(firmware)
     assert support['status'] == 'untested' and support['model'] == model and support['device_version'] == release
-    assert support['message'] == (
-        'Arista EOS %s on %s is not among the versions config_read was tested on (cEOSLab 4.36.1F). '
-        'It may or may not work as designed and tested; check the result.' % (release, model))
+    assert support['message'] is None and support['tested_versions'] == ['cEOSLab 4.36.1F']
 
 
 def test_real_foreign_vendor_and_frozen_adapters():

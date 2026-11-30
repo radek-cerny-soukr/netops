@@ -323,6 +323,63 @@ def test_the_workspace_is_gone_after_a_timeout():
     assert run.workspace and not os.path.exists(run.workspace)
 
 
+@pytest.mark.parametrize("drop_connection", [False, True])
+def test_command_session_reuses_one_pinned_connection_and_never_reconnects(tmp_path, monkeypatch, drop_connection):
+    from netops_core import ssh
+
+    events = tmp_path / "events"
+    binary = tmp_path / "ssh"
+    binary.write_text(f"""#!{sys.executable}
+from pathlib import Path
+import socket
+import sys
+
+args = sys.argv[1:]
+control = Path(args[args.index("-S") + 1])
+if "-O" in args:
+    assert args[args.index("-O") + 1] == "exit"
+    control.unlink()
+    event = "close"
+elif "ControlMaster=yes" in args:
+    assert "StrictHostKeyChecking=yes" in args and "ControlPersist=10" in args
+    pin = next(entry.split("=", 1)[1] for entry in args if entry.startswith("UserKnownHostsFile="))
+    assert Path(pin).read_text().strip() == {HOST_KEY_LINE!r}
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as master:
+        master.bind(str(control))
+    event = "connect " + args[-1]
+else:
+    assert control.is_socket()
+    assert args.index("ProxyCommand=/bin/false") < args.index("ProxyCommand=none")
+    event = "reuse " + args[-1]
+with open({str(events)!r}, "a") as stream:
+    print(event, file=stream)
+print(args[-1])
+""")
+    binary.chmod(0o700)
+    monkeypatch.setattr(ssh, "SSH_BINARY", str(binary))
+    credential = key_credential()
+
+    with ssh.command_session() as session:
+        def read(command, *, auth=credential):
+            return ssh.run_command(HOST, PORT, LOGIN, auth, HOST_KEY_LINE, command, session=session)
+
+        assert read("show version").stdout == b"show version\n"
+        with pytest.raises(SshError, match="target changed"):
+            read("show ports", auth=key_credential())
+        if drop_connection:
+            session.socket.unlink()
+            with pytest.raises(SshError, match="session closed"):
+                read("show ports")
+        else:
+            assert read("show ports").stdout == b"show ports\n"
+
+    assert not session.socket.parent.exists()
+    expected = ["connect show version"]
+    if not drop_connection:
+        expected += ["reuse show ports", "close"]
+    assert events.read_text().splitlines() == expected
+
+
 def test_a_password_workspace_is_gone_with_its_secret_and_askpass(monkeypatch):
     monkeypatch.delenv("NETOPS_ASKPASS_PROGRAM", raising=False)
     run = FakeRun(returncode=255, stdout=b"", stderr=b"denied")
@@ -380,6 +437,13 @@ def test_a_banner_naming_no_matching_steers_neither_the_reason_nor_the_remedy():
     assert "the device refused the credential" in str(error)
     assert "share no algorithm" not in str(error) and "legacy_ssh" not in str(error)
     assert "Authorized access" not in str(error)
+
+
+def test_a_local_permission_error_is_not_a_refused_credential():
+    denied = b'Load key "/run/local-identity": Permission denied\n'
+    error = failure(FakeRun(returncode=255, stdout=b"", stderr=denied))
+    assert "the device refused the credential" not in str(error)
+    assert "/run/local-identity" not in str(error)
 
 
 def test_what_the_client_said_is_trimmed_and_carries_no_control_characters():
@@ -627,3 +691,76 @@ def test_suppress_login_banner_leaves_remote_stderr_available():
     assert "LogLevel=ERROR" not in default.argv()
     assert silenced.argv()[1:3] == ["-o", "LogLevel=ERROR"]
     assert default_result.stderr == silenced_result.stderr == stderr
+
+
+def test_command_session_exit_uses_remaining_read_budget(monkeypatch):
+    import socket
+    from netops_core import ssh
+
+    timeouts = []
+    cancelled = lambda: False
+
+    def capture(args, _limit, *, timeout, cancelled, **_):
+        assert "-O" in args
+        timeouts.append((timeout, cancelled))
+
+    monkeypatch.setattr(ssh, "_run_capped", capture)
+    with ssh.command_session(remaining=lambda: 0.05, cancelled=cancelled) as session:
+        session.options(HOST, PORT, LOGIN, HOST_KEY_LINE, None, key_credential())
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+            control.bind(str(session.socket))
+    assert timeouts == [(0.05, cancelled)]
+    assert not session.socket.parent.exists()
+
+
+def test_open_ssh_does_not_contact_target_if_control_socket_disappears(monkeypatch):
+    import shutil
+    import socket
+    from netops_core import ssh
+
+    binary = shutil.which("ssh")
+    if binary is None:
+        pytest.skip("OpenSSH client is unavailable")
+    monkeypatch.setattr(ssh, "SSH_BINARY", binary)
+    credential = key_credential()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as target:
+        target.bind(("127.0.0.1", 0))
+        target.listen()
+        target.settimeout(0.05)
+        address, port = target.getsockname()
+        host_key = HOST_KEY_LINE.split(maxsplit=1)[1]
+        pinned = f"[{address}]:{port} {host_key}"
+        with ssh.command_session() as session:
+            session.options(address, port, LOGIN, pinned, None, credential)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+                control.bind(str(session.socket))
+                control.listen()
+
+                def client(argv, **kwargs):
+                    assert session.socket.is_socket()
+                    session.socket.unlink()
+                    return subprocess.run(argv, **kwargs)
+
+                with pytest.raises(SshError):
+                    ssh.run_command(address, port, LOGIN, credential, pinned, "show ports",
+                                    run=client, timeout_seconds=1, session=session)
+        with pytest.raises(TimeoutError):
+            target.accept()
+
+
+@pytest.mark.parametrize("remaining", [0, -0.01])
+def test_command_session_does_not_start_cleanup_after_deadline(monkeypatch, remaining):
+    import socket
+    from netops_core import ssh
+
+    def unexpected_process(*args, **kwargs):
+        pytest.fail("an expired SSH session started an exit client")
+
+    monkeypatch.setattr(ssh.subprocess, "Popen", unexpected_process)
+    with ssh.command_session(remaining=lambda: remaining) as session:
+        session.options(HOST, PORT, LOGIN, HOST_KEY_LINE, None, key_credential())
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+            control.bind(str(session.socket))
+        result = b"read result"
+    assert result == b"read result"
+    assert not session.socket.parent.exists()

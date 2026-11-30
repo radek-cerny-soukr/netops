@@ -25,10 +25,11 @@ NOHC = PREFIX + "lb.pool-no-health-check"
 SINGLE = PREFIX + "lb.pool-single-member"
 VERSION_GATE = PREFIX + "scope.unsupported-version"
 VDOM_GATE = PREFIX + "scope.vdom-unsupported"
+# Removed in 1.0.14 (§54): another FortiADC version or build is evaluated without a notice.
 UNTESTED = PREFIX + "scope.untested-version"
 ALL_RULES = {TRUSTED, PLAIN, TLS, FACTORY, NOHC, SINGLE}
-# Rules that a scope gate turns unsupported: the content rules and the untested-version notice (STARTUP).
-GATED = ALL_RULES | {UNTESTED}
+# Rules that a scope gate turns unsupported: the content rules.
+GATED = ALL_RULES
 
 GOOD = (
     'config system admin\n    edit "admin"\n        set trusted-hosts 192.0.2.0/24\n    next\nend\n'
@@ -75,14 +76,15 @@ def states_of(states, wanted):
 
 
 def test_catalog_lists_gates_and_rules():
-    assert {rule.id for rule in load_catalog("fortiadc")} == ALL_RULES | {VERSION_GATE, VDOM_GATE, UNTESTED}
+    assert {rule.id for rule in load_catalog("fortiadc")} == ALL_RULES | {VERSION_GATE, VDOM_GATE}
+    assert UNTESTED not in {rule.id for rule in load_catalog("fortiadc")}
 
 
 def test_complete_snapshot_with_explicit_safe_values_is_evaluated_clean():
     findings, states = audit(GOOD)
     assert findings == ()
     assert states_of(states, NOT_EVALUATED) == {FACTORY}
-    assert states_of(states, EVALUATED) == (ALL_RULES - {FACTORY}) | {VERSION_GATE, VDOM_GATE, UNTESTED}
+    assert states_of(states, EVALUATED) == (ALL_RULES - {FACTORY}) | {VERSION_GATE, VDOM_GATE}
 
 
 def test_user_policy_cannot_supply_a_context():
@@ -156,25 +158,16 @@ def test_contradictory_or_unknown_metadata_is_refused(bad):
     {"platform": "FortiADC-VM", "version": "7.6.7", "build": "0676"},
     {"platform": "FortiADC-KVM", "version": "8.0.0", "build": "0100"},
 ])
-def test_another_fortiadc_identity_is_evaluated_with_an_untested_notice(identity):
-    """STARTUP (U1, U2): no scope gate; the rules are evaluated as on the tested identity, plus one info notice."""
+def test_another_fortiadc_identity_is_evaluated_without_a_notice(identity):
+    """STARTUP (U1, U2) and §54: no scope gate and no finding; the rules are evaluated as on the tested identity."""
     findings, states = audit(GOOD, identity=identity)
-    assert [item.rule_id for item in findings] == [UNTESTED]
-    finding = findings[0]
-    assert finding.severity == "info" and finding.rule_class == "fakt" and finding.object_key == "identity"
-    message = ("FortiADC %s build %s on %s is not among the versions the FortiADC audit catalog was tested on "
-               "(FortiADC-KVM 7.6.7 build 0676). It may or may not work as designed and tested; check the result."
-               % (identity["version"], identity["build"], identity["platform"]))
-    assert dict(finding.evidence) == {
-        "reason": "untested-version", "platform": identity["platform"], "version": identity["version"],
-        "build": identity["build"], "status": "untested", "tested_versions": "FortiADC-KVM 7.6.7 build 0676",
-        "message": message}
+    assert findings == ()
     _, tested = audit(GOOD)
     assert states == tested
     assert states_of(states, UNSUPPORTED) == set() and states[FACTORY][0] == NOT_EVALUATED
-    # A risky value is still a finding next to the notice (the rules really run).
+    # A risky value is still a finding (the rules really run).
     risky, _ = audit(GOOD.replace("192.0.2.0/24", "0.0.0.0/0"), identity=identity)
-    assert [item.rule_id for item in risky] == [TRUSTED, UNTESTED]
+    assert [item.rule_id for item in risky] == [TRUSTED]
 
 
 def test_untested_firmware_support_uses_the_core_structure():
@@ -250,7 +243,7 @@ def test_visible_risk_is_reported_even_when_a_global_limitation_exists():
 
 @pytest.mark.parametrize("rule,old,new,evidence", [
     (TRUSTED, "192.0.2.0/24", "::/0", {"admin": "admin", "trusted_hosts": "::/0"}),
-    (TRUSTED, "192.0.2.0/24", "0.0.0.0 0.0.0.0", {"admin": "admin", "trusted_hosts": "0.0.0.0 0.0.0.0"}),
+    (TRUSTED, "192.0.2.0/24", "0.0.0.0 0.0.0.0", {"admin": "admin", "trusted_hosts": "0.0.0.0/0"}),
     (PLAIN, "https ping ssh", "https telnet", {"interface": "port1", "service": "telnet"}),
     (TLS, "tlsv1.2 tlsv1.3", "tlsv1.1 tlsv1.2", {"profile": "csp1", "versions": "tlsv1.1"}),
     (NOHC, "health-check-ctrl enable", "health-check-ctrl disable", {"pool": "pool1"}),
@@ -295,17 +288,15 @@ def test_gate_fixtures(gate):
         assert [i.rule_id for i in audit(positive, ctx=None)[0]] == [gate]
         assert [i.rule_id for i in audit(positive, identity={**IDENTITY, "platform": "FortiGate-60F"})[0]] == [gate]
         assert [i.rule_id for i in audit(negative)[0]] == []
-        assert [i.rule_id for i in audit(negative, identity={**IDENTITY, "build": "1"})[0]] == [UNTESTED]
+        assert [i.rule_id for i in audit(negative, identity={**IDENTITY, "build": "1"})[0]] == []
     else:
         assert [i.rule_id for i in audit(positive)[0]] == [gate]
         assert [i.rule_id for i in audit(negative)[0]] == []
 
 
-def test_untested_version_fixtures():
-    positive = (FIXTURES / UNTESTED / "positive.conf").read_text()
-    negative = (FIXTURES / UNTESTED / "negative.conf").read_text()
-    assert [i.rule_id for i in audit(positive, identity={**IDENTITY, "version": "7.6.8"})[0]] == [UNTESTED]
-    assert [i.rule_id for i in audit(negative)[0]] == []
+def test_untested_version_rule_and_fixtures_are_gone():
+    assert not (FIXTURES / UNTESTED).exists()
+    assert not hasattr(adc(), "fortiadc_untested_version")
 
 
 def test_engine_run_is_status_aware():
@@ -402,7 +393,7 @@ def test_cli_snapshot_meta_is_refused_for_other_platforms(capsys, tmp_path):
 
 def test_api_lists_fortiadc_catalog():
     assert "fortiadc" in mcp_server.available_platforms()
-    assert {rule.id for rule in mcp_server._rules("fortiadc")} == ALL_RULES | {VERSION_GATE, VDOM_GATE, UNTESTED}
+    assert {rule.id for rule in mcp_server._rules("fortiadc")} == ALL_RULES | {VERSION_GATE, VDOM_GATE}
 
 
 HELPER_META = {
@@ -439,11 +430,10 @@ def test_helper_visibility_limitations_pass_through_and_block_clean():
 
 
 @pytest.mark.parametrize("changes", [{"build": "0700"}, {"version": "7.6.8"}, {"version": "8.0.2"}])
-def test_helper_metadata_of_another_build_is_evaluated_and_reported_untested(changes):
+def test_helper_metadata_of_another_build_is_evaluated_without_a_finding(changes):
     converted = adc().from_helper_metadata(helper_meta(**changes), sha(GOOD))
     findings, states = audit(GOOD, ctx=adc().build_context(converted, sha(GOOD)))
-    assert [item.rule_id for item in findings] == [UNTESTED]
-    assert dict(findings[0].evidence)["status"] == "untested"
+    assert findings == ()
     assert states_of(states, UNSUPPORTED) == set()
 
 
@@ -480,15 +470,12 @@ def test_cli_accepts_the_metadata_document_written_by_the_helper(capsys, tmp_pat
     assert report["rule_status"][FACTORY]["status"] == NOT_EVALUATED
 
 
-def test_cli_helper_metadata_of_another_build_reports_an_untested_notice(capsys, tmp_path):
-    """STARTUP: the same exit and coverage as on the tested build; the report carries the untested notice."""
+def test_cli_helper_metadata_of_another_build_reports_like_the_tested_build(capsys, tmp_path):
+    """STARTUP and §54: the same exit, findings and coverage as on the tested build, without a notice."""
     code, report, _ = cli_run(capsys, tmp_path, GOOD, helper_meta(build="0700"))
     assert code == cli.EXIT_OK
-    assert [item["rule_id"] for item in report["findings"]] == [UNTESTED]
-    finding = report["findings"][0]
-    assert finding["severity"] == "info"
-    assert finding["evidence"]["status"] == "untested" and finding["evidence"]["build"] == "0700"
-    assert "is not among the versions" in finding["evidence"]["message"]
+    assert report["findings"] == []
+    assert "is not among the versions" not in json.dumps(report)
     assert report["rule_status"][TLS]["status"] == EVALUATED
     assert report["rule_status"][FACTORY]["status"] == NOT_EVALUATED
 
@@ -517,7 +504,7 @@ def test_cli_process_coverage(tmp_path, output, scenario):
     args = [sys.executable, '-B', '-m', 'netops_auditor.cli', 'run', '--platform', 'fortiadc',
             '--tenant', 't', '--device', 'd', '--config', str(config), '--snapshot-meta', str(metadata), '--' + output]
     result = subprocess.run(args, capture_output=True, text=True, env=os.environ.copy())
-    # STARTUP: an untested version (scenario 'version') is evaluated like the tested one, only an info notice is added.
+    # STARTUP: an untested version (scenario 'version') is evaluated like the tested one, without a notice (§54).
     assert result.returncode == (0 if scenario in ('inherent', 'user', 'version') else 3), result.stderr
     report = json.loads(result.stdout)
     if output == 'sarif':
@@ -584,3 +571,40 @@ def test_text_status_without_run_shows_unavailable_coverage(capsys, tmp_path):
     test_cli.seed_run(store, test_cli.moment(1), device="other")
     _, output, _ = test_cli.invoke(capsys, test_cli.status_args(store, device="adc-example"))
     assert "coverage: unavailable" in output
+
+
+def test_records_of_the_removed_untested_version_rule_after_the_upgrade(tmp_path):
+    """legatus-21 finding 15: a suppression, a stored finding and a baseline entry of the removed rule stay readable.
+
+    The suppression file still loads (its fingerprint does not depend on the catalog). A run whose evaluation is
+    complete reports the stored finding as gone and the suppression as orphaned; with the inherent gap of the factory
+    certificate, as on the measured FortiADC, the absent finding is listed as not evaluated. An accepted baseline
+    entry matches no finding."""
+    from datetime import datetime, timezone
+
+    from netops_auditor.findings import fingerprint_of
+    from netops_auditor.state import STATE_NEW, classify
+    from netops_auditor.suppressions import load_for_tenant
+
+    rules = [rule.id for rule in load_catalog("fortiadc")]
+    assert UNTESTED not in rules and len(rules) == 8
+    fingerprint = fingerprint_of(UNTESTED, 1, "lab", "adc-1", "system")
+    path = tmp_path / "suppressions.json"
+    path.write_text(json.dumps({"version": 2, "tenant": "lab", "suppressions": [{
+        "fingerprint": fingerprint, "rule_id": UNTESTED, "rule_version": 1, "device": "adc-1", "object_key": "system",
+        "reason": "accepted untested build", "author": "operator", "created": "2026-11-20T00:00:00Z",
+        "expires": "2027-11-20T00:00:00Z"}]}))
+    suppression, = load_for_tenant(path, "lab")[1]
+    assert suppression.fingerprint == fingerprint and suppression.rule_id == UNTESTED
+    previous = ({"fingerprint": fingerprint, "rule_id": UNTESTED, "object_key": "system", "severity": "info"},)
+    now = datetime(2026, 11, 28, tzinfo=timezone.utc)
+    complete = {rule: {"status": EVALUATED, "required": True} for rule in rules}
+    result = classify((), frozenset({fingerprint}), (suppression,), previous, now, complete)
+    assert [item.fingerprint for item in result.gone] == [fingerprint]
+    assert result.orphaned_suppressions == (suppression,) and result.states == ()
+    inherent = dict(complete, **{FACTORY: {"status": NOT_EVALUATED, "required": True,
+                                           "reason": "factory-provenance-unproven"}})
+    result = classify((), frozenset({fingerprint}), (suppression,), previous, now, inherent)
+    assert result.gone == () and result.orphaned_suppressions == ()
+    assert [item.fingerprint for item in result.not_evaluated] == [fingerprint]
+    assert STATE_NEW not in {state for _, state in result.states}

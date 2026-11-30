@@ -1,0 +1,4 @@
+netops-askpass: the password was already requested for this connection
+operator@192.0.2.9: Permission denied (publickey,keyboard-interactive,password).
+netops-askpass: the password was already requested for this connection
+operator@192.0.2.9: Permission denied (publickey,password,keyboard-interactive).

@@ -32,7 +32,7 @@ class ConfigureGuidanceBoundary(unittest.TestCase):
             state = Path(temporary)
             (state / "gateway").mkdir(mode=0o700)
             (state / role).mkdir(mode=0o700, exist_ok=True)
-            settings = {"version": 1, "product_version": "1.0.13", "audit": {"mode": "local"}}
+            settings = {"version": 1, "product_version": "1.0.14", "audit": {"mode": "local"}}
             write_private(state / "gateway/config.json", json.dumps(settings).encode())
             before = {str(p.relative_to(state)): p.read_bytes() for p in state.rglob("*") if p.is_file()}
             errors, output = io.StringIO(), io.StringIO()
@@ -77,6 +77,8 @@ class ConfigureGuidanceBoundary(unittest.TestCase):
             ({"host": "syslog.example.invalid", "port": 0}, "Syslog port must be between 1 and 65535", {}),
             (b'{"host":"syslog.example.invalid","port":1e9999}', "Syslog port must be a decimal port number", {}),
             ({"host": "-invalid"}, "Invalid certificate DNS name", {}),
+            ({"host": "sys\u200blog.example.invalid"}, "Invalid certificate DNS name", {}),
+            ({"host": "syslog\x00.example.invalid"}, "Invalid certificate DNS name", {}),
             ({"host": "syslog.example.invalid", "ca_pem": self.leaf()}, "The supplied public certificate must be a CA", {}),
             (b"x" * 17, "Configuration exceeds supported size", {"maximum": 16}),
         ]
@@ -192,7 +194,7 @@ class ConfigureGuidanceBoundary(unittest.TestCase):
         uid = os.geteuid()
         with tempfile.TemporaryDirectory() as temporary:
             state = Path(temporary); (state / "gateway").mkdir(mode=0o700)
-            write_private(state / "gateway/config.json", json.dumps({"version": 1, "product_version": "1.0.13"}).encode())
+            write_private(state / "gateway/config.json", json.dumps({"version": 1, "product_version": "1.0.14"}).encode())
             lock = os.open(state / "gateway/instance.lock", os.O_RDWR | os.O_CREAT, 0o600)
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

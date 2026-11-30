@@ -148,6 +148,7 @@ EXPECTED = {
     "mcast_cache_summary": ("show mcast cache summary", (), False),
     "mirror": ("show mirror", (), False),
     "edp_neighbors": ("show edp", (), True),
+    "edp_ports": ("show edp ports all", (), True),
     "ports_description": ("show ports description", (), True),
     "ports_rx_errors": ("show ports rxerrors no-refresh", (), True),
     "ports_tx_errors": ("show ports txerrors no-refresh", (), True),

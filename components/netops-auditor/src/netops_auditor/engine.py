@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -7,7 +8,7 @@ from importlib import import_module
 from dataclasses import dataclass
 from pathlib import Path
 
-from .findings import CLASSES, EVIDENCE_TYPES, SEVERITIES, Finding, FingerprintError, checked_component
+from .findings import CLASSES, EVIDENCE_TYPES, SEVERITIES, Finding, FingerprintError, checked_component, fingerprint_of
 
 from .platforms import AuditContext, PLATFORMS, TAXONOMY, VISIBLE
 
@@ -108,16 +109,24 @@ def available_platforms(*, require_all=False):
         except (CatalogError, OSError) as error:
             if require_all:
                 raise
-            LOGGER.warning("Auditor catalog %s is unavailable: %s", platform, error)
+            reason = (error.strerror or type(error).__name__) if isinstance(error, OSError) else str(error)
+            LOGGER.warning("Auditor catalog %s is unavailable: %s", platform, reason)
             continue
         available.append(platform)
     return tuple(available)
 
 
 def load_catalog(platform: str) -> tuple:
+    return load_catalog_digest(platform)[0]
+
+
+def load_catalog_digest(platform: str) -> tuple:
+    """The rules of a catalog and the sha256 of the very bytes they were read from."""
     path = catalog_path(platform)
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        document = json.loads(data.decode("utf-8"))
     except FileNotFoundError:
         raise CatalogError("rules are unavailable for %s: catalog is missing" % platform) from None
     except (ValueError, RecursionError):
@@ -188,7 +197,7 @@ def load_catalog(platform: str) -> tuple:
             raise CatalogError("%s: check %s is not implemented" % (rule.id, rule.check))
         seen.add(rule.id)
         rules.append(rule)
-    return tuple(rules)
+    return tuple(rules), digest
 
 
 def _evidence(rule: Rule, raw: dict) -> tuple:
@@ -209,6 +218,10 @@ def _collect(tree, tenant: str, device: str, rules, policy=None, context=None) -
         else:
             arguments = (tree, policy) if rule.check in _CONTEXTUAL else (tree,)
         for hit in _CHECKS[rule.check](*arguments):
+            # A redacted display key can keep the identity of an existing offline finding.
+            identity_key = hit.get("identity_key")
+            identity = (None if identity_key is None else
+                        fingerprint_of(rule.id, rule.version, tenant, device, identity_key))
             findings.append(
                 Finding(
                     rule_id=rule.id,
@@ -221,6 +234,7 @@ def _collect(tree, tenant: str, device: str, rules, policy=None, context=None) -
                     section=hit["section"],
                     line=hit["line"],
                     evidence=_evidence(rule, hit.get("evidence", {})),
+                    identity_fingerprint=identity,
                 )
             )
     return findings

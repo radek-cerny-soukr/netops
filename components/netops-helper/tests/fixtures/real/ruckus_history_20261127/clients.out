@@ -1,0 +1,145 @@
+Current Active Clients:
+  Clients:
+    Mac Address= 00:00:5e:00:53:01
+    Host Name= host01
+    User/IP= 192.0.2.6
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:03
+    WLAN= ssid01
+    VLAN= 20
+    Channel= 11
+    Radio= 802.11gn
+    Signal= 68
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:04
+    Host Name= host02
+    User/IP= 192.0.2.9
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:03
+    WLAN= ssid01
+    VLAN= 20
+    Channel= 11
+    Radio= 802.11gn
+    Signal= 59
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:05
+    Host Name= host03
+    User/IP= 192.0.2.78
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:03
+    WLAN= ssid01
+    VLAN= 20
+    Channel= 11
+    Radio= 802.11gn
+    Signal= 41
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:06
+    Host Name= host04
+    User/IP= 192.0.2.10
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:03
+    WLAN= ssid01
+    VLAN= 20
+    Channel= 11
+    Radio= 802.11gn
+    Signal= 61
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:07
+    Host Name= host05
+    User/IP= 198.51.100.50
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:08
+    WLAN= ssid02
+    VLAN= 1
+    Channel= 56
+    Radio= 802.11ac
+    Signal= 39
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:09
+    Host Name= host06
+    User/IP= 198.51.100.42
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:08
+    WLAN= ssid02
+    VLAN= 1
+    Channel= 56
+    Radio= 802.11ac
+    Signal= 30
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:0a
+    Host Name= host07
+    User/IP= 198.51.100.52
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:08
+    WLAN= ssid02
+    VLAN= 1
+    Channel= 56
+    Radio= 802.11ac
+    Signal= 48
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:0b
+    Host Name= host08
+    User/IP= 192.0.2.40
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:03
+    WLAN= ssid01
+    VLAN= 20
+    Channel= 11
+    Radio= 802.11gn
+    Signal= 44
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:0c
+    Host Name= host09
+    User/IP= 198.51.100.14
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:08
+    WLAN= ssid02
+    VLAN= 1
+    Channel= 56
+    Radio= 802.11ac
+    Signal= 49
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:0d
+    Host Name= host10
+    User/IP= 198.51.100.60
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:08
+    WLAN= ssid02
+    VLAN= 1
+    Channel= 56
+    Radio= 802.11ac
+    Signal= 39
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:0e
+    Host Name= host11
+    User/IP= 198.51.100.70
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:08
+    WLAN= ssid02
+    VLAN= 1
+    Channel= 56
+    Radio= 802.11ac
+    Signal= 41
+    Status= Authorized
+  Clients:
+    Mac Address= 00:00:5e:00:53:0f
+    Host Name= host12
+    User/IP= 198.51.100.62
+    Access Point= 00:00:5e:00:53:02
+    BSSID= 00:00:5e:00:53:08
+    WLAN= ssid02
+    VLAN= 1
+    Channel= 56
+    Radio= 802.11ac
+    Signal= 30
+    Status= Authorized

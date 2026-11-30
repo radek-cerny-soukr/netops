@@ -195,7 +195,7 @@ def test_source_protection_and_unconfigured_vrf():
     assert absent.value.reason_codes == ["nxos_service_unsupported"]
 
 
-def test_untested_release_warns_for_services_and_save(tmp_path):
+def test_untested_release_runs_services_and_save(tmp_path):
     device = ServiceDevice(CASES[0])
     device.firmware = "9.3(11)"
     device.body = [line.replace("9.3(12)", device.firmware) for line in device.body]

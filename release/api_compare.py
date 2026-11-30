@@ -1,0 +1,615 @@
+#!/usr/bin/env python3
+"""Compare the MCP API of the previous release with a tree and list the documentation that names the changes.
+
+Two sources of the API:
+
+source (default)  static reading of the tool, prompt and server declarations of both trees without importing the
+                  product: every ``@mcp.tool`` of the Helper, Auditor and Admin servers (name, description, the
+                  parameters with their annotations, defaults and the module-level types they use, the return type
+                  and the decorator options), the Helper proxy's ``target_scope`` tool and the schema filter of the
+                  Helper bridge, the Helper prompts (only while the gateway registers them), the registrations made
+                  outside decorators (``add_tool``, ``add_middleware``, ``register`` and similar calls of the
+                  gateway, the worker, the prompts and the servers, with their enclosing conditions), the gateway
+                  instructions and the pinned FastMCP/MCP versions that produce the capabilities. The slot tools
+                  of a server (SLOT_TOOLS, registered only with their implementation, as the Admin changeset tools
+                  of 1.0.14) count as tools exactly when the tree holds their implementation file; the calls of
+                  their registrar (SLOT_REGISTRARS) are not a registration change. A schema produced
+                  by a dependency is not visible here. Reason codes of the product (including Auditor snapshot
+                  integrity reasons) are listed for the text review.
+captures          two complete verify_state MCP captures (``initialize`` with capabilities, ``tools/list`` without
+                  a continuation cursor and, when the server offers prompts, ``prompts/list``), as recorded by
+                  release/acceptance/upgrade-check.sh; this compares the exact served definitions, the capabilities
+                  and the instructions.
+
+The result lists added, removed and changed tools, prompts, server objects and reason codes; for each the README,
+docs and component docs lines that name it (for the one text review at the freeze, DK5), and the comparison with
+the reviewed declaration release/acceptance/api-changes-<from>-<to>.json of the target tree. A change of a tool,
+prompt, registration or (in the captures) of the served capabilities or instructions without a declaration is a
+FAIL; changed reason codes are listed for the text review (INFO). Until the freeze the tool reports (rc 0), with
+--enforce a FAIL gives rc 1; rc 2 = bad input.
+"""
+import argparse
+import ast
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path, PurePosixPath
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from git_tree import Tree, git, previous_version, release_tags  # noqa: E402
+
+SERVERS = (("helper", "components/netops-helper/src/netops_helper/server.py"),
+           ("auditor", "components/netops-auditor/src/netops_auditor/mcp_server.py"),
+           ("admin", "components/netops-admin/src/netops_admin/mcp_server.py"))
+PROXY = "components/netops-helper/src/netops_helper/proxy.py"
+WORKER = "src/netops/worker.py"
+PROMPTS = "src/netops/prompts.py"
+GATEWAY = "src/netops/gateway.py"
+LOCK = "requirements.lock"
+SNAPSHOT_SCHEMA = "netops-api-source/2"
+PROMPT_PREFIX = "prompt:"
+REASON_PREFIX = "reason:"
+REGISTRATION_PREFIX = "mcp:registration:"
+CAPABILITIES = "mcp:capabilities"
+INSTRUCTIONS = "mcp:instructions"
+HELPER_BRIDGE = "helper:bridge"
+# Calls that register or remove MCP objects or change what the server serves, outside the @mcp.tool decorators.
+REGISTRATION_CALLS = ("add_tool", "add_prompt", "add_resource", "add_resource_template", "add_template",
+                      "add_middleware", "mount", "import_server", "remove_tool", "remove_prompt", "tool", "prompt",
+                      "resource", "list_tools", "register")
+REGISTRATION_SOURCES = (("gateway", GATEWAY), ("worker", WORKER), ("prompts", PROMPTS), ("proxy", PROXY)) + SERVERS
+PRODUCT_SOURCES = ("src/netops", "components")
+REASON_KEYS = ("reason_codes", "reason_code", "reason", "integrity_reason")
+REASON_CODE = re.compile(r"^[a-z][a-z0-9_]*[a-z0-9]$")
+PINS = ("fastmcp", "mcp")
+DOC_PATTERNS = (re.compile(r"^README\.md$"), re.compile(r"^docs/.+\.md$"),
+                re.compile(r"^components/[^/]+/README\.md$"), re.compile(r"^components/[^/]+/docs/.+\.md$"))
+# History documents describe earlier releases; the text review covers the current documentation.
+DOC_HISTORY = ("docs/changelog-archive.md", "docs/release-history.md")
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _dump(node):
+    return ast.dump(node, include_attributes=False)
+
+
+def _docstring_free(function):
+    body = function.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+            and isinstance(body[0].value.value, str):
+        body = body[1:]
+    return _dump(ast.Module(body=body, type_ignores=[])) + _dump(function.args)
+
+
+def _assignments(module):
+    found = {}
+    for node in module.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        for target in targets:
+            if isinstance(target, ast.Name):
+                found[target.id] = node
+    return found
+
+
+def _resolve(expressions, assignments):
+    """Source of the module-level definitions that the expressions use, transitively."""
+    seen, pending, types = set(), list(expressions), {}
+    while pending:
+        node = pending.pop()
+        if node is None:
+            continue
+        for name in {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}:
+            if name in seen or name not in assignments:
+                continue
+            seen.add(name)
+            types[name] = ast.unparse(assignments[name])
+            pending.append(assignments[name])
+    return dict(sorted(types.items()))
+
+
+def _text(node, assignments):
+    if node is None:
+        return None
+    try:
+        return ast.literal_eval(node)
+    except ValueError:
+        if isinstance(node, ast.Name) and node.id in assignments and getattr(assignments[node.id], "value", None):
+            return _text(assignments[node.id].value, assignments)
+        return ast.unparse(node)
+
+
+def _tool_decorator(decorator):
+    target = decorator.func if isinstance(decorator, ast.Call) else decorator
+    return isinstance(target, ast.Attribute) and target.attr == "tool" and isinstance(target.value, ast.Name) \
+        and target.value.id == "mcp"
+
+
+def _definition(role, node, description, keywords, assignments):
+    arguments = node.args
+    positional = arguments.posonlyargs + arguments.args
+    defaults = [None] * (len(positional) - len(arguments.defaults)) + list(arguments.defaults)
+    pairs = list(zip(positional, defaults)) + list(zip(arguments.kwonlyargs, arguments.kw_defaults))
+    parameters, used = {}, [node.returns]
+    for argument, default in pairs:
+        annotation = argument.annotation
+        if annotation is not None and ast.unparse(annotation) == "Context":
+            continue  # injected by FastMCP, not part of the input schema
+        parameters[argument.arg] = digest([None if annotation is None else ast.unparse(annotation),
+                                          None if default is None else ast.unparse(default)])
+        used += [annotation, default]
+    options = {k: ast.unparse(v) for k, v in sorted(keywords.items()) if k not in ("name", "description")}
+    return {"source": role, "description": digest(description), "parameters": parameters,
+            "returns": digest(None if node.returns is None else ast.unparse(node.returns)),
+            "options": digest(options), "types": digest(_resolve(used, assignments))}
+
+
+def _literal(assignments, name, default):
+    node = assignments.get(name)
+    return default if node is None or getattr(node, "value", None) is None else ast.literal_eval(node.value)
+
+
+def _slot_implemented(path, read_text):
+    """Check the package's runtime ENTRY_POINTS contract against its module-level function definitions."""
+    package = read_text(path)
+    if package is None:
+        return False
+    entry_points = _literal(_assignments(ast.parse(package)), "ENTRY_POINTS", {})
+    if not entry_points:
+        return False
+    for module, names in entry_points.items():
+        source = read_text(str(PurePosixPath(path).with_name(module + ".py")))
+        if source is None:
+            return False
+        functions = {node.name for node in ast.parse(source).body
+                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        if not functions.issuperset(names):
+            return False
+    return True
+
+
+def server_tools(role, source, read_text=None):
+    """Read @mcp.tool declarations and each implemented slot in SLOT_TOOLS.
+
+    A slot maps a package's ENTRY_POINTS source path to a tuple of (tool name, function, description constant).
+    An implemented slot can replace an existing tool under the same name."""
+    module = ast.parse(source)
+    assignments = _assignments(module)
+    tools, functions = {}, {}
+    for node in module.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        functions[node.name] = node
+        decorators = [d for d in node.decorator_list if _tool_decorator(d)]
+        if not decorators:
+            continue
+        keywords = {k.arg: k.value for k in decorators[0].keywords} if isinstance(decorators[0], ast.Call) else {}
+        name = _text(keywords.get("name"), assignments) or node.name
+        description = _text(keywords["description"], assignments) if "description" in keywords else ast.get_docstring(node)
+        tools[name] = _definition(role, node, description, keywords, assignments)
+    for path, listed in sorted(_literal(assignments, "SLOT_TOOLS", {}).items()):
+        if read_text is None or not _slot_implemented(path, read_text):
+            continue
+        entries = getattr(assignments.get(listed), "value", None)
+        if not isinstance(entries, (ast.Tuple, ast.List)):
+            raise ValueError("slot %s names no tuple of tools" % listed)
+        for entry in entries.elts:
+            if not (isinstance(entry, ast.Tuple) and len(entry.elts) == 3 and isinstance(entry.elts[1], ast.Name)
+                    and entry.elts[1].id in functions):
+                raise ValueError("slot %s holds an entry other than (name, function, description)" % listed)
+            name = ast.literal_eval(entry.elts[0])
+            tools[name] = _definition(role, functions[entry.elts[1].id], _text(entry.elts[2], assignments), {},
+                                      assignments)
+    return tools
+
+
+def registrations(source):
+    """Registration calls outside decorators, each with the conditions and loops that enclose it.
+
+    The calls inside a slot registrar (SLOT_REGISTRARS of a server) register the slot tools, which server_tools
+    compares as tools when they are served; they are not counted again here."""
+    found = []
+    module = ast.parse(source)
+    registrars = set(_literal(_assignments(module), "SLOT_REGISTRARS", ()))
+
+    def visit(node, context):
+        decorators = {id(d) for d in getattr(node, "decorator_list", [])}
+        for field, value in ast.iter_fields(node):
+            for child in value if isinstance(value, list) else [value]:
+                if not isinstance(child, ast.AST) or id(child) in decorators:
+                    continue
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name in registrars \
+                        and node is module:
+                    continue
+                inner = context
+                if isinstance(node, ast.If) and field in ("body", "orelse"):
+                    inner = context + ["%s %s" % ("if" if field == "body" else "if not", ast.unparse(node.test))]
+                elif isinstance(node, (ast.For, ast.AsyncFor)) and field == "body":
+                    inner = context + ["for %s in %s" % (ast.unparse(node.target), ast.unparse(node.iter))]
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and field == "body":
+                    inner = context + ["in " + node.name]
+                if isinstance(child, ast.Call):
+                    target = child.func
+                    name = target.attr if isinstance(target, ast.Attribute) else getattr(target, "id", None)
+                    if name in REGISTRATION_CALLS:
+                        found.append(" / ".join(inner + [ast.unparse(child)]))
+                visit(child, inner)
+
+    visit(module, [])
+    return sorted(found)
+
+
+def prompts_registered(gateway):
+    """True when the gateway calls register() of the prompts module (directly or as prompts.register)."""
+    module = ast.parse(gateway)
+    imported = any(isinstance(n, ast.ImportFrom) and (n.module or "").endswith("prompts")
+                   and any(a.name == "register" for a in n.names) for n in ast.walk(module))
+    for node in ast.walk(module):
+        if isinstance(node, ast.Call):
+            target = node.func
+            if isinstance(target, ast.Name) and target.id == "register" and imported:
+                return True
+            if isinstance(target, ast.Attribute) and target.attr == "register" \
+                    and isinstance(target.value, ast.Name) and target.value.id == "prompts":
+                return True
+    return False
+
+
+def _strings(node, assignments, seen=()):
+    """String constants of an expression (dict values, not keys), module-level names resolved."""
+    if isinstance(node, ast.Constant):
+        return [node.value] if isinstance(node.value, str) else []
+    if isinstance(node, ast.Name):
+        value = getattr(assignments.get(node.id), "value", None)
+        return _strings(value, assignments, seen + (node.id,)) if value is not None and node.id not in seen else []
+    found = []
+    for field, value in ast.iter_fields(node):
+        if isinstance(node, ast.Dict) and field == "keys":
+            continue
+        for child in value if isinstance(value, list) else [value]:
+            if isinstance(child, ast.AST):
+                found += _strings(child, assignments, seen)
+    return found
+
+
+def reason_codes(tree):
+    """Find reason codes as string constants or module constants in arguments, variables and keys in REASON_KEYS.
+
+    Auditor's snapshot integrity reason is serialized as the finding's evidence reason.
+    """
+    codes = set()
+    for prefix in PRODUCT_SOURCES:
+        for path, data in tree.walk(prefix, ".py").items():
+            if "/tests/" in "/" + path or not ("/src/" in "/" + path):
+                continue
+            try:
+                module = ast.parse(data.decode("utf-8"))
+            except (SyntaxError, UnicodeDecodeError):
+                raise ValueError("%s: %s is not readable Python" % (tree.label, path))
+            assignments = _assignments(module)
+            for node in ast.walk(module):
+                values = []
+                if isinstance(node, ast.keyword) and node.arg in REASON_KEYS:
+                    values.append(node.value)
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None and any(
+                        isinstance(t, ast.Name) and t.id in REASON_KEYS
+                        for t in (node.targets if isinstance(node, ast.Assign) else [node.target])):
+                    values.append(node.value)  # reason = "..." before reason_codes=[reason]
+                elif isinstance(node, ast.Dict):
+                    values += [v for k, v in zip(node.keys, node.values)
+                               if isinstance(k, ast.Constant) and k.value in REASON_KEYS]
+                for value in values:
+                    codes.update(code for code in _strings(value, assignments) if REASON_CODE.match(code))
+    return sorted(codes)
+
+
+def _function(module, name, cls=None):
+    for node in ast.walk(module):
+        if cls is not None and isinstance(node, ast.ClassDef) and node.name == cls:
+            return _function(node, name)
+        if cls is None and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return node
+    return None
+
+
+def snapshot(tree):
+    api = {}
+    for role, path in SERVERS:
+        source = tree.text(path)
+        if source is None:
+            raise ValueError("%s: %s is missing" % (tree.label, path))
+        for name, definition in server_tools(role, source, read_text=tree.text).items():
+            if name in api:
+                raise ValueError("%s: tool %s is declared twice" % (tree.label, name))
+            api[name] = definition
+    proxy = tree.text(PROXY)
+    if proxy is not None:
+        module = ast.parse(proxy)
+        scope = _function(module, "_target_scope_tool", cls="Proxy")
+        if scope is not None:
+            api["target_scope"] = {"source": "helper-proxy", "definition": digest(_docstring_free(scope))}
+        private = _assignments(module).get("PRIVATE_ARGUMENTS")
+        worker = tree.text(WORKER)
+        bridge = _function(ast.parse(worker), "tools", cls="HelperBridge") if worker else None
+        if private is not None or bridge is not None:
+            api[HELPER_BRIDGE] = {"source": "helper-bridge", "definition": digest(
+                [None if private is None else ast.unparse(private), None if bridge is None else _docstring_free(bridge)])}
+    gateway = tree.text(GATEWAY)
+    prompts = tree.text(PROMPTS)
+    if prompts is not None and (gateway is None or prompts_registered(gateway)):
+        module = ast.parse(prompts)
+        listed = _assignments(module).get("PROMPTS")
+        signature = _function(module, "prompt")
+        signature = digest(None if signature is None else _dump(signature.args))
+        for name, title, description in (ast.literal_eval(listed.value) if listed is not None else ()):
+            api[PROMPT_PREFIX + name] = {"source": "gateway", "description": digest([title, description]),
+                                         "parameters": signature}
+    for role, path in REGISTRATION_SOURCES:
+        source = tree.text(path)
+        if source is not None:
+            api[REGISTRATION_PREFIX + role] = {"source": "registration", "definition": digest(registrations(source))}
+    for code in reason_codes(tree):
+        api[REASON_PREFIX + code] = {"source": "reason-code"}
+    if gateway is not None:
+        for node in ast.walk(ast.parse(gateway)):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "FastMCP" and node.args \
+                    and isinstance(node.args[0], ast.Constant) and node.args[0].value == "NetOps":
+                options = {k.arg: ast.unparse(k.value) for k in node.keywords if k.arg != "version"}
+                api[INSTRUCTIONS] = {"source": "gateway", "definition": digest(options)}
+    lock = tree.text(LOCK) or ""
+    pins = {name: (re.search(r"(?m)^%s==([^\s\\]+)" % re.escape(name), lock) or [None, None])[1] for name in PINS}
+    api[CAPABILITIES] = {"source": "dependencies", "pins": pins}
+    return {"schema": SNAPSHOT_SCHEMA, "ref": tree.label, "commit": tree.commit, "version": tree.version(),
+            "api": dict(sorted(api.items()))}
+
+
+def _changed_parts(before, after):
+    parts = []
+    for key in sorted(set(before) | set(after)):
+        if key == "source" or before.get(key) == after.get(key):
+            continue
+        if isinstance(before.get(key), dict) and isinstance(after.get(key), dict):
+            a, b = before[key], after[key]
+            detail = ["+" + n for n in sorted(set(b) - set(a))] + ["-" + n for n in sorted(set(a) - set(b))] + \
+                     ["~" + n for n in sorted(set(a) & set(b)) if a[n] != b[n]]
+            parts.append("%s(%s)" % (key, " ".join(detail)) if key != "pins" else "%s(%s)" % (key, ", ".join(
+                "%s %s -> %s" % (n, a.get(n), b.get(n)) for n in sorted(set(a) | set(b)) if a.get(n) != b.get(n))))
+        else:
+            parts.append(key)
+    return parts
+
+
+def compare(before, after):
+    old, new = before["api"], after["api"]
+    changes = []
+    for name in sorted(set(old) | set(new)):
+        if name not in old:
+            changes.append({"object": name, "kind": "added", "parts": []})
+        elif name not in new:
+            changes.append({"object": name, "kind": "removed", "parts": []})
+        elif old[name] != new[name]:
+            changes.append({"object": name, "kind": "definition", "parts": _changed_parts(old[name], new[name])})
+    return changes
+
+
+def capture_snapshot(path):
+    """API objects of a complete verify_state MCP capture with their exact definitions.
+
+    Complete means: initialize with capabilities, tools/list with a tools list and, when the capabilities offer
+    prompts, prompts/list with a prompts list. A continuation cursor makes tools/list incomplete."""
+    sys.path.insert(0, str(HERE / "acceptance"))
+    from verify_state import tool_definitions
+    capture = json.loads(Path(path).read_text(encoding="utf-8"))
+    calls = capture.get("calls") if isinstance(capture, dict) else None
+    result = lambda method: (((calls or {}).get(method) or {}).get("reply") or {}).get("result")
+    initialize = result("initialize")
+    if not isinstance(initialize, dict) or not isinstance(initialize.get("capabilities"), dict):
+        raise ValueError("%s is not a complete capture: initialize has no capabilities" % path)
+    tools = result("tools/list")
+    if not isinstance(tools, dict) or not isinstance(tools.get("tools"), list):
+        raise ValueError("%s is not a complete capture: tools/list has no tools list" % path)
+    if "nextCursor" in tools:
+        raise ValueError("%s is not a complete capture: tools/list has a nextCursor" % path)
+    if "prompts" in initialize["capabilities"] and not isinstance((result("prompts/list") or {}).get("prompts"), list):
+        raise ValueError("%s is not a complete capture: the server offers prompts, but prompts/list is missing" % path)
+    found = tool_definitions(capture)
+    if not any(not name.startswith((PROMPT_PREFIX, "mcp:")) for name in found):
+        raise ValueError("%s has no tools/list result" % path)
+    if "instructions" in initialize:
+        found[INSTRUCTIONS] = {"instructions": initialize["instructions"]}
+    return {"schema": "verify_state-capture", "ref": str(path), "commit": None, "version": None, "api": found}
+
+
+def compare_captures(before, after):
+    sys.path.insert(0, str(HERE / "acceptance"))
+    from verify_state import pointer_diff
+    changes = []
+    old, new = before["api"], after["api"]
+    for name in sorted(set(old) | set(new)):
+        if name not in old or name not in new:
+            changes.append({"object": name, "kind": "added" if name not in old else "removed", "parts": []})
+            continue
+        diff = pointer_diff(old[name], new[name])
+        parts = ["%s %s" % (field.split("_")[0], pointer) for field, pointers in diff.items() for pointer in pointers]
+        if parts:
+            changes.append({"object": name, "kind": "definition", "parts": parts})
+    return changes
+
+
+def documentation(tree):
+    if tree.ref is None:
+        names = [str(p.relative_to(tree.root)) for p in tree.root.rglob("*.md")
+                 if ".git" not in p.parts and p.is_file()]
+    else:
+        names = git(tree.root, "ls-tree", "-r", "--name-only", tree.commit).splitlines()
+    names = sorted(n for n in names if n not in DOC_HISTORY and any(p.match(str(PurePosixPath(n))) for p in DOC_PATTERNS))
+    return {n: (tree.text(n) or "").splitlines() for n in names}
+
+
+def mentions(name, docs, notes):
+    """path:line of every documentation line that names the object, the release notes included."""
+    plain = name.split(":", 1)[1] if name.startswith((PROMPT_PREFIX, REASON_PREFIX)) else name
+    if name.startswith("mcp:") or name == HELPER_BRIDGE:
+        return []
+    pattern = re.compile(r"(?<![\w-])%s(?![\w-])" % re.escape(plain))
+    found = []
+    for path, lines in list(docs.items()) + list(notes.items()):
+        found += ["%s:%d" % (path, number) for number, line in enumerate(lines, 1) if pattern.search(line)]
+    return found
+
+
+def declaration(tree, path, old_version, new_version):
+    path = path or "release/acceptance/api-changes-%s-%s.json" % (old_version, new_version)
+    text = tree.text(path) if not Path(path).is_absolute() else Path(path).read_text(encoding="utf-8")
+    if text is None:
+        return path, None
+    document = json.loads(text)
+    if not isinstance(document, dict) or not isinstance(document.get("changes"), list):
+        raise ValueError("%s is not an API change declaration" % path)
+    entries = {}
+    for item in document["changes"]:
+        if isinstance(item, dict):
+            key = item.get("tool"), item.get("kind")
+            entries.setdefault(key, []).append(item)
+    return path, entries
+
+
+def check_declaration(changes, declared, path, captures=False):
+    """Rows for the changes against a declaration keyed by (tool, kind).
+
+    In the source comparison the Helper bridge and the instructions reach the served API only through tools/list
+    or initialize and a pin change only may change the capabilities: the captures decide (INFO). In the
+    comparison of captures every served change, capabilities and instructions included, must be declared.
+    The capability declaration must match the added, removed and changed JSON pointers of the capture."""
+    reasons = [("INFO", "reason code %s %s; review the documentation that names it: %s" % (
+        change["object"][len(REASON_PREFIX):], change["kind"],
+        ", ".join(change.get("documentation") or []) or "not named in README, docs or the release notes"))
+        for change in changes if change["object"].startswith(REASON_PREFIX)]
+    changes = [c for c in changes if not c["object"].startswith(REASON_PREFIX)]
+    return _declaration_rows(changes, declared, path, captures) + reasons
+
+
+def _capability_rows(parts, entries, path):
+    observed = {"added_keys": set(), "removed_keys": set(), "changed_keys": set()}
+    for part in parts:
+        action, pointer = part.split(" ", 1)
+        observed[action + "_keys"].add(pointer)
+    rows = []
+    for field, pointers in observed.items():
+        field_type = list if field == "removed_keys" else dict
+        fields = [entry[field] for entry in entries if field in entry]
+        if any(not isinstance(value, field_type) or not all(isinstance(pointer, str) for pointer in value)
+               for value in fields):
+            rows.append(("FAIL", "%s has invalid %s in %s" % (CAPABILITIES, field, path)))
+            continue
+        listed = {pointer for value in fields for pointer in value}
+        missing, extra = sorted(pointers - listed), sorted(listed - pointers)
+        if missing:
+            rows.append(("FAIL", "%s changed at %s, not named in %s of %s" % (
+                CAPABILITIES, ", ".join(missing), field, path)))
+        if extra:
+            rows.append(("FAIL", "%s has no changes at %s as declared in %s of %s" % (
+                CAPABILITIES, ", ".join(extra), field, path)))
+    return rows
+
+
+def _declaration_rows(changes, declared, path, captures):
+    rows = []
+    if declared is None:
+        if changes:
+            rows.append(("FAIL", "%d API changes but no declaration %s" % (len(changes), path)))
+        return rows
+    for change in changes:
+        name, kind = change["object"], change["kind"]
+        if not captures and name in (HELPER_BRIDGE, INSTRUCTIONS):
+            continue  # reaches the served API only through tools/list or initialize; the capture decides
+        if not captures and name == CAPABILITIES:
+            if (CAPABILITIES, "definition") not in declared:
+                rows.append(("INFO", "%s: dependency pins changed (%s); the upgrade-check capture decides whether "
+                             "the served capabilities change" % (name, ", ".join(change["parts"]))))
+            continue
+        if (name, kind) not in declared:
+            rows.append(("FAIL", "%s %s is not declared in %s" % (name, kind, path)))
+        elif captures and name == CAPABILITIES and kind == "definition":
+            entries = declared[name, kind] if isinstance(declared, dict) else ()
+            if isinstance(entries, dict):
+                entries = (entries,)
+            rows += _capability_rows(change["parts"], entries, path)
+    changed = {(c["object"], c["kind"]) for c in changes}
+    for name, kind in sorted(declared, key=lambda item: (str(item[0]), str(item[1]))):
+        if kind in ("added", "definition", "removed") and (name, kind) not in changed:
+            rows.append(("INFO", "%s %s is declared, but the compared source shows no such change; the MCP capture "
+                         "of upgrade-check decides" % (name, kind)))
+    return rows
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", default=str(HERE.parent), help="Git repository")
+    parser.add_argument("--from-ref", help="previous release (default: tag of the previous version)")
+    parser.add_argument("--to-ref", help="default: the working tree")
+    parser.add_argument("--from-snapshot", help="API snapshot written by --write-snapshot")
+    parser.add_argument("--captures", nargs=2, metavar=("BEFORE", "AFTER"), help="verify_state MCP captures")
+    parser.add_argument("--declaration", help="default: release/acceptance/api-changes-<from>-<to>.json of the tree")
+    parser.add_argument("--output", help="write the JSON result")
+    parser.add_argument("--write-snapshot", help="also write the API snapshot of the target tree")
+    parser.add_argument("--enforce", action="store_true", help="blocking mode from the freeze: rc 1 on FAIL")
+    args = parser.parse_args(argv)
+    try:
+        tree = Tree(args.root, args.to_ref)
+        to_version = tree.version()
+        if args.captures:
+            before, after = (capture_snapshot(path) for path in args.captures)
+            changes = compare_captures(before, after)
+            from_version = previous_version(args.root, to_version) if to_version else None
+        else:
+            if args.from_snapshot:
+                before = json.loads(Path(args.from_snapshot).read_text(encoding="utf-8"))
+                if before.get("schema") != SNAPSHOT_SCHEMA:
+                    raise ValueError("%s is not a %s snapshot" % (args.from_snapshot, SNAPSHOT_SCHEMA))
+            else:
+                ref = args.from_ref or release_tags(args.root).get(previous_version(args.root, to_version) or "")
+                if ref is None:
+                    raise ValueError("no previous release tag; give --from-ref")
+                before = snapshot(Tree(args.root, ref))
+            after = snapshot(tree)
+            changes = compare(before, after)
+            from_version = before.get("version")
+            if args.write_snapshot:
+                Path(args.write_snapshot).write_text(json.dumps(after, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        docs = documentation(tree)
+        notes_path = "release/notes-%s.md" % to_version
+        notes = {notes_path: (tree.text(notes_path) or "").splitlines()} if tree.text(notes_path) else {}
+        for change in changes:
+            change["documentation"] = mentions(change["object"], docs, notes)
+        path, declared = declaration(tree, args.declaration, from_version, to_version)
+        rows = check_declaration(changes, declared, path, captures=bool(args.captures))
+    except (OSError, ValueError, SyntaxError, KeyError) as error:
+        print("api_compare=ERROR %s: %s" % (type(error).__name__, error))
+        return 2
+    for change in changes:
+        where = change["documentation"]
+        shown = ", ".join(where[:12]) + (" (+%d more)" % (len(where) - 12) if len(where) > 12 else "")
+        print("api_compare: %s %s%s; documentation: %s" % (
+            change["kind"].upper(), change["object"], " " + "; ".join(change["parts"]) if change["parts"] else "",
+            shown or "not named in README, docs or the release notes"))
+    for status, detail in rows:
+        print("api_compare: %s %s" % (status, detail))
+    failed = any(status == "FAIL" for status, _ in rows)
+    if args.output:
+        Path(args.output).write_text(json.dumps({
+            "from": from_version, "to": to_version, "tree": tree.label, "declaration": path,
+            "changes": changes, "checks": [{"status": s, "detail": d} for s, d in rows]},
+            indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+    print("api_compare=%s from=%s to=%s tree=%s changes=%d mode=%s" % (
+        "FAIL" if failed else "PASS", from_version, to_version, tree.label, len(changes),
+        "enforce" if args.enforce else "report"))
+    return 1 if failed and args.enforce else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

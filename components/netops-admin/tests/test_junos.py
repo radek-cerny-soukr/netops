@@ -78,7 +78,7 @@ def test_snapshot_of_the_lab_configuration():
     entries = snapshot.entries("vlan-membership")
     assert entries["ge-0/0/2"].attributes == {"access-vlan": "default"}
     assert entries["ge-0/0/1"].attributes == {"access-vlan": "D20"}
-    # 1.0.12 JUNOS-VLAN-ADMIN (J07): a trunk lists its mode and tagged VLANs instead of nothing
+    # Junos vlan admin (J07): a trunk lists its mode and tagged VLANs instead of nothing
     assert entries["ge-0/0/0"].attributes == {"mode": "trunk", "trunk-vlans": "D10 D20"}
     assert entries["ge-0/0/0"].unsupported == []
     assert snapshot.entries("interface")["ge-0/0/2"].attributes == {}
@@ -179,7 +179,7 @@ def test_enabling_a_disabled_trunk_is_refused_in_the_plan():
 
 
 def test_shared_configuration_of_the_port_is_outside_the_profile():
-    # 1.0.12 JUNOS-VLAN-ADMIN (JP12): an inherited description, a deactivated statement and apply-groups-except are refused;
+    # Junos vlan admin (JP12): an inherited description, a deactivated statement and apply-groups-except are refused;
     # inheritance that does not touch the description (an empty interface-range, a group that is not applied)
     # no longer blocks the description of the port
     for extra in ("set interfaces interface-range access member ge-0/0/2\n"
@@ -661,11 +661,11 @@ def test_doctor_is_ready_after_enrollment(tmp_path):
                                     "static-route": "create update delete", "irb": "create update delete",
                                     "vrrp": "create update delete",
                                     **{table: "create update delete" for table in (*junos.routing.TABLES, *junos.fltr.TABLES)},
-                                    "poe": readiness.unmeasured("update"),
-                                    "inline-power": readiness.unmeasured("poe-cycle"),
-                                    "port-bounce": "port-bounce",
+                                    "poe": "update",
+                                    "inline-power": "poe-cycle (one-shot, without a safeguard)",
+                                    "port-bounce": "port-bounce (one-shot, without a safeguard)",
                                     "lag": "create update delete", "rstp": "update", "rstp-interface": "update",
-                                    **{table: readiness.unmeasured("create update delete") for table in junos.srx.TABLES},
+                                    **{table: "create update delete" for table in junos.srx.TABLES},
                                     **{table: "create update delete" for table in junos.dhcp.TABLES}}
 
 
@@ -1088,7 +1088,7 @@ def _returned_at_once(device, record):
 
 
 def test_a_failed_read_after_the_change_commit_adopts_it_and_returns_at_once(tmp_path):
-    # review finding 1 (a): the read of safeguard_rearmed fails once after the own change commit; before the
+    #  (a): the read of safeguard_rearmed fails once after the own change commit; before the
     # immediate return show system commit is read again, the change row right above the own safeguard row (own change
     # comment, write account, rollback pending) becomes the head and the inverse is committed at once
     device = FakeJunos()
@@ -1119,7 +1119,7 @@ def test_failed_junos_change_head_reread_leaves_the_return_to_its_timer(tmp_path
 
 
 def test_a_failed_exit_after_the_change_commit_adopts_it_and_returns_at_once(tmp_path):
-    # review finding 1 (b): the connection fails on exit configuration-mode after the change commit answered
+    #  (b): the connection fails on exit configuration-mode after the change commit answered
     # commit complete; the change counts as failed, its commit is adopted as the head and returned by the inverse
     from netops_admin.access import AccessError
 
@@ -1144,7 +1144,7 @@ def test_a_failed_exit_after_the_change_commit_adopts_it_and_returns_at_once(tmp
 
 @pytest.mark.parametrize("landing", ["foreign-above-change", "other-user-change-comment", "own-account-foreign"])
 def test_a_foreign_commit_above_the_safeguard_is_never_adopted(tmp_path, landing):
-    # review finding 1 (c): after the failed read anything else than exactly the own change row right above
+    #  (c): after the failed read anything else than exactly the own change row right above
     # the own safeguard row (a foreign commit confirmed above the change, a netops-change row of another user, a
     # foreign comment of the write account) is never adopted: no immediate return, the timer returns
     from netops_admin.access import AccessError

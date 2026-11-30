@@ -1,0 +1,80 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": ["passwd-time"],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": true,
+  "table": "user local",
+  "ops": [
+    "create",
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,34}$",
+  "attributes": {
+    "type": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^password$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "status": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^(enable|disable)$",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "default": "enable"
+    },
+    "passwd-ref": {
+      "type": "secret-ref",
+      "writes": "passwd",
+      "length": [
+        8,
+        128
+      ],
+      "alphabet": "fortios-printable",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "rollback_evidence": "Create of a local password user outside all groups under the timed safeguard, read back by the check account; undo removes the created user. The readback accepts the generated passwd-time field.",
+  "measured_evidence": [
+    {
+      "change_id": "7893a0a28d1a8ab173a4c788f540e664",
+      "date": "2026-11-28",
+      "device": "fg60f",
+      "lab": true,
+      "operations": [
+        "apply"
+      ],
+      "plan_sha256": "c555211695622ac16cb2b780537232d5c5110e903193ff92ebaf649c07035ad4",
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744"
+    },
+    {
+      "change_id": "6081a9d0a17ab8b572b1884389316723",
+      "date": "2026-11-28",
+      "device": "fg60f",
+      "lab": true,
+      "operations": [
+        "undo"
+      ],
+      "plan_sha256": "74c02d27427f1af5d78f53fca3e04408ec853e230dcc3afdbf76dc3d639c2284",
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744"
+    }
+  ]
+}

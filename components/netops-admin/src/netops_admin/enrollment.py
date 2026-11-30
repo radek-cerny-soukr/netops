@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
+import re
 import secrets
 from dataclasses import asdict
 from importlib import resources
 
-from netops_admin import audit, engine
+from netops_admin import admin_accounts, audit, engine
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
 PROTOCOL = "netops-enrollment/1"
+ONESHOT_PROTOCOL = "netops-fortios-oneshot-enrollment/1"
+ONESHOT_SCOPE = "fortiswitch-oneshot"
 PROBE_PREFIX = "netops-enroll-"
 # the object the self-test changes and leaves unconfirmed: FortiOS creates an address with the probe network,
 # ExtremeXOS a VLAN with the probe tag, EOS, IOS, IOS XE and NX-OS set the description of the probe interface (their
@@ -23,39 +27,131 @@ PROBES = {
     "iosxe": lambda key, probe: ("interface", "update", {"description": key}),
     "nxos": lambda key, probe: ("interface", "update", {"description": key}),
     "junos": lambda key, probe: ("interface", "update", {"description": key}),
-    # 1.0.12 wireless wlans: Unleashed creates the selected WLAN named by the probe, disabled, and returns it in the same run
+    # wireless wlans: Unleashed creates the selected WLAN named by the probe, disabled, and returns it in the same run
     "ruckus": lambda key, probe: ("wlan", "create", {"ssid": probe, "service": "disabled"}),
 }
 # platforms whose probe argument names the interface whose description the self-test changes
 INTERFACE_PROBES = ("eos", "ios", "iosxe", "nxos", "junos", "ruckus")
 
 
-def binding(device, accounts, firmware, config):
+def binding(device, accounts, firmware, config, *, legacy_fortios=False):
     fields = asdict(device)
     # The existing fingerprint already binds this public key.
     fields.pop("host_key", None)
+    for name in ("management_sources", "rescue_admin"):
+        if fields[name] is None:
+            fields.pop(name)
     profiles = resources.files("netops_admin") / "profiles"
     profile_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                      for p in profiles.iterdir() if p.name.endswith(".json")}
-    value = {"protocol": PROTOCOL, "device": fields, "accounts": accounts, "firmware": firmware,
+                      for p in profiles.iterdir() if p.name.endswith(".json")
+                      and ((device.platform == "fortios" and not legacy_fortios)
+                           or p.name != "fortios-admin-trusthost.json")}
+    value = {"protocol": PROTOCOL, "device": fields, "accounts": admin_accounts.account_hash(accounts), "firmware": firmware,
              "profiles": profile_hashes, "notify": None if config.notify is None else asdict(config.notify),
              "export_status_file": config.export_status_file}
+    if device.platform == "fortios" and not legacy_fortios:
+        value["fp_version"] = 2
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def require(runtime, device, accounts, firmware):
+def require(runtime, device, accounts, firmware, *, migrate=False, oneshot_proof=None):
     certificate = runtime.store.enrollment(device.name)
-    if not certificate or certificate.get("protocol") != PROTOCOL or certificate.get("binding") != binding(
-        device, accounts, firmware, runtime.config
-    ):
-        raise Rejected(["a successful enroll self-test is required for this device, build and configuration"], reason_codes=["enrollment_required"])
+    current = binding(device, accounts, firmware, runtime.config)
+    if certificate and certificate.get("protocol") == PROTOCOL:
+        if certificate.get("binding") == current:
+            return
+        if isinstance(accounts, admin_accounts.Fingerprints) and "fp_version" not in certificate:
+            baseline = runtime.store.baseline_document(device.name)
+            if (baseline and admin_accounts.match(baseline, accounts)
+                    and device.management_sources is None and device.rescue_admin is None
+                    and certificate.get("binding") == binding(device, accounts.legacy, firmware, runtime.config,
+                                                               legacy_fortios=True)):
+                if migrate:
+                    runtime.audit.event("administrative", device=device.name, action="enrollment_migrated",
+                                        reason_characters=0, change_id=certificate.get("change_id"), once=True)
+                    runtime.store.save_enrollment(device.name, {**certificate, "binding": current, "fp_version": 2})
+                return
+    if oneshot_proof is not None:
+        scoped = runtime.store.enrollment(device.name, oneshot=True)
+        if scoped and scoped.get("protocol") == ONESHOT_PROTOCOL and scoped.get("binding") == oneshot_proof():
+            return
+    raise Rejected(["a successful enroll self-test is required for this device, build and configuration"],
+                   reason_codes=["enrollment_required"])
 
 
-def run(runtime, device_name, probe):
+def verify_oneshot(runtime, device, access, text, accounts, firmware):
+    from netops_admin import fortios, privileges
+    from netops_admin.access import fortios_version_record
+
+    def identity(status):
+        version = fortios_version_record(status)
+        serial = re.findall(r"(?m)^Serial-Number:[ \t]+([A-Z0-9]{12,17})[ \t]*\r?$", status)
+        vdom = re.findall(r"(?m)^Current virtual domain:[ \t]+(\S+)[ \t]*\r?$", status)
+        if not version or "%s build%s" % version[1:] != firmware or len(serial) != 1 or vdom != ["root"]:
+            raise Rejected(["the FortiOS controller identity, firmware or root VDOM could not be verified"],
+                           reason_codes=["enrollment_identity_unverified"])
+        return version, serial[0]
+
+    snapshot = fortios.Snapshot(text)
+    paths = {}
+    for address in dict.fromkeys((device.address, device.check_address or device.address)):
+        try:
+            ipaddress.IPv4Address(address)
+        except ValueError:
+            holder = None
+        else:
+            holder = fortios.management_interface(snapshot, address)
+        if holder is None or "ssh" not in holder[1].values("allowaccess"):
+            raise Rejected(["configure the pinned management IPv4 address in Admin address and, if used,"
+                            " check_address; each must be configured on exactly one interface with SSH access"],
+                           reason_codes=["enrollment_management_path_unverified"])
+        paths[address] = holder[0]
+    write_identity = identity(access.query(fortios.QUERY_CLOCK))
+    if (access.credential.login == access.check_credential.login
+            or write_identity != identity(access.check_query(fortios.QUERY_CLOCK))):
+        raise Rejected(["distinct pinned write and check logins must see the same FortiOS controller"],
+                       reason_codes=["enrollment_identity_unverified"])
+    privileges.fortios_oneshot_write(access)
+    payload = [ONESHOT_PROTOCOL, binding(device, accounts, firmware, runtime.config), accounts.trust,
+               access.credential.login, access.check_credential.login, write_identity, paths]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(), paths
+
+
+def _run_oneshot(runtime, device):
+    from netops_admin import execute, readiness
+
+    with runtime.store.lock(device.name), execute._target_lock(device):
+        report, proof = readiness.oneshot_report(runtime, device, enrolling=True)
+        if not report["ready"]:
+            return {**report, "enrollment": "refused"}
+        identifier = secrets.token_hex(16)
+        notice = {"result": "enrollment-preflight", "device": device.name, "change_id": identifier,
+                  "reason": "FortiSwitch one-shot enrollment", "plan": {"op": "enroll", "table": ONESHOT_SCOPE,
+                                                                       "key": device.name}}
+        try:
+            delivered = runtime.notifier(notice) if runtime.notifier is not None else None
+        except Exception:
+            delivered = None
+        if delivered != "sent":
+            return {**report, "enrollment": "refused", "ready": False, "reason_codes": ["notification_unavailable"]}
+        runtime.audit.event("administrative", device=device.name, action="oneshot_enrollment_verified",
+                            reason_characters=0, change_id=identifier)
+        runtime.store.save_enrollment(device.name, {
+            "protocol": ONESHOT_PROTOCOL, "binding": proof, "firmware": report["firmware"], "fp_version": 2,
+            "change_id": identifier, "completed_at": audit.now_utc(),
+        }, oneshot=True)
+        return {**report, "enrollment": "valid", "notification": "sent", "change_id": identifier}
+
+
+def run(runtime, device_name, probe, *, oneshot=False):
     from netops_admin import execute
     device = runtime.config.devices.get(device_name)
     if device is None:
         raise Rejected(["device is not configured"])
+    if oneshot:
+        if probe is not None:
+            raise Rejected(["choose --oneshot or --probe"])
+        return _run_oneshot(runtime, device)
     if device.schema is not None:
         from netops_admin import schema_runtime
         from netops_admin.schema_request import Transaction
@@ -123,14 +219,16 @@ def complete(runtime, device, access, record):
             or plan["op"] == "update" else None
         if observed != expected:
             raise Rejected(["the check account still sees the enrollment probe"])
-        accounts = adapter.accounts_check(access, device, text)
-        if accounts != record["accounts"] or not adapter.safeguard_absent(access, record):
+        accounts = admin_accounts.observe(runtime, adapter, access, device, text)
+        if not admin_accounts.match(record, accounts) or not adapter.safeguard_absent(access, record):
             raise Rejected(["enrollment identities or safeguard cleanup changed"])
     except Exception:
         runtime.store.block(device.name, record["change_id"], "enrollment verification")
         raise Rejected(["the enrollment result could not be verified; the device is blocked"]) from None
     certificate = {"protocol": PROTOCOL, "binding": binding(device, accounts, plan["firmware"], runtime.config),
                    "firmware": plan["firmware"], "change_id": record["change_id"], "completed_at": audit.now_utc()}
+    if isinstance(accounts, admin_accounts.Fingerprints):
+        certificate["fp_version"] = 2
     runtime.store.save_enrollment(device.name, certificate)
     record["enrollment"] = "valid"
     runtime.store.save(record)

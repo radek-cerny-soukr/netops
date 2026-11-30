@@ -1,0 +1,66 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": true,
+  "table": "user group",
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,34}$",
+  "attributes": {
+    "member": {
+      "type": "name-list",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "group-type": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^firewall$",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "default": "firewall"
+    }
+  },
+  "rollback_evidence": "Create of an unreferenced firewall user group of existing members under the timed safeguard, read back by the check account; undo returns it to absence.",
+  "measured_evidence": [
+    {
+      "change_id": "1c26cd75804d2bcb963c8bae2cc44931",
+      "date": "2026-11-28",
+      "device": "fg60f",
+      "lab": true,
+      "operations": [
+        "apply"
+      ],
+      "plan_sha256": "776fe5db5d906e1b458e5142088267741b4f53691a7d266821b161033ca6a36c",
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744"
+    },
+    {
+      "change_id": "ac658345703cc9fd3873f5022820d62b",
+      "date": "2026-11-28",
+      "device": "fg60f",
+      "lab": true,
+      "operations": [
+        "undo"
+      ],
+      "plan_sha256": "6af300fcb0bae35e8ca029be282fd15d5f9611a4d29e947cf935aa246b45e735",
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744"
+    }
+  ]
+}

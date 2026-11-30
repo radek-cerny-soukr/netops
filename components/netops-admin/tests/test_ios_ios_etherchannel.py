@@ -1,4 +1,4 @@
-"""1.0.12 IOS-ETHERCHANNEL (IOS-M027 EtherChannel/LACP membership) on IOSvL2 15.2(20200924:215240) over real anonymised answers.
+"""Ios etherchannel (IOS-M027 EtherChannel/LACP membership) on IOSvL2 15.2(20200924:215240) over real anonymised answers.
 
 The fixtures (fixtures/ios_ios_etherchannel, PROVENANCE.md) were captured on Cisco IOSvL2 15.2(20200924:215240) in GNS3 by independent
 CLI sessions of the write account and the privilege-1 check account (verification, private measurement record;

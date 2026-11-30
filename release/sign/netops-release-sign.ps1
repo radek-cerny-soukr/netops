@@ -24,8 +24,8 @@ $BlindInstallChecks = @("cosign-verify-blob", "sha256sum-check", "container-heal
 $BlindUpgradeChecks = @("upgrade-steps-from-docs", "health-ready", "version-is-candidate", "data-preserved", "token-preserved", "ca-preserved")
 $BlindRows = @("blind-install-fedora-amd64", "blind-install-debian-amd64", "blind-upgrade-amd64")
 $UpgradeRow = "blind-upgrade-amd64"
-$UpgradeFromVersion = "1.0.12"
-$UpgradeFromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:0b7dc202bbb6a895fb3e382dda1873edf1f4a60fa43790fe57551d6e83e3d579"
+$UpgradeFromVersion = "1.0.13"
+$UpgradeFromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
 foreach ($row in $BlindRows) {
     [void]$RequiredRows.Add($row)
     if ($row -clike "blind-install-*") { $RequiredChecks[$row] = $BlindInstallChecks } else { $RequiredChecks[$row] = $BlindUpgradeChecks }
@@ -337,54 +337,146 @@ function Test-Registry($Manifest) {
     Add-Row "registry" "PASS" ("public index " + $digest + " binds amd64 and arm64")
 }
 
-function Test-UnavailableFix($Assessment, $Finding) {
-    $identity = @{ id = $Finding.vulnerability.id; package = $Finding.artifact.name; version = $Finding.artifact.version; type = $Finding.artifact.type }
-    foreach ($name in @("id", "package", "version", "type")) {
-        if (-not (Has-Property $Assessment $name) -or $Assessment.$name -isnot [string] -or $identity[$name] -isnot [string] -or $Assessment.$name -cne $identity[$name]) { return $false }
+function ConvertTo-AssessmentMap($Object) {
+    if ($Object -is [System.Collections.IDictionary]) { return $Object }
+    if ($Object -isnot [pscustomobject]) { return $null }
+    $fields = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+    foreach ($property in $Object.PSObject.Properties) { $fields.Add($property.Name, $property.Value) }
+    return $fields
+}
+
+function Test-NonblankAssessmentString($Value) {
+    # Python str.strip() also treats U+001C through U+001F as whitespace.
+    return $Value -is [string] -and $Value -cmatch '[^\s\x1c-\x1f]'
+}
+
+function Get-AssessmentIdentityKey([string[]]$Identity) {
+    # Length prefixes preserve the field boundaries of the Python identity tuple.
+    return (($Identity | ForEach-Object { "{0}:{1}" -f $_.Length, $_ }) -join "")
+}
+
+function Read-VulnerabilityAssessments([string]$Path) {
+    $json = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($Path))
+    $invalid = "assessments must be a list of records with id, package, version and type"
+    if ($json -cnotmatch '\A[ \t\r\n]*\[') { throw $invalid }
+
+    # Walk JSON tokens before ConvertFrom-Json can discard repeated object members.
+    # Array frames track the root boundary and object frames track decoded member names.
+    $tokens = [regex]@'
+(?x)\G[ \t\r\n]*(?:
+    "(?<string>(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*)"(?<colon>[ \t\r\n]*:)?
+    | (?<bracket>[{}\[\]]) | ,(?![ \t\r\n]*[}\]])
+    | true | false | null
+    | -?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![0-9.eE+-])
+)
+'@
+    $frames = New-Object System.Collections.Stack
+    $token = $tokens.Match($json)
+    while ($token.Success) {
+        switch ($token.Groups['bracket'].Value) {
+            '{' { $frames.Push((New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal))) }
+            '[' { $frames.Push($null) }
+            '}' { if ($null -eq $frames.Pop()) { throw $invalid } }
+            ']' { if ($null -ne $frames.Pop()) { throw $invalid } }
+        }
+        if ($token.Groups['colon'].Success) {
+            $members = $frames.Peek()
+            if ($null -eq $members) { throw $invalid }
+            $name = [regex]::Unescape($token.Groups['string'].Value)
+            if (-not $members.Add($name)) { throw "duplicate JSON key in vulnerability assessments" }
+        }
+        if ($frames.Count -eq 0) { break }
+        $token = $token.NextMatch()
     }
-    $Fix = $Finding.vulnerability.fix
-    foreach ($name in @("fixed_version_not_released", "fix_unavailable_checked", "fix_unavailable_evidence", "fix_unavailable_versions", "exploitable", "reasoning", "evidence")) {
-        if (-not (Has-Property $Assessment $name)) { return $false }
+    if (-not $token.Success -or $json.Substring($token.Index + $token.Length) -cnotmatch '\A[ \t\r\n]*\z') { throw $invalid }
+
+    # Wrapping the array preserves empty and single-item lists in Windows PowerShell as well.
+    $options = @{}
+    if ($PSVersionTable.PSVersion.Major -ge 6) { $options.AsHashtable = $true }
+    $records = (ConvertFrom-Json -InputObject ('{"records":' + $json + '}') @options).records
+    foreach ($record in $records) {
+        $fields = ConvertTo-AssessmentMap $record
+        if ($null -eq $fields) { throw $invalid }
+        foreach ($name in @("id", "package", "version", "type")) {
+            if (-not (Test-NonblankAssessmentString $fields[$name])) { throw $invalid }
+        }
+        $fields
     }
-    if ($Assessment.fixed_version_not_released -isnot [bool] -or -not $Assessment.fixed_version_not_released -or
-        $Assessment.exploitable -isnot [bool] -or $Assessment.exploitable -or
-        $Assessment.reasoning -isnot [string] -or [string]::IsNullOrWhiteSpace($Assessment.reasoning) -or
-        $Assessment.evidence -isnot [string] -or [string]::IsNullOrWhiteSpace($Assessment.evidence)) { return $false }
+}
+
+function Test-UnavailableFix($Assessment, $Fix) {
+    if ($Assessment["fixed_version_not_released"] -isnot [bool] -or -not $Assessment["fixed_version_not_released"]) { return $false }
     $checked = [datetime]::MinValue
-    if ($Assessment.fix_unavailable_checked -isnot [string] -or
-        -not [datetime]::TryParseExact($Assessment.fix_unavailable_checked, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$checked)) { return $false }
+    if ($Assessment["fix_unavailable_checked"] -isnot [string] -or
+        -not [datetime]::TryParseExact($Assessment["fix_unavailable_checked"], "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$checked)) { return $false }
     $ageDays = ([datetime]::UtcNow.Date - $checked.Date).Days
     if ($ageDays -lt 0 -or $ageDays -gt 14) { return $false }
     $url = $null
-    $evidence = $Assessment.fix_unavailable_evidence
+    $evidence = $Assessment["fix_unavailable_evidence"]
     if ($evidence -isnot [string]) { return $false }
     # HTTPS scheme is case-insensitive, matching scan_gate's urlparse normalization.
     $authority = [regex]::Match($evidence, '^(?i:https)://([^/?#]+)')
     if (-not $authority.Success -or $authority.Groups[1].Value -match '\s' -or
         -not [uri]::TryCreate($evidence, [UriKind]::Absolute, [ref]$url) -or $url.Scheme -cne "https" -or [string]::IsNullOrWhiteSpace($url.Host)) { return $false }
-    $versions = $Assessment.fix_unavailable_versions
+    $versions = $Assessment["fix_unavailable_versions"]
     if ($versions -isnot [System.Array] -or $versions.Count -eq 0 -or -not (Has-Property $Fix "versions") -or
         $Fix.versions -isnot [System.Array] -or $versions.Count -ne $Fix.versions.Count) { return $false }
     for ($i = 0; $i -lt $versions.Count; $i++) {
-        if ($versions[$i] -isnot [string] -or [string]::IsNullOrWhiteSpace($versions[$i]) -or
+        if (-not (Test-NonblankAssessmentString $versions[$i]) -or
             $Fix.versions[$i] -isnot [string] -or $versions[$i] -cne $Fix.versions[$i]) { return $false }
     }
     return $true
 }
 
-function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
-    $imageName = Get-ManifestValue $Manifest @("image", "name")
-    $assessmentName = "netops-" + (Get-ManifestValue $Manifest @("version")) + "-vulnerability-assessments.json"
-    $assessed = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
-    if ($Listed.ContainsKey($assessmentName)) {
-        foreach ($item in (Read-Json (Join-Path $Dir $assessmentName))) {
-            if ((Has-Property $item "exploitable") -and ($item.exploitable -is [bool]) -and (-not $item.exploitable) -and (Has-Property $item "reasoning") -and ($item.reasoning -is [string]) -and (-not [string]::IsNullOrWhiteSpace($item.reasoning)) -and (Has-Property $item "evidence") -and ($item.evidence -is [string]) -and (-not [string]::IsNullOrWhiteSpace($item.evidence))) {
-                $key = [string]::Join("|", @($item.id, $item.package, $item.version, $item.type))
-                if (-not $assessed.ContainsKey($key)) { $assessed[$key] = New-Object System.Collections.ArrayList }
-                [void]$assessed[$key].Add($item)
+function Get-AssessmentScopeProblem($Assessment, [string]$ImagePlatform, [string]$Digest, [bool]$VerifiedImage) {
+    $hasScope = $Assessment.Contains("image_digests")
+    if ($hasScope) {
+        $invalidScope = "image_digests must map platforms to nonempty lists of SHA-256 digests"
+        $scope = ConvertTo-AssessmentMap $Assessment["image_digests"]
+        if ($null -eq $scope -or $scope.Count -eq 0) { throw $invalidScope }
+        foreach ($entry in $scope.GetEnumerator()) {
+            if ($entry.Key -cnotmatch '^[a-z0-9]+/[a-z0-9_]+\z' -or $entry.Value -isnot [System.Array] -or $entry.Value.Count -eq 0) { throw $invalidScope }
+            foreach ($allowed in $entry.Value) {
+                if ($allowed -isnot [string] -or $allowed -cnotmatch '^sha256:[0-9a-f]{64}\z') { throw $invalidScope }
             }
         }
     }
+    if ($Assessment.Contains("requires")) {
+        $requirement = $Assessment["requires"]
+        if ($requirement -isnot [string] -or $requirement -cne "nul-rejection") { return "unsupported assessment requires value" }
+        # As in assessment_check.py, the scoped digest is the evidence for nul-rejection.
+        if (-not $hasScope) { return "requires nul-rejection needs a verified digest in image_digests" }
+    }
+    if ($Assessment.Contains("image_bindings")) {
+        $bindings = $Assessment["image_bindings"]
+        $invalidBinding = "image_bindings must be a nonempty list of {architecture, digest sha256:<64 hex>}"
+        if ($bindings -isnot [System.Array] -or $bindings.Count -eq 0) { throw $invalidBinding }
+        $matched = $false
+        foreach ($entry in $bindings) {
+            $binding = ConvertTo-AssessmentMap $entry
+            if ($null -eq $binding -or $binding["architecture"] -isnot [string] -or
+                $binding["architecture"] -cnotmatch '^[a-z0-9_]+\z' -or $binding["digest"] -isnot [string] -or
+                $binding["digest"] -cnotmatch '^sha256:[0-9a-f]{64}\z') { throw $invalidBinding }
+            if ($ImagePlatform -ceq ("linux/" + $binding["architecture"]) -and $Digest -ceq $binding["digest"]) {
+                $matched = $true
+            }
+        }
+        if (-not $VerifiedImage) { return ("raw scan does not identify a verified " + $ImagePlatform + " image") }
+        if (-not $matched) { return ("image_bindings does not include " + $ImagePlatform + " " + $Digest) }
+    }
+    if (-not $hasScope) { return $null }
+    if (-not $VerifiedImage) { return ("raw scan does not identify a verified " + $ImagePlatform + " image") }
+    if ($scope[$ImagePlatform] -cnotcontains $Digest) {
+        return ("image_digests does not include " + $ImagePlatform + " " + $Digest)
+    }
+    return $null
+}
+
+function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
+    $imageName = Get-ManifestValue $Manifest @("image", "name")
+    $assessmentName = "netops-" + (Get-ManifestValue $Manifest @("version")) + "-vulnerability-assessments.json"
+    $assessments = @()
+    if ($Listed.ContainsKey($assessmentName)) { $assessments = @(Read-VulnerabilityAssessments (Join-Path $Dir $assessmentName)) }
     foreach ($arch in $Arches) {
         $problem = Get-PlatformProblem $Manifest $Listed $arch
         if ($null -ne $problem) { Add-Row ("vulnerabilities " + $arch) "FAIL" $problem; continue }
@@ -428,6 +520,27 @@ function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
             if ($target.userInput -isnot [string] -or $target.userInput -cne $expectedRef -or @($target.repoDigests | Where-Object { $_ -isnot [string] }).Count -ne 0 -or @($target.repoDigests) -cnotcontains $expectedRef) {
                 Add-Row ("vulnerabilities " + $arch) "FAIL" ("raw scan is not of " + $expectedRef); continue
             }
+            $imagePlatform = "linux/" + $arch
+            $sourceType = Get-ManifestValue $scan @("source", "type")
+            $scanOs = Get-ManifestValue $target @("os")
+            $scanArch = Get-ManifestValue $target @("architecture")
+            $verifiedImage = $sourceType -is [string] -and $sourceType -ceq "image" -and
+                $scanOs -is [string] -and $scanOs -ceq "linux" -and
+                $scanArch -is [string] -and $scanArch -ceq $arch -and $target.repoDigests -is [System.Array]
+            $assessed = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+            $scopeProblems = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+            foreach ($item in $assessments) {
+                $key = Get-AssessmentIdentityKey @($item["id"], $item["package"], $item["version"], $item["type"])
+                # The latest record supersedes earlier records even when it cannot cover this finding.
+                $assessed.Remove($key)
+                $scopeProblems.Remove($key)
+                $scopeProblem = Get-AssessmentScopeProblem $item $imagePlatform $platform.digest $verifiedImage
+                if ($null -ne $scopeProblem) { $scopeProblems[$key] = $scopeProblem; continue }
+                if ($item["exploitable"] -is [bool] -and -not $item["exploitable"] -and
+                    (Test-NonblankAssessmentString $item["reasoning"]) -and (Test-NonblankAssessmentString $item["evidence"])) {
+                    $assessed[$key] = $item
+                }
+            }
             $fixable = New-Object System.Collections.ArrayList
             $missing = New-Object System.Collections.ArrayList
             $exceptions = New-Object System.Collections.ArrayList
@@ -435,23 +548,21 @@ function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
             $malformed = $false
             foreach ($match in $scan.matches) {
                 $severity = [string]$match.vulnerability.severity
-                if ($KnownSeverities -cnotcontains $severity -or -not $match.vulnerability.id -or -not $match.artifact.name -or -not $match.artifact.version -or -not $match.artifact.type) { $malformed = $true; break }
+                $identity = @($match.vulnerability.id, $match.artifact.name, $match.artifact.version, $match.artifact.type)
+                if ($KnownSeverities -cnotcontains $severity -or $identity.Where({ $_ -isnot [string] -or -not $_ }).Count -gt 0) { $malformed = $true; break }
                 $count++
-                $key = [string]::Join("|", @($match.vulnerability.id, $match.artifact.name, $match.artifact.version, $match.artifact.type))
+                $key = Get-AssessmentIdentityKey $identity
+                $detail = $identity -join "|"
+                if ($scopeProblems.ContainsKey($key)) { $detail += " (" + $scopeProblems[$key] + ")" }
                 if ($BlockingSeverities -ccontains $severity -and $match.vulnerability.fix.state -ceq "fixed") {
-                    $exception = $null
-                    if ($assessed.ContainsKey($key)) {
-                        foreach ($assessment in $assessed[$key]) {
-                            if (Test-UnavailableFix $assessment $match) { $exception = $assessment; break }
-                        }
+                    $exception = $assessed[$key]
+                    if ($null -eq $exception -or -not (Test-UnavailableFix $exception $match.vulnerability.fix)) {
+                        if (-not $fixable.Contains($detail)) { [void]$fixable.Add($detail) }; continue
                     }
-                    if ($null -eq $exception) {
-                        if (-not $fixable.Contains($key)) { [void]$fixable.Add($key) }; continue
-                    }
-                    [void]$exceptions.Add(($exception.id + " " + $exception.package + "@" + $exception.version +
-                        " fix_unavailable_checked=" + $exception.fix_unavailable_checked + " " + $exception.fix_unavailable_evidence))
+                    [void]$exceptions.Add(($exception["id"] + " " + $exception["package"] + "@" + $exception["version"] +
+                        " fix_unavailable_checked=" + $exception["fix_unavailable_checked"] + " " + $exception["fix_unavailable_evidence"]))
                 }
-                if (-not $assessed.ContainsKey($key) -and -not $missing.Contains($key)) { [void]$missing.Add($key) }
+                if (-not $assessed.ContainsKey($key) -and -not $missing.Contains($detail)) { [void]$missing.Add($detail) }
             }
             if ($malformed) { Add-Row ("vulnerabilities " + $arch) "FAIL" "raw scan has a finding with unknown severity or missing id, package, version or type" }
             elseif ($fixable.Count -gt 0) { Add-Row ("vulnerabilities " + $arch) "FAIL" ("fixable High/Critical: " + ($fixable -join ", ")) }

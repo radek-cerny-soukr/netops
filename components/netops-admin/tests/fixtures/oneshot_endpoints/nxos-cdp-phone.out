@@ -1,0 +1,14 @@
+-------------------------
+Device ID: lab-phone
+Entry address(es):
+  IP address: 192.0.2.51
+Platform: Cisco IP Phone 8841,  Capabilities: Host VoIP-Phone
+Interface: Ethernet1/48,  Port ID (outgoing port): GigabitEthernet0
+Holdtime : 132 sec
+
+Version :
+Test fixture software
+
+advertisement version: 2
+Remote Interface MAC: 0000.5e00.53a1
+Duplex: full

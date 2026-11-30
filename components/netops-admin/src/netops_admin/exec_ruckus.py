@@ -85,7 +85,7 @@ class PromptSpec:
     # performs the interactive login of the pty session (access.DeviceAccess._login calls it); None: the anchor logic
     login: object = None
     answer_secrets: object = None
-    # 1.0.12 wireless dhcp: replaces a vault reference in a line by the secret just before the line is typed (access.apply)
+    # wireless dhcp: replaces a vault reference in a line by the secret just before the line is typed (access.apply)
     resolve: object = None
 
 
@@ -198,7 +198,7 @@ def relay_listing(access) -> str:
 
 
 def with_dhcp(access, text: str) -> str:
-    """1.0.12 wireless dhcp R23: the snapshot of a DHCP relay plan holds the relay listing too. The relay section sits before
+    """wireless dhcp R23: the snapshot of a DHCP relay plan holds the relay listing too. The relay section sits before
     the group section, which stays last."""
     listing = relay_listing(access)
     head, marker, groups = text.partition(ruckus.GROUPS_HEADER)

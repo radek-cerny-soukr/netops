@@ -195,15 +195,15 @@ def test_interrupted_apply_recovers_when_the_compensation_read_disconnects(wired
     fake.status_text = measured("get_system_status.txt").replace("FortiADC-KVM\n", fake.hostname + "\n", 1)
     live = fortiadc_plan.load(exec_fortiadc.snapshot(Stub()), None)
     members = live.entries(fortiadc_plan.TABLE)
-    pool = "LAB_POOL_SMTP"
+    pool = "LAP_POOL_CHAR"
     fake.pools = {pool: {number: {
         "real-server": members[f"{pool}:{number}"].attributes["real-server"],
         "pool_member_service_port": members[f"{pool}:{number}"].attributes["pool-member-service-port"],
         "status": "enable",
     } for number in (1, 2)}}
     fake.real_servers = sorted(live.real_servers())
-    fake.virtual_servers = {"LAB_VS_SMTP": {"load-balance-pool": pool}}
-    fake.health = {"LAB_VS_SMTP": {1: "UP", 2: "UP"}}
+    fake.virtual_servers = {"LAP_VS_CHAR": {"load-balance-pool": pool}}
+    fake.health = {"LAP_VS_CHAR": {1: "UP", 2: "UP"}}
     state.write_bytes(pickle.dumps(fake))
     before = fake.pools
     step = execute._step
@@ -244,7 +244,7 @@ def test_password_dialog_and_literal_question_mark_share_write_session(wired):
     handle = runtime.access_factory(runtime.config.devices[name])
     command = 'execute api-user generate-key "fixture"'
     with handle.operation():
-        assert fortios.api_key(handle.generate_api_key(command, spec)) == "fixturetoken"
+        assert fortios.api_key(handle.generate_api_key(command, spec)) == "k7Qm2Zr9Wd4Lb8Nc"
         assert handle.apply(["config firewall address", 'edit "srv-web"', 'set comment "literal?"', "next",
                              "end"], spec) == 5
         (path / "no-password-prompt").touch()

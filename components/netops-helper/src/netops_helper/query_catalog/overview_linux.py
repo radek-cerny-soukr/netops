@@ -1,4 +1,4 @@
-"""Linux overview declarations awaiting activation of the four fixed reads."""
+"""Linux overview query declarations."""
 
 from .model import NO_SLOTS, Query
 
@@ -13,7 +13,8 @@ QUERIES = {
         "cat /proc/stat", NO_SLOTS, "Show cumulative kernel activity, including CPU times in clock ticks.",
     ),
     "overview_link_statistics": Query(
-        "ip -s -j link show", NO_SLOTS, "Show interface flags, link state and cumulative counters as JSON.",
+        "ip -s -d -j link show", NO_SLOTS,
+        "Show interface flags, link state, link kind and cumulative counters as JSON.",
         high_volume=True,
     ),
 }

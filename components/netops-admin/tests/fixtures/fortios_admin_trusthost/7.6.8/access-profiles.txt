@@ -1,0 +1,10 @@
+config system accprofile
+    edit "restricted-operator"
+        set sysgrp read-write
+        set cli-show enable
+    next
+    edit "read-only"
+        set sysgrp read
+        set cli-show enable
+    next
+end

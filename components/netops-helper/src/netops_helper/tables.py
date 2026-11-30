@@ -8,12 +8,12 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from .normalization import (normalize_mac, normalize_port,
+from .normalization import (confirmed_bgp_disabled, normalize_mac, normalize_port,
                             exos_exit_250, output_status, refusal_hint, response_envelope, source_record)
 from .query_catalog import READ_QUERIES
-from .read_policy import _validate_slot
+from .read_policy import _validate_slot, read_query_definition
 from . import port_vlan
-from . import switch_dhcp, switch_managed, fortiswitch_ports
+from . import switch_dhcp, switch_managed, fortiswitch_ports, fortilink_tables
 from . import route_ipv6 as _route_ipv6
 
 FIELDS = {
@@ -22,12 +22,15 @@ FIELDS = {
     'mac_entry': ('mac', 'vlan_id', 'port', 'type', 'vlan_name'),
     'neighbor_l3': ('ip', 'mac', 'interface', 'vlan_id', 'vrf', 'type'),
     'dhcp_binding': ('ip', 'mac', 'interface', 'vlan_id', 'lease_seconds', 'type'),
-    'lldp_neighbor': ('local_port', 'neighbor', 'neighbor_port', 'management_ip', 'capabilities'),
+    'lldp_neighbor': ('local_port', 'neighbor', 'neighbor_port', 'management_ip', 'capabilities', 'neighbor_port_subtype'),
     'route': ('prefix', 'next_hop', 'interface', 'protocol', 'vrf'),
     'ospf_neighbor': ('neighbor_id', 'address', 'interface', 'state', 'role', 'vrf'),
     'bgp_peer': ('neighbor', 'remote_as', 'state', 'prefixes', 'vrf'),
     'lag': ('name', 'protocol', 'status', 'members'),
     'stp_port': ('instance', 'port', 'role', 'state', 'cost'),
+    'stp_bridge': ('bridge_id', 'root_id', 'root_port', 'root_cost'),
+    'transceiver': ('port', 'vendor', 'part_number', 'temperature_c', 'voltage_v',
+                    'tx_power_dbm', 'rx_power_dbm', 'alarm'),
     'aggregate': ('name', 'member_count'),
     'port_vlan': port_vlan.FIELDS,
     'ip_interface': ('interface', 'ip', 'prefix_length', 'vlan_id', 'admin_status', 'oper_status', 'vrf', 'mac', 'gateway'),
@@ -36,17 +39,48 @@ FIELDS = {
 # Parser bindings reference catalogue names, never CLI strings or permissions.
 BINDINGS = {}
 IOS_FORWARDING_PROFILES = frozenset({'cisco_ios', 'cisco_xe'})
+# FortiSwitch tables read through FortiLink beyond switch_managed.TABLES. A request with managed_switch takes the
+# explicit branch in request() and never the FortiGate-local BINDINGS['fortinet']. A table is served only when
+# MANAGED_BINDINGS names its catalogue query and either QUERY_PARSERS[('fortinet', table, query)] parses it or
+# MANAGED_READERS[table](auth, parameters, read) runs its reads; MANAGED_STEP_QUERIES[table] lists the further
+# catalogue queries such a reader may run, each authorized by the proxy before the call. Until then the table is
+# refused exactly as before.
+MANAGED_TABLES = frozenset({'lag', 'stp_port', 'stp_bridge', 'vlan', 'transceiver'})
+MANAGED_BINDINGS = {'lag': fortilink_tables.CONFIG, 'stp_port': fortilink_tables.STP,
+                    'stp_bridge': fortilink_tables.STP, 'transceiver': fortilink_tables.MODULES}
+MANAGED_READERS = {'lag': fortilink_tables.read_lag, 'vlan': fortilink_tables.unavailable_vlan}
+PRIVATE_BINDINGS = {}
+PRIVATE_QUERIES = {}
+MANAGED_STEP_QUERIES = {'lag': (fortilink_tables.TRUNK_STATUS,)}
+# Reads (rate-limit slots) of a multi-read FortiLink table: MANAGED_COSTS[table](read_inventory) -> int.
+MANAGED_COSTS = {}
+# ExtremeXOS routing neighbor tables by (table, address family) and their catalogue queries. A binding is served
+# only once QUERY_PARSERS has a parser for exactly ('extreme_exos', table, query); until then the table stays
+# unsupported and address_family stays refused. OSPFv3 is ospf_neighbor with address_family ipv6; BGP is IPv4
+# only (bgp_summary), so an IPv6 BGP request is refused, never answered from the IPv4 table.
+EXOS_ROUTING_QUERIES = {('ospf_neighbor', 'ipv4'): 'ospf_neighbors', ('ospf_neighbor', 'ipv6'): 'ospfv3_neighbors',
+                        ('bgp_peer', 'ipv4'): 'bgp_summary'}
+
+
+def exos_routing_query(table, address_family=None):
+    """The served EXOS routing query of a table and address family, or None."""
+    query = EXOS_ROUTING_QUERIES.get((table, address_family or 'ipv4'))
+    return query if query is not None and ('extreme_exos', table, query) in QUERY_PARSERS else None
 PARSERS = {}
 TABLE_PARSERS = {}
 # Parsers of one (profile, table, query) output and the bindings of a target declared as router
 # without switch; both are registered by the table modules (ip_interfaces.py) at the end of this file.
-QUERY_PARSERS = {}
+QUERY_PARSERS = {
+    ('fortinet', 'stp_port', fortilink_tables.STP): fortilink_tables.spanning_tree,
+    ('fortinet', 'stp_bridge', fortilink_tables.STP): fortilink_tables.spanning_tree,
+    ('fortinet', 'transceiver', fortilink_tables.MODULES): fortilink_tables.transceivers,
+}
 ROUTER_BINDINGS = {}
 MAC = r'(?:[0-9a-fA-F]{4}\.){2}[0-9a-fA-F]{4}|(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}'
 
 
 def record(table, **values):
-    return {key: values.get(key) for key in FIELDS[table]}
+    return {key: values.get(key) for key in FIELDS[table] if key != 'neighbor_port_subtype' or key in values}
 
 
 def port(value):
@@ -99,6 +133,10 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
             pass
         elif profile in IOS_FORWARDING_PROFILES and table == 'neighbor_l3' and address_family in ('ipv4', 'ipv6'):
             pass
+        elif profile == 'extreme_exos' and table == 'neighbor_l3' and address_family in ('ipv4', 'ipv6'):
+            pass
+        elif profile == 'extreme_exos' and exos_routing_query(table, address_family) is not None:
+            pass
         elif profile != 'cisco_nxos' or table not in ('route', 'bgp_peer', 'ospf_neighbor', 'neighbor_l3') or address_family not in ('ipv4', 'ipv6'):
             raise ValueError('address_family must be ipv4 or ipv6 on a supported routing or neighbor table')
         if ip is not None and ipaddress.ip_address(ip).version != (6 if address_family == 'ipv6' else 4):
@@ -111,6 +149,20 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
     if table not in FIELDS:
         raise ValueError('unknown normalized table')
     if table == 'dhcp_binding':
+        if profile == 'extreme_exos':
+            if managed_switch is not None or vlan_id is not None:
+                raise ValueError('EXOS DHCP bindings apply to enrolled local VLAN names')
+            return 'dhcp_server', {'vlan': _validate_slot(interface, 'vlan_name')} if interface is not None else {}, {
+                **({'mac': _validate_slot(mac, 'mac_literal')} if mac is not None else {}),
+                **({'ip': _validate_slot(ip, 'ipv4_neighbor')} if ip is not None else {}),
+            }
+        if profile == 'fortinet':
+            if managed_switch is not None or vlan_id is not None:
+                raise ValueError('FortiOS DHCP bindings apply to enrolled local interfaces')
+            return 'dhcp_leases', {'interface': _validate_slot(interface, 'fortios_interface')} if interface else {}, {
+                **({'mac': _validate_slot(mac, 'mac_literal')} if mac is not None else {}),
+                **({'ip': _validate_slot(ip, 'ipv4_neighbor')} if ip is not None else {}),
+            }
         if profile not in IOS_FORWARDING_PROFILES | {'cisco_nxos'} or managed_switch is not None:
             raise ValueError('dhcp_binding requires a local IOS, IOS XE or NX-OS switch')
         selectors = {}
@@ -127,6 +179,8 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
         if any(value is not None for value in (vlan_id, mac, ip, managed_switch)):
             raise ValueError('filter does not apply to this table')
         return 'interface_link', {'interface': _validate_slot(interface, 'interface')}, {}
+    if profile == 'fortinet' and managed_switch is not None and table in MANAGED_TABLES:
+        return managed_request(table, managed_switch, vlan_id, mac, ip, interface)
     parameters = switch_managed.parameters(profile, table, managed_switch)
     if profile == 'fortinet' and table in ('interface', 'interface_errors', 'port_vlan'):
         from . import fortiswitch_ports
@@ -244,6 +298,8 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
             query = 'ospfv3_neighbors'
         if table == 'bgp_peer':
             filters['address_family'] = address_family
+    elif profile == 'extreme_exos' and table in ('ospf_neighbor', 'bgp_peer'):
+        query = exos_routing_query(table, address_family)
     elif address_family == 'ipv6' and profile == 'arista_eos':
         query = {'route': 'ipv6_route_lookup' if ip else 'ipv6_route_table', 'neighbor_l3': 'ipv6_neighbors',
                  'bgp_peer': 'ipv6_bgp_summary', 'ospf_neighbor': 'ospfv3_neighbors'}[table]
@@ -253,7 +309,13 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
     if vrf is not None and query is not None:
         query += '_vrf'
         parameters['vrf'] = vrf
-    template = READ_QUERIES.get(profile, {}).get(query)
+    if profile == 'juniper_junos' and (profile, table) in PRIVATE_BINDINGS:
+        matches = [name for name in PRIVATE_BINDINGS[profile, table] if name in (enabled_queries or ())]
+        query = matches[0] if len(matches) == 1 else None
+        if query == 'non_els_srx_mac' and 'vlan_id' in filters:
+            # The documented source prints VLAN names only.
+            raise ValueError('vlan_id filter does not apply to this source: the Junos non-ELS SRX/EX MAC table reports VLAN names, not ids')
+    template = read_query_definition(profile, query)
     if template is None:
         return None, {}, filters
     # L2 and routing templates are template groups: a group needs the matching
@@ -315,11 +377,88 @@ def longest_prefix(records, ip):
     return [row for length, row in matches if length == best]
 
 
+def register_private_table(profile, table, query, *, parser, evidence, fields=None):
+    """Activate one private candidate in a build that supplies a parser and its qualification reference."""
+    from .query_catalog.table_sources import CANDIDATES
+    candidate = CANDIDATES[profile][query]
+    if not callable(parser) or not isinstance(evidence, str) or not evidence.strip():
+        raise ValueError("the table source needs a parser and qualification reference")
+    if table not in FIELDS:
+        if profile != "fortinet" or table not in MANAGED_TABLES or not fields:
+            raise ValueError("the table source needs a registered result shape")
+        FIELDS[table] = tuple(fields)
+    QUERY_PARSERS[profile, table, query] = parser
+    if profile == "fortinet":
+        MANAGED_BINDINGS[table] = query
+    else:
+        PRIVATE_QUERIES[profile, query] = candidate
+        PRIVATE_BINDINGS.setdefault((profile, table), set()).add(query)
+
+
+def private_query_definition(profile, name):
+    from .query_catalog.table_sources import CANDIDATES
+
+    if profile == 'fortinet':
+        # A FortiLink candidate is qualified by a matching managed binding and parser.
+        if any(query == name and (profile, table, query) in QUERY_PARSERS
+               for table, query in MANAGED_BINDINGS.items()):
+            return CANDIDATES[profile].get(name)
+        return None
+    return PRIVATE_QUERIES.get((profile, name))
+
+
+def managed_sources(table, serial, inventory):
+    """The allowed inputs of the FortiLink reader, bound to the selected serial."""
+    from .sources import source
+    if serial not in inventory.get("managed_switches", ()):
+        raise ValueError("the managed switch is outside target policy")
+    result = []
+    primary = MANAGED_BINDINGS.get(table)
+    if primary is None:
+        return result
+    for name in dict.fromkeys((primary, *MANAGED_STEP_QUERIES.get(table, ()))):
+        slots = read_query_definition("fortinet", name).slots
+        parameters = {"managed_switch": serial} if "managed_switch" in slots else {}
+        if "mclag_trunk" in slots:
+            trunks = fortilink_tables.enrollments(inventory, serial)[:fortilink_tables.MAX_TRUNKS]
+            result.extend(source("fortinet", name, {**parameters, "mclag_trunk": trunk}, required=False)
+                          for trunk in trunks)
+        elif set(slots) <= set(parameters):
+            result.append(source("fortinet", name, parameters, required=name == primary))
+        else:
+            raise ValueError("the managed table source has undeclared selectors")
+    return result
+
+
+def managed_served(table):
+    """True when a FortiLink table has a catalogue binding and a parser or reader."""
+    query = MANAGED_BINDINGS.get(table)
+    return table in MANAGED_READERS or (query is not None and ('fortinet', table, query) in QUERY_PARSERS)
+
+
+def managed_request(table, managed_switch, vlan_id=None, mac=None, ip=None, interface=None):
+    """The catalogue query of one FortiLink table of MANAGED_TABLES for one enrolled serial."""
+    if not managed_served(table):
+        raise ValueError('managed_switch applies only to FortiOS managed-switch tables')
+    if any(value is not None for value in (vlan_id, mac, ip, interface)):
+        raise ValueError('filter does not apply to this managed_switch table')
+    return MANAGED_BINDINGS.get(table), {'managed_switch': _validate_slot(managed_switch, 'managed_switch_serial')}, {}
+
+
 def parse(profile, table, query, text, *, rc=0, status=None, filters=None, command=None, refused=False):
-    entry = READ_QUERIES.get(profile, {}).get(query)
+    entry = read_query_definition(profile, query)
     if command is None and entry is not None and not entry.slots:
         command = entry.command
     state = status or output_status(text, rc=rc, profile=profile, command=command)
+    exos_dhcp = (profile, table, query) == ('extreme_exos', 'dhcp_binding', 'dhcp_server')
+    if exos_dhcp and state == 'empty':
+        state = 'unparsed'
+    exos_routing = profile == 'extreme_exos' and query in EXOS_ROUTING_QUERIES.values()
+    if exos_routing and state in ('empty', 'not_applicable'):
+        # The only blank answer qualified for these tables is the EXOS OSPFv2
+        # newline with exit 250, recognized by the engine after checking stderr.
+        if not (state == 'empty' and query == 'ospf_neighbors' and rc == 250 and text == '\n'):
+            state = 'unparsed'
     ios_scoped = profile in IOS_FORWARDING_PROFILES and query in IOS_FORWARDING_TABLES
     if ios_scoped and state == 'empty' and table in ('mac_entry', 'dhcp_binding'):
         # A successful IOS MAC/snooping read prints a header even when no rows match.
@@ -362,18 +501,38 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
         result.update(ok=True, table=table, records=[], unparsed=[],
                       coverage={'complete': True, 'parsed_records': 0, 'unparsed_lines': 0, 'missing_fields': []})
         return result
+    if (table == 'bgp_peer' and state == 'not_applicable' and rc in (0, None)
+            and confirmed_bgp_disabled(text, profile, command)):
+        result = response_envelope(profile, state, [source_record(query, text, state)])
+        result.update(ok=True, table=table, records=[], unparsed=[],
+                      coverage={'complete': True, 'parsed_records': 0, 'unparsed_lines': 0, 'missing_fields': []})
+        return result
     refusal_states = {'permission_denied', 'unsupported', 'not_applicable'}
     refusal_like = refused or output_status(text, profile=profile) in refusal_states
     rows, unknown = [], []
     cisco_optics = profile in ('cisco_nxos', 'cisco_xe') and table == 'optics_port' and query == 'interface_transceiver'
     parser = QUERY_PARSERS.get((profile, table, query), PARSERS.get(profile))
+    if profile == 'fortinet' and table == 'lag' and query in (fortilink_tables.CONFIG, fortilink_tables.TRUNK_STATUS):
+        parser = lambda table, output: fortilink_tables.lag_rows(output, command)
+    if (profile, table, query) == ('fortinet', 'lldp_neighbor', fortilink_tables.LLDP_DETAIL) and command:
+        parser = lambda table, output: fortilink_tables.lldp_serial(output, command)
+    if (profile, table, query) == ("fortinet", "dhcp_binding", "dhcp_leases"):
+        from .clients.capture import parse_leases
+        parser = lambda _table, output: parse_leases(output, command)
+    if exos_dhcp:
+        parser = lambda _table, output: switch_dhcp.exos_leases(output, command)
     if table in TABLE_PARSERS and profile in _port_errors.PROFILES:
         parser = lambda selected, output: TABLE_PARSERS[selected](profile, output, command=command)
     protected = False
+    excluded_ipv6_peers = 0
     # Refusal data cannot turn a failed command/transport into a successful read.
     guard_allowed = state in refusal_states and (rc in (0, None) or exos_exit_250(profile, rc, text))
     if parser and (state == 'ok' or refusal_like and guard_allowed):
         rows, unknown = port_vlan.parse(profile, query, text) if table == 'port_vlan' and profile != 'fortinet' else parser(table, text)
+        if exos_routing and query == 'bgp_summary':
+            all_peers = len(rows)
+            rows = [row for row in rows if row['address_family'] == 'ipv4']
+            excluded_ipv6_peers = all_peers - len(rows)
         if (profile, table, query) == ('fortinet', 'lag', 'lacp_detail'):
             # The FortiOS aggregate detail does not print its own name; it is the argument of the rendered command.
             named = re.fullmatch(r'diagnose netlink aggregate name (\S+) show', command or '')
@@ -441,6 +600,10 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
     absent = any if (profile in ('arista_eos', 'cisco_nxos', 'cisco_xe') and table == 'stp_port_counters'
                      or profile == 'cisco_xe' and table == 'stp_topology') else all
     optional = optional_fields(profile, table)
+    if exos_dhcp:
+        optional.add('vlan_id')
+    if exos_routing and query == 'ospfv3_neighbors':
+        optional.add('address')
     if ((profile == 'cisco_nxos' and query in NXOS_NEIGHBOR_QUERIES)
             or (ios_scoped and table == 'neighbor_l3')):
         optional.add('vlan_id')
@@ -454,6 +617,8 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
             optional.add('role')
         elif query == 'local_switch_vlans':
             optional.add('oper_status')
+        elif table == 'stp_bridge' and query == fortilink_tables.STP:
+            optional.add('root_port')  # A verified root bridge has no root port.
     missing = sorted(field for field in (FIELDS[table] if rows else ())
                      if field not in optional and absent(row.get(field) is None for row in rows))
     if cisco_optics and rows:
@@ -466,11 +631,19 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
                   unparsed=unknown)
     result['coverage'] = {'complete': state in ('ok', 'empty') and not missing and not unknown and not protected,
                           'parsed_records': len(rows), 'unparsed_lines': len(unknown), 'missing_fields': missing}
+    if exos_routing and query == 'bgp_summary':
+        result['coverage']['address_family'] = 'ipv4'
+        if excluded_ipv6_peers:
+            result['coverage']['excluded_ipv6_peers'] = excluded_ipv6_peers
+            result['warnings'].append('ipv6_peers_outside_address_family')
+    if exos_routing and state not in ('ok', 'empty'):
+        result['reason'] = 'source_limit'
     if protected:
         result['coverage']['warnings'] = ['refusal_like_line_in_data']
         result['warnings'].append('refusal_like_line_in_data')
     if profile == 'cisco_ios' and table == 'lag_member' and state == 'empty':
-        # router ports r3: an empty `show lacp internal` (no channel group) is a valid answer, not complete member data.
+        # An empty `show lacp internal` confirms that no channel groups are configured.
+        # Member coverage remains incomplete for this response.
         result['coverage']['complete'] = False
         result['warnings'].append('no_channel_groups')
     if missing:
@@ -482,6 +655,15 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
     hint = refusal_hint(profile, text, command=command) if state == 'permission_denied' else None
     if hint:
         result['hint'] = hint
+    if profile == 'fortinet' and (
+            query in (fortilink_tables.STP, fortilink_tables.MODULES)
+            or table == 'lag' and query in (fortilink_tables.CONFIG, fortilink_tables.TRUNK_STATUS)):
+        return fortilink_tables.finalized(query, command, text, result)
+    if (profile, table, query) == ('fortinet', 'interface_errors', fortiswitch_ports.STATS) and rows:
+        result['source_limits'] = {
+            field: 'source_limit' for field in ('crc', 'last_flap', 'link_flaps', 'carrier_transitions')
+            if all(row.get(field) is None for row in rows)
+        }
     return _port_errors.finalize(result) if table == 'interface_errors' else result
 
 
@@ -602,7 +784,7 @@ def exos_lldp(text):
                 unknown.append({'line': number, 'text': raw})
             continue
         if re.fullmatch(r'Neighbor: .+, age \d+ seconds?', value) and re.match(r' {2}\S', raw):
-            current = record('lldp_neighbor', local_port=port_name)
+            current = record('lldp_neighbor', local_port=port_name, neighbor_port_subtype=None)
             rows.append(current)
             continue
         if current is None:
@@ -610,6 +792,9 @@ def exos_lldp(text):
             continue
         m = re.fullmatch(r'Chassis ID +: (.*)', value) and re.match(r' {6}Chassis ID ', raw)
         if m:
+            continue
+        if re.fullmatch(r' {4}- Port ID type: ifName \(5\)', raw):
+            current['neighbor_port_subtype'] = 'ifName'
             continue
         m = re.fullmatch(r'Port ID +: "?(.*?)"?', value) if re.match(r' {6}Port ID ', raw) else None
         if m:
@@ -678,11 +863,11 @@ def exos_sharing(text):
             number_of_groups[0] = int(m[1])
             return []
         # Flags may be blank on continuation rows; '-' is an unaggregated member.
-        m = re.fullmatch(r'(\d+(?::\d+)?)\s+(\d+(?::\d+)?|-)\s+(LACP|STATIC)\s+(<?\d+)\s+'
+        m = re.fullmatch(r'(\d+(?::\d+)?)\s+(?:(\d+(?::\d+)?|-)\s+)?(LACP|STATIC)\s+(<?\d+)\s+'
                          r'(?:(L2|L3_L4|L3|custom)\s+)?([AdLPR-]+)\s+(\d+(?::\d+)?)\s+(Y|N|-)\s+(A|D|R|NP|L)\s+(\d+)', value, re.I)
         # The EXOS-VM 33.6 LACP group reads blank under Algorithm. The group
         # number and member link state are still printed.
-        if m and (m[5] or m[3].upper() == 'LACP'):
+        if m and (m[3].upper() == 'LACP' or m[2] and m[5]):
             current[0] = record('lag', name=port(m[1]), protocol='LACP' if m[3].upper() == 'LACP' else 'Static',
                                 status='down' if m[4].startswith('<') else None, members=[])
             member, aggregated, link = m[7], m[8], m[9]
@@ -739,16 +924,25 @@ def exos(table, text):
             if m and 1 <= int(m[2]) <= 4095:
                 return record(table, vlan_id=int(m[2]), name=m[1])
         elif table == 'neighbor_l3':
-            m = re.fullmatch(r'(VR-\S+)\s+([0-9a-fA-F:]+)', value)
+            m = re.fullmatch(r'(VR-\S+)\s+([0-9a-fA-F:]+)(?:%([^%\s]+))?', value)
             if m and ':' in m[2]:
+                try:
+                    address = ipaddress.IPv6Address(m[2])
+                except ValueError:
+                    return None
+                if m[3] is not None and not address.is_link_local:
+                    return None
                 if pending[0] is not None:
                     incomplete.append(pending[0][2])
-                pending[0] = (str(ipaddress.ip_address(m[2])), m[1], value)
+                pending[0] = (str(address), m[1], value, m[3])
                 return []
             m = re.fullmatch(r'('+MAC+r')\s+\d+\s+(?:YES|NO)\s+(\S+)\s+(\d+)(?:\s+(\S+))?', value)
             if m and pending[0]:
-                address, vrf, _ = pending[0]
+                address, vrf, first_line, zone = pending[0]
                 pending[0] = None
+                if zone is not None and zone != m[2]:
+                    incomplete.append(first_line)
+                    return None
                 return record(table, ip=address, vrf=vrf, mac=normalize_mac(m[1]), vlan_id=int(m[3]),
                               interface=port(m[4]) if m[4] else None)
             m = re.fullmatch(r'(VR-\S+)\s+(\d+\.\d+\.\d+\.\d+)\s+('+MAC+r'|-+|\(?[Ii]ncomplete\)?)\s+\d+\s+(?:YES|NO)\s+(\S+)\s+(\d+)(?:\s+(\S+))?', value)
@@ -821,6 +1015,7 @@ SYSTEM_PORTS = re.compile(r'(?:CPU|Cpu|Router|Switch|[Ss]up-eth\d+|Vl\d+|Vlan\d+
 # Fields a table may legitimately leave empty without the output being incomplete.
 OPTIONAL_FIELDS = {'mac_entry': {'vlan_name'}, 'neighbor_l3': {'vrf', 'type'}, 'ospf_neighbor': {'role', 'vrf'}, 'bgp_peer': {'prefixes', 'vrf'},
                    'port_vlan': {'access_vlan', 'native_vlan'},
+                   'lldp_neighbor': {'neighbor_port_subtype'},
                    'lag': {'protocol'}, 'stp_port': {'cost'}, 'route': {'next_hop', 'interface', 'vrf'},
                    'interface': {'description', 'speed', 'admin_status', 'mac', 'mtu'}, 'ip_interface': {'vlan_id', 'vrf', 'mac', 'gateway'}}
 
@@ -1121,13 +1316,16 @@ def arp_rows(text, style, *, nxos_bare_header=False):
 
 def cisco_lldp(text, style='ios', *, check_total=False):
     """`show lldp neighbors detail`: one block per neighbour. System Description, the management address list,
-    media capabilities and the MED section are free text; they are recognized by their section, not parsed."""
+    media capabilities and the MED section are free text; they are recognized by their section, not parsed.
+    `management_ip` prefers the first IPv4 address, with IPv6 as the fallback.
+    When several distinct addresses are advertised, `management_ips` lists them with the preferred one first."""
     rows, unknown = [], []
     current, section, total = None, None, None
+    addresses = []
     start = 'Local Intf:' if style == 'ios' else 'Chassis id:'
     simple = {'chassis id', 'chassis type', 'port type', 'port description', 'time remaining', 'time to live', 'system capabilities',
               'vlan id', 'peer source mac', 'auto negotiation', 'media attachment unit type', 'mtu', 'max frame size',
-              'tac support', 'technical support', 'management address ipv6', 'local port id', 'local intf service instance'}
+              'tac support', 'technical support', 'local port id', 'local intf service instance'}
     for number, raw in enumerate(text.splitlines(), 1):
         value = raw.strip()
         if not value:
@@ -1144,6 +1342,7 @@ def cisco_lldp(text, style='ios', *, check_total=False):
         if value.startswith(start):
             current = record('lldp_neighbor')
             rows.append(current)
+            addresses.append({})
             section = None
         if current is None:
             unknown.append({'line': number, 'text': raw})
@@ -1174,14 +1373,12 @@ def cisco_lldp(text, style='ios', *, check_total=False):
                 current['neighbor_port'] = argument
             elif key == 'enabled capabilities':
                 current['capabilities'] = capabilities(argument)
-            elif key in ('management address', 'ip'):
+            elif key in ('management address', 'ip', 'ipv6', 'management address ipv6'):
                 if argument and argument.lower() != 'not advertised':
-                    address = str(ipaddress.ip_address(argument))
-                    if current['management_ip'] not in (None, address):
-                        unknown.append({'line': number, 'text': raw})       # several addresses: never overwritten
-                    current['management_ip'] = current['management_ip'] or address
-            elif key == 'ipv6':
-                ipaddress.ip_address(argument)
+                    address = ipaddress.ip_address(argument)
+                    if key in ('ipv6', 'management address ipv6') and address.version != 6:
+                        raise ValueError(argument)
+                    addresses[-1][str(address)] = address.version
             elif key == 'management addresses':
                 section = 'addresses'
             elif key == 'system description':
@@ -1196,6 +1393,12 @@ def cisco_lldp(text, style='ios', *, check_total=False):
                 unknown.append({'line': number, 'text': raw})
         except ValueError:
             unknown.append({'line': number, 'text': raw})
+    for row, found in zip(rows, addresses, strict=True):
+        if found:
+            preferred = min(found, key=found.get)
+            row['management_ip'] = preferred
+            if len(found) > 1:
+                row['management_ips'] = [preferred, *(address for address in found if address != preferred)]
     if check_total and total != len(rows):
         unknown.append({'line': 1, 'text': f'LLDP entry total {total} differs from the {len(rows)} parsed blocks'})
     if check_total and any(not row['local_port'] or not row['neighbor_port'] for row in rows):
@@ -1387,15 +1590,22 @@ def nxos_join_wrapped_peers(text):
 
 
 def bgp_peers(text, style):
-    """IOS `show ip bgp summary` (State/PfxRcd: a number means Established) and EOS (State and PfxRcd columns)."""
+    """Parse IOS State/PfxRcd and EOS summaries with separate state and prefix counters."""
     vrf = ['default'] if style in ('eos', 'fortinet') else [None]
+    eos_advertised_column = False
     if style == 'nxos':
         text = nxos_join_wrapped_peers(text)
 
     def handle(raw, value):
+        nonlocal eos_advertised_column
         m = re.fullmatch(r'BGP summary information for VRF (\S+?)(?:, address family .*)?', value)
         if m:
             vrf[0] = m[1]
+            eos_advertised_column = False
+            return []
+        if style == 'eos' and re.match(r'Neighbor\s+V\s+AS\s+', value):
+            eos_advertised_column = bool(re.fullmatch(
+                r'Neighbor\s+V\s+AS\s+MsgRcvd\s+MsgSent\s+InQ\s+OutQ\s+Up/Down\s+State\s+PfxRcd\s+PfxAcc\s+PfxAdv', value))
             return []
         # FortiOS (80F 8.0.2): `VRF default(0) BGP router identifier ..., local AS number ...`; VRF 0 is default.
         m = re.fullmatch(r'VRF (\S+?)(?:\((\d+)\))? BGP router identifier .*', value) if style == 'fortinet' else None
@@ -1404,11 +1614,17 @@ def bgp_peers(text, style):
             return []
         if style == 'fortinet' and re.fullmatch(r'Total number of neighbors \d+', value):
             return []
+        if style == 'ios' and re.fullmatch(
+            r'\d+ networks peaked at \d{2}:\d{2}:\d{2} [A-Z][a-z]{2} \d{1,2} \d{4} \S+ \([^()]+ ago\)', value
+        ):
+            return []
         if matches(value, (r'BGP router identifier .*', r'BGP table version .*', r'BGP (?:attribute|community) entries .*', r'BGP community <REDACTED> \[\d+/\d+\].*', r'Router identifier .*', r'Neighbor\s+V\s+AS\s+.*',
                            r'\d+(?:/\d+)? .* (?:using|entries) .*', r'BGP using .*', r'BGP activity .*', r'Dampening .*', r'% BGP (?:not active|inactive)', r'(?:\d+ )?Neighbor.*')) or matches(value, (r'.*, local AS number \d+',)):
             return []
         if style == 'eos':
-            m = re.fullmatch(r'(\S+)\s+(\d)\s+(\d+(?:\.\d+)?)\s+\d+\s+\d+\s+\d+\s+\d+\s+\S+\s+(\S+(?:\s+\([^()\s]+\))?)(?:\s+(\d+)\s+(\d+))?', value)
+            counters = r'(?:\s+(\d+)\s+\d+\s+\d+)?' if eos_advertised_column else r'(?:\s+(\d+)\s+\d+)?'
+            m = re.fullmatch(r'(\S+)\s+(\d)\s+(\d+(?:\.\d+)?)\s+\d+\s+\d+\s+\d+\s+\d+\s+\S+\s+(\S+(?:\s+\([^()\s]+\))?)'
+                             + counters, value)
             fields = (m[1], m[3], m[4], m[5]) if m else None
         else:
             m = re.fullmatch(r'(\S+)\s+(\d)\s+(\d+(?:\.\d+)?)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\S+\s+(\S+(?:\s+\([^()\s]+\))?)', value)
@@ -2308,6 +2524,13 @@ _linux_tables.register(BINDINGS, PARSERS, QUERY_PARSERS)
 for _query in ('ipv6_route_table', 'ipv6_route_table_vr'):
     QUERY_PARSERS[('extreme_exos', 'route', _query)] = _route_ipv6.exos_routes
 
+from . import exos_routing_tables as _exos_routing_tables
+QUERY_PARSERS[('extreme_exos', 'ospf_neighbor', 'ospf_neighbors')] = (
+    lambda table, text: _exos_routing_tables.ospf_neighbors(table, text, family='ipv4'))
+QUERY_PARSERS[('extreme_exos', 'ospf_neighbor', 'ospfv3_neighbors')] = (
+    lambda table, text: _exos_routing_tables.ospf_neighbors(table, text, family='ipv6'))
+QUERY_PARSERS[('extreme_exos', 'bgp_peer', 'bgp_summary')] = _exos_routing_tables.bgp_peers
+
 from . import exos_ports as _exos_ports
 _exos_ports.register(__import__(__name__, fromlist=['']))
 from . import eos_ports as _eos_ports  # noqa: E402
@@ -2805,7 +3028,7 @@ def _nxos_acl(text, family, name, summary):
     return records, unknown, complete and finished() and bool(records) and not unknown
 
 
-def nxos_g94_diagnostics(query, text, parameters, state):
+def parse_nxos_forwarding(query, text, parameters, state):
     """Parse redacted CLI output. Keep recognized records when another line is incomplete."""
     if state not in ('ok', 'empty'):
         return None
@@ -3085,7 +3308,7 @@ def _nxos_tcam(text, capacity):
     return rows, unknown, [] if has_regions else ['tcam_regions']
 
 
-def nxos_g96_diagnostics(query, text, parameters, state, rc):
+def parse_nxos_qos_hardware(query, text, parameters, state, rc):
     """Return available QoS and ACL observations with conservative coverage."""
     slot_only = re.fullmatch(r'\s*(?:slot\s+\d+\s+=+\s*)+(?:Cmd exec error\.\s*)?', text) is not None
     partial_exit = state == 'transport_error' and rc == 244 and (
@@ -3834,18 +4057,18 @@ def _ios_ipsec(lines, _interface):
     return records, unknown, complete
 
 
-_IOS_G57_PARSERS = {
+_IOS_QOS_NAT_VPN_PARSERS = {
     'qos_policy': _ios_qos_policy, 'qos_queues': _ios_qos_queues,
     'nat_translations': _ios_nat_translations, 'nat_statistics': _ios_nat_statistics,
     'ikev1_sa': _ios_ikev1, 'ikev2_sa': _ios_ikev2, 'ipsec_sa': _ios_ipsec,
 }
 
 
-def ios_g57_diagnostics(profile, query, text, parameters, state):
+def ios_qos_nat_vpn_diagnostics(profile, query, text, parameters, state):
     lines = [(number, raw) for number, raw in enumerate(text.splitlines(), 1) if raw.strip()]
     records, unknown, complete = [], [], state == 'empty'
     if state == 'ok':
-        parser = _xe_fed_qos_queues if profile == 'cisco_xe' and query == 'qos_queues' else _IOS_G57_PARSERS[query]
+        parser = _xe_fed_qos_queues if profile == 'cisco_xe' and query == 'qos_queues' else _IOS_QOS_NAT_VPN_PARSERS[query]
         options = {'classic_ios': True} if profile == 'cisco_ios' and query == 'qos_policy' else {}
         records, unknown, complete = parser(lines, parameters.get('interface'), **options)
         complete &= not unknown

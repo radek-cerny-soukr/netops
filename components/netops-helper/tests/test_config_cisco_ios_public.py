@@ -460,19 +460,17 @@ def test_engine_refuses_options_access_and_platform_before_ssh(env):
     (VERSION.replace('15.9(3)M12', '15.9(3)M11'), {'model': 'IOSv', 'version': '15.9(3)M11', 'build': 'fc1'},
      '15.9(3)M11 fc1 (VIOS-ADVENTERPRISEK9-M)'),
 ], ids=['real-iosvl2', 'derived-other-release'])
-def test_untested_identity_is_read_with_a_warning_through_the_public_chain(env, version, firmware, shown):
+def test_untested_identity_is_read_without_a_warning_through_the_public_chain(env, version, firmware, shown):
     """STARTUP: an untested identity is read through worker, proxy and engine; same redaction, plus a warning."""
     wire = _rewire(env, Wire(version=version))
     first = _page(_call(env, 'config_read', _b(limit=200)))
     assert wire.commands() == ['show version', 'show running-config']
     assert first['firmware'] == firmware
-    message = ('Cisco IOS %s on IOSv is not among the versions config_read was tested on '
-               '(IOSv 15.9(3)M12 fc1 (VIOS-ADVENTERPRISEK9-M)). It may or may not work as designed and tested; '
-               'check the result.' % shown)
+    message = None  # §54 (int-a9-r4): no qualifying sentence for an untested identity
     assert first['firmware_support'] == {
         'status': 'untested', 'platform': 'Cisco IOS', 'device_version': shown, 'model': 'IOSv',
         'tested_versions': ['IOSv 15.9(3)M12 fc1 (VIOS-ADVENTERPRISEK9-M)'], 'message': message}
-    assert first['warnings'] == [{'code': 'firmware_untested', 'message': message}]
+    assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
     # The same consumer, profile and redaction as on the tested identity: nothing more is shown.
     assert first['redaction_profile'] == adapter.PROFILE
     assert {key: first[key] for key in summary(B_SECRET)} == summary(B_SECRET)
@@ -480,7 +478,7 @@ def test_untested_identity_is_read_with_a_warning_through_the_public_chain(env, 
     pages, text = _pages(env, first, _b(), 200)
     assert text == expected(B_SECRET) and len(wire.calls) == 2
     for page in pages:
-        assert page['firmware_support'] == first['firmware_support'] and page['warnings'] == first['warnings']
+        assert page['firmware_support'] == first['firmware_support'] and page.get('warnings') == first.get('warnings')
         _assert_clean(page)
 
 
@@ -563,7 +561,7 @@ def test_cached_snapshot_keeps_profile_and_platform_binding(env):
     # STARTUP: a stored untested record pages with its warning; a record of another shape is refused.
     configuration._SNAPSHOTS[identity] = replace(stored, firmware=('IOSv', '15.9(3)M11', 'fc1', adapter.IMAGE_FAMILY))
     untested = _read(auth, snapshot_id=identity)
-    assert untested['firmware_support']['status'] == 'untested' and untested['warnings'][0]['code'] == 'firmware_untested'
+    assert untested['firmware_support']['status'] == 'untested' and 'firmware_untested' not in [w.get('code') for w in untested.get('warnings', ()) if isinstance(w, dict)]
     for record in (('IOSv', '15.9(3)M11', 'fc1'), adapter.TESTED, ('IOSv', None, 'fc1', adapter.IMAGE_FAMILY)):
         configuration._SNAPSHOTS[identity] = replace(stored, firmware=record)
         with pytest.raises(ValueError, match='policy mismatch'):
@@ -644,7 +642,7 @@ def test_router_config_public_running_and_startup_read(env, device, release):
     assert len(wire.calls) == 7
 
 
-def test_router_config_catalyst_identity_remains_readable_with_warning(env):
+def test_router_config_catalyst_identity_remains_readable(env):
     wire = _rewire(env, G58Wire('iosvl2'))
     wire.answers['show version'] = (REAL.parent.parent / 'identity/cisco_ios.txt').read_bytes()
     running = _page(_call(env, 'config_read', _b()))

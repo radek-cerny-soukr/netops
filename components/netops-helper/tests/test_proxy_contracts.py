@@ -757,7 +757,7 @@ def check_query_authority_and_typed_pre_auth(
     expected_counts = {
         "linux": 16,
         "fortinet": 136,
-        "extreme_exos": 115,
+        "extreme_exos": 116,
         "cisco_ios": 137,
         "cisco_xe": 163,
         "cisco_nxos": 156,
@@ -778,9 +778,9 @@ def check_query_authority_and_typed_pre_auth(
         for name in sorted(names)
     )
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "48efe3be9a6c273294262b138003798724cbbd9fe30ff9fc9ac95285c0dca519"
+        "3b83c5b276d65eb2f02a93ccb695a41b1d903adaf34c7855abbf9b6d61cd0249"
     )
-    assert sum(expected_counts.values()) == 1107
+    assert sum(expected_counts.values()) == 1108
 
     expected_kind_inventory = {
         "vr": "virtual_routers",
@@ -2953,16 +2953,20 @@ def main(base: Path | None = None) -> int:
     }
     assert module.CONTROL_TOOLS == expected_control
     assert module.DEVICE_TOOLS == expected_device
-    assert set(module.TOOL_ARGUMENT_SCHEMAS) == expected_control | expected_device
+    # The registered history, backup, topology and client tools (served only with their implementation).
+    expected_registered = {"history_capture", "history_changes", "config_backup", "config_drift", "topology",
+                           "client_inventory"}
+    assert set(module.TOOL_ARGUMENT_SCHEMAS) == expected_control | expected_device | expected_registered
     assert module.REMOTE_SERVER_TOOLS == (
-        expected_control | expected_device
+        expected_control | expected_device | expected_registered
     ) - {"target_scope"}
     assert module.SSH_TOOLS == {
         "network_overview", "switch_read", "locate_endpoint", "vpc_compare", "triage_port", "triage_nxos_path",
         "ssh_read", "sftp_stat", "schema_read", "fortios_diagnostics", "config_read", "config_diff",
         "triage_slb", "triage_health", "triage_routing", "triage_vpn", "wifi_triage", "triage_flow",
+        "history_capture", "topology", "config_backup",
     }
-    assert len(module.TOOL_ARGUMENT_SCHEMAS) == 32
+    assert len(module.TOOL_ARGUMENT_SCHEMAS) == 32 + len(expected_registered)
     assert module.SSH_TRANSPORT_FAILURE_MESSAGE == (
         "The remote MCP SSH transport failed."
     )

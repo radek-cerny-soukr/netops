@@ -41,6 +41,9 @@ def test_overview_is_the_new_public_tool():
     assert set(schema["properties"]) == model.ARGUMENTS
     assert schema["properties"]["targets"]["uniqueItems"]
     assert schema["properties"]["groups"]["uniqueItems"]
+    names = schema["properties"]["inventory_groups"]
+    assert (names["minItems"], names["maxItems"], names["uniqueItems"]) == (1, 8, True)
+    assert names["items"]["pattern"] == "^[a-z0-9][a-z0-9_.-]{0,31}$"
 
 
 def device(alias, number, *, types=("switch",), enabled=("kernel", "links"), requests=30, host=None):
@@ -128,6 +131,9 @@ def test_selection_pagination_and_bounded_operational_facts(setup):
 
 @pytest.mark.parametrize("invalid", [
     {"targets": ["same", "same"]}, {"targets": None}, {"groups": None}, {"groups": ["router", "router"]},
+    {"inventory_groups": None}, {"inventory_groups": []}, {"inventory_groups": ["lab", "lab"]},
+    {"inventory_groups": ["Bad"]}, {"inventory_groups": ["switch"]},
+    {"inventory_groups": [f"lab-{number}" for number in range(9)]},
     {"limit": True}, {"limit": 1.0}, {"timeout_seconds": None}, {"timeout_seconds": 121},
     {"after": "x" * 129}, {"targets": ["x y"]}, {"overview_plan": {}}, {"auth_context": "private"},
 ])
@@ -597,6 +603,10 @@ def test_stdio_proxy_waits_past_the_deadline_for_the_partial_page(setup, tmp_pat
     environment = dict(os.environ, NETOPS_HELPER_AUDIT_PATH=str(tmp_path / "server-audit.jsonl"))
     command = [sys.executable, "-B", "-c", STDIO_SERVER, str(FIXTURES / "identity/linux.txt"), "2.0",
                str(Path(__file__).parent)]
+    # A long response reserve: the hung read ends 2 s after its timeout, so on a slow or loaded
+    # runner the partial page may arrive well after the 5 s reserve of the product; the verdict
+    # is which page arrives, not when.
+    monkeypatch.setattr(proxy, "OVERVIEW_RESPONSE_GRACE_SECONDS", 60.0)
     stdio = proxy.Proxy()
     connection = proxy._ServerConnection(stdio, command, environment, (), None)
     controller = proxy._SessionController(stdio, lambda: connection if connection.start() else None)
@@ -623,7 +633,7 @@ def test_stdio_proxy_waits_past_the_deadline_for_the_partial_page(setup, tmp_pat
         started = time.monotonic()
         assert controller.forward(json.dumps({"jsonrpc": "2.0", "id": "page", "method": "tools/call", "params": {
             "name": "network_overview", "arguments": {"timeout_seconds": 5}}}).encode() + b"\n")
-        page = answer("page", 30)
+        page = answer("page", 120)  # hard stop only
         elapsed = time.monotonic() - started
     finally:
         controller.stop()
@@ -634,5 +644,124 @@ def test_stdio_proxy_waits_past_the_deadline_for_the_partial_page(setup, tmp_pat
     assert row["version"] and row["reachability"] == "reachable"
     assert [read["status"] for read in row["reads"]] == ["ok", "failed"]
     assert model.missing("interfaces.admin_up_down", "timeout", read_id="links") in row["missing"]
-    # The answer arrived after the requested deadline and inside the response reserve.
-    assert 5 < elapsed < 5 + proxy.OVERVIEW_RESPONSE_GRACE_SECONDS
+    # The answer arrived after the requested deadline (a lower bound no runner speed can break) and is
+    # the server's partial page above, not a reply the proxy made up when its response reserve ran out.
+    assert 5 < elapsed
+
+
+def test_null_declared_field_without_cause_keeps_the_row_partial(setup, monkeypatch):
+    """A read answered with data and a declared field still null: the frame states `unparsed`, never complete."""
+    setup.configure(device("silent", 11), device("kept", 12))
+
+    def silent(scope, reads):
+        facts = overview_fake_linux.assemble(scope, reads)
+        facts.fields.pop("version", None)  # the parser dropped the identity without stating why
+        return facts
+    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux",
+                        SimpleNamespace(plan=overview_fake_linux.plan, assemble=silent))
+    rows = setup.call({})["structuredContent"]["devices"]
+    for row in rows:
+        assert row["version"] is None
+        assert {"field": "version", "reason": "unparsed", "read_id": "kernel"} in row["missing"]
+        assert [entry for entry in row["missing"] if entry["field"] == "version"] == [
+            {"field": "version", "reason": "unparsed", "read_id": "kernel"}]
+        assert next(read for read in row["reads"] if read["id"] == "kernel")["status"] == "ok"
+        assert row["status"] == "partial"
+    # The unchanged adapter still completes the same rows.
+    monkeypatch.setitem(sys.modules, "netops_helper.overview.linux", overview_fake_linux)
+    assert [row["status"] for row in setup.call({})["structuredContent"]["devices"]] == ["complete", "complete"]
+
+
+@pytest.mark.parametrize("holder", ["process_lane", "thread_lane"])
+def test_ssh_lane_wait_outside_the_overview_is_bounded(tmp_path, monkeypatch, holder):
+    """A busy lane parks no reader without a bound: ordinary reads and locate wait at most _LANE_WAIT_SECONDS."""
+    import threading
+    monkeypatch.setattr(engine, "_lane_directory", lambda: tmp_path / "lanes")
+    monkeypatch.setattr(engine, "_LANE_WAIT_SECONDS", 0.3)
+    outcome = []
+
+    def wait():
+        try:
+            with engine._paced_connection("192.0.2.10", 22, "linux"):
+                outcome.append("entered")
+        except TimeoutError as error:
+            outcome.append(str(error))
+
+    @contextmanager
+    def held():
+        if holder == "process_lane":
+            # Another open file description holds the flock, as a locate worker process does.
+            with engine._process_connection_lane("192.0.2.10", 22):
+                yield
+        else:
+            with engine._lane_for("192.0.2.10", 22).lock:
+                yield
+    with held():
+        worker = threading.Thread(target=wait, daemon=True)
+        started = time.monotonic()
+        worker.start()
+        worker.join(10)
+        elapsed = time.monotonic() - started
+        assert not worker.is_alive()
+    assert outcome == ["SSH connection lane is busy"]
+    assert 0.3 <= elapsed < 5
+    # Released, the lane admits the next connection at once.
+    wait()
+    assert outcome[-1] == "entered"
+
+
+@pytest.mark.parametrize("locating", [False, True], ids=["ssh-read", "locate"])
+def test_ssh_lane_uses_one_wait_window_for_both_locks(monkeypatch, locating):
+    import threading
+
+    from conftest import _target
+    from netops_helper import locate
+
+    target = _target("fortinet", "system_status")
+    monkeypatch.setattr(engine, "_LANE_WAIT_SECONDS", 0.6)
+    monkeypatch.setattr(locate, "MAX_SECONDS", 0.6)
+    address, port = target.host, target.port
+    monkeypatch.setattr(engine.core_session, "fortinet_session",
+                        lambda *a, **kw: pytest.fail("started SSH with a held lane"))
+    lock = engine._lane_for(address, port).lock
+    waiting = threading.Event()
+    acquire = engine._connection_lock
+
+    @contextmanager
+    def signal_wait(thread_lock, *deadline):
+        waiting.set()
+        with acquire(thread_lock, *deadline):
+            yield
+
+    monkeypatch.setattr(engine, "_connection_lock", signal_wait)
+    outcome = []
+
+    def call():
+        started = time.monotonic()
+        if locating:
+            token = engine._LOCATE_BUDGET.set(locate.Budget())
+            try:
+                with pytest.raises((locate.LimitReached, TimeoutError)) as exc:
+                    with engine._paced_connection(address, port, "fortinet"):
+                        pytest.fail("entered a held lane")
+                outcome.append(str(exc.value) if isinstance(exc.value, locate.LimitReached) else "timeout")
+            finally:
+                engine._LOCATE_BUDGET.reset(token)
+        else:
+            result = engine.ssh_read(target, "fortinet", "system_status", {}, 0, 16_000)
+            outcome.append(result["error_code"] if result["ok"] is False else result)
+        outcome.append(time.monotonic() - started)
+
+    monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
+    with engine._process_connection_lane(address, port):
+        with lock:
+            worker = threading.Thread(target=call, daemon=True)
+            worker.start()
+            assert waiting.wait(5)
+            time.sleep(0.4)
+        worker.join(5)
+        assert not worker.is_alive()
+
+    code, elapsed = outcome
+    assert code == "timeout"
+    assert 0.5 <= elapsed < 0.85

@@ -1,4 +1,4 @@
-"""1.0.12 JUNOS-PORT-OWNERSHIP (Junos ELS, vJunos-switch 26.2R1.7): NTP servers and the NTP source address (J31), remote syslog hosts
+"""Junos port ownership (Junos ELS, vJunos-switch 26.2R1.7): NTP servers and the NTP source address (J31), remote syslog hosts
 with severity, port and facility-override (J32), name-servers, domain-name and host-name (J33).
 
 Parsers run on anonymised outputs measured on the lab switch (fixtures/junos_26_2R1_7, files *__junos_port_ownership*,
@@ -117,7 +117,7 @@ def test_scoped_reads_and_the_range_error_answer():
         assert rows and all(row.startswith("set system ") for row in rows)
         assert key in junos.g145_entries(junos.load("set version 26.2R1.7\n" + "\n".join(rows) + "\n", None), table)
     answer = fixture("set-system-syslog-host-port-70000__range-error.txt")
-    # the caret row marks the refusal; the range row is an error row of its own (1.0.12 JUNOS-PORT-OWNERSHIP)
+    # the caret row marks the refusal; the range row is an error row of its own (Junos port ownership)
     assert junos.cli_error(answer) == "^"
     assert junos.cli_error(answer.replace(" " * 62 + "^\n", "")).startswith("Value 70000 is not within range")
 
@@ -352,7 +352,7 @@ def test_the_readback_refuses_a_read_with_foreign_rows():
         exec_junos.observe(device, plan)
 
 
-# ---- 1.0.12 JUNOS-PORT-OWNERSHIP r2: review findings 3, 4 and 6  ----
+# ---- Junos port ownership: review findings 3, 4 and 6  ----
 
 def test_r2_3_an_unusable_check_account_refuses_the_change_before_any_write(tmp_path):
     # the password of the check account is not usable: the readback of the write account alone never passes

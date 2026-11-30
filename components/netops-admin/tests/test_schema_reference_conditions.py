@@ -234,7 +234,7 @@ UNEVALUATED=[
  ("case-duplicate",'  edit "vcenter"','  edit "K8S"\n   set type kubernetes\n  next\n  edit "vcenter"'),
  ("case-mismatch",'set sdn "k8s"','set sdn "K8s"'),
  ("two-references",'set sdn "k8s"','set sdn "k8s" "vcenter"'),
- ("table-absent"," config system sdn-connector\n",' config system sdn-connector-absent\n'),
+ ("table-absent",TEXT[TEXT.index(" config system sdn-connector"):TEXT.index("end\nconfig vdom")],""),
 ]
 
 @pytest.mark.parametrize("case,old,new",UNEVALUATED,ids=[x[0] for x in UNEVALUATED])

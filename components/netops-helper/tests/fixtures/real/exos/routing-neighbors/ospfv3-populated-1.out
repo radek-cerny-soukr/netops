@@ -1,0 +1,6 @@
+
+Neighbor ID     Pri State            Up/Dead Time         Interface       InstanceID
+          BFD Session State
+==========================================================================================
+192.0.2.2       1   FULL    /DROTHER 00:00:00:01/00:00:38 host01          0
+          None

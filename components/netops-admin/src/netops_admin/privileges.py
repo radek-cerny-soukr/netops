@@ -91,6 +91,17 @@ def fortios_write(access, firmware):
                      % (login, profile, firmware.split()[0], _row("FortiOS", FORTIOS_WRITE_ROW)))
 
 
+def fortios_oneshot_write(access):
+    profile = _fortios_profile(access, access.credential.login, False)
+    if profile == "super_admin":
+        return
+    rights = _read(access, "show full-configuration system accprofile %s" % fortios._quoted(profile),
+                   False, FORTIOS_FIELD)
+    if (rights.get("wifi"), rights.get("cli-config"), rights.get("cli-exec")) != ("read-write", "enable", "enable"):
+        raise Rejected(["FortiSwitch one-shot enrollment needs WiFi & Switch Controller read/write, cli-config"
+                        " and cli-exec"], reason_codes=["fortiswitch_write_permission_required"])
+
+
 def fortios_check(access):
     login = access.check_credential.login
     profile = _fortios_profile(access, login, True)

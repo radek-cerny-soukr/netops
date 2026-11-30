@@ -1,18 +1,18 @@
 FortiADC-KVM # config load-balance pool
-  edit "LAB_POOL_SMTP"
+  edit "LAP_POOL_CHAR"
     set health-check-ctrl enable
-    set health-check-list LAB_HC_SMTP
+    set health-check-list LAP_HC_CHAR
     set real-server-ssl-profile NONE
     config  pool_member
       edit 1
         set pool_member_service_port 25
         set pool_member_cookie rs1
-        set real-server RS_A
+        set real-server SRV1
       next
       edit 2
         set pool_member_service_port 25
         set pool_member_cookie rs2
-        set real-server RS_B
+        set real-server SRV2
       next
       edit 13
         set status disable

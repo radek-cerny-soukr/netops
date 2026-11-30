@@ -489,21 +489,28 @@ def load_tests(loader, tests, pattern):
 
 
 class RedactionFloorPartition(unittest.TestCase):
+    # A seeded prefix generated a second time shows that every runner regenerates the same corpus.
+    PREFIX = 2000
+
     def test_partition_preserves_both_seeded_corpora(self):
         for corpus, count in ((helper_cases, max(50000, CASES)), (differential_cases, CASES)):
             with self.subTest(corpus=corpus.__name__):
-                def cases():
-                    # Retain the input identities and ordering without keeping large text cases in memory.
-                    return (hashlib.sha256(repr(case).encode()).digest() for case in corpus(count))
-
-                original = list(enumerate(cases()))
+                # Each corpus is generated once; the partitions are checked on its input identities.
+                # Digests retain identity and order without keeping large text cases in memory.
+                digests = [hashlib.sha256(repr(case).encode()).digest() for case in corpus(count)]
+                self.assertEqual(len(digests), count)
+                prefix = min(self.PREFIX, count)
+                again = corpus(prefix)
+                self.assertEqual([hashlib.sha256(repr(case).encode()).digest() for case in again],
+                                 digests[:prefix])
+                original = list(enumerate(digests))
                 with patch.dict(os.environ):
                     os.environ.pop(PART, None)
                     os.environ.pop(PARTS, None)
-                    self.assertEqual(list(partitioned_cases(cases())), original)
+                    self.assertEqual(list(partitioned_cases(iter(digests))), original)
                 for part in range(3):
                     with patch.dict(os.environ, {PART: str(part), PARTS: "3"}):
-                        self.assertEqual(list(partitioned_cases(cases())), original[part::3])
+                        self.assertEqual(list(partitioned_cases(iter(digests))), original[part::3])
 
 
 if __name__ == "__main__":

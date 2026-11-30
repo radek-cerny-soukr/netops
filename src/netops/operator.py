@@ -10,7 +10,7 @@ import tempfile
 from .bootstrap import demote, role_environment
 from .files import MAX_MESSAGE, STATE, UIDS, check_regular, read_private, write_private
 from .gateway import strict_pairs
-from .state import read_state_settings, OperatorAccessError
+from .state import read_state_settings, OperatorAccessError, validate_syslog_host
 
 
 
@@ -349,10 +349,9 @@ def configure_syslog():
             raise _syslog_configuration_error("envelope")
         if not isinstance(document["host"], str):
             raise _syslog_configuration_error("host-type")
-        from .certificates import names
         try:
-            names(document["host"])
-        except (ValueError, TypeError, AttributeError):
+            validate_syslog_host(document["host"])
+        except ValueError:
             raise _syslog_configuration_error("host") from None
         try:
             port = int(document.get("port", 6514))
@@ -576,6 +575,10 @@ def configure(role):
                     except vault.VaultError as error:
                         raise _configuration_error(error, document, reference_field="config.devices[]." + reference) from None
             values = {"config.json": config, "vault.json": document["vault"]}
+            from netops_admin.audit import AuditLog
+            from netops_admin.state import Store
+
+            Store(validated.state_dir).audit_lab_measurement(AuditLog(validated.audit_file), validated.lab_measurement)
             if notification is not None:
                 write_private(directory / "notification.env", notification, replace=True)
         for name, value in values.items():
@@ -808,7 +811,8 @@ def _role_main(role, arguments, outcome=None):
     if role == "admin":
         from netops_admin.cli import main
         state_commands = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo",
-                          "pool-member", "pool-member-add", "pool-member-remove", "certificate-import"}
+                          "pool-member", "pool-member-add", "pool-member-remove", "certificate-import",
+                          "restore-lab-measurement-state"}
         if arguments and arguments[0] in state_commands:
             arguments = [arguments[0], "--config", str(STATE / role / "config.json"), *arguments[1:]]
         return main(arguments, require_export=False)
@@ -912,7 +916,7 @@ def rotate_instance_ca():
             recorded = False
         print("Instance CA rotated. New CA SHA-256: " + current + "; valid until " + expires.strftime("%Y-%m-%d") + ".")
         print("The previous CA and server key were kept privately in " + retired + "; the token and role data are unchanged.")
-        print("Export the new CA with `docker compose run --rm netops ca > netops-ca.pem` and replace the CA at every MCP client before starting the instance; clients that trust only the previous CA refuse the connection.")
+        print("Export the new CA with `docker compose run --rm -T netops ca > netops-ca.pem` and replace the CA at every MCP client before starting the instance; clients that trust only the previous CA refuse the connection.")
         print("If rotation was interrupted, run it again; it always issues a complete new pair.")
         if not recorded:
             sys.stderr.write("netops: the CA was rotated, but its completion record could not be written; only the start record is in the audit; check the audit before starting\n")

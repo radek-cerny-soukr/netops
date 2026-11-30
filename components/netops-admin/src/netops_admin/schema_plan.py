@@ -7,7 +7,7 @@ import json
 
 from netops_core import fortios, schema
 from netops_admin.errors import Rejected
-from netops_admin import schema_policy
+from netops_admin import fortios_redact, schema_policy
 from netops_admin.fortios import containing_groups, member_closure
 from netops_auditor import schema_checks
 
@@ -127,6 +127,21 @@ def _assignments(library,path,values,state,scope=None,references=None):
   if verdict is False:_reject("schema change would hide an existing attribute and its restoration is not calibrated")
  return ordered,current
 
+def _secret_scope(library,path):
+ """The tables of a schema path and whether the path lies in a secret sub-table."""
+ chain=library.chain(path)
+ levels=[level[len(chain[index-1])+1:] for index,level in enumerate(chain) if index]
+ return chain[0],(),fortios_redact.secret_section(chain[0],levels),tuple(levels)
+
+def _secret_refusal(library,operation,node):
+ """before any command of a step is built, the section of the
+ operation, its target node with everything nested in it and the requested changes hold no attribute that Admin
+ treats as a secret (rules 1-4 in the section of the target) - fortios_redacted_in_plan."""
+ section,references,secret_table,levels=_secret_scope(library,operation["path"])
+ found=fortios_redact.plan_refusal(None,None,operation["changes"],section,references,secret_table,levels)
+ found+=fortios_redact.node_redacted(node,section,secret_table,levels)
+ if found:fortios_redact.refuse_in_plan(sorted(set(found)))
+
 def _linked(library):
  result={}
  for path in library.paths:
@@ -178,6 +193,9 @@ def _tree_state(node):
 def build(library,policy,text,operations,protected=None):
  if policy.library.sha256!=library.sha256:_reject("schema policy is bound to another library")
  if not isinstance(text,str) or len(text.encode())>16*1024*1024:_reject("schema snapshot exceeds its limit")
+ # the plan is built over the public text (a live read is redacted already; a file of
+ # the CLI is redacted here, without a key) and names that form
+ text=fortios_redact.public_text(text)
  if not isinstance(operations,list) or not 1<=len(operations)<=MAX_OPERATIONS:_reject("schema transaction operation count is invalid")
  try:tree=fortios.parse(text);references=schema_policy.References(library,text)
  except (fortios.ParseError,fortios.TruncatedError,ValueError):_reject("schema snapshot is incomplete or malformed")
@@ -192,6 +210,7 @@ def build(library,policy,text,operations,protected=None):
    if key.casefold() in {x.casefold() for x in (protected or {}).get(level,())}:
     _reject("schema transaction touches a protected object or parent")
   container,key,node=_locate(working,library,operation)
+  _secret_refusal(library,operation,node)
   if mode=="create" and any(x.casefold()==key.casefold() for x in container.entries):_reject("schema create requires an unused key")
   if mode!="create" and node is None:_reject("schema operation requires an existing object")
   original_present=node is not None
@@ -250,10 +269,15 @@ def build(library,policy,text,operations,protected=None):
   steps.append({"operation":operation,"risk":verdict["risk"],"evidence_sha256":verdict["evidence_sha256"],"generated_on_create":verdict["generated_on_create"],
                 "before_sha256":_digest(before if original_present else None),"after_sha256":_digest(after),"before_state":before if original_present else None,"after_state":after,"commands":forward,"inverse":reverse})
  if len(commands)>MAX_COMMANDS or len(inverse)>MAX_COMMANDS:_reject("schema transaction command count exceeds its limit")
+ for step in steps:
+  # rule 7, a second time over the planned states (the first check runs before any step is built)
+  redacted=fortios_redact.plan_refusal(step["before_state"],step["after_state"],step["operation"]["changes"],*_secret_scope(library,step["operation"]["path"]))
+  if redacted:fortios_redact.refuse_in_plan(redacted)
  result={"format":FORMAT,"identity":library.identity,"schema_sha256":library.sha256,"calibration_sha256":policy.sha256,
          "snapshot_sha256":snapshot_sha256,"before_tree_sha256":_digest(_tree_state(tree)),"predicted_tree_sha256":_digest(_tree_state(working)),
          "operations":steps,"commands":commands,"inverse":inverse,
-         "execution_ready":False,"assurance":"schema plan only; live execution requires the existing journal, enrollment, audit and on-device safeguard pipeline"}
+         "execution_ready":False,"assurance":"schema plan only; live execution requires the existing journal, enrollment, audit and on-device safeguard pipeline",
+         "snapshot_input":fortios_redact.SNAPSHOT_INPUT}
  result["plan_sha256"]=_digest(result)
  return result
 
@@ -263,10 +287,15 @@ def verify(library,plan,text,expect="after"):
   _reject("schema verification requires a plan bound to the exact measured library")
  unsigned={k:v for k,v in plan.items() if k!="plan_sha256"}
  if plan.get("plan_sha256")!=_digest(unsigned):_reject("schema plan digest is invalid")
+ if plan.get("snapshot_input")!=fortios_redact.SNAPSHOT_INPUT:
+  # a schema plan of 1.0.13 holds digests of the unredacted file: no expected digest is given for it
+  raise Rejected(["this schema plan was written before 1.0.14 over an unredacted snapshot; run schema-plan again"],reason_codes=[fortios_redact.LEGACY_OFFLINE])
  if not isinstance(text,str) or len(text.encode())>16*1024*1024:_reject("schema snapshot exceeds its limit")
+ text=fortios_redact.public_text(text)
  try:tree=fortios.parse(text)
  except fortios.ParseError:_reject("schema snapshot is incomplete or malformed")
  wanted=plan.get("before_tree_sha256" if expect=="before" else "predicted_tree_sha256")
  observed=_digest(_tree_state(tree))
+ # a file has no secret tags: the result says that only the public tree was compared
  return {"result":"match" if observed==wanted else "mismatch","expect":expect,
-         "expected_tree_sha256":wanted,"observed_tree_sha256":observed}
+         "expected_tree_sha256":wanted,"observed_tree_sha256":observed,"secrets":"not-compared"}

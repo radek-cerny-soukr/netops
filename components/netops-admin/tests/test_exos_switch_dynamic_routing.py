@@ -94,6 +94,8 @@ class RoutingExos(G45Exos):
                 (250, fixture("missing-check-policy")))
 
     def check_query_status(self, command):
+        if command == "show virtual-router":
+            return super().check_query_status(command)
         if command == self.break_command:
             if self.timeout:
                 raise AccessError(self.timeout)
@@ -211,7 +213,7 @@ def test_incomplete_operational_area_is_refused_without_write(tmp_path, timeout,
     assert preview["reason_codes"] == [code] and not device.applied_blocks
 
 
-def test_metric_is_reset_before_detach_and_firmware_warns():
+def test_metric_is_reset_before_detach_on_untested_firmware():
     fake = RoutingExos()
     fake.routing["ospf"] = "metric"
     snapshot = fake.snapshot().encode()

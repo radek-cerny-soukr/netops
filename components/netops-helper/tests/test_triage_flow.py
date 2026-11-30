@@ -489,15 +489,16 @@ def test_a_destination_route_failure_does_not_hide_an_allowed_policy():
     "Version: FortiGate-60F v7.6.8,build3744,260115 (GA.M)\nVirtual domain configuration: disable\n",
     "Version: FortiGate-80F v8.0.2,build0252,260928 (GA.F)\nVirtual domain configuration: disable\n",
 ])
-def test_untested_identity_runs_the_lookup_with_a_warning(status):
+def test_untested_identity_runs_the_lookup_without_a_warning(status):
     # STARTUP (2026-11-17): another model or build is looked up, not refused; the iprope parser still reports an
     # unknown reply shape as unparsed.
     result, calls, _ = run(outputs(system_status=status), sessions=NONE)
     assert [query for query, _ in calls][0] == "system_status" and len(calls) > 1
     assert result["ok"] is True and result["chain"]["policy"]["action"] == "accept"
     assert result["firmware_support"]["status"] == "untested"
-    assert result["warnings"] == [{"code": "firmware_untested", "message": result["firmware_support"]["message"]}]
-    assert "triage_flow was tested on (FortiGate-80F 8.0.2 build0251)" in result["firmware_support"]["message"]
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
+    assert result["firmware_support"]["message"] is None
+    assert "FortiGate-80F 8.0.2 build0251" in result["firmware_support"]["tested_versions"]
 
 
 def test_tested_identity_has_no_warning():

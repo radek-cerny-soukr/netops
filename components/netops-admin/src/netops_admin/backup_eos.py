@@ -204,8 +204,6 @@ def run(host, port, login, pin, directory, keep, confirmation):
     support = tested.support("Arista EOS", metadata["version"], [("cEOSLab", "4.36.1F")],
                              model=metadata["model"], function="configuration backup")
     result.update(created_at=metadata["created_at"], firmware_support=support)
-    if warning := tested.warning(support):
-        result["warnings"] = [warning]
     return result
 
 

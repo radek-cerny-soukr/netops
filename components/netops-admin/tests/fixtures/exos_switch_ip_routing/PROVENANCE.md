@@ -1,4 +1,4 @@
-# exos_switch_ip_routing fixtures (1.0.12 switch ip routing: X12 static route, X13 VLAN IP and forwarding, X39 VRRP)
+# exos_switch_ip_routing fixtures (switch ip routing: X12 static route, X13 VLAN IP and forwarding, X39 VRRP)
 
 Real answers of EXOS-VM 33.6.1.14 (GNS3 netops-emulated environment, node ExtremeXOS VM 33.6.1.14), measured 2026-11-17 (evidence in a private measurement record) on the test VLAN switch ip multicast tag 3945 only.
 

@@ -5,8 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from netops_admin import __version__, fortiadc, ios
-from netops_admin.access import operation
+from netops_admin import __version__, changeset, ios
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
@@ -63,80 +62,14 @@ def _emit(document) -> None:
     sys.stdout.write(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n")
 
 
-LEGACY = ("use preview, apply and undo with table load-balance pool/pool_member, which are journaled, audited and"
-          " need enroll; this command is not")
-LEGACY_NOTICE = ("netops-admin: %s is deprecated: it writes no Admin journal or audit record and needs no enroll; "
-                 "use preview, apply and undo with table load-balance pool/pool_member\n")
+LEGACY_MEMBER_COMMANDS = ("pool-member", "pool-member-add", "pool-member-remove")
+LEGACY_MEMBER_GUIDE = (
+    "Use admin preview and admin apply with table load-balance pool/pool_member. "
+    "See docs/admin-configuration.md#fortiadc-pool-member."
+)
 EXIT_NOT_CONFIRMED = 4
 EXIT_NOT_READY = 5
 EXIT_CONFIRMED_BLOCKED = 6
-
-
-def open_access(device):
-    from netops_admin.access import DeviceAccess
-
-    return DeviceAccess(device)
-
-
-def _approved_member(args) -> dict:
-    """--preview writes nothing; a write needs the plan_sha256 of that preview, checked before the device is contacted."""
-    if not args.preview:
-        fortiadc.member_plan_required(args.command, args.expect_plan_sha256)
-    return {"preview": args.preview, "expected_plan_sha256": args.expect_plan_sha256}
-
-
-def _pool_member(args) -> int:
-    from netops_admin.config import load_config
-
-    approval = _approved_member(args)
-    device = load_config(args.config).devices.get(args.device)
-    if device is None or device.platform != "fortiadc":
-        raise Rejected(["device %s is not a configured FortiADC" % shown(args.device)])
-    try:
-        access = open_access(device)
-    except Exception as exc:
-        raise Rejected(["the device cannot be reached (%s)" % type(exc).__name__]) from None
-    with operation(access):
-        record = fortiadc.run(access, args.pool, args.member, args.status, target=fortiadc.member_target(device),
-                              **approval)
-    _emit(dict(record, device=device.name))
-    return fortiadc.exit_code(record)
-
-
-def _member_access(args):
-    from netops_admin.config import load_config
-
-    device = load_config(args.config).devices.get(args.device)
-    if device is None or device.platform != "fortiadc":
-        raise Rejected(["device %s is not a configured FortiADC" % shown(args.device)])
-    try:
-        return device, open_access(device)
-    except Exception as exc:
-        raise Rejected(["the device cannot be reached (%s)" % type(exc).__name__]) from None
-
-
-def _pool_member_add(args) -> int:
-    from netops_admin import fortiadc_member
-
-    approval = _approved_member(args)
-    device, access = _member_access(args)
-    with operation(access):
-        record = fortiadc_member.add(access, args.pool, args.member, args.real_server, args.service_port,
-                                     target=fortiadc.member_target(device), **approval)
-    _emit(dict(record, device=device.name))
-    return fortiadc.exit_code(record)
-
-
-def _pool_member_remove(args) -> int:
-    from netops_admin import fortiadc_member
-
-    approval = _approved_member(args)
-    device, access = _member_access(args)
-    with operation(access):
-        record = fortiadc_member.remove(access, args.pool, args.member, target=fortiadc.member_target(device),
-                                        **approval)
-    _emit(dict(record, device=device.name))
-    return fortiadc.exit_code(record)
 
 
 def build_runtime(config, *, require_export=True):
@@ -174,18 +107,27 @@ def _operate(args, *, require_export=True) -> int:
         return 0
 
     runtime = build_runtime(config) if require_export else build_runtime(config, require_export=False)
+    if (args.command in ("apply", "recover", "enroll", "unblock", "notify-retry")
+            or args.command in ("undo", *execute.CYCLE_KINDS) and not args.preview):
+        runtime.store.audit_lab_measurement(runtime.audit, config.lab_measurement)
     if args.command == "doctor":
         from netops_admin import readiness
-        report = readiness.doctor(runtime, args.device, local=args.local)
+        if args.oneshot:
+            report = readiness.doctor(runtime, args.device, oneshot=True)
+        else:
+            report = readiness.doctor(runtime, args.device, local=args.local, allow_lab=True)
         _emit(report)
         return 0 if report["local_ready" if args.local else "ready"] else EXIT_NOT_READY
     if args.command == "preview":
-        result = execute.preview(runtime, args.device, parse_request(_read(args.request)))
+        result = execute.preview(runtime, args.device, parse_request(_read(args.request)), allow_lab=True)
         _emit(result)
         return 0 if result["result"] == "ready" else EXIT_REJECTED
     if args.command == "enroll":
         from netops_admin import enrollment
-        record = enrollment.run(runtime, args.device, args.probe)
+        if args.oneshot:
+            record = enrollment.run(runtime, args.device, args.probe, oneshot=True)
+        else:
+            record = enrollment.run(runtime, args.device, args.probe)
         _emit(record)
         return 0 if record.get("enrollment") == "valid" else EXIT_NOT_CONFIRMED
     if args.command == "unblock":
@@ -197,7 +139,10 @@ def _operate(args, *, require_export=True) -> int:
     if args.command == "recover":
         settled = execute.recover(runtime, args.device)
         _emit({"device": args.device, "settled": settled})
-        return EXIT_CONFIRMED_BLOCKED if any(execute.blocks(r.get("result"), r.get("reason")) for r in settled) else 0
+        if any(execute.blocks(r.get("result"), r.get("reason")) and r.get("device_blocked") is not False for r in settled):
+            return EXIT_CONFIRMED_BLOCKED
+        return EXIT_NOT_CONFIRMED if any(r.get("result") == "unknown" and (r.get("plan") or {}).get("oneshot")
+                                         for r in settled) else 0
     target = runtime.config.devices.get(args.device) if args.command in execute.CYCLE_KINDS else None
     if target is not None and (target.platform in ("eos", "fortios", "junos", *ios.PLATFORMS)
                                or (target.platform == "nxos" and args.command == "port-bounce")):
@@ -244,18 +189,68 @@ def _operate(args, *, require_export=True) -> int:
         # confirmed, but a powered device did not return to delivering within the wait
         return EXIT_NOT_CONFIRMED if record.get("reason") else 0
     if args.command == "undo" and args.preview:
-        result = execute.preview_undo(runtime, args.change_id, args.reason, issue=True)
+        result = execute.preview_undo(runtime, args.change_id, args.reason, issue=True, allow_lab=True)
         _emit(result)
         return 0 if result["result"] == "ready" else EXIT_REJECTED
     if args.command == "undo":
-        record = execute.undo(runtime, args.change_id, args.reason, expected_plan_sha256=args.expect_plan_sha256)
+        record = execute.undo(runtime, args.change_id, args.reason, expected_plan_sha256=args.expect_plan_sha256,
+                              allow_lab=True)
     else:
         record = execute.apply(runtime, args.device, parse_request(_read(args.request)),
-                               expected_plan_sha256=args.expect_plan_sha256)
-    _emit(record)
+                               expected_plan_sha256=args.expect_plan_sha256, allow_lab=True)
+    _emit(dict(record, lab_measurement=True) if record.get("profile_measurement") else record)
     if record.get("result") != "confirmed":
         return EXIT_NOT_CONFIRMED
     return EXIT_CONFIRMED_BLOCKED if record.get("reason") in execute.BLOCKING_REASONS else 0
+
+
+def _changeset_parser(commands) -> None:
+    """netops-admin changeset: registered only with the changeset implementation."""
+    group = commands.add_parser("changeset", help="preview, apply, inspect or return a changeset of 2 to 8 profile "
+                                "requests on different devices; not atomic: the first step that is not confirmed "
+                                "stops it and the applied steps stay until changeset undo")
+    actions = group.add_subparsers(dest="changeset_command", required=True)
+    preview = actions.add_parser("preview", help="run the planning checks of every step without any change and print "
+                                 "changeset_sha256")
+    preview.add_argument("file", type=Path, help="JSON {changeset_id, reason, user_request, steps[]}, at most 64 KiB")
+    run = actions.add_parser("apply", help="apply the approved changeset step by step")
+    run.add_argument("file", type=Path)
+    run.add_argument("--expect-changeset-sha256", required=True, help="changeset_sha256 of the approved preview")
+    look = actions.add_parser("status", help="show the record of a changeset")
+    look.add_argument("changeset_id")
+    look.add_argument("--steps", action="store_true", help="also show each step with its operation")
+    back = actions.add_parser("undo", help="return the applied steps in the opposite order, each as an undo")
+    back.add_argument("changeset_id")
+    back.add_argument("--reason", required=True)
+    mode = back.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preview", action="store_true", help="run the planning checks of the return and print "
+                      "changeset_undo_sha256, without any change")
+    mode.add_argument("--expect-changeset-undo-sha256", help="changeset_undo_sha256 of the approved undo preview")
+    back.add_argument("--interrupted", action="store_true", help="with --preview: settle a changeset whose process "
+                      "ended while it ran (refused while that process still holds the changeset)")
+    actions.add_parser("list", help="list the changesets of the state directory")
+    for parser_ in actions.choices.values():
+        parser_.add_argument("--config", required=True, type=Path)
+
+
+def _changeset(args, *, require_export=True) -> int:
+    from netops_admin import execute
+    from netops_admin.config import load_config
+
+    if getattr(args, "interrupted", False) and not args.preview:
+        raise Rejected(["--interrupted is an option of changeset undo --preview"],
+                       reason_codes=["changeset_input_invalid"])
+    implementation = changeset.implementation()
+    config = load_config(args.config)
+    if args.changeset_command in ("status", "list"):
+        runtime = execute.Runtime(config, None)
+    else:
+        runtime = build_runtime(config) if require_export else build_runtime(config, require_export=False)
+    if args.changeset_command == "apply" or args.changeset_command == "undo" and not args.preview:
+        runtime.store.audit_lab_measurement(runtime.audit, config.lab_measurement)
+    document = implementation.cli.run(runtime, args)
+    _emit(document)
+    return changeset.exit_code(args.changeset_command, document)
 
 
 def main(argv=None, *, require_export=True) -> int:
@@ -304,7 +299,9 @@ def main(argv=None, *, require_export=True) -> int:
     ready = commands.add_parser("doctor", help="report whether a configured device is ready for changes, without any change")
     ready.add_argument("--config", required=True, type=Path)
     ready.add_argument("--device", required=True)
-    ready.add_argument("--local", action="store_true", help="check only local readiness; exit 0 means local readiness only, remote readiness remains unverified")
+    readiness_scope = ready.add_mutually_exclusive_group()
+    readiness_scope.add_argument("--local", action="store_true", help="check only local readiness; exit 0 means local readiness only, remote readiness remains unverified")
+    readiness_scope.add_argument("--oneshot", action="store_true", help="check readiness for FortiSwitch port bounce and PoE cycle")
     export = commands.add_parser("backup", help="preview or export an encrypted global FortiOS backup")
     export.add_argument("--host", required=True)
     export.add_argument("--port", type=int, default=443)
@@ -396,7 +393,10 @@ def main(argv=None, *, require_export=True) -> int:
     enroll = commands.add_parser("enroll", help="operator: test actual on-device rollback before enabling writes")
     enroll.add_argument("--config", required=True, type=Path)
     enroll.add_argument("--device", required=True)
-    enroll.add_argument("--probe", required=True, help="unused IPv4 subnet for FortiOS, unused VLAN tag for EXOS, "
+    enrollment_scope = enroll.add_mutually_exclusive_group(required=True)
+    enrollment_scope.add_argument("--oneshot", action="store_true",
+                                  help="verify FortiSwitch one-shot access without an on-device rollback probe")
+    enrollment_scope.add_argument("--probe", help="unused IPv4 subnet for FortiOS, unused VLAN tag for EXOS, "
                         "an unused Ethernet interface for EOS, IOS, IOS XE and NX-OS (its description is set and returned), "
                         "POOL:MEMBER:REAL_SERVER:PORT (an unused member number, created disabled) or "
                         "certificate/GROUP:MEMBER:REPLACEMENT (an existing test certificate group member) for FortiADC")
@@ -407,6 +407,9 @@ def main(argv=None, *, require_export=True) -> int:
     heal = commands.add_parser("recover", help="settle operations left running by an interruption")
     heal.add_argument("--config", required=True, type=Path)
     heal.add_argument("--device", required=True)
+    restore_lab = commands.add_parser("restore-lab-measurement-state",
+                                      help="rebuild damaged lab measurement state from the local Admin audit")
+    restore_lab.add_argument("--config", required=True, type=Path)
     resend = commands.add_parser("notify-retry", help="deliver the notification of a finished operation again")
     resend.add_argument("--config", required=True, type=Path)
     resend.add_argument("--change-id", required=True)
@@ -421,10 +424,10 @@ def main(argv=None, *, require_export=True) -> int:
     back.add_argument("--expect-plan-sha256", help="hash from the approved undo preview, required for a profile batch")
     back.add_argument("--preview", action="store_true",
                       help="run the planning checks of the undo and print its plan, without any change; the undo checks again")
-    cycle = commands.add_parser("poe-cycle", help="ExtremeXOS, Arista EOS, FortiOS, Junos and Cisco IOS/IOS XE: power-cycle one PoE port (disable, then "
-                                                  "enable inline power) behind a rollback safeguard; no undo")
+    cycle = commands.add_parser("poe-cycle", help="ExtremeXOS, Arista EOS, FortiOS, Junos and Cisco IOS/IOS XE: "
+                                                  "power-cycle one PoE port; no undo")
     bounce = commands.add_parser("port-bounce", help="ExtremeXOS, Arista EOS, FortiOS, Junos, NX-OS and Cisco IOS/IOS XE: bounce one Ethernet port "
-                                                     "behind a rollback safeguard; no undo")
+                                                     "with a verified down and up sequence; no undo")
     for parser_ in (cycle, bounce):
         parser_.add_argument("--config", required=True, type=Path)
         parser_.add_argument("--device", required=True)
@@ -438,24 +441,16 @@ def main(argv=None, *, require_export=True) -> int:
         parser_.add_argument("--expect-plan-sha256", help="approved preview hash, required for every bounce and every PoE cycle")
         parser_.add_argument("--preview", action="store_true",
                              help="run the planning checks of the operation and print its plan, without any change; apply checks again")
-    member = commands.add_parser("pool-member", help="FortiADC (deprecated, " + LEGACY + "): set the status of one real-server pool member and verify it")
-    member.add_argument("--config", required=True, type=Path)
-    member.add_argument("--device", required=True)
-    member.add_argument("--pool", required=True)
-    member.add_argument("--member", required=True, help="the number of the pool member entry")
-    member.add_argument("--status", required=True, help="one of: " + ", ".join(fortiadc.STATUSES))
-    added = commands.add_parser("pool-member-add", help="FortiADC (deprecated, " + LEGACY + "): add a new real-server pool member created DISABLED and verify it")
-    for flag in ("--config", "--device", "--pool", "--member", "--real-server", "--service-port"):
-        added.add_argument(flag, required=True, type=Path if flag == "--config" else str)
-    removed = commands.add_parser("pool-member-remove", help="FortiADC (deprecated, " + LEGACY + "): remove one DISABLED or MAINTAIN pool member and verify it")
-    for flag in ("--config", "--device", "--pool", "--member"):
-        removed.add_argument(flag, required=True, type=Path if flag == "--config" else str)
-    for parser_ in (member, added, removed):
-        parser_.add_argument("--preview", action="store_true",
-                             help="read the device, run the checks and print the commands and plan_sha256, without any change")
-        parser_.add_argument("--expect-plan-sha256",
-                             help="plan_sha256 of the approved --preview of the same command; required for every change "
-                                  "(without it nothing is read or written)")
+    for name in LEGACY_MEMBER_COMMANDS:
+        retired = commands.add_parser(name, help="retired FortiADC command", description=LEGACY_MEMBER_GUIDE)
+        for flag in ("--config", "--device", "--pool", "--member", "--expect-plan-sha256"):
+            retired.add_argument(flag, help=argparse.SUPPRESS)
+        retired.add_argument("--preview", action="store_true", help=argparse.SUPPRESS)
+        if name == "pool-member":
+            retired.add_argument("--status", help=argparse.SUPPRESS)
+        elif name == "pool-member-add":
+            retired.add_argument("--real-server", help=argparse.SUPPRESS)
+            retired.add_argument("--service-port", help=argparse.SUPPRESS)
     cert_import = commands.add_parser("certificate-import", help="preview or import a new FortiADC PEM certificate from private files")
     cert_import.add_argument("--config", type=Path, required=True)
     cert_import.add_argument("--device", required=True)
@@ -463,10 +458,22 @@ def main(argv=None, *, require_export=True) -> int:
     cert_import.add_argument("--certificate", type=Path, required=True)
     cert_import.add_argument("--key", type=Path, required=True)
     cert_import.add_argument("--confirm", help="approved plan_sha256 from the import preview")
+    if changeset.implementation() is not None:
+        _changeset_parser(commands)
     args = parser.parse_args(argv)
-    if args.command in ("pool-member", "pool-member-add", "pool-member-remove"):
-        sys.stderr.write(LEGACY_NOTICE % args.command)
     try:
+        if args.command in LEGACY_MEMBER_COMMANDS:
+            raise Rejected(["admin %s is retired. %s" % (args.command, LEGACY_MEMBER_GUIDE)])
+        if args.command == "restore-lab-measurement-state":
+            from netops_admin.audit import AuditLog
+            from netops_admin.config import load_config
+            from netops_admin.state import Store
+
+            config = load_config(args.config)
+            Store(config.state_dir).audit_lab_measurement(AuditLog(config.audit_file), config.lab_measurement,
+                                                        restore=True)
+            _emit({"result": "confirmed", "active": sorted(config.lab_measurement)})
+            return 0
         if args.command == "certificate-import":
             from netops_admin import fortiadc_certificate_import
             from netops_admin.config import load_config
@@ -474,7 +481,10 @@ def main(argv=None, *, require_export=True) -> int:
             device = config.devices.get(args.device)
             if device is None:
                 raise Rejected(["unknown Admin device"])
-            result = fortiadc_certificate_import.import_certificate(build_runtime(config, require_export=require_export), device,
+            runtime = build_runtime(config, require_export=require_export)
+            if args.confirm:
+                runtime.store.audit_lab_measurement(runtime.audit, config.lab_measurement)
+            result = fortiadc_certificate_import.import_certificate(runtime, device,
                                                  args.name, args.certificate, args.key, args.confirm)
             _emit(result)
             return EXIT_UNKNOWN if result["result"] == "unknown" else 0
@@ -552,15 +562,11 @@ def main(argv=None, *, require_export=True) -> int:
             from netops_admin import backup_exos
             _emit(backup_exos.unseal(args.input, args.output))
             return 0
-        if args.command == "pool-member":
-            return _pool_member(args)
-        if args.command == "pool-member-add":
-            return _pool_member_add(args)
-        if args.command == "pool-member-remove":
-            return _pool_member_remove(args)
         if args.command in ("apply", "status", "recover", "unblock", "notify-retry", "undo", "enroll",
                             "preview", "doctor", "poe-cycle", "port-bounce"):
             return _operate(args, require_export=require_export)
+        if args.command == "changeset":
+            return _changeset(args, require_export=require_export)
         if args.command in ("schema-plan", "schema-verify"):
             from netops_core import schema
             from netops_admin import schema_plan, schema_policy
@@ -584,7 +590,9 @@ def main(argv=None, *, require_export=True) -> int:
                                   firmware=args.firmware, protected=_policy(args.policy), ports=_ports(args.ports))
             _emit(document)
             return 0
-        result = verify(_json(args.plan, "plan"), _read(args.snapshot), expect=args.expect)
+        # a file has no live session and no secret tags; a FortiOS plan is compared over the
+        # public text only (secrets: not-compared) and a FortiOS plan of 1.0.13 is refused (fortios_legacy_plan_offline)
+        result = verify(_json(args.plan, "plan"), _read(args.snapshot), expect=args.expect, offline=True)
         _emit(result)
         return 0 if result["result"] == "match" else EXIT_MISMATCH
     except Rejected as exc:

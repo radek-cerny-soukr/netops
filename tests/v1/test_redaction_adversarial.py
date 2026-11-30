@@ -7,8 +7,12 @@ import unittest
 
 from netops.redaction import redact
 
+# The worker counts the interpreter steps of one redaction (work_count, beside this module) and
+# stops it after 60 s of CPU time: a hard stop against hangs, not a speed budget.
 WORKER = r"""
-import hashlib,json,signal,sys,time
+import hashlib,json,signal,sys
+sys.path.insert(0, sys.argv.pop())
+from work_count import steps
 from netops.redaction import redact
 value=json.load(sys.stdin)
 class BudgetExceeded(Exception):
@@ -17,20 +21,18 @@ def exceeded(*args):
     raise BudgetExceeded()
 signal.signal(signal.SIGPROF, exceeded)
 print("START", flush=True)
-wall_start=time.monotonic()
-start=time.process_time()
 signal.setitimer(signal.ITIMER_PROF, 60.0)
 try:
-    result,paths=redact(value)
+    (result,paths),counted=steps(redact, value)
 except BudgetExceeded:
     signal.setitimer(signal.ITIMER_PROF,0)
     print(json.dumps({"budget_exceeded":True}),flush=True)
     raise SystemExit(2)
 signal.setitimer(signal.ITIMER_PROF,0)
 print(json.dumps({"sha256":hashlib.sha256(result.encode()).hexdigest(),
-                 "paths":paths,"seconds":time.process_time()-start,
-                 "wall_seconds":time.monotonic()-wall_start}),flush=True)
+                 "paths":paths,"steps":counted}),flush=True)
 """
+HERE = str(Path(__file__).resolve().parent)
 
 class PublicRedactionAdversarial(unittest.TestCase):
     def test_private_key_boundaries_and_path_contract(self):
@@ -74,10 +76,13 @@ class PublicRedactionAdversarial(unittest.TestCase):
         reference = str(Path(__file__).parent / "fixtures" / "redaction_1_0_6.py")
         reference_worker = WORKER.replace("from netops.redaction import redact",
             "import runpy\nredact=runpy.run_path(sys.argv[1])['redact']")
-        for count in (16000, 32000, 64000):
+        # 256000 repetitions (2.8 MB): quadratic work inside one regular expression scan cannot finish
+        # within the 60 s CPU stop on any machine (the review round 2 regression took 16.8 s on a
+        # smaller input of this test), linear work needs about a second.
+        for count in (16000, 64000, 256000):
             value = "128-length " * count + "passwd: synthetic-test"
             measurements = []
-            for script, args in ((WORKER, []), (reference_worker, [reference])):
+            for script, args in ((WORKER, [HERE]), (reference_worker, [reference, HERE])):
                 process = subprocess.run([sys.executable, "-B", "-c", script, *args],
                     input=json.dumps(value), text=True, capture_output=True, timeout=600)
                 self.assertEqual(process.returncode, 0, process.stdout[:256] + process.stderr[:256])
@@ -87,12 +92,10 @@ class PublicRedactionAdversarial(unittest.TestCase):
             actual, original = measurements
             self.assertEqual(actual["sha256"], original["sha256"])
             self.assertEqual(actual["paths"], original["paths"])
-            self.assertLess(actual["seconds"], 60.0)
-            # A generous relative bound tolerates scheduling and interpreter noise,
-            # but rejects the 16.8s versus 0.3s regression from review round 2.
-            self.assertLess(actual["seconds"], max(0.5, original["seconds"] * 3))
+            # Counted steps instead of seconds: at most three times the work of 1.0.6 for the same input.
+            self.assertLessEqual(actual["steps"], original["steps"] * 3, (actual, original))
             print("CAPABILITY_REDACTION=" + json.dumps({"count": count,
-                "cpu_seconds": actual["seconds"], "reference_cpu_seconds": original["seconds"]}), flush=True)
+                "steps": actual["steps"], "reference_steps": original["steps"]}), flush=True)
 
     def test_untrusted_max_strings_finish_within_work_budget(self):
         size = 4 * 1024 * 1024 - 1024
@@ -108,7 +111,7 @@ class PublicRedactionAdversarial(unittest.TestCase):
             with self.subTest(shape=name):
                 value = (pattern * (size // len(pattern) + 1))[:size]
                 process = subprocess.run(
-                    [sys.executable, "-B", "-c", WORKER],
+                    [sys.executable, "-B", "-c", WORKER, HERE],
                     input=json.dumps(value), text=True, capture_output=True, timeout=600)
                 lines = process.stdout.splitlines()
                 self.assertTrue(lines and lines[0] == "START",
@@ -117,9 +120,8 @@ class PublicRedactionAdversarial(unittest.TestCase):
                 result = json.loads(lines[1])
                 self.assertEqual(result["sha256"], hashlib.sha256(value.encode()).hexdigest())
                 self.assertEqual(result["paths"], [])
-                print("ADVERSARIAL_REDACTION=" + json.dumps({"shape": name, "cpu_seconds": result["seconds"],
-                    "wall_seconds": result["wall_seconds"]}), flush=True)
-                self.assertLess(result["seconds"], 60.0)
+                # Finishing at all is the verdict: the worker stops after 60 s of CPU time (exit 2).
+                print("ADVERSARIAL_REDACTION=" + json.dumps({"shape": name, "steps": result["steps"]}), flush=True)
 
 if __name__ == "__main__":
     unittest.main()

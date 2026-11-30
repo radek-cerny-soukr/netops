@@ -1,0 +1,14 @@
+BGP router identifier 203.0.113.7, local AS number 65007
+BGP table version is 6, main routing table version 6
+5 network entries using 1240 bytes of memory
+5 path entries using 680 bytes of memory
+2/2 BGP path/bestpath attribute entries using 608 bytes of memory
+1 BGP AS-PATH entries using 24 bytes of memory
+0 BGP route-map cache entries using 0 bytes of memory
+0 BGP filter-list cache entries using 0 bytes of memory
+BGP using 2552 total bytes of memory
+BGP activity 7/0 prefixes, 7/0 paths, scan interval 60 secs
+5 networks peaked at 20:12:33 Nov 17 2026 CET (1w2d ago)
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+192.0.2.1       4        65001   15480   15613        6    0    0 1w2d            3

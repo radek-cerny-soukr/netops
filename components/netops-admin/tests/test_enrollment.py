@@ -161,3 +161,104 @@ def test_unified_context_still_requires_actual_notification_before_probe(tmp_pat
     record = enrollment.run(runtime, name, "192.0.2.254/32")
     assert record["result"] == "rejected" and record.get("enrollment") is None
     assert target.applied_blocks == []
+
+
+@pytest.mark.parametrize("legacy", [None, "scoped", "regular"])
+@pytest.mark.parametrize("clear_first", ["lab", "lab.oneshot"])
+def test_scoped_enrollment_and_alias_with_oneshot_suffix_are_independent(tmp_path, legacy, clear_first):
+    from netops_admin.enrollment import ONESHOT_PROTOCOL
+    from netops_admin.state import Store, write_atomic
+
+    store = Store(tmp_path)
+    scoped = {"protocol": ONESHOT_PROTOCOL, "binding": "scoped-proof"}
+    regular = {"binding": "regular-proof"}
+    old_path = store.enrollments / "lab.oneshot.json"
+    if legacy == "scoped":
+        write_atomic(old_path, scoped)
+        assert store.enrollment("lab", oneshot=True) == scoped
+        assert store.enrollment("lab.oneshot") is None
+    if legacy == "regular":
+        write_atomic(old_path, regular)
+        assert store.enrollment("lab.oneshot") == regular
+        assert store.enrollment("lab", oneshot=True) is None
+
+    if legacy != "scoped":
+        store.save_enrollment("lab", scoped, oneshot=True)
+    if legacy != "regular":
+        store.save_enrollment("lab.oneshot", regular)
+
+    assert store.enrollment("lab", oneshot=True) == scoped
+    assert store.enrollment("lab.oneshot") == regular
+    store.clear_enrollment(clear_first)
+    assert store.enrollment("lab", oneshot=True) == (None if clear_first == "lab" else scoped)
+    assert store.enrollment("lab.oneshot") == (None if clear_first == "lab.oneshot" else regular)
+
+
+
+def test_cli_enroll_audits_transition_before_the_probe(tmp_path, monkeypatch, capsys):
+    from netops_admin import cli, config
+
+    runtime, target, name = ready(tmp_path)
+    runtime.config.lab_measurement[name] = runtime.config.devices[name].host_key_fingerprint
+    monkeypatch.setattr(config, "load_config", lambda path: runtime.config)
+    monkeypatch.setattr(cli, "build_runtime", lambda config, **kwargs: runtime)
+    before = target.snapshot()
+    rc = cli.main(["enroll", "--device", name, "--probe", "192.0.2.254/32", "--config", "unused"])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["enrollment"] == "valid"
+    events = [json.loads(line) for line in runtime.audit.path.read_text().splitlines()]
+    assert events[0]["action"] == "lab-measurement: enabled"
+    assert events[-1]["action"] == "enrolled"
+    assert target.snapshot() == before
+
+
+def test_interrupted_clear_does_not_restore_an_obsolete_scoped_enrollment(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from netops_admin.enrollment import ONESHOT_PROTOCOL
+    from netops_admin.state import Store, write_atomic
+
+    store = Store(tmp_path)
+    old = store.enrollments / "lab.oneshot.json"
+    certificate = {"protocol": ONESHOT_PROTOCOL, "binding": "current-proof"}
+    write_atomic(old, {**certificate, "binding": "previous-proof"})
+    store.save_enrollment("lab", certificate, oneshot=True)
+    unlink = Path.unlink
+
+    def blocked_unlink(path, *args, **kwargs):
+        if path == old:
+            raise PermissionError("legacy record cannot be removed")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", blocked_unlink)
+        with pytest.raises(Rejected, match="lab.oneshot.json"):
+            store.clear_enrollment("lab")
+    assert store.enrollment("lab", oneshot=True) == certificate
+    store.clear_enrollment("lab")
+    assert store.enrollment("lab", oneshot=True) is None
+
+
+@pytest.mark.parametrize(("legacy", "alias"), [(False, "lab"), (True, "lab"), (True, "l" * 64)])
+def test_secret_tag_migration_detects_scoped_enrollment(tmp_path, legacy, alias):
+    from netops_admin.enrollment import ONESHOT_PROTOCOL
+    from netops_admin.errors import StateUnreadable
+    from netops_admin.state import Store, write_atomic
+
+    store = Store(tmp_path)
+    certificate = {"protocol": ONESHOT_PROTOCOL, "binding": "scoped-proof", "fp_version": 2}
+    if legacy:
+        write_atomic(store.enrollments / (alias + ".oneshot.json"), certificate)
+    else:
+        store.save_enrollment(alias, certificate, oneshot=True)
+    with pytest.raises(StateUnreadable, match="restore secret-tag.key"):
+        store.secret_tag_key()
+    if alias == "lab":
+        store.save_enrollment("lab.oneshot", {"binding": "regular-proof"})
+        with pytest.raises(StateUnreadable, match="restore secret-tag.key"):
+            store.secret_tag_key()
+    assert not (tmp_path / "secret-tag.key").exists()
+    store.clear_enrollment(alias)
+    if alias == "lab":
+        assert store.enrollment("lab.oneshot") == {"binding": "regular-proof"}
+    assert len(store.secret_tag_key()) == 32

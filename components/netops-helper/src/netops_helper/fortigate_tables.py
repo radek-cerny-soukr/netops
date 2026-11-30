@@ -290,7 +290,7 @@ def ospf_neighbors(table, text):
 _STP_BRIDGE = re.compile(r"bridge '([^']+)'\s+prio \d+\s+mac \S+\s+vd '[^']+'")
 _STP_ROOT = re.compile(r'root prio \d+\s+mac \S+\s+cost \d+')
 _STP_PORT = re.compile(
-    r"port '([^']+)'\s+(?:down|role (\w+) state (\w+) cost (\d+) edge (?:yes|no) rx \d+ tx \d+)"
+    r"port '([^']+)'\s+(?:down|role (\w+)\s+state (\w+)\s+cost (\d+)\s+edge (?:yes|no)\s+rx \d+\s+tx \d+)"
 )
 _STP_STATES = {'forward': 'forwarding', 'discard': 'discarding', 'learn': 'learning', 'block': 'blocking'}
 
@@ -312,7 +312,9 @@ def local_stp_ports(table, text):
             return []
         port = _STP_PORT.fullmatch(value)
         if bridge and port and (root_seen or not port[3]):
-            state = _STP_STATES[port[3]] if port[3] else 'down'
+            state = _STP_STATES.get(port[3]) if port[3] else 'down'
+            if state is None:
+                return None
             return tables.record(table, instance=bridge, port=port[1], role=port[2],
                                  state=state, cost=int(port[4]) if port[4] else None)
         return None
@@ -608,8 +610,10 @@ def register(parsers):
 
 
 USER_DEVICES_QUERY = 'user_devices'
-_DEVICE_HEAD = re.compile(r'[ \t]*((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})[ \t]+scan (?:on|off)[ \t]*')
-_DEVICE_SEEN = re.compile(r'[ \t]+created (\d+)s[ \t]+seen (\d+)s(?:[ \t]+(\S+))?[ \t]*')
+_DEVICE_HEAD = re.compile(r'[ \t]*((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?:[ \t]+gen \d+)?'
+                          r'[ \t]+scan (?:on|off)[ \t]*')
+_DEVICE_SEEN = re.compile(r'[ \t]+created (\d+)s(?:[ \t]+gen \d+)?[ \t]+seen (\d+)s'
+                          r'(?:[ \t]+(\S+?))?(?:[ \t]+gen \d+)?[ \t]*')
 _DEVICE_IP = re.compile(r'[ \t]+(?:ip (\d{1,3}(?:\.\d{1,3}){3})[ \t]+src \S+)?[ \t]*(?:ip6 ([0-9A-Fa-f:]+)[ \t]+src \S+)?[ \t]*')
 _DEVICE_ATTRIBUTE = re.compile(r"[ \t]+([a-z][a-z ]*?) '(.*)'[ \t]+src \S+(?:[ \t]+id \d+[ \t]+weight \d+)?[ \t]*")
 _DEVICE_FIELDS = {'host': 'hostname', 'os': 'os', 'software version': 'os_version', 'hardware vendor': 'vendor',
@@ -622,14 +626,20 @@ def user_devices(text, start, end):
     Each device is a block: `<mac>  scan on|off`, `created <n>s  seen <n>s  <interface>`, an optional
     `ip ... ip6 ...` line and `<attribute> '<value>'  src ...` lines. Only devices whose block starts inside
     [start, end) of the UTF-8 output are returned (the ssh_read page); the counts cover the whole output.
-    A line of another shape, or a block without its created/seen line, makes the state incomplete.
+    The 60F on 7.6.8 also prints an initial `hosts` heading and generation counters in the block header and
+    created/seen line. A line of another shape or a block without its created/seen line makes the state incomplete.
     """
     devices, current, unreadable, position, page = [], None, 0, 0, []
+    saw_content = False
     for raw in text.splitlines(keepends=True):
         line_start, position = position, position + len(raw.encode('utf-8'))
         line = raw.rstrip('\r\n')
         if not line.strip():
             continue
+        if not saw_content and line.strip() == "hosts":
+            saw_content = True
+            continue
+        saw_content = True
         head = _DEVICE_HEAD.fullmatch(line)
         if head:
             current = dict.fromkeys(('mac', 'ip', 'ipv6', 'hostname', 'os', 'os_version', 'vendor', 'device_type',

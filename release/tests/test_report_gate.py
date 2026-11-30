@@ -161,6 +161,8 @@ class ReportGate(unittest.TestCase):
                 self.assertEqual(proc.returncode, 1, label)
                 expected = {"symlink": "not a regular file", "directory": "not a regular file", "utf8": "invalid UTF-8", "json": "invalid JSON"}[label]
                 self.assertIn(expected, proc.stdout, label)
+                if label == "directory":
+                    self.assertNotIn("nested", proc.stdout)
                 self.assertNotIn("Traceback", proc.stderr, label)
                 for leftover in ("acceptance-linked.json", "nested", "acceptance-bad-utf.json", "acceptance-bad-json.json"):
                     path = os.path.join(directory, leftover)

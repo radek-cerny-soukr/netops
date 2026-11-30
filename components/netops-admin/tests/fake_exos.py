@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 import shlex
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +22,11 @@ def fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
+def without_management_vr(listing: str) -> str:
+    listing = re.sub(r"^VR-Mgmt .*\n", "", listing, flags=re.M)
+    return re.sub(r"^(Total (?:System )?VRs +: +)3\b", r"\g<1>2", listing, flags=re.M)
+
+
 def _row(template: str, key: str, row: str) -> str:
     """Replace the row of the measured test port in a measured table by the row of another port."""
     lines = template.splitlines()
@@ -29,10 +35,18 @@ def _row(template: str, key: str, row: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+# The thttpd module with HTTP turned off. A whole dump prints the thttpd module; a dump without it and without
+# an HTTP command leaves exos.mgmt.http-enabled not evaluated and the audit gate refuses it.
+HTTP_OFF_MODULE = "#\n# Module thttpd configuration.\n#\ndisable web http\n"
+
+
 class FakeExos:
-    def __init__(self, hostname="sw-lab"):
+    def __init__(self, hostname="sw-lab", *, vr_profile="x440"):
         self.hostname = hostname
         self.firmware = FIRMWARE
+        self.vr_profile = vr_profile
+        # A whole dump prints the thttpd module (HTTP runs by default); this switch has HTTP turned off.
+        self.thttpd = ["disable web http"]
         self._clock = datetime.datetime(2026, 9, 23, 12, 0, 0)
         self.uptime = 0.0
         self.vlans = {
@@ -241,6 +255,7 @@ class FakeExos:
                   "#", "# Module poe configuration.", "#"]
         lines += ["disable inline-power ports %s" % port for port in sorted(self.poe_disabled)]
         lines += ["#", "# Module telnetd configuration.", "#", "disable telnet"]
+        lines += ["#", "# Module thttpd configuration.", "#"] + self.thttpd + ["#", "# Module twamp configuration.", "#"]
         lines += ["#", "# Module upm configuration.", "#"]
         for name, body in self.profiles.items():
             lines.append("create upm profile %s" % name)
@@ -271,6 +286,8 @@ class FakeExos:
         if command == "show switch":
             return "\nSysName:          %s\nCurrent Time:     %s\n" % (self.hostname, self.clock.strftime("%a %b %e %H:%M:%S %Y"))
         if command == "show session":
+            if self.vr_profile == "x435":
+                return fixture("x435__sessions.out")
             rows = ["*753        Wed Sep 23 17:18:01 2026 netop .. ssh2    sshKey        dis  192.0.2.9"]
             rows += [" %d        Wed Sep 23 10:11:01 2026 %-8s ssh2    sshKey        dis  192.0.2.8" % (400 + index, name)
                      for index, name in enumerate(self.foreign_session_users)]
@@ -349,17 +366,35 @@ class FakeExos:
         text = text.replace("Inline Power State    : searching", "Inline Power State    : %s" % state)
         return text.replace("MIB Detect Status     : searching", "MIB Detect Status     : %s" % state)
 
+    def check_query_status(self, command):
+        status = 250 if command == "show virtual-router" else 0
+        if self.vr_profile == "x435" and command == "show iproute vr VR-Mgmt":
+            status = 254
+        return status, self.check_query(command)
+
     def check_query(self, command):
         self._fire()
         if self.check_unreadable:
             raise RuntimeError("check account unavailable")
         if command.startswith("show inline-power info detail ports "):
             return self.poe_detail(command.split()[-1])
+        if command == "show virtual-router":
+            return fixture(f"{self.vr_profile}__virtual-routers.out")
+        if command == "show vlan":
+            if self.vr_profile == "x435":
+                return fixture("x435__show-vlan.out")
+            return (FIXTURES.parent / "exos_switch_rest" / "x440__show-vlan.out").read_text()
         if command in ("show iproute vr VR-Default", "show iproute vr VR-Mgmt"):
+            if self.vr_profile == "x435":
+                return fixture("x435__route-" + command.split()[-1] + ".out")
             return (MANAGEMENT_FIXTURES / ("route-" + command.split()[-1] + ".txt")).read_text()
-        if command == "show iparp 192.0.2.9 vr VR-Default":
+        client = "192.0.2.36" if self.vr_profile == "x435" else "192.0.2.9"
+        if command == f"show iparp {client} vr VR-Default":
             text = (MANAGEMENT_FIXTURES / "arp-client.txt").read_text()
-            return text.replace("Default          1  1\n", "Default          1  " + self.ssh_client_port + "\n")
+            return text.replace("192.0.2.9", client).replace(
+                "Default          1  1\n", "Default          1  " + self.ssh_client_port + "\n")
+        if command.startswith("show ports ") and command.endswith(" configuration no-refresh"):
+            return self.answer(command)
         if command.startswith("show ports "):
             port = command.split()[2]
             if self.check_override is not None and port in self.check_override:

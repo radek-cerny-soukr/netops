@@ -183,15 +183,88 @@ class Command(unittest.TestCase):
         self.assertEqual(self.run_gate("")[0], 2)
 
 
+class ImageIdentity(unittest.TestCase):
+    """The gate result names the scanned image for digest-bound assessments (DK10)."""
+
+    DIGEST = "sha256:" + "ab" * 32
+
+    def test_candidate_scan_of_a_pushed_digest(self):
+        # candidate.yml: grype "docker:$IMAGE@<digest>" --name "linux/$ARCH"
+        ref = "ghcr.io/example/netops@" + self.DIGEST
+        found = {"source": {"type": "image", "target": {"userInput": ref, "repoDigests": [ref], "architecture": "arm64"}}}
+        self.assertEqual(scan_gate.image_identity(found, "linux/arm64"), {"digest": self.DIGEST, "architecture": "arm64"})
+        # Without architecture metadata the name fills it; cve-daily.yml: --name "v1.0.13 linux/amd64"
+        del found["source"]["target"]["architecture"]
+        self.assertEqual(scan_gate.image_identity(found, "v1.0.13 linux/amd64")["architecture"], "amd64")
+
+    def test_name_cannot_override_the_scanned_architecture(self):
+        # Review O4 finding 1: --name linux/<arch> replaced the architecture of the Grype metadata.
+        ref = "ghcr.io/example/netops@" + self.DIGEST
+        found = {"source": {"type": "image", "target": {"userInput": ref, "architecture": "amd64"}}}
+        identity = scan_gate.image_identity(found, "linux/arm64")
+        self.assertIsNone(identity["architecture"])
+        self.assertEqual(identity["conflict"], "the scan metadata names architecture amd64, --name says linux/arm64")
+        self.assertEqual(scan_gate.image_identity(found, "t"), {"digest": self.DIGEST, "architecture": "amd64"})
+
+    def test_unknown_or_ambiguous_image(self):
+        other = "ghcr.io/example/netops@sha256:" + "cd" * 32
+        cases = ({}, {"source": "x"}, {"source": {"target": {"userInput": "netops:latest", "repoDigests": "x"}}},
+                 {"source": {"target": {"userInput": "a@" + self.DIGEST, "repoDigests": [other]}}})
+        for value in cases:
+            with self.subTest(value=value):
+                self.assertIsNone(scan_gate.image_identity(value, "t")["digest"])
+                self.assertIsNone(scan_gate.image_identity(value, "t")["architecture"])
+
+    def test_command_records_the_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, out = os.path.join(tmp, "r.json"), os.path.join(tmp, "o.json")
+            value = report([], built=datetime.now(timezone.utc).isoformat())
+            value["source"] = {"type": "image", "target": {"userInput": "netops@" + self.DIGEST}}
+            with open(path, "w") as stream:
+                json.dump(value, stream)
+            proc = subprocess.run([sys.executable, scan_gate.__file__, path, "--name", "linux/amd64", "--output", out],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            with open(out) as stream:
+                self.assertEqual(json.load(stream)["image"], {"digest": self.DIGEST, "architecture": "amd64"})
+            value["source"]["target"]["architecture"] = "arm64"
+            with open(path, "w") as stream:
+                json.dump(value, stream)
+            proc = subprocess.run([sys.executable, scan_gate.__file__, path, "--name", "linux/amd64", "--output", out],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            with open(out) as stream:
+                gate = json.load(stream)
+            self.assertEqual(gate["status"], "unknown")
+            self.assertIn("image identity: the scan metadata names architecture arm64", gate["reason"])
+
+
 class DailyScan(unittest.TestCase):
     """Run both workflow commands against the supplied 2026-11-12 findings."""
+
+    SCAN_TIME = "2026-11-24T22:00:00+00:00"
+    DIGESTS = {
+        "1.0.13": {
+            "amd64": "sha256:3af9095ec06347995c8b0b28df4339e2472ce0519e00fb8559fca49affa0a2f7",
+            "arm64": "sha256:120cd8915780e3ca2f060fd33da2a63fc50b47491d10c24d71bab940b2815ac8",
+        },
+        "1.0.7": {
+            "amd64": "sha256:2e872ad1fa248cf8bdd1ffc23ce450ad1ddda490f732251a77374a195a7cd3e2",
+            "arm64": "sha256:f57b5161174ac06d31df22535655f1511bd075da9f6d483f20d24fb0615166fd",
+        },
+        "1.0.12": {
+            "amd64": "sha256:16b0652b5b73f9c3ba6f3c63f6c551893722bcc77ee16fa3013ce966e0a3dd52",
+            "arm64": "sha256:bca02cebda61ad93cbee1167ff9654bfeeb4dbe4631fa0e22e006c41f4382af7",
+        },
+    }
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
         release = Path(scan_gate.__file__).resolve().parent
-        for name in ("scan_gate.py", "assessment_check.py", "vulnerability-assessments.json"):
+        for name in ("scan_gate.py", "assessment_check.py", "vulnerability-assessments.json",
+                     "historical-vulnerability-assessments.json"):
             shutil.copyfile(release / name, self.directory / name)
         # Frozen 17-entry assessment list from released 1.0.7, commit d803dde.
         self.asset = self.directory / "netops-1.0.7-vulnerability-assessments.json"
@@ -212,22 +285,52 @@ class DailyScan(unittest.TestCase):
             finding["artifact"].update(version=version, type=kind)
             finding["vulnerability"]["fix"]["versions"] = ["3.14.11"] if vid == "CVE-2026-119170" else []
             findings.append(finding)
-        self.report = self.directory / "grype.json"
-        self.report.write_text(json.dumps(report(findings, built=datetime.now(timezone.utc).isoformat())), encoding="utf-8")
+        self.scan_report = report(findings, built=self.SCAN_TIME)
 
-    def run_daily(self, arch, scan_asset=False, check_asset=True):
+    def run_daily(self, arch, scan_asset=False, check_asset=True, *, version="1.0.7", digest=None, pinned=True):
+        digest = digest if digest is not None else self.DIGESTS[version][arch]
+        ref = "ghcr.io/radek-cerny-soukr/netops@" + digest
+        source = {"type": "image", "target": {"userInput": ref, "repoDigests": [ref] if pinned else [],
+                                               "os": "linux", "architecture": arch}}
+        report_path = self.directory / "grype.json"
+        report_path.write_text(json.dumps(dict(self.scan_report, source=source)), encoding="utf-8")
         gate_path = self.directory / ("gate-%s.json" % arch)
         # The daily workflow passes the asset only to assessment_check.
         # Exercise optional scan_gate --assessments as well.
         asset_args = ["--assessments", str(self.asset)]
-        scan = subprocess.run([sys.executable, "-B", str(self.directory / "scan_gate.py"), str(self.report),
-                               "--name", "v1.0.7 linux/" + arch, "--output", str(gate_path),
-                               *(asset_args if scan_asset else [])], cwd=self.directory.parent,
+        # Keep the frozen report and fix-availability check on the same clock after the evidence expires.
+        run_at_scan_time = """\
+import sys
+from datetime import datetime
+from unittest.mock import patch
+import scan_gate
+now = datetime.fromisoformat(sys.argv.pop(1))
+with patch.object(scan_gate, "datetime", wraps=datetime) as clock:
+    clock.now.return_value = now
+    sys.exit(scan_gate.main())
+"""
+        scan = subprocess.run([sys.executable, "-B", "-c", run_at_scan_time, self.SCAN_TIME, str(report_path),
+                               "--name", f"v{version} linux/{arch}", "--output", str(gate_path),
+                               *(asset_args if scan_asset else [])], cwd=self.directory,
                               text=True, capture_output=True)
         check = subprocess.run([sys.executable, "-B", str(self.directory / "assessment_check.py"), str(gate_path),
                                 *(asset_args if check_asset else [])], cwd=self.directory.parent,
                                text=True, capture_output=True)
         return scan, check, json.loads(gate_path.read_text(encoding="utf-8"))
+
+    def scope_repository(self, selected, *versions, requires=None):
+        """Scope the selected repository records to the images of the given releases in the test copy.
+
+        The 1.0.14 repository records carry no image_digests or requires (as in 1.0.13), so the tests of the
+        scoping mechanism add the scope to the copied repository file themselves."""
+        for record in self.records:
+            if selected(record):
+                if versions:
+                    record["image_digests"] = {"linux/" + arch: [self.DIGESTS[version][arch] for version in versions]
+                                               for arch in ("amd64", "arm64")}
+                if requires:
+                    record["requires"] = requires
+        self.repository.write_text(json.dumps(self.records), encoding="utf-8")
 
     def test_both_architectures_pass_with_old_asset_and_repository_overlay(self):
         old = json.loads(self.asset.read_text(encoding="utf-8"))
@@ -243,6 +346,137 @@ class DailyScan(unittest.TestCase):
                     self.assertEqual(len(gate["assessment_required"]), 18)
                     self.assertEqual(gate["fixable_blocking"], [])
                     self.assertEqual(gate["name"], "v1.0.7 linux/" + arch)
+                    self.assertEqual(gate["image"], {"platform": "linux/" + arch, "architecture": arch,
+                                                     "digest": self.DIGESTS["1.0.7"][arch]})
+
+    def test_later_historical_release_passes_without_released_asset(self):
+        for arch in ("amd64", "arm64"):
+            with self.subTest(arch=arch):
+                scan, check, gate = self.run_daily(arch, check_asset=False, version="1.0.12")
+                self.assertEqual(scan.returncode, 0, scan.stdout + scan.stderr)
+                self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+                self.assertEqual(len(gate["assessment_required"]), 18)
+
+    def test_historical_fixed_exception_requires_the_exact_platform_digest(self):
+        self.scope_repository(lambda a: a["id"] == "CVE-2026-119170", "1.0.7")
+        for options in ({"digest": "sha256:" + "0" * 64},
+                        {"digest": self.DIGESTS["1.0.7"]["arm64"]}, {"pinned": False}):
+            with self.subTest(options=options):
+                scan, check, gate = self.run_daily("amd64", check_asset=False, **options)
+                self.assertEqual(scan.returncode, 1, scan.stdout + scan.stderr)
+                self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+                self.assertEqual(gate["fixable_blocking"][0]["id"], "CVE-2026-119170")
+
+    def test_historical_assessment_cannot_cover_another_image(self):
+        self.scan_report["matches"] = self.scan_report["matches"][:3]
+        scoped = {(f["vulnerability"]["id"], f["artifact"]["version"]) for f in self.scan_report["matches"]}
+        self.scope_repository(lambda a: (a["id"], a["version"]) in scoped, "1.0.7")
+        for options in ({"digest": "sha256:" + "0" * 64},
+                        {"digest": self.DIGESTS["1.0.7"]["arm64"]}, {"pinned": False}):
+            with self.subTest(options=options):
+                scan, check, gate = self.run_daily("amd64", scan_asset=True, **options)
+                self.assertEqual(scan.returncode, 0, scan.stdout + scan.stderr)
+                self.assertEqual(gate["status"], "needs-assessment")
+                self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+                for finding in self.scan_report["matches"]:
+                    self.assertIn(f"{finding['vulnerability']['id']}|python|3.14.10|binary", check.stdout)
+
+    def test_fixed_exception_cannot_fall_back_to_an_unscoped_asset(self):
+        finding = self.scan_report["matches"][3]
+        self.scan_report["matches"] = [finding]
+        stale_record = next(a.copy() for a in self.records if a["id"] == finding["vulnerability"]["id"]
+                            and a["version"] == "3.14.10")
+        self.assertNotIn("image_digests", stale_record)
+        self.scope_repository(lambda a: (a["id"], a["version"]) == (stale_record["id"], "3.14.10"), "1.0.7")
+        self.asset.write_text(json.dumps([stale_record]), encoding="utf-8")
+        for options in ({}, {"digest": "sha256:" + "0" * 64},
+                        {"digest": self.DIGESTS["1.0.7"]["arm64"]}, {"pinned": False}):
+            with self.subTest(options=options):
+                scan, check, gate = self.run_daily("amd64", scan_asset=True, **options)
+                expected = 1 if options else 0
+                self.assertEqual(scan.returncode, expected, scan.stdout + scan.stderr)
+                self.assertEqual(check.returncode, expected, check.stdout + check.stderr)
+                self.assertEqual(bool(gate["fixable_blocking"]), bool(options))
+
+    def test_openssl_assessments_require_a_probed_platform_digest(self):
+        openssl = [a for a in self.records if a["package"] in ("libcrypto3", "libssl3")]
+        self.assertEqual(len(openssl), 14)
+        self.assertFalse(any("image_digests" in a for a in openssl))
+        self.scope_repository(lambda a: a["package"] in ("libcrypto3", "libssl3"), "1.0.13")
+        self.scan_report["matches"] = []
+        for record in openssl:
+            finding = match("High", "not-fixed", record["id"], record["package"])
+            finding["artifact"].update(version=record["version"], type=record["type"])
+            self.scan_report["matches"].append(finding)
+        # Simulate an older release asset whose OpenSSL entries had no image scope.
+        self.asset.write_text(json.dumps([{k: v for k, v in a.items() if k != "image_digests"}
+                                          for a in openssl]), encoding="utf-8")
+        for arch, options in (("amd64", {}), ("arm64", {}), ("amd64", {"pinned": False}),
+                              ("amd64", {"digest": "sha256:" + "0" * 64}),
+                              ("amd64", {"digest": self.DIGESTS["1.0.13"]["arm64"]})):
+            with self.subTest(arch=arch, options=options):
+                scan, check, gate = self.run_daily(arch, scan_asset=True, version="1.0.13", **options)
+                self.assertEqual(scan.returncode, 0, scan.stdout + scan.stderr)
+                self.assertEqual(len(gate["assessment_required"]), len(openssl))
+                self.assertEqual(check.returncode, 1 if options else 0, check.stdout + check.stderr)
+
+    def test_current_python_assessment_cannot_cover_an_unverified_image(self):
+        record = next(a for a in self.records if a["id"] == "CVE-2026-116566" and a["version"] == "3.15.2")
+        self.assertNotIn("requires", record)
+        self.scope_repository(lambda a: a is record, requires="nul-rejection")
+        finding = match("High", "not-fixed", record["id"], record["package"])
+        finding["artifact"].update(version=record["version"], type=record["type"])
+        self.scan_report["matches"] = [finding]
+        for state, expected_scan in (("not-fixed", 0), ("fixed", 1)):
+            with self.subTest(state=state):
+                finding["vulnerability"]["fix"] = {"state": state, "versions": ["3.16.0"]}
+                scan, check, gate = self.run_daily("amd64", digest="sha256:" + "0" * 64)
+                self.assertEqual(scan.returncode, expected_scan, scan.stdout + scan.stderr)
+                self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+                findings = gate["assessment_required"] if state == "not-fixed" else gate["fixable_blocking"]
+                self.assertEqual([entry["id"] for entry in findings], [record["id"]])
+
+    def test_both_gates_require_confirmed_identity_for_nul_rejection(self):
+        digest = "sha256:" + "1" * 64
+        record = next(a for a in self.records if a["id"] == "CVE-2026-116566" and a["version"] == "3.15.2")
+        record.update(exploitable=False, requires="nul-rejection", image_digests={"linux/amd64": [digest]},
+                      fix_unavailable_checked=self.SCAN_TIME[:10])
+        self.repository.write_text(json.dumps(self.records), encoding="utf-8")
+        finding = match("High", "fixed", record["id"], record["package"])
+        finding["artifact"].update(version=record["version"], type=record["type"])
+        finding["vulnerability"]["fix"]["versions"] = record["fix_unavailable_versions"]
+        self.scan_report["matches"] = [finding]
+        for arch, pinned, expected in (("amd64", True, 0), ("amd64", False, 1), ("arm64", True, 1)):
+            with self.subTest(arch=arch, pinned=pinned):
+                scan, check, gate = self.run_daily(arch, digest=digest, pinned=pinned)
+                self.assertEqual(scan.returncode, expected, scan.stdout + scan.stderr)
+                self.assertEqual(check.returncode, expected, check.stdout + check.stderr)
+                self.assertEqual(gate["status"], "needs-assessment" if expected == 0 else "fail")
+
+    def test_released_python_daily_scan_requires_the_exact_platform_digest(self):
+        historical = self.directory / "historical-vulnerability-assessments.json"
+        released = next(record for record in json.loads(historical.read_text(encoding="utf-8"))
+                        if record["id"] == "CVE-2026-116566" and record["version"] == "3.15.2")
+        del released["image_digests"]  # The published 1.0.13 assessment had no scope.
+        # A pending repository record for the same identity does not apply and still prevents the asset fallback.
+        self.scope_repository(lambda a: (a["id"], a["version"]) == (released["id"], released["version"]),
+                              requires="nul-rejection")
+        self.asset.write_text(json.dumps([released]), encoding="utf-8")
+        finding = match("Medium", "not-fixed", released["id"], released["package"])
+        finding["artifact"].update(version=released["version"], type=released["type"])
+        self.scan_report = report([finding], built=self.SCAN_TIME)
+        for arch, options in (("amd64", {}), ("arm64", {}),
+                              ("amd64", {"digest": "sha256:" + "0" * 64}),
+                              ("amd64", {"digest": self.DIGESTS["1.0.13"]["arm64"]}),
+                              ("amd64", {"pinned": False})):
+            with self.subTest(arch=arch, options=options):
+                scan, check, gate = self.run_daily(arch, version="1.0.13", **options)
+                self.assertEqual(scan.returncode, 0, scan.stdout + scan.stderr)
+                self.assertEqual(gate["status"], "needs-assessment")
+                self.assertEqual([entry["id"] for entry in gate["assessment_required"]], [released["id"]])
+                self.assertEqual(check.returncode, 1 if options else 0, check.stdout + check.stderr)
+                if options:
+                    self.assertIn("CVE-2026-116566|python|3.15.2|binary", check.stdout)
 
     def test_without_repository_119170_daily_scan_fails(self):
         self.repository.write_text(json.dumps([a for a in self.records if a["id"] != "CVE-2026-119170"]), encoding="utf-8")

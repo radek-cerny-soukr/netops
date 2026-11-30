@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,10 +48,13 @@ AUTH_KINDS = (KIND_PASSWORD, KIND_KEY)
 SAID_CHARS = 200
 NEGOTIATION_MARKER = "no matching"
 CLIENT_FAILURE_CODE = 255
+AUTH_REFUSED = "the device refused the credential"
+AUTH_UNSUPPORTED = "the device requested an unsupported non-password authentication prompt"
+AUTH_VERDICT = r"(?:[^\s@]+@(?:[A-Za-z0-9_.:%-]+|\[[^\s\]]+\]): )?Permission denied \([a-z0-9-]+(?:,[a-z0-9-]+)*\)\."
+ASKPASS_UNSUPPORTED = "netops-askpass: ssh_auth_method_unsupported: expected a password prompt"
+ASKPASS_REPEATED = "netops-askpass: the password was already requested for this connection"
 REASONS = (
-    ("ssh_auth_method_unsupported", "the device requested an unsupported non-password authentication prompt"),
     (NEGOTIATION_MARKER, "the client and the device share no algorithm the client accepts"),
-    ("Permission denied", "the device refused the credential"),
     ("REMOTE HOST IDENTIFICATION HAS CHANGED", "the host key is not the pinned one"),
     ("Host key verification failed", "the host key is not the pinned one"),
     ("Connection refused", "the device refused the connection"),
@@ -62,7 +67,6 @@ REASONS = (
     ("Network is unreachable", "the device was not reachable"),
     ("Network unreachable", "the device was not reachable"),
     ("Could not resolve hostname", "the name did not resolve"),
-    ("Permission denied (publickey)", "the device refused the credential"),
     ("not found", "the remote path is not there"),
 )
 UNKNOWN_REASON = "the client reported a failure this transport does not recognize"
@@ -94,12 +98,13 @@ LEGACY_REMEDY = (
 
 
 class SshError(Exception):
-    def __init__(self, message, rc=None, said="", final=""):
+    def __init__(self, message, rc=None, said="", final="", *, response_bytes=0):
         super().__init__(message)
         self.rc = rc
         self.said = said
         # The client's own closing message (see final_said); a device banner printed before it cannot replace it.
         self.final = final
+        self.response_bytes = response_bytes
 
 
 class OutputConsumerError(SshError):
@@ -108,8 +113,10 @@ class OutputConsumerError(SshError):
 
 
 class OutputLimitError(SshError):
-    def __init__(self):
-        super().__init__("SSH output limit exceeded; output withheld")
+    def __init__(self, max_bytes=None):
+        message = ("SSH output limit exceeded; output withheld" if max_bytes is None else
+                   "the client produced more than %d bytes on stdout and was stopped" % max_bytes)
+        super().__init__(message, response_bytes=max_bytes or 0)
 
 
 @dataclass(frozen=True)
@@ -237,7 +244,9 @@ def _said(result) -> str:
     if not text:
         return ""
     if len(text) > SAID_CHARS:
-        for marker, meaning in REASONS:
+        markers = (ASKPASS_UNSUPPORTED, NEGOTIATION_MARKER, "Permission denied",
+                   *(marker for marker, _ in REASONS if marker != NEGOTIATION_MARKER))
+        for marker in markers:
             index = text.find(marker)
             if index < 0:
                 continue
@@ -262,12 +271,16 @@ def final_said(data) -> str:
     if not lines:
         return ""
     kept = [line for line in lines[:-1] if line.startswith(ASKPASS_REFUSAL)][-1:] + lines[-1:]
-    return _said(subprocess.CompletedProcess((), None, b"", b" ".join(kept)))
+    return b" ".join(kept).decode("utf-8", "replace")
 
 
 def reason(said) -> str:
     if not isinstance(said, str) or not said:
         return ""
+    if re.fullmatch(re.escape(ASKPASS_UNSUPPORTED) + "(?: " + AUTH_VERDICT + ")?", said):
+        return AUTH_UNSUPPORTED
+    if re.fullmatch("(?:" + re.escape(ASKPASS_REPEATED) + " )?" + AUTH_VERDICT, said):
+        return AUTH_REFUSED
     for marker, meaning in REASONS:
         if marker in said:
             return meaning
@@ -380,7 +393,7 @@ def _exit_watch(proc):
 
 
 def _run_capped(call, max_bytes, *, timeout, env, stdin_bytes, stdout_consumer=None,
-                idle_timeout=None):
+                idle_timeout=None, cancelled=None):
     deadline = None if timeout is None else time.monotonic() + timeout
     proc = subprocess.Popen(
         call,
@@ -392,6 +405,7 @@ def _run_capped(call, max_bytes, *, timeout, env, stdin_bytes, stdout_consumer=N
     )
     group = _own_group(proc.pid)
     finished = False
+    out_size = 0
     try:
         if stdin_bytes is not None:
             try:
@@ -404,7 +418,6 @@ def _run_capped(call, max_bytes, *, timeout, env, stdin_bytes, stdout_consumer=N
                 except OSError:
                     pass
         out = bytearray()
-        out_size = 0
         last_data = time.monotonic()
         err = bytearray()
         open_streams = 2
@@ -423,6 +436,10 @@ def _run_capped(call, max_bytes, *, timeout, env, stdin_bytes, stdout_consumer=N
                 if remaining is not None and remaining <= 0:
                     raise subprocess.TimeoutExpired(call, timeout)
                 wait = remaining
+                if cancelled is not None:
+                    if cancelled():
+                        raise subprocess.TimeoutExpired(call, timeout)
+                    wait = 0.1 if wait is None else min(wait, 0.1)
                 if idle_timeout is not None and not ended:
                     idle_remaining = idle_timeout - (time.monotonic() - last_data)
                     if idle_remaining <= 0:
@@ -436,7 +453,8 @@ def _run_capped(call, max_bytes, *, timeout, env, stdin_bytes, stdout_consumer=N
                         selector.unregister(key.fileobj)
                         ended = True
                         continue
-                    chunk = os.read(key.fileobj, READ_CHUNK)
+                    size = min(READ_CHUNK, max_bytes - out_size + 1) if key.data == "out" else READ_CHUNK
+                    chunk = os.read(key.fileobj, size)
                     if not chunk:
                         selector.unregister(key.fileobj)
                         open_streams -= 1
@@ -467,22 +485,31 @@ def _run_capped(call, max_bytes, *, timeout, env, stdin_bytes, stdout_consumer=N
         if overrun:
             if stdout_consumer is not None:
                 raise OutputLimitError()
-            raise SshError(
-                "the client produced more than %d bytes on stdout and was stopped" % max_bytes
-            )
+            raise OutputLimitError(max_bytes)
+        while cancelled is not None and proc.poll() is None:
+            remaining = _remaining(deadline)
+            if cancelled() or remaining == 0:
+                raise subprocess.TimeoutExpired(call, timeout)
+            try:
+                proc.wait(timeout=0.1 if remaining is None else min(0.1, remaining))
+            except subprocess.TimeoutExpired:
+                continue
         code = proc.wait(timeout=_remaining(deadline))
         finished = True
         _swept(group)
         return subprocess.CompletedProcess(call, code, bytes(out), bytes(err))
+    except (SshError, subprocess.TimeoutExpired) as error:
+        error.response_bytes = min(out_size, max_bytes)
+        raise
     finally:
         if not finished:
             _stopped(proc, group)
 
 
-def _capped_runner(max_bytes, stdout_consumer=None, idle_timeout=None):
+def _capped_runner(max_bytes, stdout_consumer=None, idle_timeout=None, cancelled=None):
     def runner(call, *, capture_output=True, timeout=None, env=None, check=False, input=None):
         return _run_capped(call, max_bytes, timeout=timeout, env=env, stdin_bytes=input,
-                           stdout_consumer=stdout_consumer, idle_timeout=idle_timeout)
+                           stdout_consumer=stdout_consumer, idle_timeout=idle_timeout, cancelled=cancelled)
 
     return runner
 
@@ -636,6 +663,61 @@ def _abandoned_removed() -> None:
             pass
 
 
+class _CommandSession:
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.socket = Path(workspace) / "ctl"
+        _checked_client_path("control socket", str(self.socket))
+        self.target = None
+        self.credential = None
+
+    def options(self, host, port, login, host_key_line, profile, credential):
+        target = (host, port, login, host_key_line, profile)
+        socket_option = ["-S", str(self.socket)]
+        if self.target is None:
+            self.target = target
+            self.credential = credential
+            # Allow time to open the next channel, with bounded idle cleanup if the caller exits abruptly.
+            return socket_option + ["-o", "ControlMaster=yes", "-o", "ControlPersist=10"]
+        if target != self.target or credential is not self.credential:
+            raise SshError("SSH command session target changed")
+        if not self.socket.is_socket():
+            raise SshError("SSH command session closed", CLIENT_FAILURE_CODE, final="Connection closed")
+        # OpenSSH can fall back to a fresh connection when the master disappears between this check and use.
+        return socket_option + ["-o", "ProxyCommand=/bin/false"]
+
+    def close(self, *, remaining=None, cancelled=None):
+        if self.target is None or not self.socket.is_socket():
+            return
+        host, port, login, *_ = self.target
+        call = [SSH_BINARY, "-F", CONFIG_FILE, "-S", str(self.socket), "-O", "exit", "-p", str(port),
+                "%s@%s" % (login, host)]
+        try:
+            timeout = min(1, remaining()) if remaining is not None else 1
+            if timeout <= 0:
+                return
+            _run_capped(call, 1024, timeout=timeout, env=_env(self.workspace), stdin_bytes=None,
+                        cancelled=cancelled)
+        except (OSError, SshError, subprocess.TimeoutExpired):
+            pass  # ControlPersist also expires an idle master.
+
+
+@contextmanager
+def command_session(*, remaining=None, cancelled=None):
+    """Scope one pinned OpenSSH connection to a sequential set of exec reads."""
+    workspace = tempfile.mkdtemp(prefix=WORKSPACE_PREFIX)
+    owner = None
+    try:
+        owner = _claimed(workspace)
+        session = _CommandSession(workspace)
+        try:
+            yield session
+        finally:
+            session.close(remaining=remaining, cancelled=cancelled)
+    finally:
+        _released(workspace, owner)
+
+
 def run_command(
     host,
     port,
@@ -651,7 +733,9 @@ def run_command(
     idle_timeout_seconds=None,
     separate_client_log=False,
     suppress_login_banner=False,
+    session=None,
     run=None,
+    cancelled=None,
     now=None,
 ) -> Result:
     name = _checked_host(host)
@@ -666,7 +750,7 @@ def run_command(
     if stdout_consumer is not None and (not callable(stdout_consumer) or run is not None):
         raise SshError("stdout_consumer requires the built-in SSH runner and a callable consumer")
     idle = None if idle_timeout_seconds is None else _checked_timeout(idle_timeout_seconds)
-    runner = run if run is not None else _capped_runner(budget, stdout_consumer, idle)
+    runner = run if run is not None else _capped_runner(budget, stdout_consumer, idle, cancelled)
     if not callable(runner):
         raise SshError("run must be callable, got %s" % type(run).__name__)
     _abandoned_removed()
@@ -680,6 +764,8 @@ def run_command(
         call = argv(
             name, number, user, known_hosts, line, identity=identity, legacy=profile
         )
+        if session is not None:
+            call[1:1] = session.options(name, number, user, host_key_line, profile, credential)
         if suppress_login_banner:
             # OpenSSH renders SSH user-authentication banners at INFO or above.
             # Lowering this leaves channel stderr and client errors available.
@@ -693,9 +779,10 @@ def run_command(
             result = runner(
                 call, capture_output=True, timeout=seconds, env=environment, check=False
             )
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as error:
             raise SshError(
-                "ssh to %s did not finish within %.1f seconds" % (name, seconds)
+                "ssh to %s did not finish within %.1f seconds" % (name, seconds),
+                response_bytes=getattr(error, "response_bytes", 0),
             ) from None
         except SshError:
             raise
@@ -717,7 +804,12 @@ def run_command(
         failure_stderr = err
         if client_log is not None and isinstance(code, int) and (code < 0 or code == CLIENT_FAILURE_CODE):
             try:
-                failure_stderr = (err or b"") + b"\n" + _client_log_tail(client_log)
+                diagnostics = _client_log_tail(client_log)
+                if diagnostics:
+                    askpass = [line for line in (err or b"").splitlines() if line.startswith(ASKPASS_REFUSAL)]
+                    failure_stderr = b"\n".join(askpass[-1:] + [diagnostics])
+                else:
+                    failure_stderr = b""
             except FileNotFoundError:
                 pass
         if isinstance(code, int) and not isinstance(code, bool) and code < 0:
@@ -727,6 +819,7 @@ def run_command(
                 code,
                 said,
                 final_said(failure_stderr),
+                response_bytes=len(data),
             )
         if (
             isinstance(code, bool)
@@ -735,7 +828,7 @@ def run_command(
         ):
             # The client's closing message names the reason; a device banner printed before it never does.
             final = final_said(failure_stderr)
-            verdict = final or said
+            verdict = final
             detail = "; %s" % reason(verdict) if verdict else ""
             remedy = ""
             if profile is None and NEGOTIATION_MARKER in verdict:
@@ -745,6 +838,7 @@ def run_command(
                 code if isinstance(code, int) and not isinstance(code, bool) else None,
                 said,
                 final,
+                response_bytes=len(data),
             )
         return Result(
             rc=code,

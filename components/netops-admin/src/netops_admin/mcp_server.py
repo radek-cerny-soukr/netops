@@ -17,15 +17,20 @@ except ModuleNotFoundError:
     )
     raise SystemExit(2) from None
 
-from netops_admin import __version__, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe, ios, ios_cycle, junos_cycle
+from netops_admin import (__version__, changeset, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe, ios, ios_cycle,
+                          junos_cycle)
 from netops_admin.cli import build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+from netops_admin.slots import SECRET_REMOVE
 
 CONFIG_VARIABLE = "NETOPS_ADMIN_CONFIG"
 TOOL_NAMES = ("admin_apply", "admin_status", "admin_preview", "admin_doctor", "admin_schema_apply", "admin_schema_preview",
               "admin_undo_preview", "admin_undo", "admin_unblock_preview", "admin_unblock")
+# slots: served only when the build holds the changeset implementation; then they are
+# listed with TOOL_NAMES and admin_status takes changeset_id (published_tool_names())
+CHANGESET_TOOL_NAMES = changeset.TOOL_NAMES
 MAX_DIFFERENCES = 20
 EXIT_OK = 0
 EXIT_ERROR = 2
@@ -56,10 +61,8 @@ INSTRUCTIONS = (
     "cancelling a safeguard and editing a plan are commands a person runs on the admin host. A repeated request_id "
     "with the same request returns the operation it started, it never runs the change again; repeat it with the same "
     "required expected_plan_sha256, because a missing hash is refused first. Another request under the same "
-    "request_id is refused with request_id_reused; admin_status finds an operation by request_id. A device firmware that is not among the "
-    "tested versions of a profile is not refused: preview, apply and status return firmware_support with status "
-    "untested and a message (it may or may not work as designed and tested); the plan_sha256 binds that warning, "
-    "so tell the person before apply. Technical limits keep their own refusal and reason code."
+    "request_id is refused with request_id_reused; admin_status finds an operation by request_id. "
+    "Technical limits keep their own refusal and reason code."
 )
 
 _CONFIGURATION = None
@@ -100,6 +103,14 @@ def configuration():
 def summary(record) -> dict[str, Any]:
     plan = record.get("plan") or {}
     differences = list(record.get("differences") or [])
+    steps = [step.get("step") for step in record.get("steps") or []]
+    cleanup = next((step for step in reversed(steps)
+                    if step in ("safeguard_cleanup_pending", "safeguard_removal_unverified",
+                                "safeguard_token_revoke_unverified", "safeguard_removed")), None)
+    # Use the CLI instruction without exposing arbitrary step details. A later recovery can prove removal.
+    instruction = None
+    if plan.get("platform") == "fortios" and cleanup and cleanup != "safeguard_removed":
+        instruction = exec_fortios.cleanup_pending(record)
     return {
         "change_id": record.get("change_id"),
         "request_id": record.get("request_id"),
@@ -119,15 +130,18 @@ def summary(record) -> dict[str, Any]:
         "differences": differences[:MAX_DIFFERENCES],
         "differences_total": len(differences),
         "safeguard": record.get("safeguard"),
+        **({"safeguard_cleanup": instruction} if instruction else {}),
         **({"operation": record["kind"], "readback": record.get("port") or record.get("poe")}
            if plan.get("platform") == "exos" and record.get("kind") in execute.CYCLE_KINDS else {}),
         **({"operation": record["kind"], "cycle": record.get("cycle")}
            if plan.get("platform") in ios.PLATFORMS and record.get("kind") in execute.CYCLE_KINDS else {}),
         **({"operation": record["kind"], "readback": record.get("cycle")}
-           if plan.get("platform") == "fortios" and record.get("kind") in execute.CYCLE_KINDS else {}),
+           if plan.get("oneshot") or (plan.get("platform") == "fortios" and record.get("kind") in execute.CYCLE_KINDS)
+           else {}),
+        **({"device_blocked": record["device_blocked"]} if plan.get("oneshot") and "device_blocked" in record else {}),
         **({"return_mechanism": execute.CLEAR_RETURN, "readback": record.get("readback")}
            if record.get("kind") in execute.IRREVERSIBLE_KINDS else {}),
-        "steps": [step.get("step") for step in record.get("steps") or []],
+        "steps": steps,
         "foreign_sessions": record.get("foreign_sessions"),
         "notification": record.get("notification"),
         "audit_delivery": record.get("audit_delivery"),
@@ -146,7 +160,7 @@ MCP_UNDO_DISABLED = ("MCP %s is disabled: the Admin configuration does not set m
 
 
 def _disabled(tool):
-    """1.0.12 execution access r2, decision of the administrator 2026-11-18: the bound undo and unblock are opt-in (mcp_undo)."""
+    """decision of the administrator 2026-11-18: the bound undo and unblock are opt-in (mcp_undo)."""
     if configuration().mcp_undo is True:
         return None
     return rejected(Rejected([MCP_UNDO_DISABLED % tool], reason_codes=["mcp_undo_disabled"]))
@@ -183,7 +197,6 @@ def _cycle(runtime, body):
         return (ios_cycle, action) if action else (None, None)
     if target.platform == "exos":
         if body["table"] == exos_poe.ACTION:
-            body["table"] = exos_poe.TABLE
             return exos_poe, exos_poe.ACTION
         if body["table"] == exos_poe.BOUNCE:
             return exos_poe, exos_poe.BOUNCE
@@ -201,19 +214,24 @@ def _cycle(runtime, body):
         "*_save_preview_required code, an operational clear with clear_preview_required, a table with its own "
         "preview code such as fortios_object_preview_required), and when the fresh plan "
         "differs it is rejected with plan_changed before any write. Returns the result "
-        "of the operation: confirmed, reverted, rejected, unknown or revert-failed, with firmware_support: "
-        "firmware_support.status is untested for a firmware outside the tested versions. IOS and IOS XE switches: "
+        "of the operation: confirmed, reverted, rejected, unknown or revert-failed, with firmware_support. "
+        "IOS and IOS XE switches: "
         "endpoint_impact must name key exactly after the person "
         "accepts interruption of clients, phones or APs on an occupied port or trunk, and for every change of the "
         "switchport mode or trunk membership. For trunk mode set "
         "trunk-encapsulation=dot1q too. VLAN lifecycle uses table vlan, numeric key and name; its preview names "
-        "the compensating return and requirement to recover after process/path loss. On FortiOS use table port-bounce "
-        "with key SERIAL:portN and changes {\"status\": \"down\"}. "
-        "On EOS, Junos, IOS and IOS XE, use table port-bounce for a cycle. "
+        "the compensating return and requirement to recover after process/path loss. FortiOS managed-switch actions "
+        "use op update, key SERIAL:portN, table port-bounce with changes {\"status\": \"down\"}, or "
+        "table poe-cycle with changes {\"poe-status\": \"disable\"}. Both run once without a safeguard or undo. "
+        "FortiOS vpn ipsec phase1-interface, wireless-controller vap, user local and system snmp user take a secret "
+        "only as the name of a vault entry (psksecret-ref, passphrase-ref, sae-password-ref, passwd-ref, auth-pwd-ref, "
+        "priv-pwd-ref; "
+        "never the value), on create only; for them confirmed means that an encrypted value is set, not that it "
+        "is the vault value, and their undo is a removal (removed or not_removed). "
+        "On EOS, Junos, IOS and IOS XE, use table port-bounce for a port bounce; for a PoE cycle, use inline-power on "
+        "EOS and Junos or poe-cycle on IOS and IOS XE. "
         "On ExtremeXOS, use port-bounce or poe-cycle for a cycle and inline-power "
         "to set the PoE admin state permanently. Cycles use op update and changes={admin-state: disabled}. "
-        "The PoE cycle on FortiOS, EOS, IOS, IOS XE and Junos and the persistent PoE mode on IOS, IOS XE and "
-        "Junos are disabled and return profile_not_measured. "
         "The approved expected_plan_sha256 is needed for cycles, operational clears and standalone saves as for "
         "every other change. For a standalone save, use op=save, table=startup-config, key=startup-config, and changes={}. "
         "For an EOS DHCP pool on an existing SVI, endpoint_impact must name the pool prefix. For an existing "
@@ -257,7 +275,8 @@ def admin_apply(
             if module is exos_poe:
                 return summary(exos_poe.apply(runtime, device, request, action=action, require_preview=True,
                                                expected_plan_sha256=expected_plan_sha256))
-            return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256))
+            return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256,
+                                         allow_lab=False))
         except Rejected as error:
             return rejected(error)
     finally:
@@ -267,11 +286,14 @@ def admin_apply(
 @mcp.tool(
     name="admin_status",
     description=("Return the state of an operation by its change_id or by the request_id that started it, with the "
-                 "firmware_support of its plan (untested: the firmware is not among the tested versions)."),
+                 "firmware_support of its plan."),
 )
 @_tool_errors
 def admin_status(change_id: str | None = None, request_id: str | None = None) -> dict[str, Any]:
-    runtime = configured_runtime()
+    return _operation_status(configured_runtime(), change_id, request_id)
+
+
+def _operation_status(runtime, change_id, request_id) -> dict[str, Any]:
     if change_id is None and request_id:
         known = runtime.store.request(request_id)
         change_id = None if known is None else known["change_id"]
@@ -291,13 +313,13 @@ def admin_status(change_id: str | None = None, request_id: str | None = None) ->
         "filter and verifies its reset); a ready preview of a save records its approval ticket locally. "
         "admin_apply plans and checks again from a fresh snapshot, including the current state and the approval "
         "hash. admin_apply requires this plan_sha256 "
-        "as expected_plan_sha256 and refuses the change when the fresh plan differs. A firmware outside the tested "
-        "versions of the profile is not refused: the plan carries firmware_support (status untested, "
-        "tested_versions, message) and its plan_sha256 binds that warning; show the warning to the person before "
-        "admin_apply. endpoint_impact explicitly names the affected port or DHCP VLAN after the person accepts interruption "
+        "as expected_plan_sha256 and refuses the change when the fresh plan differs. The plan carries firmware_support. "
+        "endpoint_impact explicitly names the affected port or DHCP VLAN after the person accepts interruption "
         "of clients, phones or APs; pass it identically to apply. FortiSwitch table switch-controller managed-switch/ports "
         "accepts key SERIAL:portN, vlan as a FortiLink interface name, allowed-vlans and untagged-vlans as lists of names, "
-        "and allowed-vlans-all and poe-status as enable or disable. On ExtremeXOS, port-bounce and poe-cycle preview "
+        "and allowed-vlans-all and poe-status as enable or disable. FortiSwitch port-bounce and poe-cycle previews "
+        "show the approved one-shot steps and criteria; use SERIAL:portN and op update with changes "
+        "{\"status\": \"down\"} or {\"poe-status\": \"disable\"}, respectively. On ExtremeXOS, port-bounce and poe-cycle preview "
         "a cycle, inline-power previews a permanent PoE update, and ports accepts description-string and admin-state. "
         "ExtremeXOS data port changes with endpoint_impact show the link, VLAN, aggregation, LLDP and FDB impact. "
         "ExtremeXOS op=clear accepts "
@@ -362,7 +384,7 @@ def admin_preview(
                 return module.preview(runtime, device, action, request)
             if module is exos_poe:
                 return exos_poe.preview(runtime, device, request, action=action)
-            return execute.preview(runtime, device, request)
+            return execute.preview(runtime, device, request, allow_lab=False)
         except Rejected as error:
             return rejected(error)
     finally:
@@ -373,8 +395,7 @@ def admin_preview(
     name="admin_doctor",
     description=(
         "Report whether a configured device is ready for changes: credentials, host key, identities, "
-        "firmware, the tables with their operations and firmware_support (an operation whose tested versions do "
-        "not include the firmware is listed as untested, not refused), enrollment, safeguards, audit and notification. "
+        "firmware, the tables with their operations and firmware_support, enrollment, safeguards, audit and notification. "
         "Set local=true for local checks only; remote readiness remains unverified. Reads only on the device."
     ),
 )
@@ -386,7 +407,7 @@ def admin_doctor(device: str, local: bool = False) -> dict[str, Any]:
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
         try:
-            return readiness.doctor(configured_runtime(), device, local=local)
+            return readiness.doctor(configured_runtime(), device, local=local, allow_lab=False)
         except Rejected as error:
             return rejected(error)
     finally:
@@ -401,7 +422,9 @@ def admin_doctor(device: str, local: bool = False) -> dict[str, Any]:
         "undo-CHANGE_ID. Nothing is changed on the device, installed, journaled or notified; with mcp_undo a ready "
         "preview records its approval ticket locally. The undo itself is "
         "the operator command admin undo, or, when the Admin configuration sets mcp_undo, admin_undo with the "
-        "plan_sha256 of this (the last) preview after the person approved it."
+        "plan_sha256 of this (the last) preview after the person approved it. The undo of a FortiOS create with a "
+        "vault secret is a removal without inverse (kind secret-remove, request_id undo-CHANGE_ID or "
+        "undo-CHANGE_ID-N after not_removed or rejected)."
     ),
 )
 @_tool_errors
@@ -411,7 +434,7 @@ def admin_undo_preview(change_id: str, reason: str) -> dict[str, Any]:
     try:
         runtime = configured_runtime()
         try:
-            return execute.preview_undo(runtime, change_id, reason, issue=configuration().mcp_undo is True)
+            return execute.preview_undo(runtime, change_id, reason, issue=configuration().mcp_undo is True, allow_lab=False)
         except Rejected as error:
             return rejected(error)
     finally:
@@ -428,8 +451,8 @@ def admin_undo_preview(change_id: str, reason: str) -> dict[str, Any]:
         "approved, accepted once and for a limited time; when it is not that preview or the fresh undo plan "
         "differs, the undo is rejected with plan_changed before any write and a new preview is needed. Run it only "
         "after the person approved that preview. Returns the result of "
-        "the undo operation: confirmed, reverted, rejected, unknown or revert-failed; a repeated undo returns its "
-        "operation or undo_already_done."
+        "the undo operation: confirmed, reverted, rejected, unknown or revert-failed (a removal with a secret: "
+        "removed, not_removed, rejected or unknown); a repeated undo returns its operation or undo_already_done."
     ),
 )
 @_tool_errors
@@ -442,7 +465,11 @@ def admin_undo(change_id: str, reason: str, expected_plan_sha256: str) -> dict[s
     try:
         runtime = configured_runtime()
         try:
-            return summary(execute.undo(runtime, change_id, reason, expected_plan_sha256=expected_plan_sha256))
+            record = execute.undo(runtime, change_id, reason, expected_plan_sha256=expected_plan_sha256, allow_lab=False)
+            response = summary(record)
+            if record.get("kind") == SECRET_REMOVE:
+                response["kind"] = SECRET_REMOVE
+            return response
         except Rejected as error:
             return rejected(error)
     finally:
@@ -519,8 +546,8 @@ def _schema_call(device, operations, reason, user_request, request_id, preview, 
         request = parse_request(json.dumps(body).encode("utf-8"))
         runtime = configured_runtime()
         if preview:
-            return execute.preview(runtime, device, request)
-        return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256))
+            return execute.preview(runtime, device, request, allow_lab=False)
+        return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256, allow_lab=False))
     finally:
         _ACTIVE.release()
 
@@ -570,6 +597,163 @@ def admin_schema_preview(
     request_id: str,
 ) -> dict[str, Any]:
     return _schema_call(device, operations, reason, user_request, request_id, True)
+
+# ------------------------------------------------------------------ changeset
+
+CHANGESET_PREVIEW_DESCRIPTION = (
+    "Run the planning checks of a changeset: 2 to 8 steps, each a request of admin_preview (device, table, op, key, "
+    "changes and optional endpoint_impact, at most one step per device) with the shared reason and user_request; the "
+    "request_id of step N is CHANGESET_ID:NN. No device is changed and nothing is notified; Admin records the "
+    "preview in the local audit and stores the approval data of a ready preview. Returns ready or rejected "
+    "with the refusing step index and its reason codes, changeset_sha256, the steps with their plan_sha256, "
+    "doctor_local, budget, not_atomic and order_note. A changeset is not atomic: the steps run one by one and the "
+    "first step that does not end cleanly confirmed stops it; the steps already applied stay applied, and nothing is "
+    "returned by itself. A standalone save, a clear, a port bounce, a PoE cycle, an object with a secret, a schema "
+    "transaction and a certificate import are never a step (changeset_step_unsupported); a table whose return is not "
+    "an ordinary undo is refused with changeset_step_not_returnable. Show the preview to the person and wait for an "
+    "explicit approval before admin_changeset_apply.")
+CHANGESET_APPLY_DESCRIPTION = (
+    "Apply a changeset using its changeset_id, approved ordered steps and expected_changeset_sha256 from the latest "
+    "ready admin_changeset_preview issued on this server. Provide valid reason and user_request text. For a new run, "
+    "after changeset document validation, a missing or malformed expected_changeset_sha256 is refused with "
+    "changeset_plan_changed. With a well-formed digest, Admin validates the step input and the target inventory before "
+    "checking for a ready preview. If there is no ready preview at that point, Admin returns "
+    "changeset_preview_required. If a ready preview exists, a digest or validated ordered step input that differs from "
+    "the preview is refused with changeset_plan_changed. With a matching ready preview, a missing, expired, consumed or "
+    "non-matching approval ticket is refused with changeset_preview_not_issued. An unreadable or malformed ticket file "
+    "is refused with state_unreadable. Once this call holds the changeset lock, Admin reads the stored approval ticket "
+    "and attempts to discard it before validating the changeset document or returning an existing record. "
+    "Each step is an ordinary apply bound to its plan_sha256, which Admin checks "
+    "against the device before that step writes. The first step that does not end cleanly confirmed stops the "
+    "changeset with stopped_at, stop_reason and next_action: result rejected when the first step was refused without "
+    "an operation or met a foreign operation, otherwise unknown; the steps "
+    "already applied stay applied (they are returned only on request with admin_changeset_undo_preview and "
+    "admin_changeset_undo). result is confirmed only when every step is confirmed. A repeated apply of the same "
+    "changeset returns its record; another input under the same changeset_id is refused with changeset_id_reused.")
+CHANGESET_UNDO_PREVIEW_DESCRIPTION = (
+    "Run the planning checks of the return of the applied steps of a changeset in the opposite order, without any "
+    "change: returns changeset_undo_sha256, the steps to return with their plan_sha256 and manual_steps for the steps a "
+    "person must settle first (recover, unblock, a foreign or unverified operation). With mcp_undo a ready preview "
+    "records its approval ticket locally. The return itself is admin_changeset_undo, after the person approved this "
+    "preview, or the operator command netops-admin changeset undo.")
+CHANGESET_UNDO_DESCRIPTION = (
+    "Return the applied steps of a changeset in the opposite order, each as an ordinary undo bound to its plan_sha256. "
+    "Off (mcp_undo_disabled) unless the Admin configuration sets mcp_undo. expected_changeset_undo_sha256 is required: "
+    "the changeset_undo_sha256 of the last admin_changeset_undo_preview the person approved, accepted once and for a "
+    "limited time. The approval binds the selected steps, their undo plans and the manual steps; the reason must be "
+    "valid text. When the selection or a selected step differs before the run, nothing is returned "
+    "(changeset_plan_changed); when the undo plan of a step differs at its turn, that step stops before it writes and "
+    "the steps already returned stay returned. "
+    "The first step that does not return cleanly stops it. result is reverted, revert-failed, rejected or unknown, with "
+    "steps and manual_steps.")
+CHANGESET_STATUS_DESCRIPTION = (
+    "Return the state of an operation by its change_id or by the request_id that started it, with the "
+    "firmware_support of its plan; or, with changeset_id "
+    "alone, the record of a changeset with the state of each step (unknown-operation with changeset_not_found when no "
+    "changeset has this ID).")
+
+
+def _changeset_call(function, *, lock=True):
+    """Run a changeset entry point under the server operation lock; a refusal becomes the rejected answer."""
+    if lock and not _ACTIVE.acquire(blocking=False):
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=["changeset_running"]))
+    try:
+        runtime = configured_runtime()
+        try:
+            return function(changeset.implementation().run, runtime)
+        except Rejected as error:
+            return rejected(error)
+    finally:
+        if lock:
+            _ACTIVE.release()
+
+
+def _changeset_document(changeset_id, reason, user_request, steps) -> dict[str, Any]:
+    return {"changeset_id": changeset_id, "reason": reason, "user_request": user_request, "steps": steps}
+
+
+@_tool_errors
+def admin_changeset_preview(changeset_id: str, reason: str, user_request: str,
+                            steps: list[dict[str, Any]]) -> dict[str, Any]:
+    document = _changeset_document(changeset_id, reason, user_request, steps)
+    return _changeset_call(lambda run, runtime: run.preview(runtime, document, issue=True))
+
+
+@_tool_errors
+def admin_changeset_apply(changeset_id: str, reason: str, user_request: str, steps: list[dict[str, Any]],
+                          expected_changeset_sha256: str | None = None) -> dict[str, Any]:
+    # Even a missing hash consumes the ticket under the same ID lock as other apply attempts.
+    document = _changeset_document(changeset_id, reason, user_request, steps)
+    return _changeset_call(lambda run, runtime: run.apply(runtime, document, expected_changeset_sha256, ticket=True))
+
+
+@_tool_errors
+def admin_changeset_undo_preview(changeset_id: str, reason: str) -> dict[str, Any]:
+    issue = configuration().mcp_undo is True
+    return _changeset_call(lambda run, runtime: run.undo_preview(runtime, changeset_id, reason, issue=issue))
+
+
+@_tool_errors
+def admin_changeset_undo(changeset_id: str, reason: str, expected_changeset_undo_sha256: str) -> dict[str, Any]:
+    refused = _disabled("admin_changeset_undo")
+    if refused is not None:
+        return refused
+    return _changeset_call(lambda run, runtime: run.undo(runtime, changeset_id, reason,
+                                                         expected_changeset_undo_sha256, ticket=True))
+
+
+@_tool_errors
+def admin_status_changeset(change_id: str | None = None, request_id: str | None = None,
+                           changeset_id: str | None = None) -> dict[str, Any]:
+    """admin_status with changeset_id (published with the changeset): changeset_id excludes the other arguments."""
+    if changeset_id is None:
+        return _operation_status(configured_runtime(), change_id, request_id)
+    if change_id is not None or request_id is not None:
+        return rejected(Rejected(["admin_status takes changeset_id alone, without change_id or request_id"],
+                                 reason_codes=["changeset_input_invalid"]))
+
+    def status(run, runtime):
+        record = run.status(runtime, changeset_id, steps=True)
+        if record is None:
+            return {"result": "unknown-operation", "reasons": ["no changeset matches"],
+                    "reason_codes": ["changeset_not_found"], "configuration": configuration_summary(runtime.config)}
+        return dict(record, configuration=configuration_summary(runtime.config))
+
+    # a read like admin_status: it does not wait for or block an operation of the server
+    return _changeset_call(status, lock=False)
+
+
+# the tools served with the changeset implementation: the four new tools, and admin_status replaced by its form with
+# changeset_id
+CHANGESET_TOOLS = (
+    ("admin_changeset_preview", admin_changeset_preview, CHANGESET_PREVIEW_DESCRIPTION),
+    ("admin_changeset_apply", admin_changeset_apply, CHANGESET_APPLY_DESCRIPTION),
+    ("admin_changeset_undo_preview", admin_changeset_undo_preview, CHANGESET_UNDO_PREVIEW_DESCRIPTION),
+    ("admin_changeset_undo", admin_changeset_undo, CHANGESET_UNDO_DESCRIPTION),
+    ("admin_status", admin_status_changeset, CHANGESET_STATUS_DESCRIPTION),
+)
+# release/api_compare.py reads ENTRY_POINTS from the same package that checks the implementation at runtime.
+SLOT_TOOLS = {"components/netops-admin/src/netops_admin/changeset/__init__.py": "CHANGESET_TOOLS"}
+SLOT_REGISTRARS = ("register_changeset",)
+
+
+def register_changeset(server) -> None:
+    """Serve the changeset tools on server; admin_status is replaced by its form with changeset_id."""
+    for name, function, description in CHANGESET_TOOLS:
+        if name in TOOL_NAMES:
+            server.local_provider.remove_tool(name)
+        server.tool(name=name, description=description)(function)
+
+
+def published_tool_names() -> tuple:
+    """The Admin tools this build serves: TOOL_NAMES, and the changeset tools only with their implementation."""
+    return TOOL_NAMES + (CHANGESET_TOOL_NAMES if changeset.implementation() is not None else ())
+
+
+if changeset.implementation() is not None:
+    register_changeset(mcp)
+
 
 def main() -> int:
     try:

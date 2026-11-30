@@ -1,5 +1,5 @@
-"""1.0.13 A2: firewall service group, firewall schedule recurring, firewall schedule onetime (fortios_tab_policy);
-the inspection-mode attribute of firewall policy is not delivered (no live run on 8.0.2).
+"""firewall service group, firewall schedule recurring, firewall schedule onetime (fortios_tab_policy);
+the inspection-mode attribute of firewall policy on 7.6.8 (8.0.2: test_webhook_safeguard).
 
 The tables are the shipped registrations with the shipped profiles. Every operation runs the real path: execute
 (preview, apply, undo, recover) -> exec_fortios -> the production access.DeviceAccess (one OpenSSH session held per
@@ -79,7 +79,7 @@ def undone(runtime, record, before):
 
 def wired(runtime_for, tmp_path, device=None, **fields):
     """The wired lab (test_fortios_tables_registry.runtime_for) with firewall policy opted in. A profile that is not
-    measured yet is refused in production (profile_not_measured, see test_an_unmeasured_profile_is_refused); the
+    measured yet runs in production like a measured one (see test_an_unmeasured_profile_is_not_refused); the
     tests drive it as the live measurement does."""
     runtime = runtime_for(tmp_path, device or FakeFortiOSA2())
     current = runtime.config.devices["lab"]
@@ -112,7 +112,9 @@ def test_the_a2_tables_are_registered_with_their_profiles():
         assert not profile.isolated_update and profile.volatile == ("uuid",)
         fortios_tables.check_profile(profile)
     assert set(A2_TABLES) <= set(fortios_tables.impact_tables())
-    assert "inspection-mode" not in loaded[("fortios", POLICY)].attributes  # not delivered (no live run on 8.0.2)
+    mode = loaded[("fortios", POLICY)].attributes["inspection-mode"]
+    assert (mode.default, mode.update, mode.unset) == ("flow", True, True)
+    assert mode.pattern.fullmatch("proxy") and not mode.pattern.fullmatch("explicit")
 
 
 def test_the_captured_show_answers_parse_as_the_profiles_read_them():
@@ -173,7 +175,7 @@ def test_the_rendered_commands_follow_the_measured_cli(runtime_for, tmp_path):
                                            "        set start 10:00 2026/12/01", "        set end 11:30 2026/12/01",
                                            "    next", "end"]
     assert onetime["plan"]["inverse"] == ["config firewall schedule onetime", '    delete "a2-window"', "end"]
-    # a change from the measured default returns by an explicit set of the default (design A 1.5b)
+    # a change from the measured default returns by an explicit set of the default
     expiry, _ = approved(runtime, ask(ONETIME, "a2-window", "update", {"expiration-days": "0"}))
     assert expiry["plan"]["inverse"][2] == "        set expiration-days 3"
 
@@ -196,6 +198,23 @@ def test_a_refused_line_ends_in_change_failed_and_the_object_returns(runtime_for
 
 
 # ------------------------------------------------------------------------------------------- refusals before a write
+
+def test_an_unset_is_previewed_and_audited_as_a_removal(runtime_for, tmp_path):
+    """N20: a null of an attribute with unset is an unset; the preview names it, the audit says removed and the undo
+    sets the earlier value again."""
+    runtime = wired(runtime_for, tmp_path)
+    key, changes = CREATE[GROUP]
+    approved(runtime, ask(GROUP, key, "create", changes))
+    request_ = ask(GROUP, key, "update", {"comment": None})
+    preview = execute.preview(runtime, "lab", request_)
+    assert preview["result"] == "ready" and "comment is unset" in preview["prechecks"], preview
+    record, before = approved(runtime, request_)
+    start = [event for event in audit_events(tmp_path)
+             if event["event"] == "start" and event["change_id"] == record["change_id"]]
+    assert [event["changes"] for event in start] == [{"comment": "removed"}]
+    assert "comment" not in runtime.lab.device.tables[GROUP].objects[key]["attrs"]
+    undone(runtime, record, before)
+
 
 @pytest.mark.parametrize("identity", ["replaced", "unrecorded"])
 def test_undo_create_requires_the_original_uuid(runtime_for, tmp_path, identity):
@@ -226,12 +245,20 @@ def test_undo_create_requires_the_original_uuid(runtime_for, tmp_path, identity)
     assert runtime.lab.device.snapshot() == before and runtime.lab.device.applied_blocks == written
 
 
-def test_delete_refuses_a_key_used_in_another_table(runtime_for, tmp_path):
+def test_delete_refuses_a_key_used_in_another_table_of_its_name_space(runtime_for, tmp_path):
+    """The undo of the delete creates the service group again: a custom service of the same name (the service name
+    space) refuses the delete; an address of the same name (another FortiOS name space) does not."""
     device = FakeFortiOSA2()
     key = "shared-name"
     device.tables[GROUP].objects[key] = device.tables[GROUP].objects.pop("Web Access")
     device.addresses[key.upper()] = dict(device.addresses["all"])
     runtime = wired(runtime_for, tmp_path, device)
+    before = runtime.lab.device.snapshot()
+    preview = execute.preview(runtime, "lab", ask(GROUP, key, "delete", {}))
+    assert preview["result"] == "ready", preview
+    device = runtime.lab.device
+    device.services[key.upper()] = {}
+    runtime.lab.store(device)
     before = runtime.lab.device.snapshot()
     preview = execute.preview(runtime, "lab", ask(GROUP, key, "delete", {}))
     assert preview["result"] == "rejected" and "already used" in " ".join(preview["reasons"]), preview
@@ -466,21 +493,17 @@ def test_fortios_8_0_2_refuses_every_operation_before_any_write(runtime_for, tmp
 
 
 @pytest.mark.parametrize("table", A2_TABLES)
-def test_an_unmeasured_profile_is_refused(runtime_for, tmp_path, table):
+def test_an_unmeasured_profile_is_not_refused(runtime_for, tmp_path, table):
     runtime = wired(runtime_for, tmp_path)
     runtime.simulate_unmeasured_profiles = False
     request_ = ask(table, CREATE[table][0], "create", CREATE[table][1])
-    if profiles.load_profiles()[("fortios", table)].measured:
-        assert execute.preview(runtime, "lab", request_)["result"] == "ready"
-    else:
-        with pytest.raises(Rejected) as caught:
-            execute.preview(runtime, "lab", request_)
-        assert caught.value.reason_codes == ["profile_not_measured"]
+    # Admin 1.0.14: measured or not, the profile is planned (no profile_not_measured refusal)
+    assert execute.preview(runtime, "lab", request_)["result"] == "ready"
     assert runtime.lab.device.applied_blocks == []
 
 
 @pytest.mark.parametrize("table", A2_TABLES)
-def test_an_untested_build_is_a_warning(table):
+def test_an_untested_build_is_planned_as_untested(table):
     profile = profiles.load_profiles()[("fortios", table)]
     assert profiles.firmware_support(profile, UNTESTED)["status"] == "untested"
     expected = "tested" if profile.measured else "untested"
@@ -494,21 +517,23 @@ def with_policy(device, **extra):
     return device
 
 
-def test_inspection_mode_is_not_delivered_without_the_measurement_on_8_0_2(runtime_for, tmp_path):
-    # design A 4 (A2): inspection-mode joins the policy profile only with a live update and undo through Admin on
-    # 7.6.8 and on 8.0.2; the 8.0.2 run could not use the webhook safeguard (see the result of the group), so the
-    # attribute is not managed: a request naming it is refused before any write
-    assert "inspection-mode" not in profiles.load_profiles()[("fortios", POLICY)].attributes
+def test_inspection_mode_is_updated_and_undone(runtime_for, tmp_path):
+    """I35: the probe of the lab FortiGate-60F 7.6.8 (fixture) set proxy and flow on a policy that was never saved;
+    Admin updates inspection-mode of a policy and its undo returns flow by unset (show omits the default)."""
     probe = (FIXTURES / "probe-policy-inspection-mode.txt").read_text()
-    assert "inspection-mode     : proxy" in probe and "entry is not found in table" in probe  # measured, not saved
+    assert "inspection-mode     : proxy" in probe and "inspection-mode     : flow" in probe
     runtime = wired(runtime_for, tmp_path, with_policy(FakeFortiOSA2()))
-    preview = execute.preview(runtime, "lab", ask(POLICY, "7", "update", {"inspection-mode": "proxy"}))
-    assert preview["result"] == "rejected" and "inspection-mode" in " ".join(preview["reasons"]), preview
-    # a policy that already shows inspection-mode proxy holds configuration outside the profile: Admin leaves it
-    current = runtime.lab.device
-    current.policies["7"]["inspection-mode"] = "proxy"
-    runtime.lab.store(current)
-    preview = execute.preview(runtime, "lab", ask(POLICY, "7", "update", {"comments": "documented"}))
+    record, before = approved(runtime, ask(POLICY, "7", "update", {"inspection-mode": "proxy"}))
+    assert '        set inspection-mode "proxy"' in record["plan"]["commands"], record["plan"]["commands"]
+    # show omits the default flow: the inverse unsets the attribute, which FortiOS returns to flow
+    assert "        unset inspection-mode" in record["plan"]["inverse"], record["plan"]["inverse"]
+    assert runtime.lab.device.policies["7"]["inspection-mode"] == "proxy"
+    undone(runtime, record, before)
+    assert runtime.lab.device.policies["7"].get("inspection-mode", "flow") == "flow"
+
+
+def test_inspection_mode_outside_its_values_is_refused(runtime_for, tmp_path):
+    runtime = wired(runtime_for, tmp_path, with_policy(FakeFortiOSA2()))
+    preview = execute.preview(runtime, "lab", ask(POLICY, "7", "update", {"inspection-mode": "explicit"}))
     assert preview["result"] == "rejected" and "inspection-mode" in " ".join(preview["reasons"]), preview
     assert runtime.lab.device.applied_blocks == []
-

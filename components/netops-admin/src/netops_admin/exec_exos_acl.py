@@ -282,7 +282,7 @@ def _check_endpoint_impact(access, snapshot, plan, scope, names, vlan_active):
         active = active or bool(scope & learned)
     for port in sorted(scope, key=exos.port_order):
         command = f"show ports {port} configuration no-refresh"
-        shown = exos.port_configuration(access.check_query(command), port)
+        shown = exos.port_configuration(access.check_query(command), port, summary_query=access.check_query)
         if shown is None or shown["link_state"] not in exos.LINK_STATES.values():
             acl.unreadable("ExtremeXOS link state could not be established")
         if shown["link_state"] not in ("active", "ready"):

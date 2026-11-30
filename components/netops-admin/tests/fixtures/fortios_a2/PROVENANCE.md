@@ -15,7 +15,8 @@ Captured on 2026-11-23 in one pinned SSH session per account (FortiGate anti-DDo
   while the unquoted words are accepted, that FortiOS accepts a one-time end before its start, that a recurring
   schedule takes quoted weekday names and quoted times and normalizes `8:5` to `08:05`, and that `show` prints the day
   list in week order. A new firewall policy took `set inspection-mode proxy` and `flow` (`get` lists them) and
-  `show firewall policy 231399` after `abort` answered `entry is not found in table`.
+  `show firewall policy 7399` after `abort` answered `entry is not found in table` (the policy id of the probe is
+  replaced with the fixture value `7399` in the transcript).
 
 Edits: the prompt line and the echoed command were removed from the `show` answers (not from the probe transcripts),
 and every UUID was replaced consistently with a documentation value `00000000-0000-4000-8000-0000000000NN`. Host

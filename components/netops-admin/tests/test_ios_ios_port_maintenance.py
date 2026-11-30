@@ -1,4 +1,4 @@
-"""1.0.12 IOS-PORT-MAINTENANCE: port bounce (IOS-C021) and PoE of a Cisco IOS or IOS XE port (IOS-M023 setting, IOS-M024 cycle).
+"""Ios port maintenance: port bounce (IOS-C021) and PoE of a Cisco IOS or IOS XE port (IOS-M023 setting, IOS-M024 cycle).
 
 Every case runs the real path (execute.preview/apply/undo or ios_cycle.preview/apply, engine plan, exec_ios prechecks,
 postcheck and check-account readback) against FakeIos. Link answers come from outputs measured on the GNS3 IOSvL2
@@ -14,6 +14,7 @@ import dataclasses
 from pathlib import Path
 
 import pytest
+from legacy_cycle import legacy_cycle
 
 from fake_ios import FakeIos, ios_port_maintenance
 from test_ios import make_runtime, steps
@@ -91,7 +92,7 @@ def test_profiles_of_the_three_tables_exist_for_ios_and_ios_xe(platform, firmwar
     assert profiles[(platform, "poe-cycle")].action == "poe-cycle"
     assert profiles[(platform, "inline-power")].action is None
     assert find_profile(platform, "inline-power", firmware).ops == ("update",)
-    assert "not measured on PoE hardware" in profiles[(platform, "inline-power")].rollback_evidence.replace("NOT", "not")
+    assert "poe_not_capable" in profiles[(platform, "inline-power")].rollback_evidence
 
 
 # ---- the measured answers and the parsers ----
@@ -220,11 +221,11 @@ def test_bounce_is_one_operation_with_the_link_before_and_after(tmp_path):
     assert record["result"] == "confirmed" and record["reason"] is None, (record.get("reason"), steps(record))
     assert interface_lines(device) == before and device.lines == saved and device.timer is None
     cycle_record = record["cycle"]
-    assert cycle_record["before"] == {"status": "connected"} and cycle_record["off"] == {"status": "disabled"}
+    assert cycle_record["before"] == {"status": "connected"} and cycle_record["down"] == {"status": "disabled"}
     assert cycle_record["after"] == {"status": "connected"}
     names = steps(record)
-    assert names.index("port_off_observed") < names.index("off_held") < names.index("port_enable_start") \
-        < names.index("port_on_observed") < names.index("confirm_start") < names.index("safeguard_confirmed")
+    assert names.index("off_observed") < names.index("on_sending") < names.index("on_observed")
+    assert "safeguard" not in record
     sent = [line for line in device.sent_lines if line in ("shutdown", "no shutdown")]
     assert sent == ["shutdown", "no shutdown"]
     assert device.saves == 0 and device.saved_while_pending == 0
@@ -252,8 +253,8 @@ def test_bounce_waits_for_the_link_and_reports_one_that_does_not_come_back(tmp_p
     late.link_delay = 600
     runtime = runtime_for(tmp_path / "late", late)
     _preview, record = run_cycle(runtime, BOUNCE, "ios-port-maintenance-bounce-0004", impact=PORT)
-    assert record["result"] == "confirmed" and record["reason"] == ios_cycle.LINK_NOT_BACK
-    assert record["cycle"]["after"] == {"status": "notconnect"} and late.lines == late.saved
+    assert record["result"] == "unknown" and record["reason_codes"] == ["action_up_failed"]
+    assert record["cycle"]["current"] == {"status": "notconnect"} and late.lines == late.saved
 
 
 def test_bounce_of_a_disabled_port_is_refused_before_any_write(tmp_path):
@@ -313,15 +314,14 @@ def test_bounce_protections_refuse_before_any_write(tmp_path, lines, port, code)
     assert device.applied_blocks == []
 
 
-def test_a_trunk_or_dynamic_port_is_bounced_only_with_the_explicit_impact(tmp_path):
+def test_trunk_refuses_even_with_explicit_impact(tmp_path):
     device = device_with("switchport trunk encapsulation dot1q", "switchport mode trunk",
-                         "switchport trunk allowed vlan 10,20")
+                         "switchport trunk allowed vlan 30,40")
     runtime = runtime_for(tmp_path, device)
     assert codes(ios_cycle.preview, runtime, "lab-ios", BOUNCE, cycle(BOUNCE)) == ["port_uplink"]
     plain = ios_cycle.preview(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-t-0001"))
     accepted = ios_cycle.preview(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-t-0002", impact=PORT))
-    assert accepted["result"] == "ready" and plain["result"] == "rejected"
-    assert any("endpoint impact explicitly accepted" in line for line in accepted["prechecks"])
+    assert accepted["reason_codes"] == plain["reason_codes"] == ["port_uplink"]
 
 
 def test_a_trunk_that_carries_the_management_vlan_is_never_bounced(tmp_path):
@@ -345,6 +345,10 @@ def test_an_occupied_port_needs_the_explicit_impact(tmp_path, what, code):
     refusal = ios_cycle.preview(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-occ-0001"))
     assert refusal["result"] == "rejected" and refusal["reason_codes"] == [code]
     accepted = ios_cycle.preview(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-occ-0002", impact=PORT))
+    if what != "mac":
+        assert accepted["reason_codes"] == ["port_lldp_neighbor"]
+        assert not device.applied_blocks
+        return
     assert accepted["result"] == "ready" and accepted["plan_sha256"] != ""
     record = ios_cycle.apply(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-occ-0002", impact=PORT),
                              expected_plan_sha256=accepted["plan_sha256"])
@@ -377,7 +381,7 @@ def test_a_protected_interface_is_protected_for_the_bounce_and_the_poe_changes(t
     assert device.applied_blocks == []
 
 
-def test_the_cycle_is_refused_when_the_timer_cannot_cover_it(tmp_path):
+def test_the_cycle_is_refused_when_the_timer_cannot_cover_it(legacy_cycle, tmp_path):
     device = device_with("switchport mode access")
     runtime = runtime_for(tmp_path, device, seconds=120)
     result = codes(ios_cycle.preview, runtime, "lab-ios", BOUNCE, cycle(BOUNCE))
@@ -406,7 +410,7 @@ def test_unreadable_link_state_refuses_before_any_write(tmp_path):
     assert device.applied_blocks == []
 
 
-def test_a_failed_second_line_returns_the_port_by_the_timer_command(tmp_path):
+def test_failed_enable_blocks_the_device(tmp_path):
     device = device_with("switchport mode access")
     before = interface_lines(device)
     runtime = runtime_for(tmp_path, device)
@@ -421,8 +425,9 @@ def test_a_failed_second_line_returns_the_port_by_the_timer_command(tmp_path):
     preview = ios_cycle.preview(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-fail-0001", impact=PORT))
     record = ios_cycle.apply(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-fail-0001", impact=PORT),
                              expected_plan_sha256=preview["plan_sha256"])
-    assert calls and record["result"] == "reverted", (record["result"], record.get("reason"), steps(record))
-    assert interface_lines(device) == before and device.timer is None
+    assert calls and record["result"] == "unknown", (record["result"], record.get("reason"), steps(record))
+    assert "shutdown" in interface_lines(device) and "shutdown" not in before and device.timer is None
+    assert runtime.store.blocked("lab-ios")["change_id"] == record["change_id"]
 
 
 def test_a_port_that_does_not_go_down_is_returned(tmp_path):
@@ -435,7 +440,7 @@ def test_a_port_that_does_not_go_down_is_returned(tmp_path):
     assert preview["result"] == "ready"
     record = ios_cycle.apply(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-stuck-0001", impact=PORT),
                              expected_plan_sha256=preview["plan_sha256"])
-    assert record["result"] == "reverted" and record["reason"] == "check identity mismatch"
+    assert record["result"] == "unknown" and record["reason_codes"] == ["action_effect_unverified"]
     assert interface_lines(device) == before and device.timer is None
 
 
@@ -575,7 +580,7 @@ def test_poe_cycle_restores_the_earlier_line_and_reports_the_power_before_and_af
     device = device_with("switchport mode access", "power inline static max 15400", poe={"device": True, "boot_delay": 8})
     before, saved = interface_lines(device), list(device.saved)
     runtime = runtime_for(tmp_path, device)
-    preview, record = run_cycle(runtime, POE, "ios-port-maintenance-cycle-0001")
+    preview, record = run_cycle(runtime, POE, "ios-port-maintenance-cycle-0001", impact=PORT)
     assert preview["commands"] == ["configure terminal", "interface " + PORT, "power inline never", "end"]
     assert preview["cycle_commands"][-2] == "power inline static max 15400"
     assert preview["cycle_state"]["poe"] == "on"
@@ -583,7 +588,7 @@ def test_poe_cycle_restores_the_earlier_line_and_reports_the_power_before_and_af
     assert interface_lines(device) == before and device.lines == saved and device.timer is None
     cycle_record = record["cycle"]
     assert (cycle_record["before"]["admin"], cycle_record["before"]["oper"]) == ("static", "on")
-    assert (cycle_record["off"]["admin"], cycle_record["off"]["oper"]) == ("off", "off")
+    assert (cycle_record["down"]["admin"], cycle_record["down"]["oper"]) == ("off", "off")
     assert (cycle_record["after"]["admin"], cycle_record["after"]["oper"]) == ("static", "on")
     sent = [line for line in device.sent_lines if line.startswith("power inline")]
     assert sent == ["power inline never", "power inline static max 15400"]
@@ -592,7 +597,7 @@ def test_poe_cycle_restores_the_earlier_line_and_reports_the_power_before_and_af
 def test_poe_cycle_of_a_default_port_writes_the_explicit_auto(tmp_path):
     device = device_with("switchport mode access", poe={"device": True})
     runtime = runtime_for(tmp_path, device)
-    _preview, record = run_cycle(runtime, POE, "ios-port-maintenance-cycle-0002")
+    _preview, record = run_cycle(runtime, POE, "ios-port-maintenance-cycle-0002", impact=PORT)
     assert record["result"] == "confirmed"
     assert [line for line in device.sent_lines if line.startswith("power inline")] == [
         "power inline never", "power inline auto"]
@@ -604,8 +609,8 @@ def test_poe_cycle_whose_device_does_not_return_is_reverted_with_the_reason(tmp_
     runtime = runtime_for(tmp_path, device)
     # the device draws power at the start: before the cycle it is on
     device.enabled_at.clear()
-    _preview, record = run_cycle(runtime, POE, "ios-port-maintenance-cycle-0003")
-    assert record["result"] == "reverted" and record["reason"] == ios_cycle.PD_NOT_BACK
+    _preview, record = run_cycle(runtime, POE, "ios-port-maintenance-cycle-0003", impact=PORT)
+    assert record["result"] == "unknown" and record["reason_codes"] == ["action_up_failed"]
     assert device.lines == device.saved and device.timer is None
 
 
@@ -623,20 +628,20 @@ def test_poe_cycle_of_a_port_configured_never_is_refused(tmp_path):
     assert codes(ios_cycle.preview, runtime, "lab-ios", POE, cycle(POE)) == ["poe_disabled"]
 
 
-def test_poe_cycle_of_an_occupied_ap_trunk_needs_the_impact_and_keeps_the_management_vlan_rule(tmp_path):
-    lines = ("switchport trunk encapsulation dot1q", "switchport mode trunk", "switchport trunk allowed vlan 10,20")
+def test_poe_cycle_refuses_an_ap_trunk_even_with_impact(tmp_path):
+    lines = ("switchport trunk encapsulation dot1q", "switchport mode trunk", "switchport trunk allowed vlan 30,40")
     device = device_with(*lines, poe={"device": True})
     device.cdp_extra.append(PORT)
     runtime = runtime_for(tmp_path, device)
     assert codes(ios_cycle.preview, runtime, "lab-ios", POE, cycle(POE)) == ["port_uplink"]
-    _preview, record = run_cycle(runtime, POE, "ios-port-maintenance-cycle-0004", impact=PORT)
-    assert record["result"] == "confirmed", (record.get("reason"), steps(record))
+    assert codes(ios_cycle.preview, runtime, "lab-ios", POE, cycle(POE, impact=PORT)) == ["port_uplink"]
+    assert not device.applied_blocks
     management = device_with(*lines[:2], "switchport trunk allowed vlan 10,99", poe={"device": True})
     assert codes(ios_cycle.preview, runtime_for(tmp_path / "m", management), "lab-ios", POE,
                  cycle(POE, impact=PORT)) == ["port_management_vlan"]
 
 
-def test_a_cycle_that_fails_before_the_enable_leaves_the_configuration_as_before(tmp_path):
+def test_poe_cycle_with_failed_enable_requires_recovery(tmp_path):
     device = device_with("switchport mode access", "power inline auto max 7000", poe={"device": True})
     before = interface_lines(device)
     runtime = runtime_for(tmp_path, device)
@@ -646,10 +651,12 @@ def test_a_cycle_that_fails_before_the_enable_leaves_the_configuration_as_before
             raise ios_cycle.Rejected(["the device went away"])
 
     device.on_apply = break_enable
-    preview = ios_cycle.preview(runtime, "lab-ios", POE, cycle(POE, request_id="ios-port-maintenance-fail-0002"))
-    record = ios_cycle.apply(runtime, "lab-ios", POE, cycle(POE, request_id="ios-port-maintenance-fail-0002"),
+    preview = ios_cycle.preview(runtime, "lab-ios", POE, cycle(POE, request_id="ios-port-maintenance-fail-0002", impact=PORT))
+    record = ios_cycle.apply(runtime, "lab-ios", POE, cycle(POE, request_id="ios-port-maintenance-fail-0002", impact=PORT),
                              expected_plan_sha256=preview["plan_sha256"])
-    assert record["result"] == "reverted" and interface_lines(device) == before and device.timer is None
+    assert record["result"] == "unknown" and device.timer is None
+    assert "power inline never" in interface_lines(device) and "power inline never" not in before
+    assert runtime.store.blocked("lab-ios")["change_id"] == record["change_id"]
 
 
 # ---- plans and the stored state ----
@@ -689,8 +696,9 @@ def test_the_iosxe_switch_plans_the_same_bounce():
     start, end = device._block("interface %s" % device.port)
     device.lines[start + 1:end] = [" switchport mode access", " negotiation auto"]
     plan = engine.build_plan("iosxe", device.snapshot().encode(), cycle(BOUNCE, port=device.port), firmware="17.18.2")
-    assert plan["commands"][-2:] == ["shutdown", "end"] and plan["inverse"][-2:] == ["no shutdown", "end"]
-    assert plan["predicted"] == {"before": {}, "after": {"admin-state": "disabled"}}
+    assert plan["commands"][-2:] == ["shutdown", "end"] and plan["inverse"] == []
+    assert plan["oneshot"]["steps"][-1]["commands"][-2:] == ["no shutdown", "end"]
+    assert plan["predicted"] == {"before": {}, "after": {}}
 
 
 # ---- interruption of the process: recover returns the port ----
@@ -720,7 +728,7 @@ def interrupted(tmp_path, action, when, **device_fields):
     return device, runtime, before
 
 
-def test_recover_returns_a_bounce_that_died_with_the_port_shut_down(tmp_path):
+def test_recover_returns_a_bounce_that_died_with_the_port_shut_down(legacy_cycle, tmp_path):
     device, runtime, before = interrupted(tmp_path, BOUNCE, lambda lines: "no shutdown" in lines)
     assert "shutdown" in interface_lines(device) and device.timer is not None
     settled = execute.recover(runtime, "lab-ios")
@@ -728,7 +736,7 @@ def test_recover_returns_a_bounce_that_died_with_the_port_shut_down(tmp_path):
     assert interface_lines(device) == before and device.timer is None and device.lines == device.saved
 
 
-def test_recover_returns_a_poe_cycle_that_died_with_the_power_off(tmp_path):
+def test_recover_returns_a_poe_cycle_that_died_with_the_power_off(legacy_cycle, tmp_path):
     device, runtime, before = interrupted(tmp_path, POE, lambda lines: any(
         line.startswith("power inline auto") for line in lines), poe={"device": True}, lines=["power inline auto max 7000"])
     assert "power inline never" in interface_lines(device)
@@ -737,7 +745,7 @@ def test_recover_returns_a_poe_cycle_that_died_with_the_power_off(tmp_path):
     assert interface_lines(device) == before and device.timer is None
 
 
-def test_recover_settles_a_bounce_that_died_while_confirming_and_one_that_died_after_the_confirmation(tmp_path):
+def test_recover_settles_a_bounce_that_died_while_confirming_and_one_that_died_after_the_confirmation(legacy_cycle, tmp_path):
     # died in the session of configure confirm: the timer is still pending and returns the (equal) configuration
     device, runtime, before = interrupted(tmp_path / "a", BOUNCE, lambda lines: lines == [exec_ios.QUERY_TIMER,
                                                                                           "configure confirm"])

@@ -6,7 +6,7 @@ import re
 from netops_core import tested
 
 from .. import junos_poe, normalization, port_errors, tables, triage_health
-from ..query_catalog.junos import TESTED_G134
+from ..query_catalog.junos import TESTED_JUNOS_PLATFORM
 from .model import DeviceFacts, ReadSpec, missing, refused_lines
 
 _ELS = "juniper_junos_els"
@@ -14,9 +14,22 @@ _DOWN = "interfaces.admin_up_down"
 _ERRORS = "interfaces.with_errors"
 _MEMBER_HEADING = re.compile(r"(?m)^(fpc|re)([0-9]+):[ \t]*$")
 _PORT = re.compile(r"(?:ge|xe|et|fe|mge)-[0-9]+/[0-9]+/[0-9]+(?::[0-9]+)?")
-_AGE = re.compile(r"(?:(\d+)d )?(\d{1,2}):([0-5]\d)(?::([0-5]\d))?")
+# `show system uptime` ages: `22:54:06` below one day, `1d 06:31`, and `1w6d 10:00` from one week
+# (Junos command reference, sample output of `show system uptime`).
+_AGE = re.compile(r"(?:(?:(\d+)w)?(\d+)d )?(\d{1,2}):([0-5]\d)(?::([0-5]\d))?")
 _RE_STATUS = re.compile(r"(?m)^Routing Engine status:[ \t]*$")
 _RE_SLOT = re.compile(r"(?m)^[ \t]+Slot ([0-9]+):[ \t]*$")
+_SRX_STANDALONE = "error: Chassis cluster is not enabled."
+_CLUSTER_ROLES = {"primary", "secondary", "hold", "disabled", "lost", "unavailable", "ineligible"}
+_VC_MEMBER = re.compile(
+    r"(\d+) \(FPC (\d+)\)\s+(Prsnt|NotPrsnt|Unprvsnd)\s+\S+"
+    r"(?:\s+\S+\s+\d+\s+(Master|Primary|Backup|Linecard|Inactive)\*?)?"
+    r"(?:\s+(?:[NY]|NA)\s+(?:VC|VCF))?(?:\s+(\d+)\s+(\S+))?"
+)
+_VC_PORT = re.compile(
+    r"(\S+)\s+(Dedicated|Configured|Auto-Configured)\s+(?:(?:[-–—]?\d+)\s+)?"
+    r"(Up \(Resync-not-set\)|Up|Down|Absent)\s*(?:(\d+|[-–—])(?:\s+(\d+)\s+(\S+))?)?"
+)
 _ERROR_COUNTERS = ("rx_errors", "tx_errors", "crc")
 _NO_POE = "warning: satellite-platform-management-process subsystem not running - not needed by configuration."
 
@@ -50,24 +63,28 @@ def _blocks(text, pattern):
         yield match, text[match.end():end]
 
 
-def _active_re(text):
+def _active_re(text, vc_member=None):
     """Name the reported active RE, keeping the slot and member namespaces distinct."""
     engines = []
     sections = list(_blocks(text, _MEMBER_HEADING)) or [(None, text)]
     for member, section in sections:
+        if vc_member is not None and member and member[1] != vc_member and member[0] == "fpc":
+            continue
         for _, heading in _blocks(section, _RE_STATUS):
             for slot, block in list(_blocks(heading, _RE_SLOT)) or [(None, heading)]:
                 states = re.findall(r"(?m)^[ \t]+Current state[ \t]+(\S+)[ \t]*$", block)
-                if states == ["Master"]:
+                if states in (["Master"], ["Primary"]):
                     selection = member.groups() if member else ("re", slot[1]) if slot else None
                     engines.append((selection, f"Routing Engine status:\n{block}"))
     return engines[0] if len(engines) == 1 else (None, None)
 
 
-def _local(text, active_member):
+def _local(text, active_member, vc_member):
     sections = list(_blocks(text, _MEMBER_HEADING))
     if not sections:
         return text
+    if vc_member is not None and any(member[0] == "fpc" for member, _ in sections):
+        active_member = ("fpc", vc_member)
     matches = [block for member, block in sections if member.groups() == active_member]
     return matches[0] if len(matches) == 1 else None
 
@@ -82,7 +99,7 @@ def _identity(facts, text, platform):
     version, model = ident["os_version"], ident["model"]
     facts.fields.update(version=version, model=model)
     facts.fields["firmware_support"] = tested.support(
-        "Junos", version, TESTED_G134, model=model, function="network_overview",
+        "Junos", version, TESTED_JUNOS_PLATFORM, model=model, function="network_overview",
     )
     return model is not None
 
@@ -98,8 +115,8 @@ def _uptime(facts, text):
     age = _AGE.fullmatch(record["uptime"] or "")
     if age is None:
         return False
-    days, hours, minutes, seconds = (int(value or 0) for value in age.groups())
-    facts.fields["uptime_seconds"] = days * 86400 + hours * 3600 + minutes * 60 + seconds
+    weeks, days, hours, minutes, seconds = (int(value or 0) for value in age.groups())
+    facts.fields["uptime_seconds"] = (weeks * 7 + days) * 86400 + hours * 3600 + minutes * 60 + seconds
     return True
 
 
@@ -206,7 +223,7 @@ def _cluster(facts, text):
             continue
         nodes = group["nodes"]
         roles = Counter(node["status"] for node in nodes)
-        known_roles = all(role in {"primary", "secondary", "hold", "disabled"} for role in roles)
+        known_roles = roles.keys() <= _CLUSTER_ROLES
         if len(nodes) != 2 or len({node["node"] for node in nodes}) != 2 or not known_roles:
             state = "unknown"
             complete = False
@@ -224,14 +241,98 @@ def _cluster(facts, text):
     return complete
 
 
+def _vc_members(text):
+    members, header, current, bad = {}, False, None, False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("Virtual Chassis ID:", "Virtual Chassis Mode:",
+                                        "Preprovisioned Virtual Chassis", "Mstr ", "Mastership ")):
+            continue
+        if line.startswith("Member ID ") and "Status" in line and "Role" in line:
+            header = True
+        elif header and (match := _VC_MEMBER.fullmatch(line)) and match[1] == match[2] and match[1] not in members:
+            current, _, status, role, neighbor, _ = match.groups()
+            if status == "Prsnt" and role is None:
+                bad = True
+            members[current] = {"name": current, "role": role.lower() if role else None,
+                                "state": status.lower(), "neighbors": [neighbor] if neighbor else []}
+        elif current is not None and (match := re.fullmatch(r"(\d+)\s+vcp-\S+", line)):
+            members[current]["neighbors"].append(match[1])
+        else:
+            bad = True
+    complete = bool(members) and not bad and all(set(row["neighbors"]) <= members.keys() for row in members.values())
+    return members, complete
+
+
+def _vc_ports(text, members):
+    ports, seen_sections, headings = [], set(), set()
+    member = None
+    bad = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or re.fullmatch(r"[-–—]+", line):
+            continue
+        if match := re.fullmatch(r"fpc(\d+):", line):
+            member = match[1]
+            bad |= member in seen_sections or member not in members
+            seen_sections.add(member)
+        elif member is not None and line.startswith("Interface ") and "Type" in line and "Status" in line:
+            headings.add(member)
+        elif member in headings and (line.startswith("or ") or line == "PIC / Port"):
+            continue
+        elif member in headings and (match := _VC_PORT.fullmatch(line)):
+            port, _, state, _, peer, peer_port = match.groups()
+            ports.append({"member": member, "name": port, "state": state.lower(),
+                          "peer_member": peer, "peer_port": peer_port})
+        else:
+            bad = True
+    counts = Counter(port["member"] for port in ports)
+    complete = (bool(ports) and not bad and members.keys() <= counts.keys() and
+                all(counts[name] >= len(row["neighbors"]) for name, row in members.items()))
+    return ports, complete
+
+
+def _virtual_chassis(facts, reads):
+    read = reads.get("virtual_chassis")
+    if read is None or read.status != "ok":
+        return None
+    member_id, ports_id = read.spec.id, "virtual_chassis_ports"
+    members, complete = _vc_members(read.text)
+    present = {name: row for name, row in members.items() if row["state"] == "prsnt"}
+    masters = [name for name, row in present.items() if row["role"] in {"master", "primary"}]
+    backups = [name for name, row in present.items() if row["role"] == "backup"]
+    complete &= len(masters) == 1
+    if not complete:
+        facts.incomplete_reads += (member_id,)
+    if not members:
+        return None
+    port_read = reads[ports_id]
+    ports, ports_complete = _vc_ports(port_read.text, present) if port_read.status == "ok" else ([], False)
+    if port_read.status == "ok" and not ports_complete:
+        facts.incomplete_reads += (ports_id,)
+    reads_used = [member_id, *([ports_id] if ports else [])]
+    state = "unknown"
+    if complete:
+        if len(members) == len(present) == 1:
+            state = "standalone"
+        elif len(members) != len(present) or len(backups) != 1 or any(port["state"] != "up" for port in ports):
+            state = "degraded"
+        elif ports_complete:
+            state = "ok"
+    facts.fields["redundancy"] = [{"kind": "virtual_chassis", "state": state, "members": list(members.values()),
+                                   "ports": ports if ports else None, "read_ids": reads_used}]
+    return masters[0] if complete else None
+
+
 def assemble(scope, reads):
     facts = DeviceFacts(
         {"interfaces": {"scope": "enrolled_interfaces", "admin_up_down": None, "with_errors": None}},
         [missing("fortiguard", "not_applicable"), missing("managed", "not_applicable"),
          missing(_ERRORS, "source_limit")],
     )
+    vc_member = _virtual_chassis(facts, reads)
     routing_engine = reads["routing_engine"]
-    member, active = _active_re(routing_engine.text or "") if routing_engine.status == "ok" else (None, None)
+    member, active = _active_re(routing_engine.text or "", vc_member) if routing_engine.status == "ok" else (None, None)
     errors = facts.fields["interfaces"]
     complete_port = False
     for read_id, read in reads.items():
@@ -239,9 +340,9 @@ def assemble(scope, reads):
             continue
         text = read.text or ""
         if read_id == "version":
-            complete = _identity(facts, _local(text, member), scope.platform)
+            complete = _identity(facts, _local(text, member, vc_member), scope.platform)
         elif read_id == "uptime":
-            complete = _uptime(facts, _local(text, member))
+            complete = _uptime(facts, _local(text, member, vc_member))
         elif read_id == "routing_engine":
             complete = _resources(facts, active)
         elif read_id == "interfaces":
@@ -257,11 +358,7 @@ def assemble(scope, reads):
             if complete:
                 facts.fields["licenses"] = []
         elif read_id == "chassis_cluster_status":
-            complete = _cluster(facts, text)
-        elif read_id in {"virtual_chassis", "virtual_chassis_ports"}:
-            # The available ELS capture only reports a stopped VC subsystem,
-            # which the shared transport classifies before it reaches here.
-            complete = False
+            complete = text.strip() == _SRX_STANDALONE or _cluster(facts, text)
         elif read.spec.query == "interface_details":
             if errors["with_errors"] is None:
                 errors["with_errors"] = []
@@ -279,6 +376,12 @@ def assemble(scope, reads):
     if not {"virtual_chassis", "chassis_cluster_status"} & reads.keys():
         facts.missing.append(missing("redundancy", "source_limit"))
     answered = {}
+    cluster = reads.get("chassis_cluster_status")
+    if cluster is not None and ((cluster.status == "ok" and (cluster.text or "").strip() == _SRX_STANDALONE)
+                                or refused_lines(cluster) == [_SRX_STANDALONE]):
+        facts.fields["redundancy"] = [{"kind": "ha", "state": "standalone", "read_ids": [cluster.spec.id]}]
+        if cluster.reason == "unparsed":
+            answered[cluster.spec.id] = "empty"
     version = reads["version"]
     simulated = version.status == "ok" and _SIMULATION.search(version.text or "") is not None
     virtual_chassis = reads.get("virtual_chassis")

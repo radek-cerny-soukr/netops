@@ -43,7 +43,7 @@ def h5(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "_lane_directory", lambda: tmp_path / "ssh-lanes")
     monkeypatch.setattr(audit, "_RECORDER", Recorder(tmp_path / "audit.jsonl", "helper"))
 
-    def run(*devices):
+    def run(*devices, tool="network_overview", arguments=None):
         monkeypatch.setattr(proxy, "INVENTORY", _write(tmp_path / "inventory.json", _inventory(*devices)))
         materials = {entry["credential"]: {"kind": "password", "login": "reader", "value": "synthetic-login-key"}
                      for entry in devices}
@@ -51,7 +51,9 @@ def h5(tmp_path, monkeypatch):
         monkeypatch.setattr(proxy, "EGRESS_POLICY", _write(tmp_path / "egress.json", _egress_policy()))
         monkeypatch.setattr(bridge.proxy, "_vault", lambda names=None: proxy.Proxy._vault(bridge.proxy, names))
         monkeypatch.setattr(bridge.proxy, "_load_egress_policy", lambda: proxy.Proxy._load_egress_policy(bridge.proxy))
-        result = asyncio.run(bridge.call(server.mcp, "network_overview", {}))
+        result = asyncio.run(bridge.call(server.mcp, tool, arguments or {}))
+        if tool != "network_overview":
+            return result
         assert not result["isError"], result
         assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
         return result["structuredContent"]["devices"]
@@ -62,16 +64,15 @@ def h5(tmp_path, monkeypatch):
 @pytest.fixture
 def active_linux(monkeypatch):
     base = query_catalog.READ_QUERIES
-    assert set(QUERIES).isdisjoint(base["linux"])
-    commands = frozenset(query.command for query in QUERIES.values())
-    # Mirror integration's four explicit approvals in the test catalogue. The real validators still run.
+    pending = {name: query for name, query in QUERIES.items() if name not in base["linux"]}
+    # Exercise the independent CPU, uptime and model declarations before their activation.
+    commands = frozenset(query.command for query in pending.values())
     monkeypatch.setattr(read_policy, "_LINUX_COMMANDS", read_policy._LINUX_COMMANDS | commands)
-    merged = query_catalog.compose({"linux": QUERIES})
+    merged = query_catalog.compose({"linux": pending})
     assert merged["linux"]["version"] is base["linux"]["kernel"]
     read_policy._validate_query_catalogs(merged)
     for module in (query_catalog, read_policy, auth, engine, inventory):
         monkeypatch.setattr(module, "READ_QUERIES", merged)
-    monkeypatch.setitem(proxy.READ_QUERY_NAMES, "linux", frozenset(merged["linux"]))
     return (*BASE_QUERIES, *QUERIES)
 
 
@@ -105,7 +106,8 @@ def test_base_reads_preserve_admin_flag_semantics(h5, linux_ssh):
     assert row["memory"] and row["memory"]["total_bytes"] == 3921 * 2**20, row
     assert row["version"] == capture("kernel").split()[2]
     assert row["uptime_seconds"] == 180
-    assert row["interfaces"]["admin_up_down"] == [{"name": "ens18", "read_ids": ["links"]}]
+    assert row["interfaces"]["admin_up_down"] is None
+    assert {"field": "interfaces.admin_up_down", "reason": "source_limit", "read_id": "links"} in row["missing"]
     assert row["interfaces"]["with_errors"] is None
     assert all("proc" not in command for _, command in calls)
 
@@ -141,7 +143,7 @@ def test_conflicting_table_counts_and_duplicate_rows_keep_supported_facts(h5, ac
     answers, _ = linux_ssh
     rows = json.loads(capture("overview_link_statistics"))
     rows.append(rows[0])
-    answers["ip -s -j link show"] = json.dumps(rows)
+    answers["ip -s -d -j link show"] = json.dumps(rows)
     row, = h5(overview_device("linux", active_linux))
     assert next(item for item in row["reads"] if item["id"] == "link_statistics")["status"] == "incomplete"
     assert row["interfaces"]["with_errors"] == []
@@ -151,7 +153,7 @@ def test_conflicting_table_counts_and_duplicate_rows_keep_supported_facts(h5, ac
 
 def test_pager_uses_brief_fallback_and_valid_empty_list(h5, active_linux, linux_ssh):
     answers, _ = linux_ssh
-    answers["ip -s -j link show"] = capture("overview_link_statistics")[:120] + "\n--More--\n"
+    answers["ip -s -d -j link show"] = capture("overview_link_statistics")[:120] + "\n--More--\n"
     answers["ip -brief link"] = "\n".join(line for line in capture("links").splitlines() if "docker0" not in line)
     row, = h5(overview_device("linux", active_linux))
     assert row["interfaces"]["admin_up_down"] == []
@@ -165,7 +167,7 @@ def test_json_missing_port_uses_brief_without_claiming_full_counter_coverage(h5,
     samples = iter((capture("overview_proc_stat"), capture("overview_proc_stat", "second")))
     answers["cat /proc/stat"] = lambda: next(samples)
     rows = json.loads(capture("overview_link_statistics"))
-    answers["ip -s -j link show"] = json.dumps([row for row in rows if row["ifname"] != "docker0"])
+    answers["ip -s -d -j link show"] = json.dumps([row for row in rows if row["ifname"] != "docker0"])
     row, = h5(overview_device("linux", active_linux))
     assert row["interfaces"]["admin_up_down"] == []
     assert row["interfaces"]["with_errors"] == []
@@ -184,7 +186,7 @@ def test_unattached_virtual_links_are_ignored_and_packet_errors_still_report(h5,
     physical["master"] = "docker0"
     for name in ("br-empty", "veth123", "gre0", "imq0"):
         rows.append(dict(bridge, ifname=name, stats64=physical["stats64"]))
-    answers["ip -s -j link show"] = json.dumps(rows)
+    answers["ip -s -d -j link show"] = json.dumps(rows)
     answers["ip -brief link"] = capture("links") + "".join(
         f"{row['ifname']} DOWN 00:00:5e:00:53:02 <NO-CARRIER,UP>\n" for row in rows[3:]
     )
@@ -212,3 +214,116 @@ def test_existing_debian_link_capture_has_no_confirmed_admin_up_down(h5, linux_s
     answers["ip -brief link"] = next(item["stdout"] for item in scenario["captures"] if item["query"] == "links")
     row, = h5(overview_device("linux", BASE_QUERIES))
     assert row["interfaces"]["admin_up_down"] == []
+
+
+LINKS = FIXTURES / "real/linux-links-routes-20261125"
+DETAILS = "ip -s -d -j link show"
+
+
+def test_link_statistics_command_prints_the_link_kind():
+    assert QUERIES["overview_link_statistics"].command == DETAILS
+
+
+def _links(answers, prefix, statistics=None):
+    answers["ip -brief link"] = (LINKS / f"{prefix}-ip-brief-link.txt").read_text()
+    answers[DETAILS] = statistics if statistics is not None else (LINKS / f"{prefix}-ip-s-d-j-link-show.json").read_text()
+
+
+def test_physical_port_without_bridge_and_fallback_sit0(h5, active_linux, linux_ssh):
+    """Debian 13 lab VM as read live: eth0 has no master, docker0 is an empty bridge, sit0 prints 0.0.0.0."""
+    answers, _ = linux_ssh
+    _links(answers, "host")
+    row, = h5(overview_device("linux", active_linux))
+    states = {item["id"]: item["status"] for item in row["reads"]}
+    assert states["links"] == states["link_statistics"] == "ok"
+    assert row["interfaces"]["admin_up_down"] == [] and row["interfaces"]["with_errors"] == []
+    assert not [item for item in row["missing"] if item.get("read_id") in {"links", "link_statistics"}]
+
+
+@pytest.mark.parametrize("change", ["errors", "down"])
+def test_physical_port_without_bridge_is_reported(h5, active_linux, linux_ssh, change):
+    answers, _ = linux_ssh
+    rows = json.loads((LINKS / "host-ip-s-d-j-link-show.json").read_text())
+    eth0 = next(row for row in rows if row["ifname"] == "eth0")
+    assert "master" not in eth0 and "linkinfo" not in eth0
+    brief = (LINKS / "host-ip-brief-link.txt").read_text()
+    if change == "errors":  # derived copy: one receive error on the live port
+        eth0["stats64"]["rx"]["errors"] = 3
+    else:  # derived copy: the administratively up port loses its link
+        eth0["operstate"] = "DOWN"
+        brief = brief.replace("eth0             UP  ", "eth0             DOWN")
+    answers["ip -brief link"] = brief
+    answers[DETAILS] = json.dumps(rows)
+    row, = h5(overview_device("linux", active_linux))
+    if change == "errors":
+        assert [item["name"] for item in row["interfaces"]["with_errors"]] == ["eth0"]
+        assert row["interfaces"]["with_errors"][0]["counters"]["rx_errors"] == 3
+    else:
+        assert row["interfaces"]["admin_up_down"] == [{"name": "eth0", "read_ids": ["link_statistics"]}]
+
+
+def test_empty_bridge_with_own_name_is_known_only_from_details(h5, active_linux, linux_ssh):
+    """Live namespace capture: lanbr1 is an empty bridge (DOWN, flag UP), lanbr0 has a VXLAN member."""
+    answers, _ = linux_ssh
+    _links(answers, "ns")
+    row, = h5(overview_device("linux", active_linux))
+    assert row["interfaces"]["admin_up_down"] == []
+    assert next(item for item in row["reads"] if item["id"] == "link_statistics")["status"] == "ok"
+    # The same links without `-d` (former command) carry no kind: the empty bridge looks like a down port.
+    _links(answers, "ns", (LINKS / "ns-ip-s-j-link-show.json").read_text())
+    row, = h5(overview_device("linux", active_linux))
+    assert row["interfaces"]["admin_up_down"] is None
+    assert {"field": "interfaces.admin_up_down", "reason": "source_limit", "read_id": "links"} in row["missing"]
+
+
+@pytest.mark.parametrize("detail", ["available", "disabled", "truncated", "without_kind"])
+def test_public_linux_bridge_reads_link_kind(h5, linux_ssh, detail):
+    answers, calls = linux_ssh
+    _links(answers, "ns")
+    queries = BASE_QUERIES if detail == "disabled" else (*BASE_QUERIES, "overview_link_statistics")
+    if detail == "truncated":
+        answers[DETAILS] = answers[DETAILS][:120] + "\n--More--\n"
+    elif detail == "without_kind":
+        answers[DETAILS] = (LINKS / "ns-ip-s-j-link-show.json").read_text()
+    row, = h5(overview_device("linux", queries))
+    assert [command for _, command in calls].count(DETAILS) == (detail != "disabled")
+    assert not row["interfaces"]["admin_up_down"]
+    reads = {item["id"]: item["status"] for item in row["reads"]}
+    assert reads["links"] == ("ok" if detail == "available" else "incomplete")
+    assert not any(item["code"] == "admin_up_link_down" for item in row["findings"])
+
+
+@pytest.mark.parametrize("attached", [False, True])
+def test_default_name_heuristic_applies_to_an_explicitly_created_link(h5, linux_ssh, attached):
+    answers, _ = linux_ssh
+    _links(answers, "ns")
+    rows = json.loads(answers[DETAILS])
+    # The namespace capture explicitly creates dummy0. Inject a receive error.
+    dummy = next(link for link in rows if link["ifname"] == "dummy0")
+    dummy["stats64"]["rx"]["errors"] = 3
+    if attached:
+        dummy["master"] = "lanbr0"
+    answers[DETAILS] = json.dumps(rows)
+    row, = h5(overview_device("linux", (*BASE_QUERIES, "overview_link_statistics")))
+    assert [entry["name"] for entry in row["interfaces"]["with_errors"]] == (["dummy0"] if attached else [])
+
+
+@pytest.mark.parametrize("listed", [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_fixed_linux_detail_query_requires_enrollment(h5, linux_ssh, enabled, listed, monkeypatch):
+    answers, calls = linux_ssh
+    _links(answers, "ns")
+    query = "overview_link_statistics"
+    names = proxy.READ_QUERY_NAMES["linux"] - {query}
+    monkeypatch.setitem(proxy.READ_QUERY_NAMES, "linux", names | {query} if listed else names)
+    queries = (*BASE_QUERIES, query) if enabled else BASE_QUERIES
+    reply = h5(overview_device("linux", queries), tool="ssh_read", arguments={
+        "target": "unit-a", "platform": "linux", "query": "overview_link_statistics",
+    })
+    if enabled:
+        assert not reply["isError"], reply
+        assert reply["structuredContent"]["ok"], reply
+        assert [command for _, command in calls] == ["uname -a", DETAILS]
+    else:
+        assert reply["isError"], reply
+        assert not calls

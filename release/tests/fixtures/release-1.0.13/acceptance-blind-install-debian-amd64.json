@@ -1,0 +1,73 @@
+{
+  "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+  "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20",
+  "version": "1.0.13",
+  "rehearsal": false,
+  "protocol_sha256": "1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50",
+  "checks": [
+    {
+      "check": "cosign-verify-blob",
+      "status": "PASS",
+      "rc": 0,
+      "evidence": "protocol-sha256:1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50:step-5"
+    },
+    {
+      "check": "sha256sum-check",
+      "status": "PASS",
+      "rc": 0,
+      "evidence": "protocol-sha256:1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50:steps-0-and-5"
+    },
+    {
+      "check": "container-healthy",
+      "status": "PASS",
+      "rc": 0,
+      "evidence": "protocol-sha256:1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50:steps-7-9"
+    },
+    {
+      "check": "health-ready",
+      "status": "PASS",
+      "rc": 0,
+      "evidence": "protocol-sha256:1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50:steps-7-9"
+    },
+    {
+      "check": "version-is-candidate",
+      "status": "PASS",
+      "rc": 0,
+      "evidence": "protocol-sha256:1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50:steps-7-9"
+    },
+    {
+      "check": "unauthenticated-401",
+      "status": "PASS",
+      "rc": 0,
+      "evidence": "protocol-sha256:1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50:steps-7-9"
+    },
+    {
+      "check": "mcp-tools-list",
+      "status": "PASS",
+      "rc": 0,
+      "evidence": "protocol-sha256:1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50:steps-7-9"
+    },
+    {
+      "check": "audit-without-token",
+      "status": "PASS",
+      "rc": 0,
+      "evidence": "protocol-sha256:1d0bf0af97ac693f343c45cf16866d65f7975468981693934eaac3de194cad50:steps-7-9"
+    }
+  ],
+  "overall": "PASS",
+  "functional_overall": "PASS",
+  "open_findings": [
+    "M01",
+    "M02",
+    "M03",
+    "M04",
+    "M05",
+    "K01",
+    "K02",
+    "K03",
+    "K04",
+    "K05"
+  ],
+  "reason": "Functional installation passed. Known prepublication differences and documentation observations are classified in the internal findings record; documentation observations remain open.",
+  "signature_scope": "Offline TEST signature only; no release signature. Release signature verification not run because the release and its keyless signature are not published."
+}

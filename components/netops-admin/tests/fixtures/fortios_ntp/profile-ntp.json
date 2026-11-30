@@ -1,0 +1,61 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "provisional": true,
+  "measured": false,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Simulator only. Live timed return and undo are pending.",
+  "table": "system ntp",
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^-$",
+  "implicit_keys": true,
+  "attributes": {
+    "ntpsync": {
+      "type": "text",
+      "default": "disable",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(enable|disable)$",
+      "max_length": 12
+    },
+    "type": {
+      "type": "text",
+      "default": "fortiguard",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(fortiguard|custom)$",
+      "max_length": 12
+    },
+    "syncinterval": {
+      "type": "integer",
+      "default": "60",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "minimum": 1,
+      "maximum": 1440
+    },
+    "source-ip": {
+      "type": "ipv4-address",
+      "default": "0.0.0.0",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    }
+  }
+}

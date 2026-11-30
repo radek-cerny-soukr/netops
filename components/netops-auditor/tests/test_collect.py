@@ -1023,7 +1023,7 @@ class FakeRunner:
         self._look(argv, environment or {})
         return self._answer(argv[-1])
 
-    def run(self, command, *, timeout_seconds):
+    def run(self, command, *, timeout_seconds, idle_timeout_seconds, capture_max_bytes, respect_session_limits):
         self.calls.append({"argv": ["session", command], "timeout": timeout_seconds})
         try:
             result = self._answer(command)
@@ -1119,7 +1119,9 @@ LEGACY_OPTIONS = ("HostKeyAlgorithms=+ssh-rsa", "PubkeyAcceptedAlgorithms=+ssh-r
 
 
 def test_ssh_steps_are_a_table_per_platform():
-    assert set(SSH_STEPS) == {"fortios", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos"}
+    assert set(SSH_STEPS) == {"fortios", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos", "fortiadc"}
+    # FortiADC takes its steps from the mandatory audit module only.
+    assert SSH_STEPS["fortiadc"] == ()
     assert [step.command for step in SSH_STEPS["fortios"]] == ["get system console", "show"]
     assert [step.command for step in SSH_STEPS["exos"]] == ["show configuration", "show version", "show switch"]
     assert (SSH_STEPS["fortios"][0].field, SSH_STEPS["fortios"][0].expect) == ("output", "standard")
@@ -1131,7 +1133,11 @@ def test_ssh_steps_are_a_table_per_platform():
     # Version and model determine whether the end of the captured dump can be verified.
     assert SSH_STEPS["exos"][1].section == "version"
     assert SSH_STEPS["exos"][2].section == "model"
-    for steps in SSH_STEPS.values():
+    for platform, steps in SSH_STEPS.items():
+        if platform == "fortiadc":
+            from netops_auditor import fortiadc_audit
+            steps = fortiadc_audit.SSH_STEPS
+            assert [step.identity for step in steps] == [True, False]
         assert sum(1 for step in steps if step.snapshot) == 1
 
 
@@ -1383,10 +1389,10 @@ class FailingReadback(FakeRunner):
         super().__init__(**kwargs)
         self.failing, self.failure, self.answer = command, failure, answer
 
-    def run(self, command, *, timeout_seconds):
+    def run(self, command, **limits):
         if command != self.failing:
-            return super().run(command, timeout_seconds=timeout_seconds)
-        self.calls.append({"argv": ["session", command], "timeout": timeout_seconds})
+            return super().run(command, **limits)
+        self.calls.append({"argv": ["session", command], "timeout": limits["timeout_seconds"]})
         if self.failure is not None:
             raise self.failure
         return FortinetResult(rc=0, stdout=self.answer, said="", started_at="", finished_at="")
@@ -1468,7 +1474,10 @@ def test_ssh_host_key_scan_is_bounded_and_targets_the_device():
     assert scan[-1] == HOST
     assert ["-T", "17"] == scan[1:3]
     assert ["-p", "22"] == scan[3:5]
-    assert [call["timeout"] for call in runner.calls] == [17.0, 17.0, 17.0]
+    scan_timeout, *read_timeouts = [call["timeout"] for call in runner.calls]
+    assert scan_timeout == 17.0
+    assert len(read_timeouts) == 2
+    assert 0 < read_timeouts[1] <= read_timeouts[0] <= scan_timeout
 
 
 def test_ssh_workspace_is_removed_after_the_call():
@@ -1545,8 +1554,10 @@ def test_ssh_default_timeout_is_finite_and_reaches_the_runner():
     assert 0 < SSH_TIMEOUT_SECONDS < float("inf")
     runner = FakeRunner()
     collect_ssh(DEVICE, PLATFORM, HOST, 22, SshCredential(), KEY_PIN, session=runner)
-    # The shipped FortiOS table: every step of the held session gets the default timeout.
-    assert [call["timeout"] for call in runner.calls] == [SSH_TIMEOUT_SECONDS] * len(fortios_audit.SSH_STEPS)
+    timeouts = [call["timeout"] for call in runner.calls]
+    assert len(timeouts) == len(fortios_audit.SSH_STEPS)
+    assert 0 < timeouts[-1] <= timeouts[0] <= SSH_TIMEOUT_SECONDS
+    assert timeouts == sorted(timeouts, reverse=True)
 
 
 @pytest.mark.parametrize("timeout", BAD_TIMEOUTS)
@@ -1887,7 +1898,7 @@ def test_words_a_device_writes_on_standard_error_stay_out_of_the_collect_error()
     error = ssh_failure(runner, platform="exos")
     assert canary not in str(error)
     assert canary not in repr(error)
-    assert "the device refused the credential" in str(error)
+    assert "the client reported a failure this transport does not recognize" in str(error)
     for character in str(error):
         assert character.isprintable()
 
@@ -2058,6 +2069,7 @@ class TricklingPeer:
         self._status = status
         self._headers = headers
         self._drips = drips
+        self.complete = False  # every header and body drip was sent
         self._worker = threading.Thread(target=self._serve, daemon=True)
         self._worker.start()
 
@@ -2071,6 +2083,7 @@ class TricklingPeer:
             for _ in range(self._drips):
                 time.sleep(TRICKLE_PAUSE)
                 self._right.sendall(b"x")
+            self.complete = True
         except OSError:
             pass
         finally:
@@ -2090,27 +2103,32 @@ class TricklingPeer:
 
 
 def trickling_call(status, headers, drips):
+    """Whether the peer got to send every drip before the request ended with TimeoutError.
+
+    Each drip comes well inside a per-read timeout, so only the total deadline can end the
+    request; the drips take 10x the deadline, so a request that honours it ends long before
+    the last one. The verdict is that outcome, not a measured duration.
+    """
     peer = TricklingPeer(status, headers, drips)
     peer.sock = peer.left
-    started = time.monotonic()
     try:
         with pytest.raises(TimeoutError):
             _RestConnection(peer, TRICKLE_BUDGET).request(REST_METHOD, REST_TARGET, {})
-        return time.monotonic() - started
     finally:
         peer.close()
+    return peer.complete
 
 
 def test_rest_body_that_arrives_in_drips_stops_at_the_deadline():
-    assert trickling_call(200, 0, TRICKLE_DRIPS) < TRICKLE_BUDGET * 3
+    assert not trickling_call(200, 0, TRICKLE_DRIPS)
 
 
 def test_rest_error_status_that_arrives_in_drips_stops_at_the_deadline():
-    assert trickling_call(500, 0, TRICKLE_DRIPS) < TRICKLE_BUDGET * 3
+    assert not trickling_call(500, 0, TRICKLE_DRIPS)
 
 
 def test_rest_headers_that_arrive_in_drips_stop_at_the_deadline():
-    assert trickling_call(200, TRICKLE_DRIPS, 1) < TRICKLE_BUDGET * 3
+    assert not trickling_call(200, TRICKLE_DRIPS, 1)
 
 
 @pytest.fixture
@@ -2189,11 +2207,11 @@ def test_rest_real_http_truncated_body_never_becomes_a_snapshot(real_http_peer, 
 @pytest.mark.parametrize("status", (200, 500))
 def test_rest_real_http_close_retains_deadline(real_http_peer, status):
     headers = b"HTTP/1.1 %d Response\r\nConnection: close\r\nContent-Length: 20000\r\n\r\n" % status
-    with real_http_peer(headers, b"x" * 20000, timeout=0.15, delay=0.6) as connection:
-        started = time.monotonic()
+    # The body would come after 60 s; only the retained 0.5 s deadline can end the request
+    # (the context then stops the peer). The verdict is the TimeoutError, not a measured duration.
+    with real_http_peer(headers, b"x" * 20000, timeout=0.5, delay=60) as connection:
         with pytest.raises(TimeoutError):
             connection.request(REST_METHOD, REST_TARGET, {})
-        assert time.monotonic() - started < 0.45
 
 
 def test_rest_real_http_close_still_rejects_oversized_body(real_http_peer):
@@ -2262,7 +2280,7 @@ def test_rest_real_http_identical_content_length_reads_the_body_without_eof(line
         try:
             right.recv(4096)
             right.sendall(headers + body)
-            finished.wait(5)
+            finished.wait(60)  # the connection stays open: no EOF ends the body
         except OSError:
             pass
         finally:
@@ -2271,11 +2289,11 @@ def test_rest_real_http_identical_content_length_reads_the_body_without_eof(line
     worker = threading.Thread(target=serve, daemon=True)
     worker.start()
     try:
-        started = time.monotonic()
+        # Waiting for an EOF would end in the 10 s timeout (the peer holds the connection for
+        # 60 s); a complete snapshot shows the body was read by its length. Nothing is timed.
         snapshot, event = rest_call(
-            lambda *args: _RestConnection(connection, 1.0), fingerprint=None
+            lambda *args: _RestConnection(connection, 10.0), fingerprint=None
         )
-        assert time.monotonic() - started < 0.8
         assert snapshot.text.encode() == body
         assert event.outcome == "ok"
         assert event.response_bytes == len(body)

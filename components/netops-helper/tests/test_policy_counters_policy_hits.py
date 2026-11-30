@@ -68,7 +68,7 @@ def test_live_fixture_through_get_lists_hits_bytes_last_use_and_unused_candidate
     assert (rows[1]['hit_count'], rows[1]['bytes'], rows[1]['last_used'], rows[1]['unused_candidate']) == (0, 0, None, True)
     assert rows[0]['unused_candidate'] is False
     assert result['firmware_support']['status'] == 'tested'
-    assert result['warnings'] == []
+    assert 'warnings' not in result
     assert result['sources'][0]['endpoint'] == r.POLICY_HITS
     assert TOKEN not in json.dumps(result) and 'uuid' not in json.dumps(result['records'])
 
@@ -141,12 +141,12 @@ def test_empty_monitor_is_explicitly_empty_not_a_configuration_inventory(http):
     assert result['ok'] and result['state'] == 'empty' and result['counts']['policies'] == 0
 
 
-def test_unknown_version_warns_and_still_runs(http):
+def test_unknown_version_still_runs_without_a_warning(http):
     response, _ = http
     response['body']['version'] = 'v9.1.0'
     result = engine.firewall_policy_hits(auth())
     assert result['ok'] and result['firmware_support']['status'] == 'untested'
-    assert result['warnings'][0]['code'] == 'firmware_untested'
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
 
 
 def test_implicit_policy_is_never_candidate_even_when_zero():

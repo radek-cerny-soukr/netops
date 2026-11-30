@@ -458,7 +458,7 @@ X435 = FIXTURES / 'x435-8p-4s_33.7.1.6'
     (lambda: Wire(version=(X435 / 'version.txt').read_text(), switch=(X435 / 'switch.txt').read_text()),
      ('X435-8P-4S', '33.7.1.6', 'patch1-11')),
 ], ids=['other-model', 'other-version', 'other-patch', 'real-x435'])
-def test_untested_consistent_firmware_reads_with_a_warning(env, wire, firmware):
+def test_untested_consistent_firmware_reads_without_a_warning(env, wire, firmware):
     """STARTUP: another model, image or patch is read with the same redaction and an untested warning."""
     auth = _auth(env)
     wire = _wire(env, wire())
@@ -470,17 +470,15 @@ def test_untested_consistent_firmware_reads_with_a_warning(env, wire, firmware):
     assert support == {
         'status': 'untested', 'platform': 'ExtremeXOS', 'device_version': firmware[1] + ' ' + firmware[2],
         'model': firmware[0], 'tested_versions': ['X440G2-12p-10G4 33.7.1.6 patch1-11', 'EXOS-VM 33.6.1.14'],
-        'message': ('ExtremeXOS %s %s on %s is not among the versions config_read was tested on '
-                    '(X440G2-12p-10G4 33.7.1.6 patch1-11, EXOS-VM 33.6.1.14). It may or may not work as designed and tested; '
-                    'check the result.' % (firmware[1], firmware[2], firmware[0]))}
-    assert first['warnings'] == [{'code': 'firmware_untested', 'message': support['message']}]
+        'message': None}
+    assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
     # The redaction is the same consumer and profile as on the tested identity: unknown lines stay hidden.
     assert first['redaction_profile'] == adapter.PROFILE and first['redacted_count'] == 12
     assert {key: first[key] for key in SUMMARY} == SUMMARY
     pages, page = [first], first
     while page['next_offset'] is not None:
         page = _read(auth, snapshot_id=first['snapshot_id'], offset=page['next_offset'], limit=200)
-        assert page['firmware_support'] == support and page['warnings'] == first['warnings']
+        assert page['firmware_support'] == support and page.get('warnings') == first.get('warnings')
         pages.append(page)
     assert ''.join(item['untrusted_device_output'] for item in pages) == EXPECTED
     assert len(wire.calls) == 3
@@ -496,7 +494,7 @@ def test_untested_and_tested_snapshots_are_not_compared(env):
     tested = _read(auth)
     _wire(env, Wire(switch=SWITCH_OTHER_MODEL))
     untested = _read(auth)
-    assert 'warnings' not in tested and untested['warnings'][0]['code'] == 'firmware_untested'
+    assert 'warnings' not in tested and 'firmware_untested' not in [w.get('code') for w in untested.get('warnings', ()) if isinstance(w, dict)]
     with pytest.raises(ValueError, match='firmware or profile mismatch'):
         configuration.compare(auth, tested['snapshot_id'], untested['snapshot_id'], platform='extreme_exos')
 
@@ -614,7 +612,7 @@ def test_cached_snapshot_refuses_other_target_credential_profile_and_platform(en
     configuration._SNAPSHOTS[identity] = replace(stored, firmware=('X440G2-24p-10G4', '33.7.1.6', 'patch1-11'))
     page = _read(auth, snapshot_id=identity)
     assert page['firmware_support']['status'] == 'untested' and page['firmware_support']['model'] == 'X440G2-24p-10G4'
-    assert page['warnings'][0]['code'] == 'firmware_untested'
+    assert 'firmware_untested' not in [w.get('code') for w in page.get('warnings', ()) if isinstance(w, dict)]
     for record in (('X440G2-12p-10G4', '33.7.1.6'), ('X440G2-12p-10G4', '33.7.1.6', None),
                    ['X440G2-12p-10G4', '33.7.1.6', 'patch1-11'], ('', '33.7.1.6', 'patch1-11')):
         configuration._SNAPSHOTS[identity] = replace(stored, firmware=record)

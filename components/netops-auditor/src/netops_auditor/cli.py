@@ -22,7 +22,7 @@ from . import l1_fortios
 from . import l1_cli
 from . import platforms
 from . import sarif
-from .engine import NOT_EVALUATED, CatalogError, CheckError, catalog_path, evaluate, is_required, load_catalog
+from .engine import NOT_EVALUATED, CatalogError, CheckError, evaluate, is_required, load_catalog_digest
 from .findings import Finding, FingerprintError, checked_component
 from .inputs import InputError, read_regular
 from .state import STATE_GONE, STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED, classify
@@ -33,7 +33,8 @@ from .suppressions import MOMENT_FORMAT, SuppressionError, load_for_tenant
 
 PLATFORMS = platforms.PLATFORMS
 PARSE_ERRORS = (l1_exos.ParseError, l1_fortios.ParseError, l1_cli.ParseError)
-RUN_ONLY_PLATFORMS = frozenset({"fortiadc"})
+# Platforms the auditor audits only from an exported file (none since live FortiADC collection).
+RUN_ONLY_PLATFORMS = frozenset()
 
 SEVERITY_ORDER = ("high", "medium", "low", "info")
 
@@ -136,7 +137,7 @@ def _parser() -> argparse.ArgumentParser:
         "--max-response-bytes",
         dest="max_response_bytes",
         type=int,
-        default=collect.REST_MAX_BODY_BYTES,
+        default=None,
     )
     gather.add_argument("--policy")
     gather.add_argument("--store")
@@ -195,23 +196,17 @@ def _read_config(path: Path) -> tuple:
 
 
 def _load_rules(platform: str) -> tuple:
+    """The rules of the catalog and their version, both from one read of the catalog file."""
     try:
-        return load_catalog(platform)
+        rules, digest = load_catalog_digest(platform)
     except CatalogError as error:
         raise Failure("catalog %s: %s" % (platform, error))
     except OSError as error:
-        raise Failure("cannot read catalog: %s" % error)
+        # The reason only: the OSError text also names the installed path of the catalog.
+        raise Failure("cannot read catalog %s: %s" % (platform, error.strerror or type(error).__name__)) from None
     except ValueError as error:
         raise Failure("catalog %s is not readable JSON: %s" % (platform, error))
-
-
-def _rules_version(platform: str, rules) -> str:
-    path = catalog_path(platform)
-    try:
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError as error:
-        raise Failure("cannot read catalog: %s" % error)
-    return "%s:%d:%s" % (platform, len(rules), digest)
+    return rules, "%s:%d:%s" % (platform, len(rules), digest)
 
 
 def _with_context(args, policy, digest):
@@ -273,7 +268,7 @@ def _checked_options(args):
 
 
 def _checked_budget(value) -> None:
-    if value <= 0:
+    if value is not None and value <= 0:
         raise Failure("--max-response-bytes must be positive, got %r" % (value,))
 
 
@@ -622,8 +617,7 @@ def _command_run(args) -> int:
     if args.as_json and args.sarif:
         raise Failure("--json and --sarif exclude each other")
     text, digest = _read_config(Path(args.config))
-    rules = _load_rules(args.platform)
-    rules_version = _rules_version(args.platform, rules)
+    rules, rules_version = _load_rules(args.platform)
     suppression_items = suppressions_for_device(_load_suppressions(args.suppressions, args.tenant), args.device)
     policy, coverage, intent = _policy(args, args.platform, text, args.config)
     if policy:
@@ -723,6 +717,8 @@ def _catalog_platform(record) -> str:
         )
         error.diagnostic = ("inventory.devices[].platform", "auditor-run-only")
         raise error
+    if key == collect.PLATFORM_FORTIADC and platforms.optional_collector(key) is None:
+        raise Failure(collect.FORTIADC_MODULE_REQUIRED)
     return key
 
 
@@ -763,6 +759,8 @@ def _credential(record, section, path):
 
 def _gathered(record, section, credential, max_response_bytes) -> tuple:
     key = platforms.catalog_key(record.platform)
+    # --max-response-bytes applies to every remote channel; without it each keeps its own default.
+    limit = {} if max_response_bytes is None else {"max_response_bytes": max_response_bytes}
     if section.channel == inventory.CHANNEL_FILE:
         snapshot, event = collect.collect_file(
             record.name, key, section.source, DEFAULT_PROFILE
@@ -775,12 +773,12 @@ def _gathered(record, section, credential, max_response_bytes) -> tuple:
             credential,
             DEFAULT_PROFILE,
             tls_fingerprint=section.tls_fingerprint,
-            max_response_bytes=max_response_bytes,
+            **limit,
         )
         return snapshot, (event,)
-    options = {}
+    options = dict(limit)
     if key in collect.EXEC_PLATFORMS:
-        options = dict(inventory_platform=record.platform, max_response_bytes=max_response_bytes)
+        options["inventory_platform"] = record.platform
     snapshot, events = collect.collect_ssh(
         record.name,
         key,
@@ -817,12 +815,21 @@ def _collected(args, record, section, credential) -> tuple:
 
 def _completeness(tenant, record, section, snapshot):
     metadata = snapshot.metadata
-    # An incomplete EXOS read retains its captured bytes, which may end inside a quoted command.
-    incomplete_exos = snapshot.platform == collect.PLATFORM_EXOS and metadata is not None and metadata.integrity_reason
+    # An incomplete EXOS or FortiADC read retains its captured bytes, which may end inside a quoted
+    # command; the marker is reported without parsing them, also with required sections.
+    validated_fortiadc = (snapshot.platform == collect.PLATFORM_FORTIADC and metadata is not None
+                          and (metadata.tree is not None or metadata.integrity_reason))
+    incomplete_raw = (snapshot.platform in (collect.PLATFORM_EXOS, collect.PLATFORM_FORTIADC)
+                      and metadata is not None and metadata.integrity_reason)
     try:
-        missing = () if incomplete_exos else collect.missing_sections(
-            snapshot.text, section.required_sections, snapshot.platform
-        )
+        if incomplete_raw:
+            missing = ()
+        elif snapshot.platform == collect.PLATFORM_FORTIADC and metadata is not None and metadata.tree is not None:
+            present = platforms.optional_collector(snapshot.platform).present_sections(metadata.tree)
+            missing = tuple(dict.fromkeys(name for name in section.required_sections
+                                          if " ".join(name.split()) not in present))
+        else:
+            missing = collect.missing_sections(snapshot.text, section.required_sections, snapshot.platform)
         if metadata is not None:
             missing = tuple(name for name in missing if name not in metadata.sections
                             or metadata.visibility(name).state == platforms.INCOMPLETE)
@@ -830,7 +837,8 @@ def _completeness(tenant, record, section, snapshot):
                 parser = PLATFORMS[snapshot.platform].parser
                 families = getattr(parser, "SECTIONS", ())
                 missing = tuple(name for name in missing if name not in families)
-        unterminated = collect.unterminated_line(snapshot.text, snapshot.platform)
+        unterminated = (None if incomplete_raw or validated_fortiadc
+                        else collect.unterminated_line(snapshot.text, snapshot.platform))
         item = collect.completeness_finding(record.name, missing, unterminated)
         if metadata is not None and metadata.integrity_reason:
             item = item or collect.completeness_finding(record.name, (), 0)
@@ -893,18 +901,25 @@ def _command_collect(args) -> int:
     _checked_budget(args.max_response_bytes)
     record, section = _inventory_record(args.inventory, args.device)
     platform = _catalog_platform(record)
-    rules = _load_rules(platform)
-    rules_version = _rules_version(platform, rules)
+    rules, rules_version = _load_rules(platform)
     suppression_items = suppressions_for_device(_load_suppressions(args.suppressions, args.tenant), record.name)
     credential = _credential(record, section, args.vault)
     snapshot, events = _collected(args, record, section, credential)
     seen = {}
     try:
         gate = _completeness(args.tenant, record, section, snapshot)
-        policy, coverage, intent = _policy(args, platform, snapshot.text, snapshot.source, gate is not None)
+        policy_tree = {}
+        if platform == collect.PLATFORM_FORTIADC:
+            policy_tree["tree"] = None if gate is not None else snapshot.metadata.tree
+        policy, coverage, intent = _policy(args, platform, snapshot.text, snapshot.source, gate is not None,
+                                           **policy_tree)
         context = platforms.AuditContext(intent, snapshot.metadata, snapshot.channel != collect.CHANNEL_FILE, policy)
         if policy:
             rules_version += ":" + management.policy_digest(policy)
+        if platform == collect.PLATFORM_FORTIADC:
+            # The live context joins the policy only after its digest: rules_version equals that of run.
+            live = snapshot.metadata.audit_context if snapshot.metadata is not None else None
+            policy = checks_fortiadc.attach(policy, live)
         if gate is not None:
             findings, states = (gate,), {rule.id: (NOT_EVALUATED, COMPLETENESS_REASON) for rule in rules}
         else:
@@ -998,18 +1013,22 @@ def main(argv=None) -> int:
 
 
 
-def _policy(args, platform, text, source, incomplete=False):
+_UNPARSED = object()
+
+
+def _policy(args, platform, text, source, incomplete=False, *, tree=_UNPARSED):
     path = getattr(args, "policy", None)
     try:
         policy, intent = management.load_audit_policy(path, platform) if path else (None, {})
     except (OSError, ValueError, UnicodeError) as exc:
         raise Failure("policy %s cannot be loaded: %s" % (path, exc)) from None
-    try:
-        tree = PLATFORMS[platform].parser.parse(text)
-    except PARSE_ERRORS as exc:
-        if not incomplete:
-            raise Failure("cannot parse configuration %s: %s" % (source, exc)) from None
-        tree = None
+    if tree is _UNPARSED:
+        try:
+            tree = PLATFORMS[platform].parser.parse(text)
+        except PARSE_ERRORS as exc:
+            if not incomplete:
+                raise Failure("cannot parse configuration %s: %s" % (source, exc)) from None
+            tree = None
     try:
         known = management.RULES.get(platform, {})
         coverage = (management.coverage(platform, tree, policy) if tree is not None and known

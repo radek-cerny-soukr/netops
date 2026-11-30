@@ -12,6 +12,7 @@ from pathlib import Path
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -29,7 +30,7 @@ COMMIT = "a" * 40
 IMAGE = "ghcr.io/radek-cerny-soukr/netops"
 A = "sha256:" + "1" * 64
 B = "sha256:" + "2" * 64
-V = "1.0.13"
+V = "1.0.14"
 ARCHES = ("amd64", "arm64")
 SUITES = ("blackbox", "redteam", "failclosed", "syslog", "device", "token-output")
 BLIND_INSTALL_ROWS = ("blind-install-fedora-amd64", "blind-install-debian-amd64")
@@ -45,13 +46,17 @@ INSTALL_CHECKS = ("cosign-verify-blob", "sha256sum-check", "container-healthy", 
                   "unauthenticated-401", "mcp-tools-list", "audit-without-token")
 UPGRADE_CHECKS = ("upgrade-steps-from-docs", "health-ready", "version-is-candidate", "data-preserved", "token-preserved", "ca-preserved")
 UPGRADE_ROW = "blind-upgrade-amd64"
-FROM_VERSION = "1.0.12"
-FROM_IMAGE = IMAGE + "@sha256:0b7dc202bbb6a895fb3e382dda1873edf1f4a60fa43790fe57551d6e83e3d579"
+FROM_VERSION = "1.0.13"
+FROM_IMAGE = IMAGE + "@sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
 
 
 def release_docs():
     return {"CHANGELOG.md": "# NetOps changelog\n\n## %s - 2026-10-26\n" % V, "README.md": "Acceptance of %s: blind runs.\n" % V,
             "release/notes-%s.md" % V: "## Acceptance\n\nBlind runs.\n", "docs/archive/0.x/old.md": "TODO(historical): kept.\n"}
+
+
+def assessment_name():
+    return "netops-%s-vulnerability-assessments.json" % V
 
 
 def blind_checks(row):
@@ -114,7 +119,7 @@ class Registry:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def observe(self):
         if self.snapdir is None:
@@ -132,10 +137,35 @@ class Registry:
 
 
 class SignTool(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory(prefix="sign-suite-")))
+        cls.data = root / "data"
+        cls.tools = root / "tools"
+        cls.data.mkdir()
+        cls.tools.mkdir()
+        cls.container = None
+
+    @classmethod
+    def signing_container(cls):
+        if cls.container is None:
+            # Only per-suite fixtures are shared. The script and mock cosign
+            # are on a separate read-only mount, with no writable alias.
+            cls.container = subprocess.check_output(
+                ["docker", "run", "--rm", "-d", "--network", "host",
+                 "--user", "%d:%d" % (os.getuid(), os.getgid()), "-e", "HOME=/tmp",
+                 "-v", f"{cls.data}:{cls.data}:Z", "-v", f"{cls.tools}:{cls.tools}:ro,Z",
+                 "--entrypoint", "/bin/sleep", PWSH, "infinity"],
+                text=True, timeout=240).strip()
+            cls.addClassCleanup(subprocess.run, ["docker", "rm", "-f", cls.container],
+                                check=True, capture_output=True, timeout=30)
+        return cls.container
+
     def setUp(self):
-        self.dir = tempfile.mkdtemp(prefix="sign-")
+        self.dir = self.enterContext(tempfile.TemporaryDirectory(prefix="sign-", dir=self.data))
         os.chmod(self.dir, 0o755)
         self.registry = Registry()
+        self.addCleanup(self.registry.close)
         self.digests = {"amd64": A, "arm64": B}
         self.set_index([(A, "amd64"), (B, "arm64")])
         self.findings = {a: [dict(FINDING, severity="Medium", state="not-fixed")] for a in ARCHES}
@@ -163,10 +193,6 @@ class SignTool(unittest.TestCase):
             self.patches[kind](content, arch)
         return content
 
-    def tearDown(self):
-        self.registry.close()
-        shutil.rmtree(self.dir)
-
     def set_index(self, entries):
         self.registry.index = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
                                           "manifests": [{"digest": d, "platform": {"os": "linux", "architecture": a}} for d, a in entries]}).encode()
@@ -189,14 +215,17 @@ class SignTool(unittest.TestCase):
             matches = [{"vulnerability": {"id": f["id"], "severity": f["severity"], "fix": {"state": f["state"], "versions": f.get("fix_versions", [])}},
                         "artifact": {"name": f["package"], "version": f["version"], "type": f["type"]}} for f in self.findings[arch]]
             ref = "%s@%s" % (self.image, self.digests[arch])
-            scan = self.patch("scan", {"descriptor": {"db": self.db_descriptor}, "source": {"type": "image", "target": {"userInput": ref, "repoDigests": [ref]}}, "matches": matches if self.matches_override is None else self.matches_override}, arch)
+            scan = self.patch("scan", {"descriptor": {"db": self.db_descriptor},
+                                       "source": {"type": "image", "target": {"userInput": ref, "repoDigests": [ref],
+                                                                            "os": "linux", "architecture": arch}},
+                                       "matches": matches if self.matches_override is None else self.matches_override}, arch)
             files = {}
             for kind, name, content in (("sbom", "netops-%s-linux-%s.cdx.json" % (V, arch), {"bomFormat": "CycloneDX"}),
                                         ("scan", "netops-%s-linux-%s-grype.json" % (V, arch), scan),
                                         ("gate", "netops-%s-linux-%s-gate.json" % (V, arch), self.patch("gate", {"status": self.gate_status, "database_built": self.db_built, "database_age_hours": self.db_age}, arch))):
                 files[kind] = {"file": name, "sha256": self.write(name, content)}
             platforms[arch] = {"digest": self.digests[arch], "files": files}
-        self.write("netops-%s-vulnerability-assessments.json" % V, self.assessments)
+        self.write(assessment_name(), self.assessments)
         manifest = {"schema": "netops-release-candidate/1", "product": "netops", "version": V,
                     "source": {"repository": "radek-cerny-soukr/netops", "commit": self.commit},
                     "image": {"name": self.image, "index_digest": self.index_digest, "platforms": platforms},
@@ -216,33 +245,33 @@ class SignTool(unittest.TestCase):
     def run_tool(self, check_only=True, stdin="", extra=(), build=True, culture=None):
         if build:
             self.build()
-        cosign = os.path.join(self.dir, "..", os.path.basename(self.dir) + "-cosign")
-        script = ["#!/bin/sh", "echo \"cosign $*\" >> /log/cosign.log"]
+        with (tempfile.TemporaryDirectory(dir=self.data) as data,
+              tempfile.TemporaryDirectory(dir=self.tools) as tools):
+            return self.invoke_tool(Path(data), Path(tools), check_only, stdin, extra, culture)
+
+    def invoke_tool(self, data, tools, check_only, stdin, extra, culture):
+        cosign = tools / "cosign"
+        cosign_log = data / "cosign.log"
+        cosign_sha = data / "cosign.sha"
+        script = ["#!/bin/sh", f'echo "cosign $*" >> {shlex.quote(str(cosign_log))}']
         if self.cosign_tamper:
-            script.append("[ \"$1\" = sign-blob ] && printf 'tampered\\n' > /c/%s" % SUMS)
+            script.append("[ \"$1\" = sign-blob ] && printf 'tampered\\n' > " + shlex.quote(os.path.join(self.dir, SUMS)))
         if self.cosign_race_bundle:
-            script.append("[ \"$1\" = sign-blob ] && printf 'foreign\\n' > /c/%s" % BUNDLE)
+            script.append("[ \"$1\" = sign-blob ] && printf 'foreign\\n' > " + shlex.quote(os.path.join(self.dir, BUNDLE)))
         script += ["for a in \"$@\"; do last=\"$a\"; done",
-                   "echo \"$1 $(sha256sum < \"$last\" | cut -d' ' -f1) $last\" >> /log/cosign.sha",
+                   "echo \"$1 $(sha256sum < \"$last\" | cut -d' ' -f1) $last\" >> " + shlex.quote(str(cosign_sha)),
                    "for a in \"$@\"; do case \"$prev\" in --bundle) echo bundle > \"$a\";; esac; prev=\"$a\"; done",
                    "case \"$1\" in sign-blob) exit %d;; verify-blob) exit %d;; esac" % (self.cosign_sign_rc, self.cosign_verify_rc),
                    "exit 0"]
         with open(cosign, "w") as stream:
             stream.write("\n".join(script) + "\n")
         os.chmod(cosign, 0o755)
-        self.logdir = tempfile.mkdtemp(prefix="signlog-")
-        os.chmod(self.logdir, 0o777)
-        snapdir = tempfile.mkdtemp(prefix="signtmp-")
-        self.registry.snapdir = snapdir
+        snapdir = data / "snapshots"
+        snapdir.mkdir()
+        self.snapdir = str(snapdir)
+        self.registry.snapdir = self.snapdir
         self.registry.seen = []
-        # Own tool copy outside both the candidate dir and the private
-        # snapshot set (their contents are asserted exactly in test_check_only_uses_a_private_snapshot_that_is_removed
-        # and must never include tool.ps1), and outside self.logdir (mounted rw at /log, which
-        # would otherwise give a second, writable path to the same inode as the ro /tool.ps1 mount).
-        # Only this owned copy gets SELinux-relabelled; the real release/sign/netops-release-sign.ps1
-        # in the checkout is never touched.
-        tooldir = tempfile.mkdtemp(prefix="signtool-")
-        toolcopy = os.path.join(tooldir, "tool.ps1")
+        toolcopy = tools / "tool.ps1"
         if self.signing_date is None:
             shutil.copyfile(TOOL, toolcopy)
         else:
@@ -253,43 +282,41 @@ class SignTool(unittest.TestCase):
             self.assertEqual(source.count(clock), 1)
             source = source.replace(clock, "[datetime]::new(%d, %d, %d)" % (
                 self.signing_date.year, self.signing_date.month, self.signing_date.day))
-            Path(toolcopy).write_text(source)
+            toolcopy.write_text(source)
         os.chmod(toolcopy, 0o644)
-        sourcedir = tempfile.mkdtemp(prefix="signsrc-")
-        os.chmod(sourcedir, 0o755)
+        sourcedir = tools / "source"
         for name, content in (release_docs() if self.source is None else self.source).items():
             path = os.path.join(sourcedir, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as stream:
                 stream.write(content)
-        args = ["-CandidateDir", "/c", "-SourceDir", "/s", "-Cosign", "/cosign", "-Registry", "http://127.0.0.1:%d" % self.registry.port, *extra]
+        args = ["-CandidateDir", self.dir, "-SourceDir", str(sourcedir), "-Cosign", str(cosign),
+                "-Registry", "http://127.0.0.1:%d" % self.registry.port, *extra]
         if check_only:
             args.append("-CheckOnly")
-        command = ["pwsh", "-NoProfile", "-File", "/tool.ps1", *args]
+        command = ["pwsh", "-NoProfile", "-File", str(toolcopy), *args]
         if culture is not None:
+            paths = {"-CandidateDir", "-SourceDir", "-Cosign"}
+            quoted = ["'" + arg.replace("'", "''") + "'" if prior in paths else arg
+                      for prior, arg in zip(("", *args), args)]
+            tool_path = str(toolcopy).replace("'", "''")
             command = ["pwsh", "-NoProfile", "-Command",
                        "[Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('%s'); "
                        "$probe = [DateTimeOffset]::MinValue; "
                        "'CULTURE ' + [Threading.Thread]::CurrentThread.CurrentCulture.Name; "
                        "'AMBIENT_TRYPARSE ' + [DateTimeOffset]::TryParse('10/15/2026 00:00:00', [ref]$probe); "
-                       "& /tool.ps1 %s; exit $LASTEXITCODE" % (culture, " ".join(args))]
+                       "& '%s' %s; exit $LASTEXITCODE" % (culture, tool_path, " ".join(quoted))]
+        # A new pwsh per invocation keeps culture, input and exit status
+        # independent while Docker reuses the container and its mounts.
         try:
-            proc = subprocess.run(["docker", "run", "--rm", "-i", "--network", "host", "--user", "%d:%d" % (os.getuid(), os.getgid()), "-e", "HOME=/tmp",
-                                   "-e", "TMPDIR=" + snapdir, "-v", snapdir + ":" + snapdir + ":Z",
-                                   "-v", self.dir + ":/c:Z", "-v", cosign + ":/cosign:ro,Z", "-v", self.logdir + ":/log:Z", "-v", toolcopy + ":/tool.ps1:ro,Z",
-                                   "-v", sourcedir + ":/s:ro,Z", PWSH, *command], input=stdin, capture_output=True, text=True, timeout=240)
+            proc = subprocess.run(["docker", "exec", "-i", "-e", f"TMPDIR={snapdir}",
+                                   self.signing_container(), *command],
+                                  input=stdin, capture_output=True, text=True, timeout=240)
         finally:
-            shutil.rmtree(tooldir)
-            shutil.rmtree(sourcedir)
-        os.remove(cosign)
-        self.registry.snapdir = None
-        self.snapshot_left = [n for n in os.listdir(snapdir) if n.startswith("netops-sign-")]
-        self.snapdir = snapdir
-        shutil.rmtree(snapdir)
-        self.cosign_log = __import__('pathlib').Path(os.path.join(self.logdir, "cosign.log")).read_text().splitlines() if os.path.exists(os.path.join(self.logdir, "cosign.log")) else []
-        self.cosign_sha = [line.split(" ") for line in __import__('pathlib').Path(os.path.join(self.logdir, "cosign.sha")).read_text().splitlines()] if os.path.exists(os.path.join(self.logdir, "cosign.sha")) else []
-        shutil.rmtree(self.logdir)
-        self.assertEqual(self.snapshot_left, [], "the private snapshot must be removed after every run")
+            self.registry.snapdir = None
+        self.cosign_log = cosign_log.read_text().splitlines() if cosign_log.exists() else []
+        self.cosign_sha = [line.split(" ", 2) for line in cosign_sha.read_text().splitlines()] if cosign_sha.exists() else []
+        self.assertEqual(list(snapdir.iterdir()), [], "the private snapshot must be removed after every run")
         return proc.returncode, proc.stdout + proc.stderr
 
     def run_function(self, body, user=None):
@@ -707,17 +734,17 @@ class SignTool(unittest.TestCase):
     def test_null_matches_fail(self):
         self.build()
         for arch in ARCHES:
-            name = "netops-1.0.13-linux-%s-grype.json" % arch
+            name = "netops-1.0.14-linux-%s-grype.json" % arch
             scan = json.loads(Path(self.dir, name).read_text())
             scan["matches"] = None
             self.write(name, scan)
-        manifest = json.loads(Path(self.dir, "netops-1.0.13-manifest.json").read_text())
+        manifest = json.loads(Path(self.dir, "netops-1.0.14-manifest.json").read_text())
         for arch in ARCHES:
-            name = "netops-1.0.13-linux-%s-grype.json" % arch
+            name = "netops-1.0.14-linux-%s-grype.json" % arch
             manifest["image"]["platforms"][arch]["files"]["scan"]["sha256"] = sha(__import__('pathlib').Path(os.path.join(self.dir, name)).read_bytes())
-        self.write("netops-1.0.13-manifest.json", manifest)
-        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.13-SHA256SUMS"]
-        self.write("netops-1.0.13-SHA256SUMS", "\n".join(lines) + "\n")
+        self.write("netops-1.0.14-manifest.json", manifest)
+        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.14-SHA256SUMS"]
+        self.write("netops-1.0.14-SHA256SUMS", "\n".join(lines) + "\n")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("matches is not a JSON array", out)
@@ -749,7 +776,7 @@ class SignTool(unittest.TestCase):
         self.assert_refused("not in the signed checksum list")
 
     def test_traversal_absolute_and_duplicate_lines_fail(self):
-        for line in ("%s  ../outside.json" % ("0" * 64), "%s  /etc/passwd" % ("0" * 64), "%s  netops-1.0.13-manifest.json" % ("0" * 64)):
+        for line in ("%s  ../outside.json" % ("0" * 64), "%s  /etc/passwd" % ("0" * 64), "%s  netops-1.0.14-manifest.json" % ("0" * 64)):
             self.extra_lines = [line]
             self.assert_refused("checksums")
 
@@ -769,13 +796,13 @@ class SignTool(unittest.TestCase):
     def test_bundle_name_link_fails(self):
         for target in ("compose.yaml", "missing-target"):
             self.build()
-            os.symlink(target, os.path.join(self.dir, "netops-1.0.13-SHA256SUMS.sigstore.json"))
+            os.symlink(target, os.path.join(self.dir, "netops-1.0.14-SHA256SUMS.sigstore.json"))
             rc, out = self.run_tool(build=False)
             self.assertEqual(rc, 1, out)
             self.assertIn("is a link or reparse point", out)
 
     def test_linked_sums_and_manifest_fail_before_reading(self):
-        for name in ("netops-1.0.13-SHA256SUMS", "netops-1.0.13-manifest.json"):
+        for name in ("netops-1.0.14-SHA256SUMS", "netops-1.0.14-manifest.json"):
             self.build()
             path = os.path.join(self.dir, name)
             os.rename(path, path + ".real")
@@ -786,7 +813,7 @@ class SignTool(unittest.TestCase):
 
     def test_directory_in_candidate_fails(self):
         self.build()
-        os.mkdir(os.path.join(self.dir, "netops-1.0.13-SHA256SUMS.sigstore.json"))
+        os.mkdir(os.path.join(self.dir, "netops-1.0.14-SHA256SUMS.sigstore.json"))
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("is a directory", out)
@@ -800,7 +827,7 @@ class SignTool(unittest.TestCase):
 
     def test_existing_bundle_passes_check_but_is_never_overwritten(self):
         self.build()
-        self.write("netops-1.0.13-SHA256SUMS.sigstore.json", "{}")
+        self.write("netops-1.0.14-SHA256SUMS.sigstore.json", "{}")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 0, out)
         rc, out = self.run_tool(check_only=False, stdin="SIGN\n", build=False)
@@ -810,7 +837,7 @@ class SignTool(unittest.TestCase):
 
     def test_manifest_version_with_path_fails(self):
         self.build()
-        path = os.path.join(self.dir, "netops-1.0.13-manifest.json")
+        path = os.path.join(self.dir, "netops-1.0.14-manifest.json")
         manifest = json.loads(Path(path).read_text())
         manifest["version"] = "../" + V
         with open(path, "w") as stream:
@@ -821,7 +848,7 @@ class SignTool(unittest.TestCase):
 
     def test_tampered_file_fails(self):
         self.build()
-        self.write("netops-1.0.13-linux-arm64.cdx.json", '{"x":1}')
+        self.write("netops-1.0.14-linux-arm64.cdx.json", '{"x":1}')
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("SHA-256 differs", out)
@@ -833,15 +860,15 @@ class SignTool(unittest.TestCase):
     def test_scan_of_other_digest_fails(self):
         self.digests = {"amd64": A, "arm64": B}
         self.build()
-        scan_name = "netops-1.0.13-linux-amd64-grype.json"
+        scan_name = "netops-1.0.14-linux-amd64-grype.json"
         scan = json.loads(Path(self.dir, scan_name).read_text())
         scan["source"]["target"]["userInput"] = IMAGE + "@" + B
         self.write(scan_name, scan)
-        manifest = json.loads(Path(self.dir, "netops-1.0.13-manifest.json").read_text())
+        manifest = json.loads(Path(self.dir, "netops-1.0.14-manifest.json").read_text())
         manifest["image"]["platforms"]["amd64"]["files"]["scan"]["sha256"] = sha(__import__('pathlib').Path(os.path.join(self.dir, scan_name)).read_bytes())
-        self.write("netops-1.0.13-manifest.json", manifest)
-        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.13-SHA256SUMS"]
-        self.write("netops-1.0.13-SHA256SUMS", "\n".join(lines) + "\n")
+        self.write("netops-1.0.14-manifest.json", manifest)
+        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.14-SHA256SUMS"]
+        self.write("netops-1.0.14-SHA256SUMS", "\n".join(lines) + "\n")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("raw scan is not of", out)
@@ -870,18 +897,24 @@ class SignTool(unittest.TestCase):
         self.assertEqual(detail.count("fix not yet released exceptions: 1"), 2)
         self.assertEqual(detail.count("CVE-1 libx@1.0 fix_unavailable_checked=2026-11-13 https://example.net/releases/2.0"), 2)
 
-    def test_fixed_unavailable_duplicate_valid_first_expired_last_passes(self):
+    def test_fixed_unavailable_duplicate_valid_first_expired_last_fails(self):
         self.unavailable_fix()
         self.assessments.append(dict(self.assessments[0], fix_unavailable_checked="2026-10-29"))
-        rc, out = self.run_tool()
-        self.assertEqual(rc, 0, out)
-        self.assertNotIn("fix_unavailable_checked=2026-10-29", out)
+        self.assert_refused("fixable High/Critical")
 
     def test_fixed_unavailable_duplicate_expired_first_valid_last_passes(self):
         self.unavailable_fix()
         self.assessments.insert(0, dict(self.assessments[0], fix_unavailable_checked="2026-10-29"))
         rc, out = self.run_tool()
         self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count("fix_unavailable_checked=2026-11-13"), 2)
+
+    def test_fixed_unavailable_blank_fix_version_fails(self):
+        self.unavailable_fix()
+        self.assessments[0]["fix_unavailable_versions"] = ["\x1f"]
+        for findings in self.findings.values():
+            findings[0]["fix_versions"] = ["\x1f"]
+        self.assert_refused("fixable High/Critical")
 
     def test_fixed_medium_with_exception_uses_ordinary_assessment(self):
         self.unavailable_fix(age_days=15)
@@ -982,6 +1015,181 @@ class SignTool(unittest.TestCase):
             self.assertRegex(out, r"(?m)^vulnerabilities %s\s+PASS" % arch)
         self.assertNotIn("not assessed", out)
 
+    def test_scoped_assessment_covers_exact_platform_digests(self):
+        self.assessments[0]["image_digests"] = {"linux/amd64": [B, A], "linux/arm64": [B]}
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+
+    def assert_digest_scope_refused(self, arch, digest):
+        out = self.assert_refused("image_digests does not include")
+        self.assertIn("image_digests does not include linux/%s %s" % (arch, digest), " ".join(out.split()))
+        return out
+
+    def test_scoped_assessment_rejects_wrong_platform_or_digest(self):
+        for scope in ({"linux/arm64": [A, B]}, {"linux/amd64": [B], "linux/arm64": [B]}):
+            with self.subTest(scope=scope):
+                self.assessments[0]["image_digests"] = scope
+                out = self.assert_digest_scope_refused("amd64", A)
+                self.assertRegex(out, r"(?m)^vulnerabilities amd64\s+FAIL")
+                self.assertRegex(out, r"(?m)^vulnerabilities arm64\s+PASS")
+
+    def test_scoped_assessment_needs_platform_from_image_scan(self):
+        self.assessments[0]["image_digests"] = {"linux/amd64": [A], "linux/arm64": [B]}
+        for path, value in (("architecture", "arm64"), ("os", None), ("repoDigests", IMAGE + "@" + A)):
+            with self.subTest(path=path):
+                self.patches["scan"] = lambda scan, arch: (
+                    scan["source"]["target"].update({path: value}) if arch == "amd64" else None)
+                self.assert_refused("raw scan does not identify a verified linux/amd64 image")
+        self.patches["scan"] = lambda scan, arch: scan["source"].update(type="file")
+        self.assert_refused("raw scan does not identify a verified linux/amd64 image")
+
+    def test_scoped_assessment_rejects_malformed_scope(self):
+        for scope in (None, {}, [], {"linux/amd64": []}, {"linux/amd64": A},
+                      {"linux/amd64": ["sha256:short"]}, {"amd64": [A]}):
+            with self.subTest(scope=scope):
+                self.assessments[0]["image_digests"] = scope
+                self.assert_refused("image_digests must map platforms to nonempty lists of SHA-256 digests")
+
+    def test_nul_rejection_requires_a_verified_image_digest(self):
+        self.assessments[0]["requires"] = "nul-rejection"
+        self.assert_refused("requires nul-rejection needs a verified digest in image_digests")
+        self.assessments[0]["image_digests"] = {"linux/amd64": [A], "linux/arm64": [B]}
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        self.assessments[0]["image_digests"]["linux/amd64"] = [B]
+        self.assert_digest_scope_refused("amd64", A)
+
+    def test_both_image_binding_formats_must_match(self):
+        assessment = self.assessments[0]
+        assessment["image_digests"] = {"linux/amd64": [A], "linux/arm64": [B]}
+        assessment["image_bindings"] = [{"architecture": "amd64", "digest": A},
+                                        {"architecture": "arm64", "digest": B}]
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        assessment["image_bindings"][0]["digest"] = B
+        self.assert_refused("image_bindings does not include linux/amd64")
+        assessment["image_bindings"][0]["digest"] = "invalid"
+        self.assert_refused("image_bindings must be a nonempty list")
+
+    def test_unrecognized_requirement_does_not_cover_even_matching_digest(self):
+        for condition in ("unrecognized-condition", "NUL-REJECTION", None, True):
+            with self.subTest(condition=condition):
+                self.assessments[0].update(requires=condition, image_digests={"linux/amd64": [A], "linux/arm64": [B]})
+                self.assert_refused("unsupported assessment requires value")
+
+    def test_newer_scoped_assessment_supersedes_unscoped_assessment(self):
+        self.assessments.append(dict(self.assessments[0], image_digests={"linux/amd64": [B], "linux/arm64": [B]}))
+        self.assert_digest_scope_refused("amd64", A)
+
+    def assert_assessment_parity(self, expected_python_rc, signing_detail, *, finding=FINDING):
+        self.patches["gate"] = lambda gate, arch: gate.update(
+            image={"platform": "linux/" + arch, "digest": self.digests[arch]},
+            assessment_required=[finding])
+        rc, out = self.run_tool()
+        python_gate = Path(HERE).parents[1] / "assessment_check.py"
+        results = [rc]
+        messages = [out]
+        for arch in ARCHES:
+            gate = Path(self.dir, "netops-%s-linux-%s-gate.json" % (V, arch))
+            proc = subprocess.run([sys.executable, "-B", str(python_gate), str(gate),
+                                   "--assessments", str(Path(self.dir, assessment_name()))],
+                                  capture_output=True, text=True, timeout=30)
+            results.append(proc.returncode)
+            messages.append(proc.stdout + proc.stderr)
+        self.assertEqual(results, [int(expected_python_rc != 0), expected_python_rc, expected_python_rc], "\n".join(messages))
+        self.assertIn(signing_detail, " ".join(out.split()))
+        self.assertEqual(self.cosign_log, [])
+
+    def test_newer_unscoped_assessment_supersedes_scoped_assessment(self):
+        original = self.assessments[0]
+        self.assessments.insert(0, dict(original, image_digests={"linux/amd64": [B], "linux/arm64": [A]}))
+        self.assert_assessment_parity(0, "OVERALL: PASS")
+        self.assessments[0]["image_digests"] = {"linux/amd64": [A], "linux/arm64": [B]}
+        self.assessments[1] = dict(original, exploitable=True)
+        self.assert_assessment_parity(1, "not assessed for this exact package version")
+
+    def test_last_unscoped_assessment_decides_coverage(self):
+        valid = self.assessments[0]
+        revoked = dict(valid, exploitable=True)
+        self.assessments = [valid, revoked]
+        self.assert_assessment_parity(1, "not assessed for this exact package version")
+        self.assessments = [revoked, valid]
+        self.assert_assessment_parity(0, "OVERALL: PASS")
+
+    def test_assessment_blank_strings_match_python_strip(self):
+        original = self.assessments[0]
+        blank = "\x1c\x1d\x1e\x1f\u00a0\u2028 \t"
+        for field in (*FINDING, "reasoning", "evidence"):
+            with self.subTest(field=field):
+                identity_field = field in FINDING
+                record = dict(original, **{field: blank})
+                self.assessments = [original, record] if identity_field else [record]
+                self.assert_assessment_parity(
+                    2 if identity_field else 1,
+                    "assessments must be a list of records" if identity_field else "not assessed for this exact package version")
+        self.assessments = [dict(original, reasoning=blank + "reason", evidence="source" + blank)]
+        self.assert_assessment_parity(0, "OVERALL: PASS")
+
+    def test_assessment_identity_delimiters_do_not_collide(self):
+        finding = dict(FINDING, package="lib|x", version="1.0")
+        self.findings = {arch: [dict(finding, severity="Medium", state="not-fixed")] for arch in ARCHES}
+        unrelated = dict(self.assessments[0], package="lib", version="x|1.0")
+        self.assessments = [unrelated]
+        self.assert_assessment_parity(1, "not assessed for this exact package version", finding=finding)
+        self.assessments = [dict(unrelated, **finding), dict(unrelated, exploitable=True)]
+        self.assert_assessment_parity(0, "OVERALL: PASS", finding=finding)
+
+    def test_assessment_field_names_are_case_sensitive(self):
+        original = self.assessments[0]
+        for field in ("id", "package", "version", "type", "exploitable", "reasoning", "evidence"):
+            with self.subTest(field=field):
+                record = dict(original)
+                record[field.upper()] = record.pop(field)
+                self.assessments = [record]
+                identity_field = field in FINDING
+                self.assert_assessment_parity(
+                    2 if identity_field else 1,
+                    "assessments must be a list of records" if identity_field else "not assessed for this exact package version")
+
+    def test_assessment_root_must_be_an_array(self):
+        self.assessments = self.assessments[0]
+        self.assert_assessment_parity(2, "assessments must be a list")
+
+    def test_assessment_array_contents_are_validated_even_without_findings(self):
+        self.gate_status = "pass"
+        self.findings = {arch: [] for arch in ARCHES}
+        original = self.assessments[0]
+        self.assessments = []
+        self.assert_assessment_parity(0, "OVERALL: PASS")
+        for record in (None, [original], dict(original, id=" \t"), dict(original, id=1)):
+            with self.subTest(record=record):
+                self.assessments = [record]
+                self.assert_assessment_parity(2, "assessments must be a list of records")
+
+    def test_case_distinct_assessment_keys_remain_distinct(self):
+        self.assessments[0].update(ID="unrelated", EVIDENCE=None,
+                                   details={"id": ["brackets [{}] and a quote \""]})
+        self.assert_assessment_parity(0, "OVERALL: PASS")
+
+    def test_assessments_reject_duplicate_json_keys(self):
+        original = self.assessments[0]
+        for record in ('{"exploitable": true, ' + json.dumps(original)[1:],
+                       r'{"\u0069d": "CVE-other", ' + json.dumps(original)[1:],
+                       json.dumps(original)[:-1] + ', "details": {"entry": 1, "entry": 2}}'):
+            with self.subTest(record=record):
+                self.assessments = "[" + record + "]"
+                self.assert_assessment_parity(2, "duplicate JSON key")
+
+    def test_scoped_fixed_exception_needs_matching_platform_digest(self):
+        self.unavailable_fix()
+        self.assessments[0]["image_digests"] = {"linux/amd64": [A], "linux/arm64": [B]}
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count("fix not yet released exceptions: 1"), 2)
+        self.assessments[0]["image_digests"]["linux/arm64"] = [A]
+        out = self.assert_refused("fixable High/Critical")
+        self.assertIn("image_digests does not include linux/arm64 " + B, re.sub(r"\s+", " ", out))
+
     def test_swapped_index_fails(self):
         self.set_index([(B, "amd64"), (A, "arm64")])
         self.assert_refused("index platforms differ")
@@ -1000,11 +1208,11 @@ class SignTool(unittest.TestCase):
     def test_unpinned_env_fails(self):
         self.build()
         self.write("env.example", "NETOPS_IMAGE=%s:latest\n" % IMAGE)
-        manifest = json.loads(Path(self.dir, "netops-1.0.13-manifest.json").read_text())
+        manifest = json.loads(Path(self.dir, "netops-1.0.14-manifest.json").read_text())
         manifest["release_files"]["env.example"] = sha(__import__('pathlib').Path(os.path.join(self.dir, "env.example")).read_bytes())
-        self.write("netops-1.0.13-manifest.json", manifest)
-        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.13-SHA256SUMS"]
-        self.write("netops-1.0.13-SHA256SUMS", "\n".join(lines) + "\n")
+        self.write("netops-1.0.14-manifest.json", manifest)
+        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.14-SHA256SUMS"]
+        self.write("netops-1.0.14-SHA256SUMS", "\n".join(lines) + "\n")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("does not pin", out)
@@ -1038,10 +1246,11 @@ class SignTool(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual([entry[0] for entry in self.cosign_sha], ["sign-blob", "verify-blob"], self.cosign_sha)
         for verb, digest, path in self.cosign_sha:
-            self.assertFalse(path.startswith("/c/"), (verb, path))
+            self.assertFalse(path.startswith(self.dir + "/"), (verb, path))
             self.assertTrue(path.startswith(self.snapdir + "/netops-sign-"), (verb, path))
             self.assertEqual(digest, validated, verb)
-        self.assertIn("Signed and verified the validated snapshot of %s (SHA-256 %s). Bundle: /c/%s" % (SUMS, validated, BUNDLE), out)
+        self.assertIn("Signed and verified the validated snapshot of %s (SHA-256 %s). Bundle: %s"
+                      % (SUMS, validated, os.path.join(self.dir, BUNDLE)), out)
 
     def test_change_of_the_original_after_sign_is_not_signed(self):
         self.build()
@@ -1051,7 +1260,8 @@ class SignTool(unittest.TestCase):
         self.assertNotEqual(self.validated_sums(), validated)
         self.assertEqual([(entry[0], entry[1]) for entry in self.cosign_sha], [("sign-blob", validated), ("verify-blob", validated)], self.cosign_sha)
         self.assertEqual(rc, 1, out)
-        self.assertIn("Signed the validated snapshot of %s (SHA-256 %s), but /c/%s no longer matches it." % (SUMS, validated, SUMS), out)
+        self.assertIn("Signed the validated snapshot of %s (SHA-256 %s), but %s no longer matches it."
+                      % (SUMS, validated, os.path.join(self.dir, SUMS)), out)
         self.assertNotIn("Signed and verified", out)
         self.assertFalse(os.path.lexists(os.path.join(self.dir, BUNDLE)))
 
@@ -1303,11 +1513,11 @@ class _ParallelResult(unittest.TextTestResult):
         super().startTest(test)
 
 
-def _run_parallel_test(name):
+def _run_parallel_tests(names):
     log = io.StringIO()
     with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         result = unittest.TextTestRunner(stream=log, verbosity=2, resultclass=_ParallelResult).run(
-            unittest.TestSuite([SignTool(name)]))
+            unittest.TestSuite(SignTool(name) for name in names))
     counts = (result.testsRun, len(result.failures), len(result.errors), len(result.skipped),
               len(result.expectedFailures), len(result.unexpectedSuccesses))
     return result.seen, counts, log.getvalue()
@@ -1332,20 +1542,21 @@ def _parallel_main(workers):
     seen, counts = [], [0] * 6
     with concurrent.futures.ProcessPoolExecutor(
             max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
-        pending = {pool.submit(_run_parallel_test, name): name for name in names}
+        pending = {pool.submit(_run_parallel_tests, names[index::workers]): index + 1
+                   for index in range(min(workers, len(names)))}
         for future in concurrent.futures.as_completed(pending):
-            name = pending[future]
+            worker = pending[future]
             try:
                 actual, measured, log = future.result()
             except Exception:
                 counts[2] += 1
                 for line in traceback.format_exc().splitlines():
-                    print("[%s] %s" % (name, line), flush=True)
+                    print("[worker %s] %s" % (worker, line), flush=True)
                 continue
             seen.extend(actual)
             counts = [a + b for a, b in zip(counts, measured)]
             for line in log.splitlines():
-                print("[%s] %s" % (name, line), flush=True)
+                print("[worker %s] %s" % (worker, line), flush=True)
     complete = bool(names) and sorted(seen) == sorted(names) and counts[0] == len(names)
     failed = not complete or any(counts[i] for i in (1, 2, 3, 5))
     if not complete:

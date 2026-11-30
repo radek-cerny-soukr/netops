@@ -77,6 +77,7 @@
       ],
       "title": "An SSH management path is open to sources outside the declared prefixes.",
       "remediation": "Bind a source ACL to the SSH listener in the affected VRF and address family.",
+      "known_false_positives": "A role-filtered view can hide an earlier ACE or an effective SSH binding. Both outcomes require verified scope and ordered standard or extended ACL contents.",
       "refs": [
         "https://www.arista.com/en/um-eos/eos-session-management-commands"
       ]
@@ -126,6 +127,7 @@
       ],
       "title": "One or more SNMP v1/v2c communities are configured.",
       "remediation": "Remove legacy communities and use SNMPv3 authentication and privacy where SNMP is needed.",
+      "known_false_positives": "A verified SNMP family establishes the default VRF when it is omitted from the configuration.",
       "refs": [
         "https://www.arista.com/en/um-eos/eos-snmp"
       ]
@@ -143,6 +145,7 @@
       ],
       "title": "One or more SNMPv3 users lack required authentication and privacy.",
       "remediation": "Use authentication and privacy for the users and their group.",
+      "known_false_positives": "A visible subset of SNMPv3 users can omit weaker groups or users. Evaluation requires proof of the SNMP scope and user inventory.",
       "refs": [
         "https://www.arista.com/en/um-eos/eos-snmp"
       ]

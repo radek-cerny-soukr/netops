@@ -179,11 +179,11 @@ def test_health_partial_source_and_unenrolled_queries(public):
     assert not result["complete"] and "memory" in result
 
 
-def test_health_unverified_identity_stops_and_new_firmware_warns(public):
+def test_health_unverified_identity_stops_and_new_firmware_runs(public):
     public[0]["show version"] = lab("version").replace("17.18.02", "18.09.02").replace("17.18.2", "18.9.2")
     result = public[2]("triage_health", {})
     assert "ok" in result, result
-    assert result["ok"] and result["warnings"][0]["code"] == "firmware_untested"
+    assert result["ok"] and 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
     assert "cpu" in result
     public[0]["show version"] = lab("environment")
     public[1].clear()

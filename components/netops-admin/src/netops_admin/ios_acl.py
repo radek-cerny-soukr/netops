@@ -1,4 +1,4 @@
-"""Cisco IOS / IOS XE named ACL rules and their interface attachments (1.0.12 ios access control: IOS-M028, IOS-M029).
+"""Cisco IOS / IOS XE named ACL rules and their interface attachments.
 
 Measured on IOSv 15.9(3)M12 (router, GNS3 Cisco IOSv 15.9(3)M12) and IOL XE 17.18.2 (router, GNS3 Cisco IOL XE 17.18.2), verification,
 private measurement record Two tables: ``ip-access-list`` (key ``ipv4:<name>`` or ``ipv6:<name>``, attribute ``rules``: the

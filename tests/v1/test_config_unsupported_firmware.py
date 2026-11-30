@@ -1,7 +1,7 @@
 """FortiOS and FortiADC configuration reads on a version outside the tested ones (STARTUP-2, decision of 2026-11-17).
 
 Since 1.0.12 an untested version or build is not refused: the read returns the data with firmware_support
-"untested", one warnings[] item and the field policy of the nearest tested version (policy_firmware). The
+"untested" (no warnings[] item since 1.0.14, decision §54) and the field policy of the nearest tested version (policy_firmware). The
 redaction stays fail-closed: a field outside that policy is hidden. Only an unreadable identity or another product
 is still refused before any configuration command.
 """
@@ -69,9 +69,8 @@ class UntestedFirmwareConfiguration(TestCase):
         support = result['firmware_support']
         self.assertEqual((support['status'], support['platform'], support['device_version']),
                          ('untested', name, version + ' build' + build))
-        self.assertTrue(support['message'].startswith(name + ' ' + version + ' build' + build))
-        self.assertIn('It may or may not work as designed and tested; check the result.', support['message'])
-        self.assertEqual(result['warnings'], [{'code': 'firmware_untested', 'message': support['message']}])
+        self.assertIsNone(support['message'])
+        self.assertNotIn('warnings', result)
         self.assertEqual(result['policy_firmware'], policy)
         self.assertIn(result['snapshot_id'], c._SNAPSHOTS)
 
@@ -99,7 +98,7 @@ class UntestedFirmwareConfiguration(TestCase):
                 self.assert_untested(result, 'fortiadc', version, build, '7.6.7')
                 self.assertEqual(result['firmware_support']['tested_versions'], ['FortiADC-KVM 7.6.7 build0676'])
                 self.assertEqual(result['redaction_profile'], config_fortiadc._policy().identifier)
-                self.assertIn('config_read for FortiADC was tested on', result['firmware_support']['message'])
+                self.assertIsNone(result['firmware_support']['message'])
 
     def test_untested_fortiadc_model_is_reported_as_untested(self):
         result = self.read('fortiadc', ADC_STATUS.replace('FortiADC-KVM', 'FortiADC-VM'))
@@ -119,13 +118,15 @@ class UntestedFirmwareConfiguration(TestCase):
                 self.assertGreaterEqual(result['unverified_count'], 1)
                 self.assertFalse(result['configuration_complete'])
 
-    def test_a_cached_page_of_an_untested_snapshot_repeats_the_warning(self):
+    def test_a_cached_page_of_an_untested_snapshot_repeats_the_support_without_a_warning(self):
         first = self.read('fortios', FG_STATUS.replace('3744', '9999'))
         with mock.patch.object(engine, 'read_from_device', side_effect=AssertionError('cache must not read SSH')):
             page = engine.config_read(enrolled(), 'fortios', 'all', True, snapshot_id=first['snapshot_id'],
                                       redaction='full')
-        for key in ('firmware_support', 'warnings', 'policy_firmware', 'redaction_profile'):
+        for key in ('firmware_support', 'policy_firmware', 'redaction_profile'):
             self.assertEqual(page[key], first[key])
+        self.assertNotIn('warnings', first)
+        self.assertNotIn('warnings', page)
 
     def test_tested_firmware_captures_without_a_warning(self):
         for platform, status, version, build in (('fortios', FG_STATUS, '7.6.8', '3744'),

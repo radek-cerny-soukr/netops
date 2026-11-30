@@ -14,7 +14,7 @@ spec = importlib.util.spec_from_file_location("unit_shards", ROOT / "release" / 
 shards = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(shards)
 
-UNIT_DOCKER = ("docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --cap-drop ALL "
+UNIT_DOCKER = ("docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --memory 2g --cap-drop ALL "
                "-e NETOPS_REDACTION_FUZZ_PART -e NETOPS_REDACTION_FUZZ_PARTS "
                "--security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python \"$ref\" "
                "-B -m unittest -v \"$1\"")
@@ -227,7 +227,7 @@ class RepositoryShards(unittest.TestCase):
                 self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
                 self.assertEqual("redaction corpus split" in report.stdout, not manual)
                 estimates = [int(value) for value in re.findall(r"estimated (\d+) s", report.stdout)]
-                limits = [int(value) * 60 for value in re.findall(r"(?m)^ +" + timeout_key + r": (\d+)$", unit_job)]
+                limits = [int(value) * 60 for value in re.findall(r"(?m)^ +" + timeout_key + r": (\d+)(?: #.*)?$", unit_job)]
                 self.assertEqual(len(estimates), count)
                 self.assertEqual(len(limits), count)
                 self.assertTrue(all(estimate < limit for estimate, limit in zip(estimates, limits)),
@@ -352,39 +352,37 @@ class Workflow(unittest.TestCase):
         self.assertEqual([name for name, _ in jobs], ["tooling", "unit", "engine", "report"])
         for name, body in jobs:
             with self.subTest(job=name):
-                if name == "unit":
+                if name in ("unit", "engine"):
                     self.assertIn("    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && "
                                   "matrix.legacy_timeout || matrix.timeout }}\n", body)
                 else:
-                    self.assertRegex(body, r"(?m)^    timeout-minutes: (?:[1-9][0-9]*|\$\{\{ matrix\.timeout \}\})$")
+                    self.assertRegex(body, r"(?m)^    timeout-minutes: (?:[1-9][0-9]*(?: #.*)?|\$\{\{ matrix\.timeout \}\})$")
         engine = dict(jobs)["engine"]
-        roles = re.search(r"(?m)^        role: \[([a-z, ]+)\]$", engine).group(1).split(", ")
-        timeouts = dict(re.findall(r"(?m)^          - role: ([a-z]+)\n            timeout: ([1-9][0-9]*)$", engine))
+        roles = re.search(r"(?m)^        role: \[([a-z0-9, -]+)\]$", engine).group(1).split(", ")
+        timeouts = dict(re.findall(r"(?m)^          - role: ([\w-]+)\n            timeout: ([1-9][0-9]*)(?: #.*)?$", engine))
         self.assertEqual(sorted(timeouts), sorted(roles))
+        for role in ("core", "helper", "admin-1"):
+            self.assertRegex(engine, rf"(?m)^          - role: {role}\n            timeout: \d+ # \d+ s\n"
+                                     r"            legacy_timeout: [1-9][0-9]*$")
         _, matrix = configured_shards()
-        timeouts = re.findall(r"(?m)^          - shard: ([0-9]+)\n            timeout: ([1-9][0-9]*)\n"
-                              r"            legacy_timeout: ([1-9][0-9]*)$", dict(jobs)["unit"])
+        timeouts = re.findall(r"(?m)^          - shard: ([0-9]+)\n            timeout: ([1-9][0-9]*) # \d+ s\n"
+                              r"            legacy_timeout: ([1-9][0-9]*)(?: #.*)?$", dict(jobs)["unit"])
         self.assertEqual([int(shard) for shard, _, _ in timeouts], matrix)
-        self.assertTrue(all(int(timeout) == 18 for _, timeout, _ in timeouts))
 
     def test_timeouts_are_the_measured_job_durations_with_half_again_as_reserve(self):
-        # longest GitHub run of the whole job in tenths of a minute -> timeout >= x 1.5, the next whole minute;
-        # admin: 64 is exactly 150 % of its longest run (42 min 40 s, shown as 42.7); shard 1: 29.0 min, the push run
-        # on 27174f7c8 (29:01, job 137208180176) -> 43.5 -> 44
-        jobs = job_bodies()
-        engine = dict(re.findall(r"(?m)^          - role: ([a-z]+)\n            timeout: ([1-9][0-9]*)$", jobs["engine"]))
-        unit = dict(re.findall(r"(?m)^          - shard: ([0-9]+)\n            timeout: [0-9]+\n"
-                               r"            legacy_timeout: ([1-9][0-9]*)$", jobs["unit"]))
-        configured = {"core": engine["core"], "helper": engine["helper"], "auditor": engine["auditor"],
-                      "admin": engine["admin"], "shard 1": unit["1"], "shard 2": unit["2"], "shard 3": unit["3"],
-                      "tooling": re.search(r"(?m)^    timeout-minutes: ([0-9]+)$", jobs["tooling"]).group(1)}
-        expected = {"core": (22, 4), "helper": (320, 48), "auditor": (67, 11), "admin": (None, 64),
-                    "shard 1": (290, 44), "shard 2": (30, 5), "shard 3": (42, 7), "tooling": (54, 9)}
-        for name, (tenths, timeout) in expected.items():
-            with self.subTest(job=name):
-                self.assertEqual(int(configured[name]), timeout)
-                if tenths is not None:
-                    self.assertEqual(timeout, -(-tenths * 15 // 100))
+        candidate = job_bodies((WORKFLOW.parent / "candidate.yml").read_text())
+        ci = job_bodies()
+        for workflow, job, body in (("ci", "tooling", ci["tooling"]), ("ci", "unit", ci["unit"]),
+                                    ("ci", "engine", ci["engine"]), ("candidate", "engine", candidate["engine"])):
+            with self.subTest(workflow=workflow, job=job):
+                measured = re.findall(r"(?m)^ +timeout(?:-minutes)?: (\d+) # (\d+) s$", body)
+                if job == "tooling":
+                    self.assertEqual(len(measured), 1)
+                else:
+                    matrix = re.search(r"(?m)^        (?:role|shard): \[([^\]]+)\]$", body)[1].split(", ")
+                    self.assertEqual(len(measured), len(matrix))
+                for timeout, seconds in measured:
+                    self.assertEqual(int(timeout), math.ceil(int(seconds) / 40))
 
     def check_unit_pipeline(self, failing, tools_directory=".", failing_module="test_a"):
         with tempfile.TemporaryDirectory(prefix="unit-pipeline-") as directory:
@@ -481,7 +479,7 @@ CHECKOUT_TOOLS = """      - name: Check out the CI tools of this workflow revisi
 """
 HEAD = "1" * 40
 TAGGED = "2" * 40
-REPORT_ROLES = "core helper auditor admin"
+REPORT_ROLES = "core helper auditor admin-1 admin-2 admin-3 admin-4 admin-5 admin-6"
 
 
 def expected_items(shards):
@@ -498,19 +496,20 @@ class ManualRun(unittest.TestCase):
         self.assertIn('  push:\n    branches:\n      - "**"\n    tags:\n      - "**"\n', text)
         self.assertIn("  pull_request:\n", text)
 
-    def test_every_job_checks_out_ref_and_the_unit_jobs_take_the_ci_tools_of_this_revision(self):
+    def test_manual_jobs_test_the_input_ref_and_load_tools_from_the_workflow_revision(self):
         jobs = job_bodies()
         for job in ("tooling", "unit", "engine"):
             with self.subTest(job=job):
                 body = jobs[job]
-                self.assertEqual(body.count("uses: actions/checkout@"), 1 if job == "engine" else 2)
+                self.assertEqual(body.count("uses: actions/checkout@"), 2)
                 self.assertEqual(body.count(CHECKOUT_SOURCE), 1)
-                self.assertEqual(body.count(CHECKOUT_TOOLS), 0 if job == "engine" else 1)
+                self.assertEqual(body.count(CHECKOUT_TOOLS), 1)
                 self.assertLess(body.index(CHECKOUT_SOURCE), body.index("      - name: Identify the tested commit\n"))
                 # no shared matrix output: every item reports its own tested commit as an artifact
                 self.assertNotIn("    outputs:\n", body)
                 self.assertIn("        id: tested\n", body)
-        self.assertNotIn("actions/checkout", jobs["report"])
+        self.assertIn("          ref: ${{ github.sha }}", jobs["report"])
+        self.assertNotIn("inputs.ref", jobs["report"].split("      - name: Record")[0])
 
     def test_the_tested_commit_names_the_image_and_the_engine_reports(self):
         text = workflow_text()
@@ -518,7 +517,7 @@ class ManualRun(unittest.TestCase):
         identity = run_block("Identify the tested commit")
         # GITHUB_SHA / github.sha only in the identity step (push, pull_request) and for the CI tools checkout
         self.assertEqual(text.count("GITHUB_SHA"), 3 * identity.count("GITHUB_SHA"))
-        self.assertEqual(text.count("github.sha"), 2)
+        self.assertEqual(text.count("github.sha"), 4)
         for job in ("unit", "engine"):
             with self.subTest(job=job):
                 build = run_block("Build the native product image from locked dependencies", "  " + job + ":\n" + jobs[job])
@@ -527,6 +526,8 @@ class ManualRun(unittest.TestCase):
         engine = run_block("Run the installed engine suite")
         self.assertIn('product="netops-ci-product:$TESTED_SHA"', engine)
         self.assertIn('--candidate-commit "$TESTED_SHA"', engine)
+        self.assertIn('--entrypoint /testenv/bin/python', engine)
+        self.assertIn('target=/ci-tools,readonly', engine)
 
     def run_identity(self, event):
         with tempfile.TemporaryDirectory(prefix="tested-commit-") as directory:
@@ -633,7 +634,7 @@ class ManualRun(unittest.TestCase):
 
     def test_report_is_success_only_when_every_matrix_item_passed_on_the_commit_of_ref(self):
         everything = {item: TAGGED for item in expected_items(3)}
-        self.assertEqual(len(everything), 8)
+        self.assertEqual(len(everything), 4 + len(REPORT_ROLES.split()))
         conclusion, summary = self.run_report(everything)
         self.assertEqual(conclusion, "success")
         self.assertNotIn("missing or failed", summary)
@@ -659,7 +660,7 @@ class ManualRun(unittest.TestCase):
         with self.subTest(artifacts="none"):
             conclusion, summary = self.run_report({})
             self.assertEqual(conclusion, "failure")
-            self.assertEqual(summary.split("missing or failed: ", 1)[1].count("(missing)"), 8)
+            self.assertEqual(summary.split("missing or failed: ", 1)[1].count("(missing)"), len(everything))
 
     def test_report_expects_one_result_per_configured_shard_and_no_other(self):
         # a fourth shard that never ran fails a run configured for four shards

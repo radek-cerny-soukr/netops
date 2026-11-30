@@ -7,6 +7,7 @@ from conftest import FIXTURES, request_bytes
 
 from netops_admin.cli import (EXIT_CONFIRMED_BLOCKED, EXIT_MISMATCH, EXIT_NOT_CONFIRMED, EXIT_NOT_READY,
                               EXIT_REJECTED, main)
+from test_config import write
 
 
 def run(capsys, *argv):
@@ -60,24 +61,32 @@ def test_missing_snapshot_is_a_rejection(tmp_path, capsys):
     assert "cannot be read" in document["reasons"][0]
 
 
-def operate(monkeypatch, tmp_path, capsys, record, *command):
-    from netops_admin import cli, config, execute
+@pytest.fixture
+def operation_config(tmp_path):
+    path = write(tmp_path)
+    document = json.loads(path.read_text())
+    document.update(state_dir=str(tmp_path / "state"), audit_file=str(tmp_path / "audit" / "audit.jsonl"))
+    path.write_text(json.dumps(document))
+    return path
 
-    monkeypatch.setattr(config, "load_config", lambda _path: None)
-    monkeypatch.setattr(cli, "build_runtime", lambda _config: None)
-    monkeypatch.setattr(execute, "apply", lambda _runtime, _device, _request, expected_plan_sha256=None: record)
-    monkeypatch.setattr(execute, "undo", lambda _runtime, _change_id, _reason, expected_plan_sha256=None: record)
+
+def operate(monkeypatch, tmp_path, capsys, operation_config, record, command):
+    from netops_admin import execute
+
+    monkeypatch.setattr(execute, command, lambda *_args, **_kwargs: record)
     request = tmp_path / "request.json"
     request.write_bytes(request_bytes())
     arguments = {"apply": ("--device", "fw", "--request", str(request)),
-                 "undo": ("--change-id", "c1", "--reason", "back")}[command[0]]
-    return run(capsys, command[0], "--config", str(tmp_path / "admin.json"), *arguments)
+                 "undo": ("--change-id", "c1", "--reason", "back")}[command]
+    return run(capsys, command, "--config", str(operation_config), *arguments)
 
 
 @pytest.mark.parametrize("command", ["apply", "undo"])
 @pytest.mark.parametrize("reason", ["not persisted", "foreign change during save", "saved configuration unverified"])
-def test_confirmed_change_that_blocked_the_device_has_its_own_exit_code(monkeypatch, tmp_path, capsys, command, reason):
-    code, document = operate(monkeypatch, tmp_path, capsys, {"result": "confirmed", "reason": reason}, command)
+def test_confirmed_change_that_blocked_the_device_has_its_own_exit_code(
+        monkeypatch, tmp_path, capsys, operation_config, command, reason):
+    code, document = operate(monkeypatch, tmp_path, capsys, operation_config,
+                             {"result": "confirmed", "reason": reason}, command)
     assert (code, document["result"], document["reason"]) == (EXIT_CONFIRMED_BLOCKED, "confirmed", reason)
     assert EXIT_CONFIRMED_BLOCKED not in (0, EXIT_MISMATCH, 2, EXIT_REJECTED, EXIT_NOT_CONFIRMED, EXIT_NOT_READY)
 
@@ -87,8 +96,8 @@ def test_confirmed_change_that_blocked_the_device_has_its_own_exit_code(monkeypa
     ({"result": "reverted", "reason": "foreign change"}, EXIT_NOT_CONFIRMED),
     ({"result": "unknown", "reason": "foreign change after the safeguard was removed"}, EXIT_NOT_CONFIRMED),
 ])
-def test_other_results_keep_their_exit_codes(monkeypatch, tmp_path, capsys, record, expected):
-    code, _document = operate(monkeypatch, tmp_path, capsys, record, "apply")
+def test_other_results_keep_their_exit_codes(monkeypatch, tmp_path, capsys, operation_config, record, expected):
+    code, _document = operate(monkeypatch, tmp_path, capsys, operation_config, record, "apply")
     assert code == expected
 
 
@@ -101,13 +110,11 @@ def test_other_results_keep_their_exit_codes(monkeypatch, tmp_path, capsys, reco
      EXIT_CONFIRMED_BLOCKED),
 ])
 def test_recover_exits_with_the_blocked_code_when_a_settled_operation_blocked_the_device(
-        monkeypatch, tmp_path, capsys, settled, expected):
-    from netops_admin import cli, config, execute
+        monkeypatch, capsys, operation_config, settled, expected):
+    from netops_admin import execute
 
-    monkeypatch.setattr(config, "load_config", lambda _path: None)
-    monkeypatch.setattr(cli, "build_runtime", lambda _config: None)
     monkeypatch.setattr(execute, "recover", lambda _runtime, _device: settled)
-    code, document = run(capsys, "recover", "--config", str(tmp_path / "admin.json"), "--device", "sw")
+    code, document = run(capsys, "recover", "--config", str(operation_config), "--device", "fw-lab")
     assert (code, document["settled"]) == (expected, settled)
 
 

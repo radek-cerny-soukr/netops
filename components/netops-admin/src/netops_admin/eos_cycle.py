@@ -1,4 +1,7 @@
-"""Port bounce (1.0.12 eos port maintenance E08) and PoE cycle (E07) of one Arista EOS port.
+"""Port bounce and PoE cycle (E07) of one Arista EOS port.
+
+New requests use the shared one-shot journal. The timer-based runner below describes
+the historical operation whose records still need recovery.
 
 Both run as one journaled operation through the same admission as apply (target, enrollment, budgets, blocking, audit
 log, notification) and behind the timed safeguard session of EOS (configure session with commit timer), as the EXOS PoE
@@ -19,7 +22,7 @@ from __future__ import annotations
 
 import json
 
-from netops_admin import audit_gate, engine, eos, exec_eos, execute, fortios, prediction
+from netops_admin import audit_gate, endpoint_neighbors, engine, eos, exec_eos, execute, fortios, oneshot, prediction
 from netops_admin.errors import Rejected
 from netops_admin.exos_poe import MARGIN_CODE, MARGIN_REASON, _refused, _wait_reads
 from netops_admin.request import parse_request
@@ -27,6 +30,7 @@ from netops_admin.request import parse_request
 BOUNCE = "port-bounce"
 POE = "poe-cycle"
 TABLES = {BOUNCE: eos.BOUNCE_TABLE, POE: eos.POE_TABLE}
+ACTION_CHANGES = {action: {"admin-state": "disabled"} for action in TABLES}
 # measured on cEOS (private measurement record): disabled at the first read after shutdown
 OFF_WAIT_SECONDS = 10
 # the pause while the port or its power stays off
@@ -82,16 +86,6 @@ def _admissible(runtime, device_name, action, cycle_request):
                        reason_codes=["action_unsupported"])
     if device is not None:
         execute._measured(runtime, device, cycle_request)
-    if device is not None and cycle_seconds(action) + device.confirm_margin_seconds >= device.safeguard_seconds:
-        raise Rejected(["the %s can take up to %d s and needs confirm_margin_seconds %d s on top, but the safeguard "
-                        "gives only %d s; set safeguard_seconds of device %s to at least %d"
-                        % (action, cycle_seconds(action), device.confirm_margin_seconds, device.safeguard_seconds,
-                           device.name, required_safeguard_seconds(device, action))],
-                       reason_codes=["safeguard_margin_insufficient"],
-                       reason_details=[{"code": MARGIN_CODE, "cycle_seconds": cycle_seconds(action),
-                                        "confirm_margin_seconds": device.confirm_margin_seconds,
-                                        "available_seconds": device.safeguard_seconds,
-                                        "required_safeguard_seconds": required_safeguard_seconds(device, action)}])
 
 
 def preview(runtime, device_name: str, action: str, cycle_request) -> dict:
@@ -105,11 +99,9 @@ def preview(runtime, device_name: str, action: str, cycle_request) -> dict:
         raise
     if refused:
         execute._count_rejection(runtime)
-    if result.get("result") in ("ready", "rejected") and "commands" in result:
-        back = "no shutdown" if action == BOUNCE else "no poe disabled"
+    if result.get("oneshot"):
         result = dict(result, operation=action, hold_seconds=HOLD_SECONDS,
-                      cycle_commands=list(result["commands"]) + ["configure terminal", "interface %s" % result["key"],
-                                                                  back, "end"])
+                      cycle_commands=[line for step in result["oneshot"]["steps"] for line in step["commands"]])
     return result
 
 
@@ -125,10 +117,10 @@ def apply(runtime, device_name: str, action: str, cycle_request, *, expected_pla
     return execute._apply_counted(runtime, device_name, cycle_request, expected_plan=expected_plan, action=action)
 
 
-def _state(access, action, port) -> dict:
+def _state(access, action, port, *, check=False) -> dict:
     if action == BOUNCE:
         return {"status": exec_eos.link_state(access, port)}
-    return exec_eos.poe_answer(access, port)
+    return exec_eos.poe_answer(access, port, check=check)
 
 
 def _off(action, state) -> bool:
@@ -147,6 +139,54 @@ def _back(action, before, state) -> bool:
     if action == BOUNCE:
         return before["status"] != CONNECTED or state["status"] == CONNECTED
     return before["state"] == POWERED and state["state"] == POWERED
+
+
+def oneshot_plan(profile, key, before):
+    def commands(line):
+        return ["configure terminal", f"interface {key}", line, "end"]
+
+    off, on = ("shutdown", "no shutdown") if profile.action == BOUNCE else ("poe disabled", "no poe disabled")
+    return oneshot.off_on_plan(profile.action, commands(off), commands(on),
+                               pause=HOLD_SECONDS, on_seconds=on_wait(profile.action))
+
+
+def _action_off(action, state):
+    if action == BOUNCE:
+        return _off(action, state)
+    return _off(action, state) and state["state"] in {"disabled", "off", "detecting", "searching"}
+
+
+def _action_restored(action, before, state):
+    if action == BOUNCE and state["status"] not in (CONNECTED, "notconnect"):
+        return False
+    return _on(action, state) and _back(action, before, state)
+
+
+def _action_ready(plan, state):
+    expected = plan["cycle_state"]
+    if plan["oneshot"]["action"] == BOUNCE:
+        return state["status"] in (CONNECTED, "notconnect") and state["status"] == expected["link"]
+    return state["configured"] == "enabled" and state["state"] == expected["poe"] == POWERED
+
+
+def _action_send(access, commands, spec):
+    oneshot.send(access, commands, spec, mutation_line=2)
+
+
+def _action_state(access, action, port):
+    return _state(access, action, port, check=True)
+
+
+def _action_link(access, action, port, state):
+    status = state["status"] if action == BOUNCE else exec_eos.link_state(access, port)
+    return endpoint_neighbors.link_flag(status, (CONNECTED,), ("notconnect", DISABLED))
+
+
+ONESHOT_DRIVER = oneshot.OffOn(
+    _action_state, _action_off, _action_restored, _action_ready, _action_send,
+    "On the console, restore the original interface with no shutdown or no poe disabled as shown in the on step.",
+    read_neighbors=exec_eos.port_neighbors, read_link=_action_link, neighbor_ages=exec_eos.port_neighbor_ages,
+)
 
 
 def _observe(runtime, deadline, access, action, port, wanted, seconds):

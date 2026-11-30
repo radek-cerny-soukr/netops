@@ -279,8 +279,8 @@ def validate_registry(
         )
         for source_type in ("official_vendor", "project_contract", "vendor_login_required")
     }
-    _fail(counted["official_vendor"] == 1067, "vendor query count is not 1067")
-    _fail(counted["project_contract"] == 16, "project-contract query count is not 16")
+    _fail(counted["official_vendor"] == 1068, "vendor query count is not 1068")
+    _fail(counted["project_contract"] == 17, "project-contract query count is not 17")
     _fail(counted["vendor_login_required"] == 24, "login-source query count is not 24")
     _fail(sum(counted.values()) == len(queries), "a query carries an unknown source type")
 

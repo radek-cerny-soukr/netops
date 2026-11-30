@@ -1,0 +1,8 @@
+config system admin
+    edit "fixture-reader"
+        set trusthost1 192.0.2.10 255.255.255.255
+        set trusthost2 192.0.2.11 255.255.255.255
+        set trusthost3 192.0.2.12 255.255.255.255
+        set trusthost4 192.0.2.13 255.255.255.255
+    next
+end

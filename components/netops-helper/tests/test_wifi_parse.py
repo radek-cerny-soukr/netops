@@ -32,6 +32,21 @@ def test_measured_output_parses_completely(query, name, count):
     assert len(result["records"]) == count
 
 
+def test_measured_wtp_status_keeps_disconnected_records_without_an_endpoint():
+    text = (FIXTURES / "real/fortinet/fortinet_managed_20261127/ap-status.out").read_text()
+    result = wp.parse_wtp_status(text)
+    connected, *disconnected = result["records"]
+    assert result["unparsed_count"] == 0
+    assert (connected["state"], connected["capwap_port"], connected["version"]) == (
+        "Connected", 5246, "FP231K-v8.0.1-build0085")
+    assert [radio["chutil_percent"] for radio in connected["radios"] if radio["exists"]] == [1, 2, 0]
+    assert len(disconnected) == 2
+    assert all(item["state"] == "Disconnected" and item["serial"] == item["wtp_id"] for item in disconnected)
+    assert all(item[field] is None for item in disconnected for field in ("capwap_port", "ip", "board_mac", "version"))
+    assert all(radio["chutil_percent"] is None and radio.get("country_code") is None
+               for item in disconnected for radio in item["radios"])
+
+
 def test_every_wifi_query_has_a_parser_and_a_measured_fixture():
     assert set(wp.PARSERS) == {query for query, _, _ in MEASURED}
 

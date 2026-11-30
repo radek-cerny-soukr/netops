@@ -1,4 +1,8 @@
-"""Adversarial device text exercises parser entry points, not copied regexes."""
+"""Adversarial device text exercises parser entry points, not copied regexes.
+
+Every case is one long line matched by regular expressions: their work is inside builtin
+scans, so each measurement also runs the 64 times larger input (``big=64``).
+"""
 import sys
 from pathlib import Path as _Path
 sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "tests/v1"))
@@ -12,7 +16,7 @@ from netops_helper import normalization, switch_managed, tables, wifi_parse
 @pytest.mark.parametrize('unit', [' ', 'a '])
 def test_nxos_model_near_miss(unit):
     build = lambda size: 'Cisco Nexus Operating System (NX-OS) Software\nNXOS: version 9.3(12)\ncisco ' + unit * size + '!\n'
-    row = measured_growth(build, lambda text: normalization.parse_identity('cisco_nxos', text))
+    row = measured_growth(build, lambda text: normalization.parse_identity('cisco_nxos', text), big=64)
     assert row['os_version'] == '9.3(12)' and row['model'] is None
 
 
@@ -40,14 +44,14 @@ def test_table_near_misses_keep_unknown_rows(case, unit):
             parse = lambda: tables.fortinet('mac_entry', line)
         rows, unknown = parse()
         assert not rows and any(item['text'] == line for item in unknown)
-    measured_growth(lambda size: size, parse_size)
+    measured_growth(lambda size: size, parse_size, big=64)
 
 
 @pytest.mark.parametrize('unit', [' ', 'a '])
 def test_wifi_scan_near_miss(unit):
     result = measured_growth(lambda size: unit * size, lambda padding: wifi_parse.parse_scan(
         'CMWF VF SSID BSSID CHAN RATE SIGNAL NOISE INT CAPS ACT LIVE AGE WIRED\n'
-        'C--F 0 ' + padding + '!'))
+        'C--F 0 ' + padding + '!'), big=64)
     assert not result['records'] and result['unparsed'] == [2]
 
 
@@ -55,10 +59,10 @@ def test_wifi_event_long_malformed_identifier():
     def reject(value):
         with pytest.raises(ValueError):
             wifi_parse._event_fields(value)
-    measured_growth(lambda size: 'a' * size, reject)
+    measured_growth(lambda size: 'a' * size, reject, big=64)
     assert wifi_parse._event_fields('key="two words" other=value') == {'key': 'two words', 'other': 'value'}
 
 
 def test_wifi_event_long_valid_value():
-    result = measured_growth(lambda size: 'a' * size, lambda value: wifi_parse._event_fields('key=' + value))
+    result = measured_growth(lambda size: 'a' * size, lambda value: wifi_parse._event_fields('key=' + value), big=64)
     assert result == {'key': 'a' * 2500}

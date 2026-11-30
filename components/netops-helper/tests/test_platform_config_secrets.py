@@ -34,7 +34,7 @@ LEAK_CASES = {
         f"username admin secret sha512 {SHA512_HASH}",
         (SHA512_HASH, "FAKEHASHPAYLOAD", "sha512xNOTREAL"),
         # 1.0.8 hid the token after `secret` (here `sha512`) on a CLI line; the 1.0.8 floor keeps
-        # that (review finding 2), the account rule hides the hash.
+        # that, the account rule hides the hash.
         ("username admin", "secret"),
         "username admin secret <REDACTED> <REDACTED>",
     ),

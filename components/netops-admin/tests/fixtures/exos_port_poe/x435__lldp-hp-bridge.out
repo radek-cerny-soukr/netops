@@ -1,0 +1,21 @@
+-----------------------------------------------------------------------------
+LLDP Port 3 detected 1 neighbor
+  Neighbor: 00:00:5E:00:53:30/00:00:5E:00:53:32, age 22 seconds
+    - Chassis ID type: MAC address (4)
+      Chassis ID     : 00:00:5E:00:53:30
+    - Port ID type: MAC address (3)
+      Port ID     : 00:00:5E:00:53:32
+    - Time To Live: 120 seconds
+    - Port Description: "1"
+    - System Name: "lab-hp-switch"
+    - System Description: "HPE OfficeConnect Switch 1820 8G J9979A, PT.02.19\
+                           , Linux 3.6.5-58b5074c, U-Boot 2012.10-00116-g3ab\
+                           515c (Jul 30 2014 - 10:52:01)"
+    - System Capabilities : "Bridge"
+      Enabled Capabilities: "Bridge"
+    - Management Address Subtype: IPv4 (1)
+      Management Address        : 192.0.2.30
+      Interface Number Subtype  : ifIndex (2)
+      Interface Number          : 53
+      Object ID String          : "1.9.46.51.46.54.46.49.46.52.46.49.46.49.4\
+                                   9.46.50.46.51.46.55.46.49.49.46.49.54.55"

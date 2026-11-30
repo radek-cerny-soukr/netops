@@ -1,4 +1,4 @@
-"""ExtremeXOS adapter for the read-only network overview (H2).
+"""ExtremeXOS adapter for the read-only network overview.
 
 Only catalogue reads are planned. Every parser accepts the documented shape of
 its own capture; an unknown or contradicted shape marks that read incomplete and
@@ -16,12 +16,17 @@ from . import model
 
 # Highest optical detail reads in one plan; enrolled ports only, never every port.
 MAX_OPTICS = 8
-VIRTUAL_MODELS = frozenset({"EXOS-VM"})
 _STANDALONE = "redundancy-disabled"
 # EXOS-VM 33.6.1.14 (measured with the read-only account): `show stacking` exits 250 with this
 # statement and `show stacking-support` is not a command of the virtual switch.
 _NO_STACKING = ["Method is not implemented on this platform."]
 _NO_STACKING_SUPPORT = ['%% Unrecognized command:  "show stacking-support"', "%% Invalid input detected."]
+# X435-8P-4S 33.7.1.6-patch1-11 returns these exact answers with a read-only account.
+_ABSENT_RC = 254
+_ABSENT = {query: [f'%% Unrecognized command:  "{command}"', "%% Invalid input detected."]
+           for query, command in (("stacking", "show stacking"), ("mlag_peer", "show mlag peer"),
+                                  ("mlag_ports", "show mlag ports"))}
+_OPTICAL_CAGES = {"x440g2-12p-10g4": frozenset({"13", "14", "15", "16"})}
 
 _BASE = (
     model.ReadSpec("version", "version", ("version", "firmware_support")),
@@ -43,25 +48,65 @@ _REDUNDANCY = (
     model.ReadSpec("mlag_ports", "mlag_ports", ("redundancy",), requires=("mlag_peer",)),
 )
 _LICENSES = model.ReadSpec("licenses", "licenses", ("licenses",))
+# Read both MLAG sources independently so a missing peer reply cannot hide a measured group table.
+_STANDALONE_CHECK = (
+    model.ReadSpec("stacking", "stacking", ("redundancy",)),
+    model.ReadSpec("mlag_peer", "mlag_peer", ("redundancy",)),
+    model.ReadSpec("mlag_ports", "mlag_ports", ("redundancy",)),
+)
 
 
-def _optical_ports(scope):
-    # H0 supplies a fixed inventory without live port media. EXOS has no
-    # catalogue slot that uses the switches category. These entries record
-    # known modules; the interface inventory still authorizes every port.
+def _optical_ports(scope, verified_model=None):
+    """Prioritize declarations, then known optical cages, within the enrolled ports."""
     enrolled = scope.read_inventory.get("interfaces", ())
     optical = {entry.removeprefix("optical-port:") for entry in scope.read_inventory.get("switches", ())
                if entry.startswith("optical-port:")}
-    return tuple(port for port in enrolled if port in optical), len(enrolled) if not optical else 0
+    cages = _OPTICAL_CAGES.get((verified_model or "").casefold(), ())
+    return sorted(enrolled, key=lambda port: 0 if port in optical else 1 if port in cages else 2)
+
+
+def _read_text(reads, key):
+    read = reads.get(key)
+    return read.text if read is not None and read.status in {"ok", "empty"} else None
+
+
+def _identity(reads):
+    """Return identity and the read ID responsible for any ambiguity."""
+    version = _read_text(reads, "version")
+    switch = _read_text(reads, "switch")
+    if version is None:
+        return None, "switch" if switch is not None else None
+    try:
+        identity = normalization.parse_identity("extreme_exos", version)
+    except normalization.IdentityError:
+        return None, "version"
+    if switch is not None:
+        supplemented = identity.copy()
+        try:
+            normalization.supplement_identity(supplemented, "switch", switch)
+        except normalization.IdentityError:
+            return identity, "switch"
+        identity = supplemented
+    return identity, None
+
+
+def optical_ports_after_identity(scope, reads):
+    identity, issue = _identity(reads)
+    verified_model = identity["model"] if identity is not None and issue is None else None
+    return _optical_ports(scope, verified_model)[:MAX_OPTICS]
+
+
+def _standalone(scope):
+    return _STANDALONE in scope.read_inventory.get("switches", ())
 
 
 def plan(scope):
     """Reserve the first reads for identity, port errors, environment, and PoE."""
-    redundancy = () if _STANDALONE in scope.read_inventory.get("switches", ()) else _REDUNDANCY
-    base = (*_BASE, *redundancy, _LICENSES)
+    standalone = _standalone(scope)
+    base = (*_BASE, *(() if standalone else _REDUNDANCY), _LICENSES, *(_STANDALONE_CHECK if standalone else ()))
     if "interface_transceiver" not in scope.enabled_queries:
         return base
-    ports, _ = _optical_ports(scope)
+    ports = _optical_ports(scope)
     return base + tuple(
         model.ReadSpec(f"interface_transceiver:{index}", "interface_transceiver", ("temperatures",),
                        parameters={"interface": port})
@@ -291,9 +336,11 @@ def _mlag(peer_text, ports_text):
                         or member["peer_status"] == "Down" for member in members)
         links_verified = all(member["remote_link"] != "N/A" and member["peer_status"] in {"Up", "Down"}
                              for member in members)
+        # `Virtual`: the peer has no physical port in the group, so no second link is shown for it.
+        single_homed = any(member["remote_link"] == "Virtual" for member in members)
         if status == "Down" or link_down:
             state = "degraded"
-        elif status == "Up" and agreed and links_verified:
+        elif status == "Up" and agreed and links_verified and not single_homed:
             state = "ok"
         else:
             state = "unknown"
@@ -356,33 +403,21 @@ def assemble(scope, reads):
     fields, missing, incomplete = {}, [], []
 
     def text(key):
-        read = reads.get(key)
-        return read.text if read is not None and read.status in {"ok", "empty"} and read.text is not None else None
+        return _read_text(reads, key)
 
-    identity = None
+    identity, identity_issue = _identity(reads)
+    if identity_issue is not None:
+        incomplete.append(identity_issue)
     version_text = text("version")
-    if version_text is not None:
-        try:
-            identity = normalization.parse_identity("extreme_exos", version_text)
-        except normalization.IdentityError:
-            incomplete.append("version")
     if identity is not None:
         fields["version"] = identity["os_version"]
-        if (switch := text("switch")) is not None:
-            try:
-                normalization.supplement_identity(identity, "switch", switch)
-            except normalization.IdentityError:
+        if text("switch") is not None and identity_issue is None:
+            seconds = uptime_seconds(identity["uptime"])
+            if identity["model"] is None or seconds is None:
                 incomplete.append("switch")
-            else:
-                seconds = uptime_seconds(identity["uptime"])
-                if identity["model"] is None or seconds is None:
-                    incomplete.append("switch")
-                fields["uptime_seconds"] = seconds
+            fields["uptime_seconds"] = seconds
         fields["model"] = identity["model"]
         fields.update(triage_health.exos_firmware(identity, version_text, "network_overview"))
-        fields.pop("warnings", None)
-    elif text("switch") is not None:
-        incomplete.append("switch")  # A model without a verified identity is not reported.
 
     for key, parser in (("cpu_monitoring", _cpu), ("memory", _memory)):
         if (value := text(key)) is not None:
@@ -429,25 +464,27 @@ def assemble(scope, reads):
     stack_text, support_text = text("stacking"), text("stacking_support")
     redundancy = []
     redundancy_read = stack_text is not None or support_text is not None
-    entries, stack_complete, support_complete = _stack(stack_text, support_text)
-    redundancy.extend(entries)
+    entries_stack, stack_complete, support_complete = _stack(stack_text, support_text)
+    redundancy.extend(entries_stack)
     if stack_text is not None and not stack_complete:
         incomplete.append("stacking")
     if support_text is not None and not support_complete:
         incomplete.append("stacking_support")
-    if (peer_text := text("mlag_peer")) is not None:
+    peer_text, ports_text = text("mlag_peer"), text("mlag_ports")
+    mlag_absent = False
+    if peer_text is not None:
         redundancy_read = True
-        entries, peer_complete, ports_ok = _mlag(peer_text, text("mlag_ports"))
+        entries, peer_complete, ports_ok = _mlag(peer_text, ports_text)
         redundancy.extend(entries)
+        mlag_absent = not entries and peer_complete and ports_ok
         if not peer_complete:
             incomplete.append("mlag_peer")
         if not ports_ok:
             incomplete.append("mlag_ports")
     fields["redundancy"] = redundancy if redundancy_read else None
-    if _STANDALONE in scope.read_inventory.get("switches", ()):
-        missing.append(model.missing("redundancy", "not_applicable"))
 
-    virtual = identity is not None and identity["model"] in VIRTUAL_MODELS
+    verified_model = (identity["model"] or "").casefold() if identity is not None and identity_issue is None else ""
+    virtual = verified_model == "exos-vm"
     answered = {}
     stacking = reads.get("stacking")
     if virtual and stacking is not None and stacking.rc == 250 and model.refused_lines(stacking) == _NO_STACKING:
@@ -458,6 +495,21 @@ def assemble(scope, reads):
         if (stacking_support is not None and stacking_support.rc == 254
                 and model.refused_lines(stacking_support) == _NO_STACKING_SUPPORT):
             answered["stacking_support"] = "not_applicable"
+    if _standalone(scope):
+        if verified_model == "x435-8p-4s" and fields["firmware_support"]["device_version"] == "33.7.1.6-patch1-11":
+            for query, expected in _ABSENT.items():
+                read = reads.get(query)
+                if read is not None and read.rc == _ABSENT_RC and model.refused_lines(read) == expected:
+                    answered[query] = "not_applicable"
+        stack_absent = answered.get("stacking") == "not_applicable" or (
+            stack_complete and [entry["state"] for entry in entries_stack] == ["standalone"])
+        mlag_absent |= all(answered.get(query) == "not_applicable" for query in ("mlag_peer", "mlag_ports"))
+        if stack_absent and mlag_absent:
+            fields["redundancy"] = None
+            missing.append(model.missing("redundancy", "not_applicable"))
+        elif (stack_complete and entries_stack and not stack_absent
+              or any(item["kind"] == "mlag" for item in redundancy)):
+            missing.append(model.missing("redundancy", "unparsed"))
     hardware = {}
     if (value := text("temperature")) is not None:
         hardware["temperatures"], complete = _temperatures(value, "temperature")
@@ -478,8 +530,7 @@ def assemble(scope, reads):
         elif state != "measured":
             incomplete.append("inline_power")  # No measured budget from this capture.
     if "interface_transceiver" in scope.enabled_queries:
-        ports, unclassified = _optical_ports(scope)
-        omitted = max(0, len(ports) - MAX_OPTICS) + unclassified
+        omitted = max(0, len(scope.read_inventory.get("interfaces", ())) - MAX_OPTICS)
         if omitted:
             missing.append(model.missing("temperatures", "source_limit", omitted_count=omitted))
     for key, read in reads.items():

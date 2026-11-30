@@ -1,0 +1,16 @@
+{
+ "schema": "netops-acceptance-failclosed/1",
+ "summary": {
+  "PASS": 1
+ },
+ "checks": [
+  {
+   "check": "audit-fail-closed",
+   "spec": "F19",
+   "status": "PASS",
+   "detail": "request 84 refused with HTTP 503 audit_unavailable after 83 accepted, nothing pending"
+  }
+ ],
+ "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+ "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
+}

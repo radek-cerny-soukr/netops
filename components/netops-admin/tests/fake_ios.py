@@ -102,7 +102,7 @@ class FakeIos:
         self.sent_lines = []
         self.line_seconds = 0
         self.revert_now_ignored = False
-        # 1.0.12 IOS-PORT-MAINTENANCE: link of the test ports (the lab ports have no peer) and PoE (the lab nodes have none: the
+        # Ios port maintenance: link of the test ports (the lab ports have no peer) and PoE (the lab nodes have none: the
         # commands are refused as measured; poe_ports names ports with PoE and whether a device is attached)
         self.link_up = set()
         self.link_delay = 0
@@ -369,7 +369,7 @@ class FakeIos:
             for number, user in enumerate(self.foreign_users, 3):
                 head += "\n   %d vty %d     %-10s idle                 00:01:00 192.0.2.40" % (number, number - 2, user)
             return head + "\n\n" + tail
-        if command == "show tcp brief":
+        if command in ("show tcp brief", "show tcp brief all"):
             return fixture(self.node, "show-tcp-brief__exec.txt")
         if command == "show ip interface brief":
             return fixture(self.node, "show-ip-interface-brief__baseline.txt")
@@ -377,12 +377,18 @@ class FakeIos:
             text = fixture(self.node, "show-lldp-neighbors__baseline.txt")
             rows = "".join("%-20s%-15s120        R               Gi0/9\n" % ("host09", short(port))
                            for port in self.lldp_extra)
-            return text.replace("\nTotal entries", "\n" + rows + "\nTotal entries", 1) if rows else text
+            if rows:
+                text = re.sub(r"(?m)^(Total entries displayed: *)(\d+)$",
+                              lambda match: rows + match[1] + str(int(match[2]) + len(self.lldp_extra)), text)
+            return text
         if command == "show cdp neighbors":
             text = fixture(self.node, "show-cdp-neighbors__baseline.txt")
             rows = "".join("host09\n                 %-18s142              R B             Gig 0/9\n"
                            % (port[:3] + " " + re.sub(r"^[A-Za-z-]+", "", port)) for port in self.cdp_extra)
-            return text.replace("\nTotal cdp", "\n" + rows + "\nTotal cdp", 1) if rows else text
+            if rows:
+                text = re.sub(r"(?m)^(Total cdp entries displayed *: *)(\d+)$",
+                              lambda match: rows + match[1] + str(int(match[2]) + len(self.cdp_extra)), text)
+            return text
         if command == "show logging | include ROLLBK_CNFMD_CHG":
             return "" if self.log_lost else "".join(line + "\n" for line in self.log)
         match = re.fullmatch(r"show mac address-table interface (\S+)", command)

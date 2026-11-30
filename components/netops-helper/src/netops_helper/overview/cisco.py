@@ -30,7 +30,11 @@ def _switch(scope):
 
 def plan(scope):
     platform = scope.platform
+    enabled = set(scope.enabled_queries)
     if platform == "cisco_nxos":
+        # Reserve the optional detail after every base read, including licenses.
+        keepalive = (ReadSpec("vpc_peer_keepalive", "vpc_peer_keepalive", ("redundancy",), requires=("vpc_status",)),
+                     ) if "vpc_peer_keepalive" in enabled else ()
         return (
             ReadSpec("version", "version", ("version", "model", "uptime_seconds", "firmware_support")),
             ReadSpec("system_resources", "system_resources", ("cpu", "memory")),
@@ -40,8 +44,8 @@ def plan(scope):
             ReadSpec("interfaces_counters_errors", "interfaces_counters_errors", ("interfaces.with_errors",)),
             ReadSpec("environment", "environment", ("temperatures", "fans", "power")),
             ReadSpec("license_usage", "license_usage", ("licenses",)),
+            *keepalive,
         )
-    enabled = set(scope.enabled_queries)
     specs = [ReadSpec("version", "version", ("version", "model", "uptime_seconds", "firmware_support"))]
     if platform == "cisco_xe" and "platform_resources" in enabled:
         # The control-plane summary is preferred; `cpu` and `memory` are the fallback, planned only
@@ -118,7 +122,7 @@ class _Facts:
     def finish(self):
         # A null field the plan should have filled has a stated cause: the frame adds failed reads, the rest is
         # explained here. Optional values the source does not print (e.g. `cpu.sample_seconds`) and `managed`
-        # of a platform without managed children are null without an entry (H0 contract).
+        # of a platform without managed children are null without an entry (overview contract).
         covered = {entry["field"] for entry in self.missing}
         for read in self.reads.values():
             if read.reason or read.spec.id in self.incomplete:
@@ -606,6 +610,70 @@ def _nxos_environment(facts, virtual):
 # syntax error is not a measured statement about vPC and the read stays unparsed.
 _NO_VPC_FEATURE = ["Syntax error while parsing 'show vpc brief'", "Cmd exec error."]
 _NO_VPC_FEATURE_RC = 16
+_KEEPALIVE_LINE = re.compile(r"^(vPC keep-alive status|--Send status|--Receive status)\s*:\s*(\S.*?)\s*$")
+_KEEPALIVE_UP = "peer is alive"
+_KEEPALIVE_DOWN = {"suspended (destination ip not reachable)", "peer is not reachable through peer-keepalive",
+                   "peer is not reachable", "peer is dead"}
+_VPC_PEER_UP = "peer adjacency formed ok"
+_VPC_PEER_DOWN = {"peer link not configured", "peer adjacency not formed", "peer adjacency not formed (peer is not reachable)"}
+_VPC_LINK_DOWN = {"down", "down*"}
+
+
+def nxos_keepalive(text):
+    """`show vpc peer-keepalive`: the keep-alive status with the send and receive status, or None.
+
+    Each of the three lines must appear exactly once; another shape is not a keep-alive answer.
+    """
+    found = {}
+    for raw in text.splitlines():
+        match = _KEEPALIVE_LINE.match(raw.strip())
+        if match:
+            found.setdefault(match[1], []).append(match[2])
+    if sorted(found) != ["--Receive status", "--Send status", "vPC keep-alive status"] or any(
+            len(values) != 1 for values in found.values()):
+        return None
+    return {"status": found["vPC keep-alive status"][0], "send": found["--Send status"][0],
+            "receive": found["--Receive status"][0]}
+
+
+def _nxos_keepalive_state(facts, state, brief_status):
+    """Confirm a healthy brief, or refine it with a recognized and consistent failure."""
+    if "vpc_peer_keepalive" not in facts.reads:
+        return state, False
+    unconfirmed = "unknown" if state == "ok" else state
+    read = _usable(facts.reads, "vpc_peer_keepalive")
+    if read is None:
+        return unconfirmed, False
+    detail = nxos_keepalive(read.text)
+    if detail is None:
+        facts.bad("vpc_peer_keepalive")
+        return unconfirmed, False
+    status, send, receive = detail["status"].lower(), detail["send"].lower(), detail["receive"].lower()
+    if (status not in _KEEPALIVE_DOWN | {_KEEPALIVE_UP}
+            or {send, receive} - {"success", "failed"}
+            or brief_status is not None and status != brief_status):
+        facts.bad("vpc_peer_keepalive")
+        return unconfirmed, False
+    if status in _KEEPALIVE_DOWN or "failed" in (send, receive):
+        return "degraded", True
+    return state, True
+
+
+def _nxos_vpc_state(summary):
+    """Classify supported states while retaining explicit failures in a partial brief."""
+    peer = (summary["peer_status"] or "").lower()
+    keepalive = (summary["keepalive_status"] or "").lower()
+    consistency = (summary["consistency_status"] or "").lower()
+    links = {row["status"].lower() for row in summary["peer_links"] or ()}
+    members = {row["status"].lower() for row in summary["members"] or ()}
+    member_consistency = {row["consistency"].lower() for row in summary["members"] or ()}
+    if (peer in _VPC_PEER_DOWN or keepalive in _KEEPALIVE_DOWN or consistency == "failed"
+            or (links | members) & _VPC_LINK_DOWN or "failed" in member_consistency):
+        return "degraded"
+    if (summary["state"] == "measured" and peer == _VPC_PEER_UP and keepalive == _KEEPALIVE_UP
+            and consistency == "success" and links | members <= {"up"} and member_consistency <= {"success"}):
+        return "ok"
+    return "unknown"
 
 
 def _nxos_redundancy(facts, virtual):
@@ -617,25 +685,15 @@ def _nxos_redundancy(facts, virtual):
         from .. import switch_vpc
 
         summary = switch_vpc.summarize(read.text)
-        if summary["state"] != "measured":
+        state = _nxos_vpc_state(summary)
+        if summary["state"] != "measured" or state == "unknown":
             facts.bad("vpc_status")
+        brief_status = summary["keepalive_status"]
+        state, used = _nxos_keepalive_state(facts, state, brief_status.lower() if brief_status else None)
         if summary["state"] != "unparsed":
-            peer = (summary.get("peer_status") or "").lower()
-            alive = (summary.get("keepalive_status") or "").lower() == "peer is alive"
-            consistent = (summary.get("consistency_status") or "").lower() == "success"
-            # Every peer link up and every local vPC up with successful consistency (`down*`/`failed`
-            # is a member forwarding over the peer link, as switch_vpc.compare reports it).
-            links_up = all(row["status"].lower() == "up" for row in summary.get("peer_links") or ())
-            members_up = all(row["status"].lower() == "up" and row["consistency"].lower() == "success"
-                             for row in summary.get("members") or ())
-            if summary["state"] != "measured":
-                state = "unknown"
-            elif peer == "peer adjacency formed ok" and alive and consistent and links_up and members_up:
-                state = "ok"
-            else:
-                # A configured vPC domain without a formed, consistent peer or with a failed member is not redundant.
-                state = "degraded"
             entry = {"kind": "vpc", "state": state, "read_ids": ["vpc_status"]}
+            if used:
+                entry["read_ids"].append("vpc_peer_keepalive")
             role = summary.get("role")
             if role and role.lower() not in {"none established"}:
                 entry["role"] = role

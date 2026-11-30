@@ -2,7 +2,7 @@
 
 Same shape as the Cisco/Arista adapters.  The tested combination is model ``ex9214`` (vJunos-switch) with Junos
 ``26.2R1.7`` (``tests/fixtures/real/juniper_junos_els/vjunosswitch_26.2R1.7/version.txt``); another model or
-release is read too and reported as ``firmware_support`` ``untested`` with a warning (startup).  The model is read
+release is read too and reported as ``firmware_support`` ``untested`` with a warning.  The model is read
 only from the ``Model:`` line and the release only from the ``Junos:`` line of ``show version``, each of which
 must occur exactly once.
 

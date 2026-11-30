@@ -1,8 +1,8 @@
-"""1.0.13 A1-S FortiOS tables (system dhcp server, system dhcp server/ip-range, system dns, log syslogd setting).
+"""FortiOS tables (system dhcp server, system dhcp server/ip-range, system dns, log syslogd setting).
 
 Registered in fortios_tables.MODULES as TABLES = {table: TableHooks(...)}. The shared code (engine, execute,
 exec_fortios, fortios) plans, renders, reads back and returns the changes; this module adds what is particular to the
-services (design A, sections 1-3):
+services:
 
 - the attributes Admin never manages (excluded): DDNS with its TSIG key, DHCP options, VCI matching, TFTP and boot
   file of a DHCP server; DNS over TLS/HTTPS, its certificate and host name, FQDN cache, source address of DNS; syslog
@@ -14,7 +14,11 @@ services (design A, sections 1-3):
   network, broadcast, interface nor gateway address, overlaps no other range on that interface and no VIP or IP pool
   address (fortios_dhcp_range_conflict);
 - a DHCP server is deleted only disabled and without ranges or reservations; the last range of an enabled server is
-  never deleted (fortios_dhcp_server_in_use);
+  never deleted (fortios_dhcp_server_in_use), except by the undo of the create of that first range while the
+  configuration outside it (the other ranges too) equals the state before the create, which returns the server without
+  ranges it was before;
+- syslog is changed from a disabled state only while the whole show omits its section: a disabled syslog keeps its
+  server hidden (show, show full-configuration and get omit it) and the whole show then lists the empty section;
 - endpoint_impact (the key, "-" for a singleton) for every change of an enabled DHCP server or of its ranges, for
   enabling or disabling a server, for every change of the DNS servers, for disabling syslog or moving the target of an
   enabled syslog: its server, port or transport mode (fortios_service_impact_required). The profile updates neither
@@ -33,7 +37,7 @@ import ipaddress
 
 from netops_admin import fortios
 from netops_admin.errors import Rejected
-from netops_admin.fortios_tables import TableHooks
+from netops_admin.fortios_tables import EXACT_UNDO, TableHooks
 
 SERVER = "system dhcp server"
 RANGE = "system dhcp server/ip-range"
@@ -146,7 +150,7 @@ def _nat_addresses(snapshot) -> list:
 
 
 def _check_range(snapshot, profile_server, server_state, server_id, rid, start, end) -> None:
-    """Design A 3: the range lies inside the client subnet of its server, holds no network, broadcast, interface or
+    """The range lies inside the client subnet of its server, holds no network, broadcast, interface or
     gateway address, overlaps no other range on the same interface and no VIP or IP pool address."""
     interface = (server_state or {}).get("interface", "")
     address, network = _interface(snapshot, interface)
@@ -275,8 +279,13 @@ def range_prechecks(snapshot, profile, op, key, before, after, protected, impact
     fortios.dhcp_server_protected(snapshot, state, state, protected)
     enabled = _enabled(server_profile, state)
     if op == "delete":
-        if enabled and set(_ranges(node)) == {rid}:
-            raise _refuse("range %s is the last address range of the enabled DHCP server %s" % (key, sid), IN_USE)
+        if enabled and set(_ranges(node)) == {rid} and undo != EXACT_UNDO:
+            # only the undo of the first range of an enabled server returns the server without ranges it had before,
+            # proved by the rest of the configuration (the other ranges too) equal to the state before the create;
+            # a last range left after another one was removed is never deleted
+            raise _refuse("range %s is the last address range of the enabled DHCP server %s%s" % (
+                key, sid, "; the configuration outside it differs from the state before its creation, so its undo"
+                " would not return the server to that state" if undo else ""), IN_USE)
     else:
         _check_range(snapshot, server_profile, state, sid, rid, _address(after.get("start-ip", "")),
                      _address(after.get("end-ip", "")))
@@ -311,10 +320,31 @@ def _tls(profile, state) -> bool:
     return _effective(profile, state, "mode") == "reliable" and (state or {}).get("enc-algorithm", "disable") != "disable"
 
 
+SYSLOG_DEFAULT_PORTS = {"udp": "514", "legacy-reliable": "601"}
+
+
 def syslog_prechecks(snapshot, profile, op, key, before, after, protected, impact, undo) -> list:
     for state in (before, after):
         if _tls(profile, state):
             raise _refuse("log syslogd setting sends over TLS, which Admin does not manage", SCOPE)
+    if not _enabled(profile, before) and snapshot.root.sub.get(SYSLOG) is not None:
+        # measured on FortiGate-60F 7.6.8 (2026-11-25): a disabled syslog keeps its server without showing it (show,
+        # show full-configuration and get print none of it) and the whole show still prints the empty section, which it
+        # omits only while every attribute holds its default; a change would overwrite the hidden values and its undo
+        # could not restore them, so it is planned only from the defaults (an undo too)
+        raise _refuse("log syslogd setting is disabled but the whole show still lists its section: FortiOS keeps"
+                      " values it does not show while disabled, which a change would overwrite and its undo could not"
+                      " restore; remove them on the device first", SCOPE)
+    for state in (before, after):
+        # measured on FortiGate-60F 7.6.8: with a port other than the default of the mode, every end of the section
+        # (a facility change too) asks "Confirm to use port N instead? (y/n)", and any other answer sets the default
+        # port; an Admin write does not answer it, so no change is planned while such a port is shown
+        mode = str(_effective(profile, state, "mode") or "udp")
+        port = str(_effective(profile, state, "port") or "")
+        if mode in SYSLOG_DEFAULT_PORTS and port and port != SYSLOG_DEFAULT_PORTS[mode]:
+            raise _refuse("log syslogd setting uses port %s, not the default %s of mode %s: FortiOS asks to confirm"
+                          " that port on every change of the section, which an Admin write does not answer"
+                          % (port, SYSLOG_DEFAULT_PORTS[mode], mode), SCOPE)
     source = (after or {}).get("source-ip")
     if source and source != "0.0.0.0" and source != (before or {}).get("source-ip"):
         owners = [name for name, entry in (snapshot.entries(fortios.INTERFACE_TABLE) or {}).items()
@@ -330,18 +360,42 @@ def syslog_prechecks(snapshot, profile, op, key, before, after, protected, impac
     if was and (disabled or moved) and impact is None and not undo:
         raise _refuse("the change stops or moves the active syslog target (%s); endpoint_impact naming the key - is"
                       " required" % (", ".join(moved) or "status"), IMPACT)
+    if _enabled(profile, after) and not _effective(profile, after, "server"):
+        # measured: enabling without a server ends in "Attribute 'server' MUST be set." (Return code -1)
+        raise _refuse("log syslogd setting is enabled only with a server", SCOPE)
+    hidden = sorted(name for name in (after or {}) if name != "status"
+                    and str(after[name]) != str(_effective(profile, None, name) or ""))
+    if not _enabled(profile, after) and hidden:
+        # measured: while syslog is disabled, show omits the other attributes, a set or an unset of one is refused
+        # (command parse error, Return code -61) and the values stay stored for the next enable
+        raise _refuse("while log syslogd setting is disabled FortiOS neither shows nor takes %s; disable it together"
+                      " with removing them" % ", ".join(hidden), SCOPE)
     return []
 
 
+def render_syslog(profile, op, key, assign, remove):
+    """The update of log syslogd setting in the order FortiOS 7.6.8 takes it (measured): while the section is disabled
+    no other attribute is set or unset, so an enable comes first and a disable last, after the removals."""
+    if op != "update":
+        return None
+    assign = dict(assign)
+    status = assign.pop("status", None)
+    body = (["    set %s %s" % (name, fortios._value(profile, name, assign[name])) for name in sorted(assign)]
+            + ["    unset %s" % name for name in sorted(remove)])
+    first = ["    set status %s" % fortios._value(profile, "status", status)] if status == "enable" else []
+    last = ["    set status %s" % fortios._value(profile, "status", status)] if status not in (None, "enable") else []
+    return ["config " + SYSLOG] + first + body + last + ["end"]
+
+
 TABLES = {
-    SERVER: TableHooks(SERVER, rest_path="system.dhcp/server", rest_key="id", rest_permission="netgrp",
+    SERVER: TableHooks(SERVER, changeset_step=True, rest_path="system.dhcp/server", rest_key="id", rest_permission="netgrp",
                        child_sections=CHILDREN, impact=True, excluded=DHCP_EXCLUDED, excluded_check=server_scope,
                        prechecks=server_prechecks, **SERVICE),
-    RANGE: TableHooks(RANGE, kind="nested", parent=(SERVER, "ip-range"), rest_path="system.dhcp/server",
+    RANGE: TableHooks(RANGE, changeset_step=True, kind="nested", parent=(SERVER, "ip-range"), rest_path="system.dhcp/server",
                       rest_key="id", rest_permission="netgrp", impact=True, excluded=DHCP_EXCLUDED,
                       excluded_check=range_scope, prechecks=range_prechecks, **SERVICE),
-    DNS: TableHooks(DNS, kind="singleton", rest_permission="sysgrp", impact=True, excluded=DNS_EXCLUDED,
+    DNS: TableHooks(DNS, changeset_step=True, kind="singleton", rest_permission="sysgrp", impact=True, excluded=DNS_EXCLUDED,
                     excluded_check=dns_scope, prechecks=dns_prechecks, **SERVICE),
-    SYSLOG: TableHooks(SYSLOG, kind="singleton", rest_permission="loggrp", impact=True, excluded=SYSLOG_EXCLUDED,
-                       prechecks=syslog_prechecks, **SERVICE),
+    SYSLOG: TableHooks(SYSLOG, changeset_step=True, kind="singleton", rest_permission="loggrp", impact=True, excluded=SYSLOG_EXCLUDED,
+                       prechecks=syslog_prechecks, render=render_syslog, omitted_at_defaults=True, **SERVICE),
 }

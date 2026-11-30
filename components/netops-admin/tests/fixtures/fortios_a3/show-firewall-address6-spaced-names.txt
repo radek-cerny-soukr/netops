@@ -1,0 +1,18 @@
+config firewall address6
+    edit "all"
+        set uuid 00000000-0000-4000-8000-00005e005301
+    next
+    edit "none"
+        set uuid 00000000-0000-4000-8000-00005e005302
+        set ip6 ::/128
+    next
+    edit "netops a3s a"
+        set uuid 00000000-0000-4000-8000-000000005103
+        set ip6 2001:db8:5a1::/64
+        set comment "netops A3 test"
+    next
+    edit "netops-a3s-b"
+        set uuid 00000000-0000-4000-8000-000000005104
+        set ip6 2001:db8:5a1:1::/64
+    next
+end

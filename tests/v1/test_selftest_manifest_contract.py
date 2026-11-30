@@ -16,6 +16,7 @@ HELPER_TOOLS = {
     "switch_read", "locate_endpoint", "vpc_compare", "config_read", "config_diff", "triage_slb", "triage_health", "triage_port", "triage_routing", "triage_vpn",
     "triage_nxos_path", "network_overview",
     "wifi_triage", "wifi_clients", "wifi_aps_live", "wifi_rogue", "triage_flow", "fortiswitch_overview", "firewall_policy_hits",
+    "history_capture", "history_changes", "client_inventory", "topology", "config_backup", "config_drift",
 }
 
 
@@ -25,14 +26,20 @@ class SelftestManifestContract(unittest.IsolatedAsyncioTestCase):
         with contextlib.redirect_stdout(output):
             self.assertEqual(await cli.selftest(), 0)
         value = json.loads(output.getvalue())
-        self.assertEqual(value["version"], "1.0.13")
+        self.assertEqual(value["version"], "1.0.14")
         roles = value["roles"]
         self.assertEqual(set(roles), {"helper", "auditor", "admin"})
         self.assertEqual(set(roles["helper"]["names"]), HELPER_TOOLS)
-        for role, count in (("helper", 32), ("auditor", 8), ("admin", 10)):
+        from netops_admin import changeset, mcp_server as admin_server
+        admin_names = set(admin_server.TOOL_NAMES)
+        if changeset.implementation() is not None:
+            admin_names.update(changeset.TOOL_NAMES)
+        self.assertEqual(set(roles["admin"]["names"]), admin_names)
+        for role, count in (("helper", 38), ("auditor", 8), ("admin", len(admin_names))):
             self.assertEqual(roles[role]["tools"], count)
             self.assertEqual(len(roles[role]["names"]), count)
             self.assertEqual(len(set(roles[role]["names"])), count)
+        self.assertEqual(sum(role["tools"] for role in roles.values()), 46 + len(admin_names))
         return value
 
     async def test_shipped_manifest_matches_documented_helper_tools(self):

@@ -365,6 +365,12 @@ QUERIES: dict[str, Query] = {
         "Summarize Extreme Discovery Protocol neighbors.",
         high_volume=True,
     ),
+    "edp_ports": Query(
+        "show edp ports all",
+        NO_SLOTS,
+        "Show Extreme Discovery Protocol adjacencies of all ports.",
+        high_volume=True,
+    ),
 }
 
 

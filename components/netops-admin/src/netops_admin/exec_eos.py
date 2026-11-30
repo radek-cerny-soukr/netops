@@ -22,7 +22,7 @@ import ipaddress
 import json
 import re
 
-from netops_admin import eos, eos_acl, eos_bgp, eos_clear, eos_dhcp, eos_l2, eos_l3, eos_routing, eos_services
+from netops_admin import endpoint_neighbors, eos, eos_acl, eos_bgp, eos_clear, eos_dhcp, eos_l2, eos_l3, eos_routing, eos_services, oneshot
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
 
@@ -39,7 +39,17 @@ QUERY_SSH_SESSIONS = "show users detail | json"
 QUERY_SSH_STATUS = "show management ssh"
 ADDRESSING = re.compile(r"^(?:(?:ip|ipv6) (?:address|virtual-router address) (?:virtual )?([^ ]+)"
                         r"|ipv6 enable$|ip unnumbered )")
+VRF_INSTANCE = re.compile(r"vrf instance (\S+)")
+NO_SSH_VRF = re.compile(r"% VRF (\S+) not found under SSH management at line 1")
 SSHD_STATUS = re.compile(r"SSHD status for (?:VRF (\S+)|(\S+) VRF)(?:: | is )(enabled|disabled)")
+TARGETED_SSH_STATUS = re.compile(
+    r"User certificate authentication methods: [^\n]+\n"
+    r"SSHD status for VRF (\S+): (enabled|disabled)\n"
+    r"SSH connection limit: \d+\n"
+    r"SSH per host connection limit: \d+\n"
+    r"FIPS status: (?:enabled|disabled)\n"
+    r"eAPI subsystem: (?:enabled|disabled)"
+)
 FIRED = ("CONFIG_SESSION_COMMIT_TIMER_TIMEDOUT", "CONFIG_SESSION_COMMIT_REVERTED")
 CONFIRMED = "CONFIG_SESSION_COMMIT_TIMER_COMPLETED"
 FIRING_OBSERVED = True
@@ -202,33 +212,61 @@ def _ssh_sources(access, *, query=None):
     return set().union(*peers.values()), bool(peers[access.credential.login])
 
 
-def _ssh_vrfs(access, *, text=None):
-    if text is None:
-        try:
-            text = access.query(QUERY_SSH_STATUS)
-        except Exception:
-            raise eos.unreadable("SSH status by VRF") from None
-    enabled = set()
-    found = False
+def snapshot_vrfs(snapshot) -> set:
+    """The VRFs other than default that the snapshot names: the vrf line of an interface and vrf instance."""
+    names = {_interface_addressing(snapshot.interface_lines(name))[0] for name in snapshot.interfaces}
+    names.update(match[1] for line in snapshot.lines if (match := VRF_INSTANCE.fullmatch(line.strip())))
+    return names - {"default"}
+
+
+def _ssh_statuses(text) -> dict:
+    statuses = {}
     for line in text.splitlines():
+        line = line.strip()
         if line.startswith("SSHD status"):
-            match = SSHD_STATUS.fullmatch(line.strip())
+            match = SSHD_STATUS.fullmatch(line)
             if not match:
                 raise eos.unreadable("SSH status by VRF")
-            found = True
-            if match[3] == "enabled":
-                name = match[1] or match[2]
-                enabled.add("default" if name == "Default" else name)
-    if not found:
-        raise eos.unreadable("SSH status by VRF")
-    return enabled
+            name = match[1] or match[2]
+            name = "default" if name == "Default" else name
+            enabled = match[3] == "enabled"
+            if name in statuses and statuses[name] != enabled:
+                raise eos.unreadable("SSH status by VRF")
+            statuses[name] = enabled
+    return statuses
+
+
+def _ssh_vrfs(access, *, text=None, vrfs=()):
+    """The VRFs in which SSH is enabled. cEOSLab 4.36.1F prints only the default VRF in show management ssh and the
+    state of another VRF only in show management ssh vrf NAME. Every required VRF left out of the first answer
+    needs its own read. A named VRF without an SSH block returns the captured exit status 1 and error line."""
+    try:
+        statuses = _ssh_statuses(access.query(QUERY_SSH_STATUS) if text is None else text)
+        if not statuses:
+            raise eos.unreadable("SSH status by VRF")
+        for name in sorted((set(vrfs) | {"default"}) - statuses.keys()):
+            status, answer = access.query_status(QUERY_SSH_STATUS + " vrf " + name)
+            answer = answer.replace("\r\n", "\n").rstrip("\n")
+            shown = TARGETED_SSH_STATUS.fullmatch(answer)
+            missing = NO_SSH_VRF.fullmatch(answer)
+            if status == 0 and shown and shown[1] == name:
+                statuses[name] = shown[2] == "enabled"
+            elif status == 1 and name != "default" and missing and missing[1] == name:
+                statuses[name] = False
+            else:
+                raise eos.unreadable("SSH status by VRF")
+    except Rejected:
+        raise
+    except Exception:
+        raise eos.unreadable("SSH status by VRF") from None
+    return {name for name, enabled in statuses.items() if enabled}
 
 
 def _management_svi(access, device, snapshot, vlan):
     svi_vrf, addressed, svi_addresses = _interface_addressing(snapshot.interface_lines("Vlan" + vlan))
     if not addressed:
         return False
-    ssh_vrfs = _ssh_vrfs(access)
+    ssh_vrfs = _ssh_vrfs(access, vrfs=snapshot_vrfs(snapshot))
     if not ssh_vrfs:
         raise eos.unreadable("SSH status by VRF")
     mgmt_vrf, mgmt_addressed, mgmt_addresses = _interface_addressing(snapshot.interface_lines("Management0"))
@@ -274,28 +312,116 @@ def _management_svi(access, device, snapshot, vlan):
     raise eos.unreadable("SSH management path for VLAN %s" % vlan)
 
 
-def _cycle_management_precheck(access, device, key, snapshot_text):
-    shown = eos.switchport(access.query("show interfaces %s switchport" % key), key)
-    if shown["mode"] != "static access":
-        raise Rejected(["port %s is not a static access port" % key], reason_codes=["port_uplink"])
-    vlan = shown["access-vlan"]
+def _cycle_management_precheck(access, device, plan, snapshot_text, *, action):
+    key = plan["key"]
+    answer = access.query("show interfaces %s switchport" % key)
+    shown = eos.switchport(answer, key)
+    trunk = shown["mode"] != "static access"
+    if trunk and (not action or shown["mode"] not in ("trunk", "trunk phone")):
+        raise Rejected(["port %s has an unsupported switchport mode" % key], reason_codes=["port_uplink"])
+    neighbors = None
+    identities = []
+    if action and (trunk or plan.get("endpoint_impact") != key):
+        neighbors = _port_lldp_count(access.query, key)
+        if neighbors:
+            code = "port_uplink" if trunk else "port_lldp_neighbor"
+            identities = _confirm_lldp_endpoint(access.query, key, neighbors, code)
+            endpoint_neighbors.guard_switch(plan, neighbors, identities, code)
+    if trunk:
+        if neighbors != 1:
+            raise Rejected(["trunk port %s requires exactly one confirmed endpoint" % key], reason_codes=["port_uplink"])
     policy_vlans = {str(number) for number in (device.audit_policy or {}).get("management_vlans", ())}
-    if vlan in policy_vlans or _management_svi(access, device, eos.load(snapshot_text, None), vlan):
-        raise Rejected(["port %s carries VLAN %s on the management path" % (key, vlan)],
-                       reason_codes=["port_management_vlan"])
+    if trunk:
+        policy_vlans.update(str(number) for number in device.protected.get("vlan", ()))
+    snapshot = eos.load(snapshot_text, None)
+    vlans = {shown["access-vlan"], *eos.PHONE_VLAN.findall(answer)}
+    if trunk:
+        membership = eos.membership(answer, key)
+        if membership["mode"] == "trunk":
+            allowed = eos.vlan_numbers(membership["allowed-vlans"])
+            candidates = policy_vlans | {name[4:] for name in snapshot.interfaces if name.startswith("Vlan")}
+            vlans.update(vlan for vlan in candidates if vlan.isdecimal() and int(vlan) in allowed)
+            vlans.add(membership["native-vlan"])
+        elif "voice-vlan" not in membership:
+            raise eos.unreadable("phone VLAN")
+    for vlan in sorted(vlans):
+        if vlan in policy_vlans or _management_svi(access, device, snapshot, vlan):
+            raise Rejected(["port %s carries VLAN %s on the management path" % (key, vlan)],
+                           reason_codes=["port_management_vlan"])
+    return trunk, neighbors, identities
 
 
 def _cycle_prechecks(access, device, plan, snapshot_text, status):
     key = plan["key"]
+    action = bool(plan.get("oneshot"))
+    if action:
+        snapshot = eos.load(snapshot_text, None)
+        lines = snapshot.interface_lines(key)
+        if any(eos.LAG.match(line) for line in lines):
+            raise Rejected(["port %s is a member of a port-channel" % key], reason_codes=["port_lag_member"])
+        if (key == eos_l2.peer_settings(snapshot).get("peer-link")
+                or any(line.startswith("mlag ") for line in lines)):
+            raise Rejected(["port %s belongs to an MLAG" % key], reason_codes=["port_uplink"])
+        if oneshot.port_protected("eos", key, (device.audit_policy or {}).get("protected_ports", ())):
+            raise Rejected(["interface %s is protected by audit policy" % key], reason_codes=["port_protected"])
+        if status == "disabled":
+            raise Rejected(["port %s is administratively disabled" % key], reason_codes=["port_disabled"])
+        if status not in ("connected", "notconnect"):
+            raise eos.unreadable("interface status")
     if not status:
         raise eos.unreadable("interface status")
     try:
-        _cycle_management_precheck(access, device, key, snapshot_text)
+        trunk, neighbors, identities = _cycle_management_precheck(access, device, plan, snapshot_text, action=action)
     except Rejected as exc:
         if "unspecified_refusal" not in exc.reason_codes:
             raise
         raise eos.unreadable("switchport state") from None
+    if action and not trunk and any(eos.TRUNK.match(line) for line in lines):
+        raise Rejected(["port %s has trunk settings inconsistent with its mode" % key], reason_codes=["port_uplink"])
     plan["cycle_state"] = {"link": status}
+    return trunk, neighbors, identities
+
+
+def _lldp_endpoint_detail(text, key, count):
+    header = re.match(r"\s*Interface (\S+(?: \d[\d/]*)?) detected (\d+) LLDP neighbors?:[^\S\n]*\n", text)
+    if header is None or oneshot.port_name("eos", header[1]) != key.casefold() or int(header[2]) != count:
+        return None
+    blocks = re.split(r"(?m)^  Neighbor[ \t]+\S[^\n]*$", text[header.end():])
+    if (blocks[0].strip() or len(blocks) != count + 1
+            or re.search(r"(?im)^Interface .* detected |--more--", text[header.end():])):
+        return None
+    identities = [endpoint_neighbors.lldp_identity(block) for block in blocks[1:]]
+    return identities if all(identities) else None
+
+
+def _port_lldp_count(query, key):
+    return eos.lldp_rows(query(QUERY_LLDP)).count(eos.short_name(key))
+
+
+def lldp_detail_command(key):
+    """The interface detail that port_neighbors reads; port_neighbor_ages finds the same answer by it. The key of a
+    one-shot action is always EthernetN (eos.prechecks refuses any other interface name)."""
+    return "show lldp neighbors ethernet %s detail" % key.removeprefix("Ethernet")
+
+
+def _confirm_lldp_endpoint(query, key, count, code):
+    return endpoint_neighbors.read_confirmed(
+        query, lldp_detail_command(key),
+        lambda text: _lldp_endpoint_detail(text, key, count), key, code)
+
+
+def port_neighbors(query, key):
+    count = _port_lldp_count(query, key)
+    return count, _confirm_lldp_endpoint(query, key, count, "port_lldp_neighbor") if count else []
+
+
+LLDP_DETAIL_AGE = re.compile(r"(?m)^  Neighbor[ \t]+\S[^\n]*, age (\d+) seconds?[ \t]*\r?$")
+
+
+def port_neighbor_ages(answers, key):
+    """The age of each LLDP entry in the interface detail that port_neighbors read (age N seconds), or None."""
+    text = answers.get(lldp_detail_command(key))
+    return None if text is None else [int(age) for age in LLDP_DETAIL_AGE.findall(text)]
 
 
 def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_vlans=()) -> list:
@@ -321,10 +447,14 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_v
     if table not in ("interface", "vlan-membership", eos.BOUNCE_TABLE, eos.POE_TABLE):
         return []
     cycle = table in (eos.BOUNCE_TABLE, eos.POE_TABLE)
+    action = cycle and bool(plan.get("oneshot"))
+    trunk = False
+    neighbor_count = None
+    identities = []
     try:
         status = eos.status_row(access.query("show interfaces %s status" % key), key)
         if cycle:
-            _cycle_prechecks(access, device, plan, snapshot_text, status)
+            trunk, neighbor_count, identities = _cycle_prechecks(access, device, plan, snapshot_text, status)
     except Rejected:
         raise
     except Exception:
@@ -354,19 +484,22 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_v
     if not eos.disruptive(table, before, after):
         return []
     try:
-        lldp = eos.short_name(key) in eos.lldp_ports(access.query(QUERY_LLDP))
+        if neighbor_count is None:
+            neighbor_count = _port_lldp_count(access.query, key)
     except Rejected:
         raise
     except Exception:
         if cycle:
             raise eos.unreadable("LLDP neighbor list") from None
         raise
-    if lldp and not impact:
+    lldp = bool(neighbor_count)
+    if lldp and not action and not impact:
         raise Rejected(["port %s has an LLDP neighbor (uplink or managed device); the change is refused" % key],
                        reason_codes=["port_lldp_neighbor"])
     try:
-        macs = eos.learned_macs(access.query("show mac address-table interface %s" % key))
-        if cycle and status == "connected" and lldp and macs:
+        mac_text = access.query("show mac address-table interface %s" % key)
+        macs = eos.learned_macs(mac_text)
+        if cycle and status == "connected" and lldp and (action or macs):
             connected = eos.connected_ports(access.query("show interfaces status"))
             if eos.short_name(key) not in connected:
                 raise eos.unreadable("connected interfaces")
@@ -379,22 +512,33 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_v
         if cycle:
             raise eos.unreadable("MAC address table or connected interfaces") from None
         raise
+    if action and lldp and not identities:
+        identities = _confirm_lldp_endpoint(access.query, key, neighbor_count, "port_lldp_neighbor")
+        endpoint_neighbors.guard_switch(plan, neighbor_count, identities, "port_lldp_neighbor")
+    endpoint_neighbors.bind(plan, identities)
     if cycle:
         plan["cycle_state"].update(lldp=str(lldp), learned_macs=str(macs))
+    if action and not impact and (lldp or trunk):
+        raise Rejected(["port %s requires endpoint_impact naming the port" % key],
+                       reason_codes=["endpoint_impact_required"])
     if macs and not impact:
         raise Rejected(["port %s has learned MAC addresses; changing a port in use is refused" % key],
                        reason_codes=["port_learned_mac"])
+    if plan.get("oneshot") and not impact and (status == "connected" or table == eos.POE_TABLE):
+        raise Rejected(["the active port requires endpoint_impact naming %s" % key],
+                       reason_codes=["endpoint_impact_required"])
     plan["prechecks"].append(("endpoint impact explicitly accepted on %s (MACs %d, LLDP neighbor %s); traffic, phone "
                               "or AP connectivity may be interrupted" % (key, macs, lldp)) if impact else
                              "port %s has no LLDP neighbor and no learned MAC address" % key)
     return []
 
 
-def poe_answer(access, key: str) -> dict:
+def poe_answer(access, key: str, *, check=False) -> dict:
     """eos port maintenance (E06/E07): show poe interface N of the write account (Privileged EXEC in the Arista EOS manual); a switch
     without PoE hardware answers "% Unavailable command (not supported on this hardware platform)" (measured)."""
     try:
-        status, text = access.query_status("show poe interface %s" % key)
+        command = "show poe interface %s" % key
+        status, text = (access.check_query_status if check else access.query_status)(command)
     except Exception:
         raise Rejected(["the PoE answer about %s is unavailable" % key],
                        reason_codes=["poe_state_unreadable"]) from None
@@ -628,7 +772,9 @@ def observe(access, plan, *, before=False):
     if plan["table"] == eos.BOUNCE_TABLE:
         return {"admin-state": "disabled"} if link_state(access, key) == "disabled" else {}
     if plan["table"] == eos.POE_TABLE:
-        # show poe is Privileged EXEC (Arista EOS manual): only the write account reads the PoE state of the port
+        # PoE counters require Privileged EXEC. Also read the selected interface with the check account.
+        if plan.get("oneshot") and link_state(access, key) not in ("connected", "notconnect"):
+            return None
         return {"admin-state": "disabled"} if poe_answer(access, key)["configured"] == "disabled" else {}
     row = eos.description_row(access.check_query("show interfaces %s description" % key), key)
     status = eos.status_row(access.check_query("show interfaces %s status" % key), key)
@@ -760,7 +906,7 @@ def _l3_management(access, device, plan, snapshot):
     key, table = plan["key"], plan["table"]
     if table == eos_l3.VARP_MAC:
         return
-    vrfs = _ssh_vrfs(access)
+    vrfs = _ssh_vrfs(access, vrfs=snapshot_vrfs(snapshot))
     if table == eos_l3.ROUTING:
         if key in vrfs:
             raise Rejected(["IPv4/IPv6 forwarding is on the SSH management path"],
@@ -1159,7 +1305,7 @@ def _acl_management_interfaces(access, device, snapshot):
     literals = {_ip(target) for target in targets}
     vrfs = {vrf for ip in literals for _, vrf in local.get(ip, ())}
     if len(literals & local.keys()) != len(targets):
-        vrfs.update(_ssh_vrfs(access, text=_acl_query(access, QUERY_SSH_STATUS)))
+        vrfs.update(_ssh_vrfs(access, text=_acl_query(access, QUERY_SSH_STATUS), vrfs=snapshot_vrfs(snapshot)))
 
     sessions = _ssh_sources_by_account(access, query=lambda command: _acl_query(access, command))
     writer_peers = sessions[access.credential.login]
@@ -1664,7 +1810,8 @@ def _routing_management_routes(access, device, snapshot):
     """Find the paths from each SSH management VRF to the live NetOps source."""
     try:
         peers, writer_seen = _ssh_sources(access, query=lambda cmd: _routing_query(access, cmd, check=False))
-        vrfs = _ssh_vrfs(access, text=_routing_query(access, QUERY_SSH_STATUS, check=False))
+        vrfs = _ssh_vrfs(access, text=_routing_query(access, QUERY_SSH_STATUS, check=False),
+                         vrfs=snapshot_vrfs(snapshot))
     except Rejected as exc:
         if "eos_routing_read_timeout" in exc.reason_codes:
             raise

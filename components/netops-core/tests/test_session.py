@@ -460,7 +460,7 @@ def _parent_of(child):
     )
 
 
-def _pid_of(marker, seconds=5.0):
+def _pid_of(marker, seconds=50.0):
     deadline = time.monotonic() + seconds
     while True:
         try:
@@ -472,7 +472,7 @@ def _pid_of(marker, seconds=5.0):
         time.sleep(0.02)
 
 
-def _ended_within(pid, seconds=5.0):
+def _ended_within(pid, seconds=50.0):
     deadline = time.monotonic() + seconds
     while True:
         try:

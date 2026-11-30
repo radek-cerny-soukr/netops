@@ -45,7 +45,10 @@ def test_every_exos_output_is_fully_recognized(directory, table):
     result = t.parse('extreme_exos', table, query, (directory / (query + '.txt')).read_text())
     assert result['status'] == 'ok', result['unparsed']
     assert result['unparsed'] == [] and result['records']
-    assert set(result['records'][0]) == set(t.FIELDS[table])
+    first = result['records'][0]
+    if table == 'lldp_neighbor':
+        assert first['neighbor_port_subtype'] in (None, 'ifName')
+    assert set(first) == set(t.FIELDS[table])
 
 
 def exos_records(directory, table):
@@ -147,6 +150,23 @@ def test_every_exos_lacp_output_is_recognized_and_names_the_lag_master_port(dire
 
 # ---- the other operating systems: vendor documentation outputs -----------------------------
 
+@pytest.mark.parametrize('profile, arp_count, mac_count', [
+    ('arista_eos', 8, 9),
+    ('juniper_junos_els', 9, 10),
+])
+def test_qualification_replays_client_sources(profile, arp_count, mac_count):
+    directory = ROOT / 'real' / profile / 'qualification_20261127'
+    arp = t.parse(profile, 'neighbor_l3', 'arp_table', (directory / 'arp_table.out').read_text())
+    mac = t.parse(profile, 'mac_entry', 'mac_table', (directory / 'mac_table.out').read_text())
+    assert arp['ok'] and len(arp['records']) == arp_count
+    assert mac['ok'] and len(mac['records']) == mac_count
+    assert arp['unparsed'] == mac['unparsed'] == []
+    fdb_macs = {row['mac'] for row in mac['records']}
+    arp_macs = {row['mac'] for row in arp['records']}
+    assert len(fdb_macs) == 7
+    assert len(fdb_macs | arp_macs) == 9
+
+
 # Documentation outputs that feed no normalized table: arista_eos/mlag_interfaces is summarized by
 # switch_mlag_eos_interfaces (tests/test_switch_mlag_eos_interfaces*.py), not by tables.parse.
 NO_TABLE_DOCS = {('arista_eos', 'mlag_interfaces')}
@@ -227,6 +247,26 @@ def test_ios_vlan_brief_continuation_lines_extend_the_ports():
                                  'GigabitEthernet1/0/10', 'GigabitEthernet1/0/11']
     # show vlan brief alone cannot establish absence of trunk members.
     assert rows[30]['name'] == 'Quarantine VLAN' and rows[30]['ports'] is None
+
+
+def test_eos_bgp_summary_counts_received_prefixes():
+    result = parse('arista_eos', 'bgp_peer',
+                   'Neighbor V AS MsgRcvd MsgSent InQ OutQ Up/Down State PfxRcd PfxAcc PfxAdv\n'
+                   '192.0.2.1 4 65002 42 43 0 0 00:12:00 Estab 7 5 3\n')
+    assert result['status'] == 'ok' and not result['unparsed']
+    peer, = result['records']
+    assert peer['prefixes'] == 7
+
+
+def test_exos_static_sharing_without_current_master_does_not_add_a_member():
+    malformed = '20          STATIC 1 L2 - 21 Y A 0'
+    result = parse('extreme_exos', 'lag',
+                   '10 10 STATIC 1 L2 - 10 Y A 0\n'
+                   f'{malformed}\nNumber of load sharing trunks: 2\n')
+    group, = result['records']
+    assert group['members'] == [{'port': '10', 'state': 'bundled'}]
+    assert {'line': 2, 'text': malformed} in result['unparsed']
+    assert not result['coverage']['complete']
 
 
 def test_documented_routing_peers_port_channels_and_spanning_tree():
@@ -489,6 +529,58 @@ def test_nxos_without_a_feature_the_command_is_unsupported_and_a_denied_role_is_
 def test_nxos_lldp_detail_has_the_management_port_neighbour_only():
     (row,) = lab_records('cisco_nxos', NXOS, 'lldp_neighbor', 'lldp_neighbors')
     assert row['local_port'] == 'mgmt0' and row['capabilities'] == 'R' and row['management_ip'] and row['neighbor_port'] == 'Et0/0'     # the data link prints no LLDP neighbour on 9300v
+
+
+LIVE_CISCO = json.loads((ROOT / 'cisco_live_20261125/captures.json').read_text())
+
+
+def live_lldp(profile, key, edit=lambda text: text):
+    result = t.parse(profile, 'lldp_neighbor', 'lldp_neighbors', edit(LIVE_CISCO[key]['output']))
+    return result, [row['management_ip'] for row in result['records']]
+
+
+def test_cisco_lldp_ipv6_management_address_is_reported_without_an_ipv4_one():
+    """Live IOSv and NX-OS LLDP detail (2026-11-25). IPv4 stays the management address where both are advertised;
+    an IPv6-only neighbour (derived: the `IP:` / `Management Address:` line removed) reports its IPv6 address in
+    compressed form instead of null."""
+    ios, nxos = 'cisco_ios/lldp_neighbors/iosv_15.9.3M12_live', 'cisco_nxos/lldp_neighbors/nexus9300v_9.3.12_live'
+    result, addresses = live_lldp('cisco_ios', ios)
+    assert result['status'] == 'ok' and not result['unparsed']
+    assert addresses == [None, '192.0.2.2', '192.0.2.2', '198.51.100.55', '198.51.100.57', '198.51.100.58',
+                         '203.0.113.7', '203.0.113.254', None]
+    assert result['records'][4]['management_ips'] == ['198.51.100.57', '2001:db8:1::7']
+    result, addresses = live_lldp('cisco_ios', ios, lambda text: text.replace('    IP: 198.51.100.57\n', ''))
+    assert result['status'] == 'ok' and addresses[4] == '2001:db8:1::7'      # printed as 2001:DB8:1::7
+    result, addresses = live_lldp('cisco_nxos', nxos)
+    assert result['status'] == 'ok' and not result['unparsed'] and addresses == ['198.51.100.51']
+    assert result['records'][0]['management_ips'] == ['198.51.100.51', '2001:db8:1::1']
+    result, addresses = live_lldp('cisco_nxos', nxos,
+                                  lambda text: text.replace('Management Address: 198.51.100.51\n', ''))
+    assert result['status'] == 'ok' and addresses == ['2001:db8:1::1']
+
+
+@pytest.mark.parametrize('edit', [
+    lambda text: text.replace('Management Address IPV6: 2001:db8:1::1', 'Management Address IPV6: 2001:db8:1::zz'),
+    lambda text: text.replace('Management Address IPV6: 2001:db8:1::1', 'Management Address IPV6: 198.51.100.9'),
+], ids=['malformed', 'ipv4-in-ipv6-line'])
+def test_cisco_lldp_ipv6_value_is_never_dropped_silently(edit):
+    """Derived copies of the live NX-OS block with an invalid IPv6 value."""
+    result, addresses = live_lldp('cisco_nxos', 'cisco_nxos/lldp_neighbors/nexus9300v_9.3.12_live', edit)
+    assert result['status'] == 'unparsed' and len(result['unparsed']) == 1
+    assert 'Management Address IPV6' in result['unparsed'][0]['text']
+    assert addresses[0] in ('198.51.100.51', '2001:db8:1::1')
+
+
+def test_cisco_lldp_two_distinct_ipv6_addresses_are_complete():
+    def edit(text):
+        return text.replace('Management Address: 198.51.100.51\n', '').replace(
+            'Management Address IPV6: 2001:db8:1::1',
+            'Management Address IPV6: 2001:db8:1::1\nManagement Address IPV6: 2001:db8:1::2')
+
+    result, addresses = live_lldp('cisco_nxos', 'cisco_nxos/lldp_neighbors/nexus9300v_9.3.12_live', edit)
+    assert result['status'] == 'ok' and result['coverage']['complete'] and not result['unparsed']
+    assert addresses == ['2001:db8:1::1']
+    assert result['records'][0]['management_ips'] == ['2001:db8:1::1', '2001:db8:1::2']
 
 
 def test_nxos_static_mac_and_incomplete_arp_are_read_as_they_are_printed():

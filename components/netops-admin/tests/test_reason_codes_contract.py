@@ -115,13 +115,28 @@ CODE_PATTERNS = (
 
 
 def _source_codes() -> set:
+    """The reason codes of the Admin source, its subpackages (netops_admin.changeset) included, and the codes that
+    A-REG founded for the 1.0.14 groups (netops_admin.slots), which hold from the commit that founded them."""
+    from netops_admin import changeset, slots
+
     source = Path(execute.__file__).parent
-    codes = set()
-    for path in sorted(source.glob("*.py")):
+    codes = set(slots.REASON_CODES) | set(changeset.CODES)
+    for path in sorted(source.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
         for pattern in CODE_PATTERNS:
             codes.update(pattern.findall(text))
     return codes
+
+
+def test_the_source_scan_reaches_the_subpackages_and_the_slots():
+    from netops_admin import changeset, slots
+
+    assert (Path(changeset.__file__).parent / "__init__.py").is_file()
+    assert set(slots.REASON_CODES) <= _source_codes()
+    # a code of a subpackage is found by the patterns, not only through the catalogue
+    assert "changeset_input_invalid" in {code for path in Path(execute.__file__).parent.rglob("*.py")
+                                         if path.name == "cli.py"
+                                         for pattern in CODE_PATTERNS for code in pattern.findall(path.read_text())}
 
 
 def test_port_and_poe_refusals_carry_named_codes():
@@ -133,6 +148,10 @@ def test_the_version_gate_codes_are_gone_and_t1_has_its_technical_code():
     codes = _source_codes()
     assert "port_action_not_measured" not in codes
     assert "safeguard_no_rest_inverse" in codes
+    # Admin 1.0.14: no refusal for a missing live verification, an unverified build or the downstream-switch path
+    for removed in ("profile_not_measured", "fortios_sae_stability_unverified", "port_stp_root", "port_stp_unreadable",
+                    "port_upstream_path", "port_upstream_path_unreadable"):
+        assert removed not in codes, removed
 
 
 # Every reason code of the source has its row in docs/admin-configuration.md; a new code needs its row

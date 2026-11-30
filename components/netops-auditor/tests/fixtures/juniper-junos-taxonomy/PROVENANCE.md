@@ -15,3 +15,9 @@ The three files in each `../rules/juniper-junos.<area>.<check>/` directory are d
 The manufacturer URLs for the named examples are in the [Junos reference list](../../../docs/juniper-junos.md#references).
 
 Admin capture paths are relative to `components/netops-admin/tests/fixtures`, with versioned captures in `junos_26_2R1_7`. The tests also replay the existing redacted captures at those paths.
+
+## vJunos 26.2R1.7 live capture (`vjunos-26.2R1.7/`)
+
+`show-configuration-display-set.txt` was read by a `super-user` account on 2026-11-25. `interface-range.txt` is `show configuration interfaces | display set` after a temporary commit of two interface ranges (an access range in VLAN D20 by `member` and `member-range`, and a disabled range), with `show interfaces ... terse` and `show ethernet-switching interface ...` as operational proof; `rollback 1` and a second commit restored the configuration, whose `display set` hash matched before and after. Redaction as for the IOS capture.
+
+Follow-up regression replays use the recorded super-user and read-only authorization responses through SSH collection. The inserted NTP server is from the Admin Junos capture named above. Combinations with an explicit NTP disable, multiple native VLAN owners, a deactivated IRB unit, a loopback binding, alternate filter terms, STP, storm control and SSH options are derived. The original firewall term with `policer`, `count` and `accept` is in `show-configuration-display-set.txt`.

@@ -4,13 +4,15 @@ import datetime
 import ipaddress
 import re
 
-from netops_admin import exos, exos_acl, exos_g44, exos_g46, exos_services, membership
+from netops_admin import endpoint_neighbors, exos, exos_acl, exos_g44, exos_g46, exos_services, membership, oneshot
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
 
 TIMER_TOLERANCE_SECONDS = 10
 UNSAVED_MARKER = b"*"
+SEPARATE_SAVE = frozenset((exos_g44.JUMBO, exos_g44.PEER))
+RUNNING_ONLY = SEPARATE_SAVE.union(exos_services.TABLES)
 
 
 def prompt_spec(hostname: str, others=()) -> PromptSpec:
@@ -48,10 +50,10 @@ def accounts_check(access, device, snapshot_text) -> str:
 
 def prechecks(access, device, snapshot_text, spec, *, allow_unsaved=False) -> list:
     reasons = []
-    running = exos.switch_field(exos.IMAGE_VERSION, access.query(exos.QUERY_VERSION), "software version")
-    if running != device.firmware:
+    base, build = exos.image_versions(access.query(exos.QUERY_VERSION))
+    if device.firmware != base and (build is None or device.firmware != build):
         reasons.append("the switch runs %s, not the configured %s; update firmware in the Admin configuration"
-                       % (running, device.firmware))
+                       % (build or f"an unknown build of {base}", device.firmware))
     if not allow_unsaved and UNSAVED_MARKER in access.login_prefix(spec):
         reasons.append("the switch has unsaved configuration changes of someone else")
     return reasons
@@ -69,7 +71,13 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, undo=False) -> lis
         _link_prechecks(access, device, plan, snapshot_text, undo=undo)
     if plan["table"] in exos_g46.TABLES:
         _routing_prechecks(access, device, plan, snapshot_text)
-    if plan["table"] in ("ports", exos.BOUNCE_TABLE) and before.get("admin-state") != after.get("admin-state"):
+    if plan["table"] in exos_services.TABLES:
+        _service_vr_precheck(access, plan, before, after, snapshot_text)
+    if plan.get("oneshot"):
+        if plan["table"] == exos.POE_CYCLE_TABLE:
+            _poe_prechecks(access, device, plan, snapshot_text)
+        _port_prechecks(access, device, plan, snapshot_text)
+    elif plan["table"] in ("ports", exos.BOUNCE_TABLE) and before.get("admin-state") != after.get("admin-state"):
         _port_prechecks(access, device, plan, snapshot_text)
     elif plan["table"] == "inline-power":
         _poe_prechecks(access, device, plan, snapshot_text)
@@ -77,11 +85,15 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, undo=False) -> lis
         _vlan_port_prechecks(plan, before, after)
     if exos.plan_kind(before or None, after or None) != "rename" and exos.l3_changed(
             plan["table"], plan["predicted"]["before"], plan["predicted"]["after"]):
-        _l3_prechecks(access, device, plan, snapshot_text)
+        _l3_prechecks(access, plan, snapshot_text)
+    if plan["table"] in SEPARATE_SAVE:
+        plan["prechecks"].append("This change affects running configuration only. Saving requires a separate approved plan.")
     return []
 
 
 def observe_clear(access, table, target):
+    if target.vr is not None and target.vr.casefold() in {vr.casefold() for vr in exos.SYSTEM_VRS}:
+        _refuse_clear("%s is a system VR" % target.vr)
     try:
         text = access.check_query(target.read)
     except AccessError:
@@ -90,7 +102,7 @@ def observe_clear(access, table, target):
     return exos.clear_observation(table, target, text)
 
 
-# Review finding 1: counters that were 0 or small before the clear may count control traffic (ND, LLDP, ...) sent
+# Counters that were 0 or small before the clear may count control traffic (ND, LLDP, ...) sent
 # between the clear and the readback; a counter passes when it fell or stays within this tolerance.
 CLEAR_COUNTER_TOLERANCE_PACKETS = 64
 CLEAR_COUNTER_TOLERANCE_BYTES = CLEAR_COUNTER_TOLERANCE_PACKETS * 1522
@@ -120,8 +132,6 @@ def clear_prechecks(access, device, table, target, before, snapshot_text="") -> 
             ports.add(port)
     if target.key.casefold() in {value.casefold() for value in device.protected.get(table, ())}:
         _refuse_clear("%s is protected" % target.key)
-    if target.vr is not None and target.vr.casefold() in {vr.casefold() for vr in exos.SYSTEM_VRS}:
-        _refuse_clear("%s is a system VR" % target.vr)
     if target.scope == "vlan" and target.value.casefold() in vlans:
         _refuse_clear("VLAN %s is a management or protected VLAN" % target.value)
     learned = [row for row in before.get("entries", ()) if row["dynamic"]]
@@ -164,7 +174,7 @@ def _entry_order(entry):
 
 
 def clear_readback(plan, observed):
-    """Review finding 1: verify what the clear guarantees, not an idle table. The selected learned entries are gone
+    """Check that the selected learned entries are gone
     or learned again by live traffic (marked `relearned`), every static entry stays, and the readback stays in the
     scope of the target. Counters fall or stay within a small tolerance for control traffic.
     Returns (matches, readback)."""
@@ -186,15 +196,37 @@ def clear_readback(plan, observed):
     return scope and seen == kept, dict(observed, entries=entries)
 
 
-def _l3_prechecks(access, device, plan, snapshot_text) -> None:
-    """1.0.12 switch ip routing: a static route or a VLAN subnet never carries or takes the path of a session client. The VR of a
-    session comes from the route tables of the check account (every origin, dynamic routes included; review finding
-    2), read only when the plan holds a client address."""
-    snapshot = exos.Snapshot(snapshot_text, device.firmware)
+def _routing_vrs(access, snapshot) -> list[str]:
+    # VR-Control holds no user interface route and does not support show iproute.
+    return sorted(exos.verified_virtual_routers(access.check_query_status, snapshot) - {"VR-Control"})
+
+
+def _service_vr_precheck(access, plan, before, after, snapshot_text) -> None:
+    table = plan["table"]
+    if table in (exos_services.NTP_SERVER, exos_services.DNS, exos_services.SYSLOG):
+        names = {plan["key"].split("/", 1)[0]}
+    elif table == exos_services.NTP:
+        names = {plan["key"]}
+    elif table == exos_services.SNTP:
+        names = {state["vr"] for state in (before, after)}
+    else:
+        return
+    exos_services.check_service_vrs(access, table, names, snapshot=exos.load(snapshot_text, plan["firmware"]))
+
+
+def _l3_prechecks(access, plan, snapshot_text) -> None:
+    """A static route or a VLAN subnet never carries or takes the path of a session client. The VR of a
+    session comes from the route tables of the check account (including dynamic routes). These tables
+    are read only when the plan holds a client address."""
     try:
         clients = exos.session_addresses(access.query(exos.QUERY_SESSIONS))
     except (AccessError, Rejected) as exc:
         raise Rejected(["the session list cannot be read, so the session clients are unknown: %s" % exc],
+                       reason_codes=["port_management_interface"]) from None
+    try:
+        vr_names = _routing_vrs(access, exos.load(snapshot_text, plan["firmware"]))
+    except (AccessError, TimeoutError, Rejected):
+        raise Rejected(["the virtual-router inventory cannot be verified, so the VR of the session is unknown"],
                        reason_codes=["port_management_interface"]) from None
     tables = {}
 
@@ -203,12 +235,12 @@ def _l3_prechecks(access, device, plan, snapshot_text) -> None:
             try:
                 text = access.check_query("show iproute%s vr %s" % (" ipv6" if version == 6 else "", vr))
                 tables[vr, version] = exos.route_rows(text, version)
-            except (AccessError, Rejected) as exc:
+            except (AccessError, TimeoutError, Rejected) as exc:
                 raise Rejected(["the route table of %s cannot be read, so the VR of the session is unknown: %s"
                                 % (vr, exc)], reason_codes=["port_management_interface"]) from None
         return tables[vr, version]
 
-    reasons = exos.management_refusals(snapshot, plan["table"], plan["key"], plan["predicted"]["before"],
+    reasons = exos.management_refusals(vr_names, plan["table"], plan["key"], plan["predicted"]["before"],
                                        plan["predicted"]["after"], clients, route_rows)
     if reasons:
         raise Rejected(reasons, reason_codes=["port_management_interface"])
@@ -217,33 +249,58 @@ def _l3_prechecks(access, device, plan, snapshot_text) -> None:
 
 
 def _vlan_port_prechecks(plan, before, after) -> None:
-    """1.0.12 switch rest: every port named by a VLAN port plan is reported by the switch."""
+    """Every port named by a VLAN port plan is reported by the switch."""
     named = set()
     for state in (before, after):
         for attribute in exos.PORT_ATTRIBUTES:
             named.update((state.get(attribute) or "").split())
     missing = sorted(named.difference(plan["ports"]), key=exos.port_order)
     if missing:
-        raise Rejected(["port %s is not reported by the switch" % ",".join(missing)])
+        raise Rejected(["port %s is not reported by the switch" % ",".join(missing)],
+                       reason_codes=["port_usage_unreadable"])
     plan["prechecks"].append("ports %s are reported by the switch" % ",".join(sorted(named, key=exos.port_order)))
+
+
+def changeset_vlan_ports(access, plan, snapshot_text):
+    ports = plan["predicted"]["after"].get("tagged-ports", "").split()
+    if not ports:
+        return
+    snapshot = exos.Snapshot(snapshot_text, plan["firmware"])
+    snapshot.inventory = frozenset(plan["ports"])
+    _, members, _ = membership.model(snapshot)
+    for port in ports:
+        # The isolated trunk check applies to ports already carrying tagged VLANs.
+        if not members.get(port, {}).get("tagged"):
+            continue
+        try:
+            shown = exos.port_configuration(access.query(f"show ports {port} configuration no-refresh"), port,
+                                            summary_query=access.query)
+        except (AccessError, OSError, EOFError):
+            shown = None
+        if shown is None or shown["link_state"] not in ("ready", "active", "loopback"):
+            raise Rejected(["the affected port and link state could not be read"], reason_codes=["port_usage_unreadable"])
+        if shown["link_state"] in ("active", "loopback"):
+            raise Rejected(["port %s has an active link" % port], reason_codes=["port_uplink"])
 
 
 def _sides(plan) -> set:
     return set(plan["predicted"]["before"] or {}) | set(plan["predicted"]["after"] or {})
 
 
-def _management_path(access, snapshot, scope, vlan_names, *, whole_vlan=False, routing_origins=()) -> None:
+def _management_path(access, snapshot, scope, vlan_names, *, whole_vlan=False, routing_origins=(),
+                     check_sessions=False) -> None:
     """Find each SSH client's return path before allowing a potentially disruptive port change."""
     route_tables = {}
     known_vlans = {vlan.casefold() for vlan in snapshot.vlans} | {"default", exos.MANAGEMENT_VLAN.casefold()}
     try:
         clients = exos.session_addresses(access.query(exos.QUERY_SESSIONS))
+        if check_sessions:
+            clients.extend(exos.session_addresses(access.check_query(exos.QUERY_SESSIONS)))
+        vr_names = _routing_vrs(access, snapshot)
         for client in clients:
             reachable = False
             family = " ipv6" if client.version == 6 else ""
-            for vr in exos.routing_vrs(snapshot):
-                if not exos.VR_NAME.fullmatch(vr):
-                    raise ValueError("unrecognised virtual router name")
+            for vr in vr_names:
                 table = (vr, client.version)
                 if table not in route_tables:
                     route_tables[table] = exos.route_rows(access.check_query(f"show iproute{family} vr {vr}"),
@@ -308,31 +365,100 @@ def _port_membership(device, plan, snapshot_text):
     return snapshot, lag, members, names
 
 
+def port_configuration(query, key):
+    shown = exos.port_configuration(query(f"show ports {key} configuration no-refresh"), key, summary_query=query)
+    if shown is None or shown["link_state"] not in exos.LINK_STATES.values():
+        raise Rejected(["the affected port and link state could not be read"], reason_codes=["port_usage_unreadable"])
+    return shown
+
+
+def lldp_detail_command(key):
+    """The port detail that port_neighbors reads; port_neighbor_ages finds the same answer by it."""
+    return f"show lldp port {key} neighbors detailed"
+
+
+def _confirm_lldp_endpoints(query, key, count):
+    if not count:
+        return []
+    return endpoint_neighbors.read_confirmed(
+        query, lldp_detail_command(key),
+        lambda text: exos.lldp_endpoint_neighbors(text, key, count), key, "port_lldp_neighbor")
+
+
+def port_neighbors(query, key):
+    count = exos.lldp_neighbor_counts(query(exos.QUERY_LLDP)).get(key, 0)
+    return count, _confirm_lldp_endpoints(query, key, count)
+
+
+LLDP_DETAIL_AGE = re.compile(r"(?m)^  Neighbor: .+, age (\d+) seconds?[ \t]*\r?$")
+
+
+def port_neighbor_ages(answers, key):
+    """The age of each LLDP entry in the port detail that port_neighbors read (age N seconds), or None."""
+    text = answers.get(lldp_detail_command(key))
+    return None if text is None else [int(age) for age in LLDP_DETAIL_AGE.findall(text)]
+
+
 def _port_prechecks(access, device, plan, snapshot_text) -> None:
     key = plan["key"]
     impact = plan.get("endpoint_impact") == key
+    action = plan.get("oneshot")
     try:
-        shown = exos.port_configuration(access.query("show ports %s configuration no-refresh" % key), key)
+        shown = port_configuration(access.query, key)
     except AccessError:
         raise Rejected(["the port configuration could not be read"], reason_codes=["port_usage_unreadable"]) from None
-    if shown is None or shown["link_state"] not in exos.LINK_STATES.values():
-        raise Rejected(["the affected port and link state could not be read"], reason_codes=["port_usage_unreadable"])
     plan["prechecks"].append("port %s now: port state %s, link state %s"
                              % (key, shown["port_state"], shown["link_state"]))
     # Data port admin state changes check membership in either direction.
     snapshot, lag, members, names = _port_membership(device, plan, snapshot_text)
     scope = lag or {key}
+    tagged = bool(members.get(key, {}).get("tagged"))
+    if action:
+        if oneshot.port_protected("exos", key, (device.audit_policy or {}).get("protected_ports", ())):
+            raise Rejected(["port %s is protected by audit policy" % key], reason_codes=["port_protected"])
+        if lag:
+            raise Rejected(["port %s belongs to a link aggregation" % key], reason_codes=["port_lag_member"])
+        # A switch using MLAG can carry the peer path over an untagged VLAN.
+        if any(command.tokens[:2] in (("create", "mlag"), ("enable", "mlag"), ("configure", "mlag"))
+               for command in snapshot.commands):
+            raise Rejected(["the port cannot be ruled out as an MLAG port or peer path"],
+                           reason_codes=["port_uplink"])
+        if shown["port_state"] != "enabled" or shown["link_state"] == "loopback":
+            raise Rejected(["the port is not an enabled, ordinary data port"], reason_codes=["port_disabled"])
     try:
-        lldp = exos.lldp_ports(access.query(exos.QUERY_LLDP))
-        if key in lldp and not impact:
+        neighbors = exos.lldp_neighbor_counts(access.query(exos.QUERY_LLDP))
+        lldp = set(neighbors)
+        identities = []
+        if action:
+            count = neighbors.get(key, 0)
+            identities = _confirm_lldp_endpoints(access.query, key, count)
+        elif key in lldp and not impact:
             raise Rejected(["port %s has an LLDP neighbor (uplink or managed device); changing its admin state is refused" % key],
                            reason_codes=["port_lldp_neighbor"])
         fdb = exos.fdb_ports(access.query(exos.QUERY_FDB))
     except AccessError:
         raise Rejected(["LLDP neighbors or the forwarding database could not be read"],
                        reason_codes=["port_usage_unreadable"]) from None
+    link_up = shown["link_state"] == "active"
+    switch_code = "port_uplink" if tagged else "port_lldp_neighbor"
+    if action and not impact:
+        # Without consent the refusal names endpoint_impact before the management path check, as on the other
+        # platforms.
+        endpoint_neighbors.guard_switch(plan, count, identities, switch_code)
+        if link_up or key in lldp or tagged or key in fdb or plan["table"] == exos.POE_CYCLE_TABLE:
+            raise Rejected(["the active port requires endpoint_impact naming %s" % key],
+                           reason_codes=["endpoint_impact_required"])
+    if impact or action:
+        separate_check_path = bool(action and device.check_address and device.check_address != device.address)
+        _management_path(access, snapshot, scope, names, check_sessions=separate_check_path)
+    if action:
+        endpoint_neighbors.guard_switch(plan, count, identities, switch_code)
+        plan.setdefault("cycle_state", {}).update(link="up" if link_up else "down",
+                                                 lldp=str(key in lldp), learned_macs=str(key in fdb))
+        if tagged and count != 1:
+            raise Rejected(["tagged port %s requires exactly one LLDP endpoint neighbor" % key],
+                           reason_codes=["port_uplink"])
     if impact:
-        _management_path(access, snapshot, scope, names)
         plan["port_impact"] = {
             "tagged_vlans": ", ".join(sorted({name for port in scope for name in members.get(port, {}).get("tagged", ())})),
             "lag_ports": ", ".join(sorted(lag, key=exos.port_order)),
@@ -340,6 +466,7 @@ def _port_prechecks(access, device, plan, snapshot_text) -> None:
             "lldp": ", ".join(sorted(lldp & scope, key=exos.port_order)),
             "learned_macs": ", ".join(sorted(fdb & scope, key=exos.port_order)),
         }
+        endpoint_neighbors.bind(plan, identities)
     elif key in fdb:
         raise Rejected(["port %s has learned MAC addresses; changing the admin state of a port in use is refused" % key],
                        reason_codes=["port_learned_mac"])
@@ -379,7 +506,11 @@ def _poe_prechecks(access, device, plan, snapshot_text) -> None:
     if row["state"] == "disabled" and not (plan["predicted"]["before"] or {}).get("admin-state"):
         raise Rejected(["inline power of port %s is disabled (not delivering and not searching); a cycle is refused"
                         % key], reason_codes=["poe_disabled"])
-    if (plan["predicted"]["after"] or {}).get("admin-state") == "disabled":
+    if plan.get("oneshot"):
+        if row["state"] != "delivering":
+            raise Rejected(["the port does not power a device"], reason_codes=["poe_device_not_powered"])
+        plan["cycle_state"] = {"poe": row["state"]}
+    elif (plan["predicted"]["after"] or {}).get("admin-state") == "disabled":
         snapshot, lag, _members, names = _port_membership(device, plan, snapshot_text)
         if lag:
             raise Rejected(["port %s belongs to a link aggregation; interrupting inline power is refused" % key],
@@ -508,11 +639,11 @@ def observe(access, plan):
         return exos.shown_port(access.check_query("show ports %s information detail" % plan["key"]), plan["key"],
                                admin_state="admin-state" in _sides(plan),
                                description="description-string" in _sides(plan))
-    if plan["table"] == "inline-power":
+    if plan["table"] in exos.POE_TABLES:
         state = poe_state(access, plan["key"], check=True)
         return {"admin-state": "disabled"} if state["configured"] == "disabled" else {}
     if plan["table"] == exos.ROUTE_TABLE:
-        # 1.0.12 switch ip routing: the routes of the VR of the key (the list must be complete)
+        # the routes of the VR of the key (the list must be complete)
         vr, network = exos.route_key(plan["key"])
         text = access.check_query("show iproute%s vr %s" % (" ipv6" if network.version == 6 else "", vr))
         return exos.shown_route(text, plan["key"])
@@ -525,7 +656,7 @@ def observe(access, plan):
     predicted = plan.get("predicted") or {}
     kind = exos.plan_kind(predicted.get("before"), predicted.get("after"))
     if kind == "rename":
-        # 1.0.12 switch rest: exactly one of the two names exists, before and after the rename
+        # exactly one of the two names exists, before and after the rename
         names = (plan["predicted"]["before"][exos.RENAME], plan["predicted"]["after"][exos.RENAME])
         found = {name: state for name in names for state in [_shown_vlan(access, name, include_l3=False)]
                  if state is not None}
@@ -535,7 +666,7 @@ def observe(access, plan):
         name, state = found.popitem()
         state[exos.RENAME] = name
         return state
-    # Review finding 5: a plan with IP attributes reads the forwarding rows strictly
+    # A plan with IP attributes reads the forwarding rows strictly
     strict = exos.touches_l3("vlan", predicted.get("before"), predicted.get("after"))
     return _shown_vlan(access, plan["key"], ports=kind == "ports", strict_l3=strict,
                        include_l3=strict or plan.get("op") != "update")
@@ -545,12 +676,19 @@ def _shown_vlan(access, key, ports=False, strict_l3=False, include_l3=True):
     text = access.check_query("show vlan %s" % key)
     try:
         state = exos.shown_vlan(text, key, strict_l3=strict_l3, include_l3=include_l3)
-    except Rejected:
-        if "A number within the range of 1-4094 is expected." not in text:
+    except Rejected as exc:
+        if (exos.VLAN_STATE_UNREADABLE not in exc.reason_codes
+                and "A number within the range of 1-4094 is expected." not in text):
             raise
-        if exos.vlan_absent_from_list(access.check_query("show vlan"), key):
+        try:
+            listing = access.check_query("show vlan")
+        except (AccessError, OSError, EOFError):
+            raise Rejected(["the check account could not read the VLAN list"],
+                           reason_codes=[exos.VLAN_STATE_UNREADABLE]) from None
+        if exos.vlan_absent_from_list(listing, key):
             return None
-        raise Rejected(["the check account cannot establish the VLAN state"]) from None
+        raise Rejected(["the check account cannot establish the VLAN state"],
+                       reason_codes=[exos.VLAN_STATE_UNREADABLE]) from None
     if state is not None and ports:
         state.update(exos.shown_vlan_ports(text))
     return state
@@ -705,9 +843,16 @@ def _link_prechecks(access, device, plan, snapshot_text, *, undo=False):
         exos_g44.read_error("the EXOS link scope could not be read")
 
 
+def _link_readback(access, command):
+    status, answer = access.check_query_status(command)
+    if status != 0:
+        exos_g44.read_error("the EXOS check account could not complete %s" % command)
+    return answer
+
+
 def _link_mlag_prechecks(access, snapshot, table, key, scope, vlan_names, deleting_created_peer):
-    peers = exos_g44.peers_readback(access.check_query("show mlag peer"))
-    bindings = exos_g44.bindings_readback(access.check_query("show mlag ports"))
+    peers = exos_g44.peers_readback(_link_readback(access, "show mlag peer"))
+    bindings = exos_g44.bindings_readback(_link_readback(access, "show mlag ports"))
     if set(peers) != set(snapshot.entries(exos_g44.PEER)) or set(bindings) != set(snapshot.entries(exos_g44.BINDING)):
         exos_g44.read_error("the operational MLAG inventory differs from the configuration")
     if (scope if table != exos_g44.BINDING else scope - {key}).intersection(bindings):
@@ -747,7 +892,7 @@ def _observe_link(access, plan):
             return exos_g44.link_readback(access.check_query(f"show ports {key} configuration no-refresh"),
                                          access.check_query(f"show ports {key} information detail"), key)
         if table == exos_g44.JUMBO:
-            return _configured_link(access, plan) or {}
+            return exos_g44.jumbo_readback(_link_readback(access, "show ports information"), plan["ports"])
         if table == exos_g44.ELRP:
             return exos_g44.elrp_readback(access.check_query("show elrp"), key, frozenset(plan["ports"]))
         if table == exos_g44.LAG:
@@ -760,8 +905,8 @@ def _observe_link(access, plan):
             return exos_g44.stp_port_readback(access.check_query(command), access.check_query(command + " detail"),
                                              key, _configured_link(access, plan) or {})
         if table == exos_g44.BINDING:
-            return exos_g44.bindings_readback(access.check_query("show mlag ports")).get(key)
-        peers = exos_g44.peers_readback(access.check_query("show mlag peer"))
+            return exos_g44.bindings_readback(_link_readback(access, "show mlag ports")).get(key)
+        peers = exos_g44.peers_readback(_link_readback(access, "show mlag peer"))
         return peers[key][0] if key in peers else None
     except AccessError:
         exos_g44.read_error("the EXOS link state could not be read")

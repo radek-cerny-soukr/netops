@@ -96,23 +96,25 @@ class ServiceDevice(FakeEos):
         raise AssertionError(f"unexpected check query {command}")
 
 
-def test_shipped_unmeasured_profile_is_refused_before_device_access(tmp_path):
-    # 1.0.13: save, system services and the BGP neighbor were measured live; the MLAG peer profile is still disabled
+def test_unmeasured_profile_is_not_refused_for_its_missing_measurement(tmp_path, monkeypatch):
+    # Admin 1.0.14: a profile without live verification (here the MLAG peer profile marked unmeasured) is not
+    # refused with profile_not_measured; it is planned like a measured profile and writes nothing at preview.
+    from dataclasses import replace
+    shipped = execute.load_profiles()
+    unmeasured = {**shipped, ("eos", "mlag-peer"): replace(shipped[("eos", "mlag-peer")], measured=False,
+                                                           measured_evidence=())}
+    monkeypatch.setattr(execute, "load_profiles", lambda: unmeasured)
     device = ServiceDevice()
     runtime = make_runtime(tmp_path, device)
-
-    def unexpected_access(_device):
-        pytest.fail("the disabled profile must be refused before opening the transport")
-
-    runtime.access_factory = unexpected_access
     before = device.snapshot()
     change = request(op="update", table="mlag-peer", key="global", changes={"peer-address": "192.0.2.123"})
-    for call in (execute.preview, execute.apply):
-        with pytest.raises(Rejected) as caught:
-            call(runtime, DEVICE, change)
-        assert caught.value.reason_codes == ["profile_not_measured"]
+    try:
+        outcome = execute.preview(runtime, DEVICE, change)
+    except Rejected as exc:
+        outcome = {"result": "rejected", "reason_codes": exc.reason_codes, "reasons": exc.reasons}
+    assert "profile_not_measured" not in outcome.get("reason_codes", []), outcome
+    assert not any("not measured" in reason for reason in outcome.get("reasons", []))
     assert device.snapshot() == before and device.saves == 0
-    assert runtime.store.records() == []
 
 
 @pytest.mark.parametrize(("table", "key", "changes", "readback"), [
@@ -328,7 +330,7 @@ def test_save_with_disconnected_check_after_copy_is_blocked_and_never_repeated(t
     assert "synthetic private EOS diagnostic" not in repr(runtime.store.records())
 
 
-def test_firmware_warning_does_not_disable_service_or_save(tmp_path):
+def test_untested_firmware_does_not_disable_service_or_save(tmp_path):
     device = ServiceDevice()
     device.firmware = "4.36.2F"
     device.lines = [line.replace("EOS-4.36.1F", "EOS-4.36.2F") for line in device.lines]

@@ -78,7 +78,7 @@ def test_profiles_list_the_webhook_build():
     assert "webhook" in policy_profile.rollback_evidence
     address = profiles.find_profile("fortios", "firewall address", "8.0.2 build0251")
     assert profiles.firmware_support(address, "8.0.2 build0251")["status"] == "tested"
-    # STARTUP-1: the group is untested on 8.0.2 (a warning); 1.0.12 DHCP-DNS: DHCP has a REST inverse (nested path) there
+    # the group is untested on 8.0.2 (a warning); DHCP reservations have a REST inverse (nested path) there
     group = profiles.find_profile("fortios", "firewall addrgrp", "8.0.2 build0251")
     assert profiles.firmware_support(group, "8.0.2 build0251")["status"] == "untested"
     assert fortios.webhook_refusal(group, "8.0.2 build0251") is None
@@ -137,6 +137,35 @@ def test_firing_reverts_an_update_with_put(tmp_path):
     assert own_objects(device) == []
 
 
+def test_inspection_mode_update_and_undo_are_confirmed_on_8_0_2(tmp_path):
+    """I35 on 8.0.2: an update of inspection-mode installs the webhook safeguard with the REST inverse of the policy,
+    the apply and the undo end confirmed and no safeguard object is left."""
+    device = FakeFortiOSWebhook()
+    device.policies["1"].update(srcintf="port1", dstintf="port2", srcaddr="all", service="HTTP",
+                                schedule="always", action="accept", status="disable")
+    rt = runtime(tmp_path, device)
+    record = apply_approved(rt, "lab", policy(op="update", key="1", changes={"inspection-mode": "proxy"},
+                                              request_id="req-i35-mode-1"))
+    assert record["result"] == "confirmed" and device.policies["1"]["inspection-mode"] == "proxy"
+    assert "set action-type webhook" in lines(device)
+    back = execute.undo(rt, record["change_id"], "investigated")
+    assert back["result"] == "confirmed" and device.policies["1"].get("inspection-mode", "flow") == "flow"
+    assert own_objects(device) == [] and device.calls == []
+
+
+def test_firing_reverts_an_inspection_mode_update_with_put(tmp_path):
+    device = FakeFortiOSWebhook()
+    device.policies["1"].update(srcintf="port1", dstintf="port2", srcaddr="all", service="HTTP",
+                                schedule="always", action="accept", status="disable")
+    check_failure_after_change(device)
+    record = apply_approved(runtime(tmp_path, device), "lab",
+                            policy(op="update", key="1", changes={"inspection-mode": "proxy"}))
+    assert record["result"] == "reverted"
+    assert device.calls == [("put", "api/v2/cmdb/firewall/policy/1", 200)]
+    assert device.policies["1"].get("inspection-mode", "flow") == "flow"
+    assert own_objects(device) == []
+
+
 def test_firing_reverts_an_undo_of_create_with_post(tmp_path):
     device = FakeFortiOSWebhook()
     rt = runtime(tmp_path, device)
@@ -172,6 +201,20 @@ def test_token_never_reaches_audit_state_record_or_preview(tmp_path):
     for token in device.issued:
         assert all(token not in text for text in texts)
     assert "Bearer" not in stored_text(tmp_path)
+
+
+def test_the_management_ip_of_an_ha_member_holds_the_device_address(tmp_path):
+    """An HA member whose interface takes its address by DHCP shows only its management-ip in the snapshot (measured on
+    a FortiGate 80F pair with 8.0.2): that address holds the device address of the webhook safeguard."""
+    device = FakeFortiOSWebhook()
+    device.interface_lines = {"wan1": ["set mode dhcp", "set management-ip 192.0.2.1 255.255.255.0",
+                                       "set allowaccess ping https ssh"]}
+    record = apply_approved(runtime(tmp_path, device), "lab", policy())
+    assert record["result"] == "confirmed" and own_objects(device) == []
+    device = FakeFortiOSWebhook()
+    device.interface_lines = {"wan1": ["set mode dhcp", "set management-ip 192.0.2.1 255.255.255.0",
+                                       "set allowaccess ping ssh"]}
+    assert "needs https in allowaccess of interface wan1" in rejected(tmp_path / "no-https", device, policy())
 
 
 @pytest.mark.parametrize("change,expected", [
@@ -302,7 +345,7 @@ def test_rest_inverse_shapes_and_limits():
     with pytest.raises(Rejected) as caught:
         fortios.rest_inverse(policy_profile, "update", "7", big, "192.0.2.1")
     assert "request body limit" in " ".join(caught.value.reasons)
-    # 1.0.12 DHCP-DNS: a nested table is reached under its parent (paths read with GET on 7.6.8 and 8.0.2)
+    # a nested table is reached under its parent (paths read with GET on 7.6.8 and 8.0.2)
     dhcp = profiles.load_profiles()[("fortios", "system dhcp server/reserved-address")]
     assert fortios.rest_inverse(dhcp, "create", "3:2", fortios.render_delete(dhcp, "3:2"), "192.0.2.1") == {
         "method": "delete", "uri": "192.0.2.1/api/v2/cmdb/system.dhcp/server/3/reserved-address/2", "body": ""}
@@ -520,6 +563,72 @@ def test_device_access_answers_the_password_prompt_of_a_line_only_when_asked(ask
     assert shell.sent == sent
 
 
+class _ScriptedFortinetPty:
+    """The Core Fortinet session (its real frame reader and prompt rules) over a pipe that answers each input with the
+    bytes captured from FortiOS 8.0.2 build0251 on a FortiGate 80F HA member (2026-11-25)."""
+
+    def __init__(self, prompt, answers):
+        import os
+        import threading
+
+        from netops_core import session as core_session
+
+        shell = object.__new__(core_session._FortinetSession)
+        shell._cancelled = None
+        read_end, self._write_end = os.pipe()
+        os.set_blocking(read_end, False)
+        shell._fd, shell._platform, shell._limits = read_end, "fortios", (30.0, 30.0, 1 << 20, 4)
+        shell._command_lock, shell._closed, shell.seen_bytes = threading.Lock(), False, 0
+        shell._prompt_pattern = core_session._fortinet_prompt("fortios", b"fw-ha-a")
+        match = shell._prompt_pattern.fullmatch(prompt)
+        shell._accept_prompt(match)
+        shell.host = "192.0.2.1"
+
+        def alive():
+            # as the Core session: a closed session takes no command
+            if shell._closed:
+                raise core_session.SessionError("the session to %s is already closed" % shell.host)
+
+        shell._alive = alive
+        shell.close = lambda: setattr(shell, "_closed", True)
+        shell._write_input = self._answer
+        self.shell, self.answers, self.sent, self.prompt = shell, list(answers), [], prompt
+
+    def _answer(self, data, _deadline):
+        import os
+
+        self.sent.append(data)
+        if data == b"\n":
+            answer = b"\r\n" + self.prompt  # the empty probe line repeats the prompt
+        else:
+            answer = self.answers.pop(0)
+            if answer is None:
+                # the device ends the session before it answers this line (the answer is never read)
+                os.close(self._write_end)
+                return
+            self.prompt = answer.rpartition(b"\n")[2] or self.prompt
+        os.write(self._write_end, answer)
+
+
+@pytest.mark.parametrize(("command", "context", "answers", "after"), [
+    ("next", "netops-sg-0123456789ab-u",
+     [b"next\r\r\nPlease enter current administrator password: ",
+      b"\r\n\r\nfw-ha-a(Primary) (api-user) # "], "api-user"),
+    ('delete "netops-sg-0123456789ab-u"', "api-user",
+     [b'delete "netops-sg-0123456789ab-u"\r\r\nPlease enter current administrator password: ',
+      b"\r\n\r\nfw-ha-a(Primary) (api-user) # "], "api-user"),
+])
+def test_the_password_answer_ends_at_the_prompt_of_the_line_that_asked(command, context, answers, after):
+    """Measured live on FortiOS 8.0.2: after the password, the next of a new API user returns to (api-user). The answer
+    awaited the prompt of the object it left and timed out, so every webhook safeguard installation ended unknown with
+    the API user and its access profile left on the device."""
+    pty = _ScriptedFortinetPty(b"fw-ha-a(Primary) (%s) # " % context.encode(), answers)
+    handle = SimpleNamespace(credential=SimpleNamespace(use=lambda: "pw-value"))
+    reply = access.DeviceAccess._fortinet_password(handle, pty.shell, command, 3.0)
+    assert (reply.rc, reply.password, pty.shell.context) == (0, False, after)
+    assert pty.sent[:2] == [command.encode() + b"\n", b"pw-value\n"]
+
+
 def test_schema_prechecks_stay_cli_script():
     from netops_admin import exec_schema_fortios
     device = FakeFortiOSWebhook()
@@ -720,3 +829,176 @@ def test_webhook_identity_grants_only_the_group_for_the_measured_table(tmp_path,
     assert result == []
     installed = device.accprofiles[fortios.webhook_names(change_id)["accprofile"]]
     assert {name: value for name, value in installed.items() if value != "none"} == {group: "read-write"}
+
+
+# the password of the write account in the scripted sessions below (a synthetic value, no device holds it)
+SYNTHETIC_PASSWORD = "Synthetic-Secret-77"
+SG_USER, SG_PROFILE = "netops-sg-0123456789ab-u", "netops-sg-0123456789ab-p"
+
+
+def scripted_access(monkeypatch, *ptys, password=SYNTHETIC_PASSWORD):
+    """A DeviceAccess of the FortiOS write account whose Fortinet logins open the given scripted sessions in order
+    (the Core session with its real frame reader and prompt rules, see _ScriptedFortinetPty)."""
+    from contextlib import contextmanager
+
+    handle = access.DeviceAccess.__new__(access.DeviceAccess)
+    handle.device = SimpleNamespace(platform="fortios", name="lab", address="192.0.2.1")
+    handle.credential = SimpleNamespace(login="netops-rw", kind="password", use=lambda: password)
+    logins = list(ptys)
+
+    @contextmanager
+    def fortinet_session(_device, _credential, **_options):
+        yield logins.pop(0).shell
+
+    monkeypatch.setattr(access.session, "fortinet_session", fortinet_session)
+    return handle, logins
+
+
+def fragments(value, size=4):
+    return {value[index:index + size] for index in range(len(value) - size + 1)}
+
+
+@pytest.mark.parametrize("key_refused", [False, True])
+def test_key_header_sharing_a_password_fragment_keeps_the_webhook_and_secrets_safe(
+        tmp_path, monkeypatch, caplog, key_refused):
+    password = "W!" + "key:" + "z9?Q"
+
+    class Device(FakeFortiOSWebhook):
+        def generate_api_key(self, command, _spec):
+            answer = super().generate_api_key(command, _spec)
+            if key_refused:
+                answer += "Command fail. Return code -1\n"
+            pty = _ScriptedFortinetPty(b"fw-ha-a(Primary) # ", [
+                command.encode() + b"\r\r\nPlease enter current administrator password: ",
+                ("\n" + answer + "Echo: " + password + "\n").replace("\n", "\r\n").encode()
+                + b"fw-ha-a(Primary) # ",
+            ])
+            handle, _ = scripted_access(monkeypatch, pty, password=password)
+            try:
+                reply = handle.generate_api_key(command, exec_fortios.prompt_spec("fw-ha-a"))
+            except access.AccessError as error:
+                assert password not in str(error)
+                assert self.issued[-1] not in str(error)
+                raise
+            assert password not in reply and handle.last_answers == ()
+            return reply
+
+    device = Device()
+    record = apply_approved(runtime(tmp_path, device), "lab", policy())
+    assert record["result"] == ("reverted" if key_refused else "confirmed"), steps(record)
+    assert ("safeguard_not_verified" in steps(record)) is key_refused
+    assert ("9001" in device.policies) is not key_refused
+    assert own_objects(device) == []
+    assert len(device.issued) == 1
+    for output in (json.dumps(record), stored_text(tmp_path), caplog.text):
+        assert password not in output and device.issued[0] not in output
+        assert not fragments(password).intersection(fragments(output))
+
+
+def test_an_error_answer_to_the_password_never_carries_the_password_or_a_part_of_it(monkeypatch):
+    """Review r2 finding 10: after the password the device is back in the table and its error lines may repeat the
+    typed password or a part of it. The answer loses that text where Admin reads it: neither the AccessError (its text
+    goes to the journal and the audit as the problem of the installation) nor the answers of the lines hold it."""
+    pty = _ScriptedFortinetPty(b"fw-ha-a(Primary) # ", [
+        b"config system api-user\r\r\nfw-ha-a(Primary) (api-user) # ",
+        b'edit "%s"\r\r\nfw-ha-a(Primary) (%s) # ' % (SG_USER.encode(), SG_USER.encode()),
+        b"next\r\r\nPlease enter current administrator password: ",
+        b"\r\nnode_check_object fail! for password " + SYNTHETIC_PASSWORD.encode()
+        + b"\r\n\r\nvalue parse error before 'Secret-77'\r\nCommand fail. Return code -1\r\n\r\n"
+        + b"fw-ha-a(Primary) (api-user) # ",
+        b"abort\r\r\nfw-ha-a(Primary) # ",
+    ])
+    handle, _logins = scripted_access(monkeypatch, pty)
+    answered = []
+    handle.line_answered = lambda number, answer: answered.append(answer)
+    with handle.operation():
+        with pytest.raises(access.AccessError) as caught:
+            handle.apply(["config system api-user", 'edit "%s"' % SG_USER, ("password", "next"), "end"],
+                         exec_fortios.prompt_spec("fw-ha-a"))
+    assert [line for line in pty.sent if line != b"\n"][3] == SYNTHETIC_PASSWORD.encode() + b"\n"
+    assert "line 3" in str(caught.value) and "was refused by the device" in str(caught.value), str(caught.value)
+    assert "<redacted>" in handle.last_answers[2] and "Command fail" in handle.last_answers[2]
+    kept = [str(caught.value), *handle.last_answers, *answered]
+    assert not [part for text in kept for part in fragments(SYNTHETIC_PASSWORD) if part in text], kept
+
+
+def test_webhook_key_echo_is_redacted_from_write_answers_and_errors(monkeypatch):
+    token = b"x7Y6j2H9w4P8"
+    command = b'set value "Bearer ' + token + b'"'
+    pty = _ScriptedFortinetPty(b"fw-ha-a(Primary) # ", [
+        command + b"\r\r\naccepted\r\nBearer " + token + b"\r\nfw-ha-a(Primary) # ",
+        b"next\r\r\nvalue parse error before 'Bearer " + token
+        + b"'\r\nCommand fail. Return code -1\r\nfw-ha-a(Primary) # ",
+    ])
+    handle, _ = scripted_access(monkeypatch, pty)
+    answered = []
+    handle.line_answered = lambda number, answer: answered.append(answer)
+    with pytest.raises(access.AccessError) as caught:
+        handle.apply([command.decode(), "next"], exec_fortios.prompt_spec("fw-ha-a"))
+    assert len(answered) == 1
+    for output in (*handle.last_answers, *answered, str(caught.value)):
+        assert "<token>" in output and token.decode() not in output
+
+
+def test_a_session_lost_while_the_key_is_issued_is_renewed_only_for_the_removal(monkeypatch):
+    """Review r2 finding 11: the device issued the key and ended the session before its answer was read. The held
+    session stays closed for every command of the operation (a lost write is never continued); the removal of the own
+    objects asks for a new login (renew_lost_session) and runs on it."""
+    key_request = 'execute api-user generate-key "%s"' % SG_USER
+    lost = _ScriptedFortinetPty(b"fw-ha-a(Primary) # ", [
+        key_request.encode() + b"\r\r\nPlease enter current administrator password: ", None])
+    fresh = _ScriptedFortinetPty(b"fw-ha-a(Primary) # ", [
+        b"config system accprofile\r\r\nfw-ha-a(Primary) (accprofile) # ",
+        b'delete "%s"\r\r\nfw-ha-a(Primary) (accprofile) # ' % SG_PROFILE.encode(),
+        b"end\r\r\nfw-ha-a(Primary) # "])
+    handle, logins = scripted_access(monkeypatch, lost, fresh)
+    spec = exec_fortios.prompt_spec("fw-ha-a")
+    removal = ["config system accprofile", 'delete "%s"' % SG_PROFILE, "end"]
+    with handle.operation():
+        with pytest.raises(access.AccessError, match="generating the API key"):
+            handle.generate_api_key(key_request, spec)
+        assert [line for line in lost.sent if line != b"\n"][1] == SYNTHETIC_PASSWORD.encode() + b"\n"
+        assert lost.shell._closed and handle.write_session_lost()
+        with pytest.raises(access.AccessError):
+            handle.apply(removal, spec)
+        assert logins == [fresh] and fresh.sent == []
+        assert handle.renew_lost_session() is True
+        assert handle.apply(removal, spec) == 3
+        assert handle.renew_lost_session() is False and not handle.write_session_lost()
+    assert [line for line in fresh.sent if line != b"\n"] == [line.encode() + b"\n" for line in removal]
+
+
+def test_an_installation_interrupted_after_the_key_removes_the_api_user_profile_and_key_on_a_new_session(tmp_path):
+    """Review r2 finding 11: the device issued the key and the held session closed before its answer was read. The
+    removal of the unverified safeguard logs in again and removes the API user (with its key) and its access profile;
+    the policy was never written and the result is reverted, never confirmed."""
+    device = FakeFortiOSWebhook()
+    device.lose_session_after_key = True
+    record = apply_approved(runtime(tmp_path, device), "lab", policy())
+    assert record["result"] == "reverted" and "safeguard_not_verified" in steps(record), steps(record)
+    assert device.issued and device.renewed == 1 and not device.session_lost
+    assert device.api_users == {} and device.accprofiles == {} and own_objects(device) == []
+    assert "9001" not in device.policies
+    assert not any(block[0] == "config firewall policy" for block in device.applied_blocks)
+
+
+def test_a_failed_removal_after_the_lost_key_session_is_unknown_blocked_and_names_recover(tmp_path):
+    """Review r2 finding 11: when the new login fails as well, the API user, its profile and key may remain: the
+    result is unknown (never confirmed), the device is blocked and the journal names the objects and recover, which
+    removes them once the device answers again."""
+    device = FakeFortiOSWebhook()
+    device.lose_session_after_key = True
+    device.reconnect_refused = True
+    rt = runtime(tmp_path, device)
+    record = apply_approved(rt, "lab", policy())
+    assert (record["result"], record["reason"]) == ("unknown", "safeguard not verified"), steps(record)
+    assert record["device_blocked"] is True and rt.store.blocked("lab") is not None
+    names = fortios.webhook_names(record["change_id"])
+    [pending] = [step["detail"] for step in record["steps"] if step["step"] == "safeguard_cleanup_pending"]
+    assert names["api-user"] in pending and names["accprofile"] in pending and "admin recover" in pending
+    assert set(device.api_users) == {names["api-user"]} and set(device.accprofiles) == {names["accprofile"]}
+    assert "9001" not in device.policies
+    device.session_lost = device.reconnect_refused = False  # the device takes a new login again
+    settled = execute.recover(rt, "lab")
+    assert settled and "safeguard_removed" in steps(settled[0])
+    assert device.api_users == {} and device.accprofiles == {} and own_objects(device) == []

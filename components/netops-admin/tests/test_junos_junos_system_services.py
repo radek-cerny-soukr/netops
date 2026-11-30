@@ -198,7 +198,7 @@ def test_passive_ospfv2_empty_operational_output_is_not_a_success():
     assert exc.value.reason_codes == ["junos_routing_readback_unreadable"]
 
 
-def test_profile_firmware_warning_and_metric_only_edit():
+def test_profile_untested_firmware_and_metric_only_edit():
     text = BASELINE.replace(FIRMWARE, "27.1R1.2") + fixture("set-ospf-after.txt")
     req = request("ospf3-interface", INTERFACE, {"metric": 19}, op="update")
     change = plan(req, text, "27.1R1.2")
@@ -421,9 +421,13 @@ def test_cli_error_accepts_the_measured_license_warning_only_on_a_completed_comm
         == OTHER_WARNING
     assert junos.cli_error("set protocols bgp group transit type external \n" + LICENSE_ROWS) \
         == "warning: requires 'BGP' license"
+    # only the measured license name is tolerated: a completed commit warning about another license still fails
+    for name in ("OSPF", "BGP-ADV", "bgp", "BGP' license and 'OSPF"):
+        warning = "warning: requires '%s' license" % name
+        assert junos.cli_error(echo + LICENSE_COMMIT.replace("warning: requires 'BGP' license", warning)) == warning
 
 
-# r3: a warning is a warning in either case; the captured check-account row starts with "Warning:" (capital W)
+# a warning is a warning in either case; the captured check-account row starts with "Warning:" (capital W)
 CAPITAL_WARNING = fixture("show-bgp-group__license-empty.txt").strip()
 
 
@@ -541,7 +545,7 @@ def test_new_group_with_license_warning_and_empty_group_display_is_returned(tmp_
     assert target.snapshot() == baseline
 
 
-# ---- 1.0.13 r2: BGP with the lab local AS (measured on vJunos-switch 26.2R1.7, profiles enabled) ----
+# ---- 1.0.13: BGP with the lab local AS (measured on vJunos-switch 26.2R1.7, profiles enabled) ----
 
 GROUP = "measurement-bgp"
 FIRST_PEER, SECOND_PEER = "192.0.2.57", "192.0.2.58"
@@ -684,3 +688,17 @@ def test_measured_bgp_answers_and_provenance_carry_the_documentation_local_as():
     provenance = fixture("PROVENANCE.md")
     assert "documentation AS\n64500 (RFC 5398)" in provenance or "documentation AS 64500 (RFC 5398)" in provenance
     assert not re.search(r"autonomous-system \d", provenance)
+
+
+# ---- 1.0.14: the confirmation commit while BGP stays configured (measured on vJunos-switch 26.2R1.7) ----
+
+def test_the_measured_confirmation_commit_with_bgp_configured_has_no_license_warning():
+    """The plain confirmation `commit comment` after a BGP change answers only "commit complete" (measured): the
+    simulation, which puts the license rows only in front of a commit that changes BGP, matches the device, and the
+    confirmation is accepted by cli_error without relying on the license exception."""
+    measured = fixture("commit-comment__bgp-configured-no-change.txt")
+    assert "warning" not in measured.lower()
+    assert junos.cli_error('commit comment "netops-change-ok" \n' + measured) is None
+    lab = _transit_lab()
+    answer = lab._commit(list(lab.lines), None, "netops-change-ok")
+    assert answer.rstrip("\n").split("\n") == measured.rstrip("\n").split("\n")

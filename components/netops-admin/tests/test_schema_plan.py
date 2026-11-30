@@ -14,8 +14,8 @@ def fixture():
  "firewall addrgrp":{"kind":"table","key":"name","scope":"vdom","available":True,"attrs":{
  "name":{"type":"string"},"member":{"type":"string","multi":True,"ref":{"tables":["firewall address"]}}}},
  "router bgp":{"kind":"section","scope":"vdom","available":True,"attrs":{"as":{"type":"integer","min":1,"max":4294967295}}},
- "router bgp neighbor-group":{"kind":"table","key":"name","scope":"vdom","available":True,"attrs":{"name":{"type":"string"}}},
- "router bgp neighbor-group child":{"kind":"table","key":"id","scope":"vdom","available":True,"attrs":{
+ "router bgp vrf":{"kind":"table","key":"name","scope":"vdom","available":True,"attrs":{"name":{"type":"string"}}},
+ "router bgp vrf leak-target":{"kind":"table","key":"id","scope":"vdom","available":True,"attrs":{
  "id":{"type":"integer","min":1,"max":99},"comment":{"type":"string"}}},
  "system global":{"kind":"section","scope":"global","available":True,"attrs":{"hostname":{"type":"string"}}}}}
  lib=Library(document)
@@ -45,9 +45,9 @@ config vdom
   end
   config router bgp
    set as 64512
-   config neighbor-group
+   config vrf
     edit "parent"
-     config child
+     config leak-target
       edit 1
        set comment "before"
       next
@@ -89,11 +89,11 @@ def test_network_delete_restores_both_tokens_and_full_original_object():
  assert 'edit "source"' in plan["inverse"]
 
 def test_nested_owner_context_closes_each_level_and_protects_parent():
- operation=op("router bgp neighbor-group child",["parent","1"],changes={"comment":"nested"})
+ operation=op("router bgp vrf leak-target",["parent","1"],changes={"comment":"nested"})
  plan=build([operation])
- assert plan["commands"]==["config vdom",'edit "root"',"config router bgp","config neighbor-group",
-  'edit "parent"',"config child",'edit "1"','set comment "nested"',"next","end","next","end","end","next","end"]
- with pytest.raises(Rejected):build([operation],protected={"router bgp neighbor-group":["parent"]})
+ assert plan["commands"]==["config vdom",'edit "root"',"config router bgp","config vrf",
+  'edit "parent"',"config leak-target",'edit "1"','set comment "nested"',"next","end","next","end","end","next","end"]
+ with pytest.raises(Rejected):build([operation],protected={"router bgp vrf":["parent"]})
 
 def test_global_section_update_uses_global_wrapper():
  plan=build([op("system global",[],changes={"hostname":"example"},scope=None)])
@@ -118,7 +118,7 @@ def test_inverse_keeps_quotes_backslashes_and_single_quote_as_literal():
  op(owners=["missing"]),
  op(owners=["source\nnext"]),
  op(scope="missing"),
- op("router bgp neighbor-group child",["parent"]),
+ op("router bgp vrf leak-target",["parent"]),
  op(changes={"name":"renamed"}),
  op(changes={"unknown":"value"}),
  op(changes={"comment":"x"*101}),

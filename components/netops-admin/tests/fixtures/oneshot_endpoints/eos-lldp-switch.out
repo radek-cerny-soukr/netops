@@ -1,0 +1,12 @@
+Interface Ethernet12 detected 1 LLDP neighbors:
+
+  Neighbor 0000.5e00.53a1/"eth0", age 10 seconds
+  Discovered 0:53:19 ago; Last changed 0:53:19 ago
+  - Chassis ID type: MAC address (4)
+    Chassis ID     : 0000.5e00.53a1
+  - Port ID type: Interface name(5)
+    Port ID     : "eth0"
+  - Time To Live: 120 seconds
+  - System Name: "lab-switch"
+  - System Capabilities : Bridge, WLAN AP, Router
+    Enabled Capabilities: Bridge, Router

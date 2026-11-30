@@ -1,0 +1,19 @@
+VR            Destination
+   Mac               Age Static VLAN                             VID  Port
+VR-Default    2001:db8:1::2
+   00:00:5e:00:53:01   2     NO host01                           4091 4
+VR-Default    fe80::10%host01
+   00:00:5e:00:53:01   2     NO host01                           4091 4
+
+Total Entries    :           2
+Dynamic Entries  :           2             Static Entries            :          0
+Pending Entries  :           0
+
+Timeout          :          20 minutes     Refresh                   :    Enabled
+Locktime         :        1000 milliseconds
+Retransmit Time  :        1000 milliseconds
+Reachable Time   :      900000 milliseconds (Auto)
+
+Neighbor Discovery Global Settings
+Max Entries         :     8192
+Max Pending Entries :     1024

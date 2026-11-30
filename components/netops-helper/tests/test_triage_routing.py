@@ -321,7 +321,7 @@ def test_unknown_shape_is_unparsed_and_incomplete(query, text):
 @pytest.mark.parametrize("product", ["FortiGate-80F"])
 def test_accepted_802_identities_run_full_chain_on_simulated_output(product):
     # The measured 80F status names its VDOM mode (fixtures/fortios_80f_802_routing_status.txt); without the line
-    # the scope is unverified and no verdict is given (review finding 1).
+    # the scope is unverified and no verdict is given.
     status = f"Version: {product} v8.0.2,build0251,260101 (GA.F)\nVirtual domain configuration: disable\n"
     result, calls = run(outputs(system_status=status))
     assert result["identity"] == {"product": product, "version": "8.0.2", "build": "0251"}
@@ -338,13 +338,13 @@ def test_accepted_802_identities_run_full_chain_on_simulated_output(product):
     "Version: FortiGate-60F v8.0.2,build0251,260101 (GA.F)\n",
     "Version: FortiGate-80F v7.6.8,build3744,260115 (GA.M)\n",
 ])
-def test_untested_identity_runs_the_full_chain_with_a_warning(status):
+def test_untested_identity_runs_the_full_chain_without_a_warning(status):
     result, calls = run(outputs(system_status=status + "Virtual domain configuration: disable\n"))
     assert [query for query, _ in calls] == list(t.STEPS)
     assert result["ok"] is True and result["verdict"] == "no_fault_in_checked_data"
     assert result["firmware_support"]["status"] == "untested"
-    assert result["warnings"] == [{"code": "firmware_untested", "message": result["firmware_support"]["message"]}]
-    assert "triage_routing was tested on" in result["firmware_support"]["message"]
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
+    assert result["firmware_support"]["message"] is None
 
 
 def test_tested_identity_has_no_warning():

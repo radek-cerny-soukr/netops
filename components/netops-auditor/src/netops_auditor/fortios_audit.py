@@ -13,7 +13,7 @@ SNMP_INFO = "system snmp sysinfo"
 SNMP_USERS = "system snmp user"
 NTP = "system ntp"
 GROUP = "user group"
-AAA_SERVERS = ("user radius", "user tacacs+")
+AAA_SERVERS = ("user radius", "user tacacs+", "user ldap")
 SYSLOG = tuple(
     (f"log syslogd{suffix} setting", f"log syslogd{suffix} filter")
     for suffix in ("", "2", "3", "4")
@@ -126,7 +126,10 @@ def snapshot_metadata(snapshot, answers, visibility):
             or (check is not None and not _same_objects_and_fields(base, check))
             or populated and (response == "" or answers.get(readback) == "")
         )
-        if mismatch or (response and full is None) or (
+        # FortiOS frames even an empty AAA server table as `config ... end`, so
+        # a successful read without that frame is incomplete, not an empty table.
+        unframed = full is None and (bool(response) or name in AAA_SERVERS and response is not None)
+        if mismatch or unframed or (
                 readback in answers and answers[readback] and check is None):
             sections[name] = TRUNCATED
             if name in SAFEGUARDS and base is not None and full is not None:

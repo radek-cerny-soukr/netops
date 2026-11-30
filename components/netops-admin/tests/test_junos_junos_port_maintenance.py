@@ -1,4 +1,4 @@
-"""1.0.12 JUNOS-PORT-MAINTENANCE (Junos ELS, vJunos-switch 26.2R1.7): port bounce (J11), PoE cycle (J10), persistent PoE disable (J09),
+"""Junos port maintenance (Junos ELS, vJunos-switch 26.2R1.7): port bounce (J11), PoE cycle (J10), persistent PoE disable (J09),
 speed, auto-negotiation and MTU (J23).
 
 Answers of the switch come from outputs measured on the lab switch (fixtures/junos_junos_port_maintenance, PROVENANCE.md); the PoE
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import partial
 import pytest
+from legacy_cycle import legacy_cycle
 from fake_junos import BASELINE, FIRMWARE, FakeJunos, fixture_junos_port_maintenance
 from test_junos import CHANGE, NAME, make_runtime as _make_runtime, request, steps
 
@@ -166,13 +167,11 @@ def test_bounce_previews_without_a_write_and_returns_the_port(tmp_path):
     assert device.applied_blocks == [[junos.SCREEN, "configure", junos.LEAVE]]
     _, record = run_cycle(runtime, junos_cycle.BOUNCE)
     assert record["result"] == "confirmed" and record.get("reason") is None, (record.get("reason"), steps(record))
-    order = ["port_before", "change_applied", "postcheck_passed", "port_off_observed", "off_held",
-             "port_enable_applied", "port_enable_verified", "confirm_start", "port_on_observed"]
+    order = ["off_observed", "on_sent", "on_observed", "postcheck_passed"]
     assert [name for name in steps(record) if name in order] == order
-    assert record["cycle"]["off"]["admin"] == "down" and record["cycle"]["after"]["admin"] == "up"
-    label = record["safeguard"]["name"]
-    assert device.lines == BASE and not device.pending()
-    assert [item["comment"] for item in device.history[:3]] == [label + "-revert", "netops-change", label]
+    assert record["cycle"]["down"]["admin"] == "down" and record["cycle"]["after"]["admin"] == "up"
+    assert "safeguard" not in record and device.lines == BASE and not device.pending()
+    assert [item["comment"] for item in device.history[:2]] == ["netops-port-action"] * 2
     assert not device.history[0]["minutes"]
     with pytest.raises(Rejected) as caught:
         execute.preview_undo(runtime, record["change_id"], "undo a bounce")
@@ -214,20 +213,20 @@ def test_a_bounce_whose_link_does_not_return_is_reported(tmp_path):
     device = FakeJunos()
     device.up_ports = {"ge-0/0/0", "ge-0/0/1", PORT}
     runtime = make_runtime(tmp_path, device)
-    preview = junos_cycle.preview(runtime, NAME, junos_cycle.BOUNCE, cycle_request(junos_cycle.BOUNCE))
+    preview = junos_cycle.preview(runtime, NAME, junos_cycle.BOUNCE, cycle_request(junos_cycle.BOUNCE, endpoint_impact=PORT))
     assert preview["cycle_state"]["link"] == "up" if "cycle_state" in preview else True
     original = device._interface_query
 
     def link_stays_down(command):
         answer = original(command)
         if command == "show interfaces %s terse" % PORT and device.history[0]["comment"] and \
-                device.history[0]["comment"].endswith("-revert"):
+                device.history[0]["comment"] == "netops-port-action":
             return answer.replace("up    up", "up    down", 1)
         return answer
     device._interface_query = link_stays_down
-    record = junos_cycle.apply(runtime, NAME, junos_cycle.BOUNCE, cycle_request(junos_cycle.BOUNCE),
+    record = junos_cycle.apply(runtime, NAME, junos_cycle.BOUNCE, cycle_request(junos_cycle.BOUNCE, endpoint_impact=PORT),
                                expected_plan_sha256=preview["plan_sha256"])
-    assert record["result"] == "confirmed" and record["reason"] == junos_cycle.LINK_NOT_BACK, steps(record)
+    assert record["result"] == "unknown" and record["reason_codes"] == ["action_up_failed"], steps(record)
     assert device.lines == BASE
 
 
@@ -238,7 +237,7 @@ def test_a_bounce_needs_the_approved_preview(tmp_path):
     assert device.applied_blocks == []
 
 
-def test_a_failed_return_leaves_the_timer_to_bring_the_port_back(tmp_path):
+def test_a_failed_return_leaves_the_timer_to_bring_the_port_back(legacy_cycle, tmp_path):
     device = FakeJunos()
     runtime = make_runtime(tmp_path, device)
     change = cycle_request(junos_cycle.BOUNCE)
@@ -261,11 +260,11 @@ def test_poe_cycle_returns_the_power(tmp_path):
     device = FakeJunos()
     device.poe_capable, device.powered = True, {PORT}
     runtime = make_runtime(tmp_path, device)
-    preview, record = run_cycle(runtime, junos_cycle.POE)
+    preview, record = run_cycle(runtime, junos_cycle.POE, endpoint_impact=PORT)
     assert preview["commands"][3] == "set poe interface ge-0/0/9 disable"
     assert record["result"] == "confirmed" and record.get("reason") is None, (record.get("reason"), steps(record))
     assert record["cycle"]["before"] == {"configured": "enabled", "state": "powered"}
-    assert record["cycle"]["off"]["configured"] == "disabled" and record["cycle"]["after"]["state"] == "powered"
+    assert record["cycle"]["down"]["configured"] == "disabled" and record["cycle"]["after"]["state"] == "powered"
     assert device.lines == BASE and not device.pending()
 
 
@@ -282,39 +281,46 @@ def test_poe_cycle_of_a_port_without_power_or_controller(tmp_path):
                  cycle_request(junos_cycle.POE)) == ["poe_disabled"]
 
 
-def test_poe_cycle_without_restored_power_finishes_as_reverted(tmp_path):
+def test_poe_cycle_without_restored_power_finishes_unknown(tmp_path):
     device = FakeJunos()
     device.poe_capable, device.powered = True, {PORT}
     runtime = make_runtime(tmp_path, device)
-    change = cycle_request(junos_cycle.POE)
+    change = cycle_request(junos_cycle.POE, endpoint_impact=PORT)
     preview = junos_cycle.preview(runtime, NAME, junos_cycle.POE, change)
     original = device._interface_query
 
     def power_lost(command):
         if command == "show poe interface %s" % PORT and device.history[0]["comment"] and \
-                device.history[0]["comment"].endswith("-revert"):
+                sum(row["comment"] == "netops-port-action" for row in device.history) == 2:
             device.powered = set()
         return original(command)
     device._interface_query = power_lost
     record = junos_cycle.apply(runtime, NAME, junos_cycle.POE, change, expected_plan_sha256=preview["plan_sha256"])
-    assert record["result"] == "reverted" and record["reason"] == junos_cycle.PD_NOT_BACK, steps(record)
+    assert record["result"] == "unknown" and record["reason_codes"] == ["action_up_failed"], steps(record)
     assert device.lines == BASE
 
 
+def outcome(function, *arguments):
+    """The result or the reason codes of a call that may raise its refusal."""
+    try:
+        return function(*arguments)
+    except Rejected as exc:
+        return {"result": "rejected", "reason_codes": exc.reason_codes, "reasons": exc.reasons}
+
+
 @pytest.mark.parametrize("hashed", [False, True])
-def test_shipped_poe_cycle_is_refused_as_unmeasured_before_the_plan_hash(tmp_path, hashed):
-    # The disabled PoE cycle profile is refused by the measured gate first, like the EOS and IOS cycles: apply
-    # without the plan hash does not report plan_changed, and nothing reaches the device or the journal.
+def test_unmeasured_poe_cycle_profile_is_not_refused_for_its_missing_measurement(legacy_cycle, tmp_path, hashed):
+    # Admin 1.0.14: a profile without live verification is not refused (no profile_not_measured); the
+    # documentation describes what is verified. The change keeps its device prechecks and the plan hash.
     device = FakeJunos()
     device.poe_capable, device.powered = True, {PORT}
     runtime = _make_runtime(tmp_path, device)
-
-    def unexpected_access(_device):
-        pytest.fail("the disabled profile must be refused before opening the transport")
-
-    runtime.access_factory = unexpected_access
     change = cycle_request(junos_cycle.POE)
-    assert codes(junos_cycle.preview, runtime, NAME, junos_cycle.POE, change) == ["profile_not_measured"]
-    apply = partial(junos_cycle.apply, expected_plan_sha256="0" * 64) if hashed else junos_cycle.apply
-    assert codes(apply, runtime, NAME, junos_cycle.POE, change) == ["profile_not_measured"]
-    assert device.applied_blocks == [] and device.lines == BASE and runtime.store.records() == []
+    preview = outcome(junos_cycle.preview, runtime, NAME, junos_cycle.POE, change)
+    assert "profile_not_measured" not in preview.get("reason_codes", []), preview
+    assert not any("not measured" in reason for reason in preview.get("reasons", []))
+    if hashed:
+        applied = outcome(partial(junos_cycle.apply, expected_plan_sha256="0" * 64), runtime, NAME, junos_cycle.POE,
+                          change)
+        assert "profile_not_measured" not in applied.get("reason_codes", []), applied
+        assert device.lines == BASE

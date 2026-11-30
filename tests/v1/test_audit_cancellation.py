@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
 
@@ -13,55 +12,41 @@ from netops.audit import Audit
 from netops.gateway import AuditBoundary
 from netops.redaction import redact
 
+from loop_handoff import answered
+
 
 class AuditCancellation(unittest.IsolatedAsyncioTestCase):
     def records(self, audit):
         return [json.loads(line) for path in audit._files() for line in path.read_bytes().splitlines()]
 
     async def test_maximum_cardinality_record_preserves_content_without_blocking_loop(self):
+        # No loop gap is timed (it depends on the scheduler of the machine). The redaction and the
+        # durable write of the record must run outside the event loop: each step answers a request of
+        # the loop before and after its real work, which the loop can only answer while it runs.
         with tempfile.TemporaryDirectory() as directory:
             audit = Audit(directory, {"mode": "local"})
             payload = {"oids": [1] * 2097077, "password": "synthetic-private-canary"}
-            interval = 0.05
-            complete = asyncio.Event()
-            loop_ran = threading.Event()
-            loop_ran_during_redaction = []
-            samples = []
-            async def heartbeat():
-                previous = time.monotonic()
-                while not complete.is_set():
-                    await asyncio.sleep(interval)
-                    now = time.monotonic()
-                    samples.append((now, now - previous))
-                    previous = now
-                    loop_ran.set()
-            def gated_redact(*args, **kwargs):
-                loop_ran_during_redaction.append(loop_ran.wait(timeout=2.0))
-                return redact(*args, **kwargs)
-            pulse = asyncio.create_task(heartbeat())
-            await asyncio.sleep(0)
-            started = time.monotonic()
-            try:
-                with patch.object(audit_module, "redact", gated_redact):
-                    await audit.record("request", payload, "maximum")
-                finished = time.monotonic()
-            finally:
-                complete.set()
-                await pulse
-            wall = finished - started
-            delays = [delay for end, delay in samples if end <= finished]
-            print("AUDIT_RECORD_LOOP=" + json.dumps({"wall": wall, "samples": len(delays),
-                "max_interval": max(delays, default=None)}), flush=True)
+            loop = asyncio.get_running_loop()
+            loop_thread = threading.get_ident()
+            handoffs = []
+            def handed_off(name, function):
+                def run(*args, **kwargs):
+                    before = answered(loop, loop_thread)
+                    try:
+                        return function(*args, **kwargs)
+                    finally:
+                        handoffs.append((name, before, answered(loop, loop_thread)))
+                return run
+            with patch.object(audit_module, "redact", handed_off("redact", redact)), \
+                 patch.object(audit, "_append", handed_off("append", audit._append)):
+                await audit.record("request", payload, "maximum")
+            self.assertEqual(handoffs, [("redact", True, True), ("append", True, True)],
+                             "The event loop must keep running while the record is redacted and written")
             records = self.records(audit)
             self.assertEqual(len(records), 1)
             self.assertEqual(len(records[0]["payload"]["oids"]), len(payload["oids"]))
             self.assertTrue(all(item == 1 for item in records[0]["payload"]["oids"]))
             self.assertEqual(records[0]["payload"]["password"], "[REDACTED]")
-            self.assertEqual(loop_ran_during_redaction, [True], "The event loop must keep running while the record is redacted")
-            self.assertGreaterEqual(len(delays), 1)
-            self.assertLess(max(delays), 2.0, "A single event loop stall must stay bounded even when the record itself is slow")
-            if wall >= 10 * interval:
-                self.assertLess(max(delays) / wall, 0.5)
 
     async def test_repeated_cancel_waits_for_redaction_and_durable_commit(self):
         for mode in ("local", "syslog"):

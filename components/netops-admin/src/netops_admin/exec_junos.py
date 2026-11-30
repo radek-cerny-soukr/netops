@@ -18,7 +18,7 @@ that commit row. The rollback returns the configuration before the NEWEST commit
 expiry brought the change back); with the empty safeguard first and the change as the only later commit confirmed,
 that is the state before the change.
 
-Ownership (review pattern 1 of IOS and NX-OS). Junos gives a pending commit confirmed no owner: every commit of any
+Ownership. Junos gives a pending commit confirmed no owner: every commit of any
 session confirms it, also of the same account. A pending row is Admin's own only with proof from its own session:
 the own install session answered "commit complete" and right after it the newest commit row (record 0) is the own
 comment netops-<id> of the write account with "rollback pending"; Admin records that row (time, user, comment) as the
@@ -31,7 +31,7 @@ the immediate return are not sent when it is gone (the own timer ended; a commit
 make it fail, measured). A race of seconds between the last read and the commit line stays possible: Junos has no
 identity of the owner of the timer.
 
-Time (review pattern 2). Admin never reads the device clock for the safeguard (TIMER_WATCH in execute.py): the timer
+Time. Admin never reads the device clock for the safeguard (TIMER_WATCH in execute.py): the timer
 counts whole minutes from its commit row, written at the end of the commit, and expired 0-60 s after them (measured),
 so it is counted on the monotonic clock of Admin from the moment before the safeguard was requested, shortened by
 DRIFT_FRACTION. Before the change session the own timer must still be pending (read now) with at least
@@ -40,7 +40,7 @@ what follows the commit; each line up to the change commit is sent only with COM
 commit restarts the timer: its end moves by the device time between the safeguard row and the change row (both on
 the device clock), never past the answer of the session (execute._restarted_end).
 
-Immediate return (review pattern 3). A failed write or readback of a normal operation is returned at once while the
+Immediate return. A failed write or readback of a normal operation is returned at once while the
 own timer is pending with SESSION_BUDGET_SECONDS left (exec_junos.REVERT_NOW_SECONDS): when no own change commit exists
 yet, the empty safeguard needs no return and is confirmed; else the inverse set/delete lines of the plan are committed
 with the plain "commit comment \"netops-<id>-revert\"", which ends the own timer and keeps the inverse. It is not
@@ -53,7 +53,7 @@ measured (P3e, undo in the E2E of verification) and touches only the planned obj
 with every commit (measured: rollback 1 is wrong after a confirmation) and a rollback during a pending timer was not
 measured.
 
-Recover (review pattern 4) decides by show system commit only: armed while a rollback is pending at or above the own
+Recover decides by show system commit only: armed while a rollback is pending at or above the own
 safeguard row, ended with "root via other" or the own plain "-revert" row above it and nothing pending, disarmed with
 the own "-ok" row above it.
 
@@ -75,8 +75,10 @@ import json
 import re
 from time import sleep
 
-from netops_admin import (exec_junos_dhcp, exec_junos_filter, exec_junos_g140, exec_junos_routing, exec_junos_srx, junos,
-                          junos_clear, junos_dhcp, junos_g140)
+from netops_core.port_protection import vlan_identifier as _vlan_identifier
+
+from netops_admin import (endpoint_neighbors, exec_junos_dhcp, exec_junos_filter, exec_junos_g140, exec_junos_routing, exec_junos_srx, junos,
+                          junos_clear, junos_dhcp, junos_g140, oneshot)
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
@@ -149,7 +151,7 @@ def prompt_spec(hostname: str, others=()) -> PromptSpec:
 
 
 def plan_hostnames(plan, hostname: str) -> tuple:
-    """The other host names the prompt of a session of the plan can show (1.0.12 junos port ownership: the old and the new host name
+    """The other host names the prompt of a session of the plan can show (junos port ownership: the old and the new host name
     of a system plan; the timer, the undo and the recovery can meet either)."""
     names = [(state or {}).get("host-name") for step in plan.get("batch_steps", [plan])
              if step.get("table") == junos.SYSTEM_TABLE for state in step["predicted"].values()]
@@ -188,8 +190,8 @@ def hostname(access, snapshot_text: str) -> str:
     return name
 
 
-def _read(access, command: str) -> str:
-    text = access.query(command)
+def _read(access, command: str, *, query=None) -> str:
+    text = (access.query if query is None else query)(command)
     refused = junos.refused_answer(text)
     if refused is not None:
         raise Rejected(["the device refused %r: %s" % (command, refused)])
@@ -230,7 +232,7 @@ def _login(access):
 
 def prechecks(access, device, snapshot_text, spec, *, clearing=False) -> list:
     login, klass, permissions = junos.authorization(_read(access, QUERY_AUTHORIZATION))
-    # 1.0.12 junos targeted clear: a clear needs the clear permission, no configuration mode and no timer of its own
+    # junos targeted clear: a clear needs the clear permission, no configuration mode and no timer of its own
     missing = [name for name in (("clear", "view", "view-configuration") if clearing else NEEDED_PERMISSIONS)
                if name not in permissions]
     if missing:
@@ -312,6 +314,8 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, batch_baseline=Non
         plan["prechecks"].append("VLAN %s exists; port %s is an access port" % (wanted[0], key)
                                  if state.get("mode", "access") == "access" and len(wanted) == 1
                                  else "VLANs %s exist; port %s is a switching port" % (", ".join(wanted), key))
+    if plan.get("oneshot") and row["admin"] != "up":
+        raise Rejected(["port %s is administratively disabled" % key], reason_codes=["port_disabled"])
     if table in junos.POE_TABLES:
         _poe_capability(access, plan, key)
     if not junos.disruptive(table, before, after):
@@ -428,7 +432,7 @@ def _g140_prechecks(access, device, plan, snapshot_text):
 
 
 def _poe_capability(access, plan, key):
-    """1.0.12 junos port maintenance (J09, J10): the port has a PoE controller (show poe interface answers its block; vJunos answers only
+    """junos port maintenance (J09, J10): the port has a PoE controller (show poe interface answers its block; vJunos answers only
     a warning) and, for the cycle, the power is on before; a port with PoE disabled in the configuration cannot be
     cycled (the engine refuses it before)."""
     state = junos.poe_state(_read(access, "show poe interface %s" % key), key)
@@ -443,14 +447,72 @@ def _poe_capability(access, plan, key):
         plan.setdefault("cycle_state", {})["poe"] = state["state"]
 
 
+def _lldp_endpoint_detail(text, key, count):
+    blocks = re.split(r"(?m)^LLDP Neighbor Information:[ \t]*\r?$", text)
+    if blocks[0].strip() or len(blocks) != count + 1 or "---(more" in text.casefold():
+        return None
+    identities = []
+    for block in blocks[1:]:
+        local = re.findall(r"(?m)^Local Interface[ \t]*:[ \t]*(\S+)[ \t]*\r?$", block)
+        peer = re.split(r"(?m)^Neighbor Information:[ \t]*\r?$", block)
+        if len(local) != 1 or oneshot.port_name("junos", local[0]) != key or len(peer) != 2:
+            return None
+        neighbor = peer[1]
+        if endpoint_neighbors.field(neighbor, "Chassis ID") is None:
+            # vJunos-switch 26.2R1.7 prints the neighbor chassis as the only Chassis ID of the entry, under Local
+            # Information (Helper fixture real/juniper_junos_els/vjunosswitch_26.2R1.7/lldp_neighbors_interface.txt)
+            chassis = endpoint_neighbors.field(peer[0], "Chassis ID")
+            if chassis is None or re.search(r"(?im)^[ \t]*Chassis ID[ \t]*:", neighbor):
+                return None
+            neighbor = "Chassis ID         : %s\n%s" % (chassis, neighbor)
+        identity = endpoint_neighbors.lldp_identity(neighbor, "Enabled")
+        if identity is None:
+            return None
+        identities.append(identity)
+    return identities
+
+
+def lldp_detail_command(key):
+    """The interface detail that port_neighbors reads (through _read, which passes the command unchanged to the
+    query); port_neighbor_ages finds the same answer by it."""
+    return "show lldp neighbors interface %s | no-more" % key
+
+
+def _confirm_lldp_endpoints(query, key, count, code):
+    return endpoint_neighbors.read_confirmed(
+        query, lldp_detail_command(key),
+        lambda text: _lldp_endpoint_detail(text, key, count), key, code)
+
+
+LLDP_DETAIL_AGE = re.compile(r"(?m)^Index:[^\n]*[ \t]Age:[ \t]*(\d+)[ \t]*secs?[ \t]*\r?$")
+
+
+def port_neighbor_ages(answers, key):
+    """The age of each LLDP entry in the interface detail that port_neighbors read (Age: N secs), or None."""
+    text = answers.get(lldp_detail_command(key))
+    return None if text is None else [int(age) for age in LLDP_DETAIL_AGE.findall(text)]
+
+
+def port_neighbors(query, key):
+    def read(command):
+        return _read(None, command, query=query)
+
+    count = junos.lldp_rows(read(QUERY_LLDP)).count(key)
+    return count, _confirm_lldp_endpoints(read, key, count, "port_lldp_neighbor") if count else []
+
+
 def _port_in_use(access, device, plan, key, snapshot_text, *, impact=None):
     """Endpoint consent covers learned MAC addresses, while uplinks and potential management paths stay protected."""
     table = plan["table"]
     if impact is None:
         impact = plan.get("endpoint_impact") == key
-    guarded = table != "vlan-membership"
+    action = bool(plan.get("oneshot"))
+    # A one-shot action takes the whole port down whatever its table, so it always gets every port guard.
+    guarded = table != "vlan-membership" or action
     try:
-        lldp = key in junos.lldp_ports(_read(access, QUERY_LLDP))
+        neighbors = junos.lldp_rows(_read(access, QUERY_LLDP))
+        neighbor_count = neighbors.count(key)
+        lldp = bool(neighbor_count)
         macs = junos.learned_macs(_read(access, "show ethernet-switching table interface %s" % key), key)
         terse = _read(access, "show interfaces terse")
         up = junos.physical_up(terse)
@@ -464,26 +526,56 @@ def _port_in_use(access, device, plan, key, snapshot_text, *, impact=None):
     if table in junos.CYCLE_TABLES:
         plan["cycle_state"] = dict(plan.get("cycle_state", {}), link="up" if key in up else "down",
                                    lldp=str(lldp), learned_macs=str(macs))
+    trunk = False
     if guarded:
         snapshot = junos.load(snapshot_text, None)
         sources, unsupported = snapshot.sources(key)
         if unsupported:
             raise junos.unreadable("interface configuration inheritance")
         lines = [line for source in sources for line in source.lines]
-        if any(junos.TRUNK.match(line) for line in lines):
-            raise Rejected(["port %s is a trunk and is protected as an uplink" % key], reason_codes=["port_uplink"])
+        if action:
+            if any(junos.LAG.match(line) for line in lines):
+                raise Rejected(["port %s is a member of an aggregate" % key], reason_codes=["port_lag_member"])
+            if any((icl := junos.MCLAG_ICL.fullmatch(line)) and oneshot.port_name("junos", icl[1]) == key
+                   for line in snapshot.lines):
+                raise Rejected(["port %s is an MC-LAG interchassis link" % key], reason_codes=["port_uplink"])
+            if oneshot.port_protected("junos", key, (device.audit_policy or {}).get("protected_ports", ())):
+                raise Rejected(["port %s is protected by audit policy" % key], reason_codes=["port_protected"])
+        trunk = any(junos.TRUNK.match(line) for line in lines)
+        if action:
+            if any(junos.TRUNK.match(line) and not line.endswith(" trunk") for line in lines):
+                raise Rejected(["port %s has an unsupported switchport mode" % key], reason_codes=["port_uplink"])
+            discovery_refusal = "port_uplink" if trunk else "port_lldp_neighbor"
+            trunk = trunk or bool(snapshot.voip.get(key))
+            if lldp:
+                identities = _confirm_lldp_endpoints(lambda command: _read(access, command), key,
+                                                      neighbor_count, discovery_refusal)
+                endpoint_neighbors.guard_switch(plan, neighbor_count, identities,
+                                                "port_uplink" if trunk else "port_lldp_neighbor")
+                endpoint_neighbors.bind(plan, identities)
+        if trunk and (not action or neighbor_count != 1):
+            reason = "tagged port %s requires exactly one confirmed endpoint" if action else (
+                "port %s is a trunk and is protected as an uplink")
+            raise Rejected([reason % key], reason_codes=["port_uplink"])
         if up == [key]:
             raise Rejected(["port %s is the only port with a link up and may carry the management path" % key],
                            reason_codes=["port_management_interface"])
-    if lldp and (guarded or not impact):
+        if (not lldp or action) and _carries_management_vlan(
+                access, device, snapshot, key, lines, terse, inventory=action):
+            raise Rejected(["port %s carries a VLAN whose IRB carries or may carry the management path" % key],
+                           reason_codes=["port_management_interface"])
+    if lldp and not action and (guarded or not impact):
         raise Rejected(["port %s has an LLDP neighbor (uplink or managed device); the change is refused" % key],
                        reason_codes=["port_lldp_neighbor"])
-    if guarded and _carries_management_vlan(access, device, snapshot, key, lines, terse):
-        raise Rejected(["port %s carries a VLAN whose IRB carries or may carry the management path" % key],
-                       reason_codes=["port_management_interface"])
+    if action and not impact and (lldp or trunk):
+        raise Rejected(["port %s requires endpoint_impact naming the port" % key],
+                       reason_codes=["endpoint_impact_required"])
     if macs and not impact:
         raise Rejected(["port %s has learned MAC addresses; changing a port in use is refused" % key],
                        reason_codes=["port_learned_mac"])
+    if plan.get("oneshot") and not impact and (key in up or table == junos.POE_CYCLE_TABLE):
+        raise Rejected(["the active port requires endpoint_impact naming %s" % key],
+                       reason_codes=["endpoint_impact_required"])
     plan["prechecks"].append(("endpoint impact explicitly accepted on %s (MACs %d, LLDP neighbor: %s); "
                               "traffic, phone or AP connectivity may be interrupted"
                               % (key, macs, "present" if lldp else "absent"))
@@ -491,7 +583,7 @@ def _port_in_use(access, device, plan, key, snapshot_text, *, impact=None):
     return []
 
 
-def _carries_management_vlan(access, device, snapshot, key, lines, terse, *, configured_only=False):
+def _carries_management_vlan(access, device, snapshot, key, lines, terse, *, configured_only=False, inventory=False):
     bindings = {}
     for line in snapshot.lines:
         if not junos.IRB_BINDING.fullmatch(line):
@@ -500,7 +592,12 @@ def _carries_management_vlan(access, device, snapshot, key, lines, terse, *, con
         if match is None:
             raise junos.unreadable("VLAN bindings to IRB interfaces")
         bindings.setdefault(match[1], set()).add(line.split()[-1])
-    if not bindings:
+    protected = set()
+    if inventory:
+        policy = device.audit_policy or {}
+        protected = {_vlan_identifier(vlan)
+                     for vlan in (*device.protected.get("vlan", ()), *policy.get("management_vlans", ()))}
+    if not bindings and not protected:
         return False
     members = set()
     for line in lines:
@@ -509,11 +606,20 @@ def _carries_management_vlan(access, device, snapshot, key, lines, terse, *, con
     if not members and any(line.startswith(junos.SWITCHING) for line in lines):
         members.add(junos.DEFAULT_VLAN)
     members.update(snapshot.voip.get(key, []))
-    carried = {name for name in bindings if members & {name, "all"} or any(
-        rest.startswith("vlan-id ") and rest.split()[1] in members for rest in snapshot.vlan_lines.get(name, []))}
+    tags = {name: rest.split()[1] for name, entries in snapshot.vlan_lines.items()
+            for rest in entries if rest.startswith("vlan-id ")}
+    tags.setdefault(junos.DEFAULT_VLAN, "1")
+    protected_names = {name for name, tag in tags.items() if protected & {_vlan_identifier(name), _vlan_identifier(tag)}}
+    protected_members = protected | {_vlan_identifier(value) for name in protected_names for value in (name, tags[name])}
+    candidates = set(bindings) | protected_names
+    carried = {name for name in candidates if members & {name, "all", tags.get(name)}}
+    if carried & protected_names or any(_vlan_identifier(member) in protected_members for member in members):
+        return True
     try:
-        if not configured_only and carried != bindings.keys():
+        if not configured_only and (carried != candidates or protected):
             observed = junos.switching(_read(access, "show ethernet-switching interface %s" % key), key)
+            if any(_vlan_identifier(name) in protected_members for name, _tagging in observed or []):
+                return True
             carried.update(name for name, _tagging in observed or [] if name in bindings)
     except Exception:
         raise Rejected(["the VLAN membership of port %s cannot be read to rule out a management path" % key],
@@ -621,7 +727,7 @@ def _uses_management_irb(access, device, snapshot, terse, irbs, *, report_errors
 
 
 def _inheritance_matches(access, key, snapshot_text):
-    """1.0.12 junos vlan admin JP12: when a VLAN statement of the port is inherited (interface-range or group), the VLAN
+    """junos vlan admin JP12: when a VLAN statement of the port is inherited (interface-range or group), the VLAN
     statements of the device's own view (display inheritance) must equal the evaluation of Admin; otherwise the
     change is refused, nothing is assumed."""
     if not snapshot_text:
@@ -656,7 +762,8 @@ def _vlan_prechecks(access, plan, snapshot_text="", batch_baseline=None, earlier
             live_name = baseline_name
     if op == "create":
         if key in tags or after["name"] in tags.values():
-            raise Rejected(["VLAN ID %s or name %s already exists on the switch" % (key, after["name"])])
+            raise Rejected(["VLAN ID %s or name %s already exists on the switch" % (key, after["name"])],
+                           reason_codes=["vlan_in_use"])
         plan["prechecks"].append("VLAN ID %s and name %s are free on the switch" % (key, after["name"]))
         return []
     if tags.get(key) != live_name:
@@ -1237,7 +1344,7 @@ def _observe_vlan(access, plan):
     return state
 
 
-# 1.0.12 junos port ownership: the scoped configuration reads of an object (write account; the check account of class read-only
+# junos port ownership: the scoped configuration reads of an object (write account; the check account of class read-only
 # cannot read the configuration, measured); each answer holds only set lines of the object's stanza
 G145_READS = {
     junos.SYSTEM_TABLE: ("show configuration system host-name | display set",
@@ -1254,7 +1361,7 @@ CHECK_HOSTNAME = re.compile(r"^Hostname:[ \t]+(\S+)[ \t]*$", re.MULTILINE)
 
 
 def _check_identity(access, host_rows):
-    """1.0.12 junos port ownership: the check account (class read-only) cannot read the configuration, so the stanza is read back by
+    """junos port ownership: the check account (class read-only) cannot read the configuration, so the stanza is read back by
     the write account; the check account confirms the device and its committed state by the Hostname of show version
     (measured on vJunos-switch: the new host name right after its commit), which must equal the configured host name. A
     check account that cannot log in or answer refuses the readback, so check_identity_passed is never recorded on
@@ -1613,7 +1720,7 @@ def _vlan_irbs(snapshot, vlan):
 
 
 def clear_prechecks(access, device, table, target, before, snapshot_text="") -> list:
-    """1.0.12 junos targeted clear: the protections of the port path apply to every port, VLAN and routed interface that the clear
+    """junos targeted clear: the protections of the port path apply to every port, VLAN and routed interface that the clear
     touches: protected interfaces and VLANs, dedicated management interfaces, ports with an LLDP neighbor (uplink),
     trunk ports, the only port with a link, ports and VLANs whose IRB carries or may carry the management path.
     Anything that cannot be read leaves the clear refused (clear_readback_unreadable)."""

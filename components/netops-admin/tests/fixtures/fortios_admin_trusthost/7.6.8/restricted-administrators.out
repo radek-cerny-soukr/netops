@@ -1,0 +1,8 @@
+config system admin
+    edit "netops-rw"
+        set accprofile "restricted-writer"
+    next
+    edit "netops-check"
+        set accprofile "read-only"
+    next
+end

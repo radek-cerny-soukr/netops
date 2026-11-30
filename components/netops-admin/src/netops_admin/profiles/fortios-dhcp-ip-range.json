@@ -7,6 +7,9 @@
   "exact_versions": true,
   "provisional": true,
   "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-23", "operations": ["apply", "undo"]}
+  ],
   "ops": [
     "create",
     "update",
@@ -34,6 +37,6 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Verified live through Admin on the FortiGate-60F 7.6.8 build3744: create of the first range of a disabled server, readback by the check account and undo (the delete of the last range); a range outside the subnet and the delete of the last range of an enabled server were refused before any write.",
+  "rollback_evidence": "Create adds a range to an existing DHCP server and its undo deletes it; the check account reads the ranges back. A range outside the subnet of the server and the delete of the last range of an enabled server are refused before any write.",
   "table_scoped_key": true
 }

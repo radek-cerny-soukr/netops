@@ -38,6 +38,7 @@
 !tests/**
 !release/
 !release/engine_regression.py
+!release/unit_shards.py
 !release/notes-*.md
 **/__pycache__
 **/*.pyc

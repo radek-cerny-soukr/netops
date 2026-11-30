@@ -1,4 +1,4 @@
-"""1.0.12 SWITCH-IP-ROUTING (X12, X13, X39): ExtremeXOS static routes, VLAN IP addresses with forwarding, and VRRP.
+"""Switch ip routing (X12, X13, X39): ExtremeXOS static routes, VLAN IP addresses with forwarding, and VRRP.
 
 Fixtures in fixtures/exos_switch_ip_routing are real answers of EXOS-VM 33.6.1.14 (GNS3 exosvm, licence Core, verification, measurement M1 on the test VLAN switch-ip-multicast tag 3945), anonymised with
 tests/support/anonymize_fixture.py (see fixtures/exos_switch_ip_routing/PROVENANCE.md): exosvm__config-<state>.out are the
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import request_bytes
-from fake_exos import FakeExos
+from fake_exos import HTTP_OFF_MODULE, FakeExos, fixture as port_fixture, without_management_vr
 from test_access import stderr_access
 from test_execute_exos import make_runtime
 
@@ -275,11 +275,11 @@ def test_the_ipv4_address_under_vrrp_or_a_route_gateway_is_kept():
     refused(config("vrrp"), req("vlan", "delete", "switch-ip-multicast"), "referenced")
 
 
-def test_ip_attributes_on_another_firmware_carry_the_untested_warning():
+def test_ip_attributes_on_another_firmware_carry_no_untested_warning():
     document = engine.build_plan("exos", config("vlan"), req("vlan", "update", "switch-ip-multicast", {"ipaddress": "198.51.100.1/24"}),
                                  firmware="33.7.1.6", device="sw")
     assert document["firmware_support"]["status"] != "tested"
-    assert "not among the tested versions" in document["prechecks"][0]
+    assert not any("tested versions" in check for check in document["prechecks"])
     plain = engine.build_plan("exos", config("vlan"), req("vlan", "update", "switch-ip-multicast", {"description": "x"}),
                               firmware="33.7.1.6", device="sw")
     assert plain["firmware_support"]["status"] == "tested"
@@ -438,60 +438,59 @@ def tables(default=DEFAULT_ROUTES, mgmt=MGMT_ROUTES):
     return lambda vr, version: exos.route_rows(answers[vr], version)
 
 
+ROUTING_VRS = ("VR-Default", "VR-Mgmt")
+
+
 def test_the_vr_of_the_session_comes_from_the_route_tables_of_every_vr():
-    snapshot = exos.load(config("l3").decode(), FIRMWARE)
     # the measured lab: the client is outside every VLAN subnet and only VR-Mgmt holds it (its default route)
-    assert exos.management_refusals(snapshot, "iproute", "0.0.0.0/0", None, {"gateway": "198.51.100.254"},
+    assert exos.management_refusals(ROUTING_VRS, "iproute", "0.0.0.0/0", None, {"gateway": "198.51.100.254"},
                                     clients("192.0.2.241"), tables()) == []
-    assert exos.management_refusals(snapshot, "iproute", "192.0.2.224/27", None, {"gateway": "198.51.100.254"},
+    assert exos.management_refusals(ROUTING_VRS, "iproute", "192.0.2.224/27", None, {"gateway": "198.51.100.254"},
                                     clients("192.0.2.241"), tables()) == []
     # Review finding 2: VR-Default learns the network of the client dynamically, so the session may run in
     # VR-Default as well as in VR-Mgmt; a route that holds the client is refused (fail-closed)
     learned = tables(default=with_rows(DEFAULT_ROUTES, DYNAMIC_ROW))
     for key in ("192.0.2.224/27", "0.0.0.0/0", "192.0.2.240/28"):
-        reasons = exos.management_refusals(snapshot, "iproute", key, None, {"gateway": "198.51.100.254"},
+        reasons = exos.management_refusals(ROUTING_VRS, "iproute", key, None, {"gateway": "198.51.100.254"},
                                            clients("192.0.2.241"), learned)
         assert reasons and "cannot be determined" in reasons[0] and "VR-Default, VR-Mgmt" in reasons[0], reasons
-    reasons = exos.management_refusals(snapshot, "iproute", "192.0.2.240/28", {"gateway": "192.0.2.129"}, None,
+    reasons = exos.management_refusals(ROUTING_VRS, "iproute", "192.0.2.240/28", {"gateway": "192.0.2.129"}, None,
                                        clients("192.0.2.241"), learned)
     assert reasons and "cannot be determined" in reasons[0]
     # a route that does not hold the client needs no VR of the session
-    assert exos.management_refusals(snapshot, "iproute", "203.0.113.0/24", None, {"gateway": "198.51.100.254"},
+    assert exos.management_refusals(ROUTING_VRS, "iproute", "203.0.113.0/24", None, {"gateway": "198.51.100.254"},
                                     clients("192.0.2.241"), learned) == []
 
 
 def test_a_route_or_subnet_that_would_take_the_client_path_is_refused():
-    snapshot = exos.load(config("l3").decode(), FIRMWARE)
     client = clients("198.51.100.77")          # a client in the subnet of switch-ip-multicast (VR-Default)
     active = DEFAULT_ROUTES.replace(" d   198.51.100.0/24", "#d   198.51.100.0/24").replace(
         "-------um---- switch-ip-multicast", "U------um--f- switch-ip-multicast")
     # only VR-Default holds the client (a VR-Mgmt without its default route): the VR of the session is known
     alone = tables(default=active, mgmt=without_rows(MGMT_ROUTES, "Default Route"))
-    assert exos.management_refusals(snapshot, "iproute", "198.51.100.64/26", None, {"gateway": "192.0.2.129"},
+    assert exos.management_refusals(ROUTING_VRS, "iproute", "198.51.100.64/26", None, {"gateway": "192.0.2.129"},
                                     client, alone)
-    assert exos.management_refusals(snapshot, "iproute", "0.0.0.0/0", None, {"gateway": "192.0.2.129"},
+    assert exos.management_refusals(ROUTING_VRS, "iproute", "0.0.0.0/0", None, {"gateway": "192.0.2.129"},
                                     client, alone) == []
-    reasons = exos.management_refusals(snapshot, "vlan", "switch-ip-multicast", {"ipaddress": "198.51.100.1 255.255.255.0"},
+    reasons = exos.management_refusals(ROUTING_VRS, "vlan", "switch-ip-multicast", {"ipaddress": "198.51.100.1 255.255.255.0"},
                                        {"ipaddress": "198.51.100.2 255.255.255.0"}, client, alone)
     assert reasons and "carries the session" in reasons[0]
-    reasons = exos.management_refusals(snapshot, "vlan", "D20", {}, {"ipaddress": "198.51.100.65 255.255.255.192"},
+    reasons = exos.management_refusals(ROUTING_VRS, "vlan", "D20", {}, {"ipaddress": "198.51.100.65 255.255.255.192"},
                                        client, alone)
     assert reasons and "would take the path" in reasons[0]
     # with the measured default route of VR-Mgmt both VRs hold the client: refused as undetermined
-    reasons = exos.management_refusals(snapshot, "iproute", "198.51.100.64/26", None, {"gateway": "192.0.2.129"},
+    reasons = exos.management_refusals(ROUTING_VRS, "iproute", "198.51.100.64/26", None, {"gateway": "192.0.2.129"},
                                        client, tables(default=active))
     assert reasons and "cannot be determined" in reasons[0]
     # without any route to the client in any VR the VR of the session is unknown as well
     nowhere = tables(mgmt=without_rows(MGMT_ROUTES, "Default Route"), default=without_rows(DEFAULT_ROUTES, "switch-ip-multicast"))
-    assert exos.management_refusals(snapshot, "iproute", "0.0.0.0/0", None, {"gateway": "192.0.2.129"},
+    assert exos.management_refusals(ROUTING_VRS, "iproute", "0.0.0.0/0", None, {"gateway": "192.0.2.129"},
                                     clients("192.0.2.241"), nowhere)
 
 
 def test_a_route_that_carries_the_client_is_not_changed():
-    text = config("routes").decode().replace(TAIL, "configure iproute add 192.0.2.224 255.255.255.224 198.51.100.254\n" + TAIL)
-    snapshot = exos.load(text, FIRMWARE)
     alone = tables(default=with_rows(DEFAULT_ROUTES, CLIENT_UNICAST_ROW), mgmt=without_rows(MGMT_ROUTES, "Default Route"))
-    reasons = exos.management_refusals(snapshot, "iproute", "192.0.2.224/27", {"gateway": "198.51.100.254"}, None,
+    reasons = exos.management_refusals(ROUTING_VRS, "iproute", "192.0.2.224/27", {"gateway": "198.51.100.254"}, None,
                                        clients("192.0.2.241"), alone)
     assert reasons and "carries the session" in reasons[0]
 
@@ -501,8 +500,8 @@ def test_a_route_that_carries_the_client_is_not_changed():
 class G45Exos(FakeExos):
     """FakeExos with VLAN IP attributes, static routes and VRRP as measured on EXOS-VM 33.6.1.14."""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, *, vr_profile="vm"):
+        super().__init__(vr_profile=vr_profile)
         self.firmware = FIRMWARE
         self.vlans.pop("DATA")
         self.vlans["switch-ip-multicast"] = {"tag": "3945", "description": "switch-ip-routing test"}
@@ -510,7 +509,7 @@ class G45Exos(FakeExos):
         self.routes = {}                   # (vr, destination text) -> [gateways]
         self.vrrp = {}                     # (vlan, vrid) -> {"priority", "vips", "enabled"}
         self.ignore = None
-        # 1.0.12 SWITCH-IP-ROUTING r2: the session client of show session, and rows of other origins (dynamic routes) per
+        # Switch ip routing: the session client of show session, and rows of other origins (dynamic routes) per
         # (VR, IPv6) in the measured show iproute layout
         self.client = "192.0.2.9"
         self.dynamic = {}
@@ -617,9 +616,11 @@ class G45Exos(FakeExos):
                 lines += ["configure vlan %s ipaddress %s" % (name, item) for item in reversed(state["ipv6"])]
             if state["fwd6"]:
                 lines.append("enable ipforwarding ipv6 vlan %s" % name)
-        # the measured management lines of EXOS-VM (Mgmt in VR-Mgmt with its default route)
-        lines.append("configure vlan Mgmt ipaddress 192.0.2.54 255.255.255.128")
-        rtmgr = ["#", "# Module rtmgr configuration.", "#", "configure iproute add default 192.0.2.1 vr VR-Mgmt"]
+        rtmgr = ["#", "# Module rtmgr configuration.", "#"]
+        if self.vr_profile == "vm":
+            # The measured management lines of EXOS-VM (Mgmt in VR-Mgmt with its default route).
+            lines.append("configure vlan Mgmt ipaddress 192.0.2.54 255.255.255.128")
+            rtmgr.append("configure iproute add default 192.0.2.1 vr VR-Mgmt")
         for (vr, destination), gateways in self.routes.items():
             network = ipaddress.ip_network(destination)
             shown = ("default" if network.prefixlen == 0 else
@@ -839,6 +840,24 @@ def test_a_route_through_the_session_path_is_refused_before_any_write(tmp_path):
     assert device.applied_blocks == []
 
 
+def test_default_route_preview_uses_x435_inventory(tmp_path, monkeypatch):
+    device = G45Exos(vr_profile="x435")
+    commands = []
+
+    def routes(words):
+        commands.append(" ".join(words))
+        return port_fixture(f"x435__route-{words[-1]}.out")
+
+    monkeypatch.setattr(device, "_show_iproute", routes)
+    preview = execute.preview(runtime_for(tmp_path, device), "sw",
+                              req("iproute", "create", "0.0.0.0/0", {"gateway": "198.51.100.254"}))
+
+    assert preview["result"] == "ready", preview
+    # The management guard and the route's own readback both use VR-Default.
+    assert commands == ["show iproute vr VR-Default"] * 2
+    assert not device.applied_blocks
+
+
 def test_a_route_in_vr_default_for_a_client_learned_there_dynamically_is_refused(tmp_path):
     """Review finding 2: the measured lab reaches the client through VR-Mgmt; when VR-Default also learns the
     network of the client, the VR of the session is not known and a route holding the client is refused."""
@@ -853,6 +872,37 @@ def test_a_route_in_vr_default_for_a_client_learned_there_dynamically_is_refused
     preview = execute.preview(runtime, "sw", request)
     assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_management_interface"], preview
     assert any("cannot be determined" in reason for reason in preview["reasons"]), preview
+    assert device.applied_blocks == [] and not device.routes
+
+
+@pytest.mark.parametrize("missing", ["VR-Mgmt", "VR-Lab"])
+def test_l3_refuses_an_incomplete_inventory_even_with_an_alternative_route(tmp_path, missing):
+    class OmittedRouter(G45Exos):
+        def snapshot(self):
+            text = super().snapshot()
+            if missing == "VR-Lab":
+                text = text.replace("# Module rtmgr configuration.", 'create virtual-router "VR-Lab"\n'
+                                    "# Module rtmgr configuration.")
+            return text
+
+        def check_query(self, command):
+            if command == "show virtual-router" and missing == "VR-Mgmt":
+                return without_management_vr(super().check_query(command))
+            return super().check_query(command)
+
+        def _show_iproute(self, words):
+            if words[-1] in ("VR-Mgmt", "VR-Lab"):
+                return MGMT_ROUTES if words[-1] == missing else without_rows(MGMT_ROUTES, "Default Route")
+            return with_rows(DEFAULT_ROUTES, DYNAMIC_ROW)
+
+    device = OmittedRouter()
+    device.client = "192.0.2.241"
+    runtime = runtime_for(tmp_path, device)
+    change = req("iproute", "create", "0.0.0.0/0", {"gateway": "198.51.100.254"})
+    preview = execute.preview(runtime, "sw", change)
+
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_management_interface"], preview
+    assert any("virtual-router inventory" in reason for reason in preview["reasons"]), preview
     assert device.applied_blocks == [] and not device.routes
 
 
@@ -888,6 +938,8 @@ def test_a_route_table_ssh_timeout_uses_the_management_path_reason(tmp_path, mon
 
     def transport(_address, _port, _user, _credential, _host_key, command, **_options):
         commands.append(command)
+        if command == "show virtual-router":
+            return SimpleNamespace(rc=250, stdout=port_fixture("vm__virtual-routers.out").encode(), stderr=b"")
         if command == "show iproute vr VR-Default":
             raise SshError("ssh timed out")
         return SimpleNamespace(rc=0, stdout=device.answer(command).encode(), stderr=b"")
@@ -1152,7 +1204,7 @@ def test_switch_rest_vlan_updates_preserve_two_ipv6_addresses(tmp_path, changes,
     class MeasuredVlan(G45Exos):
         def snapshot(self):
             accounts, _ = super().snapshot().split("#\n# Module vlan configuration.", 1)
-            return accounts + before.decode()
+            return accounts + HTTP_OFF_MODULE + before.decode()
 
     device = MeasuredVlan()
     runtime = runtime_for(tmp_path, device)

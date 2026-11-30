@@ -1,0 +1,203 @@
+$ show stpd
+		MSTP Global Configuration:
+MSTP Region Name      	: 0c0d99930000
+MSTP Format Identifier	: 0
+MSTP Revision Level   	: 3
+MSTP Digest           	: ac:36:17:7f:50:28:3c:d4:b8:38:21:d8:ab:26:de:62
+Common and Internal Spanning Tree (CIST)	: s0
+Total Number of MST Instances (MSTI)		: 0
+
+Name       Tag  Flags  Ports Bridge ID        Designated Root  Rt Port Rt Cost
+s0         0000 EM----     5 80000c0d99930000 80000c0d99930000 -------       0
+
+Total number of STPDs: 1		STP Flush Method: VLAN and Port
+STP Filter Method: System-wide		STP BPDU Forwarding: On
+STP Multicast Send IGMP or MLD Query: On
+
+Flags: (C) Topology Change, (D) Disable, (E) Enable, (R) Rapid Root Failover
+       (T) Topology Change Detected, (M) MSTP CIST, (I) MSTP MSTI
+
+$ show fdb ports 4
+MAC                                      VLAN Name( Tag)  Age  Flags          Port / Virtual Port List
+------------------------------------------------------------------------------------------------------
+0c:19:6e:94:00:00                           LAB-KA(4091) 0105  d m            4
+
+Flags : d - Dynamic, s - Static, p - Permanent, n - NetLogin, m - MAC, i - IP,
+        x - IPX, l - lockdown MAC, L - lockdown-timeout MAC, M- Mirror, B - Egress Blackhole,
+        b - Ingress Blackhole, v - MAC-Based VLAN, P - Private VLAN, T - VLAN translation,
+        D - drop packet, h - Hardware Aging (Age=0), o - IEEE 802.1ah Backbone MAC,
+        S - Software Controlled Deletion, r - MSRP,
+        X - VXLAN, E - EVPN
+
+Total: 10 Static: 1  Perm: 0  Dyn: 9  Dropped: 0  Locked: 0  Locked with Timeout: 0
+FDB Aging time: 300
+
+$ show fdb
+MAC                                      VLAN Name( Tag)  Age  Flags          Port / Virtual Port List
+------------------------------------------------------------------------------------------------------
+02:42:96:4f:ec:0e                         LAB-DATA(0304) 0012  d m        S   5
+02:42:96:cf:8d:b4                              D10(0010) 0200  d m            1
+0c:19:6e:94:00:00                          LAB-ISC(4090) 0000  s m        S   3
+0c:19:6e:94:00:00                           LAB-KA(4091) 0105  d m            4
+0c:aa:31:79:00:02                              D10(0010) 0046  d m            1
+0c:aa:31:79:00:02                              D20(0020) 0264  d m            1
+0c:fa:a7:55:00:01                              D10(0010) 0125  d m            1
+0c:fc:00:00:1b:08                              D10(0010) 0299  d m            1
+2c:6b:f5:31:8b:f0                              D10(0010) 0259  d m            1
+aa:bb:cc:00:01:10                              D10(0010) 0120  d m            1
+
+Flags : d - Dynamic, s - Static, p - Permanent, n - NetLogin, m - MAC, i - IP,
+        x - IPX, l - lockdown MAC, L - lockdown-timeout MAC, M- Mirror, B - Egress Blackhole,
+        b - Ingress Blackhole, v - MAC-Based VLAN, P - Private VLAN, T - VLAN translation,
+        D - drop packet, h - Hardware Aging (Age=0), o - IEEE 802.1ah Backbone MAC,
+        S - Software Controlled Deletion, r - MSRP,
+        X - VXLAN, E - EVPN
+
+Total: 10 Static: 1  Perm: 0  Dyn: 9  Dropped: 0  Locked: 0  Locked with Timeout: 0
+FDB Aging time: 300
+
+$ show iproute vr VR-Default
+Ori  Destination        Gateway         Mtr  Flags         VLAN       Duration
+#d   198.18.10.0/24      198.18.10.4      1    U------um--f- D10        9d:8h:2m:47s
+#d   198.18.20.0/24      198.18.20.4      1    U------um--f- D20        9d:8h:2m:47s
+#d   198.19.4.0/30      198.19.4.1      1    U------um--f- LAB-ISC    9d:8h:2m:47s
+#d   198.19.5.0/30      198.19.5.1      1    U------um--f- LAB-KA     9d:8h:2m:47s
+#d   198.18.114.0/24    198.18.114.1    1    U------um--f- LAB-DHCP  0d:19h:12m:47s
+
+Origin(Ori): (ap) Auto-peering, (b) BlackHole, (be) EBGP, (bg) BGP, (bi) IBGP,
+             (bo) BOOTP, (ct) CBT, (d) Direct, (div) DirectInterVr,
+             (df) DownIF, (dv) DVMRP, (e1) ISISL1Ext, (e2) ISISL2Ext,
+             (evn) EVPN, (h) Hardcoded, (hm) Host-mobility, (i) ICMP,
+             (i1) ISISL1, (i2) ISISL2, (is) ISIS, (mb) MBGP, (mbe) MBGPExt,
+             (mbi) MBGPInter, (mp) MPLS Lsp,
+             (mo) MOSPF, (o) OSPF, (o1) OSPFExt1, (o2) OSPFExt2, (oa) OSPFIntra,
+             (oe) OSPFAsExt, (oiv) OSPFInterVr, (or) OSPFInter, (pd) PIM-DM,
+             (ps) PIM-SM, (r) RIP, (ra) RtAdvrt, (s) Static, (sv) SLB_VIP,
+             (un) Unknown,
+             (*) Preferred unicast route, (@) Preferred multicast route,
+             (#) Preferred unicast and multicast route.
+
+Flags: (b) BFD protection requested, (B) BlackHole, (c) Compressed, (D) Dynamic,
+       (f) Provided to FIB, (G) Gateway, (H) Host Route,
+       (I) ICMP ping protection requested, (l) Calculated LDP LSP,
+       (L) Matching LDP LSP, (m) Multicast, (p) BFD protection active,
+       (P) LPM-routing, (R) Modified, (s) Static LSP, (S) Static,
+       (t) Calculated RSVP-TE LSP, (T) Matching RSVP-TE LSP, (u) Unicast,
+       (U) Up, (3) L3VPN Route.
+
+MPLS Label: (S) Bottom of Label Stack
+Mask distribution:
+     3 routes at length 24           2 routes at length 30
+
+
+Route Origin distribution:
+     5 routes from Direct
+
+Total number of routes = 5
+Total number of compressed routes = 0
+
+$ show iproute ipv6 vr VR-Default
+Ori Destination                                   Mtr  Flags         Duration
+    Gateway                                       Interface
+#d  fd6e:6574:6f70:4091::/64                      1    U------um--f- 0d:19h:17m:49s
+    fd6e:6574:6f70:4091::1                        LAB-KA
+#d  fe80::%LAB-KA/64                              1    U------um--f- 0d:19h:17m:49s
+    fe80::e0d:99ff:fe93:0                         LAB-KA
+
+Origin(Ori):(b) BlackHole, (be) EBGP, (bg) BGP, (bi) IBGP, (bo) BOOTP,
+            (ct) CBT, (d) Direct, (df) DownIF, (dv) DVMRP, (e1) ISISL1Ext,
+            (e2) ISISL2Ext, (h) Hardcoded, (i) ICMP, (i1) ISISL1 (i2) ISISL2,
+            (is) ISIS, (mb) MBGP, (mbe) MBGPExt, (mbi) MBGPInter, (ma) MPLSIntra,
+            (mr) MPLSInter, (mo) MOSPF (o) OSPFv3, (o1) OSPFv3Ext1, (o2) OSPFv3Ext2,
+            (oa) OSPFv3Intra, (oe) OSPFv3AsExt, (or) OSPFv3Inter, (pd) PIM-DM, (ps) PIM-SM,
+            (r) RIPng, (ra) RtAdvrt, (s) Static, (sv) SLB_VIP, (hm) Host-mobility,
+            (au) Auto-peering, (un) UnKnown,
+            (*) Preferred unicast route (@) Preferred multicast route,
+            (#) Preferred unicast and multicast route.
+
+Flags:  (b) BFD protection requested, (B) BlackHole, (c) Compressed,
+        (D) Dynamic, (f) Provided to FIB, (G) Gateway, (H) Host Route,
+        (I) ICMP ping protection requested, (l) Calculated LDP LSP,
+        (L) Matching LDP LSP, (m) Multicast, (p) BFD protection active,
+        (P) LPM-routing, (R) Modified, (s) Static LSP, (S) Static,
+        (t) Calculated RSVP-TE LSP, (T) Matching RSVP-TE LSP, (u) Unicast,
+        (U) Up, (3) L3VPN Route.
+
+Mask distribution:
+     2 routes at length  64
+
+Route Origin distribution:
+     2 routes from Direct
+
+Total number of routes = 2
+Total number of compressed routes = 0
+
+$ show iproute vr VR-Mgmt
+Ori  Destination        Gateway         Mtr  Flags         VLAN       Duration
+#s   Default Route      203.0.113.1   1    UG---S-um--f- Mgmt       9d:8h:2m:46s
+#d   203.0.113.0/24   203.0.113.54  1    U------um--f- Mgmt       9d:8h:2m:47s
+
+Origin(Ori): (ap) Auto-peering, (b) BlackHole, (be) EBGP, (bg) BGP, (bi) IBGP,
+             (bo) BOOTP, (ct) CBT, (d) Direct, (div) DirectInterVr,
+             (df) DownIF, (dv) DVMRP, (e1) ISISL1Ext, (e2) ISISL2Ext,
+             (evn) EVPN, (h) Hardcoded, (hm) Host-mobility, (i) ICMP,
+             (i1) ISISL1, (i2) ISISL2, (is) ISIS, (mb) MBGP, (mbe) MBGPExt,
+             (mbi) MBGPInter, (mp) MPLS Lsp,
+             (mo) MOSPF, (o) OSPF, (o1) OSPFExt1, (o2) OSPFExt2, (oa) OSPFIntra,
+             (oe) OSPFAsExt, (oiv) OSPFInterVr, (or) OSPFInter, (pd) PIM-DM,
+             (ps) PIM-SM, (r) RIP, (ra) RtAdvrt, (s) Static, (sv) SLB_VIP,
+             (un) Unknown,
+             (*) Preferred unicast route, (@) Preferred multicast route,
+             (#) Preferred unicast and multicast route.
+
+Flags: (b) BFD protection requested, (B) BlackHole, (c) Compressed, (D) Dynamic,
+       (f) Provided to FIB, (G) Gateway, (H) Host Route,
+       (I) ICMP ping protection requested, (l) Calculated LDP LSP,
+       (L) Matching LDP LSP, (m) Multicast, (p) BFD protection active,
+       (P) LPM-routing, (R) Modified, (s) Static LSP, (S) Static,
+       (t) Calculated RSVP-TE LSP, (T) Matching RSVP-TE LSP, (u) Unicast,
+       (U) Up, (3) L3VPN Route.
+
+MPLS Label: (S) Bottom of Label Stack
+Mask distribution:
+     1 default routes                1 routes at length 24
+
+
+Route Origin distribution:
+     1 routes from Direct               1 routes from Static
+
+
+Total number of routes = 2
+Total number of compressed routes = 0
+
+$ show iproute ipv6 vr VR-Mgmt
+Ori Destination                                   Mtr  Flags         Duration
+    Gateway                                       Interface
+
+Origin(Ori):(b) BlackHole, (be) EBGP, (bg) BGP, (bi) IBGP, (bo) BOOTP,
+            (ct) CBT, (d) Direct, (df) DownIF, (dv) DVMRP, (e1) ISISL1Ext,
+            (e2) ISISL2Ext, (h) Hardcoded, (i) ICMP, (i1) ISISL1 (i2) ISISL2,
+            (is) ISIS, (mb) MBGP, (mbe) MBGPExt, (mbi) MBGPInter, (ma) MPLSIntra,
+            (mr) MPLSInter, (mo) MOSPF (o) OSPFv3, (o1) OSPFv3Ext1, (o2) OSPFv3Ext2,
+            (oa) OSPFv3Intra, (oe) OSPFv3AsExt, (or) OSPFv3Inter, (pd) PIM-DM, (ps) PIM-SM,
+            (r) RIPng, (ra) RtAdvrt, (s) Static, (sv) SLB_VIP, (hm) Host-mobility,
+            (au) Auto-peering, (un) UnKnown,
+            (*) Preferred unicast route (@) Preferred multicast route,
+            (#) Preferred unicast and multicast route.
+
+Flags:  (b) BFD protection requested, (B) BlackHole, (c) Compressed,
+        (D) Dynamic, (f) Provided to FIB, (G) Gateway, (H) Host Route,
+        (I) ICMP ping protection requested, (l) Calculated LDP LSP,
+        (L) Matching LDP LSP, (m) Multicast, (p) BFD protection active,
+        (P) LPM-routing, (R) Modified, (s) Static LSP, (S) Static,
+        (t) Calculated RSVP-TE LSP, (T) Matching RSVP-TE LSP, (u) Unicast,
+        (U) Up, (3) L3VPN Route.
+
+Mask distribution:
+
+
+Route Origin distribution:
+
+
+Total number of routes = 0
+Total number of compressed routes = 0

@@ -33,6 +33,17 @@ def test_captured_port_states_speed_and_cumulative_errors():
     assert tables.parse('fortinet', 'interface_errors', ports.STATS, 'Port(port3) is HW Admin up, SW Admin up, line protocol is up\n')['status'] == 'unparsed'
 
 
+@pytest.mark.parametrize('table,query,fixture_name,count', [
+    ('interface', ports.STATS, 'switch-port', 11),
+    ('mac_entry', 'managed_switch_mac', 'switch-mac', 5),
+])
+def test_fortiswitch_108e_read_replays_measured_tables(table, query, fixture_name, count):
+    path = REAL.parents[1] / 'fortinet_managed_20261127' / f'{fixture_name}.out'
+    result = tables.parse('fortinet', table, query, path.read_text())
+    assert result['status'] == 'ok' and result['unparsed'] == []
+    assert len(result['records']) == count
+
+
 def test_real_config_membership_resolves_names_and_marks_source():
     auth = replace(_target('fortinet', ports.CONFIG), enabled_queries=(ports.CONFIG, ports.VLAN_IDS),
                    read_inventory={'managed_switches': (SERIAL,)})

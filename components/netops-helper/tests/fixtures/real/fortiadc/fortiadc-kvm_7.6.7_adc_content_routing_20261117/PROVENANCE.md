@@ -44,4 +44,4 @@ Anonymised : `tests/support/anonymize_fixture.py fixraw/*.txt --out fixanon --ke
 | `ro-diagnose-help.out` | `diagnose ?` as netops-read | only `<Enter>` |
 | `ro-performance.out`, `ro-show-content-routing.out` | `get system performance`, `show load-balance content-routing NETOPS_TEST_CR1` as netops-read | allowed |
 
-Integration 461 (2026-11-17): the fixture files were renamed from `*.txt` to `*.out` (repository convention); contents unchanged.
+2026-11-17: the fixture files were renamed from `*.txt` to `*.out` (repository convention); contents unchanged.

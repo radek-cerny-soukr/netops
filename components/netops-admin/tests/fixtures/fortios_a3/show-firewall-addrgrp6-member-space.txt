@@ -1,0 +1,6 @@
+config firewall addrgrp6
+    edit "netops-grp6-space"
+        set uuid 00000000-0000-5000-8000-0000000000a3
+        set member "netops net6 a" "netops-net6-b"
+    next
+end

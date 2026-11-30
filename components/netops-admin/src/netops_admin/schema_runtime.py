@@ -7,8 +7,8 @@ import json
 import re
 
 from netops_core import fortios as core_fortios, schema
-from netops_admin import __version__, exec_fortios, fortios, schema_plan, schema_policy, prediction
-from netops_admin.errors import Rejected
+from netops_admin import __version__, exec_fortios, fortios, fortios_redact, schema_plan, schema_policy, prediction
+from netops_admin.errors import Rejected, StateUnreadable
 from netops_auditor import schema_checks, scoped_fortios, checks_fortios
 from netops_auditor.engine import EVALUATED
 from netops_auditor.state import evaluation_complete
@@ -94,8 +94,18 @@ def read_plan(plan):
             "request_sha256","reason_characters","user_request_characters","snapshot_sha256",
             "prechecks","commands","inverse","predicted","rollback_evidence","plan_sha256","safeguard_id",
             "schema_binding","schema_plan","guard_tables_before","budget_changes","generated_bindings"}
-    if not isinstance(plan,dict) or set(plan)!=fields or plan.get("format")!=FORMAT:
+    # A live plan binds its snapshot input format and secret digest. Legacy plans with neither field
+    # can be read, but live verification refuses them. A partial pair is reported as unreadable state.
+    marks={"snapshot_input","secret_digest"}
+    marked=isinstance(plan,dict) and set(plan)==fields|marks
+    if isinstance(plan,dict) and plan.get("format")==FORMAT and fields<set(plan)<fields|marks:
+        raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
+    if not isinstance(plan,dict) or (set(plan)!=fields and not marked) or plan.get("format")!=FORMAT:
         raise Rejected(["schema live transaction plan fields are invalid"])
+    if marked and (plan["snapshot_input"]!=fortios_redact.SNAPSHOT_INPUT or not (plan["secret_digest"] is None or (isinstance(plan["secret_digest"],str) and re.fullmatch("[0-9a-f]{64}",plan["secret_digest"])))):
+        raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
+    if not marked and _version(plan.get("admin_version"))>=(1,0,14):
+        raise StateUnreadable(["a schema plan of this Admin version must name its snapshot input form"])
     if plan["platform"]!="fortios" or plan["table"]!="schema" or plan["op"]!="update":
         raise Rejected(["schema live transaction plan identity is invalid"])
     if any(not isinstance(plan[x],str) for x in ("admin_version","firmware","key","device","request_id","request_sha256","snapshot_sha256","rollback_evidence","plan_sha256")):
@@ -124,6 +134,13 @@ def read_plan(plan):
         raise Rejected(["schema live transaction digest is invalid"])
     return plan
 
+def _version(value):
+    parts=value.split(".") if isinstance(value,str) else []
+    return tuple(int(x) for x in parts) if len(parts)==3 and all(x.isdigit() for x in parts) else ()
+
+def legacy(plan):
+    return is_plan(plan) and "snapshot_input" not in plan
+
 def build(device,request,text,enrolling=False):
     if not enrolling and any(key.casefold().startswith("netops-enroll-") for operation in request.operations for key in operation["owners"]):
         raise Rejected(["the enrollment object namespace is reserved"])
@@ -139,7 +156,8 @@ def build(device,request,text,enrolling=False):
             "predicted":predictions(inner),
             "rollback_evidence":cal.sha256,"safeguard_id":None,"schema_binding":copy.deepcopy(device.schema),
             "schema_plan":inner,"guard_tables_before":[p for p in GUARD_TABLES.values() if global_node.section(p) is not None],
-            "budget_changes":len(request.operations),"generated_bindings":{}}
+            "budget_changes":len(request.operations),"generated_bindings":{},
+            "snapshot_input":fortios_redact.SNAPSHOT_INPUT,"secret_digest":getattr(text,"secret_digest",None)}
     result["plan_sha256"]=schema_plan._digest({k:v for k,v in result.items() if k!="safeguard_id"})
     return result
 
@@ -187,12 +205,24 @@ def bind_generated(plan,values):
     plan["generated_bindings"]=copy.deepcopy(values)
     plan["plan_sha256"]=schema_plan._digest({k:v for k,v in plan.items() if k not in ("plan_sha256","safeguard_id")})
 
-def verify(plan,raw,expect):
+def verify(plan,raw,expect,offline=False):
     read_plan(plan)
+    if legacy(plan):
+        raise Rejected(["this schema plan was written before 1.0.14 and hashes the unredacted configuration; it cannot be compared with a redacted read"],reason_codes=[fortios_redact.LEGACY_OFFLINE])
     if expect not in ("before","after") or not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
         raise Rejected(["schema transaction verification input is invalid"])
-    try:text=raw.decode("utf-8")
+    try:raw=fortios_redact.public_bytes(raw);text=raw.decode("utf-8")
     except UnicodeError:raise Rejected(["schema transaction snapshot is not UTF-8"]) from None
+    result=_verify_tree(plan,text,expect)
+    observed=fortios_redact.observed_digest(raw,plan.get("safeguard_id"))
+    if offline and getattr(raw,"secret_digest",None) is None:
+        return dict(result,secrets="not-compared")
+    if observed!=plan["secret_digest"]:
+        # a changed secret is a change of the rest of the configuration
+        return dict(result,result="mismatch",rest_matches=False,secrets="changed",differences=[*result["differences"],"a secret attribute of the configuration changed or could not be compared"])
+    return dict(result,secrets="unchanged")
+
+def _verify_tree(plan,text,expect):
     tree=_clean(_parse(text),plan)
     generated=_generated(tree,plan,expect)
     actual={"tree_sha256":schema_plan._digest(schema_plan._tree_state(tree))}
@@ -293,8 +323,14 @@ def _doctor(runtime, device, report, stack):
     if not reached:
         report.skip("administrator accounts","calibration","check account","audit policy","enrollment")
         return None,{}
-    reached,fingerprint=report.attempt("administrator accounts",
-        lambda:exec_schema_fortios.accounts_check(context,device,text))
+    from netops_admin import admin_accounts
+
+    def accounts():
+        observed = admin_accounts.observe(runtime, exec_schema_fortios, context, device, text)
+        admin_accounts.check_baseline(runtime, device, observed, preview=True)
+        return observed
+
+    reached,fingerprint=report.attempt("administrator accounts", accounts)
     loaded,bound=report.attempt("calibration",lambda:policy(device))
     operations={}
     if loaded:

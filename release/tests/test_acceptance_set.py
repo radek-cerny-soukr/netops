@@ -1,0 +1,577 @@
+"""Report gate: structure of the signed acceptance set, blind installation fields (DK9) and image probes (DK10)."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from acceptance_fixture import (DELETE, FIXTURE, INDEX, PLATFORMS, AcceptanceDir, blind_install,  # noqa: E402
+                                probe)
+
+GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "report_gate.py")
+DEBIAN = "acceptance-blind-install-debian-amd64.json"
+MANIFEST = "netops-1.0.13-acceptance-manifest.json"
+RELEASE_MANIFEST = "netops-1.0.13-manifest.json"
+SUMS = "netops-1.0.13-SHA256SUMS"
+
+
+def run_gate(directory, *options):
+    proc = subprocess.run([sys.executable, "-B", GATE, *options, directory], capture_output=True, text=True)
+    return proc.returncode, proc.stdout
+
+
+def failures(out):
+    return sorted(line for line in out.splitlines() if line.startswith("FAIL "))
+
+
+class RealReleaseReports(unittest.TestCase):
+    def test_public_1013_reports_alone_pass_without_the_acceptance_structure(self):
+        # A directory of reports without an acceptance manifest, as in the candidate workflow: privacy checks only.
+        with tempfile.TemporaryDirectory() as directory:
+            for name in os.listdir(FIXTURE):
+                if name.startswith("acceptance-"):
+                    shutil.copyfile(os.path.join(FIXTURE, name), os.path.join(directory, name))
+            rc, out = run_gate(directory)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("report_gate=PASS", out)
+
+    def test_public_1013_set_lacks_only_the_new_blind_installation_fields_and_probes(self):
+        # No privacy finding in any public 1.0.13 asset; only the structure that 1.0.14 adds is missing.
+        release = AcceptanceDir()
+        self.addCleanup(release.close)
+        rc, out = run_gate(release.path)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(failures(out), [
+            "FAIL acceptance-blind-install-debian-amd64.json: blind installation report without schema netops-acceptance-blind-install/2",
+            "FAIL acceptance-blind-install-fedora-amd64.json: blind installation report without schema netops-acceptance-blind-install/2",
+            "FAIL netops-1.0.13-acceptance-manifest.json: image probe report missing for platform amd64",
+            "FAIL netops-1.0.13-acceptance-manifest.json: image probe report missing for platform arm64",
+        ])
+
+    def test_acceptance_option_requires_an_acceptance_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shutil.copyfile(os.path.join(FIXTURE, DEBIAN), os.path.join(directory, DEBIAN))
+            self.assertEqual(run_gate(directory)[0], 0)
+            rc, out = run_gate(directory, "--acceptance")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL acceptance: no acceptance manifest", out)
+
+
+class AcceptanceSetCase(unittest.TestCase):
+    def setUp(self):
+        self.set = AcceptanceDir().complete()
+        self.addCleanup(self.set.close)
+
+    def gate(self):
+        return run_gate(self.set.path)
+
+    def assertFails(self, expected):
+        rc, out = self.gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn(expected, out)
+        self.assertIn("report_gate=FAIL", out)
+        return out
+
+
+class CompleteSet(AcceptanceSetCase):
+    def test_complete_set_passes(self):
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(failures(out), [])
+
+    def test_every_platform_needs_its_probe_among_the_signed_reports(self):
+        self.set.drop_report("probe-arm64")
+        self.assertFails("FAIL netops-1.0.13-acceptance-manifest.json: image probe report missing for platform arm64")
+
+    def test_probe_outside_the_manifest_or_the_checksum_list_fails(self):
+        self.set.drop_report("probe-amd64")
+        self.set.set_report("probe-amd64", probe("amd64"), sign=False)
+        out = self.assertFails("FAIL acceptance-probe-amd64.json: report is not in the acceptance manifest")
+        self.assertIn("image probe report missing for platform amd64", out)
+        self.set.sign("probe-amd64", manifest_only=True)
+        self.assertFails("FAIL acceptance-probe-amd64.json: not covered by the signed checksum list")
+
+    def test_report_changed_after_the_manifest_fails(self):
+        report = self.set.load("acceptance-claude-code-e2e.json")
+        report["client"] = "Claude Code 9.9.9"
+        self.set.write("acceptance-claude-code-e2e.json", report)
+        self.assertFails("FAIL acceptance-claude-code-e2e.json: report differs from its acceptance manifest entry")
+
+    def test_report_for_another_candidate_fails(self):
+        self.set.set_report("probe-amd64", probe("amd64", candidate_commit="b" * 40))
+        self.assertFails("FAIL acceptance-probe-amd64.json: report is not for the candidate commit")
+        self.set.set_report("probe-amd64", probe("amd64", candidate_image="sha256:" + "2" * 64))
+        self.assertFails("FAIL acceptance-probe-amd64.json: report is not for the candidate image index")
+
+    def test_release_manifest_of_another_candidate_fails(self):
+        release = self.set.load("netops-1.0.13-manifest.json")
+        release["image"]["index_digest"] = "sha256:" + "2" * 64
+        self.set.write("netops-1.0.13-manifest.json", release)
+        self.set.resum()
+        self.assertFails("FAIL netops-1.0.13-manifest.json: release manifest names another version, commit or image index")
+
+    def test_declared_report_missing_fails(self):
+        position = [entry["row"] for entry in self.set.load(MANIFEST)["reports"]].index("code-review")
+        self.set.remove("acceptance-code-review.json")
+        self.assertFails("FAIL %s: reports[%d]: declared report is missing" % (MANIFEST, position))
+
+    def test_privacy_checks_still_apply_to_new_reports(self):
+        self.set.set_report("probe-amd64", probe("amd64", checks=[{"check": "x", "status": "PASS", "detail": "probe in a Lima guest"}]))
+        self.assertFails("FAIL acceptance-probe-amd64.json: laboratory wording")
+
+
+class BlindInstallationFields(AcceptanceSetCase):
+    REQUIRED = ("version", "rehearsal", "overall", "host__os", "host__os_version", "host__architecture", "host__docker_mode",
+                "host__docker_version", "step3__branch", "step3__rc", "step3__new_session__tty__rc", "step3__new_session__no_tty__rc",
+                "step3__new_session__tty__docker_group", "step5__branch", "step5__signature", "step5__rc", "step6__branch", "step6__rc",
+                "compose__state", "compose__health", "healthz__http_code", "healthz__body__status", "healthz__body__version",
+                "digest_check__method", "digest_check__expected", "digest_check__running", "digest_check__result",
+                "selftest__tools_expected", "protocol_sha256", "step5__release_rc", "signature_scope",
+                "step3__new_session__tty__server_version", "step3__new_session__no_tty__server_version")
+
+    def test_every_required_field_is_enforced(self):
+        for path in self.REQUIRED:
+            with self.subTest(field=path):
+                self.set.set_report("blind-install-debian-amd64", blind_install("Debian GNU/Linux", "amd64", **{path: DELETE}))
+                self.assertFails("FAIL %s: blind installation field missing or malformed: %s" % (DEBIAN, path.replace("__", ".")))
+
+    def test_values_outside_the_documented_branches_fail(self):
+        for path, value in (("host__architecture", "arm64"), ("host__docker_mode", "podman"), ("step3__branch", "sudo"),
+                            ("step5__branch", "mirror"), ("step5__signature", "none"), ("step6__branch", "remote"), ("step5__rc", "0"),
+                            ("healthz__http_code", 999), ("healthz__body__status", "healthy"), ("digest_check__method", "image-id"),
+                            ("digest_check__expected", "3af9"), ("version", "1.0.12"), ("rehearsal", True)):
+            with self.subTest(field=path, value=value):
+                self.set.set_report("blind-install-debian-amd64", blind_install("Debian GNU/Linux", "amd64", **{path: value}))
+                self.assertFails("blind installation field missing or malformed: " + path.replace("__", "."))
+
+    def test_optional_selftest_may_be_absent(self):
+        self.set.set_report("blind-install-debian-amd64", blind_install("Debian GNU/Linux", "amd64", selftest=DELETE))
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+
+    def test_rootless_installation_passes_with_the_rootless_branch(self):
+        report = blind_install("Debian GNU/Linux", "amd64", host__docker_mode="rootless", step3__branch="rootless")
+        for session in ("tty", "no_tty"):
+            del report["step3"]["new_session"][session]["docker_group"]
+        self.set.set_report("blind-install-debian-amd64", report)
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+
+    def test_the_documented_fallback_compares_the_index_digest(self):
+        self.set.set_report("blind-install-debian-amd64", blind_install(
+            "Debian GNU/Linux", "amd64", digest_check={"method": "repo-digests", "expected": INDEX, "running": INDEX, "result": "MATCH"}))
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+        self.set.set_report("blind-install-debian-amd64", blind_install(
+            "Debian GNU/Linux", "amd64", digest_check={"method": "repo-digests", "expected": PLATFORMS["amd64"],
+                                                       "running": PLATFORMS["amd64"], "result": "MATCH"}))
+        self.assertFails("blind installation: digest_check.expected is not the signed digest")
+
+    def test_contradictions_fail(self):
+        cases = (
+            ({"host__docker_mode": "rootless"}, "Docker mode contradicts the branch of step 3"),
+            ({"healthz__http_code": 503}, "/healthz status contradicts its HTTP code"),
+            ({"digest_check__running": "sha256:" + "4" * 64}, "digest_check.result contradicts the digests"),
+            ({"digest_check__expected": PLATFORMS["arm64"], "digest_check__running": PLATFORMS["arm64"]},
+             "digest_check.expected is not the signed digest"),
+            ({"step5__rc": 1}, "overall PASS contradicts the recorded steps"),
+            ({"step6__rc": 2}, "overall PASS contradicts the recorded steps"),
+            ({"step3__new_session__no_tty__rc": 1}, "overall PASS contradicts the recorded steps"),
+            ({"step3__new_session__tty__docker_group": False}, "overall PASS contradicts the recorded steps"),
+            ({"healthz__http_code": 200, "healthz__body__status": "degraded"}, "overall PASS contradicts the recorded steps"),
+            ({"healthz__body__version": "1.0.12"}, "overall PASS contradicts the recorded steps"),
+            ({"compose__health": "unhealthy"}, "overall PASS contradicts the recorded steps"),
+            ({"selftest__tools_listed": 40}, "selftest.status contradicts its counts"),
+        )
+        for changes, expected in cases:
+            with self.subTest(changes=changes):
+                self.set.set_report("blind-install-debian-amd64", blind_install("Debian GNU/Linux", "amd64", **changes))
+                self.assertFails("FAIL %s: blind installation: %s" % (DEBIAN, expected))
+
+    def test_failed_installation_is_reported_as_it_happened(self):
+        report = blind_install("Debian GNU/Linux", "amd64", overall="FAIL", step6__rc=1, healthz__http_code=503,
+                               healthz__body__status="failed")
+        self.set.set_report("blind-install-debian-amd64", report)
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+
+    def test_a_set_without_blind_installation_fails(self):
+        self.set.drop_report("blind-install-debian-amd64")
+        self.set.drop_report("blind-install-fedora-amd64")
+        self.assertFails("FAIL netops-1.0.13-acceptance-manifest.json: no blind installation report")
+
+
+class ImageProbeFields(AcceptanceSetCase):
+    def test_required_fields(self):
+        for path in ("architecture", "platform_digest", "python__version", "python__site_packages", "openssl__version", "overall"):
+            with self.subTest(field=path):
+                self.set.set_report("probe-amd64", probe("amd64", **{path: DELETE}))
+                self.assertFails("FAIL acceptance-probe-amd64.json: image probe field missing or malformed: " + path.replace("__", "."))
+        self.set.set_report("probe-amd64", probe("amd64", schema="netops-acceptance-probe/0"))
+        self.assertFails("image probe report without schema netops-acceptance-probe/1")
+
+    def test_probe_must_name_the_signed_platform_digest(self):
+        self.set.set_report("probe-amd64", probe("amd64", platform_digest=PLATFORMS["arm64"]))
+        self.assertFails("FAIL acceptance-probe-amd64.json: image probe is not for the signed platform digest")
+        self.set.set_report("probe-amd64", probe("amd64", architecture="arm64"))
+        self.assertFails("image probe field missing or malformed: architecture")
+
+    def test_site_packages_must_belong_to_the_probed_python(self):
+        self.set.set_report("probe-amd64", probe("amd64", python__site_packages="/usr/local/lib/python3.14/site-packages"))
+        self.assertFails("image probe: site-packages is not the path of the probed Python version")
+
+    def test_differences_need_an_explanation_and_failures_fail(self):
+        report = probe("arm64")
+        del report["checks"][-1]["detail"]
+        self.set.set_report("probe-arm64", report)
+        self.assertFails("image probe: a check that did not pass has no explanation")
+        report = probe("arm64")
+        report["checks"][0]["status"] = "FAIL"
+        self.set.set_report("probe-arm64", report)
+        self.assertFails("FAIL acceptance-probe-arm64.json: image probe: overall PASS contradicts the checks")
+
+
+class ClientReports(AcceptanceSetCase):
+    def client(self, row, **changes):
+        report = self.set.load("acceptance-%s.json" % row)
+        report.update(changes)
+        self.set.set_report(row, report)
+
+    def test_client_reports_must_be_complete(self):
+        cases = (
+            ({"client_stub": True}, "client_stub must be JSON false"),
+            ({"fault_injected": "token"}, "fault_injected must be none"),
+            ({"client_id": "codex"}, "client_id does not match the report row"),
+            ({"client": "Claude Code"}, "client is not a name and a version"),
+            ({"stopped_at": "tool-call"}, "overall contradicts the checks"),
+            ({"date": "24.11.2026"}, "date must be YYYY-MM-DD"),
+            ({"schema": "netops-acceptance-client/2"}, "unknown client report schema"),
+            ({"candidate_image_ref": "ghcr.io/other/netops@" + INDEX}, "platform names another image"),
+        )
+        for changes, expected in cases:
+            with self.subTest(changes=changes):
+                self.setUp()
+                self.client("claude-code-e2e", **changes)
+                self.assertFails("FAIL acceptance-claude-code-e2e.json: client report: " + expected)
+
+    def test_number_of_checks_must_match_the_check_set(self):
+        report = self.set.load("acceptance-codex-cli-e2e.json")
+        report["checks"] = report["checks"][:-1]
+        self.set.set_report("codex-cli-e2e", report)
+        self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: number of checks differs from check_set.count")
+
+    def test_both_clients_are_required(self):
+        self.set.drop_report("claude-code-e2e")
+        self.assertFails("FAIL netops-1.0.13-acceptance-manifest.json: required client report missing: claude-code-e2e")
+
+
+class RequiredSetMaterial(AcceptanceSetCase):
+    """Finding 1: a signed set is checked only together with its release manifest and checksum list."""
+
+    def test_checksum_list_and_release_manifest_are_required(self):
+        for options in ((), ("--acceptance",)):
+            with self.subTest(options=options):
+                self.setUp()
+                self.set.remove(SUMS)
+                rc, out = run_gate(self.set.path, *options)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("FAIL %s: checksum list is missing" % SUMS, out)
+                self.set.remove(RELEASE_MANIFEST)
+                rc, out = run_gate(self.set.path, *options)
+                self.assertIn("FAIL %s: release manifest is missing" % RELEASE_MANIFEST, out)
+
+    def test_acceptance_option_with_only_reports_fails(self):
+        rc, out = run_gate(self.set.path)
+        self.assertEqual(rc, 0, out)
+        for name in (MANIFEST, RELEASE_MANIFEST, SUMS):
+            self.set.remove(name)
+        self.assertEqual(run_gate(self.set.path)[0], 0)
+        rc, out = run_gate(self.set.path, "--acceptance")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL acceptance: no acceptance manifest", out)
+
+
+class VerifiedPlatformMap(AcceptanceSetCase):
+    """Finding 2: the probes required and the digests compared come from a complete map of both candidate platforms."""
+
+    def release(self, change):
+        release = self.set.load(RELEASE_MANIFEST)
+        change(release["image"]["platforms"])
+        self.set.write(RELEASE_MANIFEST, release)
+        self.set.resum()
+
+    def test_incomplete_platform_map_does_not_lower_the_required_probes(self):
+        self.release(lambda platforms: platforms.pop("arm64"))
+        self.set.drop_report("probe-arm64")
+        out = self.assertFails("FAIL %s: release manifest has no valid digest for platform arm64" % RELEASE_MANIFEST)
+        self.assertIn("FAIL %s: image probe report missing for platform arm64" % MANIFEST, out)
+
+    def test_platform_without_digest_does_not_skip_the_digest_checks(self):
+        self.release(lambda platforms: platforms["amd64"].pop("digest"))
+        self.set.set_report("probe-amd64", probe("amd64", platform_digest="sha256:" + "5" * 64))
+        out = self.assertFails("FAIL %s: release manifest has no valid digest for platform amd64" % RELEASE_MANIFEST)
+        self.assertIn("FAIL acceptance-probe-amd64.json: image probe: no signed digest of platform amd64 to compare", out)
+        self.assertIn("FAIL %s: blind installation: no signed digest of platform amd64 to compare" % DEBIAN, out)
+
+    def test_unknown_or_shared_platform_digest_fails(self):
+        self.release(lambda platforms: platforms.update({"riscv64": dict(platforms["amd64"])}))
+        self.assertFails("release manifest names a platform that is not a candidate platform")
+        self.setUp()
+        self.release(lambda platforms: platforms["arm64"].update({"digest": PLATFORMS["amd64"]}))
+        self.assertFails("release manifest gives two platforms the same digest")
+
+    def test_probe_with_every_measurement_not_run_cannot_pass(self):
+        report = probe("amd64")
+        for check in report["checks"]:
+            check["status"] = "NOT RUN"
+        self.set.set_report("probe-amd64", report)
+        out = self.assertFails("FAIL acceptance-probe-amd64.json: image probe: a required measurement did not run")
+        self.assertIn("image probe: overall PASS contradicts the checks", out)
+
+    def test_only_documented_architecture_exceptions_may_be_not_run(self):
+        report = probe("amd64")
+        report["checks"][-1] = {"check": "openssl-padlock-engine", "status": "NOT RUN", "detail": "not measured"}
+        self.set.set_report("probe-amd64", report)
+        self.assertFails("FAIL acceptance-probe-amd64.json: image probe: a required measurement did not run")
+        report = probe("arm64")
+        report["checks"][0]["status"] = "NOT RUN"
+        self.set.set_report("probe-amd64", probe("amd64"))
+        self.set.set_report("probe-arm64", report)
+        self.assertFails("FAIL acceptance-probe-arm64.json: image probe: a required measurement did not run")
+
+    def test_probes_of_both_platforms_run_the_same_measurements(self):
+        report = probe("arm64")
+        report["checks"].append({"check": "extra-measurement", "status": "PASS", "detail": "only on arm64"})
+        self.set.set_report("probe-arm64", report)
+        self.assertFails("FAIL %s: the image probes of the platforms ran different measurements" % MANIFEST)
+
+    def test_both_probes_must_record_each_required_measurement(self):
+        for missing in ("openssl-library", "site-packages-scan", "openssl-padlock-engine"):
+            with self.subTest(missing=missing):
+                for arch in ("amd64", "arm64"):
+                    report = probe(arch)
+                    report["checks"] = [check for check in report["checks"] if check["check"] != missing]
+                    self.set.set_report("probe-" + arch, report)
+                out = self.assertFails("FAIL acceptance-probe-amd64.json: image probe: required measurements missing: " + missing)
+                self.assertIn("FAIL acceptance-probe-arm64.json: image probe: required measurements missing: " + missing, out)
+
+    def test_probe_overall_fail_without_a_reason_fails(self):
+        self.set.set_report("probe-amd64", probe("amd64", overall="FAIL"))
+        self.assertFails("image probe: overall FAIL contradicts the checks")
+
+    def test_malformed_measurement_name_is_reported(self):
+        report = probe("amd64")
+        report["checks"][0]["check"] = []
+        self.set.set_report("probe-amd64", report)
+        self.assertFails("FAIL acceptance-probe-amd64.json: check without a name")
+
+
+class BlindInstallationContract(AcceptanceSetCase):
+    """Finding 3: a missing field is not an explicit null, overall agrees with the steps, the checks, the protocol and
+    the kind of signature of step 5 are those of the kit and the signing tool."""
+
+    def blind(self, **changes):
+        self.set.set_report("blind-install-debian-amd64", blind_install("Debian GNU/Linux", "amd64", **changes))
+
+    def test_selftest_not_run_requires_zero_tool_counts(self):
+        counts = dict(status="NOT RUN", passed=0, failed=0, tools_listed=0, tools_expected=0)
+        self.blind(selftest=counts)
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+        for key in ("tools_listed", "tools_expected"):
+            with self.subTest(key=key):
+                self.blind(selftest=dict(counts, **{key: 1}))
+                self.assertFails("FAIL %s: blind installation: selftest.status contradicts its counts" % DEBIAN)
+
+    def test_missing_server_version_of_a_failed_installation_fails(self):
+        failed = {"overall": "FAIL", "step3__rc": 1, "step3__new_session__no_tty__rc": 1,
+                  "step3__new_session__no_tty__server_version": None}
+        self.blind(**failed)
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+        failed["step3__new_session__no_tty__server_version"] = DELETE
+        self.blind(**failed)
+        self.assertFails("FAIL %s: blind installation field missing or malformed: step3.new_session.no_tty.server_version" % DEBIAN)
+
+    def test_overall_pass_requires_running_compose_and_no_failed_selftest(self):
+        for changes, expected in (
+                ({"compose__state": "exited"}, "overall PASS contradicts the recorded steps"),
+                ({"selftest__status": "FAIL", "selftest__failed": 1}, "overall PASS contradicts the recorded steps"),
+                ({"selftest__status": "FAIL"}, "selftest.status contradicts its counts"),
+                ({"selftest__status": "NOT RUN"}, "selftest.status contradicts its counts"),
+                ({"step3__new_session__tty__server_version": None}, "step 3 in a new session exited with 0 but printed no Docker version"),
+                ({"overall": "FAIL"}, "overall FAIL contradicts the recorded steps, which all succeeded")):
+            with self.subTest(changes=changes):
+                self.blind(**changes)
+                self.assertFails("FAIL %s: blind installation: %s" % (DEBIAN, expected))
+
+    def test_checks_and_protocol_are_those_of_a_blind_installation(self):
+        report = blind_install("Debian GNU/Linux", "amd64")
+        report["checks"] = report["checks"][:1]
+        self.set.set_report("blind-install-debian-amd64", report)
+        self.assertFails("FAIL %s: blind installation checks are not the eight checks of a blind installation" % DEBIAN)
+        report["checks"] = blind_install("Debian GNU/Linux", "amd64")["checks"]
+        report["checks"][0]["check"] = "anything"
+        self.set.set_report("blind-install-debian-amd64", report)
+        self.assertFails("blind installation checks are not the eight checks of a blind installation")
+        self.blind(protocol_sha256="1d0b")
+        self.assertFails("blind installation field missing or malformed: protocol_sha256")
+
+    def test_signature_of_step5_is_bound_to_its_branch(self):
+        for changes, expected in (
+                ({"step5__branch": "download"}, "blind installation: the signature of step 5 contradicts its branch"),
+                ({"step5__release_rc": 0}, "blind installation: the release signature cannot verify a testing kit"),
+                ({"step5__signature": "release"}, "blind installation: step5.release_rc belongs only to a TEST signature"),
+                ({"step5__release_rc": DELETE}, "blind installation field missing or malformed: step5.release_rc"),
+                ({"signature_scope": DELETE}, "blind installation field missing or malformed: signature_scope")):
+            with self.subTest(changes=changes):
+                self.blind(**changes)
+                self.assertFails("FAIL %s: %s" % (DEBIAN, expected))
+        self.blind(step5__branch="download", step5__signature="release", step5__release_rc=DELETE)
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+
+
+class ApprovedClientCheckSet(AcceptanceSetCase):
+    """Finding 6: a client report is bound to an approved check set, not only to its own count; dates as the addendum."""
+
+    def client(self, row, change):
+        report = self.set.load("acceptance-%s.json" % row)
+        change(report)
+        self.set.set_report(row, report)
+
+    def as_version(self, version):
+        # Keep the client report bytes and their hashes. Change the candidate version and rehash the covered files.
+        for os_id, os_name in (("debian", "Debian GNU/Linux"), ("fedora", "Fedora Linux")):
+            self.set.set_report("blind-install-%s-amd64" % os_id, blind_install(
+                os_name, "amd64", version=version, healthz__body__version=version))
+        path = Path(self.set.path)
+        release = (path / RELEASE_MANIFEST).read_text(encoding="utf-8")
+        self.set.write(RELEASE_MANIFEST, release.replace("1.0.13", version))
+        self.set.resum()
+        for asset in sorted(path.glob("netops-1.0.13-*")):
+            asset.rename(asset.with_name(asset.name.replace("1.0.13", version)))
+        sums = path / SUMS.replace("1.0.13", version)
+        sums.write_text(sums.read_text(encoding="utf-8").replace("netops-1.0.13-", "netops-%s-" % version), encoding="utf-8")
+
+    def test_client_check_set_is_approved_for_each_of_its_versions(self):
+        self.as_version("1.0.14")
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(failures(out), [])
+
+    def test_client_check_set_cannot_be_reused_for_another_candidate_version(self):
+        self.as_version("1.0.15")
+        out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
+        self.assertEqual(failures(out), [
+            "FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version",
+            "FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version",
+        ])
+
+    def test_check_set_hash_and_name_must_be_approved(self):
+        self.client("codex-cli-e2e", lambda report: report["check_set"].update(sha256="0" * 64))
+        self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set.sha256 is not the approved value of its check set")
+        self.setUp()
+        self.client("codex-cli-e2e", lambda report: report["check_set"].update(name="netops-client-acceptance/0"))
+        self.assertFails("client report: check_set.name is not an approved client check set")
+
+    def test_a_self_consistent_subset_of_the_checks_fails(self):
+        def drop_secret_gate(report):
+            report["checks"] = [check for check in report["checks"] if check["check"] != "session-client-secret-gate"]
+            report["check_set"]["count"] = len(report["checks"])
+        self.client("claude-code-e2e", drop_secret_gate)
+        self.assertFails("client report: check_set.count is not the number of checks of the approved check set")
+
+        def rename_secret_gate(report):
+            for check in report["checks"]:
+                if check["check"] == "session-client-secret-gate":
+                    check["check"] = "session-client-other"
+        self.setUp()
+        self.client("claude-code-e2e", rename_secret_gate)
+        self.assertFails("FAIL acceptance-claude-code-e2e.json: client report: checks are not the checks of the approved check set")
+
+    def test_dates_in_both_client_reports_or_in_neither(self):
+        self.client("codex-cli-e2e", lambda report: report.update(date="2026-11-23"))
+        self.assertFails("FAIL %s: only some client reports carry a run date" % MANIFEST)
+        self.client("claude-code-e2e", lambda report: report.update(date="2026-11-23"))
+        rc, out = self.gate()
+        self.assertEqual(rc, 0, out)
+
+    def test_every_approved_check_set_holds_the_secret_gates(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(GATE)))
+        import report_gate
+        sets = report_gate.approved_check_sets()
+        self.assertIn("netops-client-acceptance/1", sets)
+        for name, entry in sets.items():
+            self.assertLessEqual(set(report_gate.CLIENT_REQUIRED_CHECKS), set(entry["checks"]), name)
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "sets.json")
+            entry = dict(sets["netops-client-acceptance/1"])
+            entry["checks"] = [check for check in entry["checks"] if check != "secret-scan"]
+            with open(path, "w", encoding="utf-8") as stream:
+                json.dump({"schema": "netops-client-check-sets/1", "sets": {"x": entry}}, stream)
+            original = report_gate.CLIENT_CHECK_SETS_FILE
+            report_gate.CLIENT_CHECK_SETS_FILE = path
+            try:
+                with self.assertRaisesRegex(ValueError, "malformed entry"):
+                    report_gate.approved_check_sets()
+            finally:
+                report_gate.CLIENT_CHECK_SETS_FILE = original
+
+    def test_every_approved_check_set_names_its_release_versions(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(GATE)))
+        import report_gate
+        entry = dict(report_gate.approved_check_sets()["netops-client-acceptance/1"])
+        original = report_gate.CLIENT_CHECK_SETS_FILE
+        self.addCleanup(setattr, report_gate, "CLIENT_CHECK_SETS_FILE", original)
+        for versions in (DELETE, "1.0.14", [], ["1.0.14", "1.0.14"], ["1.0"], [14]):
+            with self.subTest(versions=versions), tempfile.TemporaryDirectory() as directory:
+                changed = dict(entry)
+                if versions is DELETE:
+                    del changed["versions"]
+                else:
+                    changed["versions"] = versions
+                path = os.path.join(directory, "sets.json")
+                with open(path, "w", encoding="utf-8") as stream:
+                    json.dump({"schema": "netops-client-check-sets/1", "sets": {"x": changed}}, stream)
+                report_gate.CLIENT_CHECK_SETS_FILE = path
+                with self.assertRaisesRegex(ValueError, "malformed entry"):
+                    report_gate.approved_check_sets()
+
+
+class ManifestValuesStayPrivate(AcceptanceSetCase):
+    """Finding 7: a value of an invalid acceptance manifest entry never reaches the output."""
+
+    VALUE = "build-host-lan"
+
+    def entries(self, change):
+        manifest = self.set.load(MANIFEST)
+        change(manifest["reports"])
+        self.set.write(MANIFEST, manifest)
+        self.set.resum()
+        return len(manifest["reports"]) - 1
+
+    def test_missing_report_of_an_entry_is_named_by_position(self):
+        position = self.entries(lambda reports: reports.append(
+            {"row": self.VALUE, "file": "acceptance-%s.json" % self.VALUE, "sha256": "0" * 64}))
+        out = self.assertFails("FAIL %s: reports[%d]: declared report is missing" % (MANIFEST, position))
+        self.assertNotIn(self.VALUE, out)
+
+    def test_duplicate_and_malformed_rows_are_named_by_position(self):
+        position = self.entries(lambda reports: reports.append(dict(reports[0])))
+        out = self.assertFails("FAIL %s: reports[%d].row: declared twice" % (MANIFEST, position))
+        self.assertNotIn(self.set.load(MANIFEST)["reports"][0]["row"], out)
+        for value in ("Build.Host/../x", "build host", [self.VALUE]):
+            with self.subTest(value=value):
+                self.setUp()
+                position = self.entries(lambda reports: reports.append({"row": value, "file": "acceptance-x.json", "sha256": "0" * 64}))
+                out = self.assertFails("FAIL %s: reports[%d].row: malformed" % (MANIFEST, position))
+                self.assertNotIn(str(value), out)
+
+
+if __name__ == "__main__":
+    unittest.main()

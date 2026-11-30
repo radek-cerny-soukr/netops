@@ -1,4 +1,4 @@
-"""1.0.12 junos dhcp (J29, J30): Junos DHCP address pools, host reservations and DHCP relay groups.
+"""junos dhcp (J29, J30): Junos DHCP address pools, host reservations and DHCP relay groups.
 
 Four tables, each a set-format stanza of the configuration (measured on vJunos-switch 26.2R1.7, private measurement record):
 

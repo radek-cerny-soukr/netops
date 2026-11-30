@@ -1,0 +1,19 @@
+LLDP Neighbor Information:
+Local Information:
+Local Interface    : ge-0/0/9
+Index: 2 Time to live: 120 Time mark: Mon Nov 9 01:07:02 2026 Age: 24 secs
+Parent Interface   : -
+Local Port ID      : 521
+Ageout Count       : 0
+Chassis ID         : 00:00:5e:00:53:01
+
+Neighbor Information:
+Chassis type       : Mac address
+Chassis ID         : 00:00:5e:00:53:a1
+Port type          : Interface name
+Port ID            : eth0
+System name        : lab-ap
+
+System capabilities
+        Supported: Bridge WLAN Access Point Router
+        Enabled  : Bridge WLAN Access Point

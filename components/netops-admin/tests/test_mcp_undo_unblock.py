@@ -1,4 +1,4 @@
-"""1.0.12 EXECUTION-ACCESS (FP-29, X-02): MCP admin_undo and admin_unblock bound to the approval of their previews.
+"""Execution access (FP-29, X-02): MCP admin_undo and admin_unblock bound to the approval of their previews.
 
 The device is FakeFortiOSNet: the real anonymised interface and route tables of the lab FortiGate-60F 7.6.8 build3744
 (fixtures/fortios_7_6_8_net, verification) with the generic automation safeguard of FakeFortiOS. The test object is a
@@ -54,7 +54,7 @@ def schemas():
 
 
 def enabled(rt):
-    """1.0.12 EXECUTION-ACCESS r2 (decision of the administrator 2026-11-18): admin_undo, admin_unblock_preview and admin_unblock
+    """Execution access r2 (decision of the administrator 2026-11-18): admin_undo, admin_unblock_preview and admin_unblock
     are off unless the Admin configuration opts in with mcp_undo. (A build without the option has nothing to enable.)"""
     if any(field.name == "mcp_undo" for field in dataclasses.fields(rt.config)):
         rt.config = dataclasses.replace(rt.config, mcp_undo=True)
@@ -144,6 +144,15 @@ def test_an_undo_without_its_hash_is_refused_by_the_schema(served):
 
 
 # --- FP-29: undo over MCP -----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("outcome", ("removed", "not_removed"))
+def test_secret_remove_undo_keeps_its_kind_in_the_mcp_response(served, monkeypatch, outcome):
+    monkeypatch.setattr(execute, "undo", lambda *args, **kwargs: {"kind": "secret-remove", "result": outcome})
+    answer = call("admin_undo", {"change_id": "a" * 32, "reason": "remove the test object",
+                                 "expected_plan_sha256": "b" * 64})
+    assert answer["result"] == outcome
+    assert answer["kind"] == "secret-remove"
+
 
 def test_undo_bound_to_the_approved_undo_preview_returns_the_vlan(served, tmp_path):
     device, rt = served
@@ -302,7 +311,7 @@ def test_unblock_with_the_hash_of_another_state_is_refused(served):
     assert ahead["observed"] == "after"
     del device.net[IF][KEY]
     answer = call("admin_unblock", {"device": "lab", "reason": "x", "expected_unblock_sha256": ahead["unblock_sha256"]})
-    # the state before is refused as such (review finding 2), whatever hash is sent
+    # the state before is refused as such, whatever hash is sent
     assert answer["result"] == "rejected" and answer["reason_codes"] == ["unblock_operator_only"]
     assert rt.store.blocked("lab") is not None
 

@@ -75,7 +75,7 @@ def test_health_requires_radio_blocks_on_radio_serving_ap(device, dedicated):
                    for item in result["missing"])
 
 
-def test_health_keeps_facts_on_refused_and_incomplete_reads_and_warns_on_new_build(device):
+def test_health_keeps_facts_on_refused_and_incomplete_reads_and_runs_on_new_build(device):
     call, answers, _ = device
     answers["show ethinfo"] = (WIRELESS_INVENTORY / "ap_mac_absent.out").read_text().split("\n", 1)[1]
     answers["show ap all"] = answers["show ap all"].replace("Status= Disabled", "Unrecognized mesh output")
@@ -83,7 +83,7 @@ def test_health_keeps_facts_on_refused_and_incomplete_reads_and_warns_on_new_bui
     result = call("triage_health", target="r610")
     assert result["verdict"] == "incomplete"
     assert result["firmware_support"]["status"] == "untested"
-    assert result["warnings"][0]["code"] == "firmware_untested"
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
     assert result["chain"]["resources"]["memory"]["used_percent"] == 51
     assert result["chain"]["access_points"][0]["last_reported_restart"]["reason"] == "power cycle detect"
     assert {item["step"] for item in result["missing"]} == {"ethernet_info", "access_points"}

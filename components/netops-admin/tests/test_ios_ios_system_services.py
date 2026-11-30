@@ -135,7 +135,7 @@ def test_existing_options_and_protected_sources(tmp_path):
     assert not device.sent_lines
 
 
-def test_iosxe_read_as_measured_and_untested_version_is_warning():
+def test_iosxe_read_as_measured_and_untested_version_is_planned():
     text = fixture("iol-xe-router-base")
     device = ServiceIos("iolxe")
     state = ios.load(text, "17.18.2").entries(TABLE)[TABLE].attributes

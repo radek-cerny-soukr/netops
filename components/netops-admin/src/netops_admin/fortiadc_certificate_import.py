@@ -121,7 +121,7 @@ def import_certificate(runtime, device, name, certificate_path, key_path, confir
         try:
             access = runtime.access_factory(device)
             with operation(access), certificate_https(device, access.credential) as session:
-                role = fortiadc.require_ha_write(access)
+                role = fortiadc.require_ha_write(access, preview=confirm is None)
                 info = session.read("platform/info", vdom="global")
                 version = info.get("firmwareVersion") if isinstance(info, dict) else None
                 if not isinstance(version, str):

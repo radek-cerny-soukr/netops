@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Decide whether an upgrade invalidates the Admin enrollments of the previous release.
+
+An Admin enrollment certificate is valid only while ``binding()`` of netops_admin/enrollment.py returns the same
+hash. The release-dependent inputs of that hash are compared statically between two trees (a release tag and the
+working tree or another revision), without importing the product:
+
+- the enrollment protocol constant ``PROTOCOL``;
+- the code of ``binding()`` and ``require()``;
+- the declared fields of the ``Device`` and ``Notify`` dataclasses (``asdict`` puts every field into the binding);
+- the SHA-256 of every Admin profile file (``profiles/*.json``).
+
+Any difference means every Admin device needs ``admin enroll`` after the upgrade. Values that come from the
+operator configuration, account rights or detected firmware are not compared here; the upgrade check proves them.
+rc 0 = compared (the verdict is in the output), 2 = unreadable input.
+"""
+import argparse
+import ast
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from git_tree import Tree  # noqa: E402
+
+ADMIN = "components/netops-admin/src/netops_admin"
+ENROLLMENT = ADMIN + "/enrollment.py"
+CONFIG = ADMIN + "/config.py"
+PROFILES = ADMIN + "/profiles"
+SNAPSHOT_SCHEMA = "netops-enrollment-binding/1"
+RESULT_SCHEMA = "netops-enrollment-diff/1"
+BINDING_CODE = ("binding", "require")
+DATACLASSES = ("Device", "Notify")
+NOT_COMPARED = ("operator configuration values, account rights and detected firmware; "
+                "the upgrade check with a real Admin enrollment proves them")
+
+
+def _without_docstring(node):
+    body = node.body
+    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) \
+            and isinstance(body[0].value.value, str):
+        body = body[1:]
+    return ast.dump(ast.Module(body=body, type_ignores=[]), include_attributes=False)
+
+
+def snapshot(tree):
+    """Release-dependent inputs of the enrollment binding of one tree."""
+    source = tree.text(ENROLLMENT)
+    config = tree.text(CONFIG)
+    if source is None or config is None:
+        raise ValueError("%s: %s or %s is missing" % (tree.label, ENROLLMENT, CONFIG))
+    module = ast.parse(source)
+    protocol, code = None, {}
+    for node in module.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PROTOCOL" for t in node.targets):
+            protocol = ast.literal_eval(node.value)
+        elif isinstance(node, ast.FunctionDef) and node.name in BINDING_CODE:
+            code[node.name] = hashlib.sha256(_without_docstring(node).encode()).hexdigest()
+    if not isinstance(protocol, str) or set(code) != set(BINDING_CODE):
+        raise ValueError("%s: %s has no PROTOCOL string or no binding()/require()" % (tree.label, ENROLLMENT))
+    fields = {}
+    for node in ast.parse(config).body:
+        if isinstance(node, ast.ClassDef) and node.name in DATACLASSES:
+            fields[node.name] = [[item.target.id, ast.unparse(item.annotation),
+                                  None if item.value is None else ast.unparse(item.value)]
+                                 for item in node.body
+                                 if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)]
+    if set(fields) != set(DATACLASSES):
+        raise ValueError("%s: %s lacks the Device or Notify dataclass" % (tree.label, CONFIG))
+    profiles = {name: hashlib.sha256(data).hexdigest()
+                for name, data in tree.files(PROFILES).items() if name.endswith(".json")}
+    if not profiles:
+        raise ValueError("%s: no Admin profile files in %s" % (tree.label, PROFILES))
+    return {"schema": SNAPSHOT_SCHEMA, "ref": tree.label, "commit": tree.commit, "version": tree.version(),
+            "protocol": protocol, "code": code, "fields": fields, "profiles": dict(sorted(profiles.items()))}
+
+
+def load_snapshot(path):
+    value = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or value.get("schema") != SNAPSHOT_SCHEMA:
+        raise ValueError("%s is not a %s snapshot" % (path, SNAPSHOT_SCHEMA))
+    for key, kind in (("protocol", str), ("code", dict), ("fields", dict), ("profiles", dict)):
+        if not isinstance(value.get(key), kind):
+            raise ValueError("%s: field %s is missing or malformed" % (path, key))
+    return value
+
+
+def fingerprint(value):
+    """SHA-256 of the compared binding inputs of one snapshot (protocol, code, fields, profiles).
+
+    docs_gate recomputes both snapshots and refuses a result whose fingerprints differ from the checked trees."""
+    inputs = {key: value[key] for key in ("protocol", "code", "fields", "profiles")}
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def compare(old, new):
+    reasons = []
+    if old["protocol"] != new["protocol"]:
+        reasons.append("enrollment protocol changed: %s -> %s" % (old["protocol"], new["protocol"]))
+    changed_code = sorted(name for name in BINDING_CODE if old["code"].get(name) != new["code"].get(name))
+    if changed_code:
+        reasons.append("enrollment code changed: %s" % ", ".join(name + "()" for name in changed_code))
+    for cls in DATACLASSES:
+        before = {f[0]: f[1:] for f in old["fields"].get(cls, [])}
+        after = {f[0]: f[1:] for f in new["fields"].get(cls, [])}
+        added, removed = sorted(set(after) - set(before)), sorted(set(before) - set(after))
+        altered = sorted(name for name in set(before) & set(after) if before[name] != after[name])
+        for label, names in (("added", added), ("removed", removed), ("changed type or default", altered)):
+            if names:
+                reasons.append("%s fields %s: %s" % (cls, label, ", ".join(names)))
+    a, b = old["profiles"], new["profiles"]
+    profiles = {"from": len(a), "to": len(b), "added": sorted(set(b) - set(a)), "removed": sorted(set(a) - set(b)),
+                "changed": sorted(name for name in set(a) & set(b) if a[name] != b[name])}
+    counts = ["%d %s" % (len(profiles[k]), k) for k in ("added", "removed", "changed") if profiles[k]]
+    if counts:
+        reasons.append("Admin profile files (SHA-256 bound into every enrollment): " + ", ".join(counts))
+    side = lambda s: {"ref": s.get("ref"), "commit": s.get("commit"), "version": s.get("version"),
+                      "binding": fingerprint(s)}
+    return {"schema": RESULT_SCHEMA, "from": side(old), "to": side(new), "re_enroll": bool(reasons),
+            "reasons": reasons, "protocol": {"from": old["protocol"], "to": new["protocol"]},
+            "profiles": profiles, "not_compared": NOT_COMPARED}
+
+
+def summary(result):
+    pair = "%s -> %s" % (result["from"].get("version") or result["from"].get("ref"),
+                         result["to"].get("version") or result["to"].get("ref"))
+    lines = ["enrollment_diff: upgrade %s re-enroll=%s" % (pair, "yes" if result["re_enroll"] else "no")]
+    lines += ["enrollment_diff: reason: " + reason for reason in result["reasons"]]
+    if not result["re_enroll"]:
+        lines.append("enrollment_diff: the binding inputs are identical; enrollments of the previous release stay valid")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]), help="Git repository")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--from-ref", help="previous release, for example v1.0.13")
+    source.add_argument("--from-snapshot", help="binding snapshot written by --write-snapshot")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--to-ref", help="default: the working tree")
+    target.add_argument("--to-snapshot")
+    parser.add_argument("--output", help="write the JSON result, for example release/upgrade-1.0.14.json")
+    parser.add_argument("--write-snapshot", help="also write the binding snapshot of the target tree")
+    args = parser.parse_args(argv)
+    try:
+        old = load_snapshot(args.from_snapshot) if args.from_snapshot else snapshot(Tree(args.root, args.from_ref))
+        new = load_snapshot(args.to_snapshot) if args.to_snapshot else snapshot(Tree(args.root, args.to_ref))
+        result = compare(old, new)
+        if args.write_snapshot:
+            Path(args.write_snapshot).write_text(json.dumps(new, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        if args.output:
+            Path(args.output).write_text(json.dumps(result, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    except (OSError, ValueError, SyntaxError) as error:
+        print("enrollment_diff=ERROR %s: %s" % (type(error).__name__, error))
+        return 2
+    print(summary(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

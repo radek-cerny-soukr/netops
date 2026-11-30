@@ -1,0 +1,137 @@
+{
+  "schema": "netops-acceptance-manifest/1",
+  "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+  "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20",
+  "reports": [
+    {
+      "row": "actions-amd64-blackbox",
+      "file": "acceptance-actions-amd64-blackbox.json",
+      "sha256": "989ff9161298acfbfc1af98a4ef01f31b0e81a5e277b31ab11ecb843a21af324"
+    },
+    {
+      "row": "actions-amd64-device",
+      "file": "acceptance-actions-amd64-device.json",
+      "sha256": "b9480c179e9b347f73c23c52fde56d16eff0650ceea8712d9361f71adae31419"
+    },
+    {
+      "row": "actions-amd64-engine-admin",
+      "file": "acceptance-actions-amd64-engine-admin.json",
+      "sha256": "a01fa2f88d5b96919627ab50f023792bde826381d114d689b64fb410113f281b"
+    },
+    {
+      "row": "actions-amd64-engine-auditor",
+      "file": "acceptance-actions-amd64-engine-auditor.json",
+      "sha256": "d4921c943a9e7e85cbc5da9fc86625dc23a60dd6e2746bb0a3de4b1861fad846"
+    },
+    {
+      "row": "actions-amd64-engine-core",
+      "file": "acceptance-actions-amd64-engine-core.json",
+      "sha256": "a0700e6a162e75e95cbfd6b9a623051f2212d01b4a50e5606f16b660eb72c181"
+    },
+    {
+      "row": "actions-amd64-engine-helper",
+      "file": "acceptance-actions-amd64-engine-helper.json",
+      "sha256": "557b3355d0a9c5084eda137f3c94195a227952f92a9d0f9b2d1b5e713d24f896"
+    },
+    {
+      "row": "actions-amd64-failclosed",
+      "file": "acceptance-actions-amd64-failclosed.json",
+      "sha256": "2dea127dbb42ba5e8f0ac722f03f659ce4be5018c6090d46784a7dcb0becf6dc"
+    },
+    {
+      "row": "actions-amd64-redteam",
+      "file": "acceptance-actions-amd64-redteam.json",
+      "sha256": "ccfd7ac5da0514975a80a59897930f037676810e571d53ac0f884ba4a8045774"
+    },
+    {
+      "row": "actions-amd64-syslog",
+      "file": "acceptance-actions-amd64-syslog.json",
+      "sha256": "ed3b4aea84c1c0f624f0a538b5930ee56327d83b0f68d7a52aba342354a1da75"
+    },
+    {
+      "row": "actions-amd64-token-output",
+      "file": "acceptance-actions-amd64-token-output.json",
+      "sha256": "34da8ab59fccbc97be1042661fb621fc147bd234272596741a7fa8b9d65674ac"
+    },
+    {
+      "row": "actions-arm64-blackbox",
+      "file": "acceptance-actions-arm64-blackbox.json",
+      "sha256": "989ff9161298acfbfc1af98a4ef01f31b0e81a5e277b31ab11ecb843a21af324"
+    },
+    {
+      "row": "actions-arm64-device",
+      "file": "acceptance-actions-arm64-device.json",
+      "sha256": "b9480c179e9b347f73c23c52fde56d16eff0650ceea8712d9361f71adae31419"
+    },
+    {
+      "row": "actions-arm64-engine-admin",
+      "file": "acceptance-actions-arm64-engine-admin.json",
+      "sha256": "a01fa2f88d5b96919627ab50f023792bde826381d114d689b64fb410113f281b"
+    },
+    {
+      "row": "actions-arm64-engine-auditor",
+      "file": "acceptance-actions-arm64-engine-auditor.json",
+      "sha256": "d4921c943a9e7e85cbc5da9fc86625dc23a60dd6e2746bb0a3de4b1861fad846"
+    },
+    {
+      "row": "actions-arm64-engine-core",
+      "file": "acceptance-actions-arm64-engine-core.json",
+      "sha256": "a0700e6a162e75e95cbfd6b9a623051f2212d01b4a50e5606f16b660eb72c181"
+    },
+    {
+      "row": "actions-arm64-engine-helper",
+      "file": "acceptance-actions-arm64-engine-helper.json",
+      "sha256": "557b3355d0a9c5084eda137f3c94195a227952f92a9d0f9b2d1b5e713d24f896"
+    },
+    {
+      "row": "actions-arm64-failclosed",
+      "file": "acceptance-actions-arm64-failclosed.json",
+      "sha256": "2dea127dbb42ba5e8f0ac722f03f659ce4be5018c6090d46784a7dcb0becf6dc"
+    },
+    {
+      "row": "actions-arm64-redteam",
+      "file": "acceptance-actions-arm64-redteam.json",
+      "sha256": "b12abc17d959c81bcddaa8c2a6f5010b90dfbd3bfdd6b99c8640893587194246"
+    },
+    {
+      "row": "actions-arm64-syslog",
+      "file": "acceptance-actions-arm64-syslog.json",
+      "sha256": "ed3b4aea84c1c0f624f0a538b5930ee56327d83b0f68d7a52aba342354a1da75"
+    },
+    {
+      "row": "actions-arm64-token-output",
+      "file": "acceptance-actions-arm64-token-output.json",
+      "sha256": "34da8ab59fccbc97be1042661fb621fc147bd234272596741a7fa8b9d65674ac"
+    },
+    {
+      "row": "blind-install-debian-amd64",
+      "file": "acceptance-blind-install-debian-amd64.json",
+      "sha256": "6347b02fff4f6c5399d9266ef7f666734011fbabf3410d384bd62ecc80b48089"
+    },
+    {
+      "row": "blind-install-fedora-amd64",
+      "file": "acceptance-blind-install-fedora-amd64.json",
+      "sha256": "b4838c4244d1ad8564b01e2734839b52dc862048dc79adaeb5f2b60e15f9dc6c"
+    },
+    {
+      "row": "blind-upgrade-amd64",
+      "file": "acceptance-blind-upgrade-amd64.json",
+      "sha256": "aa9a06d8efee5b0e55f30b9932bf00f35ea53d28cf6644f42f7f66d163048778"
+    },
+    {
+      "row": "claude-code-e2e",
+      "file": "acceptance-claude-code-e2e.json",
+      "sha256": "80fd6e12aace04f6626a9a642528e561ccbc83286d9ef0f009e11e9ff628f7a7"
+    },
+    {
+      "row": "code-review",
+      "file": "acceptance-code-review.json",
+      "sha256": "54eaeaf2ac0701e25594cafec9d9f17ba747e7709b2715264102a0d4a5053514"
+    },
+    {
+      "row": "codex-cli-e2e",
+      "file": "acceptance-codex-cli-e2e.json",
+      "sha256": "e28d444b10d5844756acfe1c375be5feff559f123f8dda154086a5dda88f489e"
+    }
+  ]
+}

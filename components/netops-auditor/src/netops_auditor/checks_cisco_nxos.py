@@ -166,9 +166,15 @@ def idle_timeout(a):
 
 
 def lockout(a):
-    login = _last(a.config, "aaa", "authentication", "login", "default")
+    login = next((row for row in reversed(a.config)
+                  if row.starts_with("aaa", "authentication", "login", "default")
+                  and row.tokens[4:5] != ("fallback",)), None)
     method = _value(login, 4)
     row = _last(a.config, "aaa", "authentication", "rejected")
+    if method is None and a.release_93 and (login and login.mode != "set" or login is None and a.full("aaa")):
+        # 9.3(12) `show running-config all` prints `aaa authentication login default local` and no
+        # `aaa authentication rejected` line when neither is configured.
+        method = "local"
     if method == "none":
         return ()
     if row and row.mode == "set":
@@ -180,8 +186,9 @@ def lockout(a):
                     return ()
                 if method == "local":
                     return (_hit("aaa", row, state="disabled"),)
-    # The command reference does not specify effective default blocking,
-    # and an external provider may enforce its own policy.
+    elif method == "local" and a.release_93 and (row is not None or a.full("aaa")):
+        # Login blocking is off unless configured; an external provider may enforce its own policy.
+        return (_hit("aaa", row or login, state="disabled"),)
     return a.missing("aaa")
 
 
@@ -320,17 +327,28 @@ def communities(a):
 
 
 def _snmp_users(output):
-    """Read the Auth and Priv fields of the documented operational table."""
-    header = re.search(r"(?mi)^\s*User[ \t]+Auth[ \t]+Priv\b[^\n]*", output)
+    """Read local users and check the row format and boundary before the inform-user table."""
+    users = {}
+    header = re.search(r"(?mi)^[ \t]*User[ \t]+Auth[ \t]+Priv\b[^\n]*", output)
     if header is None:
-        return
-    for line in output[header.end():].splitlines():
+        return users, False
+    parts = re.split(r"(?mi)^[ \t]*NOTIFICATION TARGET USERS\b", output[header.end():], maxsplit=1)
+    lines = [line.strip() for line in parts[0].splitlines() if line.strip()]
+    separator = r"_+(?:[ \t]+_+)*"
+    complete = bool(len(parts) == 2 and len(lines) >= 2 and re.fullmatch(separator, lines[0])
+                    and re.fullmatch(r"_+", lines[-1]))
+    for index, line in enumerate(lines):
+        if index in (0, len(lines) - 1) and re.fullmatch(separator, line):
+            continue
         words = line.split()
-        privacy = words[2].lower().split("(", 1)[0] if len(words) >= 3 else ""
-        if len(words) >= 3 and words[1].lower() in {"none", "no", "md5", "sha", "sha-1", "sha-256",
-                                                    "sha-384", "sha-512"} and privacy in {
-                "none", "no", "des", "aes", "aes-128", "aes-192", "aes-256"}:
-            yield words[0], words[1].lower(), privacy
+        privacy = re.fullmatch(r"(none|no|des|aes(?:-128|-192|-256)?)(?:\((?:yes|no)\))?", words[2], re.I) \
+            if len(words) >= 3 else None
+        if privacy and words[0] not in users and words[1].lower() in {
+                "none", "no", "md5", "sha", "sha-1", "sha-224", "sha-256", "sha-384", "sha-512"}:
+            users[words[0]] = (words[1].lower(), privacy[1].lower())
+            continue
+        complete = False
+    return users, complete
 
 
 def _snmp_security(row):
@@ -366,7 +384,7 @@ def snmp_users(a):
                  and row.tokens[3:4] not in (("enforcePriv",), ("use-acl",)))
     local = {key[0]: row for key, row in _active(rows, ("snmp-server", "user")).items()}
     output = a.auxiliary("snmp users")
-    effective = {name: (auth, privacy) for name, auth, privacy in _snmp_users(output)}
+    effective, complete = _snmp_users(output)
     unknown = False
     counts = {}
     for name in local.keys() | effective.keys():
@@ -382,8 +400,7 @@ def snmp_users(a):
             if row and (line is None or row.line < line.line):
                 line = row
             counts[scheme] = line, count + 1
-    if unknown or (a.context.live or not counts) and not a.full("snmp") and not re.search(
-            r"(?mi)^\s*User\s+Auth\s+Priv\b", output):
+    if unknown or (output and not complete) or ((a.context.live or not counts) and not a.full("snmp")):
         a.missing("snmp users")
     for scheme, (row, count) in counts.items():
         yield _hit("snmp", row, scheme, privacy=scheme, count=count)
@@ -558,15 +575,14 @@ def _switch_mode(a, local):
     mode = _value(line, 2)
     if mode in {"access", "trunk"}:
         return mode
-    if line is not None or not a.release_93:
+    if line is not None or not a.release_93 or not a.full("interface"):
         return None
-    # A Layer 2 command proves a switchport; NX-OS prints every mode except access.
+    # Layer 2 syntax identifies a switchport, while the verified section proves the mode is omitted.
     if _enabled(sw) or _value(_last(local, "switchport", "access", "vlan"), 3):
         return "access"
-    if a.full("interface"):
-        layer2 = _system_default(a)
-        if layer2 is not None:
-            return "access" if layer2 else "routed"
+    layer2 = _system_default(a)
+    if layer2 is not None:
+        return "access" if layer2 else "routed"
     return None
 
 

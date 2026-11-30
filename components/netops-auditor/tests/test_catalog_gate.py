@@ -135,6 +135,20 @@ def _only_gate_failed(result, *gates: str) -> None:
         assert _details(result, gate), result.stdout
         assert not _passed(result, gate), result.stdout
 
+CATALOG_FILES = sorted(CATALOG_DIRECTORY.glob("*.json"))
+
+
+def test_catalog_files_are_discovered():
+    assert CATALOG in CATALOG_FILES
+    assert len(CATALOG_FILES) >= 7
+
+
+@pytest.mark.parametrize("catalog", CATALOG_FILES, ids=lambda path: path.name)
+def test_catalog_matches_reviewed_json_format(catalog):
+    source = catalog.read_text(encoding="utf-8")
+    assert source == json.dumps(json.loads(source), indent=2, ensure_ascii=False) + "\n"
+
+
 def test_synthetic_tree_passes(tmp_path):
     result = _run(_tree(tmp_path))
     assert result.returncode == 0, result.stdout + result.stderr

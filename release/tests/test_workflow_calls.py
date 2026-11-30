@@ -40,7 +40,40 @@ def tooling_run_block(workflow="candidate.yml"):
 
 
 class WorkflowCalls(unittest.TestCase):
-    def test_every_ci_and_candidate_job_describes_its_runner_first(self):
+    def test_ci_and_candidate_use_only_the_existing_sha_pinned_actions(self):
+        allowed = {"checkout", "setup-python", "upload-artifact", "download-artifact"}
+        for workflow in ("ci.yml", "candidate.yml"):
+            with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
+                text = stream.read()
+            self.assertNotRegex(text, r"(?m)^\s*pull_request_target\b")
+            for action in re.findall(r"(?m)^\s*uses:\s*([^\s]+)", text):
+                match = re.fullmatch(r"actions/([a-z-]+)@[0-9a-f]{40}", action)
+                with self.subTest(workflow=workflow, action=action):
+                    self.assertIsNotNone(match)
+                    self.assertIn(match[1], allowed)
+
+    def test_engine_jobs_share_the_container_memory_and_tmpfs_limits(self):
+        for workflow in ("ci.yml", "candidate.yml"):
+            with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
+                engine = stream.read().split("\n  engine:\n", 1)[1]
+            self.assertRegex(engine, r'bash (?:"\$CI_TOOLS"/)?release/run_engine_container.sh')
+        with tempfile.TemporaryDirectory() as directory:
+            docker = os.path.join(directory, "docker")
+            with open(docker, "w", encoding="utf-8") as stream:
+                stream.write("#!/bin/bash\nprintf '%s\\n' \"$@\"\n")
+            os.chmod(docker, 0o700)
+            result = subprocess.run(["bash", os.path.join(ROOT, "release/run_engine_container.sh"), "image", "--role", "admin-1"],
+                                    env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"]),
+                                    capture_output=True, text=True, check=True)
+            command = result.stdout.splitlines()
+            self.assertEqual(command[command.index("--memory") + 1], "2g")
+            self.assertEqual(command[command.index("--cpus") + 1], "2")
+            self.assertEqual([command[index + 1] for index, token in enumerate(command) if token == "--tmpfs"],
+                             ["/tmp:rw,nosuid,nodev,exec,size=512m,mode=1777",
+                              "/pytmp:rw,nosuid,nodev,exec,size=2g,mode=1777"])
+            self.assertEqual(command[-3:], ["image", "--role", "admin-1"])
+
+    def test_every_ci_and_candidate_job_calls_the_shared_runner_description(self):
         for workflow in ("ci.yml", "candidate.yml"):
             with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
                 text = stream.read()
@@ -49,9 +82,22 @@ class WorkflowCalls(unittest.TestCase):
             self.assertTrue(jobs, workflow)
             for job, body in jobs.items():
                 with self.subTest(workflow=workflow, job=job):
-                    first_step = re.search(r"(?m)^    steps:\n(?:[ \t]*#.*\n|[ \t]*\n)*      - (.*)$", body)
-                    self.assertIsNotNone(first_step)
-                    self.assertEqual(first_step.group(1), "name: Describe the runner")
+                    script = '"$CI_TOOLS"/release/describe_runner.sh' if "      CI_TOOLS:" in body else "release/describe_runner.sh"
+                    calls = re.findall(r"(?m)^      - name: Describe the runner\n        shell: bash\n        run: (.+)$", body)
+                    self.assertEqual(calls, ["bash " + script])
+                    self.assertLess(body.index("uses: actions/checkout@"), body.index("name: Describe the runner"))
+                    if script.startswith('"$CI_TOOLS"'):
+                        self.assertLess(body.index("path: ci-tools"), body.index("name: Describe the runner"))
+
+    def test_shared_runner_description_writes_the_same_summary_to_log_and_job(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary = os.path.join(directory, "summary")
+            result = subprocess.run(["bash", os.path.join(ROOT, "release", "describe_runner.sh")],
+                                    env=dict(os.environ, RUNNER_TEMP=directory, GITHUB_STEP_SUMMARY=summary),
+                                    capture_output=True, text=True, check=True)
+            with open(summary, encoding="utf-8") as stream:
+                self.assertEqual(stream.read(), result.stdout)
+            self.assertRegex(result.stdout, r"^Runner: .+ \| CPU: .+ \| nproc: [0-9]+")
 
     def test_workflows_call_release_scripts(self):
         self.assertGreater(len(invocations()), 5)
@@ -210,7 +256,8 @@ class WorkflowCalls(unittest.TestCase):
                                  "          if-no-files-found: error\n          retention-days: 30")
         self.assertEqual(text.count("ci-result/sha"), 6)
         report = jobs["report"]
-        describe, collect, record = steps(report)
+        checkout, describe, collect, record = steps(report)
+        self.assertIn("ref: ${{ github.sha }}", checkout)
         self.assertTrue(describe.startswith("name: Describe the runner\n"))
         self.assertEqual(collect, "name: Collect the results of every job and matrix item\n"
                                   "        continue-on-error: true\n        uses: " + download + "\n        with:\n"
@@ -220,7 +267,7 @@ class WorkflowCalls(unittest.TestCase):
         self.assertIsNone(re.search(r"\$\{\{[^}]*\bneeds\.", text), "ci.yml reads needs.<job> in an expression")
         self.assertNotRegex(text, r"(?m)^    outputs:")
         # the expected list: tooling, UNIT_SHARDS unit shards and every engine role of the matrix
-        roles = re.search(r"(?m)^        role: \[([a-z, ]+)\]$", jobs["engine"]).group(1).split(", ")
+        roles = re.search(r"(?m)^        role: \[([a-z0-9, -]+)\]$", jobs["engine"]).group(1).split(", ")
         self.assertIn("          ENGINE_ROLES: %s\n" % " ".join(roles), record)
         self.assertIn('expected=(tooling)\n', record)
         self.assertIn('for shard in $(seq 1 "$UNIT_SHARDS"); do expected+=("unit-$shard"); done\n', record)

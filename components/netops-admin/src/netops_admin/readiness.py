@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from netops_admin import audit_gate, engine, enrollment, execute, fortiadc, fortios, fortios_tables, prediction, privileges
-from netops_admin.access import operation
-from netops_admin.config import summary as configuration_summary
+from netops_admin import audit_gate, engine, enrollment, execute, fortiadc, fortios, fortios_tables, oneshot, prediction, privileges
+from netops_admin.access import AuditSessionLost, fortiadc_audit_rejected, operation
+from netops_admin.config import lab_device_enabled, summary as configuration_summary
 from netops_admin.errors import Rejected, StateUnreadable, shown
 from netops_admin.profiles import firmware_support, load_profiles
-from netops_core import tested
 
 OK = "ok"
 MISSING = "missing"
@@ -14,7 +13,6 @@ SKIPPED = "skipped"
 WARNING = privileges.WARNING
 UNVERIFIED = privileges.UNVERIFIED
 ADVISORY = (OK, WARNING, UNVERIFIED)
-NOT_MEASURED = "profile_not_measured"
 RIGHTS = ("write account rights", "check account rights")
 IDENTITY_PROBES = {"fortios": ("firewall address", "all"), "exos": ("vlan", "Default"), "eos": ("interface", "Ethernet1"),
                    "nxos": ("interface", "Ethernet1/1"),
@@ -28,8 +26,9 @@ RIGHTS_CHECKS = {"fortios": (lambda access, firmware: privileges.fortios_write(a
 
 
 class _Report:
-    def __init__(self):
+    def __init__(self, lab_measurement=False):
         self.checks = []
+        self.lab_measurement = lab_measurement
 
     def add(self, name, status, detail=None):
         self.checks.append({"check": name, "status": status, "detail": detail})
@@ -41,6 +40,8 @@ class _Report:
         except Rejected as exc:
             self.add(name, REFUSED, "; ".join(exc.reasons))
             self.checks[-1]["reason_codes"] = list(exc.reason_codes)
+            if exc.reason_details:
+                self.checks[-1]["reason_details"] = list(exc.reason_details)
             return False, None
         except Exception as exc:
             self.add(name, REFUSED, _described(exc))
@@ -122,79 +123,125 @@ def _profiles(platform):
             if profile_platform == platform]
 
 
-def unmeasured(operations) -> str:
-    """The doctor entry of a table whose profile has no live measurement: refused like preview and apply."""
-    return "refused: %s is disabled until a live verification of this profile (%s)" % (operations, NOT_MEASURED)
-
-
-def _operations(platform, firmware) -> dict:
-    # A6 (startup): a firmware outside the tested versions of a profile does not make its operations unavailable;
-    # they are listed with "(untested on FIRMWARE)" and firmware_support of the report names the tested versions.
-    # Shown as refused: a profile without live measurement (1.0.13, refused by preview and apply before any device
-    # contact, for every firmware) and the technical limit T1 (no REST inverse for the FortiOS webhook safeguard).
+def _operations(platform, firmware, *, lab_measurement=False) -> dict:
+    # The firmware and the live verification of a profile do not change the operations listed here; the limits of
+    # the verification are documented (docs/verified-support.md). Shown as refused: a FortiOS profile without a REST
+    # inverse for the webhook safeguard.
     tables = {}
     for table, profile in _profiles(platform):
         operations = profile.action or " ".join(profile.ops)
         registered = fortios_tables.hooks(table) if platform == "fortios" else None
         refused_ops = []
         if registered is not None and fortios.webhook_firmware(firmware):
-            # 1.0.13 A1-R: on 8.0.1+ a registered table offers only the operations verified with their opposite
+            # on 8.0.1+ a registered table offers only the operations verified with their opposite
             allowed = fortios_tables.allowed_operations(registered, profile.ops)
             refused_ops = [op for op in profile.ops if op not in allowed]
             operations = " ".join(allowed) or operations
-        if not profile.measured:
-            tables[table] = unmeasured(operations)
+        one_shot = oneshot.kind(profile, platform)
+        nxos_bounce = platform == "nxos" and table == engine.nxos.BOUNCE_TABLE
+        if one_shot or nxos_bounce:
+            safeguard = "with a safeguard" if nxos_bounce else "one-shot, without a safeguard"
+            tables[table] = "%s (%s)" % (operations, safeguard)
+        elif not profile.measured and lab_measurement and not profile.action:
+            tables[table] = "lab-measurement: enabled (CLI only)"
         elif platform == "fortios" and fortios.webhook_refusal(profile, firmware) is not None:
             tables[table] = "refused on %s: the webhook safeguard has no REST inverse for this table (%s)" % (
                 firmware, fortios.NO_REST_INVERSE)
         elif refused_ops and len(refused_ops) == len(profile.ops):
-            # 1.0.13 A1-R r2: an incomplete pair in rest_verified leaves no operation; the table is refused as a whole
+            # an incomplete pair in rest_verified leaves no operation; the table is refused as a whole
             tables[table] = ("refused on %s: the REST inverse of no operation and its opposite is verified for this"
                              " table (%s)" % (firmware, fortios.NO_REST_INVERSE))
-        elif not tested.is_tested(firmware_support(profile, firmware)):
-            tables[table] = "%s (untested on %s)" % (operations, firmware)
         else:
             tables[table] = operations
         if refused_ops and table in tables and not tables[table].startswith("refused"):
             tables[table] += "; %s refused on %s: the REST inverse of the operation and its opposite is not verified (%s)" % (
                 " ".join(refused_ops), firmware, fortios.NO_REST_INVERSE)
-        if platform == "exos" and table == "inline-power":
-            tables["poe-cycle"] = tables[table].replace(operations, "poe-cycle", 1)
     return tables
 
 
 def _firmware_support(platform, firmware) -> dict:
-    support = {table: firmware_support(profile, firmware) for table, profile in _profiles(platform)}
-    if platform == "exos":
-        support["poe-cycle"] = support["inline-power"]
-    return support
+    return {table: firmware_support(profile, firmware) for table, profile in _profiles(platform)}
 
 
-def doctor(runtime, device_name: str, *, local=False) -> dict:
-    result = _doctor(runtime, device_name, local=local)
+def doctor(runtime, device_name: str, *, local=False, oneshot=False, allow_lab=False) -> dict:
+    if oneshot:
+        device = runtime.config.devices.get(device_name)
+        if device is None:
+            raise Rejected(["device %s is not configured" % shown(device_name)])
+        result, _ = oneshot_report(runtime, device)
+    else:
+        result = _doctor(runtime, device_name, local=local, allow_lab=allow_lab)
     result["configuration"] = configuration_summary(runtime.config)
     return result
 
 
-def _doctor(runtime, device_name: str, *, local=False) -> dict:
+def oneshot_report(runtime, device, *, enrolling=False):
+    from netops_admin import admin_accounts
+
+    if device.platform != "fortios" or device.schema is not None:
+        raise Rejected(["one-shot enrollment is available for the FortiOS profile workflow"])
+    report = _Report()
+    _local(report, runtime, device)
+    firmware, proof = None, None
+    reached, access = report.attempt("credentials", lambda: runtime.access_factory(device))
+    if reached:
+        with operation(access):
+            reached, text = report.attempt("write account and host key", access.snapshot)
+            if reached:
+                reached, snapshot = report.attempt("firmware", lambda: fortios.load(text, device.firmware),
+                                                   lambda value: value.firmware)
+            if reached:
+                firmware = snapshot.firmware
+                adapter = execute._adapter("fortios")
+
+                def verified():
+                    accounts = admin_accounts.observe(runtime, adapter, access, device, text)
+                    admin_accounts.check_baseline(runtime, device, accounts, preview=True)
+                    _identity(adapter, access, *IDENTITY_PROBES["fortios"])
+                    fingerprint, paths = enrollment.verify_oneshot(runtime, device, access, text, accounts, firmware)
+                    return accounts, fingerprint, paths
+
+                checked, observed = report.attempt("one-shot identities, permissions and management path", verified,
+                                                   lambda value: ", ".join("%s via %s" % item for item in value[2].items()))
+                report.attempt("leftover safeguards", lambda: _no_leftovers(adapter, access))
+                report.attempt("audit policy", lambda: audit_gate.baseline(
+                    "fortios", text, device.name, device.audit_policy), audit_gate.summary)
+                if checked:
+                    accounts, proof, _ = observed
+                    if not enrolling:
+                        report.attempt("enrollment", lambda: enrollment.require(
+                            runtime, device, accounts, firmware, oneshot_proof=lambda: proof))
+                elif not enrolling:
+                    report.skip("enrollment")
+    result = _result(report, device, firmware)
+    result["scope"] = enrollment.ONESHOT_SCOPE
+    for field in ("operations", "firmware_support"):
+        result[field] = {table: value for table, value in result[field].items()
+                         if table in (fortios.SWITCH_BOUNCE, fortios.SWITCH_POE_CYCLE)}
+    return result, proof
+
+
+def _doctor(runtime, device_name: str, *, local=False, allow_lab=False) -> dict:
     device = runtime.config.devices.get(device_name)
     if device is None:
         raise Rejected(["device %s is not configured" % shown(device_name)])
+    report = _Report(allow_lab and lab_device_enabled(runtime.config.lab_measurement, device))
+    if report.lab_measurement:
+        report.add("lab-measurement", OK, "enabled")
+    elif allow_lab and device.protected_device:
+        report.add("lab-measurement", OK, "excluded by protected: true")
+    _local(report, runtime, device)
     if local:
-        report = _Report()
-        _local(report, runtime, device)
         result = _result(report, device, None)
         result.update(scope="local", local_ready=result["ready"], remote_readiness="unverified", ready=False)
         return result
     adapter = execute._adapter(device.platform)
-    report = _Report()
-    _local(report, runtime, device)
     if device.schema is not None:
         from netops_admin import schema_runtime
         firmware,operations=schema_runtime.doctor(runtime,device,report)
         result=_result(report,device,firmware)
         result["operations"]=operations
-        result["firmware_support"]={}  # schema workflow: the library is bound to its exact build (kept, startup §1.5)
+        result["firmware_support"]={}  # schema workflow: the library is bound to its exact build
         return result
     preflight = getattr(adapter, "safeguard_preflight", None)
     rights = RIGHTS if device.platform in RIGHTS_CHECKS else ()
@@ -210,9 +257,20 @@ def _doctor(runtime, device_name: str, *, local=False) -> dict:
 
 
 def _remote_checks(runtime, device, report, adapter, access, remote, rights, preflight):
-    reached, text = report.attempt(remote[0], access.snapshot)
+    def snapshot():
+        try:
+            return access.snapshot()
+        except AuditSessionLost as exc:
+            raise fortiadc_audit_rejected(exc.failure) from None
+
+    reached, text = report.attempt(remote[0], snapshot)
     if not reached:
-        report.skip(*remote[1:])
+        write_check = report.checks[-1]
+        for name in remote[1:]:
+            if name == "audit policy" and "fortiadc_audit_unreadable" in write_check.get("reason_codes", ()):
+                report.checks.append({**write_check, "check": name})
+            else:
+                report.skip(name)
         return _result(report, device, None)
     reached, snapshot = report.attempt(
         "firmware", lambda: engine.adapter_for(device.platform).load(text, device.firmware),
@@ -220,10 +278,10 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
     firmware = snapshot.firmware if reached else None
 
     def accounts():
-        value = adapter.accounts_check(access, device, text)
-        known = runtime.store.baseline(device.name)
-        if known is not None and known != value:
-            raise Rejected(["the administrator accounts changed since the last operation"])
+        from netops_admin import admin_accounts
+
+        value = admin_accounts.observe(runtime, adapter, access, device, text)
+        admin_accounts.check_baseline(runtime, device, value, preview=True)
         return value
 
     counted, fingerprint = report.attempt("administrator accounts", accounts)
@@ -244,6 +302,8 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
             report.skip("webhook safeguard")
     if getattr(adapter, "AUDIT_RULES", True) is False:
         report.add("audit policy", UNVERIFIED, adapter.AUDIT_NOT_RUN[2])
+    elif device.platform == "fortiadc":
+        report.attempt("audit policy", lambda: _fortiadc_baseline(access, device), audit_gate.summary)
     else:
         report.attempt("audit policy", lambda: audit_gate.baseline(device.platform, _audited(adapter, access, device, text),
                                                                    device.name, device.audit_policy),
@@ -262,6 +322,13 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
         else:
             report.add("enrollment", OK)
     return _result(report, device, firmware)
+
+
+def _fortiadc_baseline(access, device):
+    """the eight rules on the export read with the write account in the session of the doctor;
+    an unreadable export or a lost session refuses with fortiadc_audit_unreadable."""
+    audited = execute._fortiadc_audit_read(access)
+    return audit_gate.baseline(device.platform, audited.text, device.name, None, context=audited.context)
 
 
 def _audited(adapter, access, device, text):
@@ -288,11 +355,13 @@ def _prechecks(adapter, access, device, text):
         return "standalone" if role == "standalone" else "primary with a synchronized secondary"
     reasons = adapter.prechecks(access, device, text, adapter.prompt_spec(adapter.hostname(access, text)))
     if reasons:
-        raise Rejected(reasons)
+        codes = ["unsaved_configuration"] if any("has unsaved configuration changes" in reason for reason in reasons) else None
+        raise Rejected(reasons, reason_codes=codes)
 
 
 def _result(report, device, firmware) -> dict:
-    operations = {} if firmware is None else _operations(device.platform, firmware)
+    operations = {} if firmware is None else _operations(
+        device.platform, firmware, lab_measurement=report.lab_measurement)
     versions = {} if firmware is None else _firmware_support(device.platform, firmware)
     if device.platform == "fortiadc" and not getattr(device, "fortiadc_https_sha256", None):
         from netops_admin.fortiadc import CERT_MEMBER

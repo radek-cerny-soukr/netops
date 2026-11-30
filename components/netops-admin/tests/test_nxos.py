@@ -108,7 +108,8 @@ def test_plan_renders_configure_terminal_lines_and_the_inverse():
     assert plan["inverse"] == ["configure terminal", "interface Ethernet1/48", "no shutdown", "no description", "end"]
     assert plan["predicted"] == {"before": {}, "after": {"description": "netops-c6b-test", "admin-state": "disabled"}}
     assert "WHOLE running configuration" in plan["rollback_evidence"]
-    assert "physical Nexus 9000 is not verified" in plan["rollback_evidence"]
+    assert "feature scheduler" in plan["rollback_evidence"] and "verified" not in plan["rollback_evidence"].split("one-time job")[0]
+    assert "physical Nexus 9000 is not verified" not in plan["rollback_evidence"]
 
 
 def test_access_vlan_plan_and_prediction_verify_ignore_only_the_own_scheduler_blocks():
@@ -538,7 +539,7 @@ def test_doctor_is_ready_after_enrollment(tmp_path, device):
         "interface": "update", "vlan-membership": "update", "vlan": "create update delete",
         "static-route": "create update delete", "l3-interface": "create update delete",
         "dhcp-relay": "create update delete",
-        "port-bounce": "port-bounce", "port-channel": "create delete", "port-channel-member": "update",
+        "port-bounce": "port-bounce (with a safeguard)", "port-channel": "create delete", "port-channel-member": "update",
         "vpc-domain": "create update delete",
         "vpc-peer-link": "update", "vpc-port": "update",
         "ip-access-list": "create update delete", "interface-access-group": "update",

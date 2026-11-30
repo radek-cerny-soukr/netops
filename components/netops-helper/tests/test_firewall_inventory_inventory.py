@@ -1,6 +1,6 @@
 """FIREWALL-INVENTORY (1.0.12): device inventory (FG-17) and managed FortiSwitch overview (FG-24).
 
-Real RO captures of the fortigate-ha 80F, FortiOS 8.0.2 build0251, 2026-11-17 (anonymised, see the README next to
+Real RO captures of the gateway-ha 80F, FortiOS 8.0.2 build0251, 2026-11-17 (anonymised, see the README next to
 the fixtures). The SSH transport and the REST GET are faked; the captured text/JSON goes through the real
 engine, parser and REST envelope code.
 """

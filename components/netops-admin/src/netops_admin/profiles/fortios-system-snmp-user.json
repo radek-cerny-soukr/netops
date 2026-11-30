@@ -1,0 +1,123 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": true,
+  "table": "system snmp user",
+  "ops": [
+    "create",
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$",
+  "create_values": {
+    "status": "disable"
+  },
+  "attributes": {
+    "status": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^(enable|disable)$",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "default": "enable"
+    },
+    "security-level": {
+      "type": "text",
+      "max_length": 9,
+      "pattern": "^auth-priv$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "auth-proto": {
+      "type": "text",
+      "max_length": 6,
+      "pattern": "^(sha256|sha512)$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "priv-proto": {
+      "type": "text",
+      "max_length": 6,
+      "pattern": "^aes256$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "notify-hosts": {
+      "type": "text",
+      "max_length": 255,
+      "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}( [0-9]{1,3}(\\.[0-9]{1,3}){3}){0,15}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "auth-pwd-ref": {
+      "type": "secret-ref",
+      "writes": "auth-pwd",
+      "length": [
+        8,
+        128
+      ],
+      "alphabet": "fortios-printable",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "priv-pwd-ref": {
+      "type": "secret-ref",
+      "writes": "priv-pwd",
+      "length": [
+        8,
+        128
+      ],
+      "alphabet": "fortios-printable",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "rollback_evidence": "Create of an SNMPv3 user under the timed safeguard, read back by the check account; undo removes the created user.",
+  "measured_evidence": [
+    {
+      "change_id": "8736ebaac88b215ae3e3a97dd444e20b",
+      "date": "2026-11-28",
+      "device": "fg60f",
+      "lab": true,
+      "operations": [
+        "apply"
+      ],
+      "plan_sha256": "593538103b1a66cf45b115e432c7d5950149c1c69baa7f6790e725d17994dadf",
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744"
+    },
+    {
+      "change_id": "9814ddbeb2eb3bd9c76ff88503d4ba72",
+      "date": "2026-11-28",
+      "device": "fg60f",
+      "lab": true,
+      "operations": [
+        "undo"
+      ],
+      "plan_sha256": "2213709c5f2d2df08b33d8cf5078860b0ff365282913553ba6bce04d0e1dcb0d",
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744"
+    }
+  ]
+}

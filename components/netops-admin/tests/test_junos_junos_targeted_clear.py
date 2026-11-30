@@ -1,4 +1,4 @@
-"""1.0.12 JUNOS-TARGETED-CLEAR (Junos ELS, vJunos-switch 26.2R1.7): targeted clear of port counters (J34), one learned MAC (J35), one
+"""Junos targeted clear (Junos ELS, vJunos-switch 26.2R1.7): targeted clear of port counters (J34), one learned MAC (J35), one
 ARP or IPv6 neighbor entry (J36) and a BGP route refresh of one peer (J37).
 
 Parsers run on anonymised outputs measured on vjunos-switch (fixtures/junos_junos_targeted_clear, PROVENANCE.md names the DERIVED ones:
@@ -445,7 +445,7 @@ def test_clear_needs_no_configuration_mode_and_ignores_a_foreign_commit_confirme
     assert record["result"] == "confirmed" and device.applied_blocks == []
 
 
-def test_an_untested_release_is_a_warning_never_a_block(tmp_path):
+def test_an_untested_release_is_never_a_block(tmp_path):
     device = device_for("port-counters", PORT, NEVER, CLEARED)
     device.firmware = "26.9R1.1"
     device.lines = [line.replace("26.2R1.7", "26.9R1.1") if line.startswith("set version ") else line for line in device.lines]

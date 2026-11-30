@@ -1,0 +1,13 @@
+Protocol  Address          Age (min)  Hardware Addr   Type   Interface
+Internet  192.0.2.1              69   0000.5e00.530c  ARPA   Ethernet0/1.10
+Internet  192.0.2.2              14   0000.5e00.530d  ARPA   Ethernet0/1.10
+Internet  192.0.2.3             145   0000.5e00.5307  ARPA   Ethernet0/1.10
+Internet  192.0.2.5              14   0000.5e00.530e  ARPA   Ethernet0/1.10
+Internet  192.0.2.6               2   0000.5e00.530f  ARPA   Ethernet0/1.10
+Internet  192.0.2.7               -   0000.5e00.5310  ARPA   Ethernet0/1.10
+Internet  203.0.113.253           -   0000.5e00.5310  ARPA   Ethernet0/1.20
+Internet  203.0.113.252           -   0000.5e00.5310  ARPA   Ethernet0/1.10
+Internet  198.51.100.1            3   0000.5e00.5311  ARPA   Ethernet0/0
+Internet  198.51.100.52          48   0000.5e00.5312  ARPA   Ethernet0/0
+Internet  198.51.100.57           -   0000.5e00.5313  ARPA   Ethernet0/0
+Internet  203.0.113.251           -   0000.5e00.5314  ARPA   Ethernet1/3

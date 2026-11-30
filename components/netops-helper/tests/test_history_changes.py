@@ -1,0 +1,844 @@
+"""history_changes (H2, I23): window bounds, changes, gaps, trend and paging over stored snapshots.
+
+Snapshots are stored by real history_capture calls (bridge, proxy, server, engine, store) over real captured
+EXOS-VM output; derived variants of that output (history_support.rx_errors, fdb_with_learned_mac) change one
+counter or one MAC between captures. The report itself reads no device.
+"""
+
+import pytest
+
+import json
+
+from netops_helper import proxy
+from netops_helper.history import capture as capture_module, changes, kinds, store
+from history_support import (EXOS_ANSWERS, SERIAL, error, exos, fdb_with_learned_mac, fortigate, history,  # noqa: F401
+                             rx_errors, structured)
+
+QUARTER = 900
+
+
+def capture(history, kinds, **extra):
+    return structured(history.call("history_capture", {"targets": ["exos-a"], "kinds": kinds, **extra}))
+
+
+def report(history, **arguments):
+    return history.call("history_changes", {"targets": ["exos-a"], **arguments})
+
+
+def at(history, seconds_ago):
+    return store.utc_text(history.clock.now - seconds_ago)
+
+
+def test_no_baseline_then_unchanged_with_coverage(history):
+    history.configure(exos("exos-a", 10))
+    capture(history, ["mac"])
+    history.clock.advance(120)
+    # The window starts before the first snapshot: nothing is known about its start.
+    first = structured(report(history, since="5m", kinds=["mac"]))
+    assert first["unknown"] == [{"target": "exos-a", "kind": "mac", "managed_switch": None, "reason": "no_baseline"}]
+    assert first["status"] == "partial" and first["changes"] == []
+    history.clock.advance(QUARTER)
+    capture(history, ["mac"])
+    history.clock.advance(60)
+    second = structured(report(history, since="10m", kinds=["mac"]))
+    coverage, = second["coverage"]
+    assert coverage["state"] == "unchanged" and second["status"] == "complete" and second["unknown"] == []
+    assert coverage["to"] == at(history, 60) and coverage["end_gap_seconds"] == 60
+    assert second["since_at"] == at(history, 600) and second["as_of"] == at(history, 0)
+    assert second["device_output_trust"] == "untrusted"
+
+
+def test_a_failed_end_attempt_is_never_unchanged(history):
+    """10:00 complete, 11:00 timeout: the end of the window was not measured."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(3600)
+    history.answers["show fdb"] = (1, "")  # the 11:00 read fails
+    failed = capture(history, ["mac"])
+    assert failed["devices"][0]["units"][0]["status"] == "failed"
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    unknown, = result["unknown"]
+    assert unknown["reason"] == "end_not_measured" and unknown["last_status"] == "failed"
+    assert result["coverage"] == [] and result["changes"] == []
+
+
+def test_a_failed_attempt_before_the_start_is_start_not_measured(history):
+    history.configure(exos("exos-a", 10))
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = (1, "")
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = EXOS_ANSWERS["show fdb"]
+    capture(history, ["mac"])
+    history.clock.advance(60)
+    unknown, = structured(report(history, since="5m", kinds=["mac"]))["unknown"]
+    # The last attempt at or before since_at failed, so the state at the start is not measured.
+    assert unknown["reason"] == "start_not_measured"
+
+
+def test_single_snapshot_becomes_stale_after_six_hours(history):
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(5 * 3600)
+    since = store.utc_text(start + 1)
+    assert structured(report(history, since=since, kinds=["mac"]))["coverage"][0]["state"] == "unchanged"
+    history.clock.advance(2 * 3600)
+    unknown, = structured(report(history, since=since, kinds=["mac"]))["unknown"]
+    assert unknown["reason"] == "end_not_measured"
+
+
+def test_changes_with_gap_and_first_observed_interval(history):
+    history.configure(exos("exos-a", 10))
+    capture(history, ["mac"])                                    # B
+    history.clock.advance(QUARTER)
+    capture(history, ["mac"])                                    # same table
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = (1, "")
+    capture(history, ["mac"])                                    # gap
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = fdb_with_learned_mac()
+    capture(history, ["mac"])                                    # E: one more MAC
+    history.clock.advance(60)
+    result = structured(report(history, since=at(history, 3 * QUARTER), kinds=["mac"]))
+    change, = result["changes"]
+    assert change["change"] == "added" and change["key"] == {"mac": "00:00:5e:00:53:20", "vlan_id": 10}
+    assert change["after"] == [["2"]] and change["before"] is None
+    assert change["first_observed"] == {"after": at(history, 2 * QUARTER + 60),
+                                        "at_or_before": at(history, 60), "precision": "snapshot"}
+    coverage, = result["coverage"]
+    assert coverage["state"] == "changed" and [gap["status"] for gap in coverage["gaps"]] == ["failed"]
+    assert result["summary"] == {"changed_units": 1, "unchanged_units": 0, "unknown_units": 0}
+
+
+def test_counter_trend_zero_to_errors_and_reset(history):
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    for crc in (0, 0, 5, 2):  # derived values of the real table; the last one went down
+        history.answers["show ports rxerrors no-refresh"] = rx_errors(crc)
+        capture(history, ["counters"])
+        history.clock.advance(QUARTER)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["counters"]))
+    series, = result["trend"]
+    assert series["port"] == "1" and len(series["points"]) == 3
+    quiet, grew, reset = series["points"]
+    assert quiet["status"] == "ok" and quiet["delta"]["crc"] == 0
+    assert grew["status"] == "ok" and grew["delta"]["crc"] == 5
+    assert grew["rate_per_second"]["crc"] == pytest.approx(5 / QUARTER, abs=1e-6)
+    # Not measured by this source: no delta, never 0.
+    assert grew["delta"]["rx_octets"] is None and grew["utilization_pct"] == {"rx": None, "tx": None}
+    assert reset["status"] == "not_comparable" and reset["reason"] == "counter_reset" and reset["delta"]["crc"] is None
+    change, = result["changes"]
+    assert change["key"] == {"port": "1"} and change["before"]["crc"] == 0 and change["after"]["crc"] == 2
+
+
+def test_trend_marks_a_missing_sample(history):
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    history.answers["show ports rxerrors no-refresh"] = rx_errors(0)
+    capture(history, ["counters"])
+    history.clock.advance(QUARTER)
+    history.answers["show ports rxerrors no-refresh"] = (1, "")
+    capture(history, ["counters"])
+    history.clock.advance(QUARTER)
+    history.answers["show ports rxerrors no-refresh"] = rx_errors(3)
+    capture(history, ["counters"])
+    history.clock.advance(60)
+    gap, series = structured(report(history, since=store.utc_text(start + 1), kinds=["counters"]))["trend"]
+    point, = series["points"]
+    assert series["port"] == "1"
+    assert point["status"] == "sample_missing" and point["delta"] == {} and point["changed"] is True
+    assert point["missing"] == "gap"
+    # The unit's own series names the gap as well.
+    assert gap["port"] is None and [item["missing"] for item in gap["points"]] == ["gap"]
+
+
+def many_changes(history):
+    """An empty FDB (derived: the real table without rows), then the real FDB with 7 entries; returns since."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    history.answers["show fdb"] = (0, "")
+    capture(history, ["mac", "lldp"])
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = EXOS_ANSWERS["show fdb"]
+    capture(history, ["mac", "lldp"])
+    history.clock.advance(60)
+    return store.utc_text(start + 1)
+
+
+def test_pages_continue_only_with_the_same_selection(history):
+    since = many_changes(history)
+    first = structured(report(history, since=since, kinds=["mac"], limit=3))
+    assert first["total"] == 7 and first["returned"] == 3 and first["next_offset"] == 3
+    keys = [change["key"] for change in first["changes"]]
+    assert keys == sorted(keys, key=lambda key: (key["mac"], key["vlan_id"]))
+    follow = {"since": first["since_at"], "until": first["as_of"], "selection_sha256": first["selection_sha256"],
+              "kinds": ["mac"], "limit": 3, "offset": 3}
+    history.clock.advance(120)
+    second = structured(report(history, **follow))
+    assert second["returned"] == 3 and second["selection_sha256"] == first["selection_sha256"]
+    assert "trend" not in second and "unknown" not in second
+    # A capture after as_of does not change the continuation; one inside the window does.
+    capture(history, ["mac"])
+    third = structured(report(history, **{**follow, "offset": 6}))
+    assert third["returned"] == 1 and third["next_offset"] is None
+    refused = structured(report(history, **{**follow, "until": store.utc_text(history.clock.now + 0)}))
+    assert refused["ok"] is False and refused["reason"] == "page_selection_changed" and "changes" not in refused
+
+
+def test_a_continuation_after_an_authorization_change_is_refused(history):
+    since = many_changes(history)
+    first = structured(report(history, since=since, kinds=["mac"], limit=3))
+    follow = {"since": first["since_at"], "until": first["as_of"], "selection_sha256": first["selection_sha256"],
+              "kinds": ["mac"], "limit": 3, "offset": 3}
+    enabled = [name for name in exos("x", 1)["helper"]["enabled_queries"] if name != "mac_table"]
+    history.configure(exos("exos-a", 10, enabled=enabled))
+    refused = structured(report(history, **follow))
+    assert refused["reason"] == "page_selection_changed"
+    # A new first page withholds the snapshots the policy no longer authorizes.
+    fresh = structured(report(history, since=first["since_at"], until=first["as_of"], kinds=["mac"]))
+    assert fresh["changes"] == [] and fresh["unknown"][0]["reason"] == "policy_scope"
+
+
+def test_rotated_secret_withholds_stored_rows(history):
+    since = many_changes(history)
+    # The credential now equals a value stored in the LLDP rows (the system name of the real capture): those rows
+    # are withheld as redaction_changed, never returned or compared.
+    history.configure(exos("exos-a", 10), secret="host04")
+    result = structured(report(history, since=since, kinds=["lldp", "mac"]))
+    assert {item["kind"]: item["reason"] for item in result["unknown"]} == {"lldp": "redaction_changed"}
+    assert "host04" not in str(result)
+    assert [item["kind"] for item in result["coverage"]] == ["mac"]
+
+
+def test_argument_errors(history):
+    import time
+    history.configure(exos("exos-a", 10))
+    assert "future" in error(report(history, since="1h", until=store.utc_text(time.time() + 3600)))
+    assert "90 days" in error(report(history, since="91d"))
+    assert "before until" in error(report(history, since=store.utc_text(time.time() - 60),
+                                          until=store.utc_text(time.time() - 120)))
+    assert "kinds" in error(report(history, since="1h", kinds=["nonsense"]))
+    # A continuation repeats the absolute window and the token (proxy contract).
+    assert "selection_sha256" in error(report(history, since="1h", offset=5))
+
+
+def test_store_reads_are_bounded_by_the_request_budget(history, monkeypatch):
+    since = many_changes(history)
+    budget = store.ReadBudget
+    monkeypatch.setattr(store, "ReadBudget", lambda *args, **kwargs: budget(limit=10))
+    result = structured(report(history, since=since, kinds=["mac"]))
+    assert result["unknown"][0]["reason"] == "output_limit" and result["status"] == "partial"
+
+
+def test_changes_charge_no_rate_limit_slot(history):
+    since = many_changes(history)
+    limit = {"requests": 60, "window_seconds": 60}
+    before = history.bridge.proxy._rate_status("exos-a", limit)["used"]
+    for _ in range(5):
+        structured(report(history, since=since))
+    assert history.bridge.proxy._rate_status("exos-a", limit)["used"] == before
+
+
+def test_default_report_skips_explicit_kinds_never_captured(history):
+    since = many_changes(history)
+    result = structured(report(history, since=since))
+    reported = {(item["kind"], item["reason"]) for item in result["unknown"]}
+    assert ("route4", "no_baseline") not in reported and ("lag", "no_baseline") not in reported
+    assert ("interface", "no_baseline") in reported
+    assert {item["kind"] for item in result["coverage"]} == {"mac", "lldp"}
+
+
+def test_a_changed_intermediate_sample_refuses_the_next_page(history):
+    """N10: the token covers every snapshot used, also between the bounds."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    history.answers["show fdb"] = (0, "")
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    capture(history, ["mac"])                                     # intermediate, unchanged
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = EXOS_ANSWERS["show fdb"]
+    capture(history, ["mac"])
+    history.clock.advance(60)
+    first = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"], limit=2))
+    assert first["next_offset"] == 2
+    middle = sorted(history.store.glob("targets/*/mac/*.json.gz"))[1]
+    middle.unlink()                                                # retention removed the intermediate sample
+    refused = structured(report(history, since=first["since_at"], until=first["as_of"], kinds=["mac"], limit=2,
+                                offset=2, selection_sha256=first["selection_sha256"]))
+    assert refused["reason"] == "page_selection_changed"
+
+
+def test_a_removed_fortilink_switch_withholds_its_snapshots(history):
+    """N6 + finding 5: a stored serial that is no longer enrolled is never compared and never named."""
+    history.configure(fortigate("fg-lab", 20))
+    start = history.clock.now
+    for _ in range(2):
+        structured(history.call("history_capture", {"targets": ["fg-lab"], "kinds": ["counters"]}))
+        history.clock.advance(QUARTER)
+    since = store.utc_text(start + 1)
+    first = structured(history.call("history_changes", {"targets": ["fg-lab"], "since": since,
+                                                        "kinds": ["counters"]}))
+    assert [(item["kind"], item["managed_switch"], item["state"]) for item in first["coverage"]] == [
+        ("counters", SERIAL, "unchanged")]
+    # The FortiGate-local counters are not a whole-table unit, but the kind is served per FortiLink switch.
+    assert first["unknown"] == [] and first["status"] == "complete"
+    history.configure(fortigate("fg-lab", 20, serials=()))
+    second = structured(history.call("history_changes", {"targets": ["fg-lab"], "since": since,
+                                                         "kinds": ["counters"]}))
+    assert second["coverage"] == []
+    # Only the kind and a generic reason: no historical serial, time, status or snapshot ID.
+    assert {(item["kind"], item["managed_switch"], item["reason"]) for item in second["unknown"]} >= {
+        ("counters", None, "policy_scope")}
+    assert SERIAL not in json.dumps(second)
+    assert all(set(item) == {"target", "kind", "managed_switch", "reason"} for item in second["unknown"])
+
+
+def test_fortios_output_scope_must_still_be_enrolled():
+    """N6: a multi-VDOM output scope is admitted only for a VDOM enrolled now; no-VDOM output stays admitted."""
+    from types import SimpleNamespace
+    current = changes._data_scope(SimpleNamespace(read_inventory={"diagnostic_vdoms": ("blue",)}))
+    blue = {"vdom_mode": "multiple", "vdom": "blue", "data_scope": "vdom"}
+    root = {"vdom_mode": "disable", "vdom": "root"}
+    assert current({"data_scope": blue}) == blue and current({"data_scope": root}) == root
+    assert current({"data_scope": {**blue, "vdom": "red"}}) is None
+    assert current({"data_scope": {"vdom_mode": "multiple", "vdom": "root"}}) is None
+    assert current({}) is None
+
+
+# Snapshot comparison regressions
+
+
+def test_a_failed_final_write_reports_end_not_measured(history, monkeypatch):
+    """Finding 1 (RED before: unchanged with an empty unknown): the newer capture could not be stored."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    real = store.write_snapshot
+    writes = []
+
+    def completion_fails(auth, record, **options):
+        writes.append(record["status"])
+        if len(writes) == 2:
+            raise store.StoreError("history_capacity")
+        return real(auth, record, **options)
+
+    monkeypatch.setattr(store, "write_snapshot", completion_fails)
+    failed = capture(history, ["mac"])
+    assert failed["devices"][0]["units"][0]["reason"] == "history_capacity"
+    monkeypatch.setattr(store, "write_snapshot", real)
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    unknown, = result["unknown"]
+    assert unknown["reason"] == "end_not_measured" and result["coverage"] == [] and result["status"] == "partial"
+
+
+def test_an_interrupted_capture_is_end_not_measured(history, monkeypatch):
+    """Finding 1: a capture that stopped after its intent (process ended during the read) never ends unchanged."""
+    from netops_helper import engine
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+
+    def stopped(*args, **kwargs):
+        raise SystemExit("worker stopped during the read")
+
+    real = engine.read_planned_step
+    monkeypatch.setattr(engine, "read_planned_step", stopped)
+    try:
+        history.call("history_capture", {"targets": ["exos-a"], "kinds": ["mac"]})
+    except BaseException:
+        pass
+    monkeypatch.setattr(engine, "read_planned_step", real)
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    assert [item["reason"] for item in result["unknown"]] == ["end_not_measured"], result
+
+
+def test_an_explicit_kind_without_a_source_is_reported(history):
+    """Finding 2 (RED before: complete without poe): every explicitly named kind appears with a reason."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac", "poe"])
+    history.clock.advance(QUARTER)
+    capture(history, ["mac", "poe"])
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac", "poe"]))
+    assert [item["kind"] for item in result["coverage"]] == ["mac"]
+    assert result["unknown"] == [{"target": "exos-a", "kind": "poe", "managed_switch": None,
+                                  "reason": "source_limit"}]
+    assert result["status"] == "partial"
+
+
+def test_a_different_source_set_is_scope_changed(history):
+    """Finding 3: B and E read the same table through different sources (a VLAN join enabled later)."""
+    from history_support import EXOS_QUERIES
+    without = [name for name in EXOS_QUERIES if name != "vlan_detail"]
+    history.configure(exos("exos-a", 10, enabled=without))
+    start = history.clock.now
+    capture(history, ["interface"])
+    history.clock.advance(QUARTER)
+    history.configure(exos("exos-a", 10, enabled=[*without, "vlan_detail"]))
+    history.answers.setdefault("show vlan detail", history.answers.get("show vlan detail", (0, "")))
+    capture(history, ["interface"])
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["interface"]))
+    assert [item["reason"] for item in result["unknown"]] in (["scope_changed"], ["policy_scope"]), result
+    assert result["coverage"] == [] and result["changes"] == []
+
+
+def test_comparable_requires_the_same_sources_and_output_scope():
+    """Finding 3: the comparison covers query, parameters, transport and the proven output scope."""
+    def record(*sources, rows=({"port": "1"},)):
+        return {"step": {"id": "mac", "tool": "switch_read", "arguments": {"table": "mac_entry"}},
+                "source_scope": list(sources), "rows": list(rows)}
+    fdb = {"profile": "fortinet", "query": "bridge_mac_table", "parameters": {"switch": "lan"},
+           "data_scope": {"vdom_mode": "multiple", "vdom": "blue", "data_scope": "vdom"}}
+    other = {**fdb, "parameters": {"switch": "dmz"}}
+    red = {**fdb, "data_scope": {**fdb["data_scope"], "vdom": "red"}}
+    assert changes.comparable(record(fdb), record(fdb))
+    assert not changes.comparable(record(fdb), record(other))
+    assert not changes.comparable(record(fdb), record(red))
+    assert not changes.comparable(record(fdb), record(fdb, other))
+    # An empty table skips the joins of its rows; the scopes they share must still agree.
+    assert changes.comparable(record(fdb, rows=()), record(fdb, other))
+    assert not changes.comparable(record(red, rows=()), record(fdb, other))
+
+
+def test_withheld_records_reveal_no_listing_metadata(history):
+    """Finding 5: a unit whose stored records fail re-admission returns no time, status or snapshot ID."""
+    since = many_changes(history)
+    history.configure(exos("exos-a", 10), secret="host04")
+    result = structured(report(history, since=since, kinds=["lldp"]))
+    unknown, = result["unknown"]
+    assert unknown == {"target": "exos-a", "kind": "lldp", "managed_switch": None, "reason": "redaction_changed"}
+
+
+def test_skipped_intermediate_samples_are_marked(history, monkeypatch):
+    """Finding 5: beyond MAX_INTERMEDIATE the intermediate snapshots are not read: marked, never complete."""
+    monkeypatch.setattr(changes, "MAX_INTERMEDIATE", 1)
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    history.answers["show fdb"] = (0, "")
+    for _ in range(3):
+        capture(history, ["mac"])
+        history.clock.advance(QUARTER)
+    history.answers["show fdb"] = EXOS_ANSWERS["show fdb"]
+    capture(history, ["mac"])
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    coverage, = result["coverage"]
+    assert coverage["skipped_samples"] == 2 and coverage["state"] == "changed"
+    assert all(change["first_observed"]["precision"] == "window" for change in result["changes"])
+    assert result["status"] == "partial"
+    assert result["incomplete"] == [{"field": "coverage", "reason": "intermediate_limit", "units": 1}]
+
+
+def test_trend_reports_a_port_missing_in_the_newer_sample(history):
+    """Finding 7: a port removed from the derived real EXOS tables gets a sample_missing point."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["counters"])
+    history.clock.advance(QUARTER)
+    for command in ("show ports rxerrors no-refresh", "show ports txerrors no-refresh"):
+        rc, text = EXOS_ANSWERS[command]
+        line = next(line for line in text.splitlines() if line.startswith("12 "))
+        history.answers[command] = (rc, text.replace(line + "\n", ""))
+    capture(history, ["counters"])
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["counters"]))
+    series, = result["trend"]
+    point, = series["points"]
+    assert series["port"] == "12" and point["status"] == "sample_missing" and point["missing"] == "to"
+
+
+def test_trend_uses_octets_and_reports_receive_and_transmit_utilization():
+    """Finding 7: normalized rx_octets/tx_octets and link_speed_bps; utilization per direction; traffic-only
+    change is a series."""
+    def entry(at, status="ok"):
+        return store.Entry(store.Unit("counters"), at, "hs_" + "0" * 32, status, None, 0)
+    one, two = entry("2026-11-25T10:00:00Z"), entry("2026-11-25T10:15:00Z")
+    row = {"port": "1", "rx_errors": 0, "tx_errors": 0, "crc": 0, "discards_in": 0, "discards_out": 0,
+           "rx_octets": 0, "tx_octets": 0, "link_speed_bps": 1_000_000_000}
+    later = {**row, "rx_octets": 1_125_000_000, "tx_octets": 112_500_000}
+    label = {"target": "a", "kind": "counters", "managed_switch": None}
+    series, = changes._trend(label, [(one, {"rows": [row]}), (two, {"rows": [later]})], [], None)
+    point, = series["points"]
+    assert point["status"] == "ok" and point["delta"]["rx_octets"] == 1_125_000_000
+    assert point["utilization_pct"] == {"rx": 1.0, "tx": 0.1}
+    # A different link speed in the two samples: no utilization at all.
+    other = {**later, "link_speed_bps": 100_000_000}
+    series, = changes._trend(label, [(one, {"rows": [row]}), (two, {"rows": [other]})], [], None)
+    assert series["points"][0]["utilization_pct"] == {"rx": None, "tx": None}
+
+
+def test_first_observed_dates_the_first_transition(history):
+    """Finding 11 (RED before: the second transition): A -> B -> A -> B dates the first B."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    empty, full = (0, ""), EXOS_ANSWERS["show fdb"]
+    times = []
+    for answer in (empty, full, empty, full):
+        history.answers["show fdb"] = answer
+        capture(history, ["mac"])
+        # The stored time has RFC 3339 precision (1 microsecond): compare at that precision, never the raw float.
+        times.append(store.parse_utc(store.utc_text(history.clock.now)))
+        history.clock.advance(QUARTER)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    observed = result["changes"][0]["first_observed"]
+    assert observed["precision"] == "snapshot"
+    assert store.parse_utc(observed["after"]) <= times[1] <= store.parse_utc(observed["at_or_before"]) < times[2]
+
+
+def test_gaps_and_the_whole_result_are_bounded(history, monkeypatch):
+    """Finding 11: gaps per unit and the whole structured result have limits that say what was left out."""
+    monkeypatch.setattr(changes, "MAX_GAPS", 1)
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = (1, "")
+    for _ in range(3):
+        capture(history, ["mac"])
+        history.clock.advance(QUARTER // 3)
+    history.answers["show fdb"] = fdb_with_learned_mac()
+    capture(history, ["mac"])
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    coverage, = result["coverage"]
+    assert len(coverage["gaps"]) == 1 and coverage["omitted_gaps"] == 2
+    monkeypatch.setattr(changes, "MAX_RESULT_BYTES", 200)
+    small = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    assert small["status"] == "partial"
+    assert {item["field"] for item in small["output_limit"]} & {"coverage", "trend", "unknown"}
+
+
+def test_impossible_dates_and_a_future_until_are_argument_errors(history):
+    """Finding 9 (RED before: -32603): validated before any target is planned, also for an empty selection."""
+    import time
+    history.configure(exos("exos-a", 10))
+    for arguments in ({"since": "2025-02-30T12:00:00Z"}, {"since": "1h", "until": "2025-02-30T12:00:00Z"}):
+        for targets in (["exos-a"], ["nobody"]):
+            refused = history.call("history_changes", {"targets": targets, **arguments})
+            assert refused["isError"] and "-32603" not in refused["content"][0]["text"], refused
+    assert "future" in error(report(history, since="1h", until=store.utc_text(time.time() + 2)))
+
+
+def test_targets_beyond_the_page_make_every_page_partial(history, monkeypatch):
+    """Finding 9: selection.remaining > 0 is never complete; the continuation page carries the same status."""
+    from netops_helper.overview import model
+    history.configure(exos("exos-a", 10), exos("exos-b", 11))
+    start = history.clock.now
+    for answer in ((0, ""), EXOS_ANSWERS["show fdb"]):
+        history.answers["show fdb"] = answer
+        capture(history, ["mac"])
+        history.clock.advance(QUARTER)
+    monkeypatch.setattr(model, "MAX_TARGETS", 1)
+    # Without targets (both enrolled are selected), so only the page size limits the selection.
+    arguments = {"since": store.utc_text(start + 1), "kinds": ["mac"], "limit": 2}
+    first = structured(history.call("history_changes", arguments))
+    assert first["selection"]["remaining"] == 1 and first["status"] == "partial"
+    assert {"field": "selection", "reason": "target_limit", "omitted_count": 1} in first["incomplete"]
+    follow = structured(history.call("history_changes", {**arguments, "since": first["since_at"],
+                                                         "until": first["as_of"], "offset": 2,
+                                                         "selection_sha256": first["selection_sha256"]}))
+    assert follow["status"] == "partial" and follow["incomplete"] == first["incomplete"]
+
+
+
+# Snapshot write failure regressions
+
+def _fail_writes(monkeypatch, refuse):
+    """store.write_snapshot refuses the records for which `refuse(record)` is true (capacity, as in the review)."""
+    real = store.write_snapshot
+
+    def writing(auth, record, **options):
+        if refuse(record):
+            raise store.StoreError("history_capacity")
+        return real(auth, record, **options)
+
+    monkeypatch.setattr(store, "write_snapshot", writing)
+    return real
+
+
+def test_an_unstored_intent_is_never_unchanged(history, monkeypatch):
+    """H2-r2 finding 1 (RED: complete, unchanged, empty unknown): the intent of the newer capture was refused."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    real = _fail_writes(monkeypatch, lambda record: True)
+    refused = capture(history, ["mac"])
+    unit, = refused["devices"][0]["units"]
+    assert unit["reason"] == "history_capacity" and unit["reads"] == []
+    monkeypatch.setattr(store, "write_snapshot", real)
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    unknown, = result["unknown"]
+    assert unknown["reason"] == "end_not_measured" and unknown["store"] == "attempt_unrecorded", unknown
+    assert result["coverage"] == [] and result["status"] == "partial"
+    # The marker lives in the unit directory, outside the snapshot names.
+    marker, = history.store.glob("targets/*/mac/" + store.UNRECORDED_FILE)
+    assert json.loads(marker.read_text())["version"] == 2
+
+
+def test_an_unstored_intent_is_not_lost_when_later_attempts_fill_the_marker(history, monkeypatch):
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    _fail_writes(monkeypatch, lambda record: True)
+    capture(history, ["mac"])
+    history.clock.advance(60)
+    window = {"since": store.utc_text(start + 1), "until": at(history, 0), "kinds": ["mac"]}
+
+    def assert_incomplete():
+        result = structured(report(history, **window))
+        assert result["status"] == "partial" and result["coverage"] == []
+        unknown, = result["unknown"]
+        assert unknown["reason"] == "end_not_measured" and unknown["store"] == "attempt_unrecorded"
+
+    assert_incomplete()
+    for _ in range(store.MAX_UNRECORDED):
+        history.clock.advance(QUARTER)
+        capture(history, ["mac"])
+
+    # Either copy must fail closed on its own. The legacy version may have lost the same evidence already.
+    with monkeypatch.context() as memory_only:
+        memory_only.setattr(store, "_read_marker", lambda descriptor: store.UnrecordedAttempts())
+        assert_incomplete()
+    monkeypatch.setattr(store, "_UNRECORDED", {})
+    assert_incomplete()
+    marker, = history.store.glob("targets/*/mac/" + store.UNRECORDED_FILE)
+    attempts = json.loads(marker.read_text())["attempts"]
+    assert len(attempts) == store.MAX_UNRECORDED and attempts[0] > window["until"]
+    marker.write_text(json.dumps({"version": 1, "attempts": attempts}))
+    assert_incomplete()
+
+
+def test_an_unstored_pending_unit_is_never_unchanged(history, monkeypatch):
+    """H2-r2 finding 1: a unit that did not start (read_limit / rate_limited) and whose attempt was not stored."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["arp4"])
+    history.clock.advance(QUARTER)
+    # The first capture used the two commands of arp4 in this rate-limit window: one slot of three is left.
+    history.configure(exos("exos-a", 10, requests=3))
+    _fail_writes(monkeypatch, lambda record: any(item.get("reason") in capture_module.PENDING_REASONS
+                                                 for item in record["missing"]))
+    pending = capture(history, ["arp4"])
+    unit, = pending["devices"][0]["units"]
+    assert unit["status"] == "failed" and unit["snapshot_id"] is None, pending
+    assert pending["pending"][0]["reason"] in capture_module.PENDING_REASONS
+    history.configure(exos("exos-a", 10))
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["arp4"]))
+    unknown, = result["unknown"]
+    assert unknown["reason"] == "end_not_measured" and unknown["store"] == "attempt_unrecorded", unknown
+
+
+def test_an_unrecorded_attempt_is_remembered_when_not_even_the_marker_can_be_written(history, monkeypatch):
+    """H2-r2 finding 1: the store lock itself fails; the Helper process still knows the attempt."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    real_lock = store.global_lock
+
+    def unavailable(*args, **kwargs):
+        raise store.StoreError("history_unavailable")
+
+    monkeypatch.setattr(store, "global_lock", unavailable)
+    capture(history, ["mac"])
+    monkeypatch.setattr(store, "global_lock", real_lock)
+    assert not list(history.store.glob("targets/*/mac/" + store.UNRECORDED_FILE))
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    assert [(item["reason"], item.get("store")) for item in result["unknown"]] == [
+        ("end_not_measured", "attempt_unrecorded")]
+
+
+def test_a_skipped_intermediate_sample_with_other_sources_is_never_compared(history, monkeypatch):
+    """H2-r2 finding 3 (RED: unchanged with MAX_INTERMEDIATE 0): every intermediate snapshot is checked."""
+    from history_support import EXOS_QUERIES
+    monkeypatch.setattr(changes, "MAX_INTERMEDIATE", 0)
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["interface"])
+    history.clock.advance(QUARTER)
+    history.configure(exos("exos-a", 10, enabled=[name for name in EXOS_QUERIES if name != "ports_description"]))
+    capture(history, ["interface"])
+    history.clock.advance(QUARTER)
+    history.configure(exos("exos-a", 10))
+    capture(history, ["interface"])
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["interface"]))
+    assert [item["reason"] for item in result["unknown"]] in (["scope_changed"], ["policy_scope"]), result
+    assert result["coverage"] == [] and result["changes"] == []
+
+
+def audit_rows(history, event):
+    return [row for row in map(json.loads, history.audit.read_text().splitlines()) if row["event"] == event]
+
+
+def test_every_stored_snapshot_read_is_audited_with_its_admission(history):
+    """H2-r2 finding 4 (RED: no audit record of the history read): started, then ok or failed with the reason."""
+    since = many_changes(history)
+    before = len(audit_rows(history, "history_read"))
+    result = structured(report(history, since=since, kinds=["mac"]))
+    rows = audit_rows(history, "history_read")[before:]
+    assert result["coverage"][0]["state"] == "changed"
+    started = [row for row in rows if row["status"] == "started"]
+    finished = [row for row in rows if row["status"] != "started"]
+    assert len(started) == len(finished) == 2
+    assert {row["status"] for row in finished} == {"ok"} and {row["channel"] for row in rows} == {"store"}
+    ids = {change["base_snapshot_id"] for change in result["changes"]} | {
+        change["end_snapshot_id"] for change in result["changes"]}
+    assert {row["request"].split()[-1] for row in finished} == ids
+    assert all(row["request"].startswith("read mac hs_") and row["device"] == "exos-a" for row in rows)
+    assert {row["operation_id"] for row in started} == {row["operation_id"] for row in finished}
+    # A refused record is audited as a failed read with the store reason.
+    history.configure(exos("exos-a", 10), secret="host04")
+    structured(report(history, since=since, kinds=["lldp"]))
+    refused = [row for row in audit_rows(history, "history_read") if row["status"] == "failed"]
+    assert refused and {row["detail"] for row in refused} == {"redaction_changed"}
+
+
+def test_withheld_and_omitted_gaps_are_counted_only_after_admission(history, monkeypatch):
+    """H2-r2 finding 5 (RED: withheld_gaps 1 with status complete; counts from the listing)."""
+    monkeypatch.setattr(changes, "MAX_GAPS", 1)
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = (1, "")
+    for _ in range(3):
+        capture(history, ["mac"])
+        history.clock.advance(QUARTER // 3)
+    history.answers["show fdb"] = EXOS_ANSWERS["show fdb"]
+    capture(history, ["mac"])
+    history.clock.advance(60)
+    import gzip
+    records = [json.loads(gzip.decompress(path.read_bytes())) for path in history.store.glob("targets/*/mac/*.gz")]
+    # The completed records of the three failed captures (their intents belong to them and are not attempts).
+    completions = sorted((record for record in records if record["status"] == "failed"
+                          and record["missing"][0]["reason"] != capture_module.INTENT_REASON),
+                         key=lambda record: record["captured_at"])
+    assert len(completions) == 3
+    refused_id = completions[-1]["snapshot_id"]
+    real_admit = store.admit
+
+    def admit(record, *args, **kwargs):
+        if record["snapshot_id"] == refused_id:
+            raise store.StoreError("policy_scope")
+        return real_admit(record, *args, **kwargs)
+
+    monkeypatch.setattr(store, "admit", admit)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["mac"]))
+    coverage, = result["coverage"]
+    assert coverage["withheld_gaps"] == 1
+    # Two admitted failed attempts: one listed (MAX_GAPS), one counted; the refused one only as withheld.
+    assert len(coverage["gaps"]) == 1 and coverage["omitted_gaps"] == 1
+    assert refused_id not in json.dumps(result)
+    assert result["status"] == "partial"
+    assert {"field": "coverage", "reason": "gaps_withheld", "units": 1} in result["incomplete"]
+
+
+def test_a_gap_without_counter_movement_stays_visible_in_the_trend(history):
+    """H2-r2 finding 7 (RED: empty trend): ok, failed, ok with equal counters still shows the gap."""
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    history.answers["show ports rxerrors no-refresh"] = rx_errors(0)
+    capture(history, ["counters"])
+    history.clock.advance(QUARTER)
+    history.answers["show ports rxerrors no-refresh"] = (1, "")
+    capture(history, ["counters"])
+    history.clock.advance(QUARTER)
+    history.answers["show ports rxerrors no-refresh"] = rx_errors(0)
+    capture(history, ["counters"])
+    history.clock.advance(60)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["counters"]))
+    coverage, = result["coverage"]
+    assert len(coverage["gaps"]) == 1 and coverage["state"] == "unchanged"
+    series, = result["trend"]
+    assert series["port"] is None and series["kind"] == "counters"
+    point, = series["points"]
+    assert point["status"] == "sample_missing" and point["missing"] == "gap"
+    assert (point["from"], point["to"]) == (coverage["from"], coverage["to"])
+
+
+def test_a_withheld_attempt_invalidates_the_trend_without_revealing_its_time(history, monkeypatch):
+    history.configure(exos("exos-a", 10))
+    start = history.clock.now
+    history.answers["show ports rxerrors no-refresh"] = rx_errors(0)
+    capture(history, ["counters"])
+    history.clock.advance(QUARTER)
+    history.answers["show ports rxerrors no-refresh"] = (1, "")
+    failed, = capture(history, ["counters"])["devices"][0]["units"]
+    assert failed["status"] == "failed"
+    history.clock.advance(QUARTER)
+    history.answers["show ports rxerrors no-refresh"] = rx_errors(3)
+    capture(history, ["counters"])
+    history.clock.advance(60)
+    real_admit = store.admit
+
+    def admit(record, *args, **kwargs):
+        if record["snapshot_id"] == failed["snapshot_id"]:
+            raise store.StoreError("policy_scope")
+        return real_admit(record, *args, **kwargs)
+
+    monkeypatch.setattr(store, "admit", admit)
+    result = structured(report(history, since=store.utc_text(start + 1), kinds=["counters"]))
+    coverage, = result["coverage"]
+    assert result["status"] == "partial" and coverage["withheld_gaps"] == 1 and coverage["gaps"] == []
+    gap, series = result["trend"]
+    assert gap["port"] is None and series["port"] == "1"
+    for item in (gap, series):
+        point, = item["points"]
+        assert (point["from"], point["to"]) == (coverage["from"], coverage["to"])
+        assert point["status"] == "sample_missing" and point["missing"] == "gap" and not point.get("delta")
+    assert failed["captured_at"] not in json.dumps(result)
+
+
+def test_an_impossible_window_is_an_argument_error_without_any_selected_target(history):
+    """H2-r2 finding 9 (RED: -32603 for an empty selection): 91 days and a future until."""
+    import time
+    history.configure(exos("exos-a", 10))
+    for arguments in ({"since": "91d"}, {"since": "1h", "until": store.utc_text(time.time() + 3600)}):
+        for targets in (["exos-a"], ["nobody"]):
+            refused = history.call("history_changes", {"targets": targets, **arguments})
+            assert refused["isError"], refused
+            text = refused["content"][0]["text"]
+            assert "-32602" in text and "-32603" not in text, text
+
+
+def test_a_continuation_is_bound_to_its_group_filters(history, monkeypatch):
+    """H2-r2 finding 9 (RED: alpha -> beta with the same member continued): the token binds the request."""
+    from netops_helper import inventory as helper_inventory
+    # The inventory field belongs to the inventory schema; accept it here like the integrated build
+    # (test_history_registration.inventory_groups).
+    monkeypatch.setattr(helper_inventory, "SECTION_FIELDS", (*helper_inventory.SECTION_FIELDS, "inventory_groups"))
+    history.configure(exos("exos-a", 10, groups=["alpha", "beta"]))
+    start = history.clock.now
+    history.answers["show fdb"] = (0, "")
+    capture(history, ["mac"])
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = EXOS_ANSWERS["show fdb"]
+    capture(history, ["mac"])
+    history.clock.advance(60)
+    since = store.utc_text(start + 1)
+    first = structured(history.call("history_changes", {"inventory_groups": ["alpha"], "since": since,
+                                                         "kinds": ["mac"], "limit": 3}))
+    assert first["total"] == 7, (first["selection"], first.get("unknown"), first.get("coverage"))
+    follow = {"since": first["since_at"], "until": first["as_of"], "selection_sha256": first["selection_sha256"],
+              "kinds": ["mac"], "limit": 3, "offset": 3}
+    same = structured(history.call("history_changes", {"inventory_groups": ["alpha"], **follow}))
+    assert same["returned"] == 3
+    other = structured(history.call("history_changes", {"inventory_groups": ["beta"], **follow}))
+    assert other["ok"] is False and other["reason"] == "page_selection_changed"

@@ -1,0 +1,10 @@
+config firewall addrgrp6
+    edit "netops a3s g"
+        set uuid 00000000-0000-4000-8000-000000005105
+        set member "netops a3s a" "netops-a3s-b"
+    next
+    edit "netops-a3s-h"
+        set uuid 00000000-0000-4000-8000-000000005106
+        set member "netops a3s g"
+    next
+end

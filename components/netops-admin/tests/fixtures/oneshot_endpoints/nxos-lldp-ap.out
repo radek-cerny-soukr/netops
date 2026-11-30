@@ -1,0 +1,18 @@
+Capability codes:
+  (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device
+  (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other
+Device ID            Local Intf      Hold-time  Capability  Port ID
+
+Chassis id: 0000.5e00.53a1
+Port id: GigabitEthernet0
+Local Port id: Ethernet1/48
+Port Description: GigabitEthernet0
+System Name: lab-ap
+System Description: Test endpoint
+
+Time remaining: 108 seconds
+System Capabilities: B, R, W
+Enabled Capabilities: B, W
+Management Address: 192.0.2.51
+
+Total entries displayed: 1

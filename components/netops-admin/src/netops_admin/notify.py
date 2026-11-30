@@ -10,6 +10,7 @@ import urllib.error
 import urllib.request
 
 from netops_core.inputs import InputError, read_regular
+from netops_core.validation import unprintable_character
 
 TOPIC = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 DISCORD_WEBHOOK = re.compile(r"https://discord(?:app)?\.com/api(?:/v[0-9]+)?/webhooks/[0-9]{1,20}/[A-Za-z0-9_-]{1,256}")
@@ -41,10 +42,6 @@ def message(record: dict) -> tuple:
     ]
     if record.get("reason"):
         lines.append("reason: %s" % record["reason"])
-    support = plan.get("firmware_support") or {}
-    if support.get("status") not in (None, "tested"):
-        lines.append("warning: firmware %s is not among the tested versions of this operation (tested: %s); check"
-                     " the result" % (support.get("device_version"), ", ".join(support.get("tested_versions") or [])))
     if record.get("foreign_sessions"):
         lines.append("other administrator sessions were active: %d" % record["foreign_sessions"])
     if record.get("differences"):
@@ -112,6 +109,9 @@ def discord_intent(webhook: str | None, result: dict) -> str:
 
 
 def _deliver(payload) -> str:
+    # A NUL would be cut off by the resolver (CVE-2026-116566); refuse before the sender process opens a connection.
+    if not isinstance(payload.get("url"), str) or unprintable_character(payload["url"]) is not None:
+        return "failed"
     environment = {"PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1",
                    "PYTHONPATH": os.pathsep.join(str(path) for path in sys.path if path)}
     for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
@@ -129,6 +129,8 @@ def _deliver(payload) -> str:
 
 
 def _send(payload) -> str:
+    if not isinstance(payload.get("url"), str) or unprintable_character(payload["url"]) is not None:
+        return "failed"
     if "json" in payload:
         body = json.dumps(payload["json"])
         headers = {"Content-Type": "application/json"}

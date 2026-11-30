@@ -70,9 +70,7 @@ def test_derived_foreign_wellformed_is_untested(old, new, record):
     assert firmware == record and meta == ad.metadata() and ad.firmware_record(firmware)
     support = ad.firmware_support(firmware)
     assert support['status'] == 'untested' and support['model'] == record[0]
-    assert support['message'] == (
-        'Cisco NX-OS %s on %s is not among the versions config_read was tested on (Nexus9000 C9300v 9.3(12)). '
-        'It may or may not work as designed and tested; check the result.' % (record[1], record[0]))
+    assert support['message'] is None and support['tested_versions'] == ['Nexus9000 C9300v 9.3(12)']
 
 
 @pytest.mark.parametrize('record', [

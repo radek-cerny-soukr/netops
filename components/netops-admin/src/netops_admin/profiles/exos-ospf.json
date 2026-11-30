@@ -26,5 +26,9 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Live write and return on ExtremeXOS 33.6.1.14 (2026-11-19): The OSPF process, area or interface was changed and undone on the VMs. switch dynamic routing X19. Toggle OSPF or OSPFv3 in VR-Default after validating the scope of every affected VLAN. See the switch dynamic routing measurements on ExtremeXOS 33.6.1.14."
+  "rollback_evidence": "Toggle OSPF or OSPFv3 in VR-Default after validating the scope of every affected VLAN. The timed UPM safeguard returns an unconfirmed change; undo applies the inverse and the check account reads the object back.",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-19", "operations": ["apply", "undo"]}
+  ]
 }

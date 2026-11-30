@@ -231,13 +231,13 @@ def after_check(monkeypatch, call, outcome):
 def gate_call(monkeypatch, name, call, outcome):
     original, calls = getattr(execute.audit_gate, name), []
 
-    def scripted(*arguments):
+    def scripted(*arguments, **keywords):
         calls.append(arguments)
         if len(calls) == call:
             if isinstance(outcome, type):
                 raise outcome("scripted")
             return outcome
-        return original(*arguments)
+        return original(*arguments, **keywords)
 
     monkeypatch.setattr(execute.audit_gate, name, scripted)
 
@@ -752,7 +752,7 @@ def schema_bench(tmp_path, monkeypatch):
     config = Config(str(tmp_path / "state"), str(tmp_path / "audit.jsonl"), None, None, dict(DEFAULT_LIMITS), {"lab": device})
     runtime = execute.Runtime(config, lambda _device: fake, sleep=fake.advance)
     runtime.store.save_enrollment("lab", {"protocol": enrollment.PROTOCOL,
-                                          "binding": enrollment.binding(device, "fp", device.firmware, config)})
+                                          "binding": enrollment.binding(device, "f" * 64, device.firmware, config)})
     calls = {"access": [], "before": [], "after": [], "absent": [], "removed": [], "fortios": []}
     audit_before = {}
 
@@ -770,7 +770,8 @@ def schema_bench(tmp_path, monkeypatch):
 
     absent, removed = exec_schema_fortios.safeguard_absent, exec_schema_fortios.remove_safeguard
     monkeypatch.setattr(schema_runtime, "Access", access)
-    monkeypatch.setattr(exec_schema_fortios, "accounts_check", lambda *_arguments: "fp")
+    monkeypatch.setattr(exec_schema_fortios, "accounts_check",
+                        lambda *_arguments, **_keywords: ("f" * 64, "e" * 64, "fp"))
     monkeypatch.setattr(schema_runtime, "audit_snapshot", before)
     monkeypatch.setattr(schema_runtime, "after_audit", after)
     monkeypatch.setattr(exec_schema_fortios, "safeguard_absent",
@@ -966,7 +967,7 @@ RECORD_FIELDS = sorted([
     "change_id", "request_id", "request_sha256", "device", "status", "result", "hostname", "plan", "steps",
     "created_at", "created_at_epoch", "budget_at_epoch", "kind", "budget_changes", "audit_before", "audit_policy",
     "audit_coverage", "accounts", "foreign_sessions", "safeguard", "finished_at_epoch", "reason", "differences",
-    "audit_delivery", "notification",
+    "audit_delivery", "notification", "fp_version", "trust",
 ])
 
 

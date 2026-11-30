@@ -1,4 +1,4 @@
-"""1.0.13 A2 FortiOS tables (firewall service group, firewall schedule recurring, firewall schedule onetime).
+"""FortiOS tables (firewall service group, firewall schedule recurring, firewall schedule onetime).
 
 Registered in fortios_tables.MODULES as TABLES = {table: TableHooks(...)}. The shared code (fortios_tables) gives the
 three tables the generic object path: the plan reads the whole object (every printed attribute outside the profile
@@ -180,13 +180,13 @@ def onetime_render(profile, op, key, assign, remove) -> list:
 
 
 TABLES = {
-    SERVICE_GROUP: TableHooks(SERVICE_GROUP, rest_path="firewall.service/group", rest_key="name",
+    SERVICE_GROUP: TableHooks(SERVICE_GROUP, changeset_step=True, rest_path="firewall.service/group", rest_key="name",
                               rest_permission="fwgrp", impact=True, policy_attributes=("service",),
                               prechecks=service_group_prechecks),
-    RECURRING: TableHooks(RECURRING, rest_path="firewall.schedule/recurring", rest_key="name",
+    RECURRING: TableHooks(RECURRING, changeset_step=True, rest_path="firewall.schedule/recurring", rest_key="name",
                           rest_permission="fwgrp", impact=True, policy_attributes=("schedule",),
                           prechecks=recurring_prechecks),
-    ONETIME: TableHooks(ONETIME, rest_path="firewall.schedule/onetime", rest_key="name",
+    ONETIME: TableHooks(ONETIME, changeset_step=True, rest_path="firewall.schedule/onetime", rest_key="name",
                         rest_permission="fwgrp", impact=True, policy_attributes=("schedule",),
                         prechecks=onetime_prechecks, render=onetime_render),
 }

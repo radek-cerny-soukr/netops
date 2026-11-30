@@ -324,7 +324,9 @@ def test_the_admission_lock_waits_for_a_short_holder(store):
             waited = time.monotonic() - began
     finally:
         releaser.join()
-    assert 0.2 <= waited < state.ADMISSION_WAIT_SECONDS
+    # Entering the lock at all shows that it was not given up (ADMISSION_WAIT_SECONDS is 30x the
+    # holder's 0.3 s); the lower bound shows that it really waited, and no runner speed can break it.
+    assert waited >= 0.2
 
 
 def test_the_admission_lock_gives_up_exactly_at_its_deadline(store, monkeypatch):

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import ipaddress
 import re
 
 from netops_core import tested
@@ -9,7 +11,8 @@ from .engine import EVALUATED, NOT_EVALUATED, check
 from .inputs import InputError, read_regular
 
 # The identity (platform, version, build) the catalog was tested on.  startup (decision of 2026-11-17): another
-# FortiADC version or build is no scope gate; the rules are evaluated and the untested-version rule reports it.
+# FortiADC version or build is no scope gate and the rules are evaluated.  Since 1.0.14 (§54) no rule reports an
+# untested identity; docs/compatibility-boundaries.md describes the tested scope.
 TESTED = ("FortiADC-KVM", "7.6.7", "0676")
 TESTED_NAME = "FortiADC"
 # A product that is not a FortiADC at all (e.g. a FortiGate identity) stays outside the catalog's scope.
@@ -23,20 +26,21 @@ AREAS = frozenset(
 )
 GLOBAL_LIMITATIONS = frozenset(("access-profile-unverified", "vdom-unverified", "requested-section-only"))
 VDOM_LIMITATION = "vdom-override-unverified"
+# FortiADC filters the rows of `system admin` for an account without is-system-admin (live L1 on 7.6.7):
+# the rules that read that table are not evaluated for such an account.
+ADMIN_ROWS_LIMITATION = "admin-rows-unverified"
 # The collector writes a value it could not classify as a <UNVERIFIED:...> marker in the text. Each
 # rule judges the attribute it reads (redacted-or-unverified-value), so these names block no rule.
 VALUE_LIMITATIONS = frozenset(("schema-fields-unverified", "formats-not-verified"))
-KNOWN_LIMITATIONS = AREAS | GLOBAL_LIMITATIONS | VALUE_LIMITATIONS | {VDOM_LIMITATION}
+KNOWN_LIMITATIONS = AREAS | GLOBAL_LIMITATIONS | VALUE_LIMITATIONS | {VDOM_LIMITATION, ADMIN_ROWS_LIMITATION}
 
 REASON_NO_CONTEXT = "snapshot-context-missing"
 REASON_IDENTITY = "identity-mismatch"
-REASON_UNTESTED = "untested-version"
 REASON_DEFAULT = "default-undocumented"
 REASON_MARKER = "redacted-or-unverified-value"
 REASON_SECTION = "section-absent"
 
 _MARKS = ("<REDACTED", "<UNVERIFIED")
-_OPEN_HOSTS = ("0.0.0.0/0", "::/0")
 _PLAINTEXT_SERVICES = ("http", "telnet")
 _LEGACY_TLS = ("sslv3", "tlsv1.0", "tlsv1.1")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -51,6 +55,14 @@ _INTERFACE = "system interface"
 _POOL = "load-balance pool"
 _SSL_PROFILE = "load-balance client-ssl-profile"
 _MEMBERS = "pool_member"
+CERTIFICATE_BINDING_FIELDS = ("local-certificate-group", "local-cert-group")
+_VDOM = "system vdom"
+# Families a live audit reads; their names and read values pass the allow-list of docs/tools.md.
+LIVE_FAMILIES = (_ADMIN, _INTERFACE, _VDOM, _POOL, _SSL_PROFILE)
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,63}")
+_SAFE_SERVICE = re.compile(r"[a-z0-9-]{1,32}")
+_SAFE_TLS = re.compile(r"[a-z0-9.]{1,16}")
+_SAFE_SWITCH = frozenset(("enable", "disable"))
 
 
 class ContextError(ValueError):
@@ -58,18 +70,23 @@ class ContextError(ValueError):
 
 
 class SnapshotContext:
-    __slots__ = ("sha256", "identity", "complete", "limitations")
+    __slots__ = ("sha256", "identity", "complete", "limitations", "live", "duplicates")
 
-    def __init__(self, token, sha256, identity, complete, limitations):
+    def __init__(self, token, sha256, identity, complete, limitations, live=False, duplicates=frozenset()):
         if token is not _TOKEN:
             raise TypeError("a snapshot context is built by build_context only")
         object.__setattr__(self, "sha256", sha256)
         object.__setattr__(self, "identity", identity)
         object.__setattr__(self, "complete", complete)
         object.__setattr__(self, "limitations", limitations)
+        object.__setattr__(self, "live", live)
+        object.__setattr__(self, "duplicates", frozenset(duplicates))
 
     def __setattr__(self, name, value):
         raise AttributeError("a snapshot context is read-only")
+
+    def __repr__(self):
+        return "SnapshotContext(live=%r, complete=%r)" % (self.live, self.complete)
 
 
 def _text(value, what):
@@ -101,6 +118,49 @@ def build_context(meta, text_sha256):
     if complete == bool(limits):
         raise ContextError("configuration_complete contradicts visibility_limitations")
     return SnapshotContext(_TOKEN, text_sha256, measured, complete, frozenset(limits))
+
+
+def build_live_context(identity, limitations, text_sha256, duplicates=frozenset()):
+    """The context of a live collection: the same validation as --snapshot-meta, marked live.
+
+    ``duplicates`` names the top-level families in which the export repeated a block, an entry or an
+    attribute; a live rule never reads such a family (the parser would merge the repetitions).
+    """
+    platform, version, build = identity
+    meta = {
+        "version": 1,
+        "sha256": text_sha256,
+        "identity": {"platform": platform, "version": version, "build": build},
+        "configuration_complete": not limitations,
+        "visibility_limitations": sorted(limitations),
+    }
+    base = build_context(meta, text_sha256)
+    if not isinstance(duplicates, (set, frozenset)) or any(not isinstance(item, str) for item in duplicates):
+        raise ContextError("duplicates must be a set of family names")
+    return SnapshotContext(_TOKEN, base.sha256, base.identity, base.complete, base.limitations, True, duplicates)
+
+
+def object_id(family, name):
+    """A stable identifier for a configured name in live output; the name itself never leaves the process."""
+    digest = hashlib.sha256(("%s\0%s" % (family, name)).encode("utf-8", "surrogatepass")).hexdigest()
+    return "id-" + digest[:16]
+
+
+def _trusted_networks(values):
+    """Return canonical networks, or None for an unverified list."""
+    networks = []
+    items = iter(values)
+    for item in items:
+        if "%" in item:
+            return None
+        try:
+            if "/" not in item:
+                mask = next(items, "")
+                item = "%s/%s" % (ipaddress.IPv4Address(item), ipaddress.IPv4Address(mask))
+            networks.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            return None
+    return tuple(networks)
 
 
 def from_helper_metadata(helper, text_sha256):
@@ -159,8 +219,8 @@ def _version_reason(context):
     """The scope reason that keeps every rule from being evaluated, None when the identity is usable.
 
     No metadata: snapshot-context-missing.  A platform that is not a FortiADC: identity-mismatch (another
-    product, not another version).  Another FortiADC model, version or build is usable (startup): the rules run
-    and fortiadc.scope.untested-version reports the untested identity.
+    product, not another version).  Another FortiADC model, version or build is usable: the rules run and
+    no finding reports the identity (§54).
     """
     if context is None:
         return REASON_NO_CONTEXT
@@ -170,6 +230,8 @@ def _version_reason(context):
 def firmware_support(context):
     """The firmware_support structure (netops_core.tested) of a snapshot context against the tested identity."""
     platform, version, build = context.identity
+    if context.live and platform != TESTED[0]:
+        platform = TESTED_NAME
     return tested.support(TESTED_NAME, version + " build " + build, [(TESTED[0], TESTED[1] + " build " + TESTED[2])],
                           model=platform, function="the FortiADC audit catalog")
 
@@ -186,25 +248,6 @@ def fortiadc_unsupported_version(tree, policy=None):
         "section": "identity",
         "line": 0,
         "evidence": {"reason": reason, "platform": platform, "version": version, "build": build},
-    }
-
-
-@check("fortiadc_untested_version", contextual=True)
-def fortiadc_untested_version(tree, policy=None):
-    context = _context(policy)
-    if context is None or _version_reason(context) is not None:
-        return
-    support = firmware_support(context)
-    if tested.is_tested(support):
-        return
-    platform, version, build = context.identity
-    yield {
-        "object_key": "identity",
-        "section": "identity",
-        "line": 0,
-        "evidence": {"reason": REASON_UNTESTED, "platform": platform, "version": version, "build": build,
-                     "status": support["status"], "tested_versions": ", ".join(support["tested_versions"]),
-                     "message": support["message"]},
     }
 
 
@@ -236,17 +279,76 @@ def _blocked(context, areas):
     return None
 
 
-def _probe(areas, hits, undetermined):
+def _probe(areas, hits, undetermined, live_format=None):
     def status(tree, policy=None):
         context = _context(policy)
         reason = _version_reason(context)
         if reason is not None:
             return NOT_EVALUATED, reason
+        if context.live:
+            # A live read proves nothing outside the account's visible areas, even with a finding,
+            # and reads only values that pass the allow-list of its families.
+            reason = _blocked(context, areas) or (live_format(tree, context) if live_format else None)
+            if reason:
+                return NOT_EVALUATED, reason
+            reason = undetermined(tree) or _live_absent(tree, areas)
+            return (NOT_EVALUATED, reason) if reason else (EVALUATED, "")
         if any(True for _ in hits(tree)):
             return EVALUATED, ""
         reason = _blocked(context, areas) or undetermined(tree)
         return (NOT_EVALUATED, reason) if reason else (EVALUATED, "")
     return status
+
+
+def _live_absent(tree, areas):
+    # A live export of shape A carries load-balance pool and client-ssl-profile even when empty;
+    # an absent family is not evidence of an empty one.
+    if "load-balance" in areas:
+        for family in (_POOL, _SSL_PROFILE):
+            if tree.section(family) is None:
+                return REASON_SECTION
+    return None
+
+
+def _live_format_gap(tree, context, family, attributes):
+    """redacted-or-unverified-value when a read family repeats or holds a value outside the allow-list."""
+    if family in context.duplicates:
+        return REASON_MARKER
+    entries = _entries(tree, family)
+    for name, node in (entries or {}).items():
+        if not SAFE_NAME.fullmatch(name):
+            return REASON_MARKER
+        for attribute, allowed in attributes:
+            attr = node.attrs.get(attribute)
+            if attr is None or attr.unset:
+                continue
+            if not allowed(attr.values):
+                return REASON_MARKER
+    return None
+
+
+def _formats(family, *attributes):
+    return lambda tree, context: _live_format_gap(tree, context, family, attributes)
+
+
+def _tokens(pattern):
+    return lambda values: bool(values) and all(pattern.fullmatch(item) for item in values)
+
+
+def _live_hit(hit, family):
+    """Live output keeps only identifiers, catalog values and verified network data."""
+    path = hit["object_key"].split("/")
+    name = path[1] if len(path) > 1 else ""
+    key = "%s/%s" % (family, object_id(family, name))
+    if len(path) > 2:
+        key += "/" + path[2]
+    evidence = {}
+    for label, value in hit.get("evidence", {}).items():
+        if label in ("admin", "interface", "profile", "pool"):
+            evidence[label] = object_id(family, name)
+        else:
+            evidence[label] = value
+    return {**hit, "object_key": key, "identity_key": hit["object_key"], "evidence": evidence}
 
 
 def _attribute_gap(tree, section, attribute, unset_is_empty=False):
@@ -269,19 +371,16 @@ def _explicitly_unset(node, attribute):
     return attr is not None and attr.unset
 
 
-def _open(values):
-    return any(item in _OPEN_HOSTS for item in values) or tuple(values[:2]) == ("0.0.0.0", "0.0.0.0")
-
-
 def _trusted_hosts_hits(tree):
     for name, node in (_entries(tree, _ADMIN) or {}).items():
-        values = node.values("trusted-hosts")
-        if not _marked(values) and _open(values):
+        networks = _trusted_networks(node.values("trusted-hosts"))
+        opened = sorted({str(network) for network in networks or () if network.prefixlen == 0})
+        if opened:
             yield {
                 "object_key": "/".join(node.path),
                 "section": _ADMIN,
                 "line": node.line_of("trusted-hosts"),
-                "evidence": {"admin": name, "trusted_hosts": " ".join(values)},
+                "evidence": {"admin": name, "trusted_hosts": " ".join(opened)},
             }
 
 
@@ -343,24 +442,42 @@ def _single_member_gap(tree):
     return None
 
 
-def _contextual(name, hits, areas, undetermined):
+def _contextual(name, hits, areas, undetermined, family, live_format):
     def evaluate(tree, policy=None):
+        context = _context(policy)
+        if context is not None and context.live:
+            for hit in hits(tree):
+                yield _live_hit(hit, family)
+            return
         yield from hits(tree)
     evaluate.__name__ = name
-    check(name, contextual=True, status=_probe(areas, hits, undetermined))(evaluate)
+    check(name, contextual=True, status=_probe(areas, hits, undetermined, live_format))(evaluate)
     globals()[name] = evaluate
 
 
-_contextual("fortiadc_trusted_hosts_open", _trusted_hosts_hits, frozenset(("system",)),
-            lambda tree: _attribute_gap(tree, _ADMIN, "trusted-hosts"))
+_contextual("fortiadc_trusted_hosts_open", _trusted_hosts_hits, frozenset(("system", ADMIN_ROWS_LIMITATION)),
+            lambda tree: _attribute_gap(tree, _ADMIN, "trusted-hosts"),
+            _ADMIN, _formats(_ADMIN, ("trusted-hosts", _trusted_networks)))
 _contextual("fortiadc_plaintext_admin_access", _plaintext_hits, frozenset(("system", "networking")),
-            lambda tree: _attribute_gap(tree, _INTERFACE, "allowaccess", unset_is_empty=True))
+            lambda tree: _attribute_gap(tree, _INTERFACE, "allowaccess", unset_is_empty=True),
+            _INTERFACE, _formats(_INTERFACE, ("allowaccess", _tokens(_SAFE_SERVICE))))
 _contextual("fortiadc_legacy_tls_versions", _legacy_tls_hits, frozenset(("load-balance",)),
-            lambda tree: _attribute_gap(tree, _SSL_PROFILE, "ssl-allowed-versions"))
+            lambda tree: _attribute_gap(tree, _SSL_PROFILE, "ssl-allowed-versions"),
+            _SSL_PROFILE, _formats(_SSL_PROFILE, ("ssl-allowed-versions", _tokens(_SAFE_TLS))))
 _contextual("fortiadc_pool_no_health_check", _no_health_check_hits, frozenset(("load-balance",)),
-            lambda tree: _attribute_gap(tree, _POOL, "health-check-ctrl"))
+            lambda tree: _attribute_gap(tree, _POOL, "health-check-ctrl"),
+            _POOL, _formats(_POOL, ("health-check-ctrl", lambda values: tuple(values) in (("enable",), ("disable",)))))
+def _live_member_gap(tree, context):
+    reason = _live_format_gap(tree, context, _POOL, ())
+    if reason:
+        return reason
+    if any(node.section(_MEMBERS) is None for node in (_entries(tree, _POOL) or {}).values()):
+        return REASON_SECTION
+    return None
+
+
 _contextual("fortiadc_pool_single_member", _single_member_hits, frozenset(("load-balance",)),
-            _single_member_gap)
+            _single_member_gap, _POOL, _live_member_gap)
 
 
 REASON_FACTORY = "factory-provenance-unproven"
@@ -383,6 +500,24 @@ def _certificate_bindings(tree):
             yield "%s=%s" % (name, group)
 
 
+def _live_certificate_bindings(tree):
+    bindings = []
+    for name, node in sorted((_entries(tree, _SSL_PROFILE) or {}).items()):
+        fields = [node.attrs[field] for field in CERTIFICATE_BINDING_FIELDS if field in node.attrs]
+        if not fields and node.values("forward-proxy") == ("enable",):
+            # A forward-proxy profile uses a signing CA instead of a local certificate group.
+            continue
+        if len(fields) != 1:
+            return None
+        attr = fields[0]
+        if attr.unset or attr.values == ("",):
+            continue
+        if len(attr.values) != 1 or not SAFE_NAME.fullmatch(attr.values[0]):
+            return None
+        bindings.append("%s=%s" % (object_id(_SSL_PROFILE, name), object_id("local-cert-group", attr.values[0])))
+    return bindings
+
+
 def _factory_hits(tree):
     return iter(())
 
@@ -392,7 +527,18 @@ def _factory_status(tree, policy=None):
     reason = _version_reason(context)
     if reason is not None:
         return NOT_EVALUATED, reason
-    bindings = list(_certificate_bindings(tree))
+    if context.live:
+        # The inherent reason is kept for a verified input: visible area, allowed names, no repetition.
+        reason = (_blocked(context, frozenset(("load-balance",)))
+                  or _live_format_gap(tree, context, _SSL_PROFILE, ())
+                  or _live_absent(tree, frozenset(("load-balance",))))
+        if reason:
+            return NOT_EVALUATED, reason
+        bindings = _live_certificate_bindings(tree)
+        if bindings is None:
+            return NOT_EVALUATED, REASON_MARKER
+    else:
+        bindings = list(_certificate_bindings(tree))
     shown = ",".join(bindings[:_MAX_BINDINGS])[:200]
     return NOT_EVALUATED, REASON_FACTORY + (":" + shown if shown else "")
 

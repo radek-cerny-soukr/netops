@@ -300,7 +300,7 @@ def test_xe_batch_checks_operational_trunk(tmp_path, admin_mode, operational_lin
         assert f"ntp server {NTP}" in service["commands"]
 
 
-def test_xe_batch_reports_untested_firmware_as_warning(tmp_path, monkeypatch):
+def test_xe_batch_reports_untested_firmware_status(tmp_path, monkeypatch):
     device = Switch()
     device.firmware = "17.18.3"
     runtime(tmp_path, monkeypatch, device)

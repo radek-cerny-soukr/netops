@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import stat
+import secrets
 import tempfile
 from .diagnostics import operation_error
 
@@ -13,6 +14,13 @@ TARGET_LOCK_DIR = RUNTIME / "target-locks"
 MAX_MESSAGE = 4 * 1024 * 1024
 PENDING_UPGRADE = "upgrade-pending.json"
 
+def _at(dir_fd, *names):
+    """Keyword arguments of a descriptor-relative call; none for plain paths,
+    so the path-based calls stay exactly as before the descriptor variant."""
+    if dir_fd is None:
+        return {}
+    return {name: dir_fd for name in names or ("dir_fd",)}
+
 def check_regular(fd, owner=None):
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -23,8 +31,8 @@ def check_regular(fd, owner=None):
         raise operation_error("file-mode")
     return info
 
-def read_private(path, maximum=MAX_MESSAGE, owner=None):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+def read_private(path, maximum=MAX_MESSAGE, owner=None, *, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, **_at(dir_fd))
     try:
         before = check_regular(fd, owner)
         if not before.st_mode & stat.S_IRUSR:
@@ -56,9 +64,16 @@ def sync_directory(path):
     finally:
         os.close(fd)
 
-def write_private(path, data, owner=None, replace=False):
+def write_private(path, data, owner=None, replace=False, *, dir_fd=None):
     path = Path(path)
-    descriptor, temporary = tempfile.mkstemp(prefix=".netops-", dir=path.parent)
+    if dir_fd is None:
+        descriptor, temporary = tempfile.mkstemp(prefix=".netops-", dir=path.parent)
+    else:
+        if path.name != str(path):
+            raise ValueError("expected a file name in the open directory")
+        temporary = ".netops-" + secrets.token_hex(16)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC,
+                             0o600, dir_fd=dir_fd)
     try:
         os.fchmod(descriptor, 0o600)
         if owner is not None:
@@ -71,21 +86,29 @@ def write_private(path, data, owner=None, replace=False):
             view = view[written:]
         os.fsync(descriptor)
         if replace:
-            if path.exists() or path.is_symlink():
-                old = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                old = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, **_at(dir_fd))
+            except FileNotFoundError:
+                pass
+            else:
                 try:
                     check_regular(old, owner)
                 finally:
                     os.close(old)
-            os.replace(temporary, path)
+            os.replace(temporary, path, **_at(dir_fd, "src_dir_fd", "dst_dir_fd"))
         else:
-            os.link(temporary, path, follow_symlinks=False)
-        sync_directory(path.parent)
+            os.link(temporary, path, follow_symlinks=False, **_at(dir_fd, "src_dir_fd", "dst_dir_fd"))
+        if dir_fd is None:
+            sync_directory(path.parent)
+        else:
+            os.fsync(dir_fd)
     finally:
         os.close(descriptor)
         try:
-            os.unlink(temporary)
+            os.unlink(temporary, **_at(dir_fd))
         except FileNotFoundError:
             pass
-        sync_directory(path.parent)
-
+        if dir_fd is None:
+            sync_directory(path.parent)
+        else:
+            os.fsync(dir_fd)

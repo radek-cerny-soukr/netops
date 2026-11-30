@@ -276,18 +276,18 @@ def test_tested_unleashed_build_has_no_warning(monkeypatch):
 
 
 @pytest.mark.parametrize("old, new", [(unleashed_version("200.15.6.212.27"), unleashed_version("200.13.2.99.12")), ("= r610", "= r750")])
-def test_other_unleashed_version_or_model_warns_but_is_read(monkeypatch, old, new):
+def test_other_unleashed_version_or_model_is_read_without_a_warning(monkeypatch, old, new):
     unleashed(monkeypatch, [SYSINFO.read_text().replace(old, new)], [])
     result = read(target("system_info"), "system_info")
     assert result["ok"] is True and result["firmware_support"]["status"] == "untested"
-    assert result["warnings"][0]["code"] == "firmware_untested"
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
     assert "Uptime" in result["untrusted_device_output"]
 
 
 def test_unreadable_unleashed_identity_is_unknown_not_refused(monkeypatch):
     unleashed(monkeypatch, ["show sysinfo\n\nSystem Overview:\n\n  Name= x\n"], [])
     result = read(target("system_info"), "system_info")
-    assert result["ok"] is True and result["firmware_support"]["status"] == "unknown" and result["warnings"]
+    assert result["ok"] is True and result["firmware_support"]["status"] == "unknown" and 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
 
 
 # --- Review regressions --------------------------------------------------------------------------------
@@ -353,7 +353,7 @@ def assert_firmware_query_disabled(result):
     assert support["status"] == "unknown"
     assert support["model"] is None and support["device_version"] is None
     assert "system_info is not enabled" in support["message"]
-    assert result["warnings"] == [{"code": "firmware_untested", "message": support["message"]}]
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
 
 
 def test_r3_engine_skips_disabled_firmware_query(monkeypatch):
@@ -497,13 +497,13 @@ def test_review_6_documented_nonempty_layouts(monkeypatch, query, name, expected
     ("wlans", wlan_fixture()), ("dhcp_relays", fixture("show_dhcp_all.out")),
     ("config_settings", fixture("show_config.out")),
 ], ids=["wlans", "dhcp", "config"])
-def test_review_8_firmware_warning_on_individual_read(monkeypatch, query, capture):
+def test_review_8_firmware_support_on_individual_read(monkeypatch, query, capture):
     sent = []
     version = SYSINFO.read_text().replace(unleashed_version("200.15.6.212.27"), unleashed_version("200.13.2.99.12"))
     unleashed(monkeypatch, [capture, version], sent)
     result = read(target(query, "system_info"), query)
     assert result["ok"] and result["firmware_support"]["status"] == "untested"
-    assert result["warnings"][0]["code"] == "firmware_untested"
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
     assert sent[-1] == "show sysinfo"
 
 
@@ -572,9 +572,9 @@ def test_review_8_failed_firmware_probe_keeps_main_read(monkeypatch):
     unleashed(monkeypatch, [fixture("show_dhcp_all.out"), refusal], sent)
     result = read(target("dhcp_relays", "system_info"), "dhcp_relays")
     assert result["ok"] and result["wifi"]["count"] == 0
-    assert result["firmware_support"]["status"] == "unknown" and result["warnings"]
+    assert result["firmware_support"]["status"] == "unknown" and 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
     assert sent[3::4] == ["show dhcp all", "show sysinfo"]
-    assert "could not be read" in result["warnings"][0]["message"]
+    assert "could not be read" in result["firmware_support"]["message"]
 
 
 def _read_config(auth, **options):

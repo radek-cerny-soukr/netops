@@ -1,8 +1,14 @@
 {
   "platform": "fortios",
   "table": "port-bounce",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiSwitch-108E", "version": "7.6.8 build3744", "date": "2026-11-27", "operations": ["apply"]},
+    {"platform": "FortiSwitch-224E-POE", "version": "8.0.2 build0251", "date": "2026-11-28", "operations": ["apply"]}
+  ],
   "versions": [
-    "7.6.8 build3744"
+    "7.6.8 build3744",
+    "8.0.2 build0251"
   ],
   "exact_versions": true,
   "ops": [
@@ -37,6 +43,6 @@
       "undo_to_default": true
     }
   },
-  "rollback_evidence": "Live write and return on FortiOS 7.6.8 build3744 (2026-11-20): The unused managed switch port went from up to down to up under the safeguard. FortiLink-managed physical port. Admin proves software administrative down then up through the independent check identity, and compares the restored configuration before disarming the timed return.",
+  "rollback_evidence": "One-shot FortiLink bounce of a managed switch port; it has no inverse. The audit records the down and up phases, and an independent readback shows the restored software admin and link states.",
   "action": "port-bounce"
 }

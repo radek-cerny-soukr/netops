@@ -28,7 +28,7 @@ ATTRIBUTE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 TEXT_VALUE = re.compile(r'^[\x20-\x21\x23-\x5b\x5d-\x7e]*$')
 QUOTED_TEXT_VALUE = re.compile(r'^[\x20-\x7e]*$')
 QUOTED_TEXT_PLATFORMS = ("fortios",)
-# 1.0.12 eos switchport admin (EP19): EOS stores a port description literally with any printable character, diacritics included
+# eos switchport admin (EP19): EOS stores a port description literally with any printable character, diacritics included
 # (measured on cEOS 4.36.1F); '?' opens the CLI help and is refused like control characters and outer spaces
 UNICODE_TEXT = {("eos", "description")}
 MAC_ADDRESS = r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}"
@@ -96,7 +96,7 @@ def profile_undo_request(profile, op, key, changes, *, before, device, impact, c
     policy = (profile.platform, profile.table) == ("fortios", "firewall policy")
     registered = profile.platform == "fortios" and fortios_tables.hooks(profile.table) is not None
     if op == "create" and registered and fortios_tables.hooks(profile.table).restore is not None:
-        # 1.0.13 A3-r2: the recreation of a deleted object names the measured defaults its create needs
+        # the recreation of a deleted object names the measured defaults its create needs
         changes = fortios_tables.hooks(profile.table).restore(profile, dict(changes))
     for name, value in changes.items():
         if op == "move" and policy and name in ("before", "after"):
@@ -118,7 +118,7 @@ def profile_undo_request(profile, op, key, changes, *, before, device, impact, c
         "request_id": "undo-%s" % change_id,
         **({"endpoint_impact": impact} if impact is not None else {}),
     }
-    return parse_request(json.dumps(body).encode("utf-8"))
+    return parse_request(json.dumps(body).encode("utf-8"), _trusthost_undo=profile.table == "system admin")
 
 
 def _text(value, label, limit):
@@ -129,7 +129,7 @@ def _text(value, label, limit):
     return value
 
 
-def parse_request(raw: bytes) -> Request:
+def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
     if len(raw) > MAX_REQUEST_BYTES:
         document = None
         if len(raw) <= 131072:
@@ -177,6 +177,8 @@ def parse_request(raw: bytes) -> Request:
     if not isinstance(changes, dict):
         raise Rejected(["changes must be an object"])
     max_changes = FORTIOS_POLICY_MAX_CHANGES if table == "firewall policy" else MAX_CHANGES
+    if _trusthost_undo and table == "system admin":
+        max_changes = 20
     if len(changes) > max_changes:
         raise Rejected(["changes name more than %d attributes" % max_changes])
     for name, value in changes.items():
@@ -228,11 +230,11 @@ def canonical_value(attribute, value, platform: str) -> str:
         from netops_admin.nxos import canonical_address
         return canonical_address(name, value)
     if platform == "exos" and name in ("gateway", "virtual-ip", "ipv6-address"):
-        # 1.0.12 switch ip routing: a route gateway, a VRRP virtual address and a VLAN IPv6 address in their canonical form
+        # switch ip routing: a route gateway, a VRRP virtual address and a VLAN IPv6 address in their canonical form
         from netops_admin.exos import canonical_address as exos_address
         return exos_address(name, value)
     if platform == "junos" and name in ("name-servers", "ntp-source-address"):
-        # 1.0.12 junos port ownership: addresses in the form Junos shows them; name-servers is an ordered list
+        # junos port ownership: addresses in the form Junos shows them; name-servers is an ordered list
         from netops_admin.junos import canonical_address, canonical_addresses
         return canonical_addresses(value) if name == "name-servers" else canonical_address(value)
     if platform in ("ios", "iosxe", "eos", "nxos") and name == "allowed-vlans":
@@ -304,7 +306,7 @@ def canonical_value(attribute, value, platform: str) -> str:
     if not isinstance(value, str):
         raise Rejected(["attribute %s must be a string" % name])
     if attribute.type == "ipv6-address":
-        # 1.0.13 A1-R: a unicast IPv6 address in the compressed form FortiOS shows
+        # a unicast IPv6 address in the compressed form FortiOS shows
         try:
             address = ipaddress.IPv6Address(value.strip())
             if address.is_unspecified or address.is_multicast or address.ipv4_mapped is not None:
@@ -313,7 +315,7 @@ def canonical_value(attribute, value, platform: str) -> str:
             raise Rejected(["attribute %s must be a unicast IPv6 address" % name]) from None
         return address.compressed
     if attribute.type == "ipv6-network":
-        # 1.0.13 A1-R: an IPv6 prefix without host bits, compressed (2001:db8::/48)
+        # an IPv6 prefix without host bits, compressed (2001:db8::/48)
         try:
             network = ipaddress.IPv6Network(value.strip(), strict=True)
             if "/" not in value:
@@ -322,7 +324,7 @@ def canonical_value(attribute, value, platform: str) -> str:
             raise Rejected(["attribute %s must be an IPv6 prefix without host bits" % name]) from None
         return network.compressed
     if attribute.type == "ipv4-interface":
-        # 1.0.12 firewall routing admin: "a.b.c.d/len" or "a.b.c.d m.m.m.m"; a usable host address of a /8../30 subnet
+        # firewall routing admin: "a.b.c.d/len" or "a.b.c.d m.m.m.m"; a usable host address of a /8../30 subnet
         parts = value.strip().split()
         try:
             if len(parts) == 1 and "/" in parts[0]:
@@ -359,7 +361,7 @@ def canonical_value(attribute, value, platform: str) -> str:
             raise Rejected(["attribute %s may hold printable characters only, without '?' and without leading or "
                             "trailing spaces" % name])
     elif attribute.type == "text" and platform == "junos" and name == "description":
-        # 1.0.12 junos vlan admin JP17: Junos stores a quoted description as UTF-8 text, diacritics included (measured)
+        # junos vlan admin JP17: Junos stores a quoted description as UTF-8 text, diacritics included (measured)
         from netops_admin.junos import text_value
         text_value(value)
     elif attribute.type == "text" and platform in QUOTED_TEXT_PLATFORMS:

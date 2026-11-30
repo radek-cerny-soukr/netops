@@ -3,10 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import ipaddress
-import json
 import re
-from time import sleep
-
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
 
@@ -23,7 +20,6 @@ HOSTNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 HOSTNAME_LINE = re.compile(r"(?m)^Hostname:[ \t]+(\S+)[ \t]*$")
 PAGER = re.compile(r"--More-- \r {1,256}\r")
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"(?=[ \t]|$)|([^\s"\\]+)(?=[ \t]|$)')
-EXIT = {"ready": 0, "confirmed": 0, "unchanged": 0, "rolled_back": 4, "unknown": 7}
 REFUSALS = (
     (re.compile(r"command fail", re.IGNORECASE), "command failed"),
     (re.compile(r"command parse error", re.IGNORECASE), "command parse error"),
@@ -84,16 +80,22 @@ def _ha_unreadable():
                     reason_codes=["fortiadc_ha_unreadable"])
 
 
-def require_ha_write(access, expected_role=None):
+HA_PREVIEW_REFUSED = "; the write would be refused, so no preview is issued"
+
+
+def require_ha_write(access, expected_role=None, *, preview=False):
+    """The local HA role a write may use. A preview runs the same check and says that it refused the preview because
+    the write would be refused (no plan_sha256 is issued for a member that cannot write)."""
     role, synchronized = read_ha(access)
+    suffix = HA_PREVIEW_REFUSED if preview else ""
     if role == "secondary":
-        raise Rejected(["FortiADC is secondary; target the synchronized primary"],
+        raise Rejected(["FortiADC is secondary%s; target the synchronized primary" % suffix],
                        reason_codes=["fortiadc_ha_secondary"])
     if expected_role is not None and role != expected_role:
         raise Rejected(["FortiADC HA role changed during the operation"],
                        reason_codes=["fortiadc_ha_role_changed"])
     if role == "primary" and not synchronized:
-        raise Rejected(["FortiADC primary has no verified synchronized secondary"],
+        raise Rejected(["FortiADC primary has no verified synchronized secondary%s" % suffix],
                        reason_codes=["fortiadc_ha_not_synchronized"])
     return role
 
@@ -109,22 +111,6 @@ def verify_ha_sync(access, wait):
                 raise
         wait(1)
 
-
-def member_outcome(access, role, pool, result, parse, expected):
-    if role == "primary":
-        try:
-            verify_ha_sync(access, sleep)
-        except Rejected as exc:
-            return {"result": "unknown", "reason": exc.reasons[0]}
-        if result == "unknown":
-            return {"result": result}
-        try:
-            observed = parse(access.check_query(show_command(pool)))
-        except Exception:
-            return {"result": "unknown", "reason": "the check account could not read the FortiADC pool member state"}
-        if observed != expected:
-            return {"result": "unknown", "reason": "the check account sees a different FortiADC pool member state"}
-    return {"result": result}
 
 CLEAR_FIRMWARE = ("7.6.7 build0676",)
 WAF_BLOCK_IP = "waf-block-ip"
@@ -274,25 +260,12 @@ def prompt_spec(hostname: str) -> PromptSpec:
     return PromptSpec(anchor=("\n%s" % hostname).encode("ascii"), ends=(b"# ",), continuation=None, error=cli_error)
 
 
-def exit_code(record: dict) -> int:
-    return EXIT[record["result"]]
-
-
 def show_command(pool: str) -> str:
     return "show load-balance pool %s" % pool
 
 
-def render(pool: str, member: str, status: str) -> list:
-    return ["config load-balance pool", 'edit "%s"' % pool, "config pool_member", "edit %s" % member,
-            "set status %s" % status, "next", "end", "next", "end"]
-
-
 def _unreadable(why: str) -> Rejected:
     return Rejected(["the pool listing cannot be read (%s)" % why])
-
-
-def _lines(text: str) -> list:
-    return PAGER.sub("", text).replace("\r", "").splitlines()
 
 
 def _words(raw: str) -> list:
@@ -309,45 +282,7 @@ def _words(raw: str) -> list:
         at = match.end()
 
 
-def parse_status(text: str, pool: str, member: str) -> str:
-    target = (("config", "load-balance pool"), ("edit", pool), ("config", "pool_member"), ("edit", member))
-    stack, seen, status = [], set(), None
-    for raw in _lines(text):
-        words = _words(raw)
-        if not words:
-            continue
-        head = words[0]
-        if head == "config" and len(words) > 1:
-            stack.append(("config", " ".join(words[1:])))
-        elif head == "edit" and len(words) == 2:
-            stack.append(("edit", words[1]))
-            if tuple(stack) in seen:
-                raise _unreadable("duplicate entry")
-            seen.add(tuple(stack))
-        elif head in ("next", "end") and len(words) == 1:
-            kind = "edit" if head == "next" else "config"
-            if not stack or stack[-1][0] != kind:
-                raise _unreadable("unbalanced block")
-            stack.pop()
-        elif head == "set" and len(words) > 2 and stack and stack[-1][0] == "edit":
-            if tuple(stack) == target and words[1] == "status":
-                if status is not None:
-                    raise _unreadable("duplicate status")
-                status = " ".join(words[2:])
-        else:
-            raise _unreadable("unexpected line")
-    if stack:
-        raise _unreadable("unbalanced block")
-    if target not in seen:
-        raise Rejected(["the pool or the member is not listed by the device"])
-    status = DEFAULT_STATUS if status is None else status
-    if status not in STATUSES:
-        raise _unreadable("unknown status")
-    return status
-
-
 HEALTH_STATES = ("UP", "DOWN")
-VS_COMMAND = "show load-balance virtual-server"
 HEALTH_REFUSALS = re.compile(r"parsing error|command fail|permission|not authorized|unknown action|invalid", re.IGNORECASE)
 AVAILABILITY = re.compile(r"\bavailability:[ \t]*([A-Za-z]+)")
 RUNTIME_VS = re.compile(r"(?m)^[ \t]*virtual-server:[ \t]*(\S+),[ \t]*availability:[ \t]*[A-Za-z]+[ \t]*$")
@@ -404,78 +339,6 @@ def read_health(access, vs: str, pool: str | None = None) -> dict:
             parse_vs_stat(text, vs if pool is not None else None, pool).items()}
 
 
-def _blocks(text: str, section: str) -> dict:
-    stack, blocks, current = [], {}, None
-    for raw in _lines(text):
-        words = _words(raw)
-        if not words:
-            continue
-        head = words[0]
-        if head == "config" and len(words) > 1:
-            stack.append(("config", " ".join(words[1:])))
-        elif head == "edit" and len(words) == 2:
-            stack.append(("edit", words[1]))
-            if tuple(stack) == (("config", section), ("edit", words[1])):
-                if words[1] in blocks:
-                    raise _unreadable("duplicate entry")
-                current = blocks[words[1]] = {}
-        elif head in ("next", "end") and len(words) == 1:
-            kind = "edit" if head == "next" else "config"
-            if not stack or stack[-1][0] != kind:
-                raise _unreadable("unbalanced block")
-            stack.pop()
-        elif head == "set" and len(words) > 2 and stack and stack[-1][0] == "edit":
-            if len(stack) == 2 and stack[0] == ("config", section):
-                current[words[1]] = " ".join(words[2:])
-        else:
-            raise _unreadable("unexpected line")
-    if stack:
-        raise _unreadable("unbalanced block")
-    return blocks
-
-
-def _member_numbers(text: str, pool: str) -> list:
-    numbers, stack = [], []
-    for raw in _lines(text):
-        words = _words(raw)
-        if not words:
-            continue
-        if words[0] == "config" and len(words) > 1:
-            stack.append(("config", " ".join(words[1:])))
-        elif words[0] == "edit" and len(words) == 2:
-            stack.append(("edit", words[1]))
-            if len(stack) == 4 and stack[2] == ("config", "pool_member"):
-                numbers.append(words[1])
-        elif words[0] in ("next", "end") and stack:
-            stack.pop()
-    return numbers
-
-
-def prechecks(access, pool: str, member: str, status: str, listing: str) -> None:
-    try:
-        servers = _blocks(access.query(VS_COMMAND), "load-balance virtual-server")
-    except Rejected:
-        raise
-    except Exception:
-        raise Rejected(["the virtual servers cannot be read"]) from None
-    users = []
-    for name, attributes in servers.items():
-        if attributes.get("content-routing", "disable") != "disable" or attributes.get("schedule-pool-list"):
-            raise Rejected(["the virtual server %s selects pools by content routing or schedule; "
-                            "the pool use cannot be evaluated" % name])
-        if attributes.get("load-balance-pool") == pool:
-            users.append(name)
-    if not users:
-        raise Rejected(["no virtual server uses the pool; the effect of the change cannot be evaluated"])
-    numbers = _member_numbers(listing, pool)
-    statuses = {number: parse_status(listing, pool, number) for number in numbers}
-    statuses[member] = status
-    for vs in users:
-        health = read_health(access, vs)
-        if not any(state == "enable" and health.get(int(number), False) for number, state in statuses.items()):
-            raise Rejected(["the change would leave virtual server %s without a healthy enabled member" % vs])
-
-
 def _hostname(access) -> str:
     try:
         found = HOSTNAME_LINE.findall(access.query("get system status").replace("\r", ""))
@@ -484,116 +347,6 @@ def _hostname(access) -> str:
     if len(found) != 1 or HOSTNAME.fullmatch(found[0]) is None:
         raise Rejected(["the device hostname cannot be established"])
     return found[0]
-
-
-def _listing(access, pool: str) -> str:
-    try:
-        return access.query(show_command(pool))
-    except Exception:
-        raise Rejected(["the device state cannot be read"]) from None
-
-
-def _read(access, pool: str, member: str) -> str:
-    return parse_status(_listing(access, pool), pool, member)
-
-
-def _readback(access, pool: str, member: str):
-    try:
-        return _read(access, pool, member)
-    except Rejected:
-        return None
-
-
-def _write(access, spec, pool: str, member: str, status: str, role: str):
-    try:
-        require_ha_write(access, role)
-        access.apply(render(pool, member, status), spec)
-    except Exception as exc:
-        return "write failed (%s)" % type(exc).__name__
-    return None
-
-
-# The deprecated direct pool member commands (pool-member, pool-member-add, pool-member-remove) write, like every
-# Admin apply, only with the plan_sha256 of their own approved preview of the same command and device state.
-MEMBER_PLAN_SHA256 = re.compile(r"[0-9a-f]{64}")
-MEMBER_PLAN_CHANGED = ("the fresh plan differs from the previewed plan (another device, or the pool changed since the"
-                       " preview); run the command with --preview again and approve its plan_sha256")
-
-
-def member_plan_required(command: str, expected_plan_sha256) -> None:
-    """Refuse a write of `command` without a well-formed approved hash, before the device is contacted."""
-    if expected_plan_sha256 is None:
-        raise Rejected(["%s writes only with the plan_sha256 of its approved --preview, passed as"
-                        " --expect-plan-sha256" % command], reason_codes=["plan_changed"])
-    if not isinstance(expected_plan_sha256, str) or MEMBER_PLAN_SHA256.fullmatch(expected_plan_sha256) is None:
-        raise Rejected(["expected_plan_sha256 must be 64 lowercase hexadecimal characters"])
-
-
-def member_target(device) -> dict:
-    """The configured identity of the target a plan_sha256 binds: alias, address, port and pinned SSH host key."""
-    return {"device": device.name, "address": device.address, "port": device.port,
-            "host_key_fingerprint": device.host_key_fingerprint}
-
-
-def member_plan_digest(plan: dict) -> str:
-    text = json.dumps(plan, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("ascii")).hexdigest()
-
-
-def member_approved(plan: dict, preview: bool, expected_plan_sha256) -> str:
-    """The plan_sha256 of `plan`; outside a preview it must equal the approved hash, else nothing is written."""
-    digest = member_plan_digest(plan)
-    if not preview and digest != expected_plan_sha256:
-        raise Rejected([MEMBER_PLAN_CHANGED], reason_codes=["plan_changed"],
-                       reason_details=[{"code": "plan_changed", "expected": expected_plan_sha256, "actual": digest}])
-    return digest
-
-
-def run(access, pool: str, member: str, status: str, *, target: dict, preview: bool = False,
-        expected_plan_sha256=None) -> dict:
-    if not isinstance(pool, str) or POOL.fullmatch(pool) is None:
-        raise Rejected(["the pool name is not valid"])
-    if not isinstance(member, str) or MEMBER.fullmatch(member) is None:
-        raise Rejected(["the member must be a pool member number"])
-    if status not in STATUSES:
-        raise Rejected(["the status must be one of: %s" % ", ".join(STATUSES)])
-    if not preview:
-        member_plan_required("pool-member", expected_plan_sha256)
-    from netops_admin.fortiadc_member import parse_members
-
-    hostname = _hostname(access)
-    spec = prompt_spec(hostname)
-    listing = _listing(access, pool)
-    before = parse_status(listing, pool, member)
-    record = {"pool": pool, "member": member, "requested": status, "before": before}
-    changed = before != status
-    commands = render(pool, member, status) if changed else []
-    # The plan binds the configured target and every member of the pool as read (the backend of the member too).
-    plan = {"operation": "pool-member", "target": target, "hostname": hostname, "pool": pool, "member": member,
-            "before": before, "members_before": parse_members("\n".join(_lines(listing)), pool), "requested": status,
-            "commands": commands, "inverse": render(pool, member, before) if changed else []}
-    role = None
-    if changed:
-        prechecks(access, pool, member, status, listing)
-        role = require_ha_write(access)
-    record["plan_sha256"] = member_approved(plan, preview, expected_plan_sha256)
-    if preview:
-        return dict(record, result="ready" if changed else "unchanged",
-                    preview={"commands": plan["commands"], "inverse": plan["inverse"]})
-    if not changed:
-        return dict(record, result="unchanged", after=before)
-    failure = _write(access, spec, pool, member, status, role)
-    after = _readback(access, pool, member)
-    if failure is None and after == status:
-        result = "confirmed"
-    else:
-        record["reason"] = failure or ("read-back differs" if after is not None else "read-back unreadable")
-        if after != before:
-            _write(access, spec, pool, member, before, role)
-            after = _readback(access, pool, member)
-        result = "rolled_back" if after == before else "unknown"
-    return dict(record, after=after) | member_outcome(
-        access, role, pool, result, lambda text: parse_status(text, pool, member), after)
 
 
 def certificate_names(text):

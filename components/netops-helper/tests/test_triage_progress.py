@@ -44,7 +44,9 @@ def collect():
 # ---- the reporter -------------------------------------------------------------------------------
 
 def test_every_triage_has_a_plan_and_the_proxy_charges_exactly_that_plan():
-    assert set(progress.TRIAGE_READS) == {"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview"}
+    assert set(progress.TRIAGE_READS) == {"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview",
+                                          "history_capture", "topology"}
+    assert (progress.TRIAGE_READS["history_capture"], progress.TRIAGE_READS["topology"]) == (16, 10)
     assert progress.TRIAGE_READS["network_overview"] == 30
     assert proxy_module.TRIAGE_READS == {**progress.TRIAGE_READS, "triage_flow": 5, "wifi_triage": 7, "triage_port": 16}
     assert proxy_module.TRIAGE_SLB_RATE_COST == 21 and proxy_module.TRIAGE_HEALTH_READS == 10

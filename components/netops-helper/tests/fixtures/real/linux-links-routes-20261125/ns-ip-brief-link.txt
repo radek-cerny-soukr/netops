@@ -1,0 +1,7 @@
+lo               DOWN           00:00:00:00:00:00 <LOOPBACK>
+sit0@NONE        DOWN           0.0.0.0 <NOARP>
+dummy0           UNKNOWN        00:00:5e:00:53:04 <BROADCAST,NOARP,UP,LOWER_UP>
+dummy1           UNKNOWN        00:00:5e:00:53:05 <BROADCAST,NOARP,UP,LOWER_UP>
+lanbr0           UNKNOWN        00:00:5e:00:53:03 <BROADCAST,MULTICAST,UP>
+lanbr1           DOWN           00:00:00:00:00:00 <NO-CARRIER,BROADCAST,MULTICAST,UP>
+vxlan42          DOWN           00:00:5e:00:53:03 <BROADCAST,MULTICAST>

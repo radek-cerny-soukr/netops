@@ -1,0 +1,3 @@
+Time configured(or reconfigured): 20:54:48 UTC Fri Nov 27 2026
+Timer type: absolute timer
+Timer value: 2 min

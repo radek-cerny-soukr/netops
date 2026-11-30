@@ -256,8 +256,7 @@ def test_untested_identity_runs_and_reports_firmware_support():
     assert support[0]["status"] == "untested" and support[0]["device_version"] == "7.6.7 build9999"
     assert support[0]["model"] == "FortiGate-VM64-KVM"
     assert "FortiGate-VM64-KVM 7.6.7 build3704" in support[0]["tested_versions"]
-    assert support[0]["message"].startswith("FortiOS 7.6.7 build9999 on FortiGate-VM64-KVM is not among the versions "
-                                            "fortios_diagnostics ping was tested on (")
+    assert support[0]["message"] is None
 
     # The tuple was tested on other identities only: it runs, and a FortiOS 7.x takes the 7.6.8 range form (T3).
     tuple_shell = Shell("sessions")
@@ -265,7 +264,7 @@ def test_untested_identity_runs_and_reports_firmware_support():
     d.run(tuple_shell, "sessions", IP, INTERFACE, 2, 1, source_address="192.0.2.184", source_port=49152,
           destination_port=443, protocol=6, support=support)
     assert support[0]["status"] == "untested"
-    assert "with a TCP or UDP tuple" in support[0]["message"]
+    assert support[0]["message"] is None
     assert "diagnose sys session filter src 192.0.2.184 192.0.2.184" in tuple_shell.commands
     assert "diagnose sys session filter dport 443 443" in tuple_shell.commands
     assert tuple_shell.filter_values == {field: "any" for field in d.SESSION_FIELDS}
@@ -290,7 +289,7 @@ def test_filter_range_variant_follows_the_major_version(status_line, repeated):
     tested = status_line in ("Version: FortiGate-60F v7.6.8,build3744,240101",
                              "Version: FortiGate-80F v8.0.2,build0251,260928 (GA.F)")
     assert support[0]["status"] == ("tested" if tested else "untested")
-    assert (support[0]["message"] is None) is tested
+    assert support[0]["message"] is None
 
 
 def test_tested_identity_reports_tested_firmware_support():
@@ -549,8 +548,9 @@ def test_flow_runs_when_console_timestamp_is_not_enabled(timestamp):
     "Version: FortiGate-VM64-KVM v7.6.7,build3704,240101",
     "Version: FortiGate-VM64-KVM v8.0.0,build0167,250101",
 ])
-def test_flow_with_untested_console_timestamp_runs_with_a_warning(adc_engine, monkeypatch, status_line):
-    # STARTUP: timestamped trace lines were tested on three identities; elsewhere flow runs and warns.
+def test_flow_with_untested_console_timestamp_runs_without_a_warning(adc_engine, monkeypatch, status_line):
+    # STARTUP: timestamped trace lines were tested on three identities; elsewhere flow runs, firmware_support is
+    # untested and its message is null.
     from netops_helper import engine
     use, _ = adc_engine
     shell = TimestampFlowShell("flow")
@@ -561,8 +561,8 @@ def test_flow_with_untested_console_timestamp_runs_with_a_warning(adc_engine, mo
     result = use(FlowSession()).fortios_diagnostics(FlowAuth(), "flow", IP, INTERFACE, 8, 1, 16000)
     assert result["ok"] is True and result["cleanup"] == "verified" and result["trace_state"] == "captured"
     assert result["firmware_support"]["status"] == "untested"
-    assert "with console timestamps" in result["firmware_support"]["message"]
-    assert result["warnings"] == [{"code": "firmware_untested", "message": result["firmware_support"]["message"]}]
+    assert result["firmware_support"]["message"] is None
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
     _cleaned_up(shell)
     assert not any(command.startswith("diagnose debug console") for command in shell.commands)
 
@@ -700,8 +700,8 @@ def load_gate():
 @pytest.mark.parametrize("old,new", [
     ("diagnostics.authorize(auth, recipe, address, interface, vdom, source_address=source_address)",
      "diagnostics.authorize(auth, recipe, address, interface, None, source_address=source_address)"),
-    ("diagnostics.run(\n                    shell, recipe, address, interface, count, timeout, vdom,\n                    source_address=source_address, source_port=source_port,\n                    destination_port=destination_port, protocol=protocol, window=window, support=support,\n                    close_with_operation=True, reconnect=lambda: reader.cleanup_shell(\"fortinet\"), **g" "10)",
-     "diagnostics.run(\n                    shell, recipe, address, interface, count, timeout, None,\n                    source_address=source_address, source_port=source_port,\n                    destination_port=destination_port, protocol=protocol, window=window, support=support,\n                    close_with_operation=True, reconnect=lambda: reader.cleanup_shell(\"fortinet\"), **g" "10)"),
+    ("diagnostics.run(\n                    shell, recipe, address, interface, count, timeout, vdom,\n                    source_address=source_address, source_port=source_port,\n                    destination_port=destination_port, protocol=protocol, window=window, support=support,\n                    close_with_operation=True, reconnect=lambda: reader.cleanup_shell(\"fortinet\"), **fortios_filters)",
+     "diagnostics.run(\n                    shell, recipe, address, interface, count, timeout, None,\n                    source_address=source_address, source_port=source_port,\n                    destination_port=destination_port, protocol=protocol, window=window, support=support,\n                    close_with_operation=True, reconnect=lambda: reader.cleanup_shell(\"fortinet\"), **fortios_filters)"),
     ("@_audit_device_call\ndef fortios_diagnostics", "def fortios_diagnostics"),
     ("    diagnostics.adc_authorize(auth, recipe, address, health_check)\n", ""),
     ("diagnostics.adc_run(shell, recipe, address, timeout, count, health_check)", "diagnostics.adc_run(shell, recipe, address, 60, count, health_check)"),
@@ -1124,7 +1124,7 @@ def test_adc_log_session_failure_is_withheld_and_closed(adc_engine):
     assert len(use.opened) == 1
 
 
-def test_adc_untested_firmware_runs_with_a_warning(adc_engine):
+def test_adc_untested_firmware_runs_without_a_warning(adc_engine):
     # STARTUP (2026-11-17): another FortiADC build runs the recipe and reports firmware_support "untested".
     use, _ = adc_engine
     session = AdcSession(version="v7.6.8,build0700")
@@ -1134,8 +1134,8 @@ def test_adc_untested_firmware_runs_with_a_warning(adc_engine):
     assert (support["status"], support["platform"], support["device_version"]) == ("untested", "FortiADC",
                                                                                    "7.6.8 build0700")
     assert support["tested_versions"] == ["FortiADC-KVM 7.6.7 build0676"]
-    assert "fortios_diagnostics traceroute for FortiADC was tested on" in support["message"]
-    assert result["warnings"] == [{"code": "firmware_untested", "message": support["message"]}]
+    assert support["message"] is None
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
 
 
 def test_adc_tested_firmware_has_no_warning(adc_engine):

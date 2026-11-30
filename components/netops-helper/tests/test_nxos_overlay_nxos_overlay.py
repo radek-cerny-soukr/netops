@@ -176,10 +176,10 @@ def test_disabled_query_is_refused_before_transport(nxos):
     assert "error" in reply and not calls
 
 
-def test_untested_firmware_warns_and_returns_records(nxos, monkeypatch):
+def test_untested_firmware_returns_records_without_a_warning(nxos, monkeypatch):
     version = capture("identity", "lab").replace("9.3(12)", "10.3(5)")
     monkeypatch.setattr(test_nxos_security_nxos_security, "VERSION", version)
     reply = read(nxos, "evpn_mac_ip", capture("evpn_mac_ip"))
     assert reply["ok"] and reply["complete"] and len(reply["normalized"]["records"]) == 2
     assert reply["firmware_support"]["status"] == "untested"
-    assert any(item["code"] == "firmware_untested" for item in reply["warnings"])
+    assert 'firmware_untested' not in [w.get('code') for w in reply.get('warnings', ()) if isinstance(w, dict)]

@@ -89,6 +89,31 @@ def test_exos_endpoint_behind_an_access_point_requires_station_evidence(device):
     assert finding['lldp_neighbors'][0]['capabilities'] == 'B,W'
 
 
+def test_locate_cisco_ap_by_its_secondary_ipv6_management_address(device, monkeypatch):
+    directory = ROOT / 'real/cisco_ios/iosvl2_15.2.20200924'
+    auth = replace(_target('cisco_ios', 'mac_table'), alias='floor1', device_types=('switch', 'router'),
+                   enabled_queries=IOS_QUERIES)
+    device((auth, directory))
+    outputs = answers(directory, 'cisco_ios')
+    captures = json.loads((ROOT / 'cisco_live_20261125/captures.json').read_text())
+    lldp = captures['cisco_ios/lldp_neighbors/iosv_15.9.3M12_live']['output']
+    # Derive an AP from the captured dual-stack neighbor. Keep its advertised addresses intact.
+    block = next(part for part in lldp.split('------------------------------------------------') if '2001:DB8:1::7' in part)
+    outputs['show lldp neighbors detail'] = block.replace('Enabled Capabilities: R', 'Enabled Capabilities: W')
+    # Use the MAC of a captured entry on Gi0/0 with the documented IPv6 neighbor table shape.
+    nd = (ROOT / 'docs/cisco_ios/ipv6_neighbors.txt').read_text().splitlines()[:2]
+    outputs['show ipv6 neighbors'] = '\n'.join(nd).replace('2001:DB8:10::20', '2001:DB8:1::7').replace(
+        '0000.5e00.53a0', '0000.5e00.530e').replace('Vl10', 'Vl99')
+    monkeypatch.setattr(engine, 'read_from_device', lambda auth, profile, command: (0, outputs[command]))
+    result = engine._locate_endpoint_run([auth], '2001:DB8:1:0:0:0:0:7')
+    finding = only(result, 'findings')
+    assert result['verdict'] == 'located', result['missing']
+    assert finding['edge'] and finding['behind'] == 'ap'
+    peer = finding['lldp_neighbors'][0]
+    assert peer['management_ip'] == '198.51.100.57'
+    assert peer['management_ips'] == ['198.51.100.57', '2001:db8:1::7']
+
+
 def test_exos_mac_only_seen_on_an_uplink_to_a_switch_that_is_not_enrolled_is_not_not_found(device):
     auths, _ = device(exos('floor1', HOME_1))
     r = engine._locate_endpoint_run(auths, '192.0.2.88')            # port 2: LLDP neighbour is a "Bridge" switch

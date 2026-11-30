@@ -140,12 +140,12 @@ class FakeNxos:
         assert command == "show users"
         return self.query(command)
 
-    def with_interactive_reader(self, spec, callback):
+    def with_interactive_reader(self, spec, callback, *, check=False):
         def read(command):
             if command == "show sockets connection tcp foreign 192.0.2.36":
                 path = FIXTURES.parent / "nxos_nxos_routing_admin" / "ssh-sockets-management.txt"
                 return path.read_text().replace("198.51.100.60", "192.0.2.36")
-            return self.query(command)
+            return (self.check_query if check else self.query)(command)
 
         return callback(read)
 

@@ -166,7 +166,7 @@ def test_eos_unseal_refuses_authenticated_archive_without_configuration(wire, op
     assert rc == 3 and result['reason_codes'] == ['backup_invalid'] and not restored.exists()
 
 
-def test_eos_untested_firmware_warns_and_keeps_backup(wire, operator):
+def test_eos_untested_firmware_keeps_backup_without_a_warning(wire, operator):
     replies, _ = wire
     directory, args, run = operator
     for command in ('show version', 'show running-config'):
@@ -175,4 +175,4 @@ def test_eos_untested_firmware_warns_and_keeps_backup(wire, operator):
     _, plan = run(args)
     rc, result = run([*args, '--confirm', plan['plan_sha256']])
     assert rc == 0 and len(list(directory.iterdir())) == 1
-    assert result['firmware_support']['status'] == 'untested' and result['warnings']
+    assert result['firmware_support']['status'] == 'untested' and 'warnings' not in result

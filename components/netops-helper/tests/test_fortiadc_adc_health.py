@@ -60,6 +60,21 @@ def test_named_object(adc_spec, env, name, section, expected):
 
 
 @pytest.mark.parametrize('env', ['fortiadc'], indirect=True)
+def test_read_only_interface_capture(adc_spec, env):
+    capture = (FIXTURES.parent / 'real' / 'fortiadc'
+               / 'fortiadc-kvm_7.6.7_interface_20261127' / 'interface.out')
+    env['spec']['command'] = 'show system interface port1'
+    env['wire'].config = capture.read_text()
+
+    result = _ok(read(env, 'system interface port1', defaults=False))
+
+    assert result['capture_complete'] and not result['configuration_complete']
+    assert 'set ip 192.0.2.40/24' in result['untrusted_device_output']
+    assert 'set allowaccess https ping ssh snmp' in result['untrusted_device_output']
+    assert env['wire'].last_page_limit is None
+
+
+@pytest.mark.parametrize('env', ['fortiadc'], indirect=True)
 @pytest.mark.parametrize('name,section,defaults', [
     ('absent', 'load-balance profile netops-adc-health-does-not-exist', True),
     ('defaults-omitted', 'load-balance profile LB_PROF_TCP', False),

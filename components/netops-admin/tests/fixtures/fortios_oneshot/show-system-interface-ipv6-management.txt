@@ -1,0 +1,11 @@
+config system interface
+    edit "ipv6 management"
+        set vdom "root"
+        set interface "fortilink"
+        set vlanid 100
+        config ipv6
+            set ip6-address 2001:db8:1::2/64
+            set ip6-allowaccess ping https ssh
+        end
+    next
+end

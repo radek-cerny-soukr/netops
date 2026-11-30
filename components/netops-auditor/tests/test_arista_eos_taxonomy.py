@@ -103,8 +103,12 @@ def test_ssh_acl_honors_vrf_and_ipv6():
     body = _frame(b"management ssh\n   vrf default\n      shutdown\n   vrf example\n      no shutdown\n"
                   b"   ipv6 access-group example in vrf example\nipv6 access-list example\n"
                   b"   10 permit tcp any6 any6 eq 22")
-    findings, _, _ = _evaluate("mgmt.access-acl", body, intent={"management_prefixes": ["2001:db8::/32"]})
+    intent = {"management_prefixes": ["2001:db8::/32"]}
+    findings, state, _ = _evaluate("mgmt.access-acl", body, intent=intent, proof=True)
     assert [finding.object_key for finding in findings] == ["example:ipv6"]
+    assert state == (engine.EVALUATED, "")
+    findings, state, _ = _evaluate("mgmt.access-acl", body, intent=intent)
+    assert not findings and state == (engine.NOT_EVALUATED, "ssh-acl-contents-unproven")
 
 
 def test_scoped_telnet_direct_finding_survives_unproven_default():

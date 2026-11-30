@@ -2,6 +2,10 @@
 
 These summaries and dated verification records describe earlier versions. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope.
 
+## What's new in 1.0.13
+
+This version updates runtime dependencies, adds the `network_overview` Helper tool, Auditor rules for Cisco IOS/IOS XE, NX-OS, Arista EOS and Juniper Junos, FortiOS Admin tables for DHCP servers and ranges, DNS, syslog, service groups, schedules, IPv6 addresses and address groups and IPv6 static routes, and a configurable memory limit; every Admin apply requires the approved preview hash, and Admin profiles require live evidence. Admin returns `profile_not_measured` on every firmware for the PoE cycle on FortiOS, IOS, IOS XE, EOS and Junos, persistent PoE on IOS, IOS XE and Junos, MLAG peer settings on EOS and ExtremeXOS, the ExtremeXOS global jumbo frame size and NTP process state, and the Junos SRX profiles for address books, destination NAT pools and rules, source NAT rules, security policies and zones. [Disabled Admin profiles](admin-configuration.md#live-verification-required-for-admin-profiles) · [Release notes](../release/notes-1.0.13.md) · [Changelog](../CHANGELOG.md)
+
 ## What's new in 1.0.12
 
 - **FortiOS and FortiSwitch.** Helper adds endpoint and managed-switch overviews, policy hit counts, bounded probes, and interface, routing and IPsec detail. Admin adds bounded port and managed-switch changes, routes, firewall objects and policies, IPsec selectors, managed-switch port bounce and PoE cycle, and targeted session clear, DHCP lease release and IPsec selector recovery. Managed-switch port bounce was verified live on the FortiGate 60F with a FortiSwitch 108E-series switch (an unused port, software admin up, down, up), and PoE cycle is covered by automated tests only. Admin refuses both on FortiOS 8.0.1 and later because the webhook safeguard has no REST inverse for either profile.

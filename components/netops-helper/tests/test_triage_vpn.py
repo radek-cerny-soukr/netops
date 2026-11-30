@@ -250,14 +250,14 @@ def test_empty_routing_or_ike_output_is_empty_not_clean():
     "Version: FortiGate-80F v8.0.1,build0251,260928 (GA.F)\n",
     "Version: FortiGate-VM64 v7.6.8,build3744,260115 (GA.M)\n",
 ])
-def test_untested_identity_runs_every_read_with_a_warning(status):
+def test_untested_identity_runs_every_read_without_a_warning(status):
     result, calls = run(outputs(system_status=status))
     # Without a verified VDOM scope the summary is no evidence, so the tunnel detail (IPSEC-STATUS) is not read either.
     assert calls == ["system_status", "ipsec_summary", "routing_table", "ike_errors"]
     assert result["ok"] is True
     assert result["firmware_support"]["status"] == "untested"
-    assert result["warnings"] == [{"code": "firmware_untested", "message": result["firmware_support"]["message"]}]
-    assert "triage_vpn was tested on" in result["firmware_support"]["message"]
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
+    assert result["firmware_support"]["message"] is None
 
 
 def test_tested_identity_has_no_warning():

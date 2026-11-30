@@ -1,4 +1,4 @@
-"""1.0.13 A1-R: a FortiOS simulator for the tables of the registry (fortios_tables).
+"""a FortiOS simulator for the tables of the registry (fortios_tables).
 
 It behaves like the device in the points the registry depends on (measured on FortiGate-60F 7.6.8 build3744, see
 fixtures/fortios_7_6_8_dhcp_dns/PROVENANCE.md for the DHCP server layout):
@@ -20,6 +20,7 @@ from __future__ import annotations
 from fake_fortios import DeviceRefused, FakeFortiOS, quoted
 from fake_webhook import FakeFortiOSWebhook
 
+from netops_admin.request import group_members_text
 from netops_auditor import l1_fortios
 
 USED_BY = "Command fail. Return code -23"
@@ -154,7 +155,10 @@ class TablesMixin:
             elif command in ("set", "unset"):
                 target = (child if child is not None else current["attrs"] if current is not None else table.attrs)
                 if command == "set":
-                    target[tokens[1]] = " ".join(tokens[2:])
+                    if name == "firewall addrgrp6" and tokens[1] == "member":
+                        target[tokens[1]] = group_members_text(tokens[2:])
+                    else:
+                        target[tokens[1]] = " ".join(tokens[2:])
                 elif tokens[1] in table.defaults and target is table.attrs:
                     target[tokens[1]] = table.defaults[tokens[1]]
                 else:

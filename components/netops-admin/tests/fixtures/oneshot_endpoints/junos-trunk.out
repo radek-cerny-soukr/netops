@@ -1,0 +1,6 @@
+set interfaces ge-0/0/9 native-vlan-id 30
+set interfaces ge-0/0/9 unit 0 family ethernet-switching interface-mode trunk
+set interfaces ge-0/0/9 unit 0 family ethernet-switching vlan members AP-DATA
+set interfaces ge-0/0/9 unit 0 family ethernet-switching vlan members AP-GUEST
+set vlans AP-DATA vlan-id 30
+set vlans AP-GUEST vlan-id 40

@@ -65,7 +65,7 @@ def lab(env, monkeypatch):
     ('cisco_nxos.txt', 'Nexus9000 C9336C-FX2', '10.5(4)(M)'),
     ('full_cisco_nxos_n5548.txt', 'Nexus5548', '5.1(3)N2(1)'),
 ])
-def test_physical_identity_warns_on_public_running_snapshots(env, lab, source, model, version):
+def test_physical_identity_is_untested_on_public_running_snapshots(env, lab, source, model, version):
     replies, commands = lab()
     replies['show version'] = (0, (IDENTITIES / source).read_bytes())
     first = _page(_call(env, 'config_read', _b()))
@@ -74,11 +74,11 @@ def test_physical_identity_warns_on_public_running_snapshots(env, lab, source, m
                                              'other_snapshot': second['snapshot_id']}))
     assert first['firmware'] == {'model': model, 'version': version}
     assert first['firmware_support']['status'] == 'untested'
-    assert first['warnings'][0]['code'] == 'firmware_untested'
+    assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
     assert 'interface Ethernet1/48' in first['untrusted_device_output']
     assert result['identical'] is True
     assert result['firmware_support'] == first['firmware_support']
-    assert result['warnings'] == first['warnings']
+    assert result.get('warnings') == first.get('warnings')
     assert commands == ['show version', RUNNING] * 2
 
 

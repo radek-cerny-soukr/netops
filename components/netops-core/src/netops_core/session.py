@@ -462,6 +462,7 @@ class FortinetResult(ssh_module.Result):
     context: str | None = None
     continuation: bool = False
     refusal: str | None = None
+    transcript_bytes: int | None = None
 
 
 def _fortinet_prompt(platform, hostname=None):
@@ -600,10 +601,11 @@ class _FortinetSession(Session):
         # Separate OpenSSH diagnostics from the remote terminal and its banner.
         return ("-e", "none", "-o", "UpdateHostKeys=no", "-o", "LogLevel=ERROR", "-E", self._client_log)
 
-    def __init__(self, platform, address, port, login, credential, key_line, legacy, limits, login_seconds):
+    def __init__(self, platform, address, port, login, credential, key_line, legacy, limits, login_seconds, cancelled=None):
         self._platform = platform
         self._limits = limits
         self._command_lock = threading.Lock()
+        self._cancelled = cancelled
         self._timestamp = ssh_module._clock(None)
         try:
             connect = ssh_module._checked_timeout(login_seconds)
@@ -658,12 +660,21 @@ class _FortinetSession(Session):
         return None if navigate else self._context_prompt
 
     def _terminal_ready(self, *, read, timeout):
-        try:
-            readers, writers, _ = select.select([self._fd] if read else [], [] if read else [self._fd],
-                                                [], timeout)
-        except (OSError, ValueError):
-            raise SessionError("Fortinet SSH terminal is unavailable", code="terminal") from None
-        return bool(readers or writers)
+        deadline = time.monotonic() + timeout
+        while True:
+            if self._cancelled is not None and self._cancelled():
+                raise SessionError("Fortinet SSH read cancelled", code="timeout")
+            remaining = max(0, deadline - time.monotonic())
+            wait = remaining if self._cancelled is None else min(0.1, remaining)
+            try:
+                readers, writers, _ = select.select([self._fd] if read else [], [] if read else [self._fd],
+                                                    [], wait)
+            except (OSError, ValueError):
+                raise SessionError("Fortinet SSH terminal is unavailable", code="terminal") from None
+            if readers or writers:
+                return True
+            if time.monotonic() >= deadline:
+                return False
 
     def _write_input(self, data, deadline):
         while data:
@@ -722,8 +733,10 @@ class _FortinetSession(Session):
                 output.advance_page(pager)
                 self._write_input(b" ", min(deadline, last_read + idle))
                 continue
+            if received == budget:
+                raise SessionError("Fortinet SSH exceeded its capture limit", received, code="output_limit")
             try:
-                chunk = os.read(self._fd, READ_BYTES)
+                chunk = os.read(self._fd, min(READ_BYTES, budget - received))
             except BlockingIOError:
                 continue
             except OSError:
@@ -733,12 +746,10 @@ class _FortinetSession(Session):
             last_read = time.monotonic()
             received += len(chunk)
             self.seen_bytes += len(chunk)
-            if received > budget:
-                raise SessionError("Fortinet SSH exceeded its capture limit", received, code="output_limit")
             output.feed(chunk)
 
     def run(self, command, *, stdout_consumer=None, timeout_seconds=None, idle_timeout_seconds=None,
-            capture_max_bytes=None, max_pages=None) -> FortinetResult:
+            capture_max_bytes=None, max_pages=None, respect_session_limits=False) -> FortinetResult:
         self._alive()
         if not isinstance(command, str) or any(not char.isprintable() for char in command):
             raise SessionError("Fortinet SSH input must be a single line of printable text", code="invalid_command")
@@ -752,11 +763,16 @@ class _FortinetSession(Session):
                 self._limits, (timeout_seconds, idle_timeout_seconds, capture_max_bytes, max_pages)
             ))
         )
+        if respect_session_limits:
+            seconds, idle, budget, pages = (
+                min(default, requested) for default, requested in zip(self._limits, (seconds, idle, budget, pages))
+            )
         if not self._command_lock.acquire(blocking=False):
             raise SessionError("Fortinet SSH already has a command in progress", code="busy")
         try:
             started = ssh_module._moment(self._timestamp)
             deadline = time.monotonic() + seconds
+            before = self.seen_bytes
             output = _FortinetOutput(self._prompt_pattern, command=data, previous=self._last_prompt,
                                      consumer=stdout_consumer, allow_continuation=self._platform == "fortios",
                                      exact_prompt=self._expected_prompt(command))
@@ -770,7 +786,8 @@ class _FortinetSession(Session):
             refusal = "device_cli_error" if output.refused else None
             status = 1 if refusal else 2 if match is None else 0
             return FortinetResult(status, bytes(output.output), "", started, finished,
-                                  context=self.context, continuation=match is None, refusal=refusal)
+                                  context=self.context, continuation=match is None, refusal=refusal,
+                                  transcript_bytes=self.seen_bytes - before)
         except BaseException:
             self.close()
             raise
@@ -783,7 +800,7 @@ def fortinet_session(device, credential, *, address=None, port=None, login=None,
                      timeout_seconds=ssh_module.DEFAULT_TIMEOUT_SECONDS,
                      idle_timeout_seconds=FORTINET_IDLE_SECONDS,
                      capture_max_bytes=ssh_module.CAPTURE_MAX_BYTES,
-                     max_pages=FORTINET_MAX_PAGES) -> _FortinetSession:
+                     max_pages=FORTINET_MAX_PAGES, cancelled=None) -> _FortinetSession:
     """Open one pinned, interactive Fortinet SSH connection for sequential commands."""
     try:
         platform = platforms.normalize(getattr(device, "platform", None))
@@ -797,4 +814,4 @@ def fortinet_session(device, credential, *, address=None, port=None, login=None,
                                   getattr(device, "host_key", None))
     limits = _fortinet_limits(timeout_seconds, idle_timeout_seconds, capture_max_bytes, max_pages)
     return _FortinetSession(platform, target_address, target_port, login, credential, key_line,
-                            getattr(device, "legacy_ssh", None), limits, connect_timeout_seconds)
+                            getattr(device, "legacy_ssh", None), limits, connect_timeout_seconds, cancelled)

@@ -1,8 +1,8 @@
 FortiADC-KVM # config load-balance real-server
-  edit "RS_A"
+  edit "SRV1"
     set ip 203.0.113.11
   next
-  edit "RS_B"
+  edit "SRV2"
     set ip 203.0.113.12
   next
   edit "netops-tlsca-rs"

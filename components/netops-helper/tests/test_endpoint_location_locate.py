@@ -12,7 +12,7 @@ from test_proxy_contracts import _device, _inventory, _section, _vault_document,
 
 
 FIXTURES = Path(__file__).with_name('fixtures') / 'real' / 'endpoint_location_20261120'
-FORTIGATE_HA = json.loads((FIXTURES / 'fortigate-ha.json').read_text())
+FORTIGATE_HA = json.loads((FIXTURES / 'gateway-ha.json').read_text())
 ENDPOINT = FORTIGATE_HA['endpoint']
 LEASE = 'execute dhcp lease-list ap-mgmt'
 ARP = 'get system arp'
@@ -76,7 +76,7 @@ def test_hostname_lease_arp_and_fortilink_fdb_at_public_entry_point(public):
     assert sum(command == ARP for _, command in reads) == 1
 
 
-def test_untested_firmware_warns_and_keeps_the_location(public):
+def test_untested_firmware_keeps_the_location_without_a_warning(public):
     call, commands, _ = public
     status = 'get system status'
     commands['gate'][status] = commands['gate'][status].replace('build0251', 'build9251')
@@ -84,8 +84,8 @@ def test_untested_firmware_warns_and_keeps_the_location(public):
     assert result['verdict'] == 'located'
     sources = [v for v in result['vantage'] if v.get('firmware_support')]
     assert sources and all(v['firmware_support']['status'] == 'untested' for v in sources)
-    assert all(any(isinstance(warning, dict) and warning['code'] == 'firmware_untested'
-                   for warning in v['warnings']) for v in sources)
+    assert not any(isinstance(warning, dict) and warning.get('code') == 'firmware_untested'
+                   for v in sources for warning in v['warnings'])
 
 
 def test_fortios_redrawn_command_echo_is_removed_before_parsing(public):

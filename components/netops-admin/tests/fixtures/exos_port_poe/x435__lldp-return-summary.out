@@ -1,0 +1,8 @@
+
+        Neighbor           Neighbor                           Neighbor
+Port    Chassis ID         Port ID            TTL     Age     System Name
+===============================================================================
+1       00:00:5E:00:53:01  7                  120     23      lab-core
+3       00:00:5E:00:53:30  00:00:5E:00:53:32  120     5       lab-hp-switch
+===============================================================================
+NOTE: The Chassis ID and/or Port ID might be truncated to fit the screen.

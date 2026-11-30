@@ -320,16 +320,14 @@ def test_cluster_checksum_with_one_member_is_unparsed():
     "Version: FortiGate-60F v7.6.8,build3745,260115 (GA.M)\n",
     "Version: FortiGate-VM64 v7.6.8,build3744,260115 (GA.M)\n",
 ])
-def test_untested_identity_runs_every_read_with_a_warning(status):
+def test_untested_identity_runs_every_read_without_a_warning(status):
     # STARTUP (2026-11-17): a model or build outside the tested identities is triaged, not refused.
     result, calls = run(outputs(system_status=status + "Virtual domain configuration: disable\n"))
     assert calls[0] == "system_status" and set(calls) == {query for _, query in t.STEPS} - {"ha_checksum"}
     assert result["ok"] is True and result["verdict"] == "no_fault_in_checked_data"
     assert result["firmware_support"]["status"] == "untested"
-    assert result["warnings"] == [{"code": "firmware_untested", "message": result["firmware_support"]["message"]}]
-    assert result["firmware_support"]["message"].startswith(
-        "FortiOS %s build%s on %s is not among the versions triage_health was tested on (" % (
-            result["identity"]["version"], result["identity"]["build"], result["identity"]["product"]))
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
+    assert result["firmware_support"]["message"] is None
     assert result["firmware_support"]["tested_versions"] == ["FortiGate-60F 7.6.8 build3744",
                                                              "FortiGate-80F 8.0.2 build0251"]
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 import pytest
+from legacy_cycle import legacy_cycle
 
 from fake_ios import FakeIos
 from test_ios import make_runtime as _make_runtime, request, steps
@@ -42,6 +43,7 @@ class Switch(FakeIos):
         self.was_unpowered = False
         if poe:
             self.lines[self.lines.index("interface " + PORT)] = "interface " + self.port
+        self._set(self.port, re.compile(r"^switchport mode "), "switchport mode access")
         self.saved = list(self.lines)
 
     def _line(self, line, mode):
@@ -132,9 +134,9 @@ def test_mcp_bounce_binds_active_free_port_and_restores_configuration(tmp_path, 
     assert not device.applied_blocks
     record = call("admin_apply", dict(approved, expected_plan_sha256=plan["plan_sha256"]))
     assert record["result"] == "confirmed", record
-    assert record["cycle"] == {"before": {"status": "connected"}, "off": {"status": "disabled"},
+    assert record["cycle"] == {"before": {"status": "connected"}, "down": {"status": "disabled"},
                                "after": {"status": "connected"}}
-    assert record["steps"].index("off_held") < record["steps"].index("port_enable_applied")
+    assert record["steps"].index("off_observed") < record["steps"].index("on_sent")
     assert device.snapshot() == initial and device.timer is None and device.saves == 0
 
 
@@ -144,8 +146,9 @@ def test_link_that_stays_down_is_not_confirmed(tmp_path):
     rt = make_runtime(tmp_path, device, seconds=300)
     wanted = bounce(PORT)
     record = apply(rt, wanted, preview(rt, wanted))
-    assert record["result"] == "reverted", record
-    assert record["reason"] == ios_cycle.LINK_NOT_BACK and record["cycle"]["after"] == {"status": "notconnect"}
+    assert record["result"] == "unknown", record
+    assert record["reason_codes"] == ["action_up_failed"]
+    assert record["cycle"]["current"] == {"status": "notconnect"}
     assert device.lines == device.saved and device.timer is None and device.saves == 0
 
 
@@ -266,16 +269,16 @@ def test_poe_cycle_restores_previous_limit_and_checks_power_return(tmp_path, pow
     assert plan["firmware_support"]["status"] == "untested"
     assert plan["cycle_commands"][-2] == "power inline static max 15400"
     record = apply(rt, wanted, plan)
-    assert record["result"] == ("confirmed" if power_returns else "reverted"), record
-    assert record["cycle"]["off"]["oper"] == "off"
-    assert record["cycle"]["after"]["oper"] == ("on" if power_returns else "off")
+    assert record["result"] == ("confirmed" if power_returns else "unknown"), record
+    assert record["cycle"]["down"]["oper"] == "off"
+    assert record["cycle"]["after" if power_returns else "current"]["oper"] == ("on" if power_returns else "off")
     assert device.snapshot() == initial and device.timer is None and device.saves == 0
     with pytest.raises(execute.Rejected) as exc:
         execute.undo(rt, record["change_id"], "Verify undo contract")
     assert exc.value.reason_codes == ["undo_not_applicable"]
 
 
-def test_recovery_rechecks_link_after_interrupted_confirmation(tmp_path, monkeypatch):
+def test_recovery_rechecks_link_after_interrupted_confirmation(legacy_cycle, tmp_path, monkeypatch):
     device = Switch()
     rt = make_runtime(tmp_path, device, seconds=300)
     wanted = bounce(PORT)

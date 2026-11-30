@@ -785,6 +785,12 @@
       "baseline": "Switch Engine 33.7.1",
       "url": "https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_diagnostics.shtml"
     },
+    "E-EDP": {
+      "vendor": "Extreme Networks",
+      "title": "Switch Engine v33.7.1 User Guide: Extreme Discovery Protocol",
+      "baseline": "Switch Engine 33.7.1",
+      "url": "https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20User%20Guide/content/documents/Switch_Operating_Systems/Switch_Engine/User_Guide/extreme_discovery_protocol.shtml"
+    },
     "E-FANS": {
       "vendor": "Extreme Networks",
       "title": "Switch Engine v33.7.1 Command References: show fans",
@@ -7075,6 +7081,14 @@
         "E-INDEX"
       ]
     },
+    "extreme_exos/edp_ports": {
+      "profile": "extreme_exos",
+      "query": "edp_ports",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "E-EDP"
+      ]
+    },
     "extreme_exos/elrp": {
       "profile": "extreme_exos",
       "query": "elrp",
@@ -11033,6 +11047,13 @@
     "linux/neighbors": {
       "profile": "linux",
       "query": "neighbors",
+      "source_type": "project_contract",
+      "source_ids": [],
+      "source_note": "Project contract; upstream source audit pending."
+    },
+    "linux/overview_link_statistics": {
+      "profile": "linux",
+      "query": "overview_link_statistics",
       "source_type": "project_contract",
       "source_ids": [],
       "source_note": "Project contract; upstream source audit pending."

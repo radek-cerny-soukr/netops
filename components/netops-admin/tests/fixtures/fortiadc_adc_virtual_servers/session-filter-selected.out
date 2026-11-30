@@ -10,5 +10,5 @@ trans source ip range: any
 trans source port range: any
 trans dest ip range: any
 trans dest port range: any
-virtual server: LAB_VS_SMTP
+virtual server: LAP_VS_CHAR
 real server: any

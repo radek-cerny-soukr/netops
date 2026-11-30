@@ -1,5 +1,6 @@
 import random
 import re
+import sys
 import unittest
 from parser_watchdog import measured_growth
 
@@ -15,10 +16,11 @@ def corpus(fragments, count=3000, length=30):
     return ["".join(generator.choice(fragments) for _ in range(generator.randrange(0, length))) for _ in range(count)]
 
 
-def scales_linearly(test, build, run, small=2000):
+def scales_linearly(test, build, run, small=2000, *, big):
+    # ``big``: the larger input for builtin work the counted steps cannot see (parser_watchdog).
     def measured(value):
         run(value)
-    measured_growth(build, measured, small)
+    measured_growth(build, measured, small, big=big)
 
 
 def keep(match):
@@ -237,50 +239,77 @@ class DefaultRendering(unittest.TestCase):
         def build(size):
             snapshot, command = self.snapshot_and_command(("1:%d" % number for number in range(1, size + 1)), "1:1")
             return snapshot, [command] * size
+        # A copy of the inventory set per command (the previous function) is one builtin step:
+        # only the large input shows it.
         scales_linearly(self, build, lambda value: [membership.default_rendering(value[0], item) for item in value[1]],
-                        small=1000)
+                        small=1000, big=64)
 
 
 class LinearTime(unittest.TestCase):
     def test_blank_lines_do_not_slow_secret_redaction(self):
         for pattern in (sanitize.CISCO_USER_SECRET, sanitize.SNMP_CLI_SECRET, proxy_sanitize.CISCO_SECRET):
             with self.subTest(pattern=pattern.pattern):
-                scales_linearly(self, lambda size: "\n" * size, lambda text: pattern.sub(keep, text), small=3000)
+                scales_linearly(self, lambda size: "\n" * size, lambda text: pattern.sub(keep, text), small=3000, big=64)
 
     def test_inner_spaces_do_not_slow_the_vdom_line(self):
         scales_linearly(self, lambda size: "Current virtual domain:a" + " " * size + "b\r\n",
-                        lambda text: schema_read.CURRENT_VDOM.findall(text), small=3000)
+                        lambda text: schema_read.CURRENT_VDOM.findall(text), small=3000, big=64)
 
     def test_blank_lines_and_spaces_do_not_slow_exos_parsers(self):
-        scales_linearly(self, lambda size: "\n" * size, lambda text: exos.upm_listing_complete(text, "profiles"), small=3000)
-        scales_linearly(self, lambda size: "\n" * size, lambda text: exos.SESSION_ROW.findall(text), small=3000)
+        scales_linearly(self, lambda size: "\n" * size, lambda text: exos.upm_listing_complete(text, "profiles"), small=3000,
+                        big=64)
+        scales_linearly(self, lambda size: "\n" * size, lambda text: exos.SESSION_ROW.findall(text), small=3000, big=64)
         scales_linearly(self, lambda size: "\n" * size + "Description: a" + " " * size + "b",
-                        lambda text: exos.VLAN_DESCRIPTION.search(text), small=3000)
+                        lambda text: exos.VLAN_DESCRIPTION.search(text), small=3000, big=64)
 
     def test_spaces_do_not_slow_membership_rows(self):
-        scales_linearly(self, lambda size: " Untagged a" + " " * size + "b!", membership._line, small=3000)
+        scales_linearly(self, lambda size: " Untagged a" + " " * size + "b!", membership._line, small=3000, big=64)
         scales_linearly(self, lambda size: " a" + " " * size + "!",
-                        lambda line: re.fullmatch(r"\s+[A-Za-z][A-Za-z0-9_, -]*", line.rstrip()), small=3000)
+                        lambda line: re.fullmatch(r"\s+[A-Za-z][A-Za-z0-9_, -]*", line.rstrip()), small=3000, big=64)
 
     def test_many_blank_leading_lines_do_not_slow_the_pty_body(self):
         scales_linearly(self, lambda size: b"\n" * size + b"show x\nline\n", lambda data: engine._pty_body(data, "show x", b"#"),
-                        small=20000)
+                        small=20000, big=64)
 
     def test_many_groups_and_reservations_scale_linearly(self):
         def groups(size):
             return ("config firewall addrgrp\n" + "".join(' edit "g%d"\n set member "x%d"\n next\n' % (index, index)
                                                           for index in range(size)) + "end\n")
-        scales_linearly(self, groups, lambda text: hits("group-dangling", text), small=1000)
+
+        def copied_elements(size):
+            tree = l1_fortios.parse(groups(size))
+            copied = 0
+
+            def count_copy(_frame, event, method):
+                nonlocal copied
+                if event == "c_call" and method.__name__ == "copy" and isinstance(method.__self__, set):
+                    copied += len(method.__self__)
+
+            previous = sys.getprofile()
+            sys.setprofile(count_copy)
+            try:
+                list(management._fortios("group-dangling", tree, {}))
+            finally:
+                sys.setprofile(previous)
+            return copied
+
+        scales_linearly(self, groups, lambda text: hits("group-dangling", text), small=1000, big=None)
+        # Copying the shared set is one builtin call per group. Compare the number of
+        # copied entries as well as the steps, using the same 4x input and 6x work limit.
+        small, large = copied_elements(1000), copied_elements(4000)
+        self.assertLessEqual(large, small * 6, f"set.copy() elements: {small} / {large}")
+
+        # For these inputs the builtin work per counted step is bounded by one short line or object.
         def chain(size):
             return ("config firewall addrgrp\n" + "".join(' edit "g%d"\n set member "g%d"\n next\n' % (index, index + 1)
                                                           for index in range(size)) + "end\n")
-        scales_linearly(self, chain, lambda text: hits("group-cycle", text), small=1000)
+        scales_linearly(self, chain, lambda text: hits("group-cycle", text), small=1000, big=None)
         def reservations(size):
             return ("config system dhcp server\n edit 1\n config reserved-address\n" +
                     "".join(" edit %d\n set mac 00:00:5e:00:%02x:%02x\n next\n"
                             % (index + 1, index // 256 % 256, index % 256) for index in range(size)) +
                     " end\n next\nend\n")
-        scales_linearly(self, reservations, lambda text: hits("dhcp-conflict", text), small=250)
+        scales_linearly(self, reservations, lambda text: hits("dhcp-conflict", text), small=250, big=None)
 
 
 if __name__ == "__main__":

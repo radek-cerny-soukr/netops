@@ -118,8 +118,6 @@ def run(host, port, login, pin, directory, keep, confirmation, *, legacy=None):
     support = tested.support("Cisco IOS XE", version, TESTED, function="running configuration backup")
     result = {"result": "confirmed", "artifact": name, "retention_ok": retained,
               "firmware_support": support, **backup._metrics(sealed)}
-    if warning := tested.warning(support):
-        result["warnings"] = [warning]
     return result
 
 

@@ -1,4 +1,4 @@
-"""1.0.12 WIRELESS-DHCP adds the measured answers for the ACL, isolation, limit, passphrase-reference and enterprise lines of a WLAN
+"""Wireless dhcp adds the measured answers for the ACL, isolation, limit, passphrase-reference and enterprise lines of a WLAN
 and for the DHCP relay entries (tests/fixtures/ruckus_wireless_dhcp).
 
 A Ruckus R610 Unleashed (200.15.6.212 build 27) simulated at the access layer for the common Admin engine.
@@ -87,7 +87,7 @@ class FakeRuckus:
         self.sessions = 0
         self.last_passphrase = None
         self.passphrases = []
-        # 1.0.12 WIRELESS-DHCP: objects the lines may name (the device refuses a name it does not know), the DHCP relay entries
+        # Wireless dhcp: objects the lines may name (the device refuses a name it does not know), the DHCP relay entries
         # and the vault entries a passphrase reference resolves to
         self.l2acls, self.l3acls, self.aaa = {"allow-list", "block-list"}, {"guest-l3"}, {"corp-radius"}
         self.relays = {}          # name -> {"description": str, "addresses": [first, second]}

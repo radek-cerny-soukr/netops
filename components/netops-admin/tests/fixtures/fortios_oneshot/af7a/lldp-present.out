@@ -1,0 +1,6 @@
+Vdom: root
+Managed Switch : S224EPTF00000002    0
+
+  Portname    Status   Device-name                 TTL   Capability  MED-type  Port-ID
+  __________  _______  __________________________  ____  __________  ________  _______
+  port3       Up       FortiAP-231K                120   WS          -         02:00:00:00:00:03

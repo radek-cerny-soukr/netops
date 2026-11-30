@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from pathlib import Path
 import re
 import signal
-import time
 
 from netops_helper import tables, wifi_parse
 
@@ -105,7 +104,6 @@ def pathological_inputs():
 def test_all_parser_regexes_on_pathological_inputs():
     samples = list(pathological_inputs())
     count = 0
-    started = time.perf_counter()
     for filename, line, pattern in parser_patterns():
         count += 1
         with deadline(f'{filename}:{line} {pattern.pattern!r}'):
@@ -118,7 +116,7 @@ def test_all_parser_regexes_on_pathological_inputs():
                 for sample in samples:
                     pattern.search(sample)
     assert count >= 294, count
-    print(f'parser_regexes={count} inputs_per_regex={len(samples)} seconds={time.perf_counter() - started:.3f}')
+    print(f'parser_regexes={count} inputs_per_regex={len(samples)}')
 
 
 def test_repeated_pager_prefixes_before_later_data_are_bounded():
@@ -146,12 +144,10 @@ def test_refusal_classification_of_400kb_blank_lines_is_linear():
     assert len(text) >= 400_000
     for suffix, expected in (('', 'empty'), ('% Permission denied', 'permission_denied'),
                              ('% Invalid command', 'unsupported'), ('BGP is not running', 'not_applicable')):
-        started = time.perf_counter()
+        # The verdict is the classification within the hard stop; a quadratic scan of 400 kB runs
+        # for minutes on any machine, the linear one for milliseconds. Nothing is timed.
         with deadline('400 kB whitespace refusal classification', seconds=30):
             assert normalization.output_status(text + suffix) == expected
-        elapsed = time.perf_counter() - started
-        assert elapsed < 30  # reserve; the deadline above is the hard stop
-        print(f'blank_lines_bytes={len(text)} status={expected} seconds={elapsed:.4f}')
 
 
 def test_line_prefix_regexes_preserve_fixture_and_whitespace_results():

@@ -20,14 +20,19 @@ HEAD = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding:
 class _Tls:
     """Stands in for the TLS layer only: certificate bytes plus the raw socket."""
 
-    def __init__(self, raw):
+    def __init__(self, raw, *, watchdog_only=False):
         self._raw = raw
+        self._watchdog_only = watchdog_only
 
     def do_handshake(self):
         pass
 
     def getpeercert(self, binary_form=False):
         return CERT
+
+    def settimeout(self, seconds):
+        if not self._watchdog_only:
+            self._raw.settimeout(seconds)
 
     def __getattr__(self, name):
         return getattr(self._raw, name)
@@ -44,14 +49,14 @@ def arm(monkeypatch):
     """Serve `wire` to the next connection a production Wi-Fi REST read opens."""
     cleanup = []
 
-    def start(wire):
+    def start(wire, *, wait_for_shutdown=False):
         left, right = socket.socketpair()
 
         class Context:
             minimum_version = None
 
             def wrap_socket(self, sock, **kw):
-                return _Tls(sock)
+                return _Tls(sock, watchdog_only=wait_for_shutdown)
 
         monkeypatch.setattr(r.ssl, "SSLContext", lambda *a: Context())
         monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: left)
@@ -60,6 +65,8 @@ def arm(monkeypatch):
             try:
                 right.recv(65536)
                 right.sendall(wire)
+                if wait_for_shutdown:
+                    right.recv(1)
             except OSError:
                 pass
             finally:
@@ -142,3 +149,56 @@ def test_engine_reads_valid_chunked_clients(arm):
     arm(_chunks(_body(), parts=4, extension=b";x=1"))
     answer = engine._wifi_rest_result(auth(), (("records", PATH),))
     assert answer["ok"] is True and answer["records"][0]["mac"] == "00:00:5e:00:53:81"
+
+
+# --- Content-Length framing: the declared length is checked against the bytes actually received ------------------
+
+def _sized(body, declared=None, close=True):
+    """An unchunked response; `declared` overrides Content-Length. The peer closes after the bytes it sends."""
+    head = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            + b"Content-Length: %d\r\n" % (len(body) if declared is None else declared)
+            + (b"Connection: close\r\n" if close else b"") + b"\r\n")
+    return head + body
+
+
+@pytest.mark.parametrize("close", [True, False])
+def test_complete_unchunked_body_passes(serve, close):
+    assert serve(_sized(_body(), close=close)) == _document()
+
+
+def test_body_until_eof_without_declared_length_passes(serve):
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+    assert serve(head + _body()) == _document()
+
+
+@pytest.mark.parametrize("cut", ["valid_json_prefix", "mid_document"])
+def test_premature_eof_with_connection_close_is_a_transport_error(serve, cut):
+    body = _body()
+    if cut == "valid_json_prefix":
+        # The whole document arrives, but the declared length promises 64 more bytes: the old reader returned it.
+        wire = _sized(body, declared=len(body) + 64)
+    else:
+        wire = _sized(body[:len(body) // 2], declared=len(body))
+    with pytest.raises(r.RestError) as caught:
+        serve(wire)
+    assert caught.value.code == "transport_error"
+    assert str(caught.value) == "fortios_rest_incomplete_body"
+
+
+def test_premature_eof_through_engine_is_a_structured_failure_without_records(arm):
+    body = _body()
+    arm(_sized(body, declared=len(body) + 1))
+    answer = engine._wifi_rest_result(auth(), (("records", PATH),))
+    assert answer["ok"] is False and answer["error_code"] == "transport_error"
+    assert "records" not in answer
+
+
+def test_watchdog_eof_is_a_timeout_through_engine(arm):
+    body = _body()
+    # The peer keeps the transfer open. Only the local deadline can cause the EOF.
+    arm(_sized(body, declared=len(body) + 64), wait_for_shutdown=True)
+
+    answer = engine._wifi_rest_result(auth(), (("records", PATH),), before_read=lambda *_: 0.5)
+
+    assert answer["ok"] is False and answer["error_code"] == answer["error_subcode"] == "timeout", answer
+    assert "records" not in answer and not answer["sources"]

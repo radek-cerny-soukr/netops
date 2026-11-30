@@ -117,7 +117,7 @@ A `helper` section may also hold `read_inventory`, `sftp_roots`, `rate_limit`, `
 }
 ```
 
-`read_inventory` lists the values an MCP caller may pass as query parameters. 413 of the 1107 catalogue queries take a parameter; `read_query_catalog` names the kind and the inventory category of each parameter. An inventory-bound parameter (361 queries have one) is accepted only when its value is listed, character for character, in that category of the target. A query with several parameters can count in more than one of these groups. The exceptions below are checked against their own rule instead:
+`read_inventory` lists the values an MCP caller may pass as query parameters. 413 of the 1109 catalogue queries take a parameter. `read_query_catalog` names the kind and the inventory category of each parameter. An inventory-bound parameter (361 queries have one) is accepted only when its value is listed, character for character, in that category of the target. A query with several parameters can count in more than one of these groups. The exceptions below are checked against their own rule instead:
 
 - Literal parameters, checked only for their fixed form and not looked up in the inventory (59 queries): `vlan_id` (a VLAN number from 1 to 4094), `mac_literal` (a MAC address), `acl_policy` (1–64 ASCII letters, digits, underscore, dot or hyphen, starting with a letter, digit or underscore; reserved selectors `all`, `any`, `none`, `detail`, `dynamic`, `profile` and `rule` are refused without regard to case), `diagnostic_dns_name` (a lowercase DNS name of at least two labels, at most 253 characters, without a trailing dot, with the last label starting with a letter), and the `lines` (1 to 200) and `mac_literal` (lower-case MAC) of `wifi_events`.
   EXOS `policy_details` takes the literal policy name, `dns_lookup` takes the literal DNS name and sends a DNS lookup from the switch, `mac_address` takes a literal MAC, and `mac_vlan` / `arp_vlan` take a literal VLAN ID. These literals do not enroll targets or authorize other reads. EXOS `dhcp_server`, `dhcp_snooping` and `dhcp_snooping_violations` require an enrolled VLAN name; `netlogin_port` requires an enrolled physical port. Every query still requires its own opt-in.
@@ -155,7 +155,7 @@ Each category holds at most 256 unique, non-empty strings (`schema_paths`: 4096)
 | `adc_virtual_servers` | letters, digits and `_ . -`, starting with a letter or digit, at most 35 characters | 7 FortiADC queries (`slb_vs_stat`, `slb_rs_stat`, `tls_handshake_stats`, `tls_session_reuse`, `dos_access_limit`, `dos_conn_limit`, `dos_req_limit`) |
 | `diagnostic_virtual_servers` | FortiADC only: a letter or digit followed by up to 62 letters, digits, `_`, `.` or `-` | `fortios_diagnostics` `session_list` / `persistence_list` and `slb_http_traffic_logs` / `slb_layer4_traffic_logs` (required), `waf_attack_logs` (optional); the virtual server is passed as `address` |
 
-`lookup_prefixes` lets a lookup or a filter name a whole client network, for example `198.51.100.0/24`, instead of one enrolled address. A prefix is accepted only where nothing connects to it: the FortiOS `route_lookup`, `ipv6_route_lookup` and `policy_lookup_ipv4` / `policy_lookup_ipv6` parameters (`address`, `src_ip`, `dst_ip`), the `address` of the IOS and IOS XE `vrf_route_lookup`, `bgp_prefix`, `cef_lookup` and `vrf_cef_lookup`, the `address` and `source_address` of the `sessions` and `flow` recipes of `fortios_diagnostics`, and the `source_address` of the FortiADC `session_list` and `persistence_list` (IPv4, /16–/32; prefixes through /30 select their usable hosts), and the direct NX-OS and Junos prefix slots below. In these Fortinet, IOS and IOS XE parameters the requested prefix must be canonical and equal to or inside an enrolled `lookup_prefixes` entry of the same family. NX-OS `bgp_prefix_detail`, `route_prefix_lookup`, `route_prefix_lookup_vrf` and Junos `security_flow_sessions` take a prefix directly and accept only a `lookup_prefixes` entry exactly as listed; a single address still has to be listed in `addresses` itself, and an address that merely lies inside an enrolled prefix is not enrolled. `ping`, `traceroute`, `sniffer`, `logs`, BGP peers, `triage_routing`, the address-based route lookups of other vendors and `egress` never take a prefix, and `lookup_prefixes` does not widen `egress`. FortiOS `get router info routing-table details`, `get router info6 routing-table` and `diagnose firewall iprope lookup` take one address, so the Helper sends the network address of the prefix (`198.51.100.0/24` becomes `198.51.100.0`): the answer is the route or policy for that address, not for the whole prefix. The IOS and IOS XE lookups likewise receive the network address. The `sessions` and `flow` filters take the range of the prefix (`diagnose sys session filter dst 198.51.100.0 198.51.100.255`, `diagnose debug flow filter addr 198.51.100.0 198.51.100.255`). The range grammar was measured on FortiGate-60F 7.6.8 build 3744 with a tuple and on FortiGate-80F 8.0.2 build 0251. On another identity the Helper uses the 7.6.8 form for FortiOS 7.x and older and the 8.0.2 form for 8.x and newer, and the result carries `firmware_support.status: "untested"` with a `firmware_untested` warning; a form the device refuses ends the call after the filter is cleared and read back. Route and policy lookups use the network address. In FortiOS `fortios_diagnostics`, a single address is refused when it is multicast, unspecified or the limited broadcast address, and a `sessions` or `flow` filter prefix when its first or last address is. Route and policy lookups and the `lookup_prefixes` inventory check the canonical form, the family and a non-zero length, and the Helper and the Proxy both refuse, in the inventory and in a request, a prefix whose network address is multicast, unspecified or the IPv4 limited broadcast address (for example `ff00::/8` or `0.0.0.0/8`); a lookup prefix must also lie inside an enrolled entry. Enroll only unicast client networks. A refusal names `lookup_prefixes` in `data.field` when the requested value was a prefix, and `addresses` otherwise.
+`lookup_prefixes` lets a lookup or a filter name a whole client network, for example `198.51.100.0/24`, instead of one enrolled address. A prefix is accepted only where nothing connects to it: the FortiOS `route_lookup`, `ipv6_route_lookup` and `policy_lookup_ipv4` / `policy_lookup_ipv6` parameters (`address`, `src_ip`, `dst_ip`), the `address` of the IOS and IOS XE `vrf_route_lookup`, `bgp_prefix`, `cef_lookup` and `vrf_cef_lookup`, the `address` and `source_address` of the `sessions` and `flow` recipes of `fortios_diagnostics`, and the `source_address` of the FortiADC `session_list` and `persistence_list` (IPv4, /16–/32; prefixes through /30 select their usable hosts), and the direct NX-OS and Junos prefix slots below. In these Fortinet, IOS and IOS XE parameters the requested prefix must be canonical and equal to or inside an enrolled `lookup_prefixes` entry of the same family. NX-OS `bgp_prefix_detail`, `route_prefix_lookup`, `route_prefix_lookup_vrf` and Junos `security_flow_sessions` take a prefix directly and accept only a `lookup_prefixes` entry exactly as listed; a single address still has to be listed in `addresses` itself, and an address that merely lies inside an enrolled prefix is not enrolled. `ping`, `traceroute`, `sniffer`, `logs`, BGP peers, `triage_routing`, the address-based route lookups of other vendors and `egress` never take a prefix, and `lookup_prefixes` does not widen `egress`. FortiOS `get router info routing-table details`, `get router info6 routing-table` and `diagnose firewall iprope lookup` take one address, so the Helper sends the network address of the prefix (`198.51.100.0/24` becomes `198.51.100.0`): the answer is the route or policy for that address, not for the whole prefix. The IOS and IOS XE lookups likewise receive the network address. The `sessions` and `flow` filters take the range of the prefix (`diagnose sys session filter dst 198.51.100.0 198.51.100.255`, `diagnose debug flow filter addr 198.51.100.0 198.51.100.255`). The range grammar was measured on FortiGate-60F 7.6.8 build 3744 with a tuple and on FortiGate-80F 8.0.2 build 0251. On another identity the Helper uses the 7.6.8 form for FortiOS 7.x and older and the 8.0.2 form for 8.x and newer, and the result carries `firmware_support.status: "untested"`; a form the device refuses ends the call after the filter is cleared and read back. Route and policy lookups use the network address. In FortiOS `fortios_diagnostics`, a single address is refused when it is multicast, unspecified or the limited broadcast address, and a `sessions` or `flow` filter prefix when its first or last address is. Route and policy lookups and the `lookup_prefixes` inventory check the canonical form, the family and a non-zero length, and the Helper and the Proxy both refuse, in the inventory and in a request, a prefix whose network address is multicast, unspecified or the IPv4 limited broadcast address (for example `ff00::/8` or `0.0.0.0/8`); a lookup prefix must also lie inside an enrolled entry. Enroll only unicast client networks. A refusal names `lookup_prefixes` in `data.field` when the requested value was a prefix, and `addresses` otherwise.
 
 `fortios_diagnostics` requires its recipe, address and interface to be listed in `diagnostic_recipes`, `addresses` and `interfaces`. An explicit `vdom` must also be listed in `diagnostic_vdoms` and must equal the session's verified current VDOM. The qualified multi-VDOM sessions recipe selects and verifies that context explicitly; a per-VDOM administrator's login is not qualified for `fortios_diagnostics` (see [multi-VDOM reads](#fortios-multi-vdom-reads)).
 
@@ -167,6 +167,7 @@ The other optional fields:
 
 | Field | Form | Limit | Default | Purpose |
 |---|---|---|---|---|
+| `inventory_groups` | list of names such as `["lab-a", "edge"]` | 1–8 unique names per target matching `^[a-z0-9][a-z0-9_.-]{0,31}$`. Reserved names are `switch`, `router`, and `firewall`. | absent (no membership) | named groups for `network_overview` target selection |
 | `read_inventory` | object of the categories above, each a list of strings | 256 values per category, 4096 for `schema_paths`; 128 characters per value | `{}` | values allowed as query parameters |
 | `sftp_roots` | list of absolute POSIX paths in canonical form: no trailing `/`, no `//`, no `..`, not `/` itself | 256 unique paths, 2000 characters each | `[]` | `sftp_stat` accepts a root and any path below it whose target, as the SFTP server resolves it, stays below the resolved root |
 | `rate_limit` | `{"requests": N, "window_seconds": S}`, both whole numbers, both keys required | `requests` 1–60, `window_seconds` 1–3600 | 30 requests per 60 seconds | per-target limit on accepted device operations; a follow-up page (`offset` > 0) of `ssh_read` or `schema_read` is not counted; an exceeded limit is refused with `rate_limit` and `retry_after_seconds`. The triage tools (`triage_health`, `triage_routing`, `triage_vpn`, `triage_slb`, `triage_flow`, `wifi_triage`) reserve 10, 5, up to 6 (4 summary and 2 detail, counting only queries enabled on the target), 21, 5 and 7 reads (`wifi_triage` 15 with an enrolled REST token) against this total and a triage sublimit of the same size (`triage_rate_limit` in `target_scope` and `helper_status`); both budgets are checked atomically before acceptance |
@@ -176,7 +177,8 @@ The other optional fields:
 | `tls_ca_certificate` | absolute canonical path of a PEM file below `/etc/netops-helper/certs`, never inline PEM | 64 KiB; only CA certificates (basicConstraints `CA=true`), no private key block | absent | `tls_probe` of this target verifies the chain against this CA instead of the system store; hostname/SAN checking and TLS 1.2 or newer stay mandatory |
 
 [`network_overview`](../components/netops-helper/docs/network-overview.md) uses each target’s declared
-`device_types` for group selection and enrolls no additional commands. Its steps require the same read-only
+`device_types` for its `groups` filter and `helper.inventory_groups` for its named group filter. Groups
+grant no additional command permissions. An existing 1.0.13 inventory can be used as-is. Overview steps require the same read-only
 account or existing catalogue-bounded role, permitted queries, typed inventory slots and egress as the corresponding Helper reads. The proxy
 reserves the eligible prefix, up to 30 reads, against both the target total and triage quota. Omitted reads
 leave partial coverage when the budget or the read-only account constrains the sample.
@@ -253,6 +255,87 @@ secret values changed. Duplicate hidden identities are withheld.
 FortiOS minimal captures do not provide persistent snapshots or comparison with
 an implicit current capture. Other supported platforms use the full view below.
 
+### Durable configuration backups and drift
+
+`config_backup(target, platform)` uses the platform's full redacted running
+capture with all sections. FortiADC captures include defaults. Both
+`config_backup` and `config_drift` require the enrolled `read` and `compare`
+permissions. Ruckus Unleashed also needs `system_info` to verify firmware
+before retaining a backup. A backup returns `status: complete` and `history_retained: true`
+after its private archive is durable. The response carries an archive ID,
+timestamp, byte count and retention metadata. `capture_busy` supplies a
+30-second retry interval. Storage failures include `history_not_retained`
+and `history_capacity`. A saved archive with limited visibility returns
+`status: incomplete`, `history_retained: true` and no `identical_to`.
+FortiOS backup archives redact free-form aliases, comments and descriptions.
+Ordinary reads keep their existing redaction profile.
+
+Use a host timer to run `netops capture --kind config` daily with the instance
+endpoint, CA, token file and target selection. Configuration history uses
+private directories and files under `helper/config-history/`. Retention
+keeps one backup per UTC day for 30 days and protects the latest three.
+Backups have their own limit of 33 records per target (30 daily backups
+plus the latest three). Ordinary reads and unreadable archives share a
+separate limit of 16 records, so reads never push backups out. Both kinds
+share the 128 MiB target limit and the common history budget; when those
+are exhausted, ordinary reads are pruned first and then the oldest
+unprotected backups, which can shorten the daily history. The response
+reports `daily_days`, `minimum_backups`, `max_backups`, `max_reads`,
+`max_bytes` and the number of pruned records. The storage format accepts legacy version 1 captures as
+ordinary reads. Version 2 records identify a backup or ordinary read explicitly.
+
+FortiOS backups use a dedicated redaction profile for free-text aliases,
+comments, descriptions, contact information and SNMP or wireless locations.
+FortiOS backups written with an earlier profile are reported as
+`store_unreadable`. Capture a fresh backup to use the current profile in
+comparisons. Existing ordinary reads still use their original profile.
+
+After restart, use `config_read` with the backup's `snapshot_id` and the
+original full capture options to page the redacted text. `config_diff`
+also accepts retained snapshot IDs. Disk reads check the currently enrolled
+target, permissions and redaction secrets.
+
+`config_drift` selects the newest backup and the newest earlier compatible
+backup. A specific comparison takes both snapshot IDs. Repeat both IDs
+with `next_offset` when paging. If there is no pair, the response includes
+`no_comparable_pair` and up to three recent backups with reasons.
+An archive that fails verification is never compared. The automatic
+selection skips it, uses the newest readable backups and lists the file in
+`unreadable` (snapshot ID or null, and `store_unreadable` or
+`redaction_changed`) with `unreadable_count`. Retention never deletes an
+unreadable archive and it still counts toward the target limits. Typical
+causes are a redaction profile changed by an upgrade, another FortiADC
+archive key or a damaged file. To recover, stop the backup timer, check the
+cause, restore the original FortiADC key if it was replaced, otherwise
+remove the listed `cfg_<snapshot ID>-*` file from the target directory
+under `helper/config-history/` and start the timer again.
+An automatic comparison that skips an unreadable archive returns
+`status: incomplete` with `reason: unreadable_backup_in_selection`.
+Comparisons with limited visibility return `incomplete` with
+`configuration_visibility_incomplete`. Both cases omit `identical` when the
+redacted text matches. An explicit pair of readable IDs can still be compared.
+Archives do not keep hidden (secret) lines, so `config_drift` always
+returns `hidden_lines_compared: false` with an empty `secrets_changed`.
+Equal redacted text, including `identical: true`, does not mean that
+passwords, keys or other hidden values are unchanged.
+Admin correlation is evaluated on the first page. Each backup records
+`started_at`, taken before the device is contacted, and its storage time
+`captured_at`. The comparison window runs from the base backup's
+`started_at` to the newer backup's `captured_at`, each with a 5-second
+margin, because an Admin change made while the base was being read can be
+missing from it. A change is labelled `config_changed_outside_admin` when
+the private ledger proves coverage from before the base backup's
+`started_at` to after the newer backup's `captured_at` and records no
+overlapping Admin operation. A backup written before `started_at` existed
+gives `admin_correlation_unavailable` with `time_ambiguous`. Without
+verified coverage, `admin_correlation` gives an unavailable reason.
+
+The instance volume backup preserves configuration history. Restore
+FortiADC history with the original private key referenced by
+`NETOPS_FORTIADC_BACKUP_KEY_FILE`. A key mismatch withholds the archive.
+The private instance archive can contain credentials and keys. Distribute
+only separately approved redacted evidence from a configuration capture.
+
 ### Pages from completed configuration captures
 
 The optional limit is 1–48,000 bytes (default 48,000); offset is a nonnegative
@@ -309,7 +392,7 @@ read before capture; these are the tested identities:
 | `juniper_junos`, `juniper_junos_els` | ex9214, 26.2R1.7 (vJunos-switch) |
 
 Another model or release is captured with the same redactor and the answer carries
-`firmware_support.status: "untested"` and a `firmware_untested` warning; an identity
+`firmware_support.status: "untested"`; an identity
 that cannot be read or another product is still refused. The tested identities are
 not a claim of complete configuration visibility or qualification of every hardware model. Redactors retain an explicit
 allowlist of visible lines; every other line is a constant unverified marker.
@@ -327,14 +410,20 @@ empty snapshot. Use independently reviewed command authorization for the fixed
 read; numeric privilege alone is insufficient. On the measured cEOS 4.36.1F, privilege
 15 together with `aaa authorization exec default local` was needed for `show running-config`
 (without it the account stayed at privilege 1; 2026-11-14); that privilege can also allow writes,
-so it must not be presented as proof of a read-only account. EXOS read-only
-accounts refused `show configuration` (X440G2-12p-10G4 33.7.1.6-patch1-11, 2026-11-14);
-the Helper returns `device-refused`. A Junos account in the built-in `read-only` class
+so verify device command authorization before declaring the account read-only.
+A dedicated cEOS account limited to `show version` and `show running-config` by
+local command authorization retained a backup on 2026-11-27.
+EXOS read-only accounts refused `show configuration` (X440G2-12p-10G4 33.7.1.6-patch1-11, 2026-11-14)
+and Helper returns `device-refused`.
+Enroll an EXOS administrator for configuration tools only with `account_role: "admin-bounded"`,
+`role_boundary: "catalogue"`, an empty `enabled_queries` list, and `read_inventory.config_access`
+set to `["read", "compare"]` for backups and drift. Give general catalogue reads their own
+read-only enrollment. A Junos account in the built-in `read-only` class
 (`netops-ro` on vJunos-switch 26.2R1.7) receives `/* ACCESS-DENIED */` lines instead of
-the configuration; the Helper returns `device-refused` without a snapshot. The Junos
-capture therefore needs an account that can view the configuration (measured with an
-administrator), which is not a read-only account. An NX-OS administrator login may be
-enrolled for these configuration tools only, as `admin-bounded` (see below).
+the configuration; the Helper returns `device-refused` without a snapshot. A dedicated
+vJunos-switch login class with `view` and `view-configuration` retained a backup on
+2026-11-27. Both cEOS and Junos backups report overall configuration visibility as
+incomplete. An NX-OS administrator login may be enrolled for these configuration tools only, as `admin-bounded` (see below).
 Verify effective device permissions and command authorization before enrollment;
 Helper policy does not make a privileged device account read-only and does not
 escalate its privilege. A device refusal during the identity read also returns
@@ -461,7 +550,7 @@ On a FortiADC target the five probe recipes run one fixed command in a terminal 
 the identity check (tested on FortiADC-KVM 7.6.7 build 0676): `execute ping <address>`,
 `execute traceroute <address>`, `execute nslookup name <name>`, `execute curl <endpoint>`
 or `execute health-check-verify health-check <name> dest-address <address> count <count>`.
-Another FortiADC firmware runs with `firmware_support.status: "untested"` and a `firmware_untested` warning; an unreadable identity
+Another FortiADC firmware runs with `firmware_support.status: "untested"`; an unreadable identity
 or another product stops the read with `bounded FortiADC diagnostic failed; the session was closed`. `interface` must be empty and no remote option is
 changed. Except for `health_check_verify`, `count` must stay 3 and is not applied: the
 device always sends 5 ping packets, and a ping result says so with `count_applied: false`
@@ -533,7 +622,7 @@ the FortiGate-80F (HA primary) a live flow call with a UDP tuple filter set and
 cleared the filter with verified cleanup but traced no packet, because that
 session was offloaded; TCP/UDP capture with a tuple (sessions, sniffer and flow)
 is not qualified on that identity. On other identities a tuple runs with
-`firmware_support.status: "untested"` and a `firmware_untested` warning.
+`firmware_support.status: "untested"`.
 For sessions, the output is projected per session to one line with proto,
 proto_state, duration, expire, policy_id, dev (ingress->egress interface
 indexes for original/reply) and the org/reply byte/packet/error counters, followed
@@ -604,8 +693,8 @@ FortiOS 8.0.2 build 0251 (measured live on FortiGate-60F 7.6.8 and
 FortiGate-VM64 8.0.2; FortiGate-80F 8.0.2 runs the same build). No other
 timestamp shape is counted. On FortiGate-VM64-KVM 7.6.7 and 8.0.0 the shape is
 not measured, so when `diagnose debug info` reports `console timestamp: enable`
-the flow call runs and reports `untested` with a warning that names console
-timestamps; trace lines of another shape are not counted. The Helper never changes that setting.
+the flow call runs and reports `untested` in `firmware_support` (its `message` is
+`null`, and the result has no `warnings` item); trace lines of another shape are not counted. The Helper never changes that setting.
 Both states keep `ok` and the verified cleanup. A failure inside the session,
 for example output above the capture limit or a missing prompt, is
 `bounded FortiOS diagnostic failed; the session was closed` after the debug

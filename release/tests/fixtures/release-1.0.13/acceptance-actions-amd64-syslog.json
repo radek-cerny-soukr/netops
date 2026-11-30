@@ -1,0 +1,22 @@
+{
+ "schema": "netops-acceptance-syslog/1",
+ "summary": {
+  "PASS": 2
+ },
+ "checks": [
+  {
+   "check": "syslog-untrusted-receiver",
+   "spec": "F20",
+   "status": "PASS",
+   "detail": "TLS refused 4 times, nothing delivered, queue holds 5236 B"
+  },
+  {
+   "check": "syslog-delivery",
+   "spec": "F18/F20",
+   "status": "PASS",
+   "detail": "queued record delivered after trust, small and 1 MB records complete, queue empty; HTTP {'small': 200, 'large': 200}"
+  }
+ ],
+ "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+ "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
+}

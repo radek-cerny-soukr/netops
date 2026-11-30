@@ -151,3 +151,14 @@ def test_history_excludes_invalid_recent_entries_after_restart(fortios_spec, env
     assert second['ok'] and second['history_retained']
     assert _diff(env, first['snapshot_id'], second['snapshot_id'])['isError']
     assert [item['snapshot_id'] for item in second['recent_snapshots']] == [second['snapshot_id']]
+
+
+@pytest.mark.parametrize('env', ['fortios'], indirect=True)
+def test_capture_without_history_location_states_it_was_not_retained(fortios_spec, env, tmp_path, monkeypatch):
+    """With `compare` access but no history location the caller must see that no snapshot was kept."""
+    monkeypatch.delenv('NETOPS_CONFIG_HISTORY_DIR', raising=False)
+    monkeypatch.delenv('NETOPS_HELPER_AUDIT_PATH', raising=False)
+    reply = _read(env)['structuredContent']
+    assert reply['ok'] and reply['history_retained'] is False
+    assert 'recent_snapshots' not in reply
+    assert not list(tmp_path.glob('**/config-history'))

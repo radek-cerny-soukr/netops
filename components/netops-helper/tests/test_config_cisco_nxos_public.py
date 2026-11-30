@@ -603,24 +603,22 @@ def test_engine_refuses_options_access_and_platform_before_ssh(env):
     (VERSION.replace(CHASSIS, '  cisco Nexus9000 C9500v Chassis'), {'model': 'Nexus9000 C9500v', 'version': '9.3(12)'}),
     (VERSION.replace(RELEASE, ' NXOS: version 10.3(4a)'), {'model': 'Nexus9000 C9300v', 'version': '10.3(4a)'}),
 ], ids=['derived-other-model', 'derived-other-release'])
-def test_untested_identity_is_read_with_a_warning_through_the_public_chain(env, version, firmware):
+def test_untested_identity_is_read_without_a_warning_through_the_public_chain(env, version, firmware):
     """STARTUP: an untested identity is read through worker, proxy and engine; same redaction, plus a warning."""
     wire = _rewire(env, Wire(version=version))
     first = _page(_call(env, 'config_read', _b(limit=200)))
     assert wire.commands() == ['show version', 'show running-config']
     assert first['firmware'] == firmware
-    message = ('Cisco NX-OS %s on %s is not among the versions config_read was tested on (Nexus9000 C9300v 9.3(12)). '
-               'It may or may not work as designed and tested; check the result.' % (firmware['version'],
-                                                                                      firmware['model']))
+    message = None  # §54 (int-a9-r4): no qualifying sentence for an untested identity
     assert first['firmware_support'] == {
         'status': 'untested', 'platform': 'Cisco NX-OS', 'device_version': firmware['version'],
         'model': firmware['model'], 'tested_versions': ['Nexus9000 C9300v 9.3(12)'], 'message': message}
-    assert first['warnings'] == [{'code': 'firmware_untested', 'message': message}]
+    assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
     assert first['redaction_profile'] == adapter.PROFILE
     pages, text = _pages(env, first, _b(), 200)
     assert text == expected(B_SECRET) and len(wire.calls) == 2
     for page in pages:
-        assert page['firmware_support'] == first['firmware_support'] and page['warnings'] == first['warnings']
+        assert page['firmware_support'] == first['firmware_support'] and page.get('warnings') == first.get('warnings')
         _assert_clean(page)
 
 
@@ -719,7 +717,7 @@ def test_cached_snapshot_keeps_profile_and_platform_binding(env):
     for firmware in (('Nexus9000 C9300v', '9.3(11)'), ('Nexus9000 C9500v', '9.3(12)')):
         configuration._SNAPSHOTS[identity] = replace(stored, firmware=firmware)
         page = _read(auth, snapshot_id=identity)
-        assert page['firmware_support']['status'] == 'untested' and page['warnings'][0]['code'] == 'firmware_untested'
+        assert page['firmware_support']['status'] == 'untested' and 'firmware_untested' not in [w.get('code') for w in page.get('warnings', ()) if isinstance(w, dict)]
     for firmware in (('Nexus9000 C9300v', '9.3(12)', 'x'), ['Nexus9000 C9300v', '9.3(12)'], ('Nexus9000 C9300v', '9.3'),
                      config_arista_eos_adapter.TESTED, config_cisco_xe_adapter.TESTED, config_cisco_ios_adapter.TESTED):
         configuration._SNAPSHOTS[identity] = replace(stored, firmware=firmware)

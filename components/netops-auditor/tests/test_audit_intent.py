@@ -59,6 +59,86 @@ def test_audit_intent_excluded_from_legacy_policy(tmp_path):
     assert management.policy_digest(policy) == management.policy_digest(baseline)
 
 
+@pytest.mark.parametrize("platform", ["eos", "ios", "iosxe", "nxos", "junos"])
+def test_load_admin_port_protection_policy(tmp_path, platform):
+    path = tmp_path / "policy.json"
+    port = "ge-0/0/4" if platform == "junos" else "Ethernet1/4"
+    vlans = [40, "MGMT"] if platform == "junos" else [40, "0041"]
+    expected = ["40", "mgmt"] if platform == "junos" else ["40", "41"]
+    data = {"version": 1, "platform": platform, "protected_ports": [port], "management_vlans": vlans}
+    path.write_text(json.dumps(data))
+
+    assert management.load_policy(path, platform) == {**data, "management_vlans": expected}
+    for invalid in ({"required_rules": ["port-policy"]}, {"management_vlans": [True]},
+                    {"management_vlans": [4095]}, {"management_vlans": [40, "0040"]},
+                    {"protected_ports": ["bad port"]}, {"port_vlans": {}}):
+        path.write_text(json.dumps({**data, **invalid}))
+        with pytest.raises(management.PolicyError):
+            management.load_policy(path, platform)
+
+
+def test_load_fortios_port_protection_policy(tmp_path):
+    path = tmp_path / "policy.json"
+    data = {"version": 1, "platform": "fortios", "protected_ports": ["S000000000000001:port3", "s000000000000002:PORT5"]}
+    path.write_text(json.dumps(data))
+
+    assert management.load_policy(path, "fortios") == data
+
+
+@pytest.mark.parametrize("interface", ["wan1", "port3"])
+def test_load_fortios_policy_refuses_bare_interface_names(tmp_path, interface):
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "platform": "fortios", "protected_ports": [interface]}))
+
+    with pytest.raises(management.PolicyError, match="FortiOS protected_ports.*FortiSwitch SERIAL:portN"):
+        management.load_policy(path, "fortios")
+
+
+@pytest.mark.parametrize("ports", [
+    "wan1", [1], ["S000000000000001:port3"] * 2, ["bad port"], ["Ethernet1/4"], ["SWITCH:port3"],
+    ["S000000000000001:3"], ["S000000000000001:port0"], ["S000000000000001:port03"],
+    ["S000000000000001:port1000"], ["S000000000000001:port3:port4"],
+])
+def test_load_fortios_policy_refuses_invalid_protected_ports(tmp_path, ports):
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "platform": "fortios", "protected_ports": ports}))
+
+    with pytest.raises(management.PolicyError, match="invalid protected port list"):
+        management.load_policy(path, "fortios")
+
+
+def test_load_fortios_policy_refuses_management_vlans(tmp_path):
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "platform": "fortios", "management_vlans": [40]}))
+
+    with pytest.raises(management.PolicyError, match="unknown policy fields"):
+        management.load_policy(path, "fortios")
+
+
+@pytest.mark.parametrize(("platform", "field", "values"), [
+    ("eos", "protected_ports", ["Etherent1/4"]),
+    ("ios", "protected_ports", ["Etherent1/4"]),
+    ("iosxe", "protected_ports", ["GigabitEthernet1//4"]),
+    ("nxos", "protected_ports", ["Etherent1/4"]),
+    ("nxos", "protected_ports", ["Eth1/4-2/8"]),
+    ("junos", "protected_ports", ["ge-0/0/4.bad"]),
+    ("exos", "protected_ports", ["2:04"]),
+    ("exos", "management_vlans", ["management:40"]),
+    ("junos", "management_vlans", ["management:40"]),
+    ("fortios", "protected_ports", ["S000000000000001:port03"]),
+    ("fortios", "protected_ports", []),
+    ("eos", "protected_ports", []),
+    ("nxos", "management_vlans", []),
+    ("exos", "management_vlans", []),
+])
+def test_audit_policy_loader_refuses_unmatchable_or_empty_protection(tmp_path, platform, field, values):
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "platform": platform, field: values}))
+
+    with pytest.raises(management.PolicyError, match="invalid (protected port|management VLAN)"):
+        management.load_audit_policy(path, platform)
+
+
 def test_live_partial_check_preserves_hidden_objects_and_cannot_accept_baseline(tmp_path, monkeypatch, capsys):
     from netops_auditor import query
     from netops_auditor.store import Store

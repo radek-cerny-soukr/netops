@@ -47,8 +47,11 @@ class Finding:
     section: str
     line: int
     evidence: tuple = field(default_factory=tuple)
+    identity_fingerprint: str | None = field(default=None, repr=False)
 
     def fingerprint(self) -> str:
+        if self.identity_fingerprint is not None:
+            return self.identity_fingerprint
         return fingerprint_of(
             self.rule_id, self.rule_version, self.tenant, self.device, self.object_key
         )

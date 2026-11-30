@@ -13,7 +13,7 @@ TOKEN = "synthetic-delivery-test-token-123456789"
 
 
 class ResponseSendDeadline(unittest.IsolatedAsyncioTestCase):
-    async def run_case(self, sender, *, cancel=False, events=1, large=False,
+    async def run_case(self, sender, *, events=1, large=False,
                        response_events=None, incoming=None, control=None, caught=None, deadline=0.12):
         with tempfile.TemporaryDirectory() as directory:
             audit = Audit(Path(directory) / "audit", {"mode": "local"})
@@ -41,9 +41,6 @@ class ResponseSendDeadline(unittest.IsolatedAsyncioTestCase):
                 task = asyncio.create_task(boundary(scope, receive, sender))
                 if control is not None:
                     await control(task)
-                if cancel:
-                    await asyncio.sleep(0.05)
-                    task.cancel()
                 done, _ = await asyncio.wait((task,), timeout=0.7)
                 timely = bool(done)
                 if not done:
@@ -102,9 +99,17 @@ class ResponseSendDeadline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["direction"] for r in rows], ["request", "response", "connection_end"])
 
     async def test_cancel_has_one_interruption_tail(self):
+        sending = asyncio.Event()
+
         async def send(event):
+            sending.set()
             await asyncio.Event().wait()
-        timely, error, rows = await self.run_case(send, cancel=True)
+
+        async def cancel_during_send(task):
+            await asyncio.wait_for(sending.wait(), timeout=5)
+            task.cancel()
+
+        timely, error, rows = await self.run_case(send, control=cancel_during_send, deadline=5)
         self.assertTrue(timely)
         self.assertIs(error, asyncio.CancelledError)
         self.interrupted(rows)

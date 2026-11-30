@@ -1,4 +1,4 @@
-"""1.0.12 XE-ACCESS-CONTROL (XE-M029 IPv4/IPv6 ACL rules and their order, XE-M030 attachment to an interface and direction) on IOL XE
+"""Xe access control (XE-M029 IPv4/IPv6 ACL rules and their order, XE-M030 attachment to an interface and direction) on IOL XE
 17.18.2 over real anonymised answers.
 
 The fixtures (fixtures/iosxe_xe_access_control, PROVENANCE.md) were captured on Cisco IOL XE 17.18.2 in GNS3 by independent CLI
@@ -879,7 +879,7 @@ def test_the_unsaved_change_of_someone_else_is_not_overwritten(tmp_path):
     assert result["result"] == "rejected" and device.applied_blocks == []
 
 
-def test_other_firmware_is_only_a_warning():
+def test_other_firmware_is_only_untested():
     tested = plan(acl("ipv4:NETOPS-XE-ACCESS-CONTROL-NEW", "create", {"rules": "10 permit ip any any"}))
     other = engine.build_plan("iosxe", ACLS_OK.replace("version 17.18", "version 17.19").encode(), acl(
         "ipv4:NETOPS-XE-ACCESS-CONTROL-NEW", "create", {"rules": "10 permit ip any any"}), firmware="17.19.1")

@@ -146,7 +146,10 @@ def _rules(platform: str) -> tuple:
     except CatalogError as error:
         raise ConfigurationError("catalog %s: %s" % (platform, error)) from None
     except OSError as error:
-        raise ConfigurationError("cannot read catalog %s: %s" % (platform, error)) from None
+        # The reason only: the OSError text also names the installed path of the catalog.
+        raise ConfigurationError(
+            "cannot read catalog %s: %s" % (platform, error.strerror or type(error).__name__)
+        ) from None
     except ValueError as error:
         raise ConfigurationError("catalog %s is not readable JSON: %s" % (platform, error)) from None
 

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import re
 import sys
 from datetime import date, datetime, timezone
 from urllib.parse import urlparse
 
-from assessment_check import load_assessments
+from assessment_check import DIGEST, PLATFORM, binding_problem, load_assessments
 
 BLOCKING = {"Critical", "High"}
 SEVERITIES = {"Critical", "High", "Medium", "Low", "Negligible", "Unknown"}
@@ -23,8 +24,52 @@ def db_built(report):
     return None
 
 
+def image_identity(report, name):
+    """Digest and architecture of the scanned image, so that assessment_check can apply digest-bound assessments.
+
+    The identity comes from the scan metadata (Grype ``source.target``). ``--name linux/<arch>`` only fills an
+    architecture that the metadata lacks; a different architecture in the name is a conflict (``conflict``)."""
+    source = report.get("source")
+    target = source.get("target") if isinstance(source, dict) else None
+    target = target if isinstance(target, dict) else {}
+    repository = target.get("repoDigests") if isinstance(target.get("repoDigests"), list) else []
+    digests = set()
+    for value in [target.get("userInput")] + repository:
+        if isinstance(value, str) and "@" in value:
+            candidate = value.rsplit("@", 1)[1]
+            if re.match(r"^sha256:[0-9a-f]{64}$", candidate):
+                digests.add(candidate)
+    scanned = target.get("architecture") if isinstance(target.get("architecture"), str) and target["architecture"] else None
+    match = re.search(r"(?:^|\s)linux/([a-z0-9_]+)$", name or "")
+    named = match.group(1) if match else None
+    identity = {"digest": digests.pop() if len(digests) == 1 else None, "architecture": scanned or named}
+    if scanned and named and scanned != named:
+        identity["architecture"] = None
+        identity["conflict"] = "the scan metadata names architecture %s, --name says linux/%s" % (scanned, named)
+    return identity
+
+
 def parse_time(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def scan_image(report):
+    """Use a digest-pinned image reference also confirmed by Grype's repoDigests."""
+    source = report.get("source") if isinstance(report, dict) else None
+    if not isinstance(source, dict) or source.get("type") != "image":
+        return None
+    target = source.get("target")
+    if not isinstance(target, dict):
+        return None
+    ref = target.get("userInput")
+    refs = target.get("repoDigests")
+    if not isinstance(ref, str) or not isinstance(refs, list) or ref not in refs:
+        return None
+    name, _, digest = ref.rpartition("@")
+    platform = f"{target.get('os')}/{target.get('architecture')}"
+    if name and DIGEST.fullmatch(digest) and PLATFORM.fullmatch(platform):
+        return {"platform": platform, "digest": digest}
+    return None
 
 
 def evaluate(report, now, assessments=()):
@@ -121,14 +166,26 @@ def main():
     parser.add_argument("--summary")
     parser.add_argument("--assessments", help="Optional release asset; repository assessments take precedence")
     args = parser.parse_args()
+    report = None
+    image = {}
     try:
         with open(args.report, encoding="utf-8") as stream:
             report = json.load(stream)
-        assessments = load_assessments(args.assessments)
-        result = evaluate(report, datetime.now(timezone.utc), assessments)
+        verified = scan_image(report)
+        image = image_identity(report, args.name) if isinstance(report, dict) else {}
+        if "conflict" in image:
+            result = {"status": "unknown", "reason": "image identity: " + image["conflict"]}
+        else:
+            if verified:
+                image.update(verified)
+            assessments = load_assessments(args.assessments, image=image)
+            applicable = [item for item in assessments if binding_problem(item, image) is None]
+            result = evaluate(report, datetime.now(timezone.utc), applicable)
     except (OSError, ValueError) as error:
         result = {"status": "unknown", "reason": "%s: %s" % (type(error).__name__, error)}
     result["name"] = args.name
+    if isinstance(report, dict):
+        result["image"] = image
     with open(args.output, "w", encoding="utf-8") as stream:
         json.dump(result, stream, indent=1, sort_keys=True)
         stream.write("\n")

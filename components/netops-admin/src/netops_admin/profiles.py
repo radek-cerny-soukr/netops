@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import datetime
 import json
 import re
 from dataclasses import dataclass
+
+from netops_admin.endpoint_neighbors import SWITCH_CLASS
 from importlib import resources
 
 from netops_admin.errors import Rejected
@@ -10,30 +13,50 @@ from netops_core import tested
 
 PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus")
 OPS = ("create", "update", "delete", "move")
-# A4: why FortiOS 8.0.x builds use another safeguard; shown with the untested-version warning (no refusal)
-FORTIOS_80_AUTO_SCRIPT = (
-    " FortiOS 8.0 changed auto-script, which the cli-script safeguard runs: from 8.0.1 build0185 it allows only"
-    " information-gathering commands, so from 8.0.1 Admin uses the webhook safeguard (an automation stitch that"
-    " calls the REST API of the device), on 8.0.0 the cli-script safeguard.")
-# ipv4-interface (1.0.12 firewall routing admin): an interface address with its mask, host bits set (FortiOS system interface ip)
+# ipv4-interface: an interface address with its mask, host bits set (FortiOS system interface ip)
 LIST_TYPES = ("name-list", "mac-address-list")
-# ipv6-network, ipv6-address (1.0.13 A1-R): a compressed IPv6 prefix without host bits and a compressed IPv6 address
+# ipv6-network, ipv6-address: a compressed IPv6 prefix without host bits and a compressed IPv6 address
+# secret-ref: the request names a vault item (never the secret); the device attribute in
+# writes (the profile name without -ref) is written from it at the transport and never shown, stored or hashed
+SECRET_REF = "secret-ref"
 ATTRIBUTE_TYPES = ("ipv4-network", "ipv4-address", "ipv4-interface", "mac-address", *LIST_TYPES, "text", "integer",
-                   "ipv6-network", "ipv6-address")
+                   "ipv6-network", "ipv6-address", SECRET_REF)
+# the values a secret may take: printable ASCII 0x21-0x7E without the characters FortiOS CLI quoting would escape
+# (", \, ?); wpa-passphrase also takes exactly 64 hexadecimal digits (a WPA2 PSK); otherwise secret_value_unsupported
+SECRET_ALPHABETS = {
+    "fortios-printable": re.compile(r'[!#-/0-9:->@-\[\]-~]+'),
+    "wpa-passphrase": re.compile(r'[!#-/0-9:->@-\[\]-~]{8,63}|[0-9A-Fa-f]{64}'),
+}
 PROFILE_FIELDS = frozenset((
     "platform", "table", "versions", "ops", "key_pattern", "protected_keys", "attributes",
-    "fixed", "volatile", "reserved_values", "inverse_identity_changes", "rollback_evidence",
+    "fixed", "volatile", "reserved_values", "inverse_identity_changes", "rollback_evidence", "measured",
 ))
 ATTRIBUTE_FIELDS = frozenset((
     "type", "default", "required_on_create", "update", "unset", "referenced_update",
     "max_length", "minimum", "maximum", "forbidden_values", "pattern", "undo_to_default",
+    "writes", "length", "alphabet",
 ))
 OPTIONAL_PROFILE_FIELDS = frozenset((
     "implicit_keys", "undo_ops", "exact_versions", "table_scoped_key", "create_values", "create_position",
-    "isolated_update", "provisional", "value_requires", "measured", "action",
+    "isolated_update", "provisional", "value_requires", "measured_evidence", "action",
 ))
+# Every profile states measured explicitly; a measured profile names its live measurements, each with
+# the device type and firmware it ran on (product type only), the day (or the month when only that is recorded, null
+# when the record does not hold it) and the operations it covered: apply (a confirmed live write read back by the
+# check account), undo (the return through Admin) and rollback (the return by the safeguard of an unconfirmed change)
+EVIDENCE_FIELDS = frozenset(("platform", "version", "date", "operations"))
+LAB_EVIDENCE_FIELDS = frozenset(("change_id", "device", "plan_sha256", "lab"))
+EVIDENCE_OPERATIONS = ("apply", "undo", "rollback")
+EVIDENCE_DATE = re.compile(r"20[0-9]{2}-[0-9]{2}(-[0-9]{2})?")
+EXOS_EVIDENCE_BUILD = re.compile(r"([0-9]+(?:\.[0-9]+){3})-patch[0-9]+(?:-[0-9]+)?")
+# Tables whose object is its key alone and have empty attributes: an ExtremeXOS NTP server, DNS server or DNS suffix and
+# an IOS/IOS XE DHCP exclusion range or DHCP relay address. Their state is the presence of the key, so the check account
+# proves only that the key exists after a create and is gone after a delete (for example EXOS show dns-client lists
+# the suffix); there is no attribute value to compare.
+KEY_ONLY_TABLES = {"exos": ("ntp-server", "dns-server", "dns-suffix"), "ios": ("dhcp-exclusion", "dhcp-relay"),
+                   "iosxe": ("dhcp-exclusion", "dhcp-relay")}
 # a table changed only by its own operation (never by admin_apply or admin_preview)
-# 1.0.12 eos port maintenance: EOS has the PoE cycle (E07) and the port bounce (E08)
+# EOS has the PoE cycle and the port bounce
 ACTIONS = {"poe-cycle": ("exos", "eos", "fortios", "junos", "ios", "iosxe"), "port-bounce": ("exos", "eos", "fortios", "junos", "nxos", "ios", "iosxe")}
 
 
@@ -56,6 +79,10 @@ class Attribute:
     forbidden_values: tuple
     pattern: re.Pattern | None = None
     undo_to_default: bool = False
+    # secret-ref only: the device attribute written, the length bounds and the alphabet of the secret value
+    writes: str | None = None
+    length: tuple | None = None
+    alphabet: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,8 +108,23 @@ class Profile:
     isolated_update: tuple = ()
     provisional: bool = False
     value_requires: dict = None
-    measured: bool = True
+    measured: bool = False
     action: str | None = None
+    measured_evidence: tuple = ()
+
+
+@dataclass(frozen=True)
+class Evidence:
+    platform: str
+    version: str
+    date: str | None
+    operations: tuple
+    profile_version: str = None
+    change_id: str | None = None
+    device: str | None = None
+    plan_sha256: str | None = None
+    lab: bool = False
+    neighbor_class: str | None = None
 
 
 def _require(condition, message):
@@ -134,14 +176,117 @@ def _attribute(name, data):
     _require(isinstance(undo_to_default, bool), "attribute %s: undo_to_default must be true or false" % name)
     _require(not undo_to_default or (default is not None and not data["unset"]),
              "attribute %s: undo_to_default needs a default and excludes unset" % name)
+    writes, length, alphabet = _secret_ref(name, kind, data)
     return Attribute(
         name=name, type=kind, default=default,
         required_on_create=data["required_on_create"], update=data["update"], unset=data["unset"],
         referenced_update=data["referenced_update"], max_length=max_length,
         minimum=minimum, maximum=maximum,
         forbidden_values=tuple(item.casefold() for item in forbidden), pattern=pattern,
-        undo_to_default=undo_to_default,
+        undo_to_default=undo_to_default, writes=writes, length=length, alphabet=alphabet,
     )
+
+
+def _secret_ref(name, kind, data):
+    """A secret is written only on create from a vault reference; it is never updated (rotation
+    is secret_change_unsupported), unset, defaulted, referenced or restricted by value lists."""
+    fields = ("writes", "length", "alphabet")
+    if kind != SECRET_REF:
+        _require(all(field not in data for field in fields), "attribute %s: %s are only for secret-ref"
+                 % (name, ", ".join(fields)))
+        return None, None, None
+    _require(name.endswith("-ref") and len(name) > 4, "secret-ref attribute %s must end with -ref" % name)
+    _require(data.get("writes") == name[:-4], "secret-ref attribute %s writes %s" % (name, name[:-4]))
+    length = data.get("length")
+    _require(isinstance(length, list) and len(length) == 2
+             and all(isinstance(item, int) and not isinstance(item, bool) for item in length)
+             and 1 <= length[0] <= length[1] <= 128, "secret-ref attribute %s needs length [minimum, maximum]" % name)
+    _require(data.get("alphabet") in SECRET_ALPHABETS, "secret-ref attribute %s needs an alphabet of %s"
+             % (name, sorted(SECRET_ALPHABETS)))
+    _require(not data["update"] and not data["unset"] and not data["referenced_update"]
+             and data.get("default") is None and not data.get("undo_to_default", False)
+             and not data.get("forbidden_values") and data.get("pattern") is None,
+             "secret-ref attribute %s is written on create only: no update, unset, default or value rules" % name)
+    return data["writes"], tuple(length), data["alphabet"]
+
+
+def secret_value_valid(attribute: Attribute, value) -> bool:
+    """Whether a secret value read from the vault may be written (length and alphabet of the profile);
+    the caller refuses another value with secret_value_unsupported and never shows it."""
+    if attribute.type != SECRET_REF or not isinstance(value, str):
+        return False
+    minimum, maximum = attribute.length
+    return minimum <= len(value) <= maximum and SECRET_ALPHABETS[attribute.alphabet].fullmatch(value) is not None
+
+
+def _evidence_date(date) -> bool:
+    """A real calendar day (YYYY-MM-DD) or month (YYYY-MM) as the whole string, or null."""
+    if date is None:
+        return True
+    if not isinstance(date, str) or not EVIDENCE_DATE.fullmatch(date):
+        return False
+    try:
+        datetime.date.fromisoformat(date if len(date) == 10 else date + "-01")
+    except ValueError:
+        return False
+    return True
+
+
+def _evidence_version(version, versions, platform):
+    """The profile version a measured firmware belongs to: the version itself, or on ExtremeXOS the version a build
+    with a patch suffix extends (33.7.1.6-patch1-11 belongs to 33.7.1.6)."""
+    if not isinstance(version, str):
+        return None
+    if version in versions:
+        return version
+    if platform != "exos":
+        return None
+    build = EXOS_EVIDENCE_BUILD.fullmatch(version)
+    if build is not None and build[1] in versions:
+        return build[1]
+    return None
+
+
+def _evidence(data, measured, versions) -> tuple:
+    platform = data["platform"]
+    if not measured:
+        # an explicit null is a stated field, not a missing one
+        _require("measured_evidence" not in data, "measured_evidence belongs only to a measured profile")
+        return ()
+    action = data.get("action")
+    data = data.get("measured_evidence")
+    _require(isinstance(data, list) and data, "a measured profile needs measured_evidence")
+    records = []
+    for item in data:
+        _require(isinstance(item, dict) and set(item) - {"neighbor_class"} in (
+            EVIDENCE_FIELDS, EVIDENCE_FIELDS | LAB_EVIDENCE_FIELDS),
+                 "measured_evidence records need exactly %s, plus %s on lab records"
+                 % (sorted(EVIDENCE_FIELDS), sorted(LAB_EVIDENCE_FIELDS)))
+        _require(isinstance(item["platform"], str) and item["platform"].strip() == item["platform"] != "",
+                 "measured_evidence platform must be a non-empty string")
+        profile_version = _evidence_version(item["version"], versions, platform)
+        _require(profile_version is not None, "measured_evidence version must be a version of the profile")
+        date = item["date"]
+        _require(_evidence_date(date), "measured_evidence date must be YYYY-MM-DD, YYYY-MM or null")
+        operations = _strings(item["operations"], "measured_evidence operations")
+        _require(operations and set(operations) <= set(EVIDENCE_OPERATIONS),
+                 "measured_evidence operations must be a non-empty subset of %s" % (EVIDENCE_OPERATIONS,))
+        provenance = {field: item[field] for field in LAB_EVIDENCE_FIELDS} if "lab" in item else {}
+        if provenance:
+            _require(item["lab"] is True, "measured_evidence lab must be true")
+            for field, pattern in (("change_id", r"[0-9a-f]{32}"), ("device", r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"),
+                                   ("plan_sha256", r"[0-9a-f]{64}")):
+                _require(isinstance(item[field], str) and re.fullmatch(pattern, item[field]) is not None,
+                         "measured_evidence has invalid lab %s" % field)
+        if "neighbor_class" in item:
+            _require(action in ACTIONS and platform in ACTIONS[action] and platform != "fortios"
+                     and item["neighbor_class"] == SWITCH_CLASS,
+                     "measured_evidence neighbor_class must be downstream_switch on a supported port action")
+        records.append(Evidence(item["platform"], item["version"], date, operations, profile_version,
+                                neighbor_class=item.get("neighbor_class"), **provenance))
+    _require(any("apply" in record.operations for record in records),
+             "measured_evidence needs a live write (apply)")
+    return tuple(records)
 
 
 def parse_profile(data) -> Profile:
@@ -173,8 +318,7 @@ def parse_profile(data) -> Profile:
     attributes_data = data["attributes"]
     attribute_free = (save_profile or (data["platform"], data["table"]) == ("eos", "syslog-host")
                       or (data["platform"] in ("ios", "iosxe") and data["table"] in ("ntp-server", "syslog-host")))
-    key_only = data["platform"] == "exos" and data["table"] in ("ntp-server", "dns-server", "dns-suffix")
-    key_only |= data["platform"] in ("ios", "iosxe") and data["table"] in ("dhcp-exclusion", "dhcp-relay")
+    key_only = data["table"] in KEY_ONLY_TABLES.get(data["platform"], ())
     _require(isinstance(attributes_data, dict) and (not attributes_data if attribute_free else attributes_data or key_only),
              "attribute-free operations need empty attributes" if attribute_free else
              "attributes must be a non-empty object")
@@ -204,8 +348,14 @@ def parse_profile(data) -> Profile:
     provisional = data.get("provisional", False)
     _require(all(isinstance(flag, bool) for flag in (exact, scoped, provisional)),
              "exact_versions, table_scoped_key and provisional must be true or false")
-    measured = data.get("measured", True)
+    _require(data["platform"] == "fortios" or all(item.type != SECRET_REF for item in attributes.values()),
+             "secret-ref attributes exist only on FortiOS")
+    _require(not any(item.type == SECRET_REF for item in attributes.values())
+             or not (set(volatile) | set(fixed)) & {item.writes for item in attributes.values()},
+             "the device attribute of a secret-ref cannot also be fixed or volatile")
+    measured = data["measured"]
     _require(isinstance(measured, bool), "measured must be true or false")
+    evidence = _evidence(data, measured, versions)
     action = data.get("action")
     _require(action is None or (action in ACTIONS and data["platform"] in ACTIONS[action]),
              "action must name an operation of the platform: %s" % sorted(ACTIONS))
@@ -244,7 +394,7 @@ def parse_profile(data) -> Profile:
         create_position=position, isolated_update=isolated, provisional=provisional,
         value_requires={name: {value: tuple(needed) for value, needed in values.items()}
                         for name, values in requires.items()} or None,
-        measured=measured, action=action,
+        measured=measured, action=action, measured_evidence=evidence,
     )
 
 
@@ -268,11 +418,14 @@ def load_profiles() -> dict:
         if identity in profiles:
             raise ProfileError("two profiles for %s %s" % identity)
         profiles[identity] = profile
+    # the secret_attrs of the registry equal the secret-ref writes, in both directions (RegistryError)
+    from netops_admin import fortios_tables
+    fortios_tables.check_secret_profiles(profiles)
     return profiles
 
 
 def find_profile(platform: str, table: str, firmware: str) -> Profile:
-    """The profile of a table. The firmware is not a gate (startup): profile.versions lists the tested versions and
+    """The profile of a table. The firmware is not a gate: profile.versions lists the tested versions and
     firmware_support() reports a version outside them as untested; there is one profile per platform and table, so
     it is also the nearest profile of the OS family for any version."""
     profile = load_profiles().get((platform, table))
@@ -287,15 +440,13 @@ PLATFORM_NAMES = {"fortios": "FortiOS", "exos": "ExtremeXOS", "eos": "Arista EOS
 
 
 def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False) -> dict:
-    """tested/untested/unknown of the firmware against the tested versions of the profile (netops_core.tested)."""
+    """tested/untested/unknown of the firmware against the tested versions of the profile (netops_core.tested).
+
+    It carries no message (§54): an operation without a live measurement is untested with no tested versions,
+    and docs/verified-support.md describes the measured scope."""
     if not profile.measured or unmeasured_operation:
         status = tested.UNTESTED if firmware else tested.UNKNOWN
         return {"status": status, "platform": PLATFORM_NAMES[profile.platform], "device_version": firmware,
-                "model": None, "tested_versions": [],
-                "message": "Live verification is pending for this operation."}
-    result = tested.support(PLATFORM_NAMES[profile.platform], firmware, profile.versions,
-                            function="the Admin profile %s %r" % (profile.platform, profile.table))
-    if (result["status"] == tested.UNTESTED and profile.platform == "fortios"
-            and re.fullmatch(r"8\.[0-9]+\.[0-9]+ build[0-9]+", firmware)):
-        result["message"] += FORTIOS_80_AUTO_SCRIPT
-    return result
+                "model": None, "tested_versions": [], "message": None}
+    return tested.support(PLATFORM_NAMES[profile.platform], firmware, profile.versions,
+                          function="the Admin profile %s %r" % (profile.platform, profile.table))

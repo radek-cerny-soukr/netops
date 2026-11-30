@@ -27,8 +27,8 @@ from .wifi_common import phy_band as _phy_band
 MONITOR = "/api/v2/monitor/wifi/"
 DEVICES = "/api/v2/monitor/user/device/query"
 WIRELESS_LOG = "/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless"
-# FortiLink managed switches of the root VDOM (measured with an RO token on 80F / FortiOS 8.0.2 build0251,
-# fixtures g08_20261117); the status view has no uptime, health-status has it.
+# FortiLink managed switches of the root VDOM (FortiGate-80F, FortiOS 8.0.2 build0251).
+# The health monitor provides uptime.
 SWITCH_STATUS = "/api/v2/monitor/switch-controller/managed-switch/status"
 SWITCH_HEALTH = "/api/v2/monitor/switch-controller/managed-switch/health-status"
 POLICY_HITS = "/api/v2/monitor/firewall/policy"
@@ -190,7 +190,7 @@ def _resolve_addresses(auth, remaining):
                 pipe.close()
 
 
-def get(auth, path, *, method="GET", addresses=None, budget_seconds=None):
+def get(auth, path, *, method="GET", addresses=None, budget_seconds=None, cancelled=None):
     """Authenticate TLS before sending the bearer; never follow redirects or use ambient proxies.
 
     `budget_seconds` (optional) is what remains of a caller's shared deadline; it can only
@@ -204,8 +204,8 @@ def get(auth, path, *, method="GET", addresses=None, budget_seconds=None):
     deadline = time.monotonic() + seconds
     def remaining():
         seconds = deadline - time.monotonic()
-        if seconds <= 0:
-            raise TimeoutError("FortiOS REST deadline exceeded")
+        if seconds <= 0 or cancelled is not None and cancelled.is_set():
+            raise TimeoutError("FortiOS REST deadline or cancellation")
         return seconds
 
     if method != "GET" or not _allowed_path(path):
@@ -239,6 +239,7 @@ def get(auth, path, *, method="GET", addresses=None, budget_seconds=None):
     connection = None
     peer = None
     timer = None
+    retired = threading.Event()
 
     def expire():
         # Socket timeouts alone do not bound a peer that trickles HTTP header bytes.
@@ -247,7 +248,14 @@ def get(auth, path, *, method="GET", addresses=None, budget_seconds=None):
         except OSError:
             pass
 
+    def watch():
+        while not retired.wait(max(0, min(0.1, deadline - time.monotonic()))):
+            if cancelled.is_set() or time.monotonic() >= deadline:
+                expire()
+                return
+
     try:
+        remaining()
         if addresses is None:
             addresses = _resolve_addresses(auth, remaining)
         if not addresses or any(not auth.egress.allows_address(a) for a in addresses):
@@ -256,7 +264,8 @@ def get(auth, path, *, method="GET", addresses=None, budget_seconds=None):
         raw = socket.create_connection((addresses[0], port), timeout=remaining())
         try:
             peer = context.wrap_socket(raw, server_hostname=auth.host, do_handshake_on_connect=False)
-            timer = threading.Timer(remaining(), expire)
+            timer = (threading.Timer(remaining(), expire) if cancelled is None
+                     else threading.Thread(target=watch))
             timer.daemon = True
             timer.start()
             peer.settimeout(remaining())
@@ -295,7 +304,12 @@ def get(auth, path, *, method="GET", addresses=None, budget_seconds=None):
             # HTTPResponse can close the socket as soon as it reads the last byte.
             if not chunk or (http_response and response.isclosed()):
                 break
+        # The watchdog can end the read by shutting down the socket, which looks like a peer EOF.
         remaining()
+        # http.client returns an empty read at a premature end of a non-chunked body instead of raising, also
+        # with `Connection: close`; a body shorter than its declared length is a broken transfer, not a document.
+        if length is not None and not getattr(response, "chunked", False) and len(body) != int(length):
+            raise RestError("transport_error", "fortios_rest_incomplete_body")
         from .inventory import unique_object
         try:
             document = json.loads(body, object_pairs_hook=unique_object,
@@ -317,7 +331,9 @@ def get(auth, path, *, method="GET", addresses=None, budget_seconds=None):
                         "fortios_rest_transport_error") from None
     finally:
         if timer is not None:
-            timer.cancel()
+            retired.set()
+            if cancelled is None:
+                timer.cancel()
         if connection is not None:
             connection.close()
         if peer is not None:
@@ -459,7 +475,7 @@ def parse(path, document):
     return parse_counted(path, document)[0]
 
 
-def parse_counted(path, document):
+def parse_counted(path, document, *, include_vlan=False):
     """Return (records, unparsed_rows); only client rows can be skipped."""
     _check_numbers(document)
     if not _allowed_path(path) or not isinstance(document, dict) or document.get("status") != "success" \
@@ -541,6 +557,7 @@ def parse_counted(path, document):
         associated = _number(row, "association_time", 0, 253402300799)
         rows.append({
             "mac": mac, "ip": row.get("ip"), "ipv6": _ipv6(row.get("ip6", [])), "ssid": row.get("ssid"),
+            **({"vlan_id": _number(row, "vlan_id", 1, 4094)} if include_vlan else {}),
             "vap_name": row.get("vap_name") if isinstance(row.get("vap_name"), str) else None,
             "ap_id": row.get("wtp_id"), "ap_name": row.get("wtp_name"), "ap_serial": None,
             "radio": _number(row, "wtp_radio", 0), "band": band if band in ("24ghz", "5ghz", "6ghz") else None, "phy_mode": row.get("radio_type"),

@@ -1,0 +1,27 @@
+config switch-controller managed-switch
+    edit "S108ENTQ00000001"
+        config ports
+            edit "port1"
+            next
+            edit "port2"
+            next
+            edit "port3"
+            next
+            edit "port4"
+            next
+            edit "port5"
+            next
+            edit "port6"
+                set status down
+            next
+            edit "port7"
+            next
+            edit "port8"
+            next
+            edit "port9"
+            next
+            edit "port10"
+            next
+        end
+    next
+end

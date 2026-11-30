@@ -1,0 +1,16 @@
+{
+  "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+  "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20",
+  "role": "helper",
+  "counts": {
+    "passed": 12686
+  },
+  "conditional_skips": [],
+  "checks": [
+    {
+      "check": "helper-functional-regression",
+      "status": "PASS",
+      "detail": "{\"passed\": 12686}; installed source and runtime data bytes verified; skipped or deselected tests block acceptance"
+    }
+  ]
+}

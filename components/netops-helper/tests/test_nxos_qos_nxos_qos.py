@@ -188,7 +188,7 @@ def test_queue_pager_and_api_page_do_not_report_complete(nxos):
     assert limited["next_offset"] and not limited["complete"] and not limited["normalized"]["coverage"]["complete"]
 
 
-def test_firmware_warning_allows_query(nxos):
+def test_untested_firmware_allows_query(nxos):
     version = VERSION.replace("9.3(12)", "9.3(13)")
     reply = nxos("qos_policy", capture("policy"), parameters={"interface": "Ethernet1/2"}, version=version)
     assert reply["status"] == "ok" and reply["complete"]

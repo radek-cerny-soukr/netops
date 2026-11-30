@@ -1,4 +1,4 @@
-"""1.0.12 EOS-SWITCHPORT-ADMIN on Arista EOS (cEOSLab 4.36.1F): VLAN lifecycle and rename (E05/E19), trunk mode, allowed and native
+"""Eos switchport admin on Arista EOS (cEOSLab 4.36.1F): VLAN lifecycle and rename (E05/E19), trunk mode, allowed and native
 VLAN (E04), voice (phone) VLAN with 802.1X/MAB (E46) and a long description with diacritics (EP19).
 
 Every device answer comes from outputs measured on cEOS (fixtures/eos_eos_switchport_admin, private measurement record): the plan
@@ -138,7 +138,7 @@ def test_membership_combinations_eos_ignores_are_refused(changes, fragment):
 
 def test_a_stale_phone_vlan_outside_trunk_phone_mode_is_tolerated_like_before():
     # measured stanza after "switchport mode access": phone VLAN, phone trunk and pae without port-control auto stay;
-    # EOS-SWITCHPORT-ADMIN r2 (review finding 2): an access VLAN change keeps them as before EOS-SWITCHPORT-ADMIN (the runtime path is in
+    # EOS-SWITCHPORT-ADMIN: an access VLAN change keeps them as before EOS-SWITCHPORT-ADMIN (the runtime path is in
     # test_eos_eos_switchport_admin_r2.py)
     changed = plan(with_port(STALE_PHONE), table="vlan-membership", key="Ethernet12", changes={"access-vlan": 20})
     assert changed["commands"] == ["configure terminal", "interface Ethernet12", "switchport access vlan 20", "end"]

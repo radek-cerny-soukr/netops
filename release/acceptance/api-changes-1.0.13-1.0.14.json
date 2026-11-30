@@ -1,0 +1,180 @@
+{
+ "from": "1.0.13",
+ "to": "1.0.14",
+ "changes": [
+  {
+   "tool": "history_capture",
+   "kind": "added",
+   "reason": "Expose the capture of normalized table snapshots (interfaces, counters, MAC, ARP/ND, routes, BGP/OSPF, LLDP, LAG, port VLANs, DHCP bindings) of the selected enrolled targets and FortiLink switches into the Helper's private snapshot store, at most 16 device commands per target, with unfinished units listed as pending."
+  },
+  {
+   "tool": "history_changes",
+   "kind": "added",
+   "reason": "Expose what changed between stored snapshots since a time (at most 90 days), with coverage, gaps and the counter trend, from the snapshot store only; no device is contacted."
+  },
+  {
+   "tool": "client_inventory",
+   "kind": "added",
+   "reason": "Read the client inventory from authorized MAC, Wi-Fi, neighbor, DHCP and device identity snapshots, with source coverage and stable pagination. No device is contacted."
+  },
+  {
+   "tool": "network_overview",
+   "kind": "definition",
+   "reason": "Accept optional inventory_groups (1 to 8 Helper inventory group names) that select the targets of the named groups; names without members are reported in selection.unknown_inventory_groups of that call.",
+   "added_keys": {
+    "/inputSchema/properties/inventory_groups": {
+     "sha256": "fa682405b6ba92bedecc10b9ee890aa54b32ce279ca02dcf7d9115f3c9e7caed"
+    }
+   }
+  },
+  {
+   "tool": "topology",
+   "kind": "added",
+   "reason": "Expose link topology of selected enrolled targets and FortiLink switches using authorized snapshots or bounded live reads, with reciprocal port evidence and coverage reasons."
+  },
+  {
+   "tool": "config_backup",
+   "kind": "added",
+   "reason": "Retain an authorized redacted configuration backup with capture time and retention information."
+  },
+  {
+   "tool": "config_drift",
+   "kind": "added",
+   "reason": "Compare retained configuration backups and correlate differences with the Admin audit ledger without contacting devices."
+  },
+  {
+   "tool": "switch_read",
+   "kind": "definition",
+   "reason": "Add the FortiLink CST bridge and transceiver tables, and document FortiOS DHCP reads on enrolled local interfaces with optional MAC and IPv4 filters.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "6daa2c3497e8ca8494d0a72363d2025322632cf9ebd2e84c5e3f3946d27f14dd"
+    },
+    "/inputSchema/properties/table/enum": {
+     "sha256": "f7d28a78b8b8cd25efb1e50caec1d453f269cb75cd055ba11bd4134d0b2a0701"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "List the ExtremeXOS all-port EDP read and Linux detailed link statistics, and update the public catalogue revision.",
+   "added_keys": {
+    "/queries/extreme_exos/edp_ports": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/linux/overview_link_statistics": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/query_metadata/extreme_exos/edp_ports": {
+     "sha256": "fea305d4dd54fcaaa1fd93f811de59bbd78c4b501ae7ea25a6c606eb97443d6f"
+    },
+    "/query_metadata/linux/overview_link_statistics": {
+     "sha256": "f54b053f3d8f46b45daab17fa2a2a6d0a81be7f9907acf1c7e62271296d93cbc"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "7d31bf275d3c148ac5b26f8dabec1553ac95f6ad4c967afcf7d02757e3ea8389",
+     "value": "910c45d44f74a9cedba10fe50e3249aa594d7cfde4f17538b7fbef0a40152f45"
+    },
+    "/total": {
+     "sha256": "6711597a2bc4e5878638c2115353f0792a9bec6ff55a84f283c4be5d897fe110",
+     "value": 1109
+    }
+   }
+  },
+  {
+   "tool": "admin_changeset_preview",
+   "kind": "added",
+   "reason": "Preview the ordered device steps and return a changeset approval digest."
+  },
+  {
+   "tool": "admin_changeset_apply",
+   "kind": "added",
+   "reason": "Apply the approved changeset and report the first step that stops it."
+  },
+  {
+   "tool": "admin_changeset_undo_preview",
+   "kind": "added",
+   "reason": "Preview the return of applied steps in reverse order and report any steps requiring manual attention."
+  },
+  {
+   "tool": "admin_changeset_undo",
+   "kind": "added",
+   "reason": "Return the approved steps of a changeset when MCP undo is enabled."
+  },
+  {
+   "tool": "admin_status",
+   "kind": "definition",
+   "reason": "Accept an optional changeset_id as a separate lookup for the changeset and its step states; firmware_support of the plan without an untested warning; firmware_support.message of a new plan is null unless the version could not be read.",
+   "added_keys": {
+    "/inputSchema/properties/changeset_id": {
+     "sha256": "8df079e90ae598d81db07cf8abf57ab17d9efaef8841009037533af591d9bb77"
+    }
+   },
+   "changed_keys": {
+    "/description": {
+     "sha256": "0ea608edbe95f9a9ead39e9fcc73ec11f219988a4a88d53a51a16db13f25f024"
+    }
+   }
+  },
+  {
+   "tool": "admin_doctor",
+   "kind": "definition",
+   "reason": "Report firmware_support per table without listing operations as untested; firmware_support.message is null for an untested version.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "c6915c4944a3f5c41cccca3a5796189c34474ae1feb9ac216fbaa2d925bbe6a3"
+    }
+   }
+  },
+  {
+   "tool": "admin_preview",
+   "kind": "definition",
+   "reason": "Describe the scope and approvals for one-shot port actions and FortiOS changes that use vault references, without a sentence on untested firmware or unverified functions; such a plan is not refused, carries no warning and firmware_support.message is null. The instructions of the Admin MCP server (netops_admin.mcp_server.INSTRUCTIONS, verify_state fingerprint 8734c1282b5d4c00cabd8289057651d5ccaebed039f3e9d51bc8e0e47da7daed) no longer contain the sentence on a firmware or function without a live verification; the standalone netops-admin mcp server returns them in initialize, the gateway serves its own instructions, so no key of this declaration covers them.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "8d961cf87fd0c0aec1c1d58a283c5f30f7fc8e42a78ae71d6ff7989cced0e0c3"
+    }
+   }
+  },
+  {
+   "tool": "admin_apply",
+   "kind": "definition",
+   "reason": "Describe the supported one-shot port actions and creation of FortiOS objects using vault references; firmware_support carries no untested warning and no profile is refused for a missing live measurement; firmware_support.message is null for an untested version or an operation without a live measurement.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "fb4d412ad222d1f84baaa730b399cfcb5e17553f18a10ef789762a69400a67ca"
+    }
+   }
+  },
+  {
+   "tool": "admin_undo_preview",
+   "kind": "definition",
+   "reason": "Describe how the preview approves removal of a FortiOS object created with a vault secret.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "3baf004b37e066ebc8004af7109f692ebf4390ab0399c32b2d4e0de6d5c29b53"
+    }
+   }
+  },
+  {
+   "tool": "admin_undo",
+   "kind": "definition",
+   "reason": "Document the outcomes of undoing a FortiOS create that used a vault secret.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "320f44288ebd0ee7175cd7a434ed0f8f9db5ea02bf37a6e15e12aeb76c430ff7"
+    }
+   }
+  }
+ ],
+ "connection": [
+  {
+   "from": "Export the public CA: docker compose run --rm netops ca > netops-ca.pem (add -p <instance> before run for an additional instance)",
+   "to": "Export the public CA: docker compose run --rm -T netops ca > netops-ca.pem (add -p <instance> before run for an additional instance)",
+   "reason": "The CA export hint that netops connection prints runs the ca command with -T, as in init and ca rotate, so the copied command writes only the CA to the file also when it runs in a script (CHANGELOG 1.0.14)."
+  }
+ ]
+}

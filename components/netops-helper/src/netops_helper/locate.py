@@ -175,14 +175,7 @@ def parse_name_read(profile, table, query, text, state, parameters):
 
 
 def _source_warnings(answer):
-    from netops_core import tested
-
-    warnings = list(answer.get('warnings', ()))
-    if 'firmware_support' in answer:
-        warning = tested.warning(answer['firmware_support'])
-        if warning:
-            warnings.append(warning)
-    return warnings
+    return list(answer.get('warnings', ()))
 
 
 def resolve_name(auths, name, budget, read, progress):
@@ -330,6 +323,10 @@ def aggregate(value):
         return False
 
 
+def _peer_addresses(neighbor):
+    return neighbor.get('management_ips') or (neighbor.get('management_ip'),)
+
+
 def peer_kind(neighbor, aliases, hosts=frozenset()):
     """What an LLDP neighbour is, from its advertised capabilities and the enrolled targets.
 
@@ -339,7 +336,7 @@ def peer_kind(neighbor, aliases, hosts=frozenset()):
     unknown: a neighbour that advertises no capabilities cannot be classified;
     endpoint: anything else (station only, other).
     """
-    if neighbor.get('neighbor') in aliases or neighbor.get('management_ip') in hosts:
+    if neighbor.get('neighbor') in aliases or any(address in hosts for address in _peer_addresses(neighbor)):
         return 'switch'
     codes = set((tables.capabilities(neighbor.get('capabilities')) or '').split(','))
     codes.discard('')
@@ -447,7 +444,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
             if other.alias == reader.alias or (profile_of(other) == 'ruckus_unleashed' or c9800_reader(other)):
                 continue
             if (name and name in (system_name(other.alias), system_name(other.host))
-                    or neighbor.get('management_ip') == other.host
+                    or other.host in _peer_addresses(neighbor)
                     or neighbor.get('neighbor') == other.host):
                 return True
             if identify is None or not name:
@@ -533,6 +530,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
 
     l3_background = ThreadPoolExecutor(max_workers=1, thread_name_prefix='locate-l3')
     mac_ready = threading.Event()
+    trunk_ambiguous = False
     try:
         # Start with ARP/ND only for an IP, in its own address family.
         l3_auths = []
@@ -691,7 +689,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                 through_ap = behind == 'ap' and not ap_backhaul and not any(
                     peer_kind(peer, aliases, hosts) == 'ap' and (
                         row['mac'] == (peer.get('neighbor_port') or '').lower()
-                        or kind == 'ip' and value == peer.get('management_ip'))
+                        or kind == 'ip' and value in _peer_addresses(peer))
                     for peer in peers)
                 edge = not (uplink or unknown_peer or through_ap) and lldp_complete and mac_complete and lag_complete
                 judged.append((row, local, peers, interface, vlan_id, behind, uplink, unknown_peer, through_ap, edge))
@@ -743,6 +741,10 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                 read_details((auth, serial, vantage, {'managed_switch': serial} if serial else None, matches, complete))
         parallel(captures, correlate_late)
         parallel(deferred, read_details)
+        trunk_paths, trunk_ambiguous = follow_managed_trunks(
+            captures, macs, capture, detail_capture, miss)
+        if trunk_paths:
+            result['trunk_paths'] = trunk_paths
         if client_mac:
             ap_ports = {(item['vantage'], physical(item['port'])) for item in result['findings'] if item['edge']}
             result['client_mac_observations'] = [
@@ -810,7 +812,8 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                      else 'edge_beyond_enrolled_targets', item['port'])
     result['reads'] = budget.reads
     result['elapsed_seconds'] = round(budget.now() - budget.started, 3)
-    if len(macs) > 1 or len({item['target'] for item in own_interfaces}) > 1 or not own_interfaces and len(edges) > 1:
+    if (trunk_ambiguous or len(macs) > 1
+            or len({item['target'] for item in own_interfaces}) > 1 or not own_interfaces and len(edges) > 1):
         result['verdict'] = 'ambiguous'
     elif own_interfaces:
         result['verdict'] = 'own_interface_of_target'
@@ -832,3 +835,108 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                           'completed_targets': [a.alias for a in auths if a.alias not in unfinished],
                           'unfinished_targets': unfinished}
     return result
+
+
+def follow_managed_trunks(captures, macs, capture, detail_capture, miss):
+    """Resolve a trunk using scoped operational membership and a neighbour's explicit serial."""
+    from . import fortilink_tables as fl
+
+    required = {fl.TRUNK_STATUS, fl.LLDP_DETAIL, 'managed_switch_lldp'}
+    fdb = {(auth.alias, serial): (rows, complete) for auth, serial, _, rows, complete, _ in captures if serial}
+    paths, answers, details = [], {}, {}
+
+    def peers(auth, serial, name):
+        key = auth.alias, serial, name
+        if key in answers:
+            return answers[key]
+        vantage = f'{auth.alias}/{serial}'
+        params = {'managed_switch': serial}
+        answers[key] = ([], False)
+        if name not in fl.enrollments(auth.read_inventory, serial):
+            miss(vantage, 'lag', 'permission_denied', name)
+            return answers[key]
+        trunks, complete = capture(auth, 'lag', fl.TRUNK_STATUS, {**params, 'mclag_trunk': name}, vantage)
+        if not complete or len(trunks) != 1 or trunks[0]['status'] != 'up':
+            miss(vantage, 'lag', 'trunk_membership_unverified', name)
+            return answers[key]
+        lldp, complete = detail_capture(auth, 'lldp_neighbor', 'managed_switch_lldp', params, vantage)
+        if not complete:
+            return answers[key]
+        eligible = {member['port'] for member in trunks[0]['members'] if member['status'] == 'up'}
+        enrolled_ports = set(auth.read_inventory.get('managed_switch_ports', ()))
+        enrolled_switches = set(auth.read_inventory.get('managed_switches', ()))
+        hops = []
+        for local in sorted(eligible):
+            neighbors = {(row['neighbor'], row['neighbor_port']) for row in lldp if row['local_port'] == local}
+            if not neighbors:
+                continue
+            if local not in enrolled_ports:
+                miss(vantage, 'lldp_neighbor', 'permission_denied', local)
+                continue
+            detail_key = auth.alias, serial, local
+            if detail_key not in details:
+                details[detail_key] = capture(auth, 'lldp_neighbor', fl.LLDP_DETAIL,
+                                              {**params, 'port': local}, vantage)
+            detail, proven = details[detail_key]
+            if not proven or len(detail) != 1:
+                continue
+            remote, remote_port = detail[0]['neighbor'], detail[0]['neighbor_port']
+            if remote not in enrolled_switches:
+                miss(vantage, 'lldp_neighbor', 'permission_denied', local)
+                continue
+            if neighbors == {(remote, remote_port)}:
+                hops.append({'from_switch': serial, 'trunk': name, 'local_port': local,
+                             'to_switch': remote, 'remote_port': remote_port})
+        verified = bool(eligible) and len(hops) == len(eligible)
+        if not verified:
+            miss(vantage, 'lag', 'trunk_members_unverified', name)
+        answers[key] = hops, verified
+        return answers[key]
+
+    ambiguous = False
+    for auth, serial, vantage, rows, complete, _ in captures:
+        if not serial or not complete or not required <= set(auth.enabled_queries):
+            continue
+        for row in rows:
+            if row['type'] != 'trunk' or row['mac'] not in macs or row['vlan_id'] is None:
+                continue
+            path = {'vantage': vantage, 'mac': row['mac'], 'vlan_id': row['vlan_id'], 'hops': []}
+            visited = {serial}
+            current, trunks = serial, {row['port']}
+            while trunks and len(path['hops']) < 4:
+                results = [peers(auth, current, trunk) for trunk in sorted(trunks)]
+                hops = [hop for observed, _ in results for hop in observed]
+                targets = {hop['to_switch'] for hop in hops}
+                if len(targets) > 1 or len(trunks) > 1 or targets & visited:
+                    path.update(status='ambiguous', branches=hops,
+                                reason='loop' if targets & visited else 'multiple_branches')
+                    ambiguous = True
+                    break
+                if not targets or not all(verified for _, verified in results):
+                    path.update(status='source_limit', branches=hops)
+                    break
+                current = next(iter(targets))
+                visited.add(current)
+                path['hops'].append(hops)
+                remote_rows, verified = fdb.get((auth.alias, current), ([], False))
+                matches = [r for r in remote_rows if r['mac'] == row['mac'] and r['vlan_id'] == row['vlan_id']]
+                inbound = {hop['remote_port'] for hop in hops}
+                trunks = {r['port'] for r in matches if r['type'] == 'trunk'}
+                if not verified or not matches:
+                    path['status'] = 'source_limit'
+                    break
+                ports = {r['port'] for r in matches if r['type'] != 'trunk' and r['port'] not in inbound}
+                if ports:
+                    conflict = len(ports) > 1 or bool(trunks)
+                    path['status'] = 'ambiguous' if conflict else 'fdb_port_observed'
+                    if conflict:
+                        path['reason'] = 'multiple_branches'
+                        path['observed_ports'] = sorted(ports)
+                    ambiguous |= conflict
+                    break
+            else:
+                path['status'] = 'read_limit' if trunks else 'source_limit'
+            if path['status'] in ('read_limit', 'source_limit'):
+                miss(vantage, 'lag', path['status'], row['port'])
+            paths.append(path)
+    return sorted(paths, key=lambda path: (path['vantage'], path['mac'], path['vlan_id'])), ambiguous

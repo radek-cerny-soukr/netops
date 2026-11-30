@@ -53,3 +53,29 @@ The fake derives active mode and attachment changes from these captures.
 on Arista cEOS 4.36.1F, with the MAC anonymized. The Rapid-PVST scenario derives the VLAN,
 bridge priority and system ID extension from the [Arista EOS STP manual](https://www.arista.com/en/um-eos/eos-spanning-tree-protocol)
 and the protocol name from [Arista ANTA VerifySTPMode](https://anta.arista.com/stable/api/tests/stp/#verifystpmode).
+
+## MLAG peer address warnings (measured 2026-11-25)
+
+`config-session__local-interface-not-configured.txt`, `config-session__peer-address-local-without-ip.txt` and
+`config-session__peer-address-outside-subnet.txt` are the answers of a standalone cEOSLab 4.36.1F (MLAG disabled) to
+lines sent by the administrator account over SSH in a configuration session that was then aborted (`abort`; `show
+configuration sessions` listed no session afterwards and nothing was committed): `local-interface` naming an SVI that
+does not exist, `peer-address` while the local interface was an SVI without an address, and `peer-address` outside the
+subnet of the addressed local interface. `show session-config diffs` showed that EOS kept each of these lines in the
+session despite the warning. The peer addresses were replaced by documentation addresses (192.0.2.9 and 198.51.100.9,
+the second outside the subnet of the local interface as measured); the line numbers and the VLAN number of the probe
+are as measured. `test_eos_mlag_peer_local_subnet.py` replays these answers for the matching lines.
+
+## Out-of-band management VRF (cEOSLab 4.36.1F, 2026-11-25)
+
+Captured on the second member of the cEOSLab 4.36.1F MLAG pair after the administrator moved `Management0` into
+its own VRF `MGMT` (default route and SSH in that VRF, SSH shut down in the default VRF) for the live measurement of
+`mlag-peer`; the preparation was returned afterwards and the running configuration compared equal (SHA-256).
+
+- `oob-show-management-ssh.txt`: `show management ssh` prints only the default VRF.
+- `oob-show-management-ssh-vrf-MGMT.txt`: `show management ssh vrf MGMT` prints the state of the management VRF.
+  `show management ssh vrf all` is refused (`% VRF all not found under SSH management`).
+- `oob-peer-address-outside-subnet.txt`: the warning of a configuration session for `peer-address` outside the
+  /30 subnet of the MLAG local interface (the change stayed in the session).
+- `oob-show-management-ssh-vrf-TENANT.txt`: `show management ssh vrf TENANT` for a VRF that `management ssh` does not
+  name (exit status 1 over SSH exec and in the CLI; the echo of the command line is omitted).

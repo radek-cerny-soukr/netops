@@ -49,6 +49,16 @@ class FakeADC(FakeFortiADC):
         return lines + ["        end", "    next"]
 
     def query(self, command):
+        if command == "show full-configuration":
+            self.queries.append(command)
+            text = FakeFortiADC.query(self, command)
+            lines = getattr(self, "audit_page_lines", None)
+            if not lines:
+                return text
+            # the terminal pager of the account (measured 7.6.7 build0676: about 350 continuations for the export)
+            rows = text.split("\n")
+            pages = ["\n".join(rows[index:index + lines]) for index in range(0, len(rows), lines)]
+            return "\n--More-- \r         \r".join(pages)
         if command == "show load-balance pool":
             self.queries.append(command)
             if self.unreadable or (self.unreadable_after_apply and self.applied_blocks):

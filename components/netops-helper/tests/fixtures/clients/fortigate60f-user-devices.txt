@@ -1,0 +1,17 @@
+  00:00:5e:00:53:01  gen 13046  scan off
+    created 1031112s  gen 1  seen 150063s lab-port-1  gen 2723
+    ip 192.0.2.1  src fixture
+
+  00:00:5e:00:53:02  gen 13036  scan off
+    created 1024505s  gen 24  seen 230924s lab-port-2  gen 2513
+    ip 192.0.2.2  src fixture  ip6 2001:db8::2  src fixture
+    type 'fixture-2'  src fixture  id 1613  weight 128
+    os 'fixture-2'  src fixture  id 1613  weight 128
+    host 'fixture-2'  src fixture
+
+  00:00:5e:00:53:03  gen 13047  scan off
+    created 1031104s  gen 2  seen 0s lab-port-3  gen 2
+    ip 192.0.2.3  src fixture
+    type 'fixture-3'  src fixture  id 2053  weight 128
+    os 'fixture-3'  src fixture  id 2053  weight 128
+    host 'fixture-3'  src fixture

@@ -23,7 +23,8 @@ def device(**options):
 
 
 def test_ruckus_memory_role_and_admin_state(h5, monkeypatch):
-    _, sent = setup(monkeypatch)
+    replies, sent = setup(monkeypatch)
+    replies["show ethinfo"] = (FIXTURES / "real/ruckus_history_20261127/ethinfo.out").read_text()
     row, = h5(device())
     assert row["version"] == "200.15.6.212 build 27", row
     assert row["model"] == "r610"

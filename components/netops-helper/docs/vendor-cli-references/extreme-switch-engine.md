@@ -85,6 +85,7 @@ The fixed `no-refresh` token requests a one-shot display. It is part of the revi
 | `mcast_cache_summary` | `show mcast cache summary` | none | normal | E-INDEX |
 | `mirror` | `show mirror` | none | normal | E-INDEX |
 | `edp_neighbors` | `show edp` | none | high-volume | E-INDEX |
+| `edp_ports` | `show edp ports all` | none | high-volume | E-EDP |
 | `ports_description` | `show ports description` | none | high-volume | E-INDEX |
 | `ports_rx_errors` | `show ports rxerrors no-refresh` | none | high-volume | E-INDEX |
 | `ports_tx_errors` | `show ports txerrors no-refresh` | none | high-volume | E-INDEX |
@@ -212,6 +213,7 @@ All links are first-party Extreme Networks Switch Engine command-reference pages
 | E-PROCESS | Switch Engine v33.7.1 Command References: `show process` | `processes` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_process.shtml |
 | E-DIAGNOSTICS | Switch Engine v33.7.1 Command References: `show diagnostics` | `diagnostics` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_diagnostics.shtml |
 | E-TEMPERATURE | Switch Engine v33.7.1 Command References: `show temperature` | `temperature` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_temperature.shtml |
+| E-EDP | Switch Engine v33.7.1 User Guide: Extreme Discovery Protocol | all-port EDP selector | [Official user guide](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20User%20Guide/content/documents/Switch_Operating_Systems/Switch_Engine/User_Guide/extreme_discovery_protocol.shtml) |
 | E-FANS | Switch Engine v33.7.1 Command References: `show fans` | `fans` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_fans.shtml |
 | E-POWER | Switch Engine v33.7.1 Command References: `show power` | `power` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_power.shtml |
 | E-PORTS | Switch Engine v33.7.1 Command References: `show ports` | `ports` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_ports.shtml |

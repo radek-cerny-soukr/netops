@@ -111,6 +111,43 @@ def test_undo_create_after_another_policy_is_appended(tmp_path):
     assert list(device.policies) == [ANCHOR, SECOND, NEW]
 
 
+@pytest.mark.parametrize("identity", ["replaced", "unrecorded", "before_policy_order"])
+def test_undo_of_a_created_policy_deletes_only_the_policy_with_the_uuid_read_back(tmp_path, identity):
+    """The create journals the UUID both accounts read back. Another policy under the same ID, at the same position and
+    with the same attributes but another UUID is not the created one; a record without the UUID (journaled before the
+    binding) proves no identity, also one journaled before the plan kept the policy order (Admin 1.0.11, review r2
+    finding 1). Undo preview and undo refuse them before any write, the journal keeps the create."""
+    device = MeasuredPolicies()
+    device.policies.pop(FIRST)
+    rt = runtime(tmp_path, device)
+    created = approved(rt, device, ask("firewall-policies-create-identity", "create", NEW, BASE))
+    assert created["result"] == "confirmed", created
+    read_back = device.policies[NEW]["uuid"]
+    if identity == "replaced":
+        device.policies[NEW]["uuid"] = device._uuid()
+    else:
+        stored = rt.store.operation(created["change_id"])
+        stored.pop("fortios_object_uuid", None)
+        if identity == "before_policy_order":
+            # the shape of a 1.0.11 record: no policy order in the plan (its digest without it) and no UUID; the
+            # policy under the ID is now another one with the same attributes and position
+            stored["plan"].pop("policy_order")
+            stored["plan"]["plan_sha256"] = engine.plan_digest(stored["plan"])
+            device.policies[NEW]["uuid"] = device._uuid()
+        rt.store.save(stored)
+    snapshot, writes, records = device.snapshot(), list(device.applied_blocks), len(rt.store.records())
+    preview = execute.preview_undo(rt, created["change_id"], "remove the created policy")
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["undo_identity_mismatch"], preview
+    with pytest.raises(Rejected) as caught:
+        execute.undo(rt, created["change_id"], "remove the created policy")
+    assert caught.value.reason_codes == ["undo_identity_mismatch"]
+    assert device.snapshot() == snapshot and device.applied_blocks == writes and NEW in device.policies
+    kept = rt.store.operation(created["change_id"])
+    assert (kept["status"], kept["result"]) == ("finished", "confirmed")
+    assert len(rt.store.records()) == records
+    assert created["fortios_object_uuid"] == read_back
+
+
 def test_undo_delete_when_manual_uuid_is_disabled(tmp_path):
     device = MeasuredPolicies()
     device.manual_policy_uuid = False
@@ -131,9 +168,19 @@ def test_undo_delete_when_manual_uuid_is_disabled(tmp_path):
     assert not device.actions and not device.stitches and not device.triggers
 
 
+def test_a_policy_that_holds_a_secret_is_not_moved_and_the_secret_is_not_shown(tmp_path):
+    # a target that holds a redacted value is refused before any write
+    device = MeasuredPolicies()
+    device.policies[FIRST] = dict(device.policies[FIRST], psksecret="ENC test-secret-marker")
+    preview = execute.preview(runtime(tmp_path, device), "lab", ask("firewall-policies-move", "move",
+                                                                    changes={"after": SECOND}))
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["fortios_redacted_in_plan"], preview
+    assert "test-secret-marker" not in str(preview)
+
+
 def test_move_keeps_opaque_attributes_and_rejects_order_drift(tmp_path):
     device = MeasuredPolicies()
-    original = dict(device.policies[FIRST], **{"srcaddr6": "literal-v6", "psksecret": "ENC test-secret-marker"})
+    original = dict(device.policies[FIRST], **{"srcaddr6": "literal-v6"})
     device.policies[FIRST] = original.copy()
     rt = runtime(tmp_path, device)
     req = ask("firewall-policies-move", "move", changes={"after": SECOND})
@@ -265,3 +312,43 @@ def test_enabling_a_staged_policy_ahead_of_protected_policy_is_refused(tmp_path,
         result = execute.preview(rt, "lab", ask("firewall-policies-protected-publish", "update", changes={"status": "enable"}, impact=True))
     assert result["result"] == "rejected" and "protected policy" in " ".join(result["reasons"])
     assert device.applied_blocks == writes
+
+
+def without_uuid(text, key):
+    """The answer without the uuid line of the policy key (a device answer that names no identity)."""
+    kept, current = [], None
+    for line in text.split("\n"):
+        words = line.split()
+        if words[:1] == ["edit"]:
+            current = words[1].strip('"')
+        elif words[:1] == ["next"]:
+            current = None
+        if current == key and words[:2] == ["set", "uuid"]:
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+class UuidUnread(MeasuredPolicies):
+    """Neither account reads the UUID of the new policy NEW."""
+
+    def snapshot(self):
+        return without_uuid(super().snapshot(), NEW)
+
+    def check_query(self, command):
+        return without_uuid(super().check_query(command), NEW)
+
+
+def test_a_create_whose_uuid_neither_account_reads_is_never_confirmed(tmp_path):
+    """Review r2 finding 1: two missing UUIDs are no identity. A create whose UUID the write account and the check
+    account both fail to read is refused by the check identity, never confirmed, and the safeguard returns it, so no
+    undo exists that could delete a policy it cannot identify."""
+    device = UuidUnread()
+    device.policies.pop(FIRST)
+    rt = runtime(tmp_path, device)
+    record = approved(rt, device, ask("firewall-policies-create-unread", "create", NEW, BASE))
+    names = [step["step"] for step in record["steps"]]
+    assert record["result"] == "reverted" and "check_identity_failed" in names, names
+    assert "fortios_object_uuid" not in record and NEW not in device.policies
+    with pytest.raises(Rejected, match="only a confirmed operation"):
+        execute.preview_undo(rt, record["change_id"], "remove the created policy")

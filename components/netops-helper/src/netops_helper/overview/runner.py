@@ -21,6 +21,10 @@ class Budget:
         self.deadline = deadline
         self.end = deadline
         self.cancelled = cancelled
+        self.sessions = 0
+        # Whether a client disconnect also stops a running SSH read or Fortinet session in Core. network_overview
+        # keeps its reads running to the deadline; the planned reads of the history and backup tools stop them.
+        self.cancel_io = False
 
     def remaining(self):
         seconds = self.end - time.monotonic()
@@ -117,8 +121,9 @@ def _read(auth, spec, budget, scope, *, identity=False):
                 elif reason in {"vdom_unverified", fortios_vdom.VDOM_ADMIN_GLOBAL}:
                     reason = "policy_scope"
         budget.remaining()
-    except engine._ProductIdentityError:
-        reason = "identity_unverified"
+    except engine._ProductIdentityError as exc:
+        # A refused identity command is a permission diagnosis of the identity read; the target stays unverified.
+        reason = "permission_denied" if identity and exc.reason == "identity_refused" else "identity_unverified"
     except PolicyScopeError:
         reason = "policy_scope"
     except wifi_rest.RestError as exc:
@@ -162,13 +167,22 @@ def _selected_steps(row, specs):
         yield spec, step["reason"], step.get("retry_after_seconds")
 
 
-def _run_reads(auth, steps, budget):
+def _run_reads(auth, overview_scope, steps, budget):
     answers = {}
     scope = {}
+    optical_ports = None
     with engine._overview_transport(auth, budget) as reader:
         identity = None
         lost = None
         for index, (spec, reason, retry) in enumerate(steps):
+            if overview_scope.platform == "extreme_exos" and spec.query == "interface_transceiver":
+                from .exos import optical_ports_after_identity
+
+                if optical_ports is None:
+                    optical_ports = iter(optical_ports_after_identity(overview_scope, answers))
+                # Each authorized slot still costs one command. The catalogue validates each selected
+                # interface against the same enrollment again before the engine sends it.
+                spec = replace(spec, parameters={"interface": next(optical_ports)})
             if reason is None:
                 try:
                     budget.begin_read()
@@ -177,7 +191,7 @@ def _run_reads(auth, steps, budget):
             if reason is None and any(answers[key].status not in {"ok", "empty"} for key in spec.requires):
                 reason = next((answers[key].reason for key in spec.requires if answers[key].reason), "unparsed")
             if reason is None and index > 0:
-                if identity.reason == "identity_unverified":
+                if identity.reason in {"identity_unverified", "permission_denied"}:
                     reason = "identity_unverified"
                 elif spec.transport == "ssh":
                     reason = identity.reason or lost or ("policy_scope" if scope.get("refused") else None)
@@ -235,11 +249,6 @@ def _findings(row, reads):
     evaluate(row)
     for index, child in enumerate(row["managed"] or []):
         evaluate(child, f"managed[{index}].")
-    firmware = row.get("firmware_support")
-    if isinstance(firmware, dict) and firmware.get("status") in {"untested", "unknown"}:
-        identity = next(iter(reads.values()), None)
-        if identity is not None and identity.status == "ok":
-            add("firmware_untested", "info", "firmware_support", [identity.spec.id])
     return findings
 
 
@@ -322,8 +331,9 @@ def _answered(reads, answered, incomplete):
         if read.reason == "unparsed" and read.text is not None and key not in incomplete:
             reads[key] = replace(read, status="empty", reason=None if answer == "empty" else "not_applicable")
     for key, read in reads.items():
-        # A step skipped because its prerequisite was unparsed inherits the recognized answer.
-        if (read.status == "not_run" and read.reason == "unparsed" and read.spec.requires
+        # An inapplicable prerequisite makes a skipped dependent read inapplicable even under a tight budget.
+        if (read.status == "not_run" and read.reason in {"unparsed", "read_limit", "rate_limited", "timeout"}
+                and read.spec.requires
                 and all(reads[required].reason == "not_applicable" for required in read.spec.requires)):
             reads[key] = replace(read, reason="not_applicable")
 
@@ -331,7 +341,7 @@ def _answered(reads, answered, incomplete):
 def _assemble(auth, scope, module, steps, budget):
     row = model.blank_device(auth.alias, scope.platform)
     attempt_start = time.monotonic()
-    reads = _run_reads(auth, steps, budget)
+    reads = _run_reads(auth, scope, steps, budget)
     attempted = [item for item in reads.values() if item.observed_at is not None]
     if attempted:
         row["duration_ms"] = max(0, int(1000 * (time.monotonic() - attempt_start)))
@@ -372,10 +382,45 @@ def _assemble(auth, scope, module, steps, budget):
                 entry = model.missing(field, answer.reason, **details)
                 if entry not in row["missing"]:
                     row["missing"].append(entry)
+    _unexplained_nulls(row, reads)
     if not (any(entry["reason"] != "not_applicable" for entry in row["missing"])
             or any(child.get("status") != "complete" for child in row["managed"] or [])):
         row["status"] = "complete"
     return row
+
+
+def _field_value(row, field):
+    value = row
+    for part in field.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
+
+
+def _unexplained_nulls(row, reads):
+    """A field a planned read declares stays null only with a stated cause.
+
+    The frame records the reason of every read that did not answer; an adapter explains what it could not fill.
+    A declared field that is still null after a read answered with data gets `unparsed`, so the row is not
+    complete. A valid answer without data (`empty`) and optional values inside a field (for example
+    `cpu.sample_seconds`, not declared by any read) keep their null.
+    """
+    covered = [entry["field"] for entry in row["missing"]]
+    if "device" in covered:
+        return
+    for answer in reads.values():
+        if answer.reason is not None or answer.status not in {"ok", "incomplete"}:
+            continue
+        for field in answer.spec.fields:
+            if field.split(".", 1)[0] not in model.FACT_FIELDS or _field_value(row, field) is not None:
+                continue
+            related = ("version",) if field == "firmware_support" else ()
+            if any(entry == field or entry in related or entry.startswith(field + ".")
+                   or field.startswith(entry + ".") for entry in covered):
+                continue
+            row["missing"].append(model.missing(field, "unparsed", read_id=answer.spec.id))
+            covered.append(field)
 
 
 _LANES = {}

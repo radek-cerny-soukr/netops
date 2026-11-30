@@ -1,0 +1,22 @@
+          Mac Address Table
+------------------------------------------------------------------
+
+Vlan    Mac Address       Type        Ports      Moves   Last Move
+----    -----------       ----        -----      -----   ---------
+  10    0000.5e00.5308    DYNAMIC     Et2        1       18 days, 17:15:08 ago
+  10    0000.5e00.5302    DYNAMIC     Et1        1       7 days, 3:26:44 ago
+  10    0000.5e00.5301    DYNAMIC     Et1        1       11 days, 16:09:56 ago
+  10    0000.5e00.5303    DYNAMIC     Et3        1       11 days, 16:39:14 ago
+  10    0000.5e00.5304    DYNAMIC     Et4        1       1 day, 20:39:00 ago
+  10    0000.5e00.5305    DYNAMIC     Et5        1       18 days, 0:10:29 ago
+  20    0000.5e00.5308    DYNAMIC     Et2        17683   0:00:07 ago
+  20    0000.5e00.5304    DYNAMIC     Et4        1       1 day, 16:44:55 ago
+ 304    00e0.2b00.0001    DYNAMIC     Po104      1       1 day, 12:38:50 ago
+Total Mac Addresses for this criterion: 9
+
+          Multicast Mac Address Table
+------------------------------------------------------------------
+
+Vlan    Mac Address       Type        Ports
+----    -----------       ----        -----
+Total Mac Addresses for this criterion: 0

@@ -1,4 +1,4 @@
-"""1.0.13 A1-S: the lab FortiGate-60F 7.6.8 build3744 for the service tables (system dhcp server and its address
+"""the lab FortiGate-60F 7.6.8 build3744 for the service tables (system dhcp server and its address
 ranges, system dns, log syslogd setting) on top of fake_fortios_tables.
 
 The shape and the defaults come from the check account captures of fixtures/fortios_a1 (see PROVENANCE.md): show omits
@@ -42,7 +42,8 @@ def tables(server=True, cleartext=True, syslog=False):
     result = {
         SERVER: Table(defaults=SERVER_DEFAULTS, quoted_names=("interface", "vci-string"),
                       children=("ip-range", "reserved-address"), numeric_keys=True, order=SERVER_ORDER),
-        DNS: Table("singleton", defaults=DNS_DEFAULTS, quoted_names=("server-hostname",)),
+        # measured on FortiOS 7.6.8: show prints the search domain quoted (set domain "netops-a1.example")
+        DNS: Table("singleton", defaults=DNS_DEFAULTS, quoted_names=("server-hostname", "domain")),
         SYSLOG: Table("singleton", defaults=SYSLOG_DEFAULTS, quoted_names=("server",)),
     }
     servers = result[SERVER].objects
@@ -98,16 +99,40 @@ def omit_default_singletons(device, text):
     return text
 
 
-class FakeFortiOSA1(InterfacesMixin, FakeFortiOSTables):
+class HiddenSyslogMixin:
+    """FortiGate-60F 7.6.8 measurements on 2026-11-25 showed that disabling syslog hides its settings until it is
+    enabled again. The whole show lists the empty section unless every attribute holds its default."""
+
+    def table_lines(self, name, key=None):
+        lines = super().table_lines(name, key)
+        table = self.tables[name]
+        if name == SYSLOG and table.attrs.get("status", table.defaults["status"]) == "disable":
+            return ["config " + name, "end"]
+        return lines
+
+
+class FakeFortiOSA1(InterfacesMixin, HiddenSyslogMixin, FakeFortiOSTables):
+    # the answer of `execute dhcp lease-list` to the check account: FortiOS prints nothing without a lease; a test sets
+    # the real capture fixtures/fortios_a1/lease-list-two-servers.txt (server 7 holds 192.0.2.103)
+    lease_list = ""
+
     def __init__(self, server=True, cleartext=True, syslog=False):
         super().__init__(tables(server, cleartext, syslog))
         self.interface_rows = dict(INTERFACES)
+        self.lease_reads = 0
 
     def snapshot(self):
         return omit_default_singletons(self, self.with_interfaces(super().snapshot()))
 
+    def check_query(self, command):
+        if command == "execute dhcp lease-list":
+            self._fire()
+            self.lease_reads += 1
+            return self.lease_list
+        return super().check_query(command)
 
-class FakeFortiOSA1Webhook(InterfacesMixin, FakeFortiOSTablesWebhook):
+
+class FakeFortiOSA1Webhook(InterfacesMixin, HiddenSyslogMixin, FakeFortiOSTablesWebhook):
     def __init__(self, server=True, cleartext=True, syslog=False):
         super().__init__(tables(server, cleartext, syslog))
         self.interface_rows = dict(INTERFACES)

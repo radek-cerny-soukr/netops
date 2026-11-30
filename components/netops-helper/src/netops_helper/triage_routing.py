@@ -6,7 +6,7 @@ import re
 from .triage_health import (missing_read, SDWAN_NOT_RUNNING, Unparsed, UnsupportedPlatform, _lines, _utc,
                             firmware_fields, firmware_support, in_vdom, sdwan_health, vdom_scope)
 
-# Tested identities (startup): not a gate; another model or build runs with firmware_support "untested" and a warning.
+# Tested identities: not a gate; another model or build runs with firmware_support "untested" and a warning.
 IDENTITIES = frozenset({
     ("FortiGate-60F", "7.6.8", "3744"),
     ("FortiGate-80F", "8.0.2", "0251"),
@@ -959,10 +959,13 @@ def eos_ospf_neighbors(text):
 
 def eos_bgp_summary(text):
     """Summarize the EOS BGP peer table using the existing normalized state and counter parser."""
-    from . import tables
+    from . import normalization, tables
 
     lines = [line.strip() for line in _lines(text) if line.strip() and line.strip() != "> show ip bgp summary"]
-    inactive = len(lines) == 1 and re.fullmatch(r"% BGP (?:inactive|not active)(?: at line \d+)?", lines[0]) is not None
+    inactive = len(lines) == 1 and (
+        normalization.eos_bgp_disabled(lines[0])
+        or re.fullmatch(r"% BGP (?:inactive|not active)(?: at line \d+)?", lines[0]) is not None
+    )
     peers, unknown = ([], []) if inactive else tables.bgp_peers("\n".join(lines), "eos")
     states = {}
     for peer in peers:

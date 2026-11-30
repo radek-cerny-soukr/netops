@@ -1,0 +1,25 @@
+-----------------------------------------------------------------------------
+LLDP Port 3 detected 1 neighbor
+  Neighbor: 00:00:5E:00:53:14/00:00:5E:00:53:14, age 29 seconds
+    - Chassis ID type: MAC address (4)
+      Chassis ID     : 00:00:5E:00:53:14
+    - Port ID type: MAC address (3)
+      Port ID     : 00:00:5E:00:53:14
+    - Time To Live: 120 seconds
+    - System Name: "host06"
+    - System Description: "Ruckus R610 Multimedia Hotzone Wireless AP/SW Ver\
+                           sion: 200.15.6.212.27"
+    - System Capabilities : "Bridge, WLAN AP, Router"
+      Enabled Capabilities: "Bridge, WLAN AP"
+    - Management Address Subtype: IPv4 (1)
+      Management Address        : 192.0.2.5
+      Interface Number Subtype  : Unknown (1)
+      Interface Number          : 0
+      Object ID String          : "null"
+    - Port Description: "eth0"
+    - IEEE802.3 Link-aggregation
+      Capability/Status : Capable, Disabled (0x01)
+      Aggregated Port ID: 0 (0x00000000)
+    - IEEE802.3 MAC/PHY Configuration/Status
+      Auto-negotiation       : Supported, Enabled (0x03)
+      Operational MAU Type   : 1000BaseTFD (30)

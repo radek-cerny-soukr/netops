@@ -32,7 +32,7 @@ class OverviewRegistration(unittest.TestCase):
         self.assertEqual(names.count("network_overview"), 1)
         schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "network_overview")
         self.assertIs(schema["additionalProperties"], False)
-        self.assertEqual(set(schema["properties"]), {"targets", "groups", "after", "limit", "timeout_seconds"})
+        self.assertEqual(set(schema["properties"]), {"targets", "groups", "inventory_groups", "after", "limit", "timeout_seconds"})
 
 
 def inventory(directory, count=2):

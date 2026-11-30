@@ -55,6 +55,9 @@ FILLED = {
 }
 
 
+EXOS_HTTP_OFF = "#\n# Module thttpd configuration.\n#\ndisable web http\n"
+
+
 def complete(text, platform="fortios"):
     names = sorted({name for rule in load_catalog(platform) if not rule.check.startswith("management_")
                     for name in rule.sections})
@@ -62,8 +65,13 @@ def complete(text, platform="fortios"):
         tree = l1_fortios.parse(text)
         blocks = [FILLED.get(name, "config %s\nend\n" % name) for name in names if tree.section(name) is None]
     else:
-        modules = l1_exos.parse(text).modules
-        blocks = ["#\n# Module %s configuration.\n#\n" % name for name in names if name not in modules]
+        tree = l1_exos.parse(text)
+        blocks = ["#\n# Module %s configuration.\n#\n" % name for name in names
+                  if name not in tree.modules]
+        # A whole dump prints the thttpd module; without it and without an HTTP command the HTTP rule
+        # stays not evaluated (HTTP runs by default), so a complete file states HTTP off.
+        if "thttpd" not in tree.modules and not any(item.tokens[1:] == ("web", "http") for item in tree.active):
+            blocks.append(EXOS_HTTP_OFF)
     if blocks and text and not text.endswith("\n"):
         text += "\n"
     return text + "".join(blocks)
@@ -138,6 +146,60 @@ def test_rules_version_names_the_catalog(tmp_path, capsys):
     code, out, _ = audit(capsys, path, as_json=True)
     assert code == 0
     assert json.loads(out)["rules_version"] == expected
+
+
+def test_catalog_read_error_names_the_reason_without_the_installed_path(tmp_path, capsys, monkeypatch):
+    from netops_auditor import engine
+
+    catalogs = tmp_path / "catalog"
+    catalogs.mkdir()
+    # A real OSError of the catalog file: here its name holds a directory.
+    (catalogs / "fortios.json").mkdir()
+    monkeypatch.setattr(engine, "CATALOG_DIR", catalogs)
+    code, out, err = audit(capsys, write_config(tmp_path, clean_text()))
+    assert (code, out) == (2, "")
+    assert err == "error: cannot read catalog fortios: Is a directory\n"
+    assert str(catalogs) not in err
+
+
+def test_catalog_discovery_warning_names_the_reason_without_the_installed_path(tmp_path, caplog, monkeypatch):
+    from netops_auditor import engine
+
+    (tmp_path / "fortios.json").mkdir()
+    monkeypatch.setattr(engine, "CATALOG_DIR", tmp_path)
+    assert "fortios" not in engine.available_platforms()
+    assert "Auditor catalog fortios is unavailable: Is a directory" in caplog.text
+    assert str(tmp_path) not in caplog.text
+
+
+def test_rules_and_rules_version_come_from_one_read_of_the_catalog(tmp_path, capsys, monkeypatch):
+    from netops_auditor import engine
+
+    catalogs = tmp_path / "catalog"
+    catalogs.mkdir()
+    catalog = catalogs / "fortios.json"
+    catalog.write_bytes((CATALOG_DIR / "fortios.json").read_bytes())
+    monkeypatch.setattr(engine, "CATALOG_DIR", catalogs)
+    reads = []
+    read_bytes, read_text = Path.read_bytes, Path.read_text
+
+    def counted_bytes(path, *args, **kwargs):
+        if path == catalog:
+            reads.append("bytes")
+        return read_bytes(path, *args, **kwargs)
+
+    def counted_text(path, *args, **kwargs):
+        if path == catalog:
+            reads.append("text")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", counted_bytes)
+    monkeypatch.setattr(Path, "read_text", counted_text)
+    code, out, _ = audit(capsys, write_config(tmp_path, clean_text()), as_json=True)
+    assert code == 0
+    # A second read could hash other bytes than the rules came from.
+    assert len(reads) == 1
+    assert json.loads(out)["rules_version"].endswith(":" + hashlib.sha256(catalog.read_bytes()).hexdigest())
 
 
 def test_unreadable_configuration_is_an_error(tmp_path, capsys):
@@ -1704,11 +1766,11 @@ EXOS_SYSLOG_RULE = "exos.logging.no-syslog-target"
 
 
 def exos_clean_text():
-    return (FIXTURES / "exos_clean.conf").read_text(encoding="utf-8")
+    return (FIXTURES / "exos_clean.conf").read_text(encoding="utf-8") + EXOS_HTTP_OFF
 
 
 def exos_positive_text(rule_id):
-    return (FIXTURES / "rules" / rule_id / "positive.conf").read_text(encoding="utf-8")
+    return (FIXTURES / "rules" / rule_id / "positive.conf").read_text(encoding="utf-8") + EXOS_HTTP_OFF
 
 
 def exos_inventory(directory, config, sections=EXOS_SECTIONS, name="exos-inventory.json"):
@@ -1840,7 +1902,9 @@ def test_collect_still_refuses_a_platform_without_a_catalogue(tmp_path, capsys):
     assert "linux" in err
 
 
-def test_collect_refuses_fortiadc_before_it_loads_the_credential(tmp_path, capsys, monkeypatch):
+def test_collect_refuses_fortiadc_without_host_key_before_it_loads_the_credential(tmp_path, capsys, monkeypatch):
+    # Live FortiADC collection needs the enrolled public host key (pin-required), checked before any
+    # credential or channel is touched.
     def forbidden(*args, **kwargs):
         raise AssertionError("credential or channel touched")
 
@@ -1853,8 +1917,8 @@ def test_collect_refuses_fortiadc_before_it_loads_the_credential(tmp_path, capsy
     code, out, err = gather(capsys, inventory_path, device="adc-a", vault_path=vault_path)
     assert code == 2
     assert out == ""
-    assert "collect does not read it" in err
-    assert "run --platform fortiadc" in err
+    assert "host_key must hold the enrolled public host key" in err
+    assert "run --platform" not in err
 
 
 @pytest.mark.parametrize("command", ["migrate-store", "migrate-suppressions"])
@@ -2017,7 +2081,7 @@ def test_sarif_carries_every_finding_of_the_json_report(tmp_path, capsys, monkey
     driver = run["tool"]["driver"]
     assert driver["name"] == "netops-auditor"
     assert driver["version"] == sarif.__version__
-    assert [rule["id"] for rule in driver["rules"]] == [rule.id for rule in cli._load_rules("fortios")]
+    assert [rule["id"] for rule in driver["rules"]] == [rule.id for rule in cli._load_rules("fortios")[0]]
     expected = {(item["rule_id"], item["fingerprint"], item["line"], item["severity"]) for item in report["findings"]}
     produced = set()
     for result in run["results"]:
@@ -2051,7 +2115,7 @@ def test_sarif_marks_a_suppressed_finding(tmp_path, capsys):
 def test_sarif_severity_mapping_follows_the_catalog(tmp_path, capsys):
     path = write_config(tmp_path, dirty_text())
     run = sarif_run(capsys, sarif_args(path))["runs"][0]
-    for rule, catalog in zip(run["tool"]["driver"]["rules"], cli._load_rules("fortios")):
+    for rule, catalog in zip(run["tool"]["driver"]["rules"], cli._load_rules("fortios")[0]):
         assert rule["defaultConfiguration"]["level"] == sarif.LEVELS[catalog.severity]
         assert rule["properties"].get("security-severity") == sarif.SECURITY_SEVERITY.get(catalog.severity)
         assert "security" in rule["properties"]["tags"]
@@ -2082,7 +2146,7 @@ def write_sarif(tmp_path, capsys, name, text, device, platform="fortios"):
 def test_merge_sarif_keeps_every_result_under_one_run(tmp_path, capsys):
     first = write_sarif(tmp_path, capsys, "fw-a", dirty_text(), "fw-a")
     second = write_sarif(tmp_path, capsys, "fw-b", dirty_text(), "fw-b")
-    exos = write_sarif(tmp_path, capsys, "sw-a", (FIXTURES / "exos_clean.conf").read_text(encoding="utf-8"), "sw-a", "exos")
+    exos = write_sarif(tmp_path, capsys, "sw-a", exos_clean_text(), "sw-a", "exos")
     parts = [json.loads(path.read_text(encoding="utf-8"))["runs"][0] for path in (first, second, exos)]
     output = tmp_path / "all.sarif"
     code, out, err = invoke(capsys, ["merge-sarif", "--output", str(output), str(first), str(second), str(exos)])

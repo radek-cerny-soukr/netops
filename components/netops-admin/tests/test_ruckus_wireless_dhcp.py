@@ -1,4 +1,4 @@
-"""1.0.12 WIRELESS-DHCP (R06, R22, R23, R24): WPA2/WPA3 passphrase by vault reference or enterprise server, MAC/L3 ACL, client
+"""Wireless dhcp (R06, R22, R23, R24): WPA2/WPA3 passphrase by vault reference or enterprise server, MAC/L3 ACL, client
 isolation, client and rate limits of a Ruckus Unleashed WLAN and its DHCP relay server entries, through the common Admin
 engine, against the measured answers of the lab R610 (200.15.6.212 build 27, tests/fixtures/ruckus_wireless_dhcp).
 """
@@ -726,7 +726,7 @@ def test_the_profiles_of_wireless_dhcp_are_measured_and_exact():
     assert "WLAN_PSK_" in wlan_profile.attributes["passphrase-ref"].pattern.pattern
 
 
-def test_a_newer_firmware_is_a_warning_not_a_block(tmp_path):
+def test_a_newer_firmware_is_not_a_block(tmp_path):
     """STARTUP-1: a build outside the tested one only adds firmware_support untested; it never blocks the change."""
     target = FakeRuckus()
     original = target.query
@@ -737,4 +737,5 @@ def test_a_newer_firmware_is_a_warning_not_a_block(tmp_path):
     assert apply_approved(runtime, request())["result"] == "confirmed"
     preview = execute.preview(runtime, "ap", update(max_clients=37))
     assert preview["result"] == "ready" and preview["firmware_support"]["status"] == "untested", preview
-    assert "200.15.6.212 build 99" in preview["firmware_support"]["message"]
+    assert "200.15.6.212 build 99" in preview["firmware_support"]["device_version"]
+    assert preview["firmware_support"]["message"] is None

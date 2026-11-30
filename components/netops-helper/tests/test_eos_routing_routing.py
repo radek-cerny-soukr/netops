@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper import engine, tables
+from netops_helper import engine, normalization, tables
 from netops_helper.auth import TargetAuth, EgressPolicy
 from netops_helper.query_catalog.arista import QUERIES
 from netops_helper.read_policy import render_read_query, _validate_query_command
@@ -82,6 +82,57 @@ def test_disabled_ipv6_is_not_an_empty_success():
     result = tables.parse('arista_eos', 'route', 'ipv6_route_table', text)
     assert not result['ok'] and result['status'] == 'not_applicable'
     assert not result['coverage']['complete']
+
+
+def test_disabled_bgp_is_reported_by_both_public_readers(monkeypatch):
+    text = (REAL.parent / 'qualification_20261127' / 'bgp_summary.out').read_text()
+    version = (REAL / 'version_ro.out').read_text()
+    command = 'show ip bgp summary'
+
+    def physical(target, profile, received, **kwargs):
+        if received == 'show version':
+            return 0, version
+        assert received == command
+        return 0, text
+
+    monkeypatch.setattr(engine, '_exec_read', physical)
+    monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
+    raw = engine.ssh_read(auth(), 'arista_eos', 'bgp_summary', {}, 0, 48000)
+    assert raw['normalized']['status'] == 'not_applicable'
+    assert raw['bgp_summary']['state'] == 'not_applicable'
+    assert raw['bgp_summary']['peers'] == []
+
+    normalized = engine.switch_read(auth(), 'bgp_peer')
+    assert normalized['status'] == 'not_applicable'
+    assert normalized['records'] == []
+    assert normalized['coverage']['complete']
+
+    assert normalization.output_status(text, profile='arista_eos', command=command, rc=1) == 'transport_error'
+    assert normalization.output_status(text, profile='arista_eos', command=command + ' vrf other') == 'ok'
+
+
+def test_established_bgp_with_advertised_column_is_reported_by_both_readers(monkeypatch):
+    text = (REAL.parent / 'qualification_20261127' / 'bgp_summary_established.out').read_text()
+    version = (REAL / 'version_ro.out').read_text()
+
+    def physical(target, profile, command, **kwargs):
+        if command == 'show version':
+            return 0, version
+        assert command == 'show ip bgp summary'
+        return 0, text
+
+    monkeypatch.setattr(engine, '_exec_read', physical)
+    monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
+    raw = engine.ssh_read(auth(), 'arista_eos', 'bgp_summary', {}, 0, 48000)
+    normalized = engine.switch_read(auth(), 'bgp_peer')
+    assert normalized['status'] == 'ok' and normalized['coverage']['complete']
+    assert raw['bgp_summary']['state'] == 'ok'
+    assert raw['bgp_summary']['peers'] == normalized['records']
+    peer, = normalized['records']
+    assert (peer['remote_as'], peer['state'], peer['prefixes']) == ('65057', 'Established', 0)
+
+    mismatched_header = text.replace('PfxAdv', 'Other')
+    assert tables.bgp_peers(mismatched_header, 'eos')[0] == []
 
 
 def test_incomplete_real_ipv6_header_is_not_an_empty_table():

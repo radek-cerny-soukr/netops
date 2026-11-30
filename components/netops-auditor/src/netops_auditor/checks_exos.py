@@ -213,8 +213,10 @@ def _proven(context, section):
 # Defaults of settings that `show configuration` does not print, with the module that prints
 # a changed value. Measured as `show configuration detail` lines missing from `show
 # configuration` on ExtremeXOS 33.6.1.14 and 33.7.1.6-patch1-11 (the broadcast limit and port
-# state from the port readback) and documented by the vendor. A default applies only when the
-# collection proves that module complete; a file snapshot never has this proof.
+# state from the port readback) and documented by the vendor. A default applies when the
+# collection proves that module complete. Without collection metadata (a file, the Admin audit gate)
+# only the HTTP default applies, and only when the dump shows the whole thttpd module in the measured
+# form (_printed_to_end): it can only add a finding. The other defaults could clear one and need the proof.
 _DEFAULTS = {
     "web http": ("thttpd", "enabled"),
     "cli idle-timeout": ("cfgmgr", "enabled"),  # 20 minutes
@@ -254,12 +256,81 @@ def _has_any(tree, *prefixes):
     return any(tree.first(*prefix) is not None for prefix in prefixes)
 
 
-@_taxonomy("thttpd", "http-listener-unproven",
-           scope=lambda tree: "thttpd" in tree.modules or _has_any(tree, ("configure", "web", "http")))
+# Module order of `show configuration` on ExtremeXOS, merged from the dumps of EXOS-VM 33.6.1.14,
+# X440G2-12p-10G4 and X435-8P-4S 33.7.1.6-patch1-11: the measured headers (netops-admin
+# tests/fixtures/exos_default_http, *__module-order.txt, 2026-11-25), the anonymised golden dumps (netops-admin
+# tests/golden/exos) and the archived running configurations (netops-helper tests/fixtures/real/exos/
+# switch-config-20261118). Each of these dumps prints a subsequence of this order, each module once.
+_MODULE_ORDER = (
+    "devmgr", "vlan", "mcmgr", "otm", "fdb", "rtmgr", "policy", "aaa", "acl", "bfd", "bgp", "cfgmgr",
+    "dnsAnalytics", "dosprotect", "dot1ag", "eaps", "edp", "elrp", "ems", "epm", "erps", "esrp", "ethoam",
+    "etmon", "exsshd", "gptp", "hal", "idMgr", "ipSecurity", "ipfix", "iqagent", "isis", "lacp", "lldp", "mrp",
+    "msdp", "netDb", "netLogin", "netTools", "nodealias", "ntp", "ospf", "ospfv3", "pim", "poe", "rip", "ripng",
+    "snmpMaster", "stp", "techSupport", "telnetd", "tftpd", "thttpd", "twamp", "upm", "vmt", "vrrp", "vsm", "vpex",
+)
+_MODULE_RANK = {module: rank for rank, module in enumerate(_MODULE_ORDER)}
+# The module printed right after a module in every one of those dumps.
+_NEXT_MODULE = {"thttpd": "twamp"}
+_HEADER_LINE = re.compile(r"# Module (\S+) configuration\.\n")
+# Any comment that names a module must be a header in the printed form; anything else is not trusted.
+_HEADER_LIKE = re.compile(r"\s*#.*module", re.I)
+# The control characters that the collection refuses in an ExtremeXOS dump (collect._exos_metadata).
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _module_headers(tree):
+    """The module headers of the dump in order, or None when a line breaks the printed form."""
+    if not tree.raw or not tree.raw[-1].endswith("\n") or _CONTROL.search("".join(tree.raw)):
+        return None
+    bodies = tuple(tree.upm_bodies)
+    headers = []
+    for number, line in enumerate(tree.raw, 1):
+        if any(start <= number <= end for start, end in bodies) or not _HEADER_LIKE.match(line):
+            continue
+        header = _HEADER_LINE.fullmatch(line)
+        if header is None:
+            return None
+        headers.append(header.group(1))
+    return headers
+
+
+def _printed_to_end(tree, module):
+    """The dump shows the module printed to its end in the measured form of `show configuration`.
+
+    Every module header is an exact LF-terminated line, every module is a known one, each is printed
+    once and in the measured order, and the module is followed by the module that the measured and
+    archived dumps print after it. Anything else, a forged, repeated, reordered or unknown header or a
+    dump cut inside the module, gives no proof.
+    """
+    headers = _module_headers(tree)
+    if not headers or module not in headers or any(name not in _MODULE_RANK for name in headers):
+        return False
+    ranks = [_MODULE_RANK[name] for name in headers]
+    if any(later <= earlier for earlier, later in zip(ranks, ranks[1:])):
+        return False
+    position = headers.index(module)
+    return position + 1 < len(headers) and headers[position + 1] == _NEXT_MODULE.get(module)
+
+
+def _http_default(tree, context):
+    # The default turns the rule into a finding and never clears one, so a read without collection
+    # metadata (a file, the Admin audit gate) may take it when the dump itself shows the whole thttpd
+    # module (_printed_to_end). Measured 2026-11-25 on EXOS-VM 33.6.1.14, X440G2-12p-10G4 and X435-8P-4S
+    # 33.7.1.6: `show configuration detail` prints `enable web http` that `show configuration` omits, and
+    # `show management` reports web access enabled on TCP port 80. A collection decides by its own proof.
+    value = _default(context, "web http")
+    if value is None and context.snapshot is None and _printed_to_end(tree, _DEFAULTS["web http"][0]):
+        value = _DEFAULTS["web http"][1]
+    return value
+
+
+# HTTP runs by default and a whole dump always prints the thttpd header, so a dump without the module and
+# without an HTTP command does not show HTTP off: the rule stays in scope and not evaluated (fail closed).
+@_taxonomy("thttpd", "http-listener-unproven", scope=lambda tree: True)
 def exos_http_enabled(tree, context):
     command = _switch(tree, ("web", "http"))
     if command is None:
-        yield ("http", None, "enabled") if _default(context, "web http") == "enabled" else _missing("http")
+        yield ("http", None, "enabled") if _http_default(tree, context) == "enabled" else _missing("http")
     else:
         yield "http", command, "enabled" if command.tokens[0] == "enable" else ""
 
@@ -270,6 +341,7 @@ _IDLE_FORMS = (("cli", "idle-timeout"), ("idletimeout",))
 @_taxonomy("cfgmgr", "idle-timeout-unproven",
            scope=lambda tree: any(tree.first("configure", *form) for form in _IDLE_FORMS))
 def exos_idle_timeout(tree, context):
+    """Use cfgmgr visibility for the timer default that the normal dump omits."""
     command = _switch(tree, *_IDLE_FORMS)
     if command is None:
         enabled = _default(context, "cli idle-timeout") == "enabled"

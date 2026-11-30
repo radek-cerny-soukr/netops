@@ -242,7 +242,7 @@ def test_undo_refuses_to_delete_new_configuration_under_a_created_parent(tmp_pat
     assert preview["result"] == "rejected" and preview["reason_codes"] == ["eos_dhcp_conflict"]
 
 
-def test_untested_firmware_keeps_the_firmware_warning():
+def test_untested_firmware_keeps_the_firmware_status():
     firmware = "4.36.2F"
     text = DhcpLab().snapshot().replace(FIRMWARE, firmware)
     plan = build_plan("eos", text.encode(), change(dhcp.RELAY, TARGET), firmware=firmware)

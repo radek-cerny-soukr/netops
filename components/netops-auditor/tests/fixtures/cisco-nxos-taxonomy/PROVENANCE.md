@@ -21,3 +21,9 @@ The end-to-end replay also uses the existing baseline and
 Canaries are artificial and are inserted only inside the test.
 
 See [Cisco specifications by section](../../../docs/cisco-nxos.md#sources) for the versioned references.
+
+## Nexus 9000v 9.3(12) live capture (`nexus9000v-9.3.12/`)
+
+Read over SSH by a `network-admin` account on 2026-11-25, without any configuration change: `show-running-config.txt` (including its five trailing empty lines), `show-snmp-user.txt`, `show-user-account.txt` and `show-running-config-all-excerpts.txt` (`show running-config all` for `line vty`, the login method, `aaa authentication rejected`, `login block-for`, `system default switchport` and one bare Ethernet port, plus `show interface ... switchport`). The tests replace the collecting account name in `show-user-account.txt` with the test login. `test_nxos_notification_target_users_are_not_login_users` adds one derived row under the captured, empty inform-user table. Redaction as for the IOS capture; the `ssh key` line is removed.
+
+The read-only follow-up on 2026-11-25 again showed the separate notification-target heading with no inform users. The added inform row, role-filtered table, malformed row and trunk with a hidden mode are derived. Lockout replays use the captured default and fallback directives from `show-running-config-all-excerpts.txt`.

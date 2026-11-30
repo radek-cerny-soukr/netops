@@ -8,12 +8,13 @@ from .config_buffers import Content
 from .read_policy import SAFE_FORTIADC_OBJECT
 from .configuration import FullConfigPolicy, UnsupportedConfigurationFirmware, ConfigurationRedactionError
 
-# Tested identity (startup, decision of 2026-11-17): not a gate. Every FortiADC configuration read, triage_slb and the
+# Tested identity: not a gate. Every FortiADC configuration read, triage_slb and the
 # FortiADC diagnostics run on another model or build with firmware_support "untested" and a warning; the field
 # policy of the tested version (config-fortiadc-7.6.7.json, the only one) is the nearest policy for every build
 # and stays fail-closed: a field outside it is hidden.
 SUPPORTED = ('FortiADC-KVM', '7.6.7', '0676')
 TESTED = (SUPPORTED,)
+DEFAULTS_EXPORT_COMMAND = 'show full-configuration'
 # Top-level evidence from the FortiADC-KVM 7.6.7 show full-configuration capture. The final two blocks
 # must immediately precede the closing prompt. Partial output can still have balanced CLI syntax.
 _FULL_CAPTURE_SYSTEM = frozenset((b'config system global\n', b'config system interface\n',
@@ -159,7 +160,7 @@ def verify_identity(status):
         # Every model and build may be read since startup, so a malformed or oversized record is unreadable.
         raise ValueError('configuration identity could not be verified')
     if not identity[0].startswith(platforms.PRODUCT_HARDWARE['fortiadc']):
-        # The product kind is a real boundary (startup §2.4); the model and build are not.
+        # The product kind is a real boundary; the model and build are not.
         raise UnsupportedConfigurationFirmware('config_platform_not_supported: the device is not a FortiADC product')
     return identity, {'product': identity[0], 'version': identity[1], 'build': identity[2]}
 
@@ -204,7 +205,7 @@ def read_command(section, include_all=False, include_defaults=False):
     if section == 'all':
         if include_all is not True or type(include_defaults) is not bool:
             raise ValueError('invalid configuration section')
-        return 'show full-configuration' if include_defaults else 'show'
+        return DEFAULTS_EXPORT_COMMAND if include_defaults else 'show'
     family, _ = object_section(section)
     if include_all is not False or type(include_defaults) is not bool:
         raise ValueError('invalid configuration section')

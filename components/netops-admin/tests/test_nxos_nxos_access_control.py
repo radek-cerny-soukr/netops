@@ -322,7 +322,7 @@ def test_static_refusals_include_indirectly_protected_port(table, key, change, e
     assert fake.applied_blocks == []
 
 
-def test_untested_firmware_warns():
+def test_untested_firmware_is_planned():
     fake = ReplayAcl()
     snapshot = fake.snapshot().replace("version 9.3(12)", "version 9.3(13)")
     plan = engine.build_plan("nxos", snapshot.encode(), req(ACL, KEY4, {"rules": RULES4}, "create"))

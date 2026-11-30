@@ -86,10 +86,11 @@ LEGACY_TAXONOMY_IDS = frozenset({
 LEGACY_IDENTITIES = {
     "fortios": "efd14d5a79cc4364bd40505ccf31fbb4bc304ee01feed3b2d7917b11889a6059",
     "exos": "a07bd1e22504171a139e49973d8a672b52602a9b85c82a92af87e92fe9953e99",
-    "fortiadc": "297aee87f5092fad2b304e5e0059951bbd3d2b786ef7964db5e06f93f1b5ed55",
+    # int-a9-r4 (§54): fortiadc.scope.untested-version removed, 8 rules
+    "fortiadc": "bb9c6069dd5c44186e40d04e2dc09e8a7fc241cd0d1112a4156dd25070d6a25f",
 }
 FINAL_COUNTS = {"fortios": 43, "exos": 24, "cisco-ios": 22, "cisco-nxos": 19,
-                "arista-eos": 20, "juniper-junos": 19, "fortiadc": 9}
+                "arista-eos": 20, "juniper-junos": 19, "fortiadc": 8}
 
 
 def fixture_names(identifier):

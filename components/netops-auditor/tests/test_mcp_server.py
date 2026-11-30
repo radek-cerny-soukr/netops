@@ -582,6 +582,18 @@ def test_configure_loads_only_the_selected_catalog(audited, tmp_path, monkeypatc
         mcp_server.configure(values)
 
 
+def test_configure_reports_why_a_catalog_cannot_be_read_without_its_path(audited, tmp_path, monkeypatch):
+    from netops_auditor import engine
+
+    # A real OSError of the platform's catalog file: here the name holds a directory.
+    (tmp_path / f"{PLATFORM}.json").mkdir()
+    monkeypatch.setattr(engine, "CATALOG_DIR", tmp_path)
+    with pytest.raises(mcp_server.ConfigurationError) as error:
+        mcp_server.configure(_environment(audited))
+    assert str(error.value) == "cannot read catalog %s: Is a directory" % PLATFORM
+    assert str(tmp_path) not in str(error.value)
+
+
 def test_configure_rejects_an_unreadable_suppression_file(audited, tmp_path):
     broken = tmp_path / "broken.json"
     broken.write_text("{}", encoding="utf-8")

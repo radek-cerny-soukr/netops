@@ -4,9 +4,10 @@ import datetime
 import hashlib
 import json
 import re
+import time
 from dataclasses import dataclass
 
-from netops_admin import fortios, fortios_lease, fortios_tables
+from netops_admin import admin_accounts, fortios, fortios_lease, fortios_ntp, fortios_redact, fortios_tab_admin, fortios_tables, oneshot
 from netops_admin.errors import Rejected, StateUnreadable
 from netops_admin.profiles import find_profile
 from netops_admin.request import parse_request
@@ -22,7 +23,7 @@ class PromptSpec:
     # seconds a line may take before its prompt returns (None: access.LINE_TIMEOUT_SECONDS); Junos commits take
     # minutes
     seconds: object = None
-    # alternative anchors (1.0.12 junos port ownership: the old and the new Junos host name of a host-name change)
+    # alternative anchors (the old and the new Junos host name of a host-name change)
     anchors: tuple = ()
 
 
@@ -47,20 +48,76 @@ def clock(access) -> datetime.datetime:
     return datetime.datetime.strptime(fortios.clock_text(access.query(fortios.QUERY_CLOCK)), fortios.CLOCK_FORMAT)
 
 
-def accounts_check(access, device, snapshot_text) -> str:
-    table = access.query(fortios.QUERY_ADMINS)
-    visible = fortios.visible_admins(table)
-    expected = sorted(device.accounts) if device.accounts else [access.credential.login]
-    if visible != expected:
+def accounts_check(access, device, snapshot_text, *, tag_key=None):
+    table, raw_table = account_table(access, tag_key)
+    visible = set(fortios.visible_admins(table))
+    expected = set(device.accounts or (access.credential.login,))
+    rescue = getattr(device, "rescue_admin", None)
+    if rescue is not None:
+        expected.add(rescue["name"])
+    missing = sorted(expected - visible)
+    if rescue is not None and fortios_tab_admin.TABLE in device.opt_in:
+        if missing:
+            raise fortios_tab_admin.refuse("required administrator accounts are not visible: " + ", ".join(missing))
+    elif visible != expected:
         parts = [label + ": " + ", ".join(names) for label, names in
-                 (("not configured", sorted(set(visible) - set(expected))),
-                  ("not visible", sorted(set(expected) - set(visible)))) if names]
+                 (("not configured", sorted(visible - expected)), ("not visible", missing)) if names]
         raise Rejected(["the write account sees other administrators than the configured ones: " + "; ".join(parts)])
-    return fortios.admin_fingerprint(table, snapshot_text, immutable_profiles=("super_admin",))
+    # The fingerprint covers the entire visible inventory, including accounts outside the write scope.
+    return account_fingerprints(table, snapshot_text, tag_key=tag_key, raw_table=raw_table)
+
+
+def account_fingerprints(table, snapshot_text, *, tag_key, raw_table=None):
+    options = {"immutable_profiles": ("super_admin",)}
+    if tag_key is None:
+        return bound_fingerprint(fortios.admin_fingerprint(table, snapshot_text, **options), table)
+    accounts, trust = fortios.admin_fingerprint(table, snapshot_text, tag_key=tag_key, **options)
+    legacy = fortios.admin_fingerprint(raw_table if raw_table is not None else table, snapshot_text, **options)
+    return bound_fingerprint(accounts, table), trust, legacy
+
+
+def account_table(access, tag_key):
+    raw_query = getattr(access, "raw_query", None)
+    if tag_key is None:
+        return access.query(fortios.QUERY_ADMINS), None
+    raw = raw_query(fortios.QUERY_ADMINS) if raw_query is not None else access.query(fortios.QUERY_ADMINS)
+    return fortios_redact.public_text(raw, tag_key), raw
+
+
+def bound_fingerprint(fingerprint: str, table) -> str:
+    """the public administrator table hides the passwords; the tags of the table (its secret_digest)
+    keep a password change visible. The profile and the schema path both bind them."""
+    digest = getattr(table, "secret_digest", None)
+    if digest is None:
+        return fingerprint
+    return hashlib.sha256(json.dumps({"admins": fingerprint, "secrets": digest, "input": fortios_redact.SNAPSHOT_INPUT},
+                                     sort_keys=True).encode("ascii")).hexdigest()
+
+
+def legacy_accounts_match(access, device, snapshot_text, known, fingerprint_text=None) -> bool:
+    """Whether a baseline of Admin 1.0.13 (the fingerprint over the unredacted administrator table) still holds: the
+    raw table stays in this function, only the verdict leaves (the upgrade of the baseline, DK3)."""
+    raw = getattr(access, "raw_query", None)
+    if raw is None or not isinstance(known, str):
+        return False
+    try:
+        table = raw(fortios.QUERY_ADMINS)
+        text = snapshot_text if fingerprint_text is None else fingerprint_text(access, snapshot_text)
+        return fortios.admin_fingerprint(table, text, immutable_profiles=("super_admin",)) == known
+    except Exception:
+        return False
 
 
 def prechecks(access, device, snapshot_text, spec) -> list:
     return []
+
+
+def request_prechecks(device, request):
+    if request.table == fortios_tab_admin.TABLE and (
+        request.key not in device.accounts or not getattr(device, "rescue_admin", None)
+        or not getattr(device, "management_sources", None)
+    ):
+        raise fortios_tab_admin.refuse("the target must be a configured NetOps administrator with a rescue path")
 
 
 def manual_policy_uuid(access) -> bool:
@@ -207,25 +264,34 @@ def _webhook_preflight(access, device, snapshot_text) -> tuple:
         port = fortios.admin_sport(access.query(fortios.QUERY_GLOBAL))
     except Rejected as exc:
         reasons.extend(exc.reasons)
-    holder = next((name for name, entry in (snapshot.entries("system interface") or {}).items()
-                   if list(entry.values("ip"))[:1] == [device.address]), None)
-    return reasons, port, holder
+    holder = fortios.management_interface(snapshot, device.address)
+    return reasons, port, holder[0] if holder else None
 
 
 def plan_prechecks(access, device, plan, snapshot_text="") -> list:
+    if fortios_ntp.applies(plan):
+        fortios_ntp.clock(access.query, time.monotonic, admission=True)
+        _ntp_events(access)
     if plan["table"] in fortios.SWITCH_PORT_TABLES:
+        key = plan["key"]
+        if plan.get("oneshot") and oneshot.port_protected("fortios", key, (device.audit_policy or {}).get("protected_ports", ())):
+            raise Rejected(["the managed switch port is protected by audit policy"], reason_codes=["port_protected"])
         if snapshot_text:
             snapshot = fortios.load(snapshot_text, plan["firmware"])
+            if plan.get("oneshot"):
+                _protect_management_vlans(snapshot, device, key)
             name = fortios.write_account_profile(snapshot, access.credential.login)
             profile = (snapshot.entries("system accprofile") or {}).get(name)
             if profile is not None and profile.value("wifi", "none") in ("none", "read"):
                 raise Rejected(["the write account needs Read/Write access to WiFi & Switch Controller"],
                                reason_codes=["fortiswitch_write_permission_required"])
         plan["cycle_state"] = switch_port_preflight(access, plan)
+        if "downstream_switch" in plan["cycle_state"]:
+            plan["prechecks"].append(f"Port {key} has a downstream switch. The outage affects all devices behind it.")
     reasons = []
     if plan["table"] == fortios.ROUTE6_TABLE and fortios_tables.hooks(plan["table"]) is not None and \
             not fortios.management_ipv4(device.address, getattr(device, "check_address", None)):
-        # 1.0.13 A1-R (design A 3, rule f): IPv6 routes change only while the sessions of Admin run over IPv4
+        # IPv6 routes change only while the sessions of Admin run over IPv4
         raise Rejected(["an IPv6 static route is changed only while Admin reaches the device over IPv4 literals"
                         " (address and check_address)"], reason_codes=["fortios_route6_protected"])
     fields = plan.get("predicted", {}).get("after") or {}
@@ -235,7 +301,7 @@ def plan_prechecks(access, device, plan, snapshot_text="") -> list:
             if _nat_read(access, command, fortios.ISDB_TABLE, name) is None:
                 raise Rejected(["the named Internet Service does not exist"],
                                reason_codes=["fortios_policy_internet_service_missing"])
-    if _webhook(plan):
+    if _webhook(plan) and not plan.get("oneshot"):
         reasons.extend(_webhook_preflight(access, device, snapshot_text)[0])
         try:
             _request(plan, device)
@@ -304,13 +370,19 @@ def leftovers(access) -> list:
     return fortios.leftover_safeguards(access.query(fortios.QUERY_STITCHES))
 
 
+def _raw(access, command):
+    # the own safeguard objects (script, webhook body, header and key) are compared with the plan over
+    # the unredacted answer; the comparisons return fixed problem texts or a bool, never a value of the answer
+    return getattr(access, "raw_query", access.query)(command)
+
+
 def _answers(access, change_id: str) -> dict:
-    return {kind: access.query(command) for kind, command in fortios.safeguard_queries(change_id).items()}
+    return {kind: _raw(access, command) for kind, command in fortios.safeguard_queries(change_id).items()}
 
 
 def _webhook_answers(access, change_id: str, parts=fortios.WEBHOOK_PARTS) -> dict:
     queries = fortios.webhook_queries(change_id)
-    return {part: access.query(queries[part]) for part in parts}
+    return {part: _raw(access, queries[part]) for part in parts}
 
 
 def _install_webhook(access, record, plan, device, spec) -> list:
@@ -363,6 +435,11 @@ def safeguard_absent(access, record) -> bool:
 
 def _remove_webhook_parts(access, record, spec, parts) -> bool:
     change_id = record["change_id"]
+    renew = getattr(access, "renew_lost_session", None)
+    if renew is not None:
+        # an installation interrupted after the device issued the key closes the held session (the answer was not
+        # read): the removal of the API user, its profile and key logs in again instead of failing on the closed one
+        renew()
     try:
         answers = _webhook_answers(access, change_id, parts)
         present = [part for part in parts if not fortios.webhook_absent(change_id, answers, (part,))]
@@ -374,6 +451,17 @@ def _remove_webhook_parts(access, record, spec, parts) -> bool:
         return fortios.webhook_absent(change_id, _webhook_answers(access, change_id, parts), parts)
     except Exception:
         return False
+
+
+def cleanup_pending(record):
+    """The instruction an unknown result names when the removal of an unverified webhook safeguard failed: its API
+    user, access profile and key may remain on the device until recover removes them (None for the cli-script)."""
+    if not _webhook(record.get("plan")):
+        return None
+    names = fortios.webhook_names(record["change_id"])
+    # the audit takes at most 200 printable ASCII characters (both names have 25)
+    return ("API user %s, access profile %s and their key may remain on the device; it stays blocked: run admin"
+            " recover for this device" % (names["api-user"], names["accprofile"]))
 
 
 def revoke_token(access, record, spec):
@@ -397,6 +485,52 @@ def remove_remaining(access, record, spec) -> bool:
     return safeguard_absent(access, record)
 
 
+def _ntp_events(access):
+    try:
+        events = access.query(fortios_ntp.EVENTS)
+        if (re.search(r"(?m)^\s*\d+ logs? returned\.\s*$", events) and "--More--" not in events
+                and not fortios.cli_error("\n" + events)):
+            return events
+    except Exception:
+        pass
+    raise Rejected(["the FortiOS event log cannot be read for the NTP safeguard"],
+                   reason_codes=["fortios_service_readback_unreadable"])
+
+
+def ntp_completion_observed(access, names, scheduled, observed) -> bool:
+    # 46600 is the start event. This build has no verified completion reader yet.
+    return False
+
+
+def ntp_pending_observed(access, names) -> bool:
+    # The configured objects survive firing. A missing log entry does not prove that the one-shot is armed.
+    return False
+
+
+def safeguard_state(access, record, plan, sample) -> str:
+    """Read the state of the NTP safeguard named by this operation."""
+    scheduled = fortios_ntp.scheduled_utc(record["safeguard"], sample.zone)
+    change_id = record["change_id"]
+    names = fortios.safeguard_names(change_id)
+    try:
+        events = _ntp_events(access)
+    except Rejected:
+        return "unknown"
+    started = fortios_ntp.firing_started(events, names, scheduled, sample.utc)
+    completed = started and ntp_completion_observed(access, names, scheduled, sample.utc)
+    future = sample.utc < scheduled
+    installed = False
+    if not started and future:
+        answers = _answers(access, change_id)
+        stitch = fortios._single_entry(answers.get("stitch", ""), "system automation-stitch", names["stitch"])
+        actions = None if stitch is None else stitch.section("actions")
+        installed = (actions is not None and len(actions.entries) == 1
+                     and not fortios.safeguard_state(change_id, answers, plan["inverse"],
+                                                      record["safeguard"]["fire_at"])
+                     and ntp_pending_observed(access, names))
+    return fortios_ntp.state(installed=installed, future=future, started=started, completed=completed)
+
+
 def safeguard_disarmed(access, record) -> bool:
     names = fortios.safeguard_names(record["change_id"])
     try:
@@ -406,11 +540,9 @@ def safeguard_disarmed(access, record) -> bool:
         return False
 
 
+# FortiOS keeps a one-shot automation stitch configured after it ran: the firing is never observed, so the adapter has
+# no safeguard_fired and the settlement after expiry decides from the state of the object (execute._wait_for_proof)
 FIRING_OBSERVED = False
-
-
-def safeguard_fired(access, record) -> bool:
-    return True
 
 
 def persist(access, spec) -> bool:
@@ -470,7 +602,7 @@ def observe(access, plan, *, before=False):
 
 
 def readback_command(plan, registered) -> str:
-    """1.0.13 A1-R: show <table> (singleton), show <parent> <parent id> (nested), show <table> "<key>" (object)."""
+    """show <table> (singleton), show <parent> <parent id> (nested), show <table> "<key>" (object)."""
     if registered.readback_command is not None:
         return registered.readback_command(plan)
     if registered.kind == "singleton":
@@ -592,13 +724,57 @@ def foreign_sessions(access, device) -> int:
 
 
 def observe_clear(access, target):
-    """Every DHCP lease of the device, read with the check account (1.0.12 dhcp dns FG-37)."""
+    """Every DHCP lease of the device, read with the check account."""
     return fortios_lease.observation(access.check_query(target.read))
+
+
+def preview_leases(access, plan):
+    """The preview of a change of a DHCP address range shows the current leases of that range (a new read of the
+    lease list by the check account, only in the preview; see fortios_lease.range_leases). Returns None for any other
+    plan, else the count, which the preview reports as dhcp_leases and in one line of its prechecks."""
+    if plan.get("platform") != "fortios" or plan.get("table") != fortios_lease.RANGE_TABLE \
+            or plan.get("op") not in ("create", "update", "delete"):
+        return None
+    try:
+        text = access.check_query(fortios_lease.LIST)
+    except Exception:
+        text = None
+    count, line = fortios_lease.range_leases(plan, text)
+    plan["prechecks"].append(line)
+    return count
 
 
 TABLES = {"port-bounce": fortios.SWITCH_BOUNCE, "poe-cycle": fortios.SWITCH_POE_CYCLE}
 ACTION_CHANGES = {"port-bounce": {"status": "down"}, "poe-cycle": {"poe-status": "disable"}}
+
+
+def oneshot_plan(profile, key, before=None, *, legacy=False):
+    if profile.action == "poe-cycle":
+        off = "zero watts with either zero current or lower current while Searching"
+        if not legacy:
+            off += ", or loss of a previously observed LLDP neighbor"
+        return {
+            "action": profile.action, "primitive": "reset",
+            "steps": [{"phase": "reset", "commands": [fortios.switch_poe_reset(key, legacy=legacy)]}],
+            "criteria": {"off": off,
+                         "on": "Delivering Power with nonzero watts and current",
+                         "outage_estimate": "device-controlled power interruption plus endpoint startup",
+                         "off_seconds": 10, "pause_seconds": 0, "on_seconds": 30},
+        }
+    return {
+        "action": profile.action, "primitive": "off-on",
+        "steps": [{"phase": "off", "commands": fortios.render_update(profile, key, {"status": "down"}, [])},
+                  {"phase": "on", "commands": fortios.render_update(profile, key, {"status": "up"}, [])}],
+        "criteria": {"off": "admin down and link down" if legacy else "software admin down and link down",
+                     "on": "admin up and link up if it was up before the action",
+                     "outage_estimate": ("two-second hold plus link renegotiation" if legacy else
+                                         "FortiLink state propagation, two-second hold and link renegotiation"),
+                     "off_seconds": 10 if legacy else 20, "pause_seconds": 2, "on_seconds": 30},
+    }
+
+
 SWITCH_INFO = "diagnose switch-controller switch-info"
+SWITCH_SERIAL_LINE = re.compile(r"(?m)^[ \t]*([A-Z0-9]{12,17}):[ \t]*$")
 PORT_HEADER = re.compile(
     r"Port\(([^()\s]+)\) is HW Admin (up|down), SW Admin (up|down), line protocol is (up|down)"
 )
@@ -610,6 +786,7 @@ class SwitchPoeSample:
     status: str
     watts: str
     current_ma: int
+    lldp_neighbor: bool = False
 
     def draws_power(self):
         # The parser accepts digits and an optional decimal point. Test for exact zero at any precision.
@@ -618,8 +795,13 @@ class SwitchPoeSample:
     def delivering(self):
         return self.status == "Delivering Power" and self.draws_power() and self.current_ma > 0
 
+    def depleted(self, baseline):
+        return not self.draws_power() and (self.current_ma == 0 or (
+            self.status == "Searching" and self.current_ma < baseline.current_ma))
+
     def readback(self):
-        return {"poe": self.status, "watts": self.watts, "current_ma": self.current_ma}
+        status = self.status if self.status in ("Delivering Power", "Searching", "Disabled", "Fault") else "other"
+        return {"poe": status, "watts": self.watts, "current_ma": self.current_ma}
 
 
 def _switch_query(access, command, *, poe_key=None):
@@ -627,7 +809,7 @@ def _switch_query(access, command, *, poe_key=None):
 
     try:
         text = access.check_query(command)
-    except (AccessError, TimeoutError) as exc:
+    except (AccessError, OSError) as exc:
         if isinstance(exc, TimeoutError) or re.search(r"timed out|timeout", str(exc), re.I):
             raise Rejected(["the managed switch diagnostic timed out"], reason_codes=["fortiswitch_read_timeout"]) from None
         raise StateUnreadable(["the managed switch diagnostic could not be read"]) from None
@@ -653,7 +835,10 @@ def switch_poe_status(access, key):
         raise StateUnreadable(["the PoE diagnostic does not identify the target switch"])
     match = re.fullmatch(r"Port\(" + port[4:] + r"\)\s+Power:\s*([0-9]+(?:\.[0-9]+)?)W,\s*Power-Status:\s*(.+)",
                          lines[1]) if len(lines) > 1 else None
-    current = re.fullmatch(r"Current:\s*([0-9]+)\s*mA", lines[-1])
+    last = len(lines) - 1
+    if re.fullmatch(r"Temperature:\s*-?[0-9]+(?:\.[0-9]+)?\s+Centigrade", lines[last]):
+        last -= 1
+    current = re.fullmatch(r"Current:\s*([0-9]+)\s*mA", lines[last])
     if (not match or sum(line.startswith("Port(") for line in lines) != 1
             or not current or sum(line.startswith("Current:") for line in lines) != 1
             or not any(line.startswith("Defined Max Power:") for line in lines)):
@@ -667,6 +852,7 @@ def switch_port_status(access, key):
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     head = PORT_HEADER.fullmatch(lines[2]) if len(lines) > 2 else None
     if (not head or lines[:2] != ["Vdom: root", f"{serial}:"] or head[1] != port
+            or SWITCH_SERIAL_LINE.findall(text) != [serial]
             or sum(line.startswith("Port(") for line in lines) != 1
             or sum(line.startswith("input") for line in lines) != 1
             or sum(line.startswith("output") for line in lines) != 1
@@ -677,7 +863,7 @@ def switch_port_status(access, key):
 
 def switch_trunk_ports(access, serial):
     text = _switch_query(access, f"{SWITCH_INFO} trunk status {serial}")
-    if (not re.search(r"(?m)^" + re.escape(serial) + r":\s*$", text)
+    if (SWITCH_SERIAL_LINE.findall(text) != [serial]
             or "Switch Trunk Information," not in text):
         raise StateUnreadable(["the managed switch trunk listing is incomplete"])
     members = set(re.findall(r"(?m)^\s*(?:slave:\s*)?(port[1-9][0-9]*)[ \t]+\S", text))
@@ -688,19 +874,96 @@ def switch_trunk_ports(access, serial):
     return members
 
 
+SWITCH_HEADER = re.compile(r"(?m)^Managed Switch[ \t]*:[ \t]*([A-Z0-9]{12,17})[ \t]+\d+[ \t]*$")
+
+
 def switch_client_ports(access, serial):
     text = _switch_query(access, f"{SWITCH_INFO} mac-table {serial}")
     rows = [MAC_ROW.match(line.strip()) for line in text.splitlines() if line.strip().startswith("MAC:")]
     total = re.search(r"(?m)^Total Displayed:[ \t]*(\d+)[ \t]*\Z", text.rstrip())
     if (not total or int(total[1]) != len(rows) or not all(rows)
-            or not re.search(r"(?m)^Managed Switch\s*:[ \t]*" + re.escape(serial) + r"[ \t]+\d+[ \t]*$", text)):
+            or SWITCH_HEADER.findall(text) != [serial]):
         raise StateUnreadable(["the managed switch MAC table is incomplete"])
     return {row[1] for row in rows}
 
 
-def switch_port_preflight(access, plan):
+def _protect_management_vlans(snapshot, device, key):
+    port = snapshot.entries(fortios.SWITCH_PORT)[key]
+    vlans = {name.casefold() for field in ("vlan", "allowed-vlans", "untagged-vlans") for name in port.values(field)}
+    if not vlans:
+        return
+    protected = device.protected or {}
+    guarded = fortios.protected_interfaces(snapshot, protected)
+    zones = guarded | {name.casefold() for name in protected.get("system zone", ())}
+    for name, zone in (snapshot.entries("system zone") or {}).items():
+        if name.casefold() in zones:
+            guarded.update(member.casefold() for member in zone.values("interface"))
+    addresses = {address for address in (device.address, device.check_address) if address}
+    admin_protocols = {"ssh", "https", "http", "telnet"}
+    for name, node in (snapshot.entries("system interface") or {}).items():
+        ipv6 = node.section("ipv6")
+        if (admin_protocols.intersection(node.values("allowaccess"))
+                or any(addresses.intersection(node.values(field)[:1]) for field in ("ip", "management-ip"))
+                or (ipv6 is not None and admin_protocols.intersection(ipv6.values("ip6-allowaccess"))
+                    and fortios.interface_networks6(node))):
+            guarded.add(name.casefold())
+    if vlans & guarded:
+        raise Rejected(["the port carries a management VLAN"], reason_codes=["port_management_vlan"])
+
+
+WTP_HEADER = re.compile(r"(?m)^WTP:[ \t]+(" + fortios.WTP_SERIAL.pattern +
+                        r")[ \t]+(?:\d+-\S+:\d+|N/A)[ \t]*$")
+WTP_LLDP = re.compile(r"(?m)^ {2}LLDP[ \t]*:[ \t]*enabled \(total 1\)[ \t]*\n"
+                      r"((?: {4}[^\n]+\n?)*)")
+WTP_MAC = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", re.IGNORECASE)
+
+
+def _wtp_field(text, key):
+    values = re.findall(r"(?m)^ {4}" + re.escape(key) + r"[ \t]*:[ \t]*(\S+)[ \t]*$", text)
+    return values[0] if len(values) == 1 else None
+
+
+def _managed_ap(access, serial, port, neighbor, port_id):
+    try:
+        text = _switch_query(access, "get wireless-controller wtp-status").replace("\r\n", "\n")
+    except Rejected:
+        return None
+    sections = WTP_HEADER.split(text)
+    if sections[0].strip() or len(sections) != 1 + 2 * len(re.findall(r"(?m)^WTP:", text)):
+        return None
+    matches = []
+    for ap, body in zip(sections[1::2], sections[2::2]):
+        mac = _wtp_field(body, "board-mac")
+        if neighbor == ap or (mac and WTP_MAC.fullmatch(mac) and mac != "00:00:00:00:00:00"
+                              and port_id.casefold() == mac.casefold()):
+            matches.append((ap, body))
+    if len(matches) != 1:
+        return None
+    ap, body = matches[0]
+    peer = WTP_LLDP.findall(body)
+    if (_wtp_field(body, "wtp-id") == ap and _wtp_field(body, "vdom") == "root"
+            and _wtp_field(body, "connection-state") == "Connected" and len(peer) == 1
+            and _wtp_field(peer[0], "sys name") == serial and _wtp_field(peer[0], "port id") == port):
+        return ap
+    return None
+
+
+def _switch_lldp_row(access, serial, port):
+    text = _switch_query(access, f"{SWITCH_INFO} lldp neighbors-summary {serial}")
+    rows = [re.split(r"\s{2,}", line.strip()) for line in text.splitlines()
+            if line.strip().split(maxsplit=1)[:1] == [port]]
+    if (len(rows) != 1 or len(rows[0]) != 7 or rows[0][1] not in {"Up", "Down"}
+            or not re.fullmatch(r"\d+|-", rows[0][3])
+            or not re.fullmatch(r"[RBTCWPSO]+|-", rows[0][4])
+            or SWITCH_HEADER.findall(text) != [serial]):
+        raise StateUnreadable(["managed switch LLDP does not identify the requested port"])
+    return rows[0]
+
+
+def switch_port_preflight(access, plan, *, state=None):
     serial, port = plan["key"].split(":")
-    state = switch_port_status(access, plan["key"])
+    if state is None:
+        state = switch_port_status(access, plan["key"])
     if state["admin"] != plan["predicted"]["before"].get("status", "up"):
         raise StateUnreadable(["managed switch configuration and software admin state disagree"])
     if port in switch_trunk_ports(access, serial):
@@ -718,17 +981,24 @@ def switch_port_preflight(access, plan):
         raise Rejected(["changing an active managed switch port requires endpoint_impact naming the port key"],
                        reason_codes=["endpoint_impact_required"])
     if state["link"] == "up":
-        text = _switch_query(access, f"{SWITCH_INFO} lldp neighbors-summary {serial}")
-        rows = [re.split(r"\s{2,}", line.strip()) for line in text.splitlines()
-                if line.strip().split(maxsplit=1)[:1] == [port]]
-        if (len(rows) != 1 or len(rows[0]) != 7 or rows[0][1] != "Up"
-                or not re.fullmatch(r"\d+|-", rows[0][3])
-                or not re.fullmatch(r"[RBTCWPSO]+|-", rows[0][4])
-                or not re.search(r"(?m)^Managed Switch\s*:[ \t]*" + re.escape(serial) + r"[ \t]+\d+[ \t]*$", text)):
+        row = _switch_lldp_row(access, serial, port)
+        if row[1] != "Up":
             raise StateUnreadable(["managed switch LLDP does not identify the active port"])
         # Device names may contain spaces. The last four columns are TTL, capability, MED type and port ID.
-        if "B" in rows[0][4] or rows[0][5] == "Network":
-            raise Rejected(["the port has a bridge or network infrastructure neighbor"], reason_codes=["port_protected"])
+        _, _, neighbor, _, capabilities, med_type, port_id = row
+        if "B" in capabilities or med_type == "Network":
+            managed_ap = (_managed_ap(access, serial, port, neighbor, port_id)
+                          if cycle and "W" in capabilities else None)
+            if managed_ap is not None:
+                state["managed_ap"] = managed_ap
+            elif plan.get("oneshot"):
+                # A downstream switch: the one-shot action runs with endpoint_impact naming the port (checked above).
+                # The FortiLink summary has a device name and port ID, but no chassis ID, so the plan binds the
+                # observed name and port ID and the return is verified by the link or PoE state.
+                state["downstream_switch"] = "%s %s" % (neighbor, port_id)
+            else:
+                raise Rejected(["the port has a bridge or network infrastructure neighbor without confirmed chassis identity"],
+                               reason_codes=["port_protected"])
     return state
 
 
@@ -756,7 +1026,7 @@ def apply(runtime, device, action, cycle_request, *, expected_plan_sha256=None):
                                   action=action, expected_plan=expected)
 
 
-def wait_switch_state(runtime, access, key, accept, deadline, *, read=switch_port_status):
+def wait_switch_state(runtime, access, key, accept, deadline, *, read=switch_port_status, strict_deadline=False):
     while runtime.monotonic() < deadline:
         saved_limit = getattr(access, "read_seconds", None)
         access.read_seconds = max(1, min(5, deadline - runtime.monotonic()))
@@ -764,13 +1034,199 @@ def wait_switch_state(runtime, access, key, accept, deadline, *, read=switch_por
             state = read(access, key)
         finally:
             access.read_seconds = saved_limit
-        if accept(state):
+        if accept(state) and (not strict_deadline or runtime.monotonic() <= deadline):
             return state
         if runtime.monotonic() + 1 < deadline:
             runtime.sleep(1)
         else:
             break
     raise StateUnreadable(["the managed switch did not reach the requested port state"])
+
+
+def oneshot_prepare(access, plan):
+    if plan["oneshot"]["primitive"] != "reset":
+        return switch_port_status(access, plan["key"])
+    if switch_port_preflight(access, plan) != plan["cycle_state"]:
+        raise Rejected(["the port state changed after preflight"], reason_codes=["plan_changed"])
+    sample = switch_poe_status(access, plan["key"])
+    if not sample.delivering():
+        raise Rejected(["the port is no longer delivering power"], reason_codes=["poe_device_not_powered"])
+    if plan["cycle_state"]["link"] == "up":
+        row = _switch_lldp_row(access, *plan["key"].split(":"))
+        if row[1] == "Up" and row[2] != "-" and row[3].isdigit() and int(row[3]) > 0 and row[6] != "-":
+            return SwitchPoeSample(sample.status, sample.watts, sample.current_ma, lldp_neighbor=True)
+    return sample
+
+
+def oneshot_baseline(plan, baseline):
+    if plan["oneshot"]["primitive"] != "reset":
+        return baseline
+    state = {**plan["cycle_state"], **baseline.readback()}
+    if baseline.lldp_neighbor:
+        state["lldp"] = "present"
+    return state
+
+
+def oneshot_send(access, commands, spec):
+    from netops_admin.access import DeviceAccess
+
+    line = -1
+    # The preceding FortiOS lines enter the existing management, switch and port scopes.
+    write_line = next(index for index, command in enumerate(commands)
+                      if command.lstrip().startswith(("set status ", fortios.SWITCH_POE_RESET,
+                                                       fortios.LEGACY_SWITCH_POE_RESET)))
+
+    def before_line():
+        nonlocal line
+        if previous is not None and not previous():
+            return False
+        line += 1
+        return True
+
+    transport = isinstance(access, DeviceAccess)
+    if transport:
+        previous = access.line_guard
+        access.line_guard = before_line
+    try:
+        if access.apply(commands, spec) != len(commands):
+            raise StateUnreadable(["the switch command was not acknowledged"])
+    except Exception:
+        if transport and line < write_line:
+            raise oneshot.NotSent from None
+        raise
+    finally:
+        if transport:
+            access.line_guard = previous
+
+
+def _bounce_restored(state, plan):
+    return state["admin"] == "up" and (plan["cycle_state"]["link"] == "down" or state["link"] == "up")
+
+
+def _bounce_down(state):
+    return state["admin"] == "down" and state["link"] == "down"
+
+
+def _wait_bounce(runtime, access, key, accept, seconds, samples):
+    started = runtime.monotonic()
+    deadline = started + seconds
+    saved_limit = getattr(access, "read_seconds", None)
+    try:
+        while (remaining := deadline - runtime.monotonic()) > 0:
+            access.read_seconds = min(5, remaining)
+            try:
+                state = switch_port_status(access, key)
+            except Rejected:
+                state = {"admin": None, "link": None}
+            observed_at = runtime.monotonic()
+            if state["admin"] is None:
+                outcome = "unreadable"
+            elif observed_at > deadline:
+                outcome = "late"
+            else:
+                outcome = "accepted" if accept(state) else "not_matched"
+            samples.append({"elapsed_ms": round((observed_at - started) * 1000), **state, "outcome": outcome})
+            if outcome == "accepted":
+                return state
+            if observed_at + 1 >= deadline:
+                break
+            runtime.sleep(1)
+    finally:
+        access.read_seconds = saved_limit
+    return None
+
+
+def _poe_interruption(runtime, access, key, baseline, deadline):
+    serial, port = key.split(":")
+    original_limit = getattr(access, "read_seconds", None)
+    try:
+        while (remaining := deadline - runtime.monotonic()) > 0:
+            access.read_seconds = min(2, remaining)
+            try:
+                sample = switch_poe_status(access, key)
+                if sample.depleted(baseline) and runtime.monotonic() <= deadline:
+                    return sample.readback()
+            except Rejected:
+                pass
+            remaining = deadline - runtime.monotonic()
+            if baseline.lldp_neighbor and remaining > 0:
+                access.read_seconds = min(2, remaining)
+                try:
+                    row = _switch_lldp_row(access, serial, port)
+                    if row[2:] == ["-"] * 5 and runtime.monotonic() <= deadline:
+                        return {"lldp": "absent"}
+                except Rejected:
+                    pass
+            if runtime.monotonic() + 0.25 >= deadline:
+                break
+            runtime.sleep(0.25)
+    finally:
+        access.read_seconds = original_limit
+    raise StateUnreadable(["neither a power drop nor an LLDP neighbor loss was observed in the sampling window"])
+
+
+def oneshot_wait(runtime, access, plan, baseline, side, *, samples=None):
+    down = side == "down"
+    criteria = plan["oneshot"]["criteria"]
+    seconds = criteria["off_seconds" if down else "on_seconds"]
+    key = plan["key"]
+    if plan["oneshot"]["primitive"] == "reset":
+        deadline = runtime.monotonic() + seconds
+        if down:
+            return _poe_interruption(runtime, access, key, baseline, deadline)
+        return wait_switch_state(runtime, access, key, SwitchPoeSample.delivering, deadline, read=switch_poe_status,
+                                 strict_deadline=True).readback()
+    accept = _bounce_down if down else lambda state: _bounce_restored(state, plan)
+    return _wait_bounce(runtime, access, key, accept, seconds, samples if samples is not None else [])
+
+
+def oneshot_readback(access, plan):
+    readback = {"admin": None, "link": None, "poe": None, "watts": None, "current_ma": None}
+    if access is not None:
+        try:
+            readback.update(switch_port_status(access, plan["key"]))
+        except Exception:
+            pass
+        if plan["oneshot"]["primitive"] == "reset":
+            try:
+                readback.update(switch_poe_status(access, plan["key"]).readback())
+            except Exception:
+                pass
+    return readback
+
+
+def oneshot_recovered(access, plan, cycle):
+    try:
+        before, down, after = (cycle[side] for side in ("before", "down", "after"))
+        if plan["oneshot"]["primitive"] == "reset":
+            baseline, restored = (SwitchPoeSample(s["poe"], s["watts"], s["current_ma"]) for s in (before, after))
+            interrupted = before.get("lldp") == "present" if down == {"lldp": "absent"} else (
+                SwitchPoeSample(down["poe"], down["watts"], down["current_ma"]).depleted(baseline))
+            return (baseline.delivering() and interrupted and restored.delivering()
+                    and switch_poe_status(access, plan["key"]).delivering())
+        return (before == plan["cycle_state"] and _bounce_down(down)
+                and _bounce_restored(after, plan) and _bounce_restored(switch_port_status(access, plan["key"]), plan))
+    except Exception:
+        return False
+
+
+def oneshot_restored(access, plan, cycle, *, since_on=None):
+    if plan["oneshot"]["primitive"] == "reset":
+        return switch_poe_status(access, plan["key"]).delivering()
+    return _bounce_restored(switch_port_status(access, plan["key"]), plan)
+
+
+def oneshot_recovery_instruction(plan):
+    if plan["oneshot"]["primitive"] == "reset":
+        return ("Inspect the port and powered endpoint. Preview any configuration repair with the managed-switch-port "
+                "profile." if not fortios.webhook_firmware(plan.get("firmware"))
+                else "Inspect the port and powered endpoint. The managed-switch-port profile is refused on this "
+                     "firmware; a device administrator repairs the PoE configuration on the console.")
+    if fortios.webhook_firmware(plan.get("firmware")):
+        # 8.0.1+ refuses the managed-switch-port profile (no REST inverse), so only the console remains
+        return ("Inspect the port. Restore status up from the device console if needed. "
+                "The managed-switch-port profile is refused.")
+    return "Inspect the port. To restore status up, preview the managed-switch-port profile or use the console."
 
 
 def run_switch_cycle(runtime, adapter, access, record, plan, device, due):
@@ -806,8 +1262,7 @@ def run_switch_cycle(runtime, adapter, access, record, plan, device, due):
         if poe:
             depleted = wait_switch_state(
                 runtime, access, key,
-                lambda sample: not sample.draws_power() and (sample.current_ma == 0 or (
-                    sample.status == "Searching" and sample.current_ma < baseline.current_ma)),
+                lambda sample: sample.depleted(baseline),
                 min(deadline - 2, runtime.monotonic() + 10), read=switch_poe_status,
             )
             off = depleted.readback()
@@ -835,8 +1290,8 @@ def run_switch_cycle(runtime, adapter, access, record, plan, device, due):
         snapshot = access.snapshot()
         unchanged = engine.verify(plan, snapshot.encode("utf-8"), expect="before")["result"] == "match"
         independent = engine.observed_state(plan, observe(access, plan)) == plan["predicted"]["before"]
-        accounts = accounts_check(access, device, snapshot)
-        if not unchanged or not independent or accounts != record["accounts"]:
+        accounts = admin_accounts.observe(runtime, adapter, access, device, snapshot)
+        if not unchanged or not independent or not admin_accounts.match(record, accounts):
             raise StateUnreadable(["the managed switch configuration did not return exactly"])
     except Exception as exc:
         execute._step(runtime, record, "cycle_return_unverified", type(exc).__name__)
@@ -852,3 +1307,67 @@ def run_switch_cycle(runtime, adapter, access, record, plan, device, due):
     if not execute._persist(runtime, adapter, access, record):
         reason = "not persisted"
     return execute._finish(runtime, record, result, reason)
+
+
+LEGACY_RESULTS = ("match", "mismatch", "unreadable")
+
+
+def legacy_match(access, plan, expect, *, allow_legacy_poe_reset=False) -> dict:
+    """a FortiOS record of Admin 1.0.13 (its plan has no snapshot_input) hashed the unredacted snapshot.
+    In the held session the raw show stays in this function; the old comparison runs over it and only the verdict
+    ``{"result": match | mismatch | unreadable}`` with the identity evidence (uuid warnings, the object UUID) leaves -
+    no snapshot_sha256, no difference and no text of an exception. The identity conditions are decided by the
+    callers exactly as for a plan of 1.0.14 (recover, the return check of a policy, the undo)."""
+    from netops_admin import engine
+
+    raw = getattr(access, "raw_snapshot", None)
+    if raw is None:
+        return {"result": "unreadable"}
+    try:
+        text = raw()
+    except Exception:
+        return {"result": "unreadable"}
+    return engine._legacy_compare(plan, text, expect, allow_legacy_poe_reset=allow_legacy_poe_reset)
+
+
+def snapshot_for_audit(access):
+    reader = getattr(access, "snapshot_for_audit", None)
+    return reader() if reader is not None else (access.snapshot(), None)
+
+
+def _audit_read_refused(kind):
+    code = "fortios_audit_snapshot_mismatch"
+    return Rejected(["the audit gate could not read the configuration of this plan unredacted (%s)" % kind],
+                    reason_codes=[code], reason_details=[{"code": code, "class": kind}])
+
+
+def audit_source(access, public_text, text=None):
+    """Bind the input for the audit to the plan's public configuration and keyed secret digest."""
+    raw = getattr(access, "raw_snapshot", None)
+    digest = getattr(public_text, "secret_digest", None)
+    if digest is None:
+        # a read without a key (a simulated device, a plain text): the gate evaluates the text it was given
+        return None
+    if text is None:
+        try:
+            text = raw() if raw is not None else None
+        except Exception:
+            raise _audit_read_refused("read unavailable") from None
+        if text is None:
+            raise _audit_read_refused("read unavailable")
+    if isinstance(text, fortios_redact.Public):
+        raise _audit_read_refused("redaction failed")
+    try:
+        # the firmware of the plan read (its header, or the identity of a schema session for a composed read)
+        public = fortios_redact.public_text(text, getattr(access, "secret_tag_key", None),
+                                            getattr(public_text, "firmware", None))
+    except Exception:
+        raise _audit_read_refused("redaction failed") from None
+    differences = []
+    if public != public_text:
+        differences.append("public configuration")
+    if public.secret_digest != digest:
+        differences.append("secret attributes")
+    if differences:
+        raise _audit_read_refused(" and ".join(differences))
+    return text

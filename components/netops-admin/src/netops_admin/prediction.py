@@ -39,6 +39,8 @@ def audited(text, plan):
 
 
 def snapshot_after(text, plan):
+    if plan.get("oneshot"):
+        return text
     from netops_admin import schema_runtime
     if schema_runtime.is_plan(plan):
         return schema_runtime.snapshot_after(text, plan)
@@ -61,8 +63,11 @@ def snapshot_after(text, plan):
             registered.predict(tree, plan)
             return text.splitlines()[0] + "\n" + "\n".join(fortios_text(tree)) + "\n"
         if singleton:
-            # 1.0.13 A1-R: the section of a singleton holds the attributes itself (key "-"), as rest_digest and readback
+            # the section of a singleton holds the attributes itself (key "-"), as rest_digest and readback; a
+            # singleton the whole show omits at its defaults gets its section for the change from the defaults
             section = tree.section(table)
+            if section is None and registered.omitted_at_defaults:
+                section = tree.sub.setdefault(table, l1_fortios.Node((table,), 0))
         elif table in fortios.NESTED:
             parent_table, child_table = fortios.NESTED[table]
             parent_key, key = fortios.split_nested(table, key)
@@ -95,6 +100,9 @@ def snapshot_after(text, plan):
                 attribute = profile.attributes[name]
                 tokens = (value,) if attribute.type == "text" else tuple(list_items(attribute, value, profile.platform))
                 entry.attrs[name] = l1_fortios.Attr(tokens, 0)
+            if singleton and registered.omitted_at_defaults and not (entry.attrs or entry.sub or entry.entries):
+                # back at the defaults, the whole show omits the section again
+                tree.sub.pop(table, None)
         if "policy_order" in plan:
             section.entries = {item: section.entries[item] for item in plan["policy_order"]["after"]}
         return text.splitlines()[0] + "\n" + "\n".join(fortios_text(tree)) + "\n"

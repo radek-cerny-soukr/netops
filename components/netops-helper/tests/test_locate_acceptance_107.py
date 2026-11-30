@@ -6,7 +6,7 @@ The seven nodes answer with their anonymised CLI output of that day (`lab_endpoi
 the VLAN 10 subnet became 192.0.2.0/24 with the host octets kept); identity comes from the earlier captures of
 the same images. Every switch is also a router and every locate query plus the interface address query is enabled.
 
-IT case (finding N3): FortiGate 80F with two FortiSwitches ran into the 60 s worker deadline (AP address:
+Second case: FortiGate 80F with two FortiSwitches ran into the 60 s worker deadline (AP address:
 12 reads, FortiSwitch MAC: 11 reads) and called the FortiAP port (LLDP `B,W,R,S`) transit. The FortiSwitch
 MAC/LLDP/port/VLAN captures of the same FortiGate are byte-for-byte the structure of the acceptance day; the ARP
 cache is the acceptance capture (AP 203.0.113.250 with MAC ...:02; the second switch ...:08).
@@ -167,7 +167,7 @@ def test_an_unknown_mac_reads_no_interface_addresses(lab):
     assert address_reads(calls) == [] and r['reads'] == len(calls) == 10
 
 
-# --- IT case: FortiGate with two FortiSwitches ------------------------------------------------------------
+# --- second case: FortiGate with two FortiSwitches -------------------------------------------------------
 
 def forti_outputs():
     blocks = (FORTI / 'managed_switch_mac_all.txt').read_text().split('Managed Switch :')

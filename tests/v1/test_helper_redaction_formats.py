@@ -2,7 +2,6 @@ import json
 import re
 import subprocess
 import sys
-import time
 import unittest
 from pathlib import Path
 
@@ -229,21 +228,20 @@ class RefusalLinearTime(unittest.TestCase):
             pattern = engine._CLI_REFUSALS[platform]
             text = head + " " * 400_000 + "\rX\n"
             with self.subTest(platform=platform, head=head):
-                start = time.perf_counter()
+                # Hard stop only: quadratic matching of 400000 spaces needs minutes on any machine,
+                # linear matching milliseconds. Nothing is timed.
                 subprocess.run([sys.executable, "-I", "-c", SEARCH, pattern.pattern, str(int(pattern.flags))],
-                               input=text, text=True, check=True, timeout=60)  # hard stop only
-                self.assertLess(time.perf_counter() - start, 60)
+                               input=text, text=True, check=True, timeout=60)
 
-    def test_new_expression_is_much_faster_than_the_old_one(self):
+    def test_new_expression_answers_the_long_runs_of_the_old_one(self):
+        # The old expressions were quadratic on long blank runs (the case above shows that the new
+        # ones are not). Comparing their speed would measure the machine; on the run where the old
+        # ones were slow, both must find the same refusal.
         for platform, head in HEADS[:1] + HEADS[3:]:
             text = head + " " * 8000 + "\rX\n"
-            timings = []
-            for pattern in (OLD_REFUSALS[platform], engine._CLI_REFUSALS[platform]):
-                start = time.perf_counter()
-                pattern.search(text)
-                timings.append(time.perf_counter() - start)
+            old, new = (pattern.search(text) for pattern in (OLD_REFUSALS[platform], engine._CLI_REFUSALS[platform]))
             with self.subTest(platform=platform):
-                self.assertGreater(timings[0], 10 * max(timings[1], 0.001), timings)
+                self.assertEqual(old is None, new is None)
 
     def test_refusals_are_recognised_as_before(self):
         lines = ["command parse error before 'foo'", "command parse error before 'foo'   ",

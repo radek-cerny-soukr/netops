@@ -3,7 +3,7 @@ name: Release candidate
 on:
   push:
     branches:
-      - release/1.0.13-candidate
+      - release/1.0.14-candidate
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/radek-cerny-soukr/netops
-  VERSION: 1.0.13
+  VERSION: 1.0.14
   BUILDKIT_IMAGE: moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
   SYFT_VERSION: 1.54.1
   GRYPE_VERSION: 0.120.1
@@ -33,38 +33,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Describe the runner
-        shell: bash
-        run: |
-          export LC_ALL=C
-          arch=$(uname -m || true)
-          cores=$(nproc || true)
-          cpu_info=$(lscpu 2>/dev/null || true)
-          model=$(awk -F ': *' '$1 == "Model name" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$model" && -r /proc/cpuinfo ]]; then
-            model=$(awk -F ': *' '$1 ~ /^(model name|Hardware)[[:space:]]*$/ { print $2; exit }' /proc/cpuinfo || true)
-          fi
-          mhz=$(awk -F ': *' '$1 == "CPU MHz" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$mhz" ]]; then
-            mhz=$(awk -F ': *' '$1 == "CPU max MHz" { print $2 " (max)"; exit }' <<< "$cpu_info" || true)
-          fi
-          ram=$(free -m | awk '$1 == "Mem:" { print $2 " MiB"; exit }' || true)
-          root_free=$(df -h --output=avail / | awk 'NR == 2 { print $1 }' || true)
-          temp_free=
-          if [[ -n "${RUNNER_TEMP:-}" ]]; then
-            temp_free=$(df -h --output=avail "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }' || true)
-          fi
-          docker_version=$(docker --version 2>/dev/null || true)
-          summary="Runner: ${arch:-unknown} | CPU: ${model:-unknown} | nproc: ${cores:-unknown} | MHz: ${mhz:-unknown} | RAM: ${ram:-unknown} | Free /: ${root_free:-unknown} | Free RUNNER_TEMP: ${temp_free:-unknown} | Docker: ${docker_version:-unavailable}"
-          printf '%s\n' "$summary"
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
-          fi
-
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash release/describe_runner.sh
 
       - name: Set up Python 3.15.2
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -135,38 +111,14 @@ jobs:
       contents: read
       packages: write
     steps:
-      - name: Describe the runner
-        shell: bash
-        run: |
-          export LC_ALL=C
-          arch=$(uname -m || true)
-          cores=$(nproc || true)
-          cpu_info=$(lscpu 2>/dev/null || true)
-          model=$(awk -F ': *' '$1 == "Model name" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$model" && -r /proc/cpuinfo ]]; then
-            model=$(awk -F ': *' '$1 ~ /^(model name|Hardware)[[:space:]]*$/ { print $2; exit }' /proc/cpuinfo || true)
-          fi
-          mhz=$(awk -F ': *' '$1 == "CPU MHz" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$mhz" ]]; then
-            mhz=$(awk -F ': *' '$1 == "CPU max MHz" { print $2 " (max)"; exit }' <<< "$cpu_info" || true)
-          fi
-          ram=$(free -m | awk '$1 == "Mem:" { print $2 " MiB"; exit }' || true)
-          root_free=$(df -h --output=avail / | awk 'NR == 2 { print $1 }' || true)
-          temp_free=
-          if [[ -n "${RUNNER_TEMP:-}" ]]; then
-            temp_free=$(df -h --output=avail "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }' || true)
-          fi
-          docker_version=$(docker --version 2>/dev/null || true)
-          summary="Runner: ${arch:-unknown} | CPU: ${model:-unknown} | nproc: ${cores:-unknown} | MHz: ${mhz:-unknown} | RAM: ${ram:-unknown} | Free /: ${root_free:-unknown} | Free RUNNER_TEMP: ${temp_free:-unknown} | Docker: ${docker_version:-unavailable}"
-          printf '%s\n' "$summary"
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
-          fi
-
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash release/describe_runner.sh
 
       - name: Install verified syft and grype
         env:
@@ -270,38 +222,14 @@ jobs:
       contents: read
       packages: write
     steps:
-      - name: Describe the runner
-        shell: bash
-        run: |
-          export LC_ALL=C
-          arch=$(uname -m || true)
-          cores=$(nproc || true)
-          cpu_info=$(lscpu 2>/dev/null || true)
-          model=$(awk -F ': *' '$1 == "Model name" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$model" && -r /proc/cpuinfo ]]; then
-            model=$(awk -F ': *' '$1 ~ /^(model name|Hardware)[[:space:]]*$/ { print $2; exit }' /proc/cpuinfo || true)
-          fi
-          mhz=$(awk -F ': *' '$1 == "CPU MHz" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$mhz" ]]; then
-            mhz=$(awk -F ': *' '$1 == "CPU max MHz" { print $2 " (max)"; exit }' <<< "$cpu_info" || true)
-          fi
-          ram=$(free -m | awk '$1 == "Mem:" { print $2 " MiB"; exit }' || true)
-          root_free=$(df -h --output=avail / | awk 'NR == 2 { print $1 }' || true)
-          temp_free=
-          if [[ -n "${RUNNER_TEMP:-}" ]]; then
-            temp_free=$(df -h --output=avail "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }' || true)
-          fi
-          docker_version=$(docker --version 2>/dev/null || true)
-          summary="Runner: ${arch:-unknown} | CPU: ${model:-unknown} | nproc: ${cores:-unknown} | MHz: ${mhz:-unknown} | RAM: ${ram:-unknown} | Free /: ${root_free:-unknown} | Free RUNNER_TEMP: ${temp_free:-unknown} | Docker: ${docker_version:-unavailable}"
-          printf '%s\n' "$summary"
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
-          fi
-
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash release/describe_runner.sh
 
       - name: Set up Python 3.15.2
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -374,38 +302,14 @@ jobs:
       INDEX_DIGEST: ${{ needs.index.outputs.index_digest }}
       ARCH: ${{ matrix.arch }}
     steps:
-      - name: Describe the runner
-        shell: bash
-        run: |
-          export LC_ALL=C
-          arch=$(uname -m || true)
-          cores=$(nproc || true)
-          cpu_info=$(lscpu 2>/dev/null || true)
-          model=$(awk -F ': *' '$1 == "Model name" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$model" && -r /proc/cpuinfo ]]; then
-            model=$(awk -F ': *' '$1 ~ /^(model name|Hardware)[[:space:]]*$/ { print $2; exit }' /proc/cpuinfo || true)
-          fi
-          mhz=$(awk -F ': *' '$1 == "CPU MHz" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$mhz" ]]; then
-            mhz=$(awk -F ': *' '$1 == "CPU max MHz" { print $2 " (max)"; exit }' <<< "$cpu_info" || true)
-          fi
-          ram=$(free -m | awk '$1 == "Mem:" { print $2 " MiB"; exit }' || true)
-          root_free=$(df -h --output=avail / | awk 'NR == 2 { print $1 }' || true)
-          temp_free=
-          if [[ -n "${RUNNER_TEMP:-}" ]]; then
-            temp_free=$(df -h --output=avail "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }' || true)
-          fi
-          docker_version=$(docker --version 2>/dev/null || true)
-          summary="Runner: ${arch:-unknown} | CPU: ${model:-unknown} | nproc: ${cores:-unknown} | MHz: ${mhz:-unknown} | RAM: ${ram:-unknown} | Free /: ${root_free:-unknown} | Free RUNNER_TEMP: ${temp_free:-unknown} | Docker: ${docker_version:-unavailable}"
-          printf '%s\n' "$summary"
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
-          fi
-
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash release/describe_runner.sh
 
       - name: Collect the release files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -505,14 +409,38 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        role: [core, helper, auditor, admin]
+        role: [core, helper, auditor, admin-1, admin-2, admin-3, admin-4, admin-5, admin-6]
         include:
           - arch: amd64
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
+          # Core and Helper: local AMD time x GitHub/AMD factor (as in ci.yml) x 1.291
+          # (uniform arm64/amd64 ratio) x 1.1 = seconds; limit = seconds x 1.5 rounded up.
+          # Whole-job budgets account for measurements and historical runner speeds.
+          - role: core
+            timeout: 5 # 182 s
+          - role: helper
+            timeout: 27 # 1060 s
+          - role: auditor
+            timeout: 10 # 364 s
+          # Admin: local AMD seconds of the shard from the unpartitioned 1.0.14 run (Admin 1:
+          # its longer pytest lane) projected with the fit to run 46246383194 for the slower
+          # architecture: amd64 334 s + 1.08 x local, arm64 112 s + 1.355 x local.
+          - role: admin-1
+            timeout: 15 # 590 s
+          - role: admin-2
+            timeout: 21 # 812 s
+          - role: admin-3
+            timeout: 21 # 828 s
+          - role: admin-4
+            timeout: 21 # 812 s
+          - role: admin-5
+            timeout: 22 # 850 s
+          - role: admin-6
+            timeout: 21 # 826 s
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read
     env:
@@ -521,38 +449,14 @@ jobs:
       ARCH: ${{ matrix.arch }}
       ROLE: ${{ matrix.role }}
     steps:
-      - name: Describe the runner
-        shell: bash
-        run: |
-          export LC_ALL=C
-          arch=$(uname -m || true)
-          cores=$(nproc || true)
-          cpu_info=$(lscpu 2>/dev/null || true)
-          model=$(awk -F ': *' '$1 == "Model name" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$model" && -r /proc/cpuinfo ]]; then
-            model=$(awk -F ': *' '$1 ~ /^(model name|Hardware)[[:space:]]*$/ { print $2; exit }' /proc/cpuinfo || true)
-          fi
-          mhz=$(awk -F ': *' '$1 == "CPU MHz" { print $2; exit }' <<< "$cpu_info" || true)
-          if [[ -z "$mhz" ]]; then
-            mhz=$(awk -F ': *' '$1 == "CPU max MHz" { print $2 " (max)"; exit }' <<< "$cpu_info" || true)
-          fi
-          ram=$(free -m | awk '$1 == "Mem:" { print $2 " MiB"; exit }' || true)
-          root_free=$(df -h --output=avail / | awk 'NR == 2 { print $1 }' || true)
-          temp_free=
-          if [[ -n "${RUNNER_TEMP:-}" ]]; then
-            temp_free=$(df -h --output=avail "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }' || true)
-          fi
-          docker_version=$(docker --version 2>/dev/null || true)
-          summary="Runner: ${arch:-unknown} | CPU: ${model:-unknown} | nproc: ${cores:-unknown} | MHz: ${mhz:-unknown} | RAM: ${ram:-unknown} | Free /: ${root_free:-unknown} | Free RUNNER_TEMP: ${temp_free:-unknown} | Docker: ${docker_version:-unavailable}"
-          printf '%s\n' "$summary"
-          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-            printf '%s\n' "$summary" >> "$GITHUB_STEP_SUMMARY" || true
-          fi
-
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash release/describe_runner.sh
 
       - name: Engine functional regression on the exact candidate image (docs/testing-1.0.md)
         run: |
@@ -564,19 +468,93 @@ jobs:
           mkdir -p "qualification/$ROLE"
           chmod 0777 "qualification/$ROLE"
           status=0
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 2g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m,mode=1777 --tmpfs /pytmp:rw,nosuid,nodev,exec,size=2g,mode=1777 --mount "type=bind,source=$PWD/qualification/$ROLE,target=/reports" netops-engine-tests --role "$ROLE" --candidate-commit "$CANDIDATE_COMMIT" --candidate-image "${NETOPS_IMAGE#*@}" --output /reports/engine-report.json > "qualification/$ROLE.log" 2>&1 || status=$?
+          bash release/run_engine_container.sh \
+            --mount "type=bind,source=$PWD/qualification/$ROLE,target=/reports" netops-engine-tests \
+            --role "$ROLE" --candidate-commit "$CANDIDATE_COMMIT" --candidate-image "${NETOPS_IMAGE#*@}" \
+            --output /reports/engine-report.json > "qualification/$ROLE.log" 2>&1 || status=$?
           cat "qualification/$ROLE.log"
-          cp "qualification/$ROLE/engine-report.json" "reports/acceptance-actions-$ARCH-engine-$ROLE.json"
-          python3 -B release/report_gate.py reports
+          if [[ "$ROLE" = admin-* ]]; then
+            test "$status" -eq 0
+            cp "qualification/$ROLE/engine-report.json" "reports/$ROLE.json"
+          else
+            cp "qualification/$ROLE/engine-report.json" "reports/acceptance-actions-$ARCH-engine-$ROLE.json"
+            python3 -B release/report_gate.py reports
+          fi
           test "$status" -eq 0
 
       - name: Keep the engine report
-        if: ${{ always() }}
+        if: ${{ always() && !startsWith(matrix.role, 'admin-') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: acceptance-actions-${{ matrix.arch }}-engine-${{ matrix.role }}
           path: |
             reports/
             qualification/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Keep the Admin shard report
+        if: ${{ success() && startsWith(matrix.role, 'admin-') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # A failed-job rerun can reuse reports for the same commit and image.
+          name: admin-shard-${{ matrix.arch }}-${{ matrix.role }}
+          path: reports/${{ matrix.role }}.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Keep the Admin shard log
+        if: ${{ always() && startsWith(matrix.role, 'admin-') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admin-shard-log-${{ github.run_attempt }}-${{ matrix.arch }}-${{ matrix.role }}
+          path: qualification/
+          if-no-files-found: warn
+          retention-days: 30
+
+  admin-report:
+    needs: [index, engine]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2 # Minimum budget for checkout and artifact service latency.
+    env:
+      ARCH: ${{ matrix.arch }}
+      INDEX_DIGEST: ${{ needs.index.outputs.index_digest }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash release/describe_runner.sh
+
+      - name: Collect all Admin shard reports for this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: admin-shard-${{ matrix.arch }}-*
+          path: admin-shards
+          merge-multiple: true
+
+      - name: Verify shard coverage and assemble the Admin acceptance report
+        run: |
+          set -euo pipefail
+          mkdir reports
+          python3 -B release/engine_regression.py --merge-admin admin-shards \
+            --candidate-commit "$GITHUB_SHA" --candidate-image "$INDEX_DIGEST" \
+            --output "reports/acceptance-actions-$ARCH-engine-admin.json"
+          python3 -B release/report_gate.py reports
+
+      - name: Keep the Admin acceptance report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-actions-${{ matrix.arch }}-engine-admin
+          path: reports/
+          overwrite: true
           if-no-files-found: error
           retention-days: 30

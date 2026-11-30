@@ -27,7 +27,7 @@
           },
           {
             "next_hop": "203.0.113.1",
-            "interface": "FORTIGATE-HA-O1",
+            "interface": "GATEWAY-HA-O1",
             "protocol": "bgp"
           },
           {
@@ -77,32 +77,32 @@
           },
           {
             "next_hop": null,
-            "interface": "FORTIGATE-HA-O1",
+            "interface": "GATEWAY-HA-O1",
             "protocol": "connected"
           },
           {
             "next_hop": null,
-            "interface": "FORTIGATE-HA-O1",
+            "interface": "GATEWAY-HA-O1",
             "protocol": "connected"
           },
           {
             "next_hop": null,
-            "interface": "FORTIGATE-HA-O2",
+            "interface": "GATEWAY-HA-O2",
             "protocol": "connected"
           },
           {
             "next_hop": null,
-            "interface": "FORTIGATE-HA-O2",
+            "interface": "GATEWAY-HA-O2",
             "protocol": "connected"
           },
           {
             "next_hop": null,
-            "interface": "FORTIGATE-HA-O3",
+            "interface": "GATEWAY-HA-O3",
             "protocol": "connected"
           },
           {
             "next_hop": null,
-            "interface": "FORTIGATE-HA-O3",
+            "interface": "GATEWAY-HA-O3",
             "protocol": "connected"
           },
           {
@@ -211,7 +211,7 @@
         "203.0.113.226/24",
         "203.0.113.225/29"
       ],
-      "stdout": "Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP\n       O - OSPF, IA - OSPF inter area\n       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2\n       E1 - OSPF external type 1, E2 - OSPF external type 2\n       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area\n       V - BGP VPNv4, E - BGP EVPN, L - Leaked, D - Directly leaked\n       * - candidate default\n\nRouting table for VRF=default(0)\nS*      0.0.0.0/0 [10/0] via 192.0.2.233, wan1, 01:01:28, [1/0]\n                  [10/0] via 198.51.100.197, FEX-HOME-LTE, 01:01:28, [1/0]\nB       203.0.113.250/16 [200/0] via 203.0.113.1 (recursive is directly connected, FORTIGATE-HA-O1), 4d02h38m, [1/0]\nC       192.0.2.232/30 is directly connected, wan1, 02w6d22h\nS       203.0.113.249/24 [254/0] is a summary, Null, 02w6d22h, [1/0]\nS       203.0.113.248/24 [254/0] is a summary, Null, 02w6d22h, [1/0]\nS       203.0.113.247/30 [5/0] via VPS-SYSLOG tunnel 203.0.113.253, 02w6d22h, [1/0]\nC       203.0.113.246/32 is directly connected, VPS-SYSLOG, 02w6d22h\nS       203.0.113.245/32 [10/0] via VPS-SYSLOG tunnel 203.0.113.253, 02w6d22h, [1/0]\nS       203.0.113.244/30 [5/0] via VPS-LEMURES tunnel 203.0.113.252, 02w6d22h, [1/0]\nC       203.0.113.243/32 is directly connected, VPS-LEMURES, 02w6d22h\nS       203.0.113.242/32 [10/0] via VPS-LEMURES tunnel 203.0.113.252, 02w6d22h, [1/0]\nC       203.0.113.0/24 is directly connected, FORTIGATE-HA-O1, 02w6d07h\nC       203.0.113.254/32 is directly connected, FORTIGATE-HA-O1, 02w6d07h\nC       203.0.113.241/24 is directly connected, FORTIGATE-HA-O2, 02w6d07h\nC       203.0.113.240/32 is directly connected, FORTIGATE-HA-O2, 02w6d07h\nC       203.0.113.239/24 is directly connected, FORTIGATE-HA-O3, 02w6d07h\nC       203.0.113.238/32 is directly connected, FORTIGATE-HA-O3, 02w6d07h\nS       203.0.113.237/32 [10/0] via 203.0.113.251, internal4, 02w6d22h, [1/0]\nC       198.51.100.192/29 is directly connected, FEX-HOME-LTE, 01:01:32\nC       203.0.113.236/24 is directly connected, ESXI-MGMT, 01w4d22h\nC       203.0.113.235/24 is directly connected, IoT, 02w6d22h\nC       203.0.113.234/24 is directly connected, GUEST, 02w6d22h\nC       203.0.113.233/24 is directly connected, KAMERY, 02w6d22h\nC       203.0.113.232/24 is directly connected, LAB, 02w6d22h\nC       203.0.113.231/24 is directly connected, internal1, 02w6d22h\nS       203.0.113.230/24 [10/0] via 203.0.113.251, internal4, 02w6d22h, [1/0]\nC       203.0.113.229/24 is directly connected, internal4, 01w0d20h\nC       203.0.113.228/24 is directly connected, internal5, 01w0d20h\nC       203.0.113.227/24 is directly connected, FGT801-WAN-A, 02w6d22h\nC       203.0.113.226/24 is directly connected, FGT801-WAN-B, 02w6d22h\nC       203.0.113.225/29 is directly connected, wan2, 01w2d05h\n\n\n"
+      "stdout": "Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP\n       O - OSPF, IA - OSPF inter area\n       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2\n       E1 - OSPF external type 1, E2 - OSPF external type 2\n       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area\n       V - BGP VPNv4, E - BGP EVPN, L - Leaked, D - Directly leaked\n       * - candidate default\n\nRouting table for VRF=default(0)\nS*      0.0.0.0/0 [10/0] via 192.0.2.233, wan1, 01:01:28, [1/0]\n                  [10/0] via 198.51.100.197, FEX-HOME-LTE, 01:01:28, [1/0]\nB       203.0.113.250/16 [200/0] via 203.0.113.1 (recursive is directly connected, GATEWAY-HA-O1), 4d02h38m, [1/0]\nC       192.0.2.232/30 is directly connected, wan1, 02w6d22h\nS       203.0.113.249/24 [254/0] is a summary, Null, 02w6d22h, [1/0]\nS       203.0.113.248/24 [254/0] is a summary, Null, 02w6d22h, [1/0]\nS       203.0.113.247/30 [5/0] via VPS-SYSLOG tunnel 203.0.113.253, 02w6d22h, [1/0]\nC       203.0.113.246/32 is directly connected, VPS-SYSLOG, 02w6d22h\nS       203.0.113.245/32 [10/0] via VPS-SYSLOG tunnel 203.0.113.253, 02w6d22h, [1/0]\nS       203.0.113.244/30 [5/0] via VPS-LEMURES tunnel 203.0.113.252, 02w6d22h, [1/0]\nC       203.0.113.243/32 is directly connected, VPS-LEMURES, 02w6d22h\nS       203.0.113.242/32 [10/0] via VPS-LEMURES tunnel 203.0.113.252, 02w6d22h, [1/0]\nC       203.0.113.0/24 is directly connected, GATEWAY-HA-O1, 02w6d07h\nC       203.0.113.254/32 is directly connected, GATEWAY-HA-O1, 02w6d07h\nC       203.0.113.241/24 is directly connected, GATEWAY-HA-O2, 02w6d07h\nC       203.0.113.240/32 is directly connected, GATEWAY-HA-O2, 02w6d07h\nC       203.0.113.239/24 is directly connected, GATEWAY-HA-O3, 02w6d07h\nC       203.0.113.238/32 is directly connected, GATEWAY-HA-O3, 02w6d07h\nS       203.0.113.237/32 [10/0] via 203.0.113.251, internal4, 02w6d22h, [1/0]\nC       198.51.100.192/29 is directly connected, FEX-HOME-LTE, 01:01:32\nC       203.0.113.236/24 is directly connected, ESXI-MGMT, 01w4d22h\nC       203.0.113.235/24 is directly connected, IoT, 02w6d22h\nC       203.0.113.234/24 is directly connected, GUEST, 02w6d22h\nC       203.0.113.233/24 is directly connected, KAMERY, 02w6d22h\nC       203.0.113.232/24 is directly connected, LAB, 02w6d22h\nC       203.0.113.231/24 is directly connected, internal1, 02w6d22h\nS       203.0.113.230/24 [10/0] via 203.0.113.251, internal4, 02w6d22h, [1/0]\nC       203.0.113.229/24 is directly connected, internal4, 01w0d20h\nC       203.0.113.228/24 is directly connected, internal5, 01w0d20h\nC       203.0.113.227/24 is directly connected, FGT801-WAN-A, 02w6d22h\nC       203.0.113.226/24 is directly connected, FGT801-WAN-B, 02w6d22h\nC       203.0.113.225/29 is directly connected, wan2, 01w2d05h\n\n\n"
     },
     {
       "platform": "fortinet",

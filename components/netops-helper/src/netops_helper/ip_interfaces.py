@@ -57,9 +57,11 @@ def ios(table, text):
     def handle(raw, value):
         if re.fullmatch(r'Interface\s+IP-Address\s+OK\?\s+Method\s+Status\s+Protocol', value):
             return []
-        m = re.fullmatch(r'(\S+)\s+(\S+)\s+(?:YES|NO)\s+\S+\s+(up|down|administratively down)\s+(up|down)', value)
+        m = re.fullmatch(r'(\S+)\s+(\S+)\s+(?:YES|NO)\s+\S+\s+(up|down|administratively down|deleted)\s+(up|down)', value)
         if not m:
             return None
+        if m[3] == 'deleted':
+            return []
         row = {'interface': name(m[1]), 'admin_status': 'down' if m[3].startswith('admin') else 'up',
                'oper_status': m[4]}
         if table == 'interface':
@@ -219,7 +221,9 @@ def gateways(rows, routes):
                    if route['prefix'] == '0.0.0.0/0' and route['interface'] == row['interface']
                    and route['next_hop'] is not None}
         if len(choices) == 1:
-            row['gateway'] = choices.pop()
+            gateway = choices.pop()
+            if ipaddress.ip_address(gateway).version == 4:
+                row['gateway'] = gateway
 
 
 # The second read that supplies what the main output lacks: (query, table, fill).
@@ -269,23 +273,20 @@ def join(profile, result, enabled_queries, read):
         if other['status'] in ('ok', 'empty') or partial_routes:
             fill(result['records'], other['records'])
             if partial_routes:
-                defaults = []
-                for line in other['unparsed']:
-                    value = line['text'].strip()
-                    if re.match(r'default(?:\s|$)', value):
-                        defaults.append([line])
-                    elif (defaults and value.startswith('nexthop ')
-                          and line['line'] == defaults[-1][-1]['line'] + 1):
-                        defaults[-1].append(line)
+                defaults = [line['text'].strip() for line in other['unparsed']
+                            if re.match(r'default(?:\s|$)', line['text'].strip())]
                 if defaults:
                     result['warnings'].append('routes_partial')
-                    # A default without a printed device has unknown scope.
-                    devices = [set(re.findall(r'(?:^|\s)dev\s+(\S+)',
-                                              ' '.join(line['text'] for line in group)))
-                               for group in defaults]
-                    if any(ipaddress.ip_address(row['ip']).version == 4 and row['gateway'] is None
-                           and any(not names or row['interface'] in names for names in devices)
-                           for row in result['records']):
+                    devices = [set(re.findall(r'(?:^|\s)dev\s+(\S+)', line)) for line in defaults]
+                    affected = set().union(*devices)
+                    # A multipath default has no device in its header. Its unreadable hop
+                    # can affect any IPv4 interface, including one with a known next hop.
+                    unscoped = any(not names for names in devices)
+                    ipv4_rows = [row for row in result['records'] if ipaddress.ip_address(row['ip']).version == 4]
+                    if unscoped:
+                        for row in ipv4_rows:
+                            row['gateway'] = None
+                    if any(row['gateway'] is None and (unscoped or row['interface'] in affected) for row in ipv4_rows):
                         result['coverage'].setdefault('warnings', []).append('routes_partial')
         elif result['status'] in ('ok', 'empty'):
             result['status'] = other['status']

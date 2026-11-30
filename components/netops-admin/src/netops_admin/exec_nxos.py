@@ -12,12 +12,12 @@ measurement). The safeguard is installed before the change, in one interactive s
    `no feature scheduler`, measured as variant 1);
 4. `copy running-config bootflash:L-pred.cfg`, the file of the immediate return (`configure replace` of it).
 
-Ownership (review finding 2): the name L must be free of every object right before the installation, and an
+Ownership: the name L must be free of every object right before the installation, and an
 object is the own one only when the line that creates it was answered without an error in the own session. Admin
 notes that line by line in record["safeguard"]["own"] and the journal saves each note at once (INSTALL_JOURNAL);
 every removal touches only own objects, so a foreign object of the same name is never deleted.
 
-Interrupted or unverified installation (finding 1): as long as the change was not sent, the safeguard is discarded
+Interrupted or unverified installation: as long as the change was not sent, the safeguard is discarded
 at once (discard_installation, also by recover): a pending own schedule is removed first, then the own job, so a job
 that its checkpoint does not hold yet (the phase between `time start` and the second `checkpoint L`) does not run when
 the removal succeeds before the minute of the job; after an interruption of the Admin process that holds only when
@@ -25,7 +25,7 @@ recover runs in time. When the job of such a phase has already run and stays "sc
 fails or an object is not proven own, the operation ends unknown with the manual procedure (manual_cleanup); Admin
 never sends `no feature scheduler`.
 
-Protection during the whole change (finding 3): Admin never reads the device clock. The job runs at the next whole
+Protection during the whole change: Admin never reads the device clock. The job runs at the next whole
 minute plus M-1 minutes after the device took `time start +M`, so at least M-1 minutes after the installation
 started; Admin counts that on its monotonic clock from the moment before the installation (TIMER_WATCH in
 execute.py), 2 % shorter for the drift of the device clock, and never longer than the lead the device itself shows
@@ -38,7 +38,7 @@ scheduler, and when the object is still not in its state before after the job ra
 someone else after the return), the same replace is tried before giving up. `configure replace... commit-timeout`
 is never used, because its automatic return leaves a changed access VLAN in place (measured).
 
-Recover (finding 4) decides by the state of the scheduler (`show scheduler schedule name L`, `show scheduler
+Recover decides by the state of the scheduler (`show scheduler schedule name L`, `show scheduler
 logfile`, `show rollback log`), never by the device clock, limited on the monotonic clock of Admin.
 
 The schedule has a granularity of one minute; Admin takes M = ceil(safeguard_seconds / 60) + 1. The rollback returns
@@ -59,7 +59,7 @@ import json
 import re
 import time
 
-from netops_admin import jsontext, nxos, nxos_clear
+from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, jsontext, nxos, nxos_clear, oneshot
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.exec_fortios import PromptSpec
@@ -275,11 +275,26 @@ def vlan_prechecks(access, plan, *, pending_ports=()):
                              (key, "present" if shown else "absent"))
 
 
+def port_neighbors(query, key, *, lldp_count=None, tagged=False):
+    short = nxos.short_name(key)
+    if lldp_count is None:
+        lldp_count = nxos.lldp_rows(query(QUERY_LLDP)).count(short)
+    cdp_count = nxos.cdp_rows(query("show cdp neighbors")).count(short)
+
+    def normalize(name):
+        return nxos.short_name(name.replace(" ", "")).casefold()
+
+    return cisco_endpoint_neighbors.cisco_endpoints(
+        query, key, lldp_count, cdp_count, normalize, trunk=tagged, nxos=True)
+
+
 def port_prechecks(access, device, plan, snapshot_text, *, undo=False, pending_vlans=()):
     key, table = plan["key"], plan["table"]
     bounce = table == nxos.BOUNCE_TABLE
     if table not in ("interface", nxos.MEMBERSHIP_TABLE, nxos.BOUNCE_TABLE):
         return []
+    if bounce and oneshot.port_protected("nxos", key, (device.audit_policy or {}).get("protected_ports", ())):
+        raise Rejected(["port %s is protected by audit policy" % key], reason_codes=["port_protected"])
     status = nxos.status_row(access.query("show interface %s status" % key), key)
     if status is None:
         raise Rejected(["the switch does not report interface %s" % key], reason_codes=["port_usage_unreadable"])
@@ -299,34 +314,63 @@ def port_prechecks(access, device, plan, snapshot_text, *, undo=False, pending_v
             raise nxos.unreadable("agreement between the running configuration and switchport state")
     if not nxos.disruptive(table, before, after):
         return []
+    snapshot = nxos.load(snapshot_text, plan["firmware"]) if snapshot_text else None
+    if bounce and (snapshot is None or key not in snapshot.interfaces):
+        raise nxos.unreadable("running configuration of %s" % key)
     short = nxos.short_name(key)
     idle = status["status"] in ("notconnec", "notconnect", "disabled")
-    if (short in nxos.trunk_ports(access.query(QUERY_TRUNKS)) and not (trunk_change and idle)
+    operational_trunk = short in nxos.trunk_ports(access.query(QUERY_TRUNKS))
+    if (operational_trunk and not bounce and not (trunk_change and idle)
             or trunk_change and not idle or status["vlan"] == "routed"):
         raise Rejected(["port %s is a trunk (show interface trunk); a trunk is treated as an uplink and is not "
                         "changed" % key], reason_codes=["port_uplink"])
     mac_types = nxos.mac_types(access.query("show mac address-table interface %s" % key))
     count = len(mac_types)
-    if count and not impact:
+    if count and not impact and not bounce:
         raise Rejected(["port %s has learned MAC addresses; changing a port in use is refused" % key],
                        reason_codes=["port_learned_mac"])
-    if short in nxos.lldp_ports(access.query(QUERY_LLDP)):
+    lldp_count = nxos.lldp_rows(access.query(QUERY_LLDP)).count(short)
+    trunk = False
+    voice_vlan = None
+    endpoints = 0
+    identities = []
+    if bounce:
+        mode = nxos.bounce_mode(snapshot, key)
+        if status["vlan"] != "trunk" and not status["vlan"].isdecimal():
+            raise Rejected(["port %s does not report an access or trunk VLAN" % key], reason_codes=["port_uplink"])
+        trunk = operational_trunk or status["vlan"] == "trunk" or mode == "trunk"
+        voice = [line.removeprefix("switchport voice vlan ") for line in snapshot.interface_lines(key)
+                 if line.startswith("switchport voice vlan ")]
+        if voice:
+            if len(voice) != 1 or not re.fullmatch(r"[0-9]{1,4}", voice[0]) or not 1 <= int(voice[0]) <= 4094:
+                raise nxos.unreadable("voice VLAN of %s" % key)
+            voice_vlan = str(int(voice[0]))
+        tagged = trunk or voice_vlan is not None
+        endpoints, identities = port_neighbors(access.query, key, lldp_count=lldp_count, tagged=tagged)
+        endpoint_neighbors.guard_switch(plan, endpoints, identities, "port_uplink" if tagged else "port_lldp_neighbor")
+        if tagged and endpoints != 1:
+            raise Rejected(["tagged port %s requires exactly one confirmed endpoint" % key], reason_codes=["port_uplink"])
+        if not endpoints and count and not impact:
+            raise Rejected(["port %s has learned MAC addresses; changing a port in use is refused" % key],
+                           reason_codes=["port_learned_mac"])
+    elif lldp_count:
         raise Rejected(["port %s has an LLDP neighbor (uplink or managed device); the change is refused" % key],
                        reason_codes=["port_lldp_neighbor"])
     # A client may stay connected without sending traffic after its access VLAN changes.
     restoring_access_vlan = (undo and impact and membership and not trunk_change and not mac_types
                              and before.get("access-vlan") != after.get("access-vlan"))
-    if not idle and (status["status"] != "connected" or not status["vlan"].isdigit()
-                     or (mac_types != ["dynamic"] and not restoring_access_vlan)):
+    if not idle and (status["status"] != "connected" or (not trunk and not status["vlan"].isdigit())
+                     or (not endpoints and mac_types != ["dynamic"] and not restoring_access_vlan)):
         raise Rejected(["port %s is up without one identifiable access endpoint" % key], reason_codes=["port_uplink"])
     if trunk_change and not impact:
         raise Rejected(["trunk or mode changes require endpoint_impact naming %s" % key],
                        reason_codes=["endpoint_impact_required"])
-    if short in nxos.cdp_ports(access.query("show cdp neighbors")):
+    if not bounce and short in nxos.cdp_ports(access.query("show cdp neighbors")):
         raise Rejected(["port %s has a CDP neighbor" % key], reason_codes=["port_cdp_neighbor"])
-    if snapshot_text:
-        snapshot = nxos.load(snapshot_text, plan["firmware"])
+    if snapshot is not None:
         protected = set(device.protected.get("vlan", ()))
+        if bounce:
+            protected.update(str(vlan) for vlan in (device.audit_policy or {}).get("management_vlans", ()))
         svi = {match[1] for name in snapshot.interfaces if (match := nxos.SVI.fullmatch(name))
                and any(line.startswith(("ip address ", "ipv6 address ", "ip unnumbered "))
                        for line in snapshot.interface_lines(name))}
@@ -336,20 +380,39 @@ def port_prechecks(access, device, plan, snapshot_text, *, undo=False, pending_v
                 vid == state.get("access-vlan", "1") if state.get("mode") != "trunk"
                 else vid == state.get("native-vlan", "1") or int(vid) in nxos.trunk_vlans(state.get("allowed-vlans", "all"))
                 for state in (before, after) if vid.isdecimal())}
+        if trunk:
+            try:
+                shown = nxos.membership_status(access.query(command), key)
+            except Rejected as exc:
+                raise nxos.unreadable("trunk VLAN membership of %s" % key) from exc
+            if shown["mode"] != "trunk":
+                raise nxos.unreadable("agreement between the trunk and switchport state")
+            allowed = nxos.trunk_vlans(shown["allowed-vlans"])
+            vlans = {shown["native-vlan"]} | {vid for vid in protected | svi if vid.isdecimal() and int(vid) in allowed}
+        if voice_vlan is not None:
+            vlans.add(voice_vlan)
         if protected.intersection(vlans):
             raise Rejected(["port %s carries a protected VLAN" % key], reason_codes=["port_protected"])
         if svi.intersection(vlans):
             _require_oob_management(access, snapshot)
+    if endpoints and not impact:
+        raise Rejected(["port %s requires endpoint_impact naming the port" % key],
+                       reason_codes=["endpoint_impact_required"])
     if impact:
-        plan["port_impact"] = {"link": status["status"], "mode": "trunk" if status["vlan"] == "trunk" else "access",
+        plan["port_impact"] = {"link": status["status"], "mode": "trunk" if trunk or status["vlan"] == "trunk" else "access",
                                "vlan": status["vlan"], "learned_macs": str(count)}
+        endpoint_neighbors.bind(plan, identities)
+        if endpoint_neighbors.approved_switch(plan):
+            plan["port_impact"]["discovery_tagged"] = tagged
     if bounce:
         state = interface_operational(access, key)
         if state["admin"] != "up" or state["link"] != ("up" if status["status"] == "connected" else "down"):
             raise nxos.unreadable("agreement between administrative and operational port state")
-        plan["cycle_state"] = {"link": state["link"], "lldp": "none", "learned_macs": str(count)}
+        plan["cycle_state"] = {"link": state["link"], "lldp": str(endpoints) if endpoints else "none",
+                               "learned_macs": str(count)}
         plan["prechecks"].append("bounce holds the port down for %d seconds before restoring it" % HOLD_SECONDS)
-    plan["prechecks"].append("port %s: %s learned MAC entries, no LLDP neighbor" % (key, count))
+    neighbor_note = "%d confirmed discovery endpoints" % endpoints if endpoints else "no LLDP neighbor"
+    plan["prechecks"].append("port %s: %s learned MAC entries, %s" % (key, count, neighbor_note))
     return []
 
 
@@ -1798,21 +1861,61 @@ def apply(runtime, device, action, cycle_request, *, expected_plan_sha256=None):
     return execute._apply_counted(runtime, device, cycle_request, expected_plan=expected, action=action)
 
 
+def switch_bounce_budget(device):
+    return HOLD_SECONDS + endpoint_neighbors.SWITCH_RETURN_SECONDS + WRITE_BUDGET_SECONDS + (
+        READBACK_BUDGET_SECONDS + device.confirm_margin_seconds)
+
+
+SWITCH_MARGIN_REASON = "the NX-OS safeguard cannot cover the 180-second downstream switch return and reserves"
+SWITCH_MARGIN_CODE = "port_safeguard_margin"
+
+
+def _bounce_discovery_context(plan):
+    impact = plan["port_impact"]
+    return {"tagged": impact.get("discovery_tagged", impact["mode"] == "trunk")}
+
+
+def _stop_switch_bounce(runtime, access, record, plan):
+    from netops_admin import engine, execute
+
+    try:
+        cleaned, detail = discard_installation(access, record, execute._spec(record))
+        if cleaned and engine.verify(plan, access.snapshot().encode(), expect="before")["result"] == "match":
+            execute._step(runtime, record, "safeguard_removed", detail)
+            return execute._finish(runtime, record, "rejected", SWITCH_MARGIN_REASON, reason_code=SWITCH_MARGIN_CODE)
+    except Exception:
+        pass
+    return execute._finish(runtime, record, "unknown", "unused bounce safeguard cleanup unverified")
+
+
 def run_bounce(runtime, adapter, access, record, plan, device, due):
     from netops_admin import audit_gate, engine, execute
 
     step, settle, finish = execute._step, execute._settle_after_expiry, execute._finish
     key, spec = plan["key"], execute._spec(record)
+    switch = endpoint_neighbors.approved_switch(plan)
+    context = _bounce_discovery_context(plan) if switch else {}
     remaining = lambda: due - runtime.monotonic()
+    if switch and remaining() < switch_bounce_budget(device):
+        return _stop_switch_bounce(runtime, access, record, plan)
     deadline = execute._Deadline(runtime, remaining(), "bounce safeguard expired")
     try:
         original = deadline.read(access, interface_operational, key)
         if original != {"admin": "up", "link": plan["cycle_state"]["link"]}:
             raise nxos.unreadable("port state since preview")
+        if switch:
+            count, neighbors = port_neighbors(
+                lambda command: deadline.read(access, lambda reader: reader.query(command)), key, **context)
+            if count != 1 or endpoint_neighbors.ordered(neighbors) != switch:
+                raise Rejected(["the downstream switch changed after preflight"], reason_codes=["plan_changed"])
     except Exception as exc:
         step(runtime, record, "port_state_unreadable", type(exc).__name__)
         return settle(runtime, access, record, plan, "bounce preflight changed", due)
-    refused = before_write(access, record, remaining() - HOLD_SECONDS - LINK_WAIT_SECONDS, device)
+    wait = endpoint_neighbors.SWITCH_RETURN_SECONDS if switch else LINK_WAIT_SECONDS
+    refused = before_write(access, record, remaining() - HOLD_SECONDS - wait, device)
+    if switch and remaining() < switch_bounce_budget(device):
+        step(runtime, record, "change_not_written", SWITCH_MARGIN_REASON)
+        return _stop_switch_bounce(runtime, access, record, plan)
     if refused is not None:
         step(runtime, record, "change_not_written", refused)
         return settle(runtime, access, record, plan, "no time left to write", due)
@@ -1844,14 +1947,38 @@ def run_bounce(runtime, adapter, access, record, plan, device, due):
     if failure is not None:
         return settle(runtime, access, record, plan, failure, due)
     try:
-        until = min(runtime.monotonic() + LINK_WAIT_SECONDS, due - device.confirm_margin_seconds)
+        reserve = device.confirm_margin_seconds + (READBACK_BUDGET_SECONDS if switch else 0)
+        until = min(runtime.monotonic() + wait, due - reserve)
         link_deadline = execute._Deadline(runtime, until - runtime.monotonic(), "bounce link readback expired")
-        state = link_deadline.read(access, interface_operational, key)
-        while state["admin"] == "up" and original["link"] == "up" and state["link"] != "up":
-            if link_deadline.left() <= 3:
+
+        def query(command):
+            return link_deadline.read(access, lambda reader: reader.check_query(command))
+
+        # NX-OS prints the remaining hold time of a discovery entry, not its age: the switch counts only with the
+        # link up after the link-down readback of the shutdown above (endpoint_neighbors.ReturnWatch).
+        watch = endpoint_neighbors.ReturnWatch(port_neighbors, plan, runtime.monotonic(), gap=True, **context)
+        state = None
+        while True:
+            now = runtime.monotonic()
+            try:
+                state = link_deadline.read(access, interface_operational, key)
+            except endpoint_neighbors.retryable_read_errors():
+                if not switch:
+                    raise
+                state = None
+            if state is not None:
+                if state["admin"] != "up":
+                    break
+                if switch:
+                    if watch.returned(query, state["link"] == "up", now):
+                        state["neighbor_chassis"] = endpoint_neighbors.chassis_ids(switch)
+                        break
+                elif original["link"] == "down" or state["link"] == "up":
+                    break
+            if not link_deadline.poll(2):
+                if state is None:
+                    raise nxos.unreadable("restored interface state")
                 break
-            runtime.sleep(2)
-            state = link_deadline.read(access, interface_operational, key)
         record["cycle"]["after"] = state
         if state["admin"] != "up":
             raise nxos.unreadable("restored administrative state")
@@ -1860,6 +1987,10 @@ def run_bounce(runtime, adapter, access, record, plan, device, due):
         return settle(runtime, access, record, plan, "bounce readback unverified", due)
     if original["link"] == "up" and state["link"] != "up":
         failure = "link not up after the bounce"
+        step(runtime, record, "postcheck_failed", failure)
+        return settle(runtime, access, record, plan, failure, due)
+    if switch and "neighbor_chassis" not in state:
+        failure = "approved downstream switch chassis did not return after the bounce"
         step(runtime, record, "postcheck_failed", failure)
         return settle(runtime, access, record, plan, failure, due)
     try:
@@ -1896,12 +2027,18 @@ def recover_bounce(runtime, adapter, access, record, plan, restored):
 
     if not restored:
         return execute._finish(runtime, record, "unknown", "interrupted; bounce configuration differs")
+    after = record.get("cycle", {}).get("after", {})
     try:
         state = interface_operational(access, plan["key"])
-    except (AccessError, Rejected):
+        if switch := endpoint_neighbors.approved_switch(plan):
+            if (after.get("neighbor_chassis") != endpoint_neighbors.chassis_ids(switch)
+                    or not endpoint_neighbors.switch_returned(port_neighbors, access.check_query, plan,
+                                                              **_bounce_discovery_context(plan))):
+                return execute._finish(runtime, record, "unknown", "interrupted; downstream switch restoration unverified")
+    except endpoint_neighbors.retryable_read_errors():
         return execute._finish(runtime, record, "unknown", "interrupted; bounce link unreadable")
     if state["admin"] != "up" or (plan["cycle_state"]["link"] == "up" and (
-            record.get("cycle", {}).get("after", {}).get("link") != "up" or state["link"] != "up")):
+            after.get("link") != "up" or state["link"] != "up")):
         return execute._finish(runtime, record, "unknown", "interrupted; bounce link restoration unverified")
     saved = execute._persist(runtime, adapter, access, record)
     return execute._finish(runtime, record, "confirmed", "confirmed before the interruption" if saved else "not persisted")

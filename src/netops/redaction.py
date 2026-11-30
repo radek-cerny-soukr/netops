@@ -22,6 +22,29 @@ CANDIDATE = re.compile(
 
 MIN_CANDIDATE_LENGTH = min(map(len, (*SECRET_FIELDS, "-----BEGIN ", "passwd", "community")))
 
+# The envelope of an embedded JSON document: the first and the last character that is not whitespace (`\s` is the
+# whitespace of str.strip). The patterns read the string in place; lstrip()/rstrip() would copy a whole device output
+# that starts or ends with a line break before the document is even recognised.
+JSON_START = re.compile(r"\s*[\[{]")
+JSON_END = re.compile(r"[\]}]\s*\Z")
+
+def json_envelope(item):
+    if type(item) is str:
+        return JSON_START.match(item) is not None and JSON_END.search(item) is not None
+    # A str subclass keeps the reference path, including its own lstrip() (test_redaction_short_string_contract).
+    return item.lstrip().startswith(("{", "[")) and str.rstrip(item).endswith(("}", "]"))
+
+class DuplicateKey(Exception):
+    """An embedded JSON object names a key twice: the decoder would keep only the last value."""
+
+def unique_keys(pairs):
+    # object_pairs_hook of the single parse of an embedded document. A repeated key would let the decoder drop an
+    # earlier value (`{"password": "...", "password": null}`) that the original string still carries.
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        raise DuplicateKey
+    return document
+
 def has_candidate(text):
     if len(text) < MIN_CANDIDATE_LENGTH and "\\" not in text:
         return False
@@ -84,9 +107,13 @@ def redact(value, secrets=()):
                 paths.append(path)
                 return '[REDACTED]'
             output = item
-            if item.lstrip().startswith(("{", "[")) and str.rstrip(item).endswith(("}", "]")):
+            if json_envelope(item):
                 try:
-                    decoded = loads(item)
+                    decoded = loads(item, object_pairs_hook=unique_keys)
+                except DuplicateKey:
+                    # The decoded object would not show every value of the string: withhold the whole document.
+                    paths.append(path)
+                    return dumps('[REDACTED]')
                 except (ValueError, RecursionError):
                     decoded = None
                 if isinstance(decoded, (dict, list)):

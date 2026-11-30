@@ -33,6 +33,27 @@ class FakeFortiOSWebhook(FakeFortiOS):
         self.key_answer = None
         self.keys = itertools.count(1)
         self.write_admins = {"netops-rw": "super_admin"}
+        # the write session of the operation (DeviceAccess holds one per account): after the device issued the key
+        # with lose_session_after_key the answer is not read and the session is closed; every later command of the
+        # write account fails until renew_lost_session logs in again (refused while reconnect_refused)
+        self.lose_session_after_key = False
+        self.session_lost = False
+        self.reconnect_refused = False
+        self.renewed = 0
+
+    def _write_session(self):
+        if self.session_lost:
+            raise AccessError("Fortinet SSH command failed: the session to 192.0.2.1 is already closed")
+
+    def renew_lost_session(self):
+        if not self.session_lost:
+            return False
+        self.renewed += 1
+        self.session_lost = self.reconnect_refused
+        return True
+
+    def write_session_lost(self):
+        return self.session_lost
 
     def _sections(self, lines):
         own, rest, depth, inside = [], [], 0, None
@@ -114,6 +135,7 @@ class FakeFortiOSWebhook(FakeFortiOS):
                 self.webhooks[current][tokens[1]] = tokens[2]
 
     def apply(self, steps, spec):
+        self._write_session()
         lines, stack = [], []
         for step in steps:
             answered = isinstance(step, tuple) and step[0] == "password"
@@ -174,6 +196,7 @@ class FakeFortiOSWebhook(FakeFortiOS):
 
     def generate_api_key(self, command, spec):
         assert spec.anchor == ("\n%s" % self.hostname).encode("ascii")
+        self._write_session()
         self._connect()
         self.applied_blocks.append([command])
         user = l1_fortios.tokenize(command)[3]
@@ -182,6 +205,10 @@ class FakeFortiOSWebhook(FakeFortiOS):
         token = "tk%028d" % next(self.keys)
         self.api_users[user]["api-key"] = token
         self.issued.append(token)
+        if self.lose_session_after_key:
+            self.session_lost = True
+            raise AccessError("interactive session failed while generating the API key: Fortinet SSH disconnected"
+                              " before a prompt")
         if self.key_answer is not None:
             return self.key_answer
         return ("Please enter current administrator password:\nNew API key: %s\n\nNOTE: The bearer of this API key"
@@ -221,6 +248,7 @@ class FakeFortiOSWebhook(FakeFortiOS):
         return ['    edit "%s"' % name] + ["        set %s %s" % item for item in self.accprofiles[name].items()] + ["    next"]
 
     def snapshot(self):
+        self._write_session()
         text = super().snapshot()
         admins = "".join('    edit "%s"\n        set accprofile "%s"\n    next\n' % item for item in self.write_admins.items())
         text = text.replace("config system admin\n", "config system admin\n" + admins, 1)
@@ -242,6 +270,7 @@ class FakeFortiOSWebhook(FakeFortiOS):
         return text + "\n".join(extra) + "\n"
 
     def query(self, command):
+        self._write_session()
         words = command.split()
         if command == "show system global":
             self._connect()

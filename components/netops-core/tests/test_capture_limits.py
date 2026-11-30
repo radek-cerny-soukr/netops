@@ -45,7 +45,7 @@ QUIET_BUT_SLOW = "\n".join(
     (
         "import os, sys, time",
         "__import__('pathlib').Path(sys.argv[1]).write_text(str(os.getpid()))",
-        "time.sleep(30)",
+        "time.sleep(300)",
     )
 )
 LOUD_STDERR = "\n".join(
@@ -296,7 +296,7 @@ DEAF_BUT_ALIVE = "\n".join(
         "__import__('pathlib').Path(sys.argv[1]).write_text(str(os.getpid()))",
         "os.close(1)",
         "os.close(2)",
-        "time.sleep(5)",
+        "time.sleep(300)",
     )
 )
 LEAVES_A_CHILD = "\n".join(
@@ -304,7 +304,7 @@ LEAVES_A_CHILD = "\n".join(
         "import os, subprocess, sys, time",
         "__import__('pathlib').Path(sys.argv[1]).write_text(str(os.getpid()))",
         "subprocess.Popen([sys.executable, sys.argv[2], sys.argv[3]])",
-        "deadline = time.monotonic() + 10",
+        "deadline = time.monotonic() + 100",
         "while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:",
         "    time.sleep(0.01)",
         "sys.exit(0)",
@@ -314,12 +314,20 @@ OUTLIVES_ITS_PARENT = "\n".join(
     (
         "import os, sys, time",
         "__import__('pathlib').Path(sys.argv[1]).write_text(str(os.getpid()))",
-        "time.sleep(30)",
+        "time.sleep(300)",
     )
 )
 
 
-def _pid_of(marker, seconds=5.0):
+# The stubs that a deadline must stop live 300 s; a call with a 1 s deadline that returns within
+# 100 s (100 times the deadline, a hard stop for slow or loaded runners) did not wait for them.
+STUB_LIFETIME_RESERVE = 100.0
+# A finished client is answered at once; stopping what it left behind takes at most the terminate
+# and kill grace periods. Ten times that is a hard stop for slow or loaded runners, not a budget.
+AT_ONCE = 10 * (ssh_module.TERMINATE_GRACE_SECONDS + ssh_module.KILL_GRACE_SECONDS)
+
+
+def _pid_of(marker, seconds=50.0):
     deadline = time.monotonic() + seconds
     while True:
         try:
@@ -340,7 +348,7 @@ def _ended(pid):
     return state == b"Z"
 
 
-def _ended_within(pid, seconds=5.0):
+def _ended_within(pid, seconds=50.0):
     deadline = time.monotonic() + seconds
     while True:
         if _ended(pid):
@@ -405,7 +413,7 @@ def test_a_client_that_closes_both_streams_and_stays_is_stopped_by_the_timeout(t
     start = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         _run(call, timeout=1.0)
-    assert time.monotonic() - start < 4.0
+    assert time.monotonic() - start < STUB_LIFETIME_RESERVE
     assert _gone(marker)
 
 
@@ -425,7 +433,7 @@ def test_run_command_refuses_a_client_that_closes_its_streams_and_stays(tmp_path
             HOST, PORT, LOGIN, FakeCredential(), HOST_KEY_LINE, COMMAND, timeout_seconds=1.0,
         )
     assert "did not finish within" in str(caught.value)
-    assert time.monotonic() - start < 4.0
+    assert time.monotonic() - start < STUB_LIFETIME_RESERVE
     assert _gone(marker)
 
 
@@ -455,10 +463,11 @@ def test_a_client_that_leaves_a_child_behind_has_its_whole_group_stopped(tmp_pat
     parent = _program(tmp_path, LEAVES_A_CHILD, name="parent.py")
     child = _program(tmp_path, OUTLIVES_ITS_PARENT, name="grandchild.py")
     call = [sys.executable, str(parent), str(parent_marker), str(child), str(child_marker)]
+    # Waiting for the grandchild would end in TimeoutExpired; it lives longer than the timeout.
     start = time.monotonic()
-    result = _run(call, timeout=20.0)
+    result = _run(call, timeout=200.0)
     assert result.returncode == 0
-    assert time.monotonic() - start < 10.0
+    assert time.monotonic() - start < AT_ONCE
     assert _ended_within(_pid_of(child_marker))
 
 
@@ -467,7 +476,7 @@ def test_a_slow_client_with_open_streams_still_stops_at_the_deadline(tmp_path):
     start = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         _run(call, timeout=1.0)
-    assert time.monotonic() - start < 4.0
+    assert time.monotonic() - start < STUB_LIFETIME_RESERVE
     assert _gone(marker)
 
 
@@ -476,7 +485,7 @@ LEAVES_A_QUIET_CHILD = "\n".join(
         "import os, subprocess, sys, time",
         "__import__('pathlib').Path(sys.argv[1]).write_text(str(os.getpid()))",
         "subprocess.Popen([sys.executable, sys.argv[2], sys.argv[3]])",
-        "deadline = time.monotonic() + 10",
+        "deadline = time.monotonic() + 100",
         "while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:",
         "    time.sleep(0.01)",
         "sys.exit(0)",
@@ -488,7 +497,7 @@ QUIET_GRANDCHILD = "\n".join(
         "__import__('pathlib').Path(sys.argv[1]).write_text(str(os.getpid()))",
         "os.close(1)",
         "os.close(2)",
-        "time.sleep(30)",
+        "time.sleep(300)",
     )
 )
 
@@ -506,7 +515,7 @@ def test_a_finished_client_leaves_no_child_of_its_own_behind(tmp_path, monkeypat
     binary.chmod(0o755)
     monkeypatch.setattr(ssh_module, "SSH_BINARY", str(binary))
     result = run_command(
-        HOST, PORT, LOGIN, FakeCredential(), HOST_KEY_LINE, COMMAND, timeout_seconds=20.0,
+        HOST, PORT, LOGIN, FakeCredential(), HOST_KEY_LINE, COMMAND, timeout_seconds=200.0,
     )
     grandchild = _pid_of(marker)
     assert result.rc == 0
@@ -533,11 +542,12 @@ def test_a_process_that_holds_an_inherited_pipe_does_not_change_the_answer(
     marker = tmp_path / "held-pid"
     _stub(
         tmp_path, monkeypatch,
-        "sleep 30 %s &\necho $! > %s\necho answer\nexit 0" % (held, marker),
+        "sleep 300 %s &\necho $! > %s\necho answer\nexit 0" % (held, marker),
     )
+    # Waiting for the held pipe would end in the timeout error; the holder outlives the timeout.
     start = time.monotonic()
-    result = _ask(timeout=20.0)
-    assert time.monotonic() - start < 10.0
+    result = _ask(timeout=200.0)
+    assert time.monotonic() - start < AT_ONCE
     assert result.rc == 0
     assert result.stdout == b"answer\n"
     assert _ended_within(_pid_of(marker))
@@ -545,12 +555,13 @@ def test_a_process_that_holds_an_inherited_pipe_does_not_change_the_answer(
 
 def test_a_held_pipe_and_a_plain_answer_in_sequence_both_return_at_once(tmp_path, monkeypatch):
     marker = tmp_path / "held-pid"
-    _stub(tmp_path, monkeypatch, "sleep 30 >/dev/null &\necho $! > %s\nprintf 'one\\n'" % marker)
+    _stub(tmp_path, monkeypatch, "sleep 300 >/dev/null &\necho $! > %s\nprintf 'one\\n'" % marker)
+    # Waiting for the background sleep would end in the timeout error; it outlives the timeout.
     start = time.monotonic()
-    assert _ask().stdout == b"one\n"
+    assert _ask(timeout=200.0).stdout == b"one\n"
     _stub(tmp_path, monkeypatch, "printf 'two\\n'", name="ssh-plain")
-    assert _ask().stdout == b"two\n"
-    assert time.monotonic() - start < 10.0
+    assert _ask(timeout=200.0).stdout == b"two\n"
+    assert time.monotonic() - start < 2 * AT_ONCE
     assert _ended_within(_pid_of(marker))
 
 

@@ -1,0 +1,35 @@
+{
+  "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+  "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20",
+  "version": "1.0.13",
+  "from_version": "1.0.12",
+  "from_image": "ghcr.io/radek-cerny-soukr/netops@sha256:0b7dc202bbb6a895fb3e382dda1873edf1f4a60fa43790fe57551d6e83e3d579",
+  "rehearsal": false,
+  "protocol_sha256": "e615f2254c9576d14f9d18c9053c5aa8389da5b8e3ba1048a6be17bbb52b4347",
+  "checks": [
+    {
+      "check": "upgrade-steps-from-docs",
+      "status": "PASS"
+    },
+    {
+      "check": "health-ready",
+      "status": "PASS"
+    },
+    {
+      "check": "version-is-candidate",
+      "status": "PASS"
+    },
+    {
+      "check": "data-preserved",
+      "status": "PASS"
+    },
+    {
+      "check": "token-preserved",
+      "status": "PASS"
+    },
+    {
+      "check": "ca-preserved",
+      "status": "PASS"
+    }
+  ]
+}

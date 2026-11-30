@@ -165,10 +165,11 @@ def junos(text):
 
 
 def exos(text):
+    from ipaddress import IPv6Interface
     from . import tables
     ports = {}
     current_vlan, membership, in_flags = None, None, False
-    block = False
+    block = ipv6_metadata = False
     expected = None
     counted = {}
     incomplete = []
@@ -183,7 +184,16 @@ def exos(text):
                           r'QosProfile|Flood Rate Limit QosProfile|Suppress ARP|Suppress ND|Proxy ARP):')
 
     def handle(raw, value):
-        nonlocal current_vlan, membership, in_flags, block, expected
+        nonlocal current_vlan, membership, in_flags, block, expected, ipv6_metadata
+        if ipv6_metadata:
+            address = re.fullmatch(r'([\da-fA-F:]+/\d{1,3})(?: \(Tentative\))?', value)
+            if address and raw.startswith(('\t\t', '        ')):
+                try:
+                    IPv6Interface(address[1])
+                except ValueError:
+                    return None
+                return []
+            ipv6_metadata = False
         if value.startswith('VLAN Interface with name '):
             close()
             block, expected = True, None
@@ -212,6 +222,7 @@ def exos(text):
             return []
         if metadata.match(value):
             membership = None
+            ipv6_metadata = value.startswith('IPv6:')
             return []
         match = re.match(r'(Tag|Untag):\s*(.*)', value)
         if match:

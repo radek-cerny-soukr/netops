@@ -251,7 +251,7 @@ def test_preflight_timeout_has_a_distinct_reason(tmp_path):
     assert result["reason_codes"] == ["ios_dhcp_read_timeout"] and not device.applied_blocks, result
 
 
-def test_newer_firmware_warns_and_keeps_the_same_dhcp_profile():
+def test_newer_firmware_is_untested_and_keeps_the_same_dhcp_profile():
     device = DhcpXe()
     plan = engine.build_plan("iosxe", device.snapshot().encode(), req("dhcp-pool", "create", POOL, POOL_CHANGE),
                              firmware="17.18.3")

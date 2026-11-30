@@ -1,0 +1,10 @@
+config firewall addrgrp6
+    edit "netops a3s g"
+        set uuid 00000000-0000-4000-8000-000000005105
+        set color 0
+        set comment ''
+        set member "netops a3s a" "netops-a3s-b"
+        set exclude disable
+        set fabric-object disable
+    next
+end

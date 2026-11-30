@@ -13,11 +13,13 @@ import hashlib
 import json
 
 from netops_admin import fortiadc, fortiadc_certificate_import, fortiadc_plan
-from netops_admin.access import AccessError
+from netops_admin.access import AccessError, AuditSessionLost
 from netops_admin.errors import Rejected, SnapshotRejected, SNAPSHOT_UNREADABLE
 
 COMPENSATING = True
-AUDIT_RULES = False
+# the eight auditor rules run on the full configuration export of the write account, read before the
+# change (preview and apply, execute._prepared) and after its postcheck (execute._fortiadc_post_audit)
+AUDIT_RULES = True
 FIRING_OBSERVED = True
 RETURN_MECHANISM = "compensating write of the inverse in the same run (no on-device timer)"
 SNAPSHOT_QUERIES = ("show load-balance pool", "show load-balance virtual-server", "show load-balance real-server",
@@ -25,9 +27,6 @@ SNAPSHOT_QUERIES = ("show load-balance pool", "show load-balance virtual-server"
 STATUS_QUERY = "get system status"
 CERT_GROUP_QUERY = "show full-configuration " + fortiadc.CERT_GROUP
 CERT_NAMES_QUERY = "get " + fortiadc.CERT_TABLE
-AUDIT_NOT_RUN = ("fortiadc.auditor", "not-evaluated",
-                 "Admin runs no auditor rules on FortiADC: the rules need the exported full configuration and its"
-                 " snapshot context (auditor run --platform fortiadc)")
 
 
 class NotRead(Exception):
@@ -62,6 +61,8 @@ def with_certificates(access, text: str, table: str) -> str:
             text += "\n".join(["config " + fortiadc.CERT_TABLE,
                                *(f'  edit "{name}"\n  next' for name in sorted(names)
                                  if fortiadc.CERT_NAME.fullmatch(name)), "end", ""])
+    except AuditSessionLost:
+        raise
     except (ValueError, OSError, AccessError, Rejected) as exc:
         code = "fortiadc_certificate_read_timeout" if _timeout(exc) else "fortiadc_certificate_unreadable"
         failure = SnapshotRejected(["could not verify the certificate configuration"], SNAPSHOT_UNREADABLE)
@@ -316,14 +317,14 @@ def _require_health(access, vs, pool, candidates):
 
 
 def _outage(vs) -> Rejected:
-    # 1.0.12 adc pool members r2 (review finding 1): losing the last healthy member is a service outage of the virtual server
+    # adc pool members: losing the last healthy member is a service outage of the virtual server
     return Rejected(["the change would leave virtual server %s without a healthy enabled member (service outage:"
                      " the virtual server would not serve its clients)" % vs], reason_codes=["no_healthy_member"],
                     reason_details=[{"code": "no_healthy_member", "virtual_server": vs, "service_outage": True}])
 
 
 def _refuse_protected(device, kind, key, names, *, reason_codes=None):
-    # 1.0.12 adc pool members r2 (review finding 2): engine.build_plan checks only the key of the changed object. A status or
+    # adc pool members: engine.build_plan checks only the key of the changed object. A status or
     # address of a real server, a pool member or a virtual server also changes the pools, members and virtual servers
     # it serves; a protected name of any table among them refuses the change (as engine._protected_references).
     guarded = {name.casefold() for names in (getattr(device, "protected", None) or {}).values() for name in names}
@@ -333,7 +334,7 @@ def _refuse_protected(device, kind, key, names, *, reason_codes=None):
                        reason_codes=reason_codes)
 
 
-# 1.0.12 adc pool members r2: a virtual server with content routing or schedule names its pools in these entries; vs_stat names the
+# adc pool members: a virtual server with content routing or schedule names its pools in these entries; vs_stat names the
 # stored load-balance-pool, which show hides when schedule-list is enabled (measured 7.6.7 build0676, verification)
 CONTENT_ROUTING = "load-balance content-routing"
 SCHEDULE_POOL = "load-balance schedule-pool"
@@ -452,7 +453,7 @@ def _virtual_server_precheck(access, device, snapshot, plan):
     if _status(after) == "enable" and not _enabled_members(snapshot, pool):
         raise Rejected(["virtual server %s has no enabled backend in pool %s" % (name, pool)],
                        reason_codes=["no_healthy_member"])
-    # 1.0.12 adc pool members r2 (review finding 1): maintain or disable of a serving virtual server stops the service
+    # adc pool members: maintain or disable of a serving virtual server stops the service
     outage = _status(before) == "enable" and _status(after) in fortiadc_plan.INACTIVE
     plan["service_outage"] = [name] if outage else []
     if outage:
@@ -479,7 +480,7 @@ def _real_server_precheck(access, device, snapshot, plan, undo=False):
     if pools:
         for vs, attributes in servers:
             if _dynamic_pool(attributes):
-                # 1.0.12 adc pool members r2: refused only when the virtual server may select a pool of this real server
+                # adc pool members: refused only when the virtual server may select a pool of this real server
                 selected = _dynamic_pools(access, vs, attributes)
                 if selected & pools:
                     raise Rejected(["the virtual server %s selects pools by content routing or schedule; "

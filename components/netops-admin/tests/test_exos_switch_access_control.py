@@ -68,6 +68,8 @@ class DHCPDevice(FakeExos):
 
     def check_query_status(self, command):
         self.read_commands.append(command)
+        if command == "show virtual-router":
+            return super().check_query_status(command)
         if command in self.answers:
             result = self.answers[command]
             if isinstance(result, Exception):

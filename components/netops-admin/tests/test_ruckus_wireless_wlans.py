@@ -1,4 +1,4 @@
-"""1.0.12 WIRELESS-WLANS (R03, R04, R05, RUC-03): WLAN lifecycle, VLAN and service of Ruckus Unleashed through the common Admin
+"""Wireless wlans (R03, R04, R05, RUC-03): WLAN lifecycle, VLAN and service of Ruckus Unleashed through the common Admin
 engine, against the measured listings and CLI answers of the lab R610 (200.15.6.212 build 27, tests/fixtures/ruckus_wireless_wlans).
 """
 from __future__ import annotations
@@ -432,7 +432,7 @@ def test_unreadable_device_before_any_change_is_a_refusal_not_a_write(tmp_path):
     assert target.sent == []
 
 
-def test_untested_firmware_allows_restorable_delete_with_a_warning(tmp_path):
+def test_untested_firmware_allows_restorable_delete(tmp_path):
     target = FakeRuckus()
     original = target.query
 
@@ -446,7 +446,8 @@ def test_untested_firmware_allows_restorable_delete_with_a_warning(tmp_path):
     assert apply_approved(runtime, request())["result"] == "confirmed"
     preview = execute.preview(runtime, "ap", request(op="delete", changes={}, request_id="req-ruckus-build99"))
     assert preview["result"] == "ready" and preview["firmware_support"]["status"] == "untested"
-    assert "200.15.6.212 build 99" in preview["firmware_support"]["message"]
+    assert "200.15.6.212 build 99" in preview["firmware_support"]["device_version"]
+    assert preview["firmware_support"]["message"] is None
 
 
 @pytest.mark.parametrize("group_change", [

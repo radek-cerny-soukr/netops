@@ -10,7 +10,7 @@ References to `-32602` below mean this tool error result, not a top-level JSON-R
 and traceroute. For FortiADC diagnostics, at the deadline the final `^C` echo of Helper’s interrupt is removed
 from `untrusted_device_output`; partial device output and deadline metadata remain.
 
-The HTTPS MCP endpoint exposes Helper tools alongside [Auditor](../../netops-auditor/docs/tools.md) and [Admin](../../../docs/admin-configuration.md#mcp-tools) tools. It exposes 32 Helper tool names, including `ftp_list`, which is refused in the shipped profile. Clients pass enrolled aliases, never device credentials or auth_context. The private bridge injects ephemeral device authentication and validates policy before dispatch.
+The HTTPS MCP endpoint exposes Helper tools alongside [Auditor](../../netops-auditor/docs/tools.md) and [Admin](../../../docs/admin-configuration.md#mcp-tools) tools. It exposes 38 Helper tool names, including `ftp_list`, which is refused in the shipped profile. Clients pass enrolled aliases, never device credentials or auth_context. The private bridge injects ephemeral device authentication and validates policy before dispatch.
 
 ## Troubleshooting prompts
 
@@ -30,7 +30,13 @@ With Helper enabled, `prompts/list` advertises `internet_or_vpn`, `everything_sl
 | ssh_read | Enabled named query, pinned SSH host key, bounded/paginated output; FortiOS and FortiADC targets are first checked to be the selected product (`product_identity`); empty or whitespace-only device output answers `ok: false` with `error_code: "empty"` unless the catalogue declares that query's empty output legal |
 | config_read | Opt-in running configuration with bounded memory capture ([Ruckus Unleashed parameters](#ruckus-unleashed-configuration-snapshots)); `redaction="full"` reads the whole configuration and reports how much of it the account could see ([guide](#reading-the-whole-fortios-configuration-config_read)) |
 | config_diff | Compare two captures for the same authenticated target; no device contact |
+| config_backup | Store a full redacted running capture for one enrolled target. Requires `config_access` with `read` and `compare`. Returns an archive ID and retention metadata. |
+| config_drift | Compare two durable backups for the current target. Reads private history without contacting the device. Hidden lines are not compared (`hidden_lines_compared: false`): equal redacted text does not mean unchanged secrets. |
 | network_overview | Bounded operational snapshot of enrolled network targets, with per-device read coverage and pagination ([guide](network-overview.md)) |
+| client_inventory | List clients and evidence from the snapshot store ([guide](clients.md)) |
+| history_capture | Store one snapshot per selected target, kind and FortiLink switch; at most 16 device commands per target; unfinished units in pending ([guide](history.md)) |
+| topology | Link topology from authorized snapshots or bounded live reads ([guide](topology.md)) |
+| history_changes | What changed between stored snapshots since a time, with gaps and counter trend; reads no device ([guide](history.md)) |
 | triage_health | Fixed read-only health chain with findings, missing steps and a verdict on FortiOS (ten catalogue reads; tested on FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251, [guide](#fortios-health-triage-triage_health)), Cisco IOS, IOS XE, NX-OS, EXOS, Junos and Ruckus Unleashed (AP resources, links, roles and mesh) |
 | triage_routing | Read-only route chain for one enrolled IPv4 address with sourced findings, hypotheses and what is not simulated. FortiOS: route, policy routes, SD-WAN and ARP, tested on FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251 ([guide](#fortios-route-triage-triage_routing)). Cisco IOS/IOS XE: the RIB and, for an enrolled `vrf`, the next-hop ARP entry; `sla_id` adds a separate IP SLA observation. Junos and Junos ELS: the active route and OSPF/BGP neighbors; `vrf` and `sla_id` are refused there and on FortiOS |
 | triage_flow | One IPv4 flow (`src`, `dst`, `port`, `proto` tcp, udp or icmp) through the firewall: route to the destination (egress) and to the source (ingress), policy lookup and, when the target enrols it, the sessions of the flow, with sourced findings and a verdict; on FortiOS tested on FortiGate-80F 8.0.2 build 0251 and refused with VDOMs enabled ([guide](#fortios-flow-triage-triage_flow)). On Cisco IOS and IOS XE pass the enrolled ingress `interface` and enrolled addresses; the RIB and CEF use the ingress routing table, named VRFs and their read queries must be enrolled, and ingress ACL and policy routing are separate observations |
@@ -64,7 +70,11 @@ Public arguments of each tool (required, then optional). `auth_context` and `red
 | ssh_read | `target`, `platform`, `query` | `parameters`, `offset`, `max_bytes`, `content_sha256` |
 | config_read | `target`, `platform`, `section` | `include_all`, `snapshot_id`, `offset`, `limit`, `redaction`, `include_defaults`, `contains`, `context`, `content_sha256`, `filter_sha256`, `approve_baseline` |
 | config_diff | `target`, `platform`, `base_snapshot`, `other_snapshot` | `offset`, `limit`, `secret_offset` |
-| network_overview | – | `targets`, `groups`, `limit`, `after`, `timeout_seconds` |
+| network_overview | – | `targets`, `groups`, `inventory_groups`, `limit`, `after`, `timeout_seconds` |
+| client_inventory | – | `targets`, `groups`, `inventory_groups`, `new_since`, `vlan_id`, `mac`, `as_of`, `selection_sha256`, `limit`, `offset`, `max_bytes` |
+| history_capture | – | `targets`, `groups`, `inventory_groups`, `kinds`, `managed_switches`, `limit`, `after`, `timeout_seconds` |
+| topology | – | `targets`, `groups`, `inventory_groups`, `source`, `max_age_seconds`, `limit`, `timeout_seconds` |
+| history_changes | `since` | `until`, `targets`, `groups`, `inventory_groups`, `kinds`, `limit`, `offset`, `max_bytes`, `selection_sha256` |
 | triage_health | `target` | – |
 | triage_routing | `target`, `address` | `vrf`, `sla_id` (Cisco IOS/IOS XE) |
 | triage_flow | `target`, `src`, `dst`, `port`, `proto` | `source_port`, `interface` (required on Cisco IOS/IOS XE) |
@@ -87,6 +97,9 @@ Public arguments of each tool (required, then optional). `auth_context` and `red
 
 For `health_check_verify`, pass `health_check` from `adc_health_checks` and an enrolled destination as `address`. `config_read` uses `approve_baseline` to approve an unfiltered snapshot as the baseline. `config_diff` pages secret-change metadata using `secret_offset`. See the [configuration guide](../../../docs/helper-configuration.md) for both.
 
+For backup scheduling, archive limits, restart recovery and drift continuation, see
+[Durable configuration backups and drift](../../../docs/helper-configuration.md#durable-configuration-backups-and-drift).
+
 The `schema_read` tool still requires a measured server-side schema registry and library files, whose provisioning is not a supported workflow. Missing-registry calls are refused before device contact. Bounded `fortios_diagnostics` no longer depends on that registry; its live identity and single-VDOM restrictions are described below.
 
 `ftp_list` is refused with `unencrypted_protocol` before any device contact, and no configuration enables it; `snmp_get` is active only with an `snmpv3-authpriv` credential (SHA256, AES128) named by `snmp_credential`, 1 to 20 OIDs and a UDP port allowed by the target egress scope; SNMPv1, SNMPv2c, noAuthNoPriv and authNoPriv are not supported. The path check of the `ftp_list` engine is lexical: it accepts a canonical absolute path equal to an entry of `sftp_roots` or below it, without letting the server resolve the path, so unlike `sftp_stat` it would not refuse a symbolic link below a root that leads out of it.
@@ -99,11 +112,11 @@ CIDR prefixes in lookups: Helper and Proxy both refuse `lookup_prefixes` entries
 
 Consult the [complete enrollment](../../../docs/helper-configuration.md), [query catalogue](query-catalog.md), [source registry](query-sources.json) and [account boundary](read-only-accounts.md). Catalogue presence alone does not establish firmware/hardware support or device account permissions. FortiOS Wi-Fi diagnostics require `wifi read-write` and `cli-diagnose`; a read-only profile is refused. Keep other reads on a read-only account, or leave these Wi-Fi queries disabled for the target. The catalogue exposes this requirement and the observed refusal; the refusal is reported as `permission_denied`.
 
-FortiOS diagnostics use the pinned SSH target and a measured live identity without a schema registry. Verified single-VDOM root mode runs without a selector. An explicit `vdom` must be enrolled in `diagnostic_vdoms` and equal the session's verified current VDOM; the Helper never switches to another VDOM. Only the `sessions` recipe enters the context of that same VDOM (`config vdom` / `edit <vdom>`, verified `current vf=` marker) and filters by its index, see [FortiOS multi-VDOM scope](#fortios-multi-vdom-scope-109); the other recipes run without a context, as before. Multi-VDOM without a selector, a selector naming another VDOM and an unverified VDOM mode are refused before any diagnostic command; an untested identity runs with a firmware warning when its product and VDOM are verified. An enrolled interface that the device reports in another VDOM is refused with ScopeRefused `the enrolled interface belongs to another VDOM` before any diagnostic option changes; when the device does not report exactly that interface with an owning VDOM, the diagnostic stops with `bounded FortiOS diagnostic failed: the interface owner cannot be verified; the session was closed` without claiming another VDOM. Results include live identity and vdom, with no schema_sha256. Existing opt-in, limits and cleanup verification apply. Without a tuple, the recipes were tested on the exact identities FortiGate-VM64 8.0.2 build 0251, FortiGate-80F 8.0.2 build 0251 (measured on the primary member of an HA cluster, whose prompt `<host>(Primary) $` is accepted), FortiGate-VM64-KVM 7.6.7 build 3704 and FortiGate-VM64-KVM 8.0.0 build 0167, and `ping`, `traceroute`, `logs` and `sessions` also on FortiGate-60F 7.6.8 build 3744; options such as IPv6 or DNS-name targets, a source address, prefixes and the filters below have their own tested lists. Another hardware or build runs with `firmware_support.status: "untested"` and a `firmware_untested` warning. A failure that the recipe itself detects names its fixed reason (`bounded FortiOS diagnostic failed: <reason>; the session was closed`). SSH and transport failures return `ok: false` with their transport class in `error_code`, except while the interface owner is read (the unverified-owner reason above) and when restoration is not verified. A failure to verify the restored diagnostic state has its own message that names the state to check on the device. The target needs its `system_status` query enabled and `fortios_output_standard_verified` set to true. `TUPLE_IDENTITIES` lists tuple-bearing sessions, sniffer and flow as tested on the exact FortiGate-VM64 8.0.2 build 0251, FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251 identities, and another identity reports them as `untested`; the list is not per-recipe live evidence. On FortiGate-60F 7.6.8 build 3744 a live UDP flow trace ran with the tuple filter, an empty filter baseline and a verified cleanup readback, and a live sessions call with a UDP tuple and a policy filter matched the CLI with verified cleanup; a sniffer tuple has no live evidence there. On FortiGate-80F 8.0.2 build 0251 a live flow call with a UDP tuple filter traced no packet of an offloaded session, so tuple capture there is not qualified. A flow result states `trace_state` `captured` (at least one packet trace line) or `empty` with the filter, window and causes to check; see the helper configuration guide.
+FortiOS diagnostics use the pinned SSH target and a measured live identity without a schema registry. Verified single-VDOM root mode runs without a selector. An explicit `vdom` must be enrolled in `diagnostic_vdoms` and equal the session's verified current VDOM; the Helper never switches to another VDOM. Only the `sessions` recipe enters the context of that same VDOM (`config vdom` / `edit <vdom>`, verified `current vf=` marker) and filters by its index, see [FortiOS multi-VDOM scope](#fortios-multi-vdom-scope-109); the other recipes run without a context, as before. Multi-VDOM without a selector, a selector naming another VDOM and an unverified VDOM mode are refused before any diagnostic command; an untested identity runs (with `firmware_support.status: "untested"`, no warning) when its product and VDOM are verified. An enrolled interface that the device reports in another VDOM is refused with ScopeRefused `the enrolled interface belongs to another VDOM` before any diagnostic option changes; when the device does not report exactly that interface with an owning VDOM, the diagnostic stops with `bounded FortiOS diagnostic failed: the interface owner cannot be verified; the session was closed` without claiming another VDOM. Results include live identity and vdom, with no schema_sha256. Existing opt-in, limits and cleanup verification apply. Without a tuple, the recipes were tested on the exact identities FortiGate-VM64 8.0.2 build 0251, FortiGate-80F 8.0.2 build 0251 (measured on the primary member of an HA cluster, whose prompt `<host>(Primary) $` is accepted), FortiGate-VM64-KVM 7.6.7 build 3704 and FortiGate-VM64-KVM 8.0.0 build 0167, and `ping`, `traceroute`, `logs` and `sessions` also on FortiGate-60F 7.6.8 build 3744; options such as IPv6 or DNS-name targets, a source address, prefixes and the filters below have their own tested lists. Another hardware or build runs with `firmware_support.status: "untested"`. A failure that the recipe itself detects names its fixed reason (`bounded FortiOS diagnostic failed: <reason>; the session was closed`). SSH and transport failures return `ok: false` with their transport class in `error_code`, except while the interface owner is read (the unverified-owner reason above) and when restoration is not verified. A failure to verify the restored diagnostic state has its own message that names the state to check on the device. The target needs its `system_status` query enabled and `fortios_output_standard_verified` set to true. `TUPLE_IDENTITIES` lists tuple-bearing sessions, sniffer and flow as tested on the exact FortiGate-VM64 8.0.2 build 0251, FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251 identities, and another identity reports them as `untested`; the list is not per-recipe live evidence. On FortiGate-60F 7.6.8 build 3744 a live UDP flow trace ran with the tuple filter, an empty filter baseline and a verified cleanup readback, and a live sessions call with a UDP tuple and a policy filter matched the CLI with verified cleanup; a sniffer tuple has no live evidence there. On FortiGate-80F 8.0.2 build 0251 a live flow call with a UDP tuple filter traced no packet of an offloaded session, so tuple capture there is not qualified. A flow result states `trace_state` `captured` (at least one packet trace line) or `empty` with the filter, window and causes to check; see the helper configuration guide.
 
 **FortiOS filters.** `ping` and `traceroute` take an enrolled IPv4 or IPv6 address (`execute ping6` / `execute tracert6`) or a DNS name enrolled in `diagnostic_names`; `source_address` alone (no ports or protocol) sets an IPv4 source address of the FortiGate for an IPv4 or DNS-name destination, for example a WAN address, and an address that `diagnose ip address list` does not list for this FortiGate ends the call with `error_code: "source_not_local"`. The `logs` recipe takes `log_category` (`traffic`, `event`, `utm-virus`, `utm-webfilter`, `utm-ips`), which sets a filter in the call's own SSH session that is discarded when the session closes; `log_subtype` (`system`, `vpn`, `ha`, `router`, `user`, `sdwan`) needs `event`, `log_action` (`deny`) and `policy_id` need `traffic`; a non-empty `address` adds a `srcip` filter, and `address` `""` reads the category without an address. Without `log_category` the recipe keeps reading under the device's current filter. `sessions` with `source_address` and without ports or protocol lists the sessions of that client (`address` `""` = any destination), optionally narrowed by `destination_port` and `policy_id` (1–4294967294); `policy_id` also narrows a whole tuple. `sniffer` takes `sniffer_filter` `icmp`, `host`, `port` (with `destination_port` and optional `protocol` 6 or 17; `address` `""` = any host) or `arp` (`address` `""` = all ARP). The interface `any` spans every interface: it must be listed in `interfaces` like a named interface (accepted there only on a FortiOS target that enrolls `sniffer`), it is accepted only by `sniffer`, it requires disabled VDOMs, and it needs a host address except with `arp`. These filters were tested on FortiGate-60F 7.6.8 build 3744 in the recorded scenarios; other identities report them as `untested`. The `ha` and `router` subtypes and the UTM categories have no separate live results with log records.
 
-A FortiADC target accepts `ping`, `traceroute`, `nslookup`, `http_probe`, `health_check_verify`, the log recipes `system_event_logs`, `waf_attack_logs`, `health_check_event_logs`, `admin_event_logs`, `configuration_event_logs`, `slb_http_traffic_logs` and `slb_layer4_traffic_logs`, the state lists `session_list` and `persistence_list`, `disk_usage`, `ntp_status` and `packet_capture`. Each needs `system_status` enabled and the recipe and its operands enrolled in the inventory. It was tested on FortiADC-KVM 7.6.7 build 0676; another FortiADC build runs with `firmware_support.status: "untested"` and a `firmware_untested` warning. An unreadable identity or another product stops the read before the recipe command; the error text depends on the recipe, for example `bounded FortiADC diagnostic failed; the session was closed`. It takes no `vdom`, no `source_port` and no `protocol`, and except for `packet_capture` `interface` must be the empty string.
+A FortiADC target accepts `ping`, `traceroute`, `nslookup`, `http_probe`, `health_check_verify`, the log recipes `system_event_logs`, `waf_attack_logs`, `health_check_event_logs`, `admin_event_logs`, `configuration_event_logs`, `slb_http_traffic_logs` and `slb_layer4_traffic_logs`, the state lists `session_list` and `persistence_list`, `disk_usage`, `ntp_status` and `packet_capture`. Each needs `system_status` enabled and the recipe and its operands enrolled in the inventory. It was tested on FortiADC-KVM 7.6.7 build 0676; another FortiADC build runs with `firmware_support.status: "untested"`. An unreadable identity or another product stops the read before the recipe command; the error text depends on the recipe, for example `bounded FortiADC diagnostic failed; the session was closed`. It takes no `vdom`, no `source_port` and no `protocol`, and except for `packet_capture` `interface` must be the empty string.
 
 - **Logs.** The event recipes take an empty `address`. `waf_attack_logs` may, and the two traffic recipes must, name in `address` a virtual server enrolled in `diagnostic_virtual_servers`; these three also take `source_address`, one canonical IPv4 address listed in `addresses`. Pass `start_line=0` for the first page and `next_start_line` of the answer for the next; a page with more data answers `ok: true`, `complete: false`, `truncated: true` and `state: "more_pages"`. `count` is 1–20 records per page, `timeout` 1–20 seconds, `max_bytes` up to 16384. `since` and `until` are inclusive device-local `YYYY-MM-DD HH:MM:SS` bounds applied within the current page only. `admin_event_logs` also returns parsed `records`.
 - **Session and persistence lists.** `session_list` and `persistence_list` take as `address` the name of a virtual server enrolled in `diagnostic_virtual_servers` and optionally `source_address`, one client IPv4 address listed in `addresses` or a canonical prefix from /16 to /32 equal to or inside a `lookup_prefixes` entry; prefixes through /30 select their usable hosts. The Helper refuses to replace a filter that is already set, sets the virtual server (and client) filter, reads it back, lists the table, then clears the filter and verifies that the filter read back equals the state before the call (`cleanup: "verified"`). `count` is 1–50 rows, `timeout` 1–10 seconds. A complete answer carries `records`, one object per returned row with the parsed columns (`client_ip`, `client_port`, `virtual_server_ip`, `virtual_server_port`, `local_ip`, `local_port`, `real_server_ip`, `real_server_port`, `protocol`, `service`, `expire`, `virtual_server`, `real_server`, and for sessions also `state`, `in_bytes` and `out_bytes`). `filter_mismatch: true` means the device listed a row outside the read-back filter; then `records` is empty and the answer is incomplete. `header_only: true` is an empty table. The scope is the current table of that virtual server only. Neither recipe exposes a real-server filter.
@@ -114,7 +127,7 @@ A FortiADC target accepts `ping`, `traceroute`, `nslookup`, `http_probe`, `healt
 
 ## Untested firmware
 
-Tools that publish firmware support attach a firmware warning when an otherwise valid identity falls outside their tested versions. The function runs and its result carries `firmware_support` (`status` `tested`, `untested` or, when no version can be read, for example on Ruckus Unleashed without `system_info`, `unknown`; `platform`, `device_version`, `model`, `tested_versions`, `message`) and, for `untested` or `unknown`, one `warnings` item with `code: "firmware_untested"` and a message such as `FortiOS 7.6.9 on FortiGate-60F is not among the versions triage_health was tested on (…). It may or may not work as designed and tested; check the result.` Tell the user about this warning. A tested identity returns `status: "tested"`; `warnings` is then absent or an empty array. `schema_read` still requires the identity bound to the installed schema. Refusals that remain are technical: an identity that cannot be read or has an invalid form, another product than the selected platform, and the VDOM scope rules below; they return `config_platform_not_supported`, `product_identity` or a recipe-specific error such as the FortiADC diagnostic failure above. The tested identities named in this document are those lists, not a gate.
+Tools that publish firmware support report an otherwise valid identity outside their tested versions only in `firmware_support`. The function runs and its result carries `firmware_support` (`status` `tested`, `untested` or, when no version can be read, for example on Ruckus Unleashed without `system_info`, `unknown`; `platform`, `device_version`, `model`, `tested_versions`, `message`). Since NetOps 1.0.14 `message` is `null` for `tested` and `untested`; only `unknown` keeps the technical message that the version could not be read (Ruckus Unleashed without `system_info` names the skipped identity read). Since NetOps 1.0.14 no result carries a `warnings` item with `code: "firmware_untested"` (NetOps 1.0.12 and 1.0.13 added one for `untested` and `unknown`, and `network_overview` a finding of that code); the tested versions are documented here and in [verified support](../../../docs/verified-support.md), and using a function outside them is the responsibility of the user. A tested identity returns `status: "tested"`. `schema_read` still requires the identity bound to the installed schema. Refusals that remain are technical: an identity that cannot be read or has an invalid form, another product than the selected platform, and the VDOM scope rules below; they return `config_platform_not_supported`, `product_identity` or a recipe-specific error such as the FortiADC diagnostic failure above. The tested identities named in this document are those lists, not a gate.
 
 ## FortiOS multi-VDOM scope (1.0.9)
 
@@ -479,6 +492,11 @@ Through the NetOps HTTPS endpoint, a `tools/call` of a triage tool that carries 
 
 Select enrolled Helper aliases or groups on the HTTPS endpoint. A complete page has verified coverage for the selected page and no outstanding page or unverified group. See [network overview](network-overview.md) for selection and the continuation cursor.
 
+For Linux, opt into `overview_link_statistics` to read link kinds and
+cumulative counters with `ip -s -d -j link show`. If only the brief link table
+shows an administratively up link with no carrier and its kind is unknown,
+the overview reports incomplete link coverage.
+
 The tool reserves the longest eligible prefix of its read plan, up to 30 reads per target. That reservation can consume the entire default quota of 30 reads and additional reads on the target will be refused until quota becomes available in the 60-second window. Reserved capacity stays charged if timeout or a device failure prevents a read.
 
 <!-- overview-reasons -->
@@ -508,7 +526,7 @@ The tool reserves the longest eligible prefix of its read plan, up to 30 reads p
 
 ## FortiOS health triage (`triage_health`)
 
-`triage_health(target)` runs one fixed, read-only sequence of ten catalogue reads on a FortiOS target and returns the facts it found, the rules that fired and what it could not check. It was tested on the exact identities FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251 (HA A-P cluster, measured); another model, version or build runs with `firmware_support.status: "untested"` and a `firmware_untested` warning (see [Untested firmware](#untested-firmware)). An identity that cannot be read or is another product is refused with `config_platform_not_supported` after the first read (`system_status`), before any other command. The target must use the `fortinet` platform and enable `system_status`. One call consumes ten requests of the target's total budget and triage sublimit (see [Triage budget and progress](#triage-budget-and-progress)) and is refused as a whole when fewer remain.
+`triage_health(target)` runs one fixed, read-only sequence of ten catalogue reads on a FortiOS target and returns the facts it found, the rules that fired and what it could not check. It was tested on the exact identities FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251 (HA A-P cluster, measured); another model, version or build runs with `firmware_support.status: "untested"` (see [Untested firmware](#untested-firmware)). An identity that cannot be read or is another product is refused with `config_platform_not_supported` after the first read (`system_status`), before any other command. The target must use the `fortinet` platform and enable `system_status`. One call consumes ten requests of the target's total budget and triage sublimit (see [Triage budget and progress](#triage-budget-and-progress)) and is refused as a whole when fewer remain.
 
 | Chain part | Query | What is taken from it |
 |---|---|---|
@@ -541,7 +559,7 @@ The quick `dns_probe`, `tcp_probe`, `icmp_probe` and `tls_probe` results include
 
 `triage_routing` recommends `fortios_diagnostics` ping and traceroute to measure from the firewall. Each step is a complete call: `target`, `recipe`, `address` and `interface`, the interface of the first forwarding (FIB) next hop that names one. Without such an interface (no route, `F-ROUTE-NONE`, or no forwarding hop with an interface) the steps are left out. The target must still enroll the recipe, the address and that interface, otherwise `fortios_diagnostics` refuses the call with `-32009` and `data.field`.
 
-`triage_routing(target, address)` answers "which way does this device send traffic for one address, and is anything on that way documented as broken". It runs one fixed, read-only sequence of five catalogue reads and reports only what the device printed; it does not simulate the data plane (`dataplane_simulated` is always `false` and `not_simulated` lists what is left out: policy route and SD-WAN rule matching on source, ports, protocol and ingress interface, member selection inside a rule, firewall policy, NAT and sessions, recursive next-hop resolution). It was tested on FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251. The five reads were measured live on the FortiGate-80F 8.0.2 build 0251 (HA primary, single VDOM, read-only account, 2026-11-08) and the parsers are tested on the anonymised outputs. Another identity (another build, FortiGate-VM64 8.0.2 build 0251, which was not measured, `FortiGate-VM64-KVM`, another model) runs with `firmware_support.status: "untested"` and a `firmware_untested` warning; an unreadable identity or another product is refused with `config_platform_not_supported` after `system_status`, before any other command. The target must use the `fortinet` platform, enable `system_status` and `route_lookup`, and `address` must be an IPv4 address enrolled in the target's `addresses` inventory (the same rule as `ssh_read` with `route_lookup`); anything else is refused before the device is contacted. One call consumes five requests of the target's total budget and triage sublimit.
+`triage_routing(target, address)` answers "which way does this device send traffic for one address, and is anything on that way documented as broken". It runs one fixed, read-only sequence of five catalogue reads and reports only what the device printed; it does not simulate the data plane (`dataplane_simulated` is always `false` and `not_simulated` lists what is left out: policy route and SD-WAN rule matching on source, ports, protocol and ingress interface, member selection inside a rule, firewall policy, NAT and sessions, recursive next-hop resolution). It was tested on FortiGate-60F 7.6.8 build 3744 and FortiGate-80F 8.0.2 build 0251. The five reads were measured live on the FortiGate-80F 8.0.2 build 0251 (HA primary, single VDOM, read-only account, 2026-11-08) and the parsers are tested on the anonymised outputs. Another identity (another build, FortiGate-VM64 8.0.2 build 0251, which was not measured, `FortiGate-VM64-KVM`, another model) runs with `firmware_support.status: "untested"`; an unreadable identity or another product is refused with `config_platform_not_supported` after `system_status`, before any other command. The target must use the `fortinet` platform, enable `system_status` and `route_lookup`, and `address` must be an IPv4 address enrolled in the target's `addresses` inventory (the same rule as `ssh_read` with `route_lookup`); anything else is refused before the device is contacted. One call consumes five requests of the target's total budget and triage sublimit.
 
 | Chain part | Query | What is taken from it |
 |---|---|---|
@@ -570,7 +588,7 @@ Findings cite every read they rest on (`query`, `content_sha256`, `captured_at`)
 
 **IPv6.** A call in which `src` or `dst` is an IPv6 literal returns `ok: false`, `verdict: "unsupported"` and `reason: "ipv6_not_supported"` without contacting the device; mixed IPv4 and IPv6 is the same. Use `ssh_read` with `policy_lookup_ipv6` for IPv6.
 
-**Identity.** Tested on FortiGate-80F 8.0.2 build 0251 with `Virtual domain configuration: disable`; another model or build runs with `firmware_support.status: "untested"` and a `firmware_untested` warning, while enabled VDOMs, an unreadable identity or another product are refused with `config_platform_not_supported` after `system_status`. The reads were measured on that model (HA primary, read-only account, 2026-11-08) and the parsers are tested on the anonymised outputs (`fortios_80f_802_flow_*` fixtures). The shape of the `policy_action: deny` line of an explicit deny policy and an `ICMP` lookup result were not measured on 8.0.2: see the limits below.
+**Identity.** Tested on FortiGate-80F 8.0.2 build 0251 with `Virtual domain configuration: disable`; another model or build runs with `firmware_support.status: "untested"`, while enabled VDOMs, an unreadable identity or another product are refused with `config_platform_not_supported` after `system_status`. The reads were measured on that model (HA primary, read-only account, 2026-11-08) and the parsers are tested on the anonymised outputs (`fortios_80f_802_flow_*` fixtures). The shape of the `policy_action: deny` line of an explicit deny policy and an `ICMP` lookup result were not measured on 8.0.2: see the limits below.
 
 **Reading the answer.**
 
@@ -639,7 +657,7 @@ The result of each of these `ssh_read` calls carries the usual text and, beside 
 
 ## Wi-Fi client triage (`wifi_triage`)
 
-`wifi_triage(target, mac)`, `wifi_triage(target, ip)` or `wifi_triage(target, name=…)` follows one Wi-Fi client through the reads above and returns what the controller shows, the rules that fired and what no read-only path can show. Give exactly one selector: `mac` in lower-case `aa:bb:cc:dd:ee:ff` form or `ip` as a canonical IPv4 address, or an exact case-insensitive hostname `name`. An IP can be resolved through `arp_table` or a unique REST match; the canonical station MAC is sent as an exact REST history filter before the 200-row bound (SSH filters its returned batch locally). The target must use the `fortinet` platform with `system_status` enabled; `wifi_events` is optional; `arp_table` (for `ip`), `wifi_ap_status`, `wifi_vap_status`, `wifi_rf_analysis` and `wifi_neighbors` complete the chain, and a read that is not enabled or fails becomes a `missing` step (`permission_denied` and the other usual reasons). The first read is the device identity; it was tested on FortiGate-80F 8.0.2 build 0251, and another model or build runs with `firmware_support.status: "untested"` and a `firmware_untested` warning (also in `summary`). The call reserves seven reads of the target's rate limit, plus eight when REST is enrolled (client/AP/identity once, two station-only snapshots, one station-filtered history GET and rogue/interfering GETs).
+`wifi_triage(target, mac)`, `wifi_triage(target, ip)` or `wifi_triage(target, name=…)` follows one Wi-Fi client through the reads above and returns what the controller shows, the rules that fired and what no read-only path can show. Give exactly one selector: `mac` in lower-case `aa:bb:cc:dd:ee:ff` form or `ip` as a canonical IPv4 address, or an exact case-insensitive hostname `name`. An IP can be resolved through `arp_table` or a unique REST match; the canonical station MAC is sent as an exact REST history filter before the 200-row bound (SSH filters its returned batch locally). The target must use the `fortinet` platform with `system_status` enabled; `wifi_events` is optional; `arp_table` (for `ip`), `wifi_ap_status`, `wifi_vap_status`, `wifi_rf_analysis` and `wifi_neighbors` complete the chain, and a read that is not enabled or fails becomes a `missing` step (`permission_denied` and the other usual reasons). The first read is the device identity; it was tested on FortiGate-80F 8.0.2 build 0251, and another model or build runs with `firmware_support.status: "untested"` (also in `summary`). The call reserves seven reads of the target's rate limit, plus eight when REST is enrolled (client/AP/identity once, two station-only snapshots, one station-filtered history GET and rogue/interfering GETs).
 
 Requests in the shared Helper worker are serialized, so a Wi-Fi triage taking about
 25–30 seconds in the lab delays subsequent reads in that worker; device latency,
@@ -696,7 +714,7 @@ The numeric limits are Helper heuristics, not vendor limits, and each finding sa
 
 ## FortiADC load-balancing triage (`triage_slb`)
 
-`triage_slb(target, virtual_server, vdom="root")` follows one FortiADC virtual server through its configuration and runtime state and returns the chain, the rules that fired and what it could not check. The target must use the `fortiadc` platform with `read` in `config_access`, `virtual_server` must be listed in `adc_virtual_servers`, `vdom` in `adc_vdoms`, and the queries `slb_vs_stat`, `slb_load` and `system_performance` must be enabled. The first read is the device identity; it was tested on FortiADC 7.6.7 build 0676, another FortiADC model or build runs with `firmware_support.status: "untested"` and a `firmware_untested` warning, another product returns `ok: false` with `error_code: config_platform_not_supported`, and an unreachable, refused or unverifiable identity read returns its [transport class](#transport-classes) (for example `unreachable`, `timeout`, `host_key_mismatch` or `auth`), `device_cli_error` or `product_identity` (with `failed_step: "system_status"`, see [Triage read failures](#triage-read-failures-and-schema-availability)) before anything else is read. One call consumes 21 requests of the target's total budget and triage sublimit and is refused as a whole when fewer remain. The 21 requests are charged when the call is accepted and leave the window `window_seconds` later; a call can run longer than the default 60-second window (about 61 seconds for HTTP, 71 seconds with a DOWN member (including its configuration read), and 81 seconds for HTTPS with a TLS profile, measured on FortiADC-KVM 7.6.7 build 0676). The helper handles calls one at a time, so a `target_scope` sent during the call returns only after it finishes and no longer counts them; `triage_rate_limit.used: 0` then does not mean nothing was charged. The call reports progress after every device read (see [Triage budget and progress](#triage-budget-and-progress)).
+`triage_slb(target, virtual_server, vdom="root")` follows one FortiADC virtual server through its configuration and runtime state and returns the chain, the rules that fired and what it could not check. The target must use the `fortiadc` platform with `read` in `config_access`, `virtual_server` must be listed in `adc_virtual_servers`, `vdom` in `adc_vdoms`, and the queries `slb_vs_stat`, `slb_load` and `system_performance` must be enabled. The first read is the device identity; it was tested on FortiADC 7.6.7 build 0676, another FortiADC model or build runs with `firmware_support.status: "untested"`, another product returns `ok: false` with `error_code: config_platform_not_supported`, and an unreachable, refused or unverifiable identity read returns its [transport class](#transport-classes) (for example `unreachable`, `timeout`, `host_key_mismatch` or `auth`), `device_cli_error` or `product_identity` (with `failed_step: "system_status"`, see [Triage read failures](#triage-read-failures-and-schema-availability)) before anything else is read. One call consumes 21 requests of the target's total budget and triage sublimit and is refused as a whole when fewer remain. The 21 requests are charged when the call is accepted and leave the window `window_seconds` later; a call can run longer than the default 60-second window (about 61 seconds for HTTP, 71 seconds with a DOWN member (including its configuration read), and 81 seconds for HTTPS with a TLS profile, measured on FortiADC-KVM 7.6.7 build 0676). The helper handles calls one at a time, so a `target_scope` sent during the call returns only after it finishes and no longer counts them; `triage_rate_limit.used: 0` then does not mean nothing was charged. The call reports progress after every device read (see [Triage budget and progress](#triage-budget-and-progress)).
 
 | Chain part | Source | What is taken from it |
 |---|---|---|
@@ -946,18 +964,18 @@ table response; no identity fields are inferred from unrelated output.
 | interface | name, description, admin_status, oper_status, speed, vlan_id, trunk, mac, mtu |
 | port_vlan | port, mode, access_vlan, native_vlan, tagged_vlans (integer list), oper_status |
 | vlan | vlan_id, name, ports |
-| mac_entry | mac, vlan_id, port, type, vlan_name |
+| mac_entry | mac, vlan_id, port, type, vlan_name, remote_endpoint (Linux VXLAN entry with a printed destination) |
 | neighbor_l3 | ip, mac, interface, vlan_id, vrf, type |
 | cdp_neighbor | local_port, neighbor (full Device ID), neighbor_port, management_ip, platform, capabilities (CDP text) |
-| lldp_neighbor | local_port, neighbor, neighbor_port, management_ip, capabilities |
-| route | prefix, next_hop, interface, protocol, vrf |
+| lldp_neighbor | local_port, neighbor, neighbor_port, management_ip, capabilities; optional `management_ips` for multiple Cisco management addresses |
+| route | prefix, next_hop, interface, protocol, vrf, weight (Linux multipath next hop with a printed weight) |
 | ospf_neighbor | neighbor_id, address, interface, state, role, vrf |
 | bgp_peer | neighbor, remote_as, state, prefixes, vrf |
 | lag | name, protocol, status, members (`[{port, state}]`) |
 | stp_port | instance, port, role, state, cost |
 | aggregate | name, member_count |
 | ip_interface | interface, ip, prefix_length, vlan_id, admin_status, oper_status, vrf, mac, gateway |
-| dhcp_binding | ip, mac, interface, vlan_id, lease_seconds, type |
+| dhcp_binding | IP, MAC, interface and lease fields measured by the Cisco snooping or FortiOS per-interface table |
 | ip_interface_v6 | interface, ip, prefix_length, admin_status, oper_status, address_family |
 | port_rates | port, interval, rx_kbps, rx_percent, rx_pps, tx_kbps, tx_percent, tx_pps |
 | stp_topology | instance, protocol, root_bridge, root_port, topology_changes, last_change_seconds, last_change_from |
@@ -971,6 +989,8 @@ table response; no identity fields are inferred from unrelated output.
 | port_packets | port, oper_status, rx_pps, peak_rx_pps, tx_pps, peak_tx_pps |
 | lacp_member | port, priority, rx_state, selection, mux_state, actor_flags, partner_port, actor_key, partner_key |
 | lag_member | group, port, flags, mode, state, bundled, priority, admin_key, oper_key, port_number, port_state, port_state_flags, reason |
+
+For Cisco IOS, IOS XE and NX-OS, `lldp_neighbor.management_ip` is the first advertised IPv4 management address (`IP:` or `Management Address:`). A neighbour that advertises only an IPv6 address (`IPV6:` or `Management Address IPV6:`) reports that address in compressed lower-case form. A value that is not an IPv6 address, or a further different IPv6 address of an IPv6-only neighbour, appears in `unparsed`.
 
 This table lists Helper read results. ExtremeXOS VLAN renames (`name`), tagged and untagged port membership (`tagged-ports`, `untagged-ports`), VLAN Layer 3 attributes, static routes in `iproute` and VRRP in `vrrp` are Admin configuration plans; see the [Admin configuration guide](../../../docs/admin-configuration.md).
 
@@ -1025,7 +1045,11 @@ incomplete and `coverage.warnings` and `warnings` contain
 `refusal_like_line_in_data`, without the line text. Unknown lines remain in
 `unparsed`. Parsing precedes local filters and pagination; even a page or filter
 returning no records retains the capture warning. The Junos ELS MAC/VLAN join
-also retains warnings and unknown lines from `vlans`. `locate_endpoint` checks
+also retains warnings and unknown lines from `vlans`. The packaged Junos non-ELS
+profile (`juniper_junos`) reports `unsupported` for `vlan`, `mac_entry` and `stp_port`.
+Candidate sources remain private. Synthetic replays cover candidate layouts with
+the identity check. Provenance and format limitations are recorded in
+`tests/test_junos_non_els_tables.py`. `locate_endpoint` checks
 read status and `refusal_like_line_in_data` rather than catalogue-only
 `coverage.complete` gaps. The warning is reported in `missing` even at status
 `unparsed`; it prevents `not_found_in_checked_data` and a confirmed MAC/LLDP/LAG
@@ -1119,8 +1143,9 @@ print. `admin_status` is `up`/`down`; `oper_status` is `up`/`down` on existing s
 
 The `interface` filter also applies to `interface`, `port_vlan` and supported `interface_errors` reads (FortiGate-local tables reject it).
 It uses the profile normalizer (`Gi0/1.10` → `GigabitEthernet0/1.10`; Linux preserves names). Enabled auxiliary reads are `route_table` (IOS/IOS XE/NX-OS), `vlan_summary` (EXOS), and Linux `links`/`routes`.
-Sources and failures share the envelope; partial Linux route joins retain recognized gateways and report
-unknown defaults as `routes_partial`, keeping raw unknown route lines in `route`. An IOS or IOS XE target that declares `device_types` `router` without `switch` reads the
+Sources and failures share the envelope. Linux route joins report unknown defaults as `routes_partial`
+and leave gateways unknown when an unreadable multipath default can affect them. Raw unknown route
+lines are available in `route`. An IOS or IOS XE target that declares `device_types` `router` without `switch` reads the
 `interface` table from `ip_interfaces` instead of `show interfaces status`, which a router image refuses: name,
 `admin_status` and `oper_status` only (`speed`, `vlan_id` and `trunk` stay null; only `vlan_id` and `trunk`
 are listed in `coverage.missing_fields`).
@@ -1180,7 +1205,55 @@ Linux `ip_interface` consumes three reads when both `links` and `routes` are ena
 (`addresses` + `links` + `routes`). With `rate_limit.requests` below 3, this call is
 always refused with `RateLimitError`; waiting for the rate window does not help.
 
+### Managed FortiSwitch over FortiLink
+
+Set `managed_switch` to an enrolled FortiSwitch serial on the FortiGate
+target. The forms without a serial read the FortiGate's local tables.
+
+| Table | Enroll in `enabled_queries` | Result |
+|---|---|---|
+| `stp_port`, `stp_bridge` | `switch_stp` | CST (instance 0). Port rows include role, state, cost and priority. The bridge row has bridge ID, root ID, root port and root cost. A root bridge has no root port. Root-port reporting on a non-root bridge is covered by synthetic replay. |
+| `lag` | `managed_switch_port_vlans`, `switch_trunk_status` | Configured membership where reported, plus operational protocol, status, role and per-member status for up to eight enrolled trunks. `trunk_gaps` identifies unmapped trunks, unreadable replies and trunks beyond the read limit. |
+| `transceiver` | `switch_modules` | An explicit empty-cage listing returns an empty table. Occupied optics and DOM measurements are unqualified and report `source_limit`. |
+| `vlan` | — | Operation reports `source_limit` until a qualified operational source is available. Use `port_vlan` for configured membership. |
+
+For LAG, enroll the serial under `managed_switches`, every permitted trunk
+name under `managed_switch_trunks` and each pair under
+`managed_switch_trunk_bindings` as `<serial>:<trunk>`. Enroll each switch
+separately when it uses a shared trunk name. The port configuration can omit
+automatic ISL and MCLAG trunks. Enroll those explicitly to read their status.
+LAG coverage remains incomplete with `trunk_inventory_unverified` even when
+every enrolled trunk was read. Configured trunks outside the enrollment appear
+in `trunk_gaps` with `permission_denied`.
+
+`interface_errors` reports received and transmitted octets alongside aggregate
+error and drop counters. `source_limits` identifies unavailable CRC and
+link-event counters. LAG member `link_failure_count` is scoped to the trunk.
+Flap guard's count is scoped to the guard window.
+
+Read-only CLI captures cover FortiGate-60F on FortiOS 7.6.8 with FortiSwitch
+108E, and FortiGate-80F on FortiOS 8.0.2 with FortiSwitch 224E-POE.
+The CST captures show root bridges. Qualified module summaries listed empty
+cages on both models.
+
 ## Endpoint location (locate_endpoint)
+
+To trace a MAC learned on a FortiSwitch trunk, enable
+`managed_switch_mac`, `managed_switch_lldp`, `switch_trunk_status` and
+`switch_lldp_port`. Enroll the managed switch serials, trunk pairs and
+member ports on the same controller. The Helper follows up members when
+LLDP provides a physical remote port and the detail record identifies
+the enrolled peer by serial. `trunk_paths` reports observations up to
+four hops within the locate budget. Loops and multiple branches yield
+`ambiguous`. A dual-homed MCLAG trunk can reach two enrolled serials and yield
+`ambiguous` even when one peer's forwarding table contains the MAC. Trunk
+status and per-member LLDP detail share the existing locate read budget. Those
+reads can exhaust the per-target or total read limit before four hops. Missing
+evidence appears in `missing`. The reason `trunk_members_unverified` means
+the status and LLDP responses did not establish enough evidence to follow
+all eligible members of the enrolled trunk.
+
+For Cisco LLDP neighbors, Helper retains the preferred `management_ip` and can match secondary addresses from `management_ips` during endpoint correlation.
 
 Example: `locate_endpoint(targets=["lab-gateway", "lab-access"], endpoint="192.0.2.10")`.
 The caller supplies 1–64 distinct, already enrolled target aliases and exactly one
@@ -1457,8 +1530,7 @@ FortiSwitch configured membership preserves `allowed-vlans-all enable`: it expan
 Linux uses the existing `switch_read` tool for `interface`, `ip_interface`,
 `route`, `neighbor_l3` and `mac_entry`. A fresh `uname -a` verifies Linux before
 every read; an internal `version` lookup aliases the preserved `kernel` query.
-It adds no public query: enrollment, rendering and the proxy retain the original
-16 Linux query names; a client request for `version` is refused.
+Clients use the public `kernel` query for identity. The internal alias is reserved for Helper.
 The identity parser reads kernel version and hostname; hardware model, serial and uptime
 remain null. Query permissions and inventory-bound interface slots still apply.
 
@@ -1492,18 +1564,28 @@ With `routes` enabled, the same call adds the IPv4 default `gateway` via the sam
 interface. Missing or ambiguous defaults and IPv6 gateways remain null; without
 permission it reports `routes_join_not_enabled` and makes no route read. Shared `ip_interface.mac` and `gateway` are optional and null on other
 profiles, preserving their coverage. Linux-only unavailable switch fields do not
-make coverage incomplete. `routes` retains IPv4 default, network and host routes,
-next hop, device and explicit protocol; absent values remain null. Multipath,
-blackhole and other unimplemented route forms remain `unparsed` in the `route`
-table; recognized default gateways are retained.
-`routes_partial` warns that an unrecognized `default` route may hide a primary gateway;
-`ip_interface` coverage becomes incomplete only for an affected IPv4 interface without a
-recognized gateway (a default without a printed device may affect any IPv4 interface). Transport failures in an auxiliary read remain failures.
+make coverage incomplete. `routes` retains IPv4 default, network and host routes
+with the printed gateway, device and protocol. Multipath produces one record per
+expanded next hop with its printed `weight`, including headers with `nhid` and
+next hops with `via inet6`. An ID without expanded paths, a malformed path and
+unknown route forms such as blackhole appear in `unparsed`. The route table
+preserves decoded next hops and leaves absent fields null. In `ip_interface`,
+an unparsed line beginning with `default` adds `routes_partial`. If any such
+line lacks a `dev` value, including a multipath header with unreadable hops,
+IPv4 gateways become null and coverage for those rows is incomplete. If all
+such lines name devices, coverage becomes incomplete when an affected IPv4
+interface lacks a resolved gateway. The gateway field accepts an unambiguous
+IPv4 gateway on the address's interface. Transport
+failures in an auxiliary read remain failures.
+
 `neighbors` retains unresolved entries with null MAC and exposes the printed
-NUD state in `type`. `bridge_fdb` retains every printed entry, including multicast,
-self and duplicate MAC/port entries with different VLAN contexts; permanent/static
-entries have type `static`; dynamic and stale entries and entries without a printed
-state token have type `dynamic`. Only an unprinted VLAN remains null. Unknown tokens/lines make coverage incomplete. Known unsupported forms include VXLAN FDB rows with a `dst` token (for example `00:00:00:00:00:00 dev vxlan100 dst 192.0.2.1 self permanent`) and `sit0@NONE DOWN 0.0.0.0 <NOARP>` link rows. They remain `unparsed` and lower coverage; they are not silently discarded.
+NUD state in `type`. `bridge_fdb` retains each recognized entry, including
+multicast and self entries and duplicate MAC/port entries with different VLANs
+or VXLAN endpoints. It exposes a printed `dst` address as
+`remote_endpoint`. Permanent and static entries have type `static`. Dynamic,
+stale and entries without a printed state have type `dynamic`. VLAN stays null
+when absent. An IP link address in brief output, such as `0.0.0.0` on
+`sit0@NONE`, yields `mac: null`. Unknown line shapes leave coverage incomplete.
 
 Read-only CLI captures collected on 2026-11-13 cover Ubuntu 24.04.5
 (kernel 6.8.0-147-generic), a clean Debian 13.7 cloud VM

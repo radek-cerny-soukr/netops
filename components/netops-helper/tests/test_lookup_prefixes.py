@@ -374,7 +374,7 @@ def test_untested_prefix_runs_with_the_range_and_reports_untested(recipe, identi
     support = []
     diag.run(shell, recipe, PREFIX, INTERFACE, 2, 1, support=support)
     assert shell.applied["dst" if recipe == "sessions" else "addr"] == ("198.51.100.0", "198.51.100.255")
-    assert support[0]["status"] == "untested" and "with a prefix filter" in support[0]["message"]
+    assert support[0]["status"] == "untested" and support[0]["message"] is None
     assert not shell.enabled and shell.filter == "any"
 
 

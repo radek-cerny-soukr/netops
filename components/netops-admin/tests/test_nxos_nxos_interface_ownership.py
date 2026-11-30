@@ -234,7 +234,7 @@ def test_changed_order_invalidates_preview(lab):
     assert not device.applied_blocks
 
 
-def test_untested_firmware_warns_for_every_step(lab):
+def test_untested_firmware_is_reported_for_every_step(lab):
     device, _ = lab
     snapshot = device.running().replace("version 9.3(12)", "version 9.3(13)")
     plan = engine.build_plan("nxos", snapshot.encode(), batch(CREATE_VLAN, MOVE_PORT))

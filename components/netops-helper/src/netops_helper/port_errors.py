@@ -230,6 +230,10 @@ _IOS_CLEARING = re.compile(r'Last clearing of "show interface" counters (.+)')
 _IOS_CLEARING_CLOCK = re.compile(r'([0-9]{1,8}):([0-5][0-9]):([0-5][0-9])')
 _IOS_CLEARING_AGE = re.compile(r'(?:[0-9]{1,8}[ywdhms]){1,6}')
 _IOS_CLEARING_UNITS = {'y': 31536000, 'w': 604800, 'd': 86400, 'h': 3600, 'm': 60, 's': 1}
+IOS_DETAIL_HEADER = re.compile(
+    r'(\S+) is (up|down|administratively down|reset|deleted), line protocol is (?:up|down)'
+    r'(?: \([\w -]+\))?(?:\s*, Autostate (?:Enabled|Disabled))?'
+)
 
 
 def _ios_clearing_value(value):
@@ -264,6 +268,7 @@ def ios_details(text, *, xe=False):
     """Whole `show interfaces`; resets and Last input/output are not flap evidence."""
     rows, unknown, current = [], [], None
     operational = False
+    deleted = False
     metadata = (
         r'Hardware is .+', r'Description:.*', r'Internet address is \S+',
         r'MTU \d+ bytes, BW \d+ Kbit/sec, DLY \d+ usec,',
@@ -291,13 +296,19 @@ def ios_details(text, *, xe=False):
         value = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw).strip()
         if not value or _metadata(value):
             continue
-        match = re.fullmatch(r'(\S+) is (up|down|administratively down|reset), line protocol is (?:up|down)(?: \([\w -]+\))?', value)
+        match = IOS_DETAIL_HEADER.fullmatch(value)
         if match:
+            deleted = match[2] == 'deleted'
+            if deleted:
+                current = None
+                continue
             current = record(match[1])
             operational = match[2] == 'up'
             rows.append(current)
             if xe:
                 current.update(dict.fromkeys(TRAFFIC_FIELDS))
+            continue
+        if deleted and raw[:1].isspace():
             continue
         if current is not None:
             if clearing := _IOS_CLEARING.fullmatch(value):

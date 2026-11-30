@@ -102,11 +102,10 @@ def _kernel_ports(text):
     return ports, invalid
 
 
-def _link_state(config_id, source, kernel):
+def _link_state(config_id, source, kernel, rows):
     if source.status != "ok":
         return None, False, False, False
     names = _config_names(source.text)
-    rows = fortiadc_diagnostics.interface_summary(source.text, source.text if config_id == "interface_summary" else "")
     kernel_up, kernel_bad = _kernel_ports(kernel.text) if kernel and kernel.status == "ok" else ({}, False)
     output = []
     config_bad = not names
@@ -295,7 +294,10 @@ def assemble(scope, reads):
 
     config_id = "interface_summary" if "interface_summary" in reads else "interface_list"
     config, kernel = reads[config_id], reads.get("interface_state_all")
-    operational, config_bad, kernel_bad, gap = _link_state(config_id, config, kernel)
+    config_rows = fortiadc_diagnostics.interface_summary(
+        config.text, config.text if config_id == "interface_summary" else "",
+    ) if config.status == "ok" else ()
+    operational, config_bad, kernel_bad, gap = _link_state(config_id, config, kernel, config_rows)
     if config_bad:
         unparsed(LINK_STATE, config_id)
     if kernel_bad:
@@ -310,11 +312,23 @@ def assemble(scope, reads):
     interface_scope = "device" if global_counters is not None else "enrolled_interfaces"
     if global_counters is not None and global_counters.status == "ok":
         counters, bad = _counters(global_counters.text)
-        if bad or (_config_names(config.text or "").keys() - counters.keys()):
+        configured = {row["name"] for row in config_rows if row["admin_status"] is not None}
+        nic_ports = {row["name"] for row in config_rows if "nic_detail_all" not in row.get("missing_sources", ())}
+        # A NIC documented by the independent hardware listing can still have known counters
+        # when the interface list is missing that block. Kernel-only devices supply no such evidence.
+        appliance_ports = configured | nic_ports
+        complete_scope = bool(configured) and not config_bad and nic_ports <= configured
+        complete_counters = not bad and appliance_ports <= counters.keys()
+        if not complete_counters:
             unparsed(LINK_ERRORS, global_counters.spec.id)
-        if counters:
-            errors = [{"name": name, "counters": counters[name], "counter_kind": "cumulative",
-                       "read_ids": [global_counters.spec.id]} for name in sorted(counters) if any(counters[name].values())]
+        if not complete_scope:
+            unavailable.append(missing(LINK_ERRORS, "source_limit", read_id=global_counters.spec.id))
+            incomplete.add(global_counters.spec.id)
+        entries = [{"name": name, "counters": counters[name], "counter_kind": "cumulative",
+                    "read_ids": [global_counters.spec.id, *([config_id] if name not in configured else [])]}
+                   for name in sorted(appliance_ports & counters.keys()) if any(counters[name].values())]
+        if entries or (complete_scope and complete_counters):
+            errors = entries
     elif global_counters is None:
         unavailable.append(missing(LINK_ERRORS, "source_limit"))
         for read in reads.values():

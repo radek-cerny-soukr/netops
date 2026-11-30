@@ -1,0 +1,5 @@
+config system ntp
+    set ntpsync enable
+    set server-mode enable
+    set interface "lab-interface"
+end

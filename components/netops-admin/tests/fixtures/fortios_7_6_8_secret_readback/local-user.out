@@ -1,0 +1,8 @@
+config user local
+    edit "af34-user"
+        set status disable
+        set type password
+        set passwd-time 2026-11-28 01:10:47
+        set passwd ENC <redacted-secret>
+    next
+end

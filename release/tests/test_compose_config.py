@@ -57,7 +57,7 @@ class ComposeStateIdentity(unittest.TestCase):
         single = self.resolve(self.base / "single-cpu", env={**self.env, "NETOPS_CPUS": "1"})
         self.assertEqual(float(single["services"]["netops"]["cpus"]), 1)
         example = (ROOT / "env.example").read_text()
-        self.assertIn("# NETOPS_CPUS=1", example)
+        self.assertIn("# NETOPS_CPUS=2", example)
 
     def test_no_implicit_bind_address(self):
         env = dict(self.env)

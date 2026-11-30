@@ -26,7 +26,6 @@ import pathlib
 import random
 import re
 import runpy
-import time
 
 import pytest
 
@@ -37,6 +36,7 @@ from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper.sanitize import redact, redact_response
+from support.work_count import growth, hard_stop
 
 HERE = pathlib.Path(__file__).parent
 V1_FIXTURES = pathlib.Path(__file__).resolve().parents[3] / "tests/v1/fixtures"
@@ -415,22 +415,23 @@ def test_exhaustive_review_shape_keeps_every_floor():
 
 # --- Linear time -----------------------------------------------------------------------------------
 
-def _seconds(function, text):
-    start = time.perf_counter()
-    function(text)
-    return time.perf_counter() - start
-
-
 @pytest.mark.parametrize("build", [
     lambda size: "secret sha512 " + "passwordx" * size + "\n",
     lambda size: "secret sha512 " + "$6$" * size + " set\n",
     lambda size: "secret sha512 x set\npasswd y\n" * size,
 ], ids=["anchor-like-token", "long-hash", "lines"])
 def test_proxy_rule_scales_linearly(build):
-    small, large = build(5000), build(20000)
-    sanitize_text(small)
-    timings = [min(_seconds(sanitize_text, text) for _ in range(5)) for text in (small, large)]
-    assert timings[1] < max(timings[0], 0.002) * 8, timings
+    # Counted steps, not seconds: four times the input is at most 6x the steps (quadratic 16x).
+    with hard_stop("proxy rule n=5000/20000"):
+        ratio, small, large = growth(sanitize_text, build(5000), build(20000))
+    assert ratio <= 6, (small, large)
+    # One regular expression scan is one step whatever its length, so the rule also runs on an
+    # input of at least 10^6 characters: quadratic matching needs about 10^12 steps and cannot
+    # finish within the hard stop on any machine. The stop is a guard against such a hang, not a
+    # speed budget: the 200000 lines of the "lines" case are linear Python work of several seconds,
+    # which a heavily shared runner stretched beyond a 60 s stop, so it keeps a reserve of 600 s.
+    with hard_stop("proxy rule n=200000", 600):
+        sanitize_text(build(200000))
 
 
 # --- The masked floor result is a fixed point ---------------------------------------

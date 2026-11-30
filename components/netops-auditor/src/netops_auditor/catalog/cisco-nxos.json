@@ -60,6 +60,7 @@
       ],
       "title": "Login attempts lack local blocking",
       "remediation": "Set the rejection count, watch interval and ban duration for local login.",
+      "known_false_positives": "The fallback directive is independent of the default login method. Implicit local login and disabled blocking on 9.3 require verified AAA coverage.",
       "refs": [
         "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/security/configuration/guide/b-cisco-nexus-9000-nx-os-security-configuration-guide-93x.pdf"
       ]
@@ -125,6 +126,7 @@
       ],
       "title": "SNMPv3 users lack authenticated AES privacy",
       "remediation": "Use authentication and AES privacy for users with effective SNMP access.",
+      "known_false_positives": "A header or role-filtered subset can hide locally mapped users. A verified live result checks the scope and parsing of the local-user table when supplied.",
       "refs": [
         "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/security/configuration/guide/b-cisco-nexus-9000-nx-os-security-configuration-guide-93x.pdf"
       ]
@@ -240,6 +242,7 @@
       ],
       "title": "Edge access port uses VLAN 1",
       "remediation": "Assign the permitted access VLAN to the port.",
+      "known_false_positives": "An access VLAN command can appear on a trunk. Inferring an omitted access mode requires a verified interface section.",
       "refs": [
         "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/interfaces/configuration/guide/b-cisco-nexus-9000-nx-os-interfaces-configuration-guide-93x/b-cisco-nexus-9000-nx-os-interfaces-configuration-guide-93x_chapter_0100.html"
       ]
@@ -257,6 +260,7 @@
       ],
       "title": "Trunk uses a different native VLAN",
       "remediation": "Set the declared native VLAN on the trunk.",
+      "known_false_positives": "An unverified section can omit the effective port mode or native VLAN.",
       "refs": [
         "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/interfaces/configuration/guide/b-cisco-nexus-9000-nx-os-interfaces-configuration-guide-93x/b-cisco-nexus-9000-nx-os-interfaces-configuration-guide-93x_chapter_0100.html"
       ]

@@ -31,3 +31,9 @@ only the named interface. The denial is replayed verbatim.
 - `components/netops-admin/tests/fixtures/eos_4_36_1F/show-running-config__baseline.txt`
 - `components/netops-admin/tests/fixtures/eos_eos_switchport_admin/show-running-config-interfaces-Ethernet12__trunk-dot1x.txt`
 - `components/netops-admin/tests/fixtures/eos_eos_mlag_admin/ro-running-config-denied.txt`
+
+## cEOS 4.36.1F live capture (`ceos-4.36.1F/`)
+
+`show-running-config.txt` was read by a `network-admin` account on 2026-11-25. `snmp-and-standard-acl.txt` holds `show running-config section snmp`, `show running-config section access-list` and `show snmp user` after a temporary configuration of one SNMPv3 group and user with `auth` only, one with `auth` and `priv`, one community and two standard lists; the configuration was removed in the same session and the running-configuration hash matched before and after. The `management ssh` access-group lines in the tests are derived. Redaction as for the IOS capture; the local engine ID is replaced.
+
+The `show snmp` line appended to `snmp-and-standard-acl.txt` on 2026-11-25 is a separate read-only observation of the default VRF. The standard list's SSH binding, preceding deny, role-filtered list and role-filtered SNMP users are derived. The default-VRF community regression replays the earlier temporary community experiment.

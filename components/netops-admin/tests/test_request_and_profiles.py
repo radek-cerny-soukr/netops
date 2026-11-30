@@ -74,6 +74,7 @@ def test_shipped_profiles_load():
                            ("exos", "vlan-membership"), ("fortios", "firewall policy"),
                            ("fortios", "firewall service custom"), ("fortios", "firewall vip"),
                            ("fortios", "firewall ippool"), ("exos", "inline-power"), ("exos", "port-bounce"),
+                           ("exos", "poe-cycle"),
                            ("eos", "interface"), ("eos", "vlan-membership"), ("eos", "vlan"),
                            ("eos", "port-bounce"), ("eos", "inline-power"),
                            ("eos", "static-route"), ("eos", "l3-interface"), ("eos", "ip-routing"),
@@ -139,12 +140,12 @@ def test_shipped_profiles_load():
                            ("fortios", "system interface"), ("fortios", "router static"),
                            ("fortios", "switch-controller managed-switch/ports"), ("fortios", "port-bounce"),
                            ("fortios", "poe-cycle")}
-    # 1.0.13 A1-R: the groups of wave A add only the planned FortiOS tables of the registry; integration of wave A
+    # the groups of wave A add only the planned FortiOS tables of the registry; integration of wave A
     # turns the subset into equality
     added = set(loaded) - base
     assert base <= set(loaded)
     assert {platform for platform, _table in added} <= {"fortios"}
-    assert {table for _platform, table in added} <= fortios_tables.PLANNED_TABLES
+    assert {table for _platform, table in added} <= fortios_tables.PLANNED_TABLES | {"system admin"}
     assert loaded[("fortiadc", "load-balance pool/pool_member")].versions == ("7.6.7 build0676",)
     assert loaded[("fortiadc", "load-balance pool/pool_member")].exact_versions
     assert loaded[("exos", "ports")].implicit_keys and loaded[("exos", "ports")].ops == ("update",)
@@ -165,7 +166,7 @@ def test_shipped_profiles_load():
     assert loaded[("exos", "port-bounce")].action == "port-bounce"
     assert set(loaded[("exos", "ports")].attributes) == {"display-string", "description-string", "admin-state"}
     assert loaded[("eos", "interface")].versions == ("4.36.1F",) and loaded[("eos", "interface")].exact_versions
-    # 1.0.12 EOS-PORT-MAINTENANCE (E06/E23): speed, MTU and PoE of an EOS port; bounce and PoE cycle have their own tables
+    # Eos port maintenance (E06/E23): speed, MTU and PoE of an EOS port; bounce and PoE cycle have their own tables
     assert set(loaded[("eos", "interface")].attributes) == {"description", "admin-state", "speed", "mtu", "poe"}
     assert loaded[("eos", "port-bounce")].action == "port-bounce"
     assert loaded[("eos", "inline-power")].action == "poe-cycle"
@@ -193,21 +194,80 @@ def shipped():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_measured_profiles_describe_live_write_and_return():
-    live = re.compile(r"(?<!not )\b(?:measured on|measured directly on devices|verified live|live write and return)\b")
-    restored = re.compile(r"\b(?:undo|restore\w*|revert\w*|return\w*|rollback)\b")
-    measured = {key: profile.rollback_evidence.strip().lower()
-                for key, profile in profiles.load_profiles().items() if profile.measured}
+def test_measured_configuration_profiles_describe_the_return_without_qualification():
+    # §54 (1.0.14): the live record is measured_evidence (and docs/verified-support.md); rollback_evidence, which the
+    # preview returns, describes the return mechanism only.
+    live = re.compile(r"\b(?:measured on|measured directly on devices|verified live|live write and return)\b")
+    restored = re.compile(r"\b(?:undo|restore\w*|revert\w*|return\w*|rollback|inverse|safeguard)\b")
+    measured = {key: profile for key, profile in profiles.load_profiles().items()
+                if profile.measured and profile.action not in ("port-bounce", "poe-cycle")}
     assert measured
-    missing = [key for key, evidence in measured.items() if not (live.search(evidence) and restored.search(evidence))]
-    assert not missing, f"measured profiles missing live rollback evidence: {missing}"
+    missing = [key for key, profile in measured.items()
+               if not profile.measured_evidence or not restored.search(profile.rollback_evidence.lower())]
+    assert not missing, f"measured profiles without a live record or a described return: {missing}"
+    qualified = [key for key, profile in measured.items() if live.search(profile.rollback_evidence.lower())]
+    assert not qualified, f"rollback_evidence still states a qualification: {qualified}"
+
+
+def test_every_shipped_profile_states_measured_explicitly():
+    # O10 (A1.4): each profile declares measurement for its current execution path.
+    from importlib import resources
+    directory = resources.files("netops_admin") / "profiles"
+    raw = {entry.name: json.loads(entry.read_text(encoding="utf-8"))
+           for entry in directory.iterdir() if entry.name.endswith(".json")}
+    assert all(isinstance(data.get("measured"), bool) for data in raw.values())
+    assert sum(data["measured"] for data in raw.values()) == 179
+    assert all(("measured_evidence" in data) == data["measured"] for data in raw.values())
+    loaded = profiles.load_profiles()
+    for (platform, table), profile in loaded.items():
+        if not profile.measured:
+            assert profile.measured_evidence == (), (platform, table)
+            continue
+        assert profile.measured_evidence, (platform, table)
+        versions = {record.profile_version for record in profile.measured_evidence}
+        assert versions <= set(profile.versions), (platform, table)
+        assert any("apply" in record.operations for record in profile.measured_evidence), (platform, table)
+        if profile.action in ("port-bounce", "poe-cycle"):
+            assert all(record.operations == ("apply",) for record in profile.measured_evidence), (platform, table)
+        # every shipped measurement names its exact day
+        assert all(record.date and len(record.date) == 10 for record in profile.measured_evidence), (platform, table)
+    vlan = loaded[("exos", "vlan")].measured_evidence
+    assert [(record.platform, record.version, record.date, record.operations) for record in vlan] == [
+        ("X440-G2", "33.7.1.6-patch1-11", "2026-11-17", ("apply", "undo")),
+        ("ExtremeXOS VM", "33.6.1.14", "2026-11-18", ("apply", "undo")),
+    ]
+    poe_cycle = loaded[("exos", "poe-cycle")].measured_evidence
+    assert [(record.platform, record.version, record.date, record.operations) for record in poe_cycle] == [
+        ("X440G2-12p-10G4", "33.7.1.6-patch1-11", "2026-11-28", ("apply",)),
+    ]
+    service = loaded[("fortios", "firewall service custom")].measured_evidence
+    assert [(record.platform, record.version, record.date, record.operations) for record in service] == [
+        ("FortiGate-60F", "7.6.8 build3744", "2026-11-14", ("apply", "undo", "rollback")),
+        ("FortiGate-80F", "8.0.2 build0251", "2026-11-14", ("apply", "undo", "rollback")),
+    ]
+
+
+def test_shipped_evidence_lists_only_the_measured_kind_of_operation():
+    loaded = profiles.load_profiles()
+    trusthost, = loaded[("fortios", "system admin")].measured_evidence
+    assert (trusthost.platform, trusthost.version, trusthost.date, trusthost.operations) == (
+        "FortiGate-60F", "7.6.8 build3744", "2026-11-28", ("apply", "undo"))
+    address = loaded[("fortios", "firewall address")].measured_evidence
+    # 7.6.8: enrollment probe ended reverted; 8.0.2: only the webhook return was measured
+    later = [(record.version, record.operations) for record in address if record.version.startswith(("7.6.8", "8.0.2"))]
+    assert later == [("7.6.8 build3744", ("rollback",)), ("8.0.2 build0251", ("rollback",))]
+    for key in (("eos", "interface"), ("eos", "vlan-membership"), ("junos", "interface"),
+                ("junos", "vlan-membership"), ("nxos", "interface"), ("nxos", "vlan-membership")):
+        assert all("rollback" not in record.operations for record in loaded[key].measured_evidence), key
+    interface = loaded[("iosxe", "interface")].measured_evidence
+    assert [record.platform for record in interface] == ["IOL XE", "IOL-L2 XE"]
 
 
 def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
     from importlib import resources
     directory = resources.files("netops_admin") / "profiles"
     names = sorted(entry.name for entry in directory.iterdir() if entry.name.endswith(".json"))
-    assert len(names) == 188  # 178 of 1.0.12 + 4 FortiOS service, 3 policy-object and 3 IPv6 tables of 1.0.13
+    assert len(names) == 195  # 188 through 1.0.13, five AF3/AF4 profiles, one PoE cycle and system admin.
     assert {"fortios-firewall-address6.json", "fortios-firewall-addrgrp6.json",
             "fortios-router-static6.json"} <= set(names)
     for name in names:
@@ -232,6 +292,33 @@ def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
     (lambda data: data.update(reserved_values={"color": ["1"]}), "unknown attribute"),
     (lambda data: data.update(rollback_evidence=""), "rollback evidence"),
     (lambda data: data.update(platform="vyos"), "unknown platform"),
+    # O10 (A1.4): measured is explicit and a measured profile names its live measurements
+    (lambda data: data.pop("measured"), "missing ['measured']"),
+    (lambda data: data.pop("measured_evidence"), "needs measured_evidence"),
+    (lambda data: data.update(measured_evidence=[]), "needs measured_evidence"),
+    (lambda data: data.update(measured=False), "belongs only to a measured profile"),
+    # an explicit null is a stated field: a disabled profile must omit measured_evidence entirely
+    (lambda data: data.update(measured=False, measured_evidence=None), "belongs only to a measured profile"),
+    (lambda data: data.update(measured_evidence=None), "needs measured_evidence"),
+    (lambda data: data["measured_evidence"][0].pop("date"), "records need exactly"),
+    (lambda data: data["measured_evidence"][0].update(lab="x"), "records need exactly"),
+    (lambda data: data["measured_evidence"][0].update(platform=""), "platform must be a non-empty string"),
+    (lambda data: data["measured_evidence"][0].update(version="7.6.9 build4000"), "version of the profile"),
+    (lambda data: data["measured_evidence"][0].update(date="2026-13-01"), "YYYY-MM-DD, YYYY-MM or null"),
+    (lambda data: data["measured_evidence"][0].update(date="23.11.2026"), "YYYY-MM-DD, YYYY-MM or null"),
+    # the whole string is a real calendar date: no impossible day, no trailing line break
+    (lambda data: data["measured_evidence"][0].update(date="2026-02-31"), "YYYY-MM-DD, YYYY-MM or null"),
+    (lambda data: data["measured_evidence"][0].update(date="2026-11-31"), "YYYY-MM-DD, YYYY-MM or null"),
+    (lambda data: data["measured_evidence"][0].update(date="2026-11-19\n"), "YYYY-MM-DD, YYYY-MM or null"),
+    (lambda data: data["measured_evidence"][0].update(date="2026-11\n"), "YYYY-MM-DD, YYYY-MM or null"),
+    (lambda data: data["measured_evidence"][0].update(date="2026-00"), "YYYY-MM-DD, YYYY-MM or null"),
+    (lambda data: data["measured_evidence"][0].update(date="20261119"), "YYYY-MM-DD, YYYY-MM or null"),
+    (lambda data: data["measured_evidence"][0].update(date=20261119), "YYYY-MM-DD, YYYY-MM or null"),
+    (lambda data: data["measured_evidence"][0].update(version="8.0.0 build0167-patch1"), "version of the profile"),
+    (lambda data: data["measured_evidence"][0].update(version=["8.0.0 build0167"]), "version of the profile"),
+    (lambda data: data["measured_evidence"][0].update(operations=[]), "non-empty subset"),
+    (lambda data: data["measured_evidence"][0].update(operations=["apply", "probe"]), "non-empty subset"),
+    (lambda data: [record.update(operations=["undo"]) for record in data["measured_evidence"]], "live write (apply)"),
 ])
 def test_profile_validation_is_strict(mutate, fragment):
     data = copy.deepcopy(shipped())
@@ -239,6 +326,62 @@ def test_profile_validation_is_strict(mutate, fragment):
     with pytest.raises(profiles.ProfileError) as caught:
         profiles.parse_profile(data)
     assert fragment in str(caught.value)
+
+
+@pytest.mark.parametrize("date", ["2026-11-19", "2024-02-29", "2026-11", None])
+def test_evidence_date_accepts_a_day_a_month_or_null(date):
+    data = copy.deepcopy(shipped())
+    data["measured_evidence"][0]["date"] = date
+    assert profiles.parse_profile(data).measured_evidence[0].date == date
+
+
+def test_profile_preserves_complete_lab_provenance():
+    data = copy.deepcopy(shipped())
+    fields = {"change_id": "a" * 32, "device": "fw-lab", "plan_sha256": "b" * 64, "lab": True}
+    data["measured_evidence"][0].update(fields)
+    record = profiles.parse_profile(data).measured_evidence[0]
+    assert {field: getattr(record, field) for field in fields} == fields
+    incomplete = copy.deepcopy(data)
+    del incomplete["measured_evidence"][0]["plan_sha256"]
+    with pytest.raises(profiles.ProfileError) as caught:
+        profiles.parse_profile(incomplete)
+    assert all(field in str(caught.value) for field in fields)
+    data["measured_evidence"][0]["plan_sha256"] = "invalid"
+    with pytest.raises(profiles.ProfileError, match="invalid lab plan_sha256"):
+        profiles.parse_profile(data)
+
+
+def test_disabled_profile_without_evidence_loads():
+    data = copy.deepcopy(shipped())
+    data["measured"] = False
+    data.pop("measured_evidence")
+    assert profiles.parse_profile(data).measured_evidence == ()
+
+
+def test_evidence_keeps_the_full_patch_build_and_maps_it_to_the_profile_version():
+    from importlib import resources
+    path = resources.files("netops_admin") / "profiles" / "exos-ntp-server.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert "33.7.1.6" in data["versions"]
+    record = next(item for item in data["measured_evidence"] if item["version"].startswith("33.7.1.6"))
+    assert record["version"] == "33.7.1.6-patch1-11"
+    parsed = profiles.parse_profile(data).measured_evidence
+    assert [(item.version, item.profile_version) for item in parsed if item.platform == "X440-G2"] == [
+        ("33.7.1.6-patch1-11", "33.7.1.6")]
+    record["version"] = "33.7.1.6-1"
+    with pytest.raises(profiles.ProfileError, match="version of the profile"):
+        profiles.parse_profile(data)
+
+
+def test_evidence_refuses_stacked_exos_patch_suffixes():
+    from importlib import resources
+    path = resources.files("netops_admin") / "profiles" / "exos-ntp-server.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["versions"].append("33.7.1.6-patch1")
+    record = next(item for item in data["measured_evidence"] if item["version"].startswith("33.7.1.6"))
+    record["version"] = "33.7.1.6-patch1-patch2"
+    with pytest.raises(profiles.ProfileError, match="version of the profile"):
+        profiles.parse_profile(data)
 
 
 @pytest.mark.parametrize("request_id", ["request1\n", "request1\r", "short", "r" * 65, None])
@@ -265,3 +408,17 @@ def test_store_request_preserves_a_valid_id_and_fingerprint(tmp_path, request_id
         "device": "fw-1",
     }
     assert parse_request(request_bytes(device="fw-1", request_id=request_id)).fingerprint() == fingerprint
+
+
+def test_key_only_tables_are_named_and_hold_no_attributes():
+    # A key-only table proves the presence of its key; an empty attribute object is accepted only for these tables
+    # and the attribute-free operations, never for another table.
+    loaded = profiles.load_profiles()
+    named = {(platform, table) for platform, tables in profiles.KEY_ONLY_TABLES.items() for table in tables}
+    assert named <= set(loaded)
+    assert all(loaded[key].attributes == {} for key in named)
+    data = json.loads((profiles.resources.files("netops_admin") / "profiles" / "exos-dns-suffix.json").read_text())
+    assert profiles.parse_profile(data).attributes == {}
+    other = dict(data, table="syslog-host")
+    with pytest.raises(profiles.ProfileError, match="attributes must be a non-empty object"):
+        profiles.parse_profile(other)

@@ -207,6 +207,37 @@ def test_one_preview_one_hash_stepwise_apply_readback_and_undo(tmp_path):
     assert not device.stitches and not device.triggers and not device.actions
 
 
+@pytest.mark.parametrize("identity", ["replaced", "unrecorded"])
+def test_the_batch_undo_deletes_only_the_policy_with_the_uuid_its_step_read_back(tmp_path, identity):
+    """Review r2 finding 1: the policy step of a batch journals the UUID both accounts read back. Another policy under
+    the same ID, at the same position and with the same attributes but another UUID is not the created one, and a
+    step result without the UUID (journaled before the binding) proves no identity: the undo preview and the undo of
+    the batch refuse both before any write, the journal keeps the batch."""
+    device = Lab()
+    rt = runtime(tmp_path, device)
+    req = batch(*STEPS)
+    record = execute.apply(rt, "lab", req, expected_plan_sha256=approved(rt, device, req)["plan_sha256"])
+    assert record["result"] == "confirmed", why(record)
+    assert record["batch_results"][2]["fortios_object_uuid"] == device.policies[POLICY_ID]["uuid"]
+    assert "fortios_object_uuid" not in record["batch_results"][0]
+    if identity == "replaced":
+        device.policies[POLICY_ID]["uuid"] = device._uuid()
+    else:
+        stored = rt.store.operation(record["change_id"])
+        stored["batch_results"][2].pop("fortios_object_uuid")
+        rt.store.save(stored)
+    current, writes, records = device.snapshot(), len(device.applied_blocks), len(rt.store.records())
+    preview = execute.preview_undo(rt, record["change_id"], "return the FIREWALL-COMMIT objects")
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["undo_identity_mismatch"], preview
+    with pytest.raises(Rejected) as caught:
+        execute.undo(rt, record["change_id"], "return the FIREWALL-COMMIT objects")
+    assert caught.value.reason_codes == ["undo_identity_mismatch"]
+    assert device.snapshot() == current and len(device.applied_blocks) == writes
+    assert POLICY_ID in device.policies and GROUP_KEY in device.groups and HOST in device.addresses
+    kept = rt.store.operation(record["change_id"])
+    assert (kept["status"], kept["result"]) == ("finished", "confirmed") and len(rt.store.records()) == records
+
+
 def test_new_address_joins_an_existing_group_in_one_batch_and_undo_restores_the_members(tmp_path):
     device = Lab()
     device.groups["NETOPS-FIREWALL-COMMIT-OLD"] = {"member": "srv-web spare-host", "comment": "existing"}
@@ -391,7 +422,7 @@ def test_firmware_with_the_webhook_safeguard_is_refused_for_a_batch(tmp_path):
     assert not device.applied_blocks
 
 
-def test_untested_firmware_is_a_warning_not_a_refusal(tmp_path):
+def test_untested_firmware_is_not_a_refusal(tmp_path):
     device = Lab()
     device.firmware = ("7.6.7", "3704")
     rt = runtime(tmp_path, device)
@@ -619,7 +650,7 @@ def test_line_refused_inside_a_block_is_aborted_and_the_batch_returns_on_the_sam
     assert not ({"netops-firewall-commit-a", "netops-firewall-commit-b"} & set(fake.addresses)) and not fake.stitches
 
 
-# ---- 1.0.12 FIREWALL-COMMIT r2 (review finding 1): a member change of a group changes the traffic of the policies that use it ----
+# ---- Firewall commit: a member change of a group changes the traffic of the policies that use it ----
 USED_GROUP, OUTER_GROUP, USER_POLICY = "NETOPS-FIREWALL-COMMIT-USED", "NETOPS-FIREWALL-COMMIT-OUTER", "9"
 
 

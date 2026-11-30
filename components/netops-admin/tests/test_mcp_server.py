@@ -8,10 +8,12 @@ import pytest
 fastmcp = pytest.importorskip("fastmcp")
 
 from fake_fortios import FakeFortiOS  # noqa: E402
+from fake_webhook import FakeFortiOSWebhook  # noqa: E402
 from test_execute import SECRET, make_runtime  # noqa: E402
+from test_webhook_safeguard import BASE, runtime as webhook_runtime  # noqa: E402
 
 import netops_admin  # noqa: E402
-from netops_admin import mcp_server  # noqa: E402
+from netops_admin import execute, fortios, mcp_server  # noqa: E402
 
 
 def call(name, arguments):
@@ -57,7 +59,7 @@ def arguments(**fields):
 
 
 def test_only_the_declared_tools_exist():
-    assert listed() == sorted(mcp_server.TOOL_NAMES)
+    assert listed() == sorted(mcp_server.published_tool_names())
 
 
 def test_apply_and_status_carry_no_free_text(served, tmp_path):
@@ -69,6 +71,40 @@ def test_apply_and_status_carry_no_free_text(served, tmp_path):
     status = call("admin_status", {"request_id": "req-mcp-0001"})
     assert status["change_id"] == answer["change_id"] and SECRET not in json.dumps(status)
     assert SECRET not in (tmp_path / "audit" / "audit.jsonl").read_text()
+
+
+def test_webhook_cleanup_instruction_reaches_apply_and_status(tmp_path, monkeypatch):
+    device = FakeFortiOSWebhook()
+    device.lose_session_after_key = True
+    device.reconnect_refused = True
+    runtime = webhook_runtime(tmp_path, device)
+    monkeypatch.setattr(mcp_server, "_CONFIGURATION", runtime.config)
+    monkeypatch.setattr(mcp_server, "build_runtime", lambda config: runtime)
+    body = arguments(table="firewall policy", key="9001", changes=BASE)
+
+    answer = approved_call(body)
+    status = call("admin_status", {"request_id": body["request_id"]})
+    record = runtime.store.operation(answer["change_id"])
+    [instruction] = [step["detail"] for step in record["steps"] if step["step"] == "safeguard_cleanup_pending"]
+    names = fortios.webhook_names(answer["change_id"])
+    for reply in (answer, status):
+        assert reply["result"] == "unknown"
+        assert "safeguard_cleanup_pending" in reply["steps"]
+        assert reply.get("safeguard_cleanup") == instruction
+        assert names["api-user"] in instruction and names["accprofile"] in instruction
+        assert "key may remain" in instruction and "admin recover" in instruction
+        assert device.issued[0] not in json.dumps(reply)
+
+    assert execute.recover(runtime, "lab")
+    failed_recovery = call("admin_status", {"change_id": answer["change_id"]})
+    assert "safeguard_removal_unverified" in failed_recovery["steps"]
+    assert failed_recovery["safeguard_cleanup"] == instruction
+
+    device.session_lost = device.reconnect_refused = False
+    assert execute.recover(runtime, "lab")
+    recovered = call("admin_status", {"change_id": answer["change_id"]})
+    assert "safeguard_removed" in recovered["steps"]
+    assert "safeguard_cleanup" not in recovered
 
 
 def test_repeated_request_returns_the_same_operation(served):
@@ -177,7 +213,7 @@ def test_schema_mcp_shares_the_server_operation_lock(schema_served):
 # 109-15 and 109-16 over MCP
 
 def test_ten_tools_include_the_undo_preview_and_the_bound_undo_and_unblock():
-    # 1.0.12 EXECUTION-ACCESS: admin_undo and admin_unblock exist, each bound to the hash of its approved preview
+    # Execution access: admin_undo and admin_unblock exist, each bound to the hash of its approved preview
     assert len(mcp_server.TOOL_NAMES) == 10
     assert {"admin_undo_preview", "admin_undo", "admin_unblock_preview", "admin_unblock"} <= set(mcp_server.TOOL_NAMES)
     assert "admin_undo_preview" in mcp_server.INSTRUCTIONS

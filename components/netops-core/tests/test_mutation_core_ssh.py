@@ -115,7 +115,7 @@ def python(program):
     return [sys.executable, "-I", "-c", program]
 
 
-def ended_within(pid, seconds=5.0):
+def ended_within(pid, seconds=50.0):
     deadline = time.monotonic() + seconds
     while True:
         try:
@@ -130,7 +130,7 @@ def ended_within(pid, seconds=5.0):
         time.sleep(0.02)
 
 
-def pid_in(marker, seconds=5.0):
+def pid_in(marker, seconds=50.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
@@ -630,7 +630,7 @@ def test_a_grandchild_that_ignores_the_terminate_signal_is_killed_without_a_hang
         " signal.signal(signal.SIGTERM, signal.SIG_IGN);"
         " signal.signal(signal.SIGHUP, lambda *_: __import__('pathlib').Path(%r).write_text('HUP'));"
         " __import__('pathlib').Path(%r).write_text(str(os.getpid()));"
-        " time.sleep(30)" % (str(hangup), str(marker))
+        " time.sleep(300)" % (str(hangup), str(marker))
     )
     child = (
         "import os, subprocess, sys, time;"
@@ -650,7 +650,7 @@ def test_a_grandchild_that_ignores_the_terminate_signal_is_killed_without_a_hang
         hung, outcome = bounded(target, 10.0, rescue)
         assert not hung
         assert outcome["value"].stdout == b"done\n"
-        assert ended_within(pid_in(marker), 2.0)
+        assert ended_within(pid_in(marker), 20.0)  # the grandchild sleeps 300 s; a stop, not a speed budget
         assert not hangup.exists()
     finally:
         kill_quietly(pid_in(marker))

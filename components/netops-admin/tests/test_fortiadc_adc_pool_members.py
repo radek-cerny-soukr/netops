@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import fortiadc_audit_fixture
 from fake_fortiadc import STANDALONE_HA
 from fake_fortiadc_admin import measured
 from netops_admin import engine, exec_fortiadc, execute, fortiadc, fortiadc_plan
@@ -15,11 +16,11 @@ FIXTURES = Path(__file__).with_name("fixtures") / "fortiadc_adc_pool_members"
 VS = fortiadc_plan.VIRTUAL_SERVERS
 RS = fortiadc_plan.REAL_SERVERS
 MEMBER = fortiadc_plan.TABLE
-SMTP = "LAB_VS_SMTP"
-DNS = "LAB_VS_DNS"
+SMTP = "LAP_VS_CHAR"
+DNS = "LAP_VS_ALF"
 TARGET = "NETOPS_TEST_ADC_POOL_MEMBERS_IP"
 FQDN = "NETOPS_TEST_ADC_POOL_MEMBERS_DNS"
-POOL = "LAB_POOL_SMTP"
+POOL = "LAP_POOL_CHAR"
 POOL_KEY = POOL + ":13"
 
 
@@ -53,6 +54,11 @@ class Wire:
 
     def snapshot(self):
         return exec_fortiadc.snapshot(self)
+
+    def fortiadc_audit_read(self):
+        # U1b: the real 7.6.7 export, whose system administrator `admin` is the write account of this wire
+        self.audit_reads = getattr(self, "audit_reads", 0) + 1
+        return fortiadc_audit_fixture.read(self.credential.login)
 
     def query(self, command):
         return self.answers[command]
@@ -110,7 +116,7 @@ def test_device_inventory_virtual_server_round_trip(tmp_path):
     assert fortiadc.vs_stat_command(SMTP) in wire.health_reads
 
 
-def test_device_inventory_refuses_missing_runtime_and_only_warns_on_untested_firmware(tmp_path):
+def test_device_inventory_refuses_missing_runtime_and_not_untested_firmware(tmp_path):
     wire = Wire()
     wire.answers["get system status"] = wire.answers["get system status"].replace("v7.6.7", "v7.6.8")
     req = request(table=VS, key=SMTP, changes={"status": "disable"})
@@ -154,7 +160,7 @@ def test_link_discovery_checks_both_pools_and_returns_real_server_maintenance(tm
     assert set(wire.health_reads) == {fortiadc.vs_stat_command(name) for name in (SMTP, DNS)}
 
 
-@pytest.mark.parametrize("bad", ["absent-vs", "diagnose_vs_stat_LAB_VS_SMTP.stderr"])
+@pytest.mark.parametrize("bad", ["absent-vs", "diagnose_vs_stat_LAP_VS_CHAR.stderr"])
 def test_link_discovery_rejects_incomplete_or_unhealthy_data_in_second_pool(tmp_path, bad):
     wire = maintenance_wire()
     wire.diagnoses[SMTP] = (capture(bad) if bad == "absent-vs" else measured(bad + ".txt"))
@@ -174,7 +180,7 @@ def maintenance_wire():
 
 
 def member_steps(*fields):
-    return ["config load-balance pool", 'edit "LAB_POOL_SMTP"', "config pool_member", "edit 13",
+    return ["config load-balance pool", 'edit "LAP_POOL_CHAR"', "config pool_member", "edit 13",
             *fields, "next", "end", "next", "end"]
 
 
@@ -211,7 +217,7 @@ def test_c05_active_port_precheck_uses_health_of_other_members(tmp_path):
     runtime = make_runtime(tmp_path, wire)
     req = request(table=MEMBER, key=POOL_KEY, changes={"pool-member-service-port": 2526})
     assert execute.preview(runtime, "adc", req)["result"] == "ready"
-    wire.diagnoses[SMTP] = measured("diagnose_vs_stat_LAB_VS_SMTP.stderr.txt")
+    wire.diagnoses[SMTP] = measured("diagnose_vs_stat_LAP_VS_CHAR.stderr.txt")
     refused = execute.preview(runtime, "adc", req)
     assert refused["result"] == "rejected" and refused["reason_codes"] == ["no_healthy_member"]
     assert wire.health_reads == [fortiadc.vs_stat_command(SMTP)] * 2

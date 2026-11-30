@@ -1,4 +1,4 @@
-"""1.0.12 JUNOS-VLAN-ADMIN (Junos ELS, vJunos-switch 26.2R1.7): VLAN create/rename/description/delete (J08, J20), access/trunk
+"""Junos vlan admin (Junos ELS, vJunos-switch 26.2R1.7): VLAN create/rename/description/delete (J08, J20), access/trunk
 with tagged and native VLAN (J07), voice VLAN (J50), VLAN statements inherited from groups and interface-ranges
 (JP12) and a long UTF-8 port description (JP17).
 

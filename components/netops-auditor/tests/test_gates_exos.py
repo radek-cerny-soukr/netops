@@ -70,6 +70,10 @@ disable telnet
 #
 # Module netTools configuration.
 #
+#
+# Module thttpd configuration.
+#
+disable web http
 '''
 
 VOLATILE_FIRST = "JDEkRVhBTVBMRTAxJGV4YW1wbGVoYXNoQTAx"
@@ -80,8 +84,12 @@ RULES = tuple(rule for rule in ALL_RULES if rule.id in DEFECTS)
 RULE_IDS = tuple(rule.id for rule in RULES)
 
 
+# A whole dump prints the thttpd module; HTTP is off here so that the file run evaluates every rule.
+HTTP_OFF = "#\n# Module thttpd configuration.\n#\ndisable web http\n"
+
+
 def text_of(path):
-    return path.read_text(encoding="utf-8")
+    return path.read_text(encoding="utf-8") + HTTP_OFF
 
 
 def folder_of(rule_id):
@@ -153,7 +161,7 @@ def test_gate_every_rule_carries_a_positive_and_a_negative_fixture(rule_id):
     for name in (POSITIVE, NEGATIVE):
         path = folder / name
         assert path.is_file()
-        assert text_of(path).strip()
+        assert path.read_text(encoding="utf-8").strip()
 
 
 def test_gate_every_rule_names_an_implemented_check():

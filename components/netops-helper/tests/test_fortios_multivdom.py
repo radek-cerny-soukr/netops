@@ -34,7 +34,7 @@ TRANSCRIPTS.update(json.loads((FIXTURES / "context-197.json").read_text()))
 # The per-VDOM administrator of verification (`44-vd1acct-exec-run2`, one exec call per capture), see README (verification).
 TRANSCRIPTS.update(json.loads((FIXTURES / "vdom-admin-197.json").read_text()))
 PROMPT = re.compile(r"^(FortiGate-60F(?: \([A-Za-z0-9_.+-]+\))? [#$] )(.*)$")
-VD1 = "nops172-vd1"
+VD1 = "fixture-vdom"
 # The no-VDOM status of the same 60F (verification capture), between its two `FortiGate-60F # ` prompts.
 DISABLE_STATUS = (Path(__file__).parent / "fixtures/real/fortios/fg60f_7.6.8_ipv6_20261114/01-version.txt").read_text(
 ).split("FortiGate-60F # ")[1]
@@ -249,7 +249,7 @@ def test_the_context_marker_names_the_vdom_and_its_index():
 
 def test_interface_membership_comes_from_set_vdom_of_show_system_interface():
     owners = vdom.memberships(answer("523-A-vd1-intfshow", "show system interface"))
-    assert owners["dmz"] == VD1 and owners["wan1"] == "root" and owners["netops-172-p1"] == VD1
+    assert owners["dmz"] == VD1 and owners["wan1"] == "root" and owners["fixture-tunnel"] == VD1
     assert len(owners) == 33
     assert vdom.memberships(answer("514-A-root-intfshow", "show system interface")) == owners
     nested = ('config system interface\n    edit "port1"\n        set vdom "root"\n        config ipv6\n'
@@ -322,7 +322,7 @@ def test_a_vdom_the_device_does_not_have_is_refused_as_not_found_before_any_per_
 
 
 def test_a_missing_vdom_on_a_device_with_more_vdoms_stays_scope_required(device):
-    # Live check 197 S5: `nops197-xx` on the 60F with `root` and `nops172-vd1`; the status cannot prove it absent.
+    # Live check 197 S5: `nops197-xx` on the 60F with `root` and `fixture-vdom`; the status cannot prove it absent.
     replay = device("512-A-root-arp")
     result = engine.ssh_read(fortigate("arp_table", vdoms=(MISSING,)), "fortinet", "arp_table", None, 0, 16000)
     assert result["ok"] is False and result["error_code"] == "vdom_scope_required"
@@ -416,7 +416,7 @@ def test_a_triage_after_a_status_without_the_vdom_mode_line_stops_unverified(dev
                        "interface_vlan_ids", addresses=("192.0.2.10",))
     result = {"triage_routing": lambda: engine.triage_routing(target, "192.0.2.10"),
               "triage_health": lambda: engine.triage_health(target),
-              "triage_vpn": lambda: engine.triage_vpn(target, "netops-172-p1")}[tool]()
+              "triage_vpn": lambda: engine.triage_vpn(target, "fixture-tunnel")}[tool]()
     assert result["ok"] is False and result["error_code"] == "vdom_unverified"
     assert result["verdict"] == "incomplete" and result["failed_step"] == "system_status"
     assert result["vdom_mode"] is None and result["current_vdom"] is None
@@ -459,7 +459,7 @@ def _full_interface_configuration(name, *entries):
 
 ROOT_VLAN = ('    edit "root-vlan10"\n        set vdom "root"\n        set ip 192.0.2.1 255.255.255.0\n'
              '        set interface "internal"\n        set vlanid 10')
-VD1_VLAN = '    edit "vd1-vlan"\n        set vdom "nops172-vd1"\n        set interface "dmz"\n        set vlanid 100'
+VD1_VLAN = '    edit "vd1-vlan"\n        set vdom "fixture-vdom"\n        set interface "dmz"\n        set vlanid 100'
 
 
 def _vlan_device(device, configuration, status=ROOT_STATUS, context="root"):
@@ -603,7 +603,7 @@ def test_a_table_read_of_a_vdom_the_device_does_not_have_is_refused_as_not_found
     assert replay.sessions == 0
 
 
-# --- triage_health: scope of every part, physical ports assigned to their VDOM (review finding 3) -----
+# --- triage_health: scope of every part, physical ports assigned to their VDOM -----
 
 
 def _health_device(device, physical, intfshow, status=ROOT_STATUS, context="root"):
@@ -812,10 +812,10 @@ def test_triage_vpn_reports_a_vd1_tunnel_only_from_reads_in_that_vdom():
              "ike_errors": "no ike errors\n"}
     # IPSEC-STATUS detail reads: DERIVED minimal answers (no IKE SA, header only), not a VDOM measurement
     texts.update(ike_gateway_detail="", ipsec_tunnel_detail="list ipsec tunnel by names in vd 1\n")
-    result = triage_vpn.run(lambda query, parameters=None: _answer(texts[query], VD1), _clock(), "netops-172-p1")
+    result = triage_vpn.run(lambda query, parameters=None: _answer(texts[query], VD1), _clock(), "fixture-tunnel")
     assert (result["vdom_mode"], result["vdom"], result["current_vdom"]) == ("multiple", VD1, VD1)
-    assert result["chain"]["tunnel"]["instances"][0]["name"] == "netops-172-p1"
-    unlabelled = triage_vpn.run(lambda query, parameters=None: _answer(texts[query]), _clock(), "netops-172-p1")
+    assert result["chain"]["tunnel"]["instances"][0]["name"] == "fixture-tunnel"
+    unlabelled = triage_vpn.run(lambda query, parameters=None: _answer(texts[query]), _clock(), "fixture-tunnel")
     assert unlabelled["verdict"] == "incomplete" and unlabelled["chain"]["tunnel"]["instances"] is None
     assert {"step": "ipsec_summary", "reason": "vdom_unverified"} in unlabelled["missing"]
 
@@ -863,9 +863,9 @@ def test_engine_triage_routing_stops_with_vdom_not_found_for_a_vdom_the_device_d
 def test_engine_triage_vpn_reads_every_step_inside_the_enrolled_vdom(device):
     replay = device("525-A-vd1-ipsec", "527-A-vd1-rt", status=VD1_STATUS)
     target = fortigate("system_status", "ipsec_summary", "routing_table", "ike_errors", vdoms=(VD1,))
-    result = engine.triage_vpn(target, "netops-172-p1")
+    result = engine.triage_vpn(target, "fixture-tunnel")
     assert (result["vdom_mode"], result["current_vdom"]) == ("multiple", VD1)
-    assert result["chain"]["tunnel"]["instances"][0]["name"] == "netops-172-p1"
+    assert result["chain"]["tunnel"]["instances"][0]["name"] == "fixture-tunnel"
     # `diagnose vpn ike errors` was not recorded: the replay refuses it, so the verdict stays incomplete.
     assert result["verdict"] == "incomplete" and {"step": "ike_errors", "reason": "device_cli_error"} in result["missing"]
     assert replay.sent.count("edit " + VD1) == 3 and replay.sessions == 1
@@ -988,7 +988,7 @@ def test_the_release_gate_admits_only_the_verified_sessions_context(old, new):
 
 
 # --- per-VDOM administrator (verification, finding N1 of verification) -----------------------------------------------
-# The account `set vdom "nops172-vd1"` logged in through an interface of its VDOM: `config vdom` answers
+# The account `set vdom "fixture-vdom"` logged in through an interface of its VDOM: `config vdom` answers
 # `Unknown action 0`, the status names its VDOM and `get system arp` answers right after the login (44-run2).
 
 VDOM_ADMIN = ("197-44-vd1acct-config-vdom", "197-44-vd1acct-status", "197-44-vd1acct-arp",

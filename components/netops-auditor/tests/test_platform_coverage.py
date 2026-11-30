@@ -34,7 +34,7 @@ def test_mixed_tenant_mcp_serializer_reads_only_committed_run_coverage(tmp_path,
     async def request():
         async with Client(mcp_server.mcp) as client:
             tools = await client.list_tools()
-            listed = {tool.name: tool.inputSchema for tool in tools}
+            listed = {tool.name: tool.input_schema for tool in tools}
             assert set(listed) == set(mcp_server.TOOL_NAMES)
             for name in ("audit_status", "list_rules", "rule_detail", "findings_summary"):
                 assert "platform" in listed[name]["properties"]

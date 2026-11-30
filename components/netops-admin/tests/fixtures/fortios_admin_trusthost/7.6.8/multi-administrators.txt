@@ -1,0 +1,31 @@
+config system admin
+    edit "noc-operator"
+        set accprofile "restricted-operator"
+        set trusthost1 198.51.100.39 255.255.255.255
+    next
+    edit "incident-admin"
+        set accprofile "super_admin"
+        set trusthost1 198.51.100.50 255.255.255.255
+    next
+    edit "netops-rw"
+        set accprofile "super_admin"
+        set trusthost1 192.0.2.12 255.255.255.255
+        set trusthost2 192.0.2.13 255.255.255.255
+    next
+    edit "rescue-admin"
+        set accprofile "super_admin"
+        set trusthost1 198.51.100.10 255.255.255.255
+    next
+    edit "branch-operator"
+        set accprofile "restricted-operator"
+    next
+    edit "netops-check"
+        set accprofile "super_admin"
+    next
+    edit "spare-admin"
+        set accprofile "restricted-operator"
+    next
+    edit "audit-reader"
+        set accprofile "read-only"
+    next
+end

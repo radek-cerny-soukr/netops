@@ -1,4 +1,4 @@
-"""1.0.12 junos dhcp: readback of Junos DHCP pools, host reservations and relay groups.
+"""junos dhcp: readback of Junos DHCP pools, host reservations and relay groups.
 
 The read-only check account cannot read the configuration and the operational views do not list these objects
 (measured on vJunos-switch 26.2R1.7: ``show network-access address-assignment pool`` is empty without a DHCP local

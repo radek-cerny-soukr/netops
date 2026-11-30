@@ -7,7 +7,7 @@ from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
 from .query_catalog.extreme import LOG_SEVERITIES as EXOS_LOG_SEVERITIES
 from .sanitize import EXOS_LOG_EMPTY, EXOS_LOG_ENTRY, EXOS_LOG_TOTAL
 
-# Tested identities of triage_health and triage_vpn (startup, decision of 2026-11-17): not a gate. On another model or
+# Tested identities of triage_health and triage_vpn: not a gate. On another model or
 # build the triage runs with firmware_support "untested" and a warning; a reply of an unknown shape is reported as
 # unparsed or missing (verdict incomplete), as on a tested identity.
 IDENTITIES = frozenset({
@@ -235,7 +235,7 @@ def junos_checks(profile, tool, read, clock, parsers, parameters=None):
     """Read enrolled Junos facts and keep each observed result when another step fails."""
     from netops_core import tested
     from . import normalization
-    from .query_catalog.junos import TESTED_G134
+    from .query_catalog.junos import TESTED_JUNOS_PLATFORM
 
     identity = read("version", None)
     if not identity.get("ok"):
@@ -244,7 +244,7 @@ def junos_checks(profile, tool, read, clock, parsers, parameters=None):
         ident = normalization.parse_identity(profile, identity["text"])
     except normalization.IdentityError:
         raise UnsupportedPlatform("config_platform_not_supported: Junos identity could not be read") from None
-    support = tested.support("Junos", ident["os_version"], TESTED_G134, model=ident["model"], function=tool)
+    support = tested.support("Junos", ident["os_version"], TESTED_JUNOS_PLATFORM, model=ident["model"], function=tool)
     sources = {"version": {"query": "version", "content_sha256": identity["content_sha256"], "captured_at": _utc(clock())}}
     missing = []
     parsed = {}
@@ -331,10 +331,8 @@ def firmware_support(ident, tested, function):
 
 
 def firmware_fields(support):
-    """firmware_support and, outside the tested versions, one warnings[] item (code firmware_untested)."""
-    from netops_core import tested
-    warning = tested.warning(support)
-    return {"firmware_support": support, **({"warnings": [warning]} if warning else {})}
+    """firmware_support only; outside the tested versions no warning is added (decision of 2026-11-28, §54)."""
+    return {"firmware_support": support}
 
 
 _CONSERVE = {
@@ -599,7 +597,7 @@ def run(read, clock):
     for area, query in STEPS[1:]:
         if query == "ha_checksum":
             if ha_reason is not None:
-                # The refused ha_status's reason, with its error_code and error when it has them (review).
+                # The refused ha_status's reason, with its error_code and error when it has them.
                 missing.append({**ha_reason, "step": query})
                 continue
             if (parsed["ha_status"]["mode"] or "").lower() == "standalone":
@@ -698,9 +696,8 @@ def run(read, clock):
     }
 
 
-# --- sensors crashlog (1.0.12): hardware sensors and crash log of a FortiGate (ssh_read objects, not triage steps) ---------
-# Measured with a read-only account on FortiGate-80F 8.0.2 build0251, 2026-11-17 (fixture g13_20261117). They are
-# not steps of run(): a new step would need a new query grant on every enrolled target and change the read count.
+# --- FortiGate hardware sensors and crash log ---------------------------------------------------------
+# These standalone reads were measured on FortiGate-80F 8.0.2 build0251 with a read-only account.
 SENSORS_QUERY = "hardware_sensors"
 CRASH_LOG_QUERY = "crash_log"
 _SENSOR_HEAD = re.compile(r"[ \t]*\[HW monitor sensors\][ \t]*")
@@ -826,9 +823,8 @@ def crash_log(text, start, end):
             "time_note": "Times are the FortiGate wall clock without a time zone, in the order the log stores them."}
 
 
-# --- eos health (1.0.12, EP09/EP10): EOS log history and health summaries of ssh_read (not triage steps) -----------
-# Measured on cEOS 4.36.1F (GNS3 netops-emulated environment, 2026-11-18, fixture g120_ceos_4.36.1F). Like sensors crashlog these are structured
-# views of single catalogue reads; the raw redacted output stays in untrusted_device_output.
+# --- EOS log history and health summaries ------------------------------------------------------------
+# Measured on cEOS 4.36.1F. These single catalogue reads include structured fields and redacted device output.
 EOS_SEVERITIES = ("emergencies", "alerts", "critical", "errors", "warnings", "notifications", "informational",
                   "debugging")
 _EOS_LOG_LINE = re.compile(r"([A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) (\S+) ([^\s:]+): (.*)")

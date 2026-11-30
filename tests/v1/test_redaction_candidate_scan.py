@@ -1,9 +1,13 @@
 import asyncio
 import json
-import time
+import threading
 import unittest
+from unittest.mock import patch
 
 from netops import redaction as module
+
+from loop_handoff import Windows, answered
+
 def scan(text):
     operation=getattr(module,"has_candidate",module.CANDIDATE.search)
     return bool(operation(text))
@@ -22,19 +26,18 @@ class CandidateScanContract(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(scan(""))
         self.assertFalse(scan("z"*524288))
     async def test_one_long_scan_keeps_the_event_loop_responsive(self):
-        text="z"*(64*1024*1024)  # eight times the former size: a scan that holds the GIL stalls the loop for the whole scan
-        start=previous=time.perf_counter()
-        task=asyncio.create_task(asyncio.to_thread(scan,text))
-        gaps=[]
-        try:
-            while not task.done():
-                await asyncio.sleep(0.02)
-                now=time.perf_counter();gaps.append(now-previous);previous=now
-            self.assertFalse(await task)
-        finally:
-            if not task.done():await task
-        worst=max(gaps)
-        print("CANDIDATE_SCAN_GIL="+json.dumps({"chars":len(text),"wall_seconds":time.perf_counter()-start,
-            "samples":len(gaps),"max_loop_seconds":worst,"release_go":False}),flush=True)
-        self.assertLess(worst,10.0,"single candidate scan prevents the existing two-second status deadline")  # reserve of five times the deadline for a slow or loaded runner
-
+        # Nothing is timed: a scan that held the interpreter lock for the whole text would stall the
+        # status deadline. The scan runs in bounded windows and the loop answers halfway through.
+        text="z"*(64*1024*1024)
+        loop,loop_thread,answers=asyncio.get_running_loop(),threading.get_ident(),[]
+        middle=len(text)//16384//2
+        def during(count):
+            if count==middle:answers.append(answered(loop,loop_thread))
+        scans=Windows(module.CANDIDATE,during)
+        with patch.object(module,"CANDIDATE",scans):
+            found=await asyncio.to_thread(scan,text)
+        self.assertFalse(found)
+        print("CANDIDATE_SCAN_WINDOWS="+json.dumps({"chars":len(text),"windows":len(scans.windows),
+            "largest_window":max(end-start for start,end in scans.windows),"release_go":False}),flush=True)
+        self.assertEqual(answers,[True],"the event loop must run while the text is scanned")
+        scans.check(self,len(text),16384,64)

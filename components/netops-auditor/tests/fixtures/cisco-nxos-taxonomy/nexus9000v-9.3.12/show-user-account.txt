@@ -1,0 +1,9 @@
+user:admin
+        this user account has no expiry date
+        roles:network-admin 
+user:example-ro
+        this user account has no expiry date
+        roles:network-operator 
+user:example-admin
+        this user account has no expiry date
+        roles:network-admin 

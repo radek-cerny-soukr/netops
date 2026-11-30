@@ -3,12 +3,13 @@
 The reasons are not part of this tool: --reasons names a reviewed file, either an earlier declaration (its
 item reasons are reused per tool and kind) or a JSON object {"<tool> <kind>": "<reason>"}. A change without a
 reviewed reason is an error; --draft writes a TODO(api-review) placeholder instead, which verify_state refuses.
+The declared `netops connection` lines (key "connection") are not generated: an existing --out keeps them.
 """
 import argparse
 import json
 from pathlib import Path
 
-from verify_state import (CATALOG, COMPARED, VALUE_FIELDS, catalog_payload, fingerprint,
+from verify_state import (CATALOG, COMPARED, CONNECTION, VALUE_FIELDS, catalog_payload, fingerprint,
                           pointer_diff, short_scalar, tool_definitions, tool_payload, value_at)
 
 
@@ -31,7 +32,16 @@ def load_reasons(path):
     raise ValueError("reasons must be a declaration or an object of '<tool> <kind>' to reason")
 
 
-def generate(before, after, from_version, to_version, reasons=None, draft=False):
+def existing_connection(path):
+    """The reviewed `connection` lines of an existing declaration at path, or None."""
+    path = Path(path)
+    if not path.exists():
+        return None
+    document = json.loads(path.read_text())
+    return document.get(CONNECTION) if isinstance(document, dict) else None
+
+
+def generate(before, after, from_version, to_version, reasons=None, draft=False, connection=None):
     reasons = dict(reasons or {})
     missing = []
 
@@ -74,7 +84,10 @@ def generate(before, after, from_version, to_version, reasons=None, draft=False)
         record(tool, "response", a["content"], b["content"])
     if missing and not draft:
         raise ValueError("no reviewed reason for: " + ", ".join(missing))
-    return {"from": from_version, "to": to_version, "changes": changes}
+    result = {"from": from_version, "to": to_version, "changes": changes}
+    if connection is not None:
+        result[CONNECTION] = connection
+    return result
 
 
 if __name__ == "__main__":
@@ -88,5 +101,6 @@ if __name__ == "__main__":
     parser.add_argument("--draft", action="store_true", help="write TODO(api-review) placeholders for missing reasons")
     args = parser.parse_args()
     result = generate(json.loads(Path(args.before).read_text()), json.loads(Path(args.after).read_text()),
-                      args.from_version, args.to_version, load_reasons(args.reasons) if args.reasons else None, args.draft)
+                      args.from_version, args.to_version, load_reasons(args.reasons) if args.reasons else None, args.draft,
+                      existing_connection(args.out))
     Path(args.out).write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n")

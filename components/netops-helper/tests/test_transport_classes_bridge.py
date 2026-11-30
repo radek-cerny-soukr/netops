@@ -1,4 +1,4 @@
-"""FortiADC transport failures through the real proxy, worker bridge, engine and SSH transport (live 1.0.7 N1-N3).
+"""FortiADC transport failures through the real proxy, worker bridge, engine and SSH transport (live).
 
 The fake pinned OpenSSH client reports an unreachable host, a refused connection, a host key that is not
 the pin, a refused password and a dropped connection. Every tool answers a structured result with the transport class and its advice instead of the

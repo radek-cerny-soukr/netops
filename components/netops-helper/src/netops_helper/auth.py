@@ -16,14 +16,16 @@ from netops_core.legacy_ssh import LegacySshError, checked as checked_legacy_ssh
 from netops_core.platforms import PlatformError, normalize as normalize_canonical_platform
 from netops_core.vault import PRIVATE_KEY_HEADER
 from netops_core.snmp import validate_snmp_usm
+from netops_core.validation import unprintable_character
 
-from .inventory import (INVENTORY_CATEGORIES, InventoryError, ios_management_read_only,
-                        nxos_config_access_only, unique_object)
+from .inventory import (CONFIG_ONLY_ADMIN_PROFILES, INVENTORY_CATEGORIES, InventoryError,
+                        configuration_access_only, ios_management_read_only, unique_object)
 from .query_catalog.cisco import IOS_XE_ADMIN_READS
 from .query_catalog.model import DEVICE_TYPES
 from .read_policy import (
     READ_QUERIES,
     normalize_platform,
+    read_query_definition,
     validate_inventory_item,
     validate_query_inventory,
 )
@@ -58,7 +60,7 @@ class EgressScopeError(PolicyScopeError):
 LEGACY_SSH_PROFILES = ("rsa-sha1", "rsa-sha1-dh14")
 CREDENTIAL_KINDS = ("password", "ssh-key")
 _CATALOG_PLATFORMS = {"fortios": "fortinet", "exos": "extreme_exos"}
-ADMIN_BOUNDED_PLATFORMS = frozenset({"fortinet", "fortiadc", "ruckus_unleashed", "cisco_ios", "cisco_xe", "cisco_nxos"})
+ADMIN_BOUNDED_PLATFORMS = frozenset({"fortinet", "fortiadc", "ruckus_unleashed", "cisco_ios", "cisco_xe"}) | CONFIG_ONLY_ADMIN_PROFILES
 _ENVELOPE_KEYS = {
     "alias",
     "host",
@@ -112,7 +114,12 @@ def _canonical_ipv4(value: str) -> str | None:
 
 
 def _normalize_dns_name(value: str) -> str:
-    if not isinstance(value, str) or not value or value != value.strip():
+    if not isinstance(value, str) or not value:
+        raise ValueError("DNS name is invalid")
+    problem = unprintable_character(value)
+    if problem is not None:
+        raise ValueError("DNS name must not contain " + problem)
+    if value != value.strip():
         raise ValueError("DNS name is invalid")
     try:
         normalized = value.rstrip(".").encode("idna").decode("ascii").lower()
@@ -340,8 +347,8 @@ def _normalize_ssh_policy(
         if normalized_queries:
             raise ValueError("enabled_queries requires ssh_platform")
     else:
-        available = READ_QUERIES[normalized_platform]
-        if any(query not in available for query in normalized_queries):
+        if any(read_query_definition(normalized_platform, query, catalogue=READ_QUERIES) is None
+               for query in normalized_queries):
             raise ValueError("enabled_queries contains an unknown platform query")
     return normalized_platform, normalized_queries
 
@@ -449,7 +456,7 @@ class TargetAuth:
             )
             device_types = _normalize_device_types(data.get("device_types", []))
             if ssh_platform is not None and any(
-                READ_QUERIES[ssh_platform][query].group not in (None, *device_types)
+                read_query_definition(ssh_platform, query, catalogue=READ_QUERIES).group not in (None, *device_types)
                 for query in enabled_queries
             ):
                 raise ValueError("enabled_queries need a device type the target does not declare")
@@ -570,10 +577,10 @@ class TargetAuth:
             ios_management_read_only(result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm)
         ):
             raise AuthenticationContextError("an IOS admin-bounded account is limited to supported diagnostic queries")
-        if result.ssh_platform == "cisco_nxos" and result.account_role == "admin-bounded" and not (
-            nxos_config_access_only(result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm)
+        if result.ssh_platform in CONFIG_ONLY_ADMIN_PROFILES and result.account_role == "admin-bounded" and not (
+            configuration_access_only(result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm)
         ):
-            raise AuthenticationContextError("an NX-OS admin-bounded account is limited to config_access")
+            raise AuthenticationContextError("a configuration admin-bounded account is limited to config_access")
         literal_host = _canonical_ipv4(result.host)
         if literal_host is not None:
             if not result.egress.allows_address(literal_host):

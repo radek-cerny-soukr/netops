@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import difflib
 import hashlib
 import http.client
 import json
@@ -32,6 +33,13 @@ MCP_FILES = ("from-mcp.json", "to-mcp.json", "rollback-mcp.json")
 PROMPT_PREFIX = "prompt:"
 CAPABILITIES = "mcp:capabilities"
 PLACEHOLDER_REASON = re.compile(r"\bTODO\(")
+# Optional key of the API change declaration: lines of `netops connection` that the release changes on purpose.
+CONNECTION = "connection"
+# The CA lifetime lines that `netops connection` prints last (`ca_notice` of src/netops/certificates.py, the same
+# text in 1.0.13 and 1.0.14): only these lines carry the remaining days and are left out of the comparison.
+CA_ROTATE_HINT = "stop the instance, run `docker compose run --rm netops ca rotate`, export the new CA and update every client"
+CA_LIFETIME = re.compile(r"Instance CA (?:valid until \d{4}-\d{2}-\d{2} \(\d+ days\)\.(?: Rotate it now: %s\.)?"
+                         r"|expired on \d{4}-\d{2}-\d{2}; %s\.)" % (re.escape(CA_ROTATE_HINT), re.escape(CA_ROTATE_HINT)))
 
 
 def post(url, body, token=None, session=None, context=None):
@@ -182,9 +190,10 @@ def load_api_changes(path, env):
         doc = json.loads(raw, object_pairs_hook=unique)
     except ValueError as error:
         return [], ["declaration is not JSON: %s" % error], info
-    if not isinstance(doc, dict) or set(doc) != {"from", "to", "changes"} or not isinstance(doc["changes"], list):
-        return [], ["declaration must have exactly the keys from, to, changes (list)"], info
-    problems = []
+    if not isinstance(doc, dict) or not {"from", "to", "changes"} <= set(doc) <= {"from", "to", "changes", CONNECTION} \
+            or not isinstance(doc["changes"], list):
+        return [], ["declaration must have exactly the keys from, to, changes (list) and optionally %s (list)" % CONNECTION], info
+    problems = connection_declaration_problems(doc.get(CONNECTION, []))
     if (doc["from"], doc["to"]) != (env["FROM_VERSION"], env["TO_VERSION"]):
         problems.append("declaration is for %s -> %s, not %s -> %s" % (doc["from"], doc["to"], env["FROM_VERSION"], env["TO_VERSION"]))
     items, seen = [], set()
@@ -219,7 +228,85 @@ def load_api_changes(path, env):
         seen.update(keys)
         items.append(item)
     info["changes"] = doc["changes"]
+    if CONNECTION in doc:
+        info[CONNECTION] = doc[CONNECTION]
     return items, problems, info
+
+
+def connection_declaration_problems(lines):
+    """Problems of the optional list of declared `netops connection` lines: {"from", "to", "reason"} each."""
+    if not isinstance(lines, list):
+        return ["%s must be a list" % CONNECTION]
+    problems, seen = [], set()
+    for item in lines:
+        text = json.dumps(item, sort_keys=True)
+        if not isinstance(item, dict) or set(item) != {"from", "to", "reason"} \
+                or not all(isinstance(item[k], str) and item[k].strip() for k in ("from", "to", "reason")) \
+                or item["from"] == item["to"] or "\n" in item["from"] + item["to"]:
+            problems.append("%s item must have exactly a non-empty one-line from and a different to, and a reason: %s"
+                            % (CONNECTION, text))
+        elif PLACEHOLDER_REASON.search(item["reason"]):
+            problems.append("reason of %s line %r is an unreviewed placeholder" % (CONNECTION, item["from"]))
+        elif item["from"] in seen:
+            problems.append("repeated %s line %r" % (CONNECTION, item["from"]))
+        else:
+            seen.add(item["from"])
+    return problems
+
+
+def ca_lifetime_line(line):
+    return CA_LIFETIME.fullmatch(line) is not None
+
+
+def line_ranges(numbers):
+    """Line numbers as "3" or "3-5"; "none" for an empty range."""
+    if not numbers:
+        return "none"
+    return str(numbers[0]) if len(numbers) == 1 else "%d-%d" % (numbers[0], numbers[-1])
+
+
+def compare_connection(before, after, info, problems):
+    """`netops connection` FROM and TO, without the lines of the CA lifetime, are equal once each declared FROM
+    line is replaced by its TO line. One declaration replaces exactly one occurrence of its FROM line: the first
+    occurrence not yet used by an earlier declaration. Every declared line must occur; an invalid declaration
+    excuses nothing. The detail names only line numbers, counts and the index of a declaration in `connection`
+    with the reason it is stale, never the content of an output line or of a declared line."""
+    numbered_before = [(n, line) for n, line in enumerate(before, start=1) if not ca_lifetime_line(line)]
+    numbered_after = [(n, line) for n, line in enumerate(after, start=1) if not ca_lifetime_line(line)]
+    expected = [line for _, line in numbered_before]
+    compared = [line for _, line in numbered_after]
+    declared = [] if problems else list((info or {}).get(CONNECTION, []))
+    stale, used = [], set()
+    for index, item in enumerate(declared):
+        position = next((i for i, line in enumerate(expected) if line == item["from"] and i not in used), None)
+        reasons = []
+        if position is None:
+            reasons.append("from not in FROM")
+        if item["to"] not in compared:
+            reasons.append("to not in TO")
+        if reasons:
+            stale.append("%s[%d]: %s" % (CONNECTION, index, ", ".join(reasons)))
+            continue
+        used.add(position)
+        expected[position] = item["to"]
+    ok = expected == compared and len(compared) > 0 and not stale
+    detail = "%d lines without CA days; declared changed lines: %d; stale declaration: %s" % (
+        len(compared), len(declared) - len(stale),
+        "%s (index in %s, content not shown)" % ("; ".join(stale), CONNECTION) if stale else "none")
+    if expected != compared:
+        differences = []
+        matcher = difflib.SequenceMatcher(None, expected, compared, autojunk=False)
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal":
+                continue
+            lines_from = [numbered_before[i][0] for i in range(i1, i2)]
+            lines_to = [numbered_after[j][0] for j in range(j1, j2)]
+            differences.append("FROM line %s (%d) -> TO line %s (%d)" % (
+                line_ranges(lines_from), len(lines_from), line_ranges(lines_to), len(lines_to)))
+        detail += "; undeclared difference (line numbers of the output, content not shown): %s" % "; ".join(differences)
+    if problems and (info or {}).get(CONNECTION):
+        detail += "; declaration invalid, declared lines not applied"
+    return ok, detail
 
 
 def fingerprint(value):
@@ -450,9 +537,8 @@ def report(args):
     check("mcp-role-responses", resp_ok, resp_detail)
     probes = mt.get("probes", {})
     check("token-valid-no-token-401", probes == {"no_token": 401, "wrong_token": 401, "token": 200}, json.dumps(probes, sort_keys=True))
-    conn_f = [l for l in read("from-connection.txt").splitlines() if not re.search(r"\bdays?\b|expir", l, re.I)]
-    conn_t = [l for l in read("to-connection.txt").splitlines() if not re.search(r"\bdays?\b|expir", l, re.I)]
-    check("connection-identical", conn_f == conn_t and len(conn_t) > 0, "%d lines without CA days" % len(conn_t))
+    check("connection-identical", *compare_connection(read("from-connection.txt").splitlines(),
+                                                      read("to-connection.txt").splitlines(), api_info, problems))
 
     second = diff_manifest(m1, m2, MAY_CHANGE - {"gateway/config.json", "gateway/server.pem"}) if m1 and m2 else ["manifest missing"]
     check("second-start-changes-nothing", not second and m1.get("gateway/config.json") == m2.get("gateway/config.json"),

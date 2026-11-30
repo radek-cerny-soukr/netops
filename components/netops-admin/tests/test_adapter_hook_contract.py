@@ -13,13 +13,14 @@ SECONDS_HOOKS = {"FIRING_SLACK_SECONDS", "REVERT_NOW_SECONDS"}
 CALLABLE_HOOKS = {
     "revert_now", "adopt_change_head", "revoke_token", "discard_installation",
     "safeguard_rearmed", "safeguard_preflight", "line_guard_for", "timer_seconds", "before_write", "line_allowed",
+    "cleanup_pending",
 }
 STRING_HOOKS = {"REFUSED_REASON_CODE", "FIRE_AT_TEXT"}
 HOOKS = BOOL_HOOKS | SECONDS_HOOKS | CALLABLE_HOOKS | STRING_HOOKS
 HOOK_PREFIXES = (
     "TIMER_", "FIRING_", "FIRE_AT_", "REVERT_", "COMPENSAT", "AUDIT_RULE", "INSTALL_", "REFUSED_REASON",
     "revert_", "adopt_change_", "revoke_token", "discard_install", "safeguard_rearm", "safeguard_preflight",
-    "line_", "timer_seconds", "before_write",
+    "line_", "timer_seconds", "before_write", "cleanup_",
 )
 # Existing command/data constants share prefixes but are not optional engine hooks.
 NON_HOOK_NAMES = {"TIMER_TOLERANCE_SECONDS", "FIRING_OBSERVED", "REVERT_NOW", "INSTALL_EFFECTS"}

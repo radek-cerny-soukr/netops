@@ -1,0 +1,149 @@
+{
+ "code": {
+  "binding": "de56892a0100aa64996140e04da8b8cdcf02f422489bcf521d077842c7eb6426",
+  "require": "1ed5db67c08bee58eaef6da4cc494ec79cbc5fd92f030742d3a269c4d6bd3a4b"
+ },
+ "commit": "51cf534a477484dcaa81ca057da0f65a0388791b",
+ "fields": {
+  "Device": [
+   [
+    "name",
+    "str",
+    null
+   ],
+   [
+    "platform",
+    "str",
+    null
+   ],
+   [
+    "address",
+    "str",
+    null
+   ],
+   [
+    "port",
+    "int",
+    null
+   ],
+   [
+    "host_key_fingerprint",
+    "str",
+    null
+   ],
+   [
+    "vault",
+    "str",
+    null
+   ],
+   [
+    "credential",
+    "str",
+    null
+   ],
+   [
+    "firmware",
+    "str | None",
+    null
+   ],
+   [
+    "safeguard_seconds",
+    "int",
+    null
+   ],
+   [
+    "confirm_margin_seconds",
+    "int",
+    null
+   ],
+   [
+    "protected",
+    "dict",
+    null
+   ],
+   [
+    "legacy_ssh",
+    "str | None",
+    "None"
+   ],
+   [
+    "accounts",
+    "tuple",
+    "()"
+   ],
+   [
+    "check_credential",
+    "str",
+    "''"
+   ],
+   [
+    "check_address",
+    "str | None",
+    "None"
+   ],
+   [
+    "audit_policy",
+    "dict | None",
+    "None"
+   ],
+   [
+    "schema",
+    "dict | None",
+    "None"
+   ],
+   [
+    "opt_in",
+    "tuple",
+    "()"
+   ]
+  ],
+  "Notify": [
+   [
+    "server",
+    "str",
+    null
+   ],
+   [
+    "topic_file",
+    "str",
+    null
+   ],
+   [
+    "timeout_seconds",
+    "float",
+    null
+   ],
+   [
+    "x509_strict",
+    "bool",
+    null
+   ]
+  ]
+ },
+ "profiles": {
+  "eos-interface.json": "80d6f11c1d0f1b9e6ec9af02a34d545006545ed91991799b111ead43d9bf0b9e",
+  "eos-vlan-membership.json": "317abc4032f74eea1068969b46fcfd5e44da88fcff624a45a82859880250dd37",
+  "exos-inline-power.json": "64a6484f46f5c08bd464878934d19005c0d8dc343dd3297e11195f2f886efb00",
+  "exos-ports.json": "a6b187eb52e79e84c1e886fd0f2870e9221d910199b9fe0c855b1372e83646d6",
+  "exos-vlan-membership.json": "7c723a54f26aeabe7a43397f407d04b60e3f6dde836eaf67fca5f6be9a7a808e",
+  "exos-vlan.json": "34a97aef149119ef569c2e7a0d3ef38f2606545468e73f791c37e3370f0f1e24",
+  "fortiadc-pool-member.json": "a2c5cbb2703da27a285bb5c843f5ab41d486a271612670e298650c28bfc9e000",
+  "fortios-dhcp-reservation.json": "d4ae86d93824f717fd041a0dc017cacd5b96d824e17adca9f91926464a86ac77",
+  "fortios-firewall-address.json": "fcca227461cc4062ac1c671fa693449c712239885f41756b28dd34ff191814b5",
+  "fortios-firewall-addrgrp.json": "5235561a90b6df0cfc75570e2e54b5e90b688079d452d57c0ef156c21ea51d41",
+  "fortios-firewall-policy.json": "56eee3a97f0bef1b06b5a298dd6b2512c1f02542f3398ebf41518a950cd3b3b6",
+  "fortios-firewall-service-custom.json": "6aafbe586e29a728c3e895ca82011e6ba9a229dc3ad4bcbb830a1d337f2ab688",
+  "ios-interface.json": "01a9fe82e82320b96d94d2b5a5fc39f83e0d25209cef405781c6db377cd0512d",
+  "ios-vlan-membership.json": "4d92fca33500bee2023b5798134a1226b1d8324104e282c2a32e415ace78760d",
+  "iosxe-interface.json": "4333536c1b0183390fff0bed11a28c1783f804ed17486972f80b900ca8f1b09c",
+  "iosxe-vlan-membership.json": "762e2b10d94a5a70474701d83ca7927cce4626931c710f4833a2d15c8d27d8b4",
+  "junos-interface.json": "89878bf979d527a6e15dd1bc6c97f5dc99fa0309a55659d13c7f8ee19156301c",
+  "junos-vlan-membership.json": "1f00677b859a59859bd8a273098b969d2c3b7429a2651f0aa11909e3720d15a1",
+  "nxos-interface.json": "bf8bfc5fa2fd4c8351904d8b0b585662a030f03bbd4c61d4269e1ad08813cb48",
+  "nxos-vlan-membership.json": "b1d8b615c35d23b32c11d3637d4fea5154243ab3a555dce5c3a9d7e4f6705638"
+ },
+ "protocol": "netops-enrollment/1",
+ "ref": "v1.0.10",
+ "schema": "netops-enrollment-binding/1",
+ "version": "1.0.10"
+}

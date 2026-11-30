@@ -13,6 +13,8 @@ DMI = "overview_dmi_model"
 PROC_UPTIME = "overview_proc_uptime"
 PROC_STAT = "overview_proc_stat"
 LINK_STATISTICS = "overview_link_statistics"
+# Names commonly used for automatic kernel interfaces. The heuristic can also
+# hide an explicitly created interface with the same name until it has an attachment.
 DEFAULT_KERNEL_LINKS = {"bond0", "dummy0", "gre0", "gretap0", "erspan0", "ifb0", "ifb1",
                         "ip6gre0", "ip6tnl0", "sit0", "tunl0"}
 
@@ -105,10 +107,10 @@ def _link_json(text):
     except (ValueError, RecursionError):
         rows = None
     if not isinstance(rows, list) or not rows:
-        return {}, {}, set(), True, True
+        return {}, {}, set(), set(), True, True
     states, counters = {}, {}
     seen, ambiguous = set(), set()
-    attached, kinds = {}, {}
+    attached, kinds, detailed = {}, {}, set()
     bad_state = bad_stats = False
     for row in rows:
         try:
@@ -125,6 +127,8 @@ def _link_json(text):
             attached[name] = master
         if isinstance(linkinfo := row.get("linkinfo"), dict):
             kinds[name] = linkinfo.get("info_kind")
+        if type(row.get("promiscuity")) is int or isinstance(kinds.get(name), str):
+            detailed.add(name)
         flags, state = row.get("flags"), row.get("operstate")
         if (isinstance(flags, list) and all(isinstance(flag, str) and re.fullmatch(r"[A-Z0-9_-]+", flag)
                                              for flag in flags)
@@ -147,7 +151,7 @@ def _link_json(text):
         attached.pop(name, None)
     connected = attached.keys() | set(attached.values())
     ignored = {name for name in seen if not _reportable_link(name, connected=connected, kind=kinds.get(name))}
-    return states, counters, ignored, bad_state, bad_stats
+    return states, counters, ignored, detailed | connected, bad_state, bad_stats
 
 
 def _brief(text):
@@ -201,9 +205,9 @@ def assemble(scope, reads):
 
     interfaces = {"scope": "device", "admin_up_down": None, "with_errors": None}
     fields["interfaces"] = interfaces
-    states, counters, ignored, json_bad_state, json_bad_stats = {}, {}, set(), False, False
+    states, counters, ignored, classified, json_bad_state, json_bad_stats = {}, {}, set(), set(), False, False
     if (stats := text("link_statistics")) is not None:
-        states, counters, ignored, json_bad_state, json_bad_stats = _link_json(stats)
+        states, counters, ignored, classified, json_bad_state, json_bad_stats = _link_json(stats)
     brief, brief_bad = _brief(links) if (links := text("links")) is not None else ({}, False)
     if brief_bad:
         unavailable.append(missing(LINK_STATE, "unparsed", read_id="links"))
@@ -217,14 +221,22 @@ def assemble(scope, reads):
     if json_bad_state or json_bad_stats:
         incomplete.add("link_statistics")
 
-    # Keep valid JSON rows primary and use the brief table for missing link rows.
+    # The brief result gives flags and operational state, but it cannot distinguish
+    # a down physical port from an empty bridge with an arbitrary interface name.
     if states or brief:
-        ignored_brief = {name for name in brief.keys() - states.keys() if not _reportable_link(name)}
-        interfaces["admin_up_down"] = [
-            {"name": name, "read_ids": ["link_statistics" if name in states else "links"]}
-            for name, (admin, down) in sorted((brief | states).items())
-            if admin and down and name not in ignored and name not in ignored_brief
-        ]
+        down, uncertain = [], set()
+        for name, (admin, is_down) in sorted((brief | states).items()):
+            if not (admin and is_down) or name in ignored or (name not in states and not _reportable_link(name)):
+                continue
+            if name in classified:
+                down.append({"name": name, "read_ids": ["link_statistics"]})
+            else:
+                uncertain.add("links" if name in brief else "link_statistics")
+        for read_id in sorted(uncertain):
+            unavailable.append(missing(LINK_STATE, "source_limit", read_id=read_id))
+        incomplete.update(uncertain)
+        if down or not uncertain:
+            interfaces["admin_up_down"] = down
     if counters:
         interfaces["with_errors"] = [
             {"name": name, "counters": values, "counter_kind": "cumulative", "read_ids": ["link_statistics"]}

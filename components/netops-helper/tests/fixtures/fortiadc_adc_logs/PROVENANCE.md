@@ -33,3 +33,5 @@ blank lines and the display footer). Anonymised with an explicit mapping:
 client 203.0.113.253, VS address 203.0.113.252, SNAT 198.51.100.1, backends
 198.51.100.11/.12; virtual servers host10 (HTTP), host11 (HTTPS), host12 (L4).
 Real-server names RS_A/RS_B, ports, byte counters and request fields are as read.
+
+The two system pages were processed again with the fixture anonymizer in a single pass with the routing REST capture. Serial-shaped certificate names use the same replacement wherever they recur.

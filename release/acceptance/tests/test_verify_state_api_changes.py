@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import importlib.util
 import json
 import subprocess
 import sys
@@ -88,16 +89,31 @@ def with_tool(name, **changes):
     return tools
 
 
+CA_HINT_CHANGE = {
+    "from": "Export the public CA: docker compose run --rm netops ca > netops-ca.pem (add -p <instance> before run for an additional instance)",
+    "to": "Export the public CA: docker compose run --rm -T netops ca > netops-ca.pem (add -p <instance> before run for an additional instance)",
+    "reason": "The CA export hint runs the ca command with -T."}
+CONNECTION_TEMPLATE = ("MCP URL: https://localhost:1/mcp\nAuthorization: Bearer ${NETOPS_TOKEN}\n%s\n"
+                       "Claude Code: NODE_EXTRA_CA_CERTS=/absolute/path/netops-ca.pem\n"
+                       "Codex: CODEX_CA_CERTIFICATE=/absolute/path/netops-ca.pem\n"
+                       "Instance CA valid until 2028-11-24 (%d days).\n")
+CONNECTION_1013 = CONNECTION_TEMPLATE % (CA_HINT_CHANGE["from"], 731)
+CONNECTION_1014 = CONNECTION_TEMPLATE % (CA_HINT_CHANGE["to"], 730)
+ROTATE_HINT = "stop the instance, run `docker compose run --rm netops ca rotate`, export the new CA and update every client"
+
+
 class ApiChanges(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
-    def run_report(self, from_mcp, to_mcp, changes=None, versions=("1.0.5", "1.0.6"), raw=None):
+    def run_report(self, from_mcp, to_mcp, changes=None, versions=("1.0.5", "1.0.6"), raw=None, connection=None):
         work, out = self.root / "work", self.root / "out"
         work.mkdir(exist_ok=True)
         out.mkdir(exist_ok=True)
+        for name, text in zip(("from-connection.txt", "to-connection.txt"), connection or ()):
+            (work / name).write_text(text)
         (work / "params.json").write_text(json.dumps({"FROM_IMAGE": "f", "TO_IMAGE": "t", "FROM_VERSION": "1.0.5",
                                                       "TO_VERSION": "1.0.6", "SERVER_NAME": "localhost", "PORT": "1", "NONCE": "n"}))
         (work / "from-mcp.json").write_text(json.dumps(from_mcp))
@@ -385,6 +401,152 @@ class ApiChanges(unittest.TestCase):
                 (tools, detail), (resp, _) = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_slb")]), **kwargs)
                 self.assertEqual((tools, resp), ("FAIL", "FAIL"), detail)
                 self.assertIn("declaration", detail)
+
+    def connection_check(self, before, after, declared=None, changes=None, versions=("1.0.5", "1.0.6")):
+        raw = None
+        if declared is not None:
+            raw = json.dumps({"from": versions[0], "to": versions[1], "changes": changes or [], "connection": declared})
+        checks = self.run_report(mcp(), mcp(), raw=raw, connection=(before, after))[0]
+        return checks["connection-identical"], (checks["mcp-tools-list"], checks["mcp-role-responses"])
+
+    def test_identical_connection_output_passes_without_declaration(self):
+        (result, detail), _ = self.connection_check(CONNECTION_1013, CONNECTION_1013)
+        self.assertEqual(result, "OK", detail)
+        self.assertIn("5 lines without CA days", detail)
+
+    def test_declared_changed_ca_hint_line_passes(self):
+        # The diff of the 1.0.13 -> 1.0.14 acceptance: only the CA export hint gained -T.
+        (result, detail), (tools, resp) = self.connection_check(CONNECTION_1013, CONNECTION_1014, [CA_HINT_CHANGE])
+        self.assertEqual(result, "OK", detail)
+        self.assertIn("declared changed lines: 1; stale declaration: none", detail)
+        self.assertEqual((tools[0], resp[0]), ("OK", "OK"), tools[1] + resp[1])
+
+    def test_undeclared_connection_change_fails(self):
+        (result, detail), _ = self.connection_check(CONNECTION_1013, CONNECTION_1014)
+        self.assertEqual(result, "FAIL")
+        self.assertIn("undeclared difference", detail)
+        other = CONNECTION_1014.replace("Codex: CODEX_CA_CERTIFICATE", "Codex: CODEX_CA_FILE")
+        (result, detail), _ = self.connection_check(CONNECTION_1013, other, [CA_HINT_CHANGE])
+        self.assertEqual(result, "FAIL")
+        self.assertIn("FROM line 5 (1) -> TO line 5 (1)", detail)
+        self.assertNotIn("CODEX_CA", detail)
+        (result, detail), _ = self.connection_check(CONNECTION_1013, CONNECTION_1014 + "Extra line.\n", [CA_HINT_CHANGE])
+        self.assertEqual(result, "FAIL")
+        self.assertIn("FROM line none (0) -> TO line 7 (1)", detail)
+        self.assertNotIn("Extra line", detail)
+
+    def test_connection_difference_names_positions_and_never_the_content_of_a_line(self):
+        # A version that printed a real token by mistake must not carry it into report.json or summary.txt.
+        leaked = CONNECTION_1014.replace("Bearer ${NETOPS_TOKEN}", "Bearer " + TOKEN)
+        checks, doc, out = self.run_report(mcp(), mcp(), raw=json.dumps(
+            {"from": "1.0.5", "to": "1.0.6", "changes": [], "connection": [CA_HINT_CHANGE]}),
+            connection=(CONNECTION_1013, leaked))
+        result, detail = checks["connection-identical"]
+        self.assertEqual(result, "FAIL")
+        self.assertIn("FROM line 2 (1) -> TO line 2 (1)", detail)
+        for name in ("report.json", "summary.txt"):
+            data = (out / name).read_text()
+            self.assertNotIn(TOKEN, data)
+            self.assertNotIn("Bearer " + TOKEN[:6], data)
+
+    def test_one_declaration_covers_exactly_one_occurrence_of_a_repeated_line(self):
+        twice = lambda text, hint: text.replace(hint + "\n", hint + "\n" + hint + "\n", 1)
+        before, after = twice(CONNECTION_1013, CA_HINT_CHANGE["from"]), twice(CONNECTION_1014, CA_HINT_CHANGE["to"])
+        (result, detail), _ = self.connection_check(before, after, [CA_HINT_CHANGE])
+        self.assertEqual(result, "FAIL", detail)
+        self.assertIn("declared changed lines: 1; stale declaration: none", detail)
+        self.assertIn("FROM line 4 (1) -> TO line 4 (1)", detail)
+        # The repeated line itself is compared like every other line when it does not change.
+        (result, detail), _ = self.connection_check(before, twice(CONNECTION_1014, CA_HINT_CHANGE["to"]).replace(
+            CA_HINT_CHANGE["to"] + "\n", CA_HINT_CHANGE["from"] + "\n", 2).replace(
+            CA_HINT_CHANGE["from"] + "\n", CA_HINT_CHANGE["to"] + "\n", 1), [CA_HINT_CHANGE])
+        self.assertEqual(result, "OK", detail)
+
+    def test_only_the_ca_lifetime_lines_of_netops_connection_are_left_out(self):
+        for lifetime in ("Instance CA valid until 2028-11-24 (%d days).",
+                         "Instance CA valid until 2028-11-24 (%d days). Rotate it now: " + ROTATE_HINT + "."):
+            with self.subTest(lifetime=lifetime):
+                before = CONNECTION_1013.replace("Instance CA valid until 2028-11-24 (731 days).", lifetime % 31)
+                after = CONNECTION_1014.replace("Instance CA valid until 2028-11-24 (730 days).", lifetime % 30)
+                (result, detail), _ = self.connection_check(before, after, [CA_HINT_CHANGE])
+                self.assertEqual(result, "OK", detail)
+                self.assertIn("5 lines without CA days", detail)
+        expired = "Instance CA expired on 2026-11-24; " + ROTATE_HINT + "."
+        (result, detail), _ = self.connection_check(
+            CONNECTION_1013, CONNECTION_1014.replace("Instance CA valid until 2028-11-24 (730 days).", expired), [CA_HINT_CHANGE])
+        self.assertEqual(result, "OK", detail)
+        # Any other line that mentions days or expiry is compared.
+        for line in ("Audit kept for 7 days.", "Token expires never.", "Instance CA valid for 730 more days."):
+            with self.subTest(line=line):
+                (result, detail), _ = self.connection_check(CONNECTION_1013, CONNECTION_1014 + line + "\n", [CA_HINT_CHANGE])
+                self.assertEqual(result, "FAIL", detail)
+                self.assertIn("FROM line none (0) -> TO line 7 (1)", detail)
+                (result, detail), _ = self.connection_check(CONNECTION_1013 + line + "\n", CONNECTION_1014 + line + "\n",
+                                                            [CA_HINT_CHANGE])
+                self.assertEqual(result, "OK", detail)
+                self.assertIn("6 lines without CA days", detail)
+
+    def test_stale_connection_declaration_fails(self):
+        (result, detail), _ = self.connection_check(CONNECTION_1013, CONNECTION_1013, [CA_HINT_CHANGE])
+        self.assertEqual(result, "FAIL")
+        self.assertIn("stale declaration: connection[0]: to not in TO (index in connection, content not shown)", detail)
+        self.assertNotIn("Export the public CA", detail)
+        (result, detail), _ = self.connection_check(CONNECTION_1014, CONNECTION_1014, [CA_HINT_CHANGE])
+        self.assertEqual(result, "FAIL")
+        self.assertIn("stale declaration: connection[0]: from not in FROM (index", detail)
+        (result, detail), _ = self.connection_check(CONNECTION_1013, CONNECTION_1014, [
+            CA_HINT_CHANGE, dict(CA_HINT_CHANGE, **{"from": "Gone line.", "to": "New line."})])
+        self.assertEqual(result, "FAIL")
+        self.assertIn("declared changed lines: 1; stale declaration: connection[1]: from not in FROM, to not in TO",
+                      detail)
+        self.assertNotIn("line.", detail)
+
+    def test_stale_connection_declaration_never_shows_the_declared_or_output_line(self):
+        # A declaration that captured a real token in `from` matches the FROM line, but its `to` is missing in TO:
+        # neither report.json nor summary.txt may carry the declared text.
+        # The token is not passed as --secret, so masking cannot hide it: only the detail rule keeps it out.
+        synthetic = "synt0ken-" + "z" * 28
+        leaked_line = "  Authorization: Bearer " + synthetic
+        before = CONNECTION_1013 + leaked_line + "\n"
+        declared = [CA_HINT_CHANGE, {"from": leaked_line, "to": "  Authorization: Bearer ${NETOPS_TOKEN}",
+                                     "reason": "The token is no longer printed."}]
+        checks, doc, out = self.run_report(mcp(), mcp(), raw=json.dumps(
+            {"from": "1.0.5", "to": "1.0.6", "changes": [], "connection": declared}),
+            connection=(before, CONNECTION_1014 + leaked_line + "\n"))
+        result, detail = checks["connection-identical"]
+        self.assertEqual(result, "FAIL")
+        self.assertIn("stale declaration: connection[1]: to not in TO", detail)
+        self.assertNotIn(synthetic, detail)
+        self.assertNotIn("Bearer", detail)
+        self.assertNotIn(synthetic, (out / "summary.txt").read_text())
+        report = json.loads((out / "report.json").read_text())
+        self.assertNotIn(synthetic, json.dumps(report["checks"]))
+
+    def test_invalid_connection_declaration_excuses_nothing_and_fails_both_api_checks(self):
+        cases = {"same": [dict(CA_HINT_CHANGE, to=CA_HINT_CHANGE["from"])],
+                 "no-reason": [dict(CA_HINT_CHANGE, reason=" ")],
+                 "placeholder": [dict(CA_HINT_CHANGE, reason="TODO(api-review): describe this change")],
+                 "extra-key": [dict(CA_HINT_CHANGE, note="x")],
+                 "duplicate": [CA_HINT_CHANGE, CA_HINT_CHANGE],
+                 "not-list": {"from": "a", "to": "b", "reason": "c"}}
+        for name, declared in cases.items():
+            with self.subTest(case=name):
+                (result, detail), (tools, resp) = self.connection_check(CONNECTION_1013, CONNECTION_1014, declared)
+                self.assertEqual((result, tools[0], resp[0]), ("FAIL", "FAIL", "FAIL"), detail)
+                self.assertIn("declaration", tools[1])
+        (result, detail), _ = self.connection_check(CONNECTION_1013, CONNECTION_1014, [CA_HINT_CHANGE], versions=("1.0.4", "1.0.5"))
+        self.assertEqual(result, "FAIL", detail)
+
+    def test_release_declaration_names_the_changed_ca_hint_of_netops_connection(self):
+        spec = importlib.util.spec_from_file_location("verify_state_release", VERIFY)
+        verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verify)
+        path = VERIFY.parent / "api-changes-1.0.13-1.0.14.json"
+        _, problems, info = verify.load_api_changes(path, {"FROM_VERSION": "1.0.13", "TO_VERSION": "1.0.14"})
+        self.assertEqual(problems, [])
+        self.assertEqual([(i["from"], i["to"]) for i in info["connection"]], [(CA_HINT_CHANGE["from"], CA_HINT_CHANGE["to"])])
+        before, after = CONNECTION_1013.splitlines(), CONNECTION_1014.splitlines()
+        self.assertEqual(verify.compare_connection(before, after, info, problems)[0], True)
 
     def test_mcp_outputs_are_kept_masked_and_secret_in_reply_fails(self):
         checks, doc, out = self.run_report(mcp(), mcp())

@@ -98,18 +98,18 @@ def test_description_incomplete_readback_refuses_before_write(monkeypatch, tmp_p
 @pytest.mark.parametrize(("table", "operation"), [("poe-cycle", "poe"), ("port-bounce", "port")])
 def test_cycles_require_approved_preview_and_restore_state(monkeypatch, tmp_path, table, operation):
     device = FakeExos()
-    device.poe_detail_measured["10"] = reading("poe-10-detail")
-    device.on_apply = lambda *_: device.poe_detail_measured.clear()
+    device.powered_devices.add("10")
     setup(monkeypatch, tmp_path, device)
-    request = args(table, {"admin-state": "disabled"})
+    request = args(table, {"admin-state": "disabled"}, endpoint_impact="10")
     denied = call("admin_apply", request)
     assert denied["reason_codes"] == ["plan_changed"] and not device.applied_blocks
     before = device.snapshot()
     preview, applied = preview_apply(device, request)
     assert preview["operation"] == applied["operation"] == table
-    assert applied["readback"]["off"]["configured"] == "disabled"
-    assert applied["readback"]["after"]["configured"] == "enabled"
-    assert device.snapshot() == before and device.saves == 1
+    state_field = "admin" if operation == "port" else "configured"
+    assert applied["readback"]["down"][state_field] == "disabled"
+    assert applied["readback"]["after"][state_field] == "enabled"
+    assert device.snapshot() == before and device.saves == 0
     assert not device.timers and not device.profiles
     if operation == "port":
         assert device.uptime >= preview["hold_seconds"] == 5
@@ -150,9 +150,10 @@ def test_stack_poe_cycle_confirms_and_reads_both_sides(monkeypatch, tmp_path):
     key = "2:10"
     device.port_numbers = [key]
     device.poe_ports = {key}
+    device.powered_devices.add(key)
     device.poe_detail_templates[key] = reading("poe-2-10-detail", "stack")
     setup(monkeypatch, tmp_path, device)
-    request = args("poe-cycle", {"admin-state": "disabled"}, key)
+    request = args("poe-cycle", {"admin-state": "disabled"}, key, endpoint_impact=key)
     before = device.snapshot()
     refused = call("admin_apply", request)
     assert refused["reason_codes"] == ["plan_changed"] and not device.applied_blocks
@@ -160,10 +161,10 @@ def test_stack_poe_cycle_confirms_and_reads_both_sides(monkeypatch, tmp_path):
     assert preview["cycle_commands"] == ["disable inline-power ports 2:10", "enable inline-power ports 2:10"]
     assert applied["operation"] == "poe-cycle"
     for phase, configured, state in (
-            ("before", "enabled", "searching"), ("off", "disabled", "disabled"), ("after", "enabled", "searching")):
+            ("before", "enabled", "delivering"), ("down", "disabled", "disabled"), ("after", "enabled", "delivering")):
         assert applied["readback"][phase]["configured"] == configured
         assert applied["readback"][phase]["state"] == state
-    assert device.snapshot() == before and device.saves == 1
+    assert device.snapshot() == before and device.saves == 0
     assert not device.timers and not device.profiles and not device.poe_off
 
 
@@ -216,7 +217,12 @@ def test_power_off_refuses_a_delivering_management_path_port(monkeypatch, tmp_pa
     runtime = setup(monkeypatch, tmp_path, device)
     if path == "management-vlan":
         audit_policy(runtime, device, management_vlans=["default"])
-    request = args(table, {"admin-state": "disabled"})
+    if table == "poe-cycle" and path == "ssh-client":
+        # int-a9-r4 (legatus-20 finding 4): without consent the one-shot refusal names endpoint_impact first
+        result = call("admin_preview", args(table, {"admin-state": "disabled"}))
+        assert result["result"] == "rejected" and result["reason_codes"] == ["endpoint_impact_required"], result
+    impact = {"endpoint_impact": "10"} if table == "poe-cycle" else {}
+    request = args(table, {"admin-state": "disabled"}, **impact)
     result = call("admin_preview", request)
     assert result["result"] == "rejected" and result["reason_codes"] == [reason], result
     assert not device.applied_blocks

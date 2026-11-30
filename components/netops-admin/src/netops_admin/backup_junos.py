@@ -265,8 +265,7 @@ def _equal(device, configuration, wanted):
 
 
 def _support(model, release):
-    support = tested.support("Junos", release, TESTED, model=model, function="configuration backup and restore")
-    return support, ([tested.warning(support)] if tested.warning(support) else [])
+    return tested.support("Junos", release, TESTED, model=model, function="configuration backup and restore")
 
 
 def run(host, port, login, pin, directory, keep, confirmation, *, rescue=False):
@@ -307,7 +306,7 @@ def run(host, port, login, pin, directory, keep, confirmation, *, rescue=False):
     if _backup_destination(directory) != Path(plan["directory"]):
         raise _reject("backup_destination_unsafe", "The backup destination changed after confirmation")
     name, retention_ok, _, sealed = _save(destination, prefix, text.encode("utf-8"), keep, key, magic=MAGIC)
-    support, warnings = _support(model, running)
+    support = _support(model, running)
     result = {"result": "confirmed", "artifact": name, "retention_ok": retention_ok and rescue_retention_ok,
               "configuration_release": release,
               "configuration_sha256": _digest(text), "rescue_saved": rescue, "firmware_support": support,
@@ -316,8 +315,6 @@ def run(host, port, login, pin, directory, keep, confirmation, *, rescue=False):
         result["rescue_lines"] = rescue_lines
     if rescue_artifact is not None:
         result["rescue_artifact"] = rescue_artifact
-    if warnings:
-        result["warnings"] = warnings
     return result
 
 
@@ -375,8 +372,7 @@ def restore(host, port, login, pin, source, minutes, confirmation):
     plan = dict(host=host, port=port, login=login, ssh_sha256=pin, artifact=source.name, minutes=minutes,
                 backup_sha256=_digest(wanted), current_sha256=_digest(current), platform="junos")
     digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
-    support, warnings = _support(model, running)
-    extra = {"firmware_support": support, **({"warnings": warnings} if warnings else {})}
+    extra = {"firmware_support": _support(model, running)}
     changes = _changes(current, wanted)
     if confirmation is None:
         return {"result": "ready", "plan_sha256": digest, "plan": plan, "configuration_release": release,

@@ -56,6 +56,11 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Live write and return on ExtremeXOS 33.6.1.14 / 33.7.1.6 (2026-11-19): The ELRP session, port link settings, LAG or STP configuration was changed, read back and undone. The port must already participate in the STPD. Undo restores the previous configured link type, protections and path cost.",
+  "rollback_evidence": "The port must already participate in the STPD. Undo restores the previous configured link type, protections and path cost.",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "ExtremeXOS", "version": "33.6.1.14", "date": "2026-11-19", "operations": ["apply", "undo"]},
+    {"platform": "ExtremeXOS", "version": "33.7.1.6", "date": "2026-11-19", "operations": ["apply", "undo"]}
+  ],
   "implicit_keys": true
 }

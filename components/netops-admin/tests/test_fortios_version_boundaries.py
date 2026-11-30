@@ -22,7 +22,7 @@ DHCP = [case for case in GROUP_AND_DHCP if case[0].startswith("system dhcp")]
 
 
 def req(table, op, key, changes):
-    # 1.0.12 DHCP-DNS: a DHCP reservation change names its impact and is applied from an approved preview
+    # Dhcp dns: a DHCP reservation change names its impact and is applied from an approved preview
     extra = {"endpoint_impact": key} if table.startswith("system dhcp") else {}
     return request(table=table, op=op, key=key, changes=changes, **extra)
 
@@ -66,9 +66,9 @@ def test_800_build0167_runs_the_measured_group_and_dhcp_operations(tmp_path, tab
 
 
 @pytest.mark.parametrize(("table", "op", "key", "changes"), GROUP_AND_DHCP)
-def test_untested_800_build_runs_group_and_dhcp_with_a_warning(tmp_path, table, op, key, changes):
-    # STARTUP-1: until 1.0.11 an unlisted build was refused before any write; it now runs with the cli-script
-    # safeguard of 8.0.0 and the warning in the plan, the result, the audit and the notification
+def test_untested_800_build_runs_group_and_dhcp_without_a_warning(tmp_path, table, op, key, changes):
+    # STARTUP-1: until 1.0.11 an unlisted build was refused before any write; it runs with the cli-script
+    # safeguard of 8.0.0; from 1.0.14 the plan shows no warning, the status stays in firmware_support and the audit
     device = firmware_class(FortiOS800, "8.0.0", "0168")()
     runtime = make_runtime(tmp_path, device)
     request_ = req(table, op, key, changes)
@@ -77,8 +77,7 @@ def test_untested_800_build_runs_group_and_dhcp_with_a_warning(tmp_path, table, 
     support = preview["firmware_support"]
     assert support["status"] == "untested" and support["device_version"] == "8.0.0 build0168"
     assert "8.0.0 build0167" in support["tested_versions"]
-    assert any(check.startswith("firmware 8.0.0 build0168 is not among the tested versions")
-               for check in preview["prechecks"])
+    assert not any("tested versions" in check for check in preview["prechecks"])
     record = execute.apply(runtime, "lab", request_, expected_plan_sha256=preview["plan_sha256"])
     assert record["result"] == "confirmed", record
     assert record["plan"]["firmware_support"] == support
@@ -91,7 +90,7 @@ def test_untested_800_build_runs_group_and_dhcp_with_a_warning(tmp_path, table, 
 @pytest.mark.parametrize(("release", "build"), [("8.0.1", "0245"), ("8.0.2", "0251"), ("8.0.3", "0300")])
 @pytest.mark.parametrize(("table", "op", "key", "changes"), DHCP)
 def test_dhcp_on_webhook_builds_is_planned_with_a_rest_inverse(tmp_path, release, build, table, op, key, changes):
-    # 1.0.12 DHCP-DNS (FP-24): from 8.0.1 the webhook safeguard returns a DHCP reservation through the REST API
+    # Dhcp dns (FP-24): from 8.0.1 the webhook safeguard returns a DHCP reservation through the REST API
     # system.dhcp/server/<id>/reserved-address/<id> (until 1.0.11 these builds refused it, safeguard_no_rest_inverse)
     device = firmware_class(WebhookWithDhcp, release, build)()
     runtime = make_runtime(tmp_path, device)
@@ -118,7 +117,7 @@ def test_live_snapshot_version_cannot_be_overridden_by_configuration(tmp_path, c
     (FakeFortiOSWebhook, "8.0.1", "0245"), (FakeFortiOSWebhook, "8.0.3", "0300"),
     (FakeFortiOSWebhook, "8.1.0", "0001"),
 ])
-def test_untested_fortios_build_runs_the_address_with_its_safeguard_and_a_warning(tmp_path, base, release, build):
+def test_untested_fortios_build_runs_the_address_with_its_safeguard(tmp_path, base, release, build):
     device = firmware_class(base, release, build)()
     record = approved_apply(make_runtime(tmp_path, device), "lab", request())
     assert record["result"] == "confirmed", record
@@ -136,19 +135,18 @@ UNLISTED_800 = [(table, firmware) for firmware in ("8.0.0 build0168", "8.0.1 bui
 
 
 @pytest.mark.parametrize(("table", "firmware"), UNLISTED_800)
-def test_every_unlisted_800_build_is_untested_and_explains_the_80_safeguard(table, firmware):
+def test_every_unlisted_800_build_is_untested_without_a_message(table, firmware):
+    # §54 (int-a9-r4): the 8.0 safeguard is described in the documentation, not in firmware_support
     profile = profiles.find_profile("fortios", table, firmware)
     support = profiles.firmware_support(profile, firmware)
-    assert support["status"] == "untested"
-    assert "may or may not work as designed and tested" in support["message"]
-    assert "FortiOS 8.0" in support["message"] and "auto-script" in support["message"]
-    assert "webhook safeguard" in support["message"]
+    assert support["status"] == "untested" and support["message"] is None
+    assert firmware in support["device_version"] and support["tested_versions"]
 
 
 @pytest.mark.parametrize("firmware", ["7.4.9 build2000", "7.6.9 build4000"])
-def test_the_auto_script_note_is_only_given_for_8x(firmware):
+def test_an_untested_7x_build_has_no_message_either(firmware):
     support = profiles.firmware_support(profiles.find_profile("fortios", "firewall address", firmware), firmware)
-    assert support["status"] == "untested" and "auto-script" not in support["message"]
+    assert support["status"] == "untested" and support["message"] is None
 
 
 def test_76_family_is_untested_not_inherited():

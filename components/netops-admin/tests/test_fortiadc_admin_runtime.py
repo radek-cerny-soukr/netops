@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 
 import pytest
 from conftest import request_bytes
@@ -80,24 +81,49 @@ def test_measured_answers_compose_a_snapshot_with_pager_and_repeated_prompts_rem
     assert "--More--" not in text and "FortiADC-KVM #" not in text
     snapshot = fortiadc_plan.load(text, None)
     assert snapshot.firmware == "7.6.7 build0676"
-    assert snapshot.pools == ["POOL_APP", "LAB_POOL_SMTP", "LAB_POOL_DNS", "netops-tlsca-pool"]
+    assert snapshot.pools == ["POOL_APP", "LAP_POOL_CHAR", "LAP_POOL_ALF", "netops-tlsca-pool"]
     members = snapshot.entries(TABLE)
     # the cookie rsN of member N is the default the device gives a member without a cookie
-    assert members["LAB_POOL_SMTP:2"].attributes == {"pool-member-service-port": "25", "real-server": "RS_B"}
-    assert members["POOL_APP:1"].attributes == {"real-server": "RS_A"}
-    assert sorted(snapshot.virtual_servers()) == ["LAB_VS_DNS", "LAB_VS_HTTPS", "LAB_VS_SMTP", "VS_APP_HTTP",
+    assert members["LAP_POOL_CHAR:2"].attributes == {"pool-member-service-port": "25", "real-server": "SRV2"}
+    assert members["POOL_APP:1"].attributes == {"real-server": "SRV1"}
+    assert sorted(snapshot.virtual_servers()) == ["LAP_VS_ALF", "LAP_VS_BRAVO", "LAP_VS_CHAR", "VS_APP_HTTP",
                                                   "netops-tlsca-vs"]
-    assert snapshot.virtual_servers()["LAB_VS_SMTP"]["load-balance-pool"] == "LAB_POOL_SMTP"
+    assert snapshot.virtual_servers()["LAP_VS_CHAR"]["load-balance-pool"] == "LAP_POOL_CHAR"
     assert sorted(snapshot.admins()) == ["admin", "netops-read"]
-    assert sorted(snapshot.real_servers()) == ["RS_A", "RS_B", "netops-tlsca-rs"]
+    assert sorted(snapshot.real_servers()) == ["SRV1", "SRV2", "netops-tlsca-rs"]
+
+
+@pytest.mark.parametrize("pager", ["--More-- \r         \r", "--More--\n", "--More-- \n",
+                                   "--More--\r\n", "x--More-- \r \r\n"])
+def test_virtual_server_listing_requires_the_exact_pager_sequence(pager):
+    original = "--More-- \r         \r"
+
+    class PagedWire(Stub):
+        def query(self, command):
+            if command == "show load-balance virtual-server":
+                capture = Path(__file__).with_name("fortiadc_vs_listing_paged_767_0676.txt")
+                listing = capture.read_bytes().decode("utf-8")
+                assert listing.count(original) == 1
+                return listing.replace(original, pager)
+            return super().query(command)
+
+    text = exec_fortiadc.snapshot(PagedWire())
+    if pager != original:
+        with pytest.raises(Rejected, match="unexpected line"):
+            fortiadc_plan.load(text, None)
+        return
+    servers = fortiadc_plan.load(text, None).virtual_servers()
+    assert list(servers) == ["VS_ONE", "VS_TWO", "VS_THREE", "VS_FOUR"]
+    assert servers["VS_THREE"]["port"] == "8080"
+    assert servers["VS_THREE"]["load-balance-pool"] == "POOL_TWO"
 
 
 def test_measured_snapshot_plans_a_status_change_with_its_inverse():
     text = exec_fortiadc.snapshot(Stub()).encode("utf-8")
-    plan = engine.build_plan("fortiadc", text, request(key="LAB_POOL_SMTP:2"))
-    assert plan["predicted"]["before"] == {"pool-member-service-port": "25", "real-server": "RS_B"}
+    plan = engine.build_plan("fortiadc", text, request(key="LAP_POOL_CHAR:2"))
+    assert plan["predicted"]["before"] == {"pool-member-service-port": "25", "real-server": "SRV2"}
     assert plan["predicted"]["after"]["status"] == "disable"
-    assert plan["commands"] == ["config load-balance pool", 'edit "LAB_POOL_SMTP"', "config pool_member", "edit 2",
+    assert plan["commands"] == ["config load-balance pool", 'edit "LAP_POOL_CHAR"', "config pool_member", "edit 2",
                                 "set status disable", "next", "end", "next", "end"]
     assert plan["inverse"][4] == "set status enable"
     assert engine.verify(plan, text, expect="before")["result"] == "match"
@@ -105,20 +131,20 @@ def test_measured_snapshot_plans_a_status_change_with_its_inverse():
 
 def test_measured_snapshot_plans_an_add_and_a_remove():
     text = exec_fortiadc.snapshot(Stub()).encode("utf-8")
-    add = engine.build_plan("fortiadc", text, request(op="create", key="LAB_POOL_SMTP:3", changes={
-        "real-server": "RS_A", "pool-member-service-port": 2525, "status": "disable"}))
-    assert add["commands"][4:7] == ['set real-server "RS_A"', "set pool_member_service_port 2525",
+    add = engine.build_plan("fortiadc", text, request(op="create", key="LAP_POOL_CHAR:3", changes={
+        "real-server": "SRV1", "pool-member-service-port": 2525, "status": "disable"}))
+    assert add["commands"][4:7] == ['set real-server "SRV1"', "set pool_member_service_port 2525",
                                     "set status disable"]
-    assert add["inverse"] == ["config load-balance pool", 'edit "LAB_POOL_SMTP"', "config pool_member",
+    assert add["inverse"] == ["config load-balance pool", 'edit "LAP_POOL_CHAR"', "config pool_member",
                               "delete 3", "end", "next", "end"]
     with pytest.raises(Rejected) as enabled:
-        engine.build_plan("fortiadc", text, request(key="LAB_POOL_SMTP:2", op="delete", changes={}))
+        engine.build_plan("fortiadc", text, request(key="LAP_POOL_CHAR:2", op="delete", changes={}))
     assert "status disable or maintain" in enabled.value.reasons[0]
 
 
 def test_custom_cookie_is_kept_and_restored_by_the_inverse():
     text = exec_fortiadc.snapshot(Stub()).replace("set pool_member_cookie rs2", "set pool_member_cookie web-b")
-    plan = engine.build_plan("fortiadc", text.encode("utf-8"), request(key="LAB_POOL_SMTP:2"))
+    plan = engine.build_plan("fortiadc", text.encode("utf-8"), request(key="LAP_POOL_CHAR:2"))
     assert plan["predicted"]["before"]["pool-member-cookie"] == "web-b"
 
 
@@ -151,7 +177,7 @@ def test_offline_plan_command_accepts_fortiadc(tmp_path, capsys):
     snapshot = tmp_path / "snapshot.txt"
     snapshot.write_text(exec_fortiadc.snapshot(Stub()))
     body = tmp_path / "request.json"
-    body.write_bytes(request_bytes(table=TABLE, op="update", key="LAB_POOL_SMTP:1", changes={"status": "maintain"}))
+    body.write_bytes(request_bytes(table=TABLE, op="update", key="LAP_POOL_CHAR:1", changes={"status": "maintain"}))
     assert cli.main(["plan", "--platform", "fortiadc", "--snapshot", str(snapshot), "--request", str(body)]) == 0
     assert json.loads(capsys.readouterr().out)["predicted"]["after"]["status"] == "maintain"
 
@@ -165,7 +191,9 @@ def test_preview_changes_nothing_and_names_the_return_mechanism(tmp_path):
     assert result["result"] == "ready", result
     assert result["platform"] == "fortiadc" and result["firmware"] == "7.6.7 build0676"
     assert result["return_mechanism"] == exec_fortiadc.RETURN_MECHANISM
-    assert result["audit_unevaluated"] == {"fortiadc.auditor": exec_fortiadc.AUDIT_NOT_RUN[2]}
+    # the eight rules ran on the export read before the change; only the inherent factory gap stays
+    assert result["audit_unevaluated"] == {"fortiadc.tls.factory-certificate": "factory-provenance-unproven"}
+    assert result["audit_findings_before"] == 2 and device.audit_reads == 1
     assert any("healthy enabled member" in check for check in result["prechecks"])
     assert len(result["plan_sha256"]) == 64
     assert device.applied_blocks == [] and runtime.store.records() == []
@@ -180,7 +208,9 @@ def test_apply_with_the_previewed_hash_is_confirmed_journaled_and_audited(tmp_pa
     assert record["result"] == "confirmed", steps(record)
     assert device.pools["pool-a"][1]["status"] == "disable"
     assert steps(record)[:3] == ["foreign_sessions_unreadable", "compensation_armed", "change_start"]
-    assert steps(record)[-3:] == ["audit_not_run", "check_identity_passed", "confirm_start"]
+    assert steps(record)[-3:] == ["audit_passed", "check_identity_passed", "confirm_start"]
+    assert record["steps"][-3]["detail"] == ("8 rules, 2 findings before, none new; 1 not evaluated before and"
+                                             " after: factory-provenance-unproven")
     assert record["safeguard"]["fire_at"] == "none" and record["safeguard"]["name"].startswith("compensation-")
     assert device.check_queries[-1] == "show load-balance pool pool-a"
     assert runtime.store.operation(record["change_id"])["result"] == "confirmed"
@@ -298,6 +328,21 @@ def test_unreadable_health_refuses_the_status_change(tmp_path):
     with pytest.raises(Rejected) as refused:
         approved_apply(make_runtime(tmp_path, device), "adc", request())
     assert "health" in refused.value.reasons[0] and device.applied_blocks == []
+
+
+def test_member_status_change_requires_healthy_alternatives_in_every_virtual_server(tmp_path):
+    device = FakeADC()
+    device.virtual_servers["vs-b"]["load-balance-pool"] = "pool-a"
+    device.health["vs-b"] = {1: "UP", 2: "DOWN", 3: "DOWN", 4: "DOWN"}
+    runtime = make_runtime(tmp_path, device)
+
+    refused = execute.preview(runtime, "adc", request())
+    assert refused["result"] == "rejected" and refused["reason_codes"] == ["no_healthy_member"]
+    assert any("vs-b" in reason for reason in refused["reasons"])
+    device.health["vs-b"][4] = "UP"
+    ready = execute.preview(runtime, "adc", request())
+    assert ready["result"] == "ready", ready
+    assert device.applied_blocks == []
 
 
 def test_apply_needs_enrollment(tmp_path):
@@ -445,7 +490,11 @@ def test_doctor_reads_identity_rights_and_enrollment(tmp_path):
                  "enrollment"):
         assert found[name]["status"] == readiness.OK, (name, found[name])
     assert found["check account"]["detail"] == "reads system status hostname"
-    assert found["audit policy"]["status"] == readiness.UNVERIFIED
+    # doctor evaluates the eight rules on the export of the write account
+    assert found["audit policy"]["status"] == readiness.OK
+    assert found["audit policy"]["detail"] == ("2 findings on the current configuration; 1 not evaluated before and"
+                                               " after: factory-provenance-unproven")
+    assert device.audit_reads == 1
     assert report["firmware"] == "7.6.7 build0676"
     assert report["operations"] == {TABLE: "create update delete",
                                     fortiadc_plan.REAL_SERVERS: "create update",
@@ -474,29 +523,3 @@ def test_mcp_preview_and_apply_accept_fortiadc(tmp_path, monkeypatch):
     doctor = call("admin_doctor", {"device": "adc"})
     assert doctor["platform"] == "fortiadc"
     assert "FortiADC" in mcp_server.INSTRUCTIONS
-
-
-def test_legacy_commands_still_work_and_say_they_are_deprecated(tmp_path, monkeypatch, capsys):
-    from netops_admin import config as config_module
-
-    device = FakeADC()
-    runtime = make_runtime(tmp_path, device)
-    device.prompts = False
-    monkeypatch.setattr(config_module, "load_config", lambda _path: runtime.config)
-    monkeypatch.setattr(cli, "open_access", lambda _device: device)
-    argv = ["pool-member", "--config", str(tmp_path / "admin.json"), "--device", "adc", "--pool", "pool-a",
-            "--member", "2", "--status", "maintain"]
-    # like every apply, the legacy write needs the plan_sha256 of its own approved preview: without it nothing is written
-    code = cli.main(argv)
-    out = capsys.readouterr()
-    refused = json.loads(out.out)
-    assert (code, refused["result"], refused["reason_codes"]) == (cli.EXIT_REJECTED, "rejected", ["plan_changed"])
-    assert device.applied_blocks == [] and "deprecated" in out.err and TABLE in out.err
-    code = cli.main(argv + ["--preview"])
-    previewed = json.loads(capsys.readouterr().out)
-    assert (code, previewed["result"], device.applied_blocks) == (0, "ready", [])
-    code = cli.main(argv + ["--expect-plan-sha256", previewed["plan_sha256"]])
-    out = capsys.readouterr()
-    assert code == 0 and json.loads(out.out)["result"] == "confirmed"
-    assert len(device.applied_blocks) == 1
-    assert "deprecated" in out.err and TABLE in out.err

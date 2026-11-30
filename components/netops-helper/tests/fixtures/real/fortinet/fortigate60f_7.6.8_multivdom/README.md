@@ -1,7 +1,7 @@
 # FortiGate-60F 7.6.8 build 3744 in multi-VDOM mode (measurement verification, 2026-11-14)
 
 Interactive SSH transcripts of the lab FortiGate-60F while it was temporarily in `vdom-mode multi-vdom`
-with the VDOMs `root` (index 0) and `nops172-vd1` (index 3). The file name is the capture number of the
+with the VDOMs `root` (index 0) and `fixture-vdom` (index 3). The file name is the capture number of the
 measurement, the account and the VDOM context:
 
 - `A` super_admin (prompt `#`), `G` super_admin_readonly (prompt `$`);
@@ -13,7 +13,7 @@ privacy check). Each transcript starts with `[login]`; every prompt line carries
 followed by the device answer. `514-A-root-intfshow` and `523-A-vd1-intfshow` were filtered on the device side to the
 `edit "<name>"` and `set vdom "<vdom>"` lines of `show system interface` (no other configuration was kept).
 `94-A-extra` holds the routing database, the session filter `vd <index>`, `diagnose sys session stat` and
-`get system interface` read inside `nops172-vd1` and `root`.
+`get system interface` read inside `fixture-vdom` and `root`.
 
 Preparation from the measurement evidence (`evidence-1.0.9/109-11/mereni-172/60f-cli/*.out`):
 
@@ -23,7 +23,8 @@ Preparation from the measurement evidence (`evidence-1.0.9/109-11/mereni-172/60f
 3. the anonymiser widened the gap after an IPv4 address that became shorter (`ip: 203.0.113.251   255.255.255.0`);
    that gap was set back to the one space the device prints between address and mask.
 
-VDOM names, VDOM indexes, the tunnel name `netops-172-p1`, counters and the model and build are real.
+The non-default VDOM and tunnel names use the aliases `fixture-vdom` and `fixture-tunnel`.
+VDOM indexes, counters, model and build come from the capture.
 
 ## `context-197.json` (verification)
 
@@ -51,21 +52,21 @@ serial and the host name replaced by the values the anonymiser gave the same 60F
 ## `vdom-admin-197.json` (verification)
 
 The per-VDOM administrator of the multi-VDOM live check (verification, `ref/scenare-197-vdom/60f-cli/44-vd1acct-exec-run2.out`,
-FortiGate-60F 7.6.8 build 3744, 2026-11-14): account `netops-197-ro-vd1` with `set vdom "nops172-vd1"` and a VDOM
-profile with `cli-get`/`cli-show`/`cli-diagnose`/`cli-config` enabled, logged in through `nv1971`, an interface of
-`nops172-vd1`. Each capture was one SSH exec call; it is written here in the same transcript format (one `[login]`
+FortiGate-60F 7.6.8 build 3744, 2026-11-14): account `fixture-reader` with `set vdom "fixture-vdom"` and a VDOM
+profile with `cli-get`/`cli-show`/`cli-diagnose`/`cli-config` enabled, logged in through `fixture-port`, an interface of
+`fixture-vdom`. Each capture was one SSH exec call; it is written here in the same transcript format (one `[login]`
 per call, the exec answers after the prompt `FortiGate-60F $ ` of each command):
 
-- `197-44-vd1acct-status`: `get system status` names `Current virtual domain: nops172-vd1`, `Virtual domain configuration: multiple`;
-- `197-44-vd1acct-config-vdom`: `config vdom`, `edit nops172-vd1` and `end` answer `Unknown action 0`, the
+- `197-44-vd1acct-status`: `get system status` names `Current virtual domain: fixture-vdom`, `Virtual domain configuration: multiple`;
+- `197-44-vd1acct-config-vdom`: `config vdom`, `edit fixture-vdom` and `end` answer `Unknown action 0`, the
   `get system arp` between them answers the (empty) table of the login VDOM;
 - `197-44-vd1acct-arp`: `get system arp` right after the login answers the table header (a global administrator
   gets `-61` there, `503-A-noctx-arp`);
-- `197-44-vd1acct-intfshow`: `show system interface` lists only the interfaces of `nops172-vd1`;
+- `197-44-vd1acct-intfshow`: `show system interface` lists only the interfaces of `fixture-vdom`;
 - `197-44-vd1acct-physical`: `get system interface physical` lists the physical ports of every VDOM, with the
   addresses of `root` ports.
 
 Preparation: the answers were cut from the exec captures (no carriage returns in them), anonymised  with
 `tests/support/anonymize_fixture.py --check --serial <serial>` (serial, host name, IPv4 to RFC 5737; the mapping was not
-stored), and the gap the anonymiser widened after a shortened IPv4 address was set back to one space. VDOM, interface
-and description names, SNMP indexes and the model and build are real.
+stored), and the gap the anonymiser widened after a shortened IPv4 address was set back to one space.
+The VDOM, account and associated interface use the aliases above. SNMP indexes, model and build come from the capture.

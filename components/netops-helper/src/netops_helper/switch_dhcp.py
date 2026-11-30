@@ -17,6 +17,54 @@ _ROW = re.compile(
     r"(?:[ \t]+\S+)*?[ \t]+(" + _IPV4 + r")[ \t]*"
 )
 
+_EXOS_LEASE_HEADER = re.compile(r"IP\s+MAC\s+State\s+Lease Time Left")
+_EXOS_POOL = re.compile(rf"DHCP Address Range\s*:\s*(?:{_IPV4}\s*->\s*{_IPV4}|Not configured)")
+_EXOS_PORTS = re.compile(r"Ports DHCP Enabled\s*:\s*(?:[\d,: -]+|No ports enabled)")
+_EXOS_LEASE = re.compile(
+    rf"({_IPV4})\s+([0-9a-fA-F]{{2}}(?::[0-9a-fA-F]{{2}}){{5}})\s+"
+    r"(Assigned|Offered|Declined|Expired)\s+(\d{1,7}):([0-5]\d):([0-5]\d)"
+)
+
+
+def exos_leases(text, command):
+    """Read assigned IPv4 leases from one verified EXOS DHCP server VLAN."""
+    selector = re.fullmatch(r"show dhcp-server vlan (\S+)", command or "")
+    lines = [(number, line.strip()) for number, line in enumerate(text.splitlines(), 1) if line.strip()]
+    error = {"line": 1, "text": "DHCP reply does not identify the selected VLAN and its pool"}
+    if not selector or not lines or lines[0][1] != f'VLAN "{selector[1]}":':
+        return [], [error]
+
+    rows, unparsed = [], []
+    pool = ports = header = False
+    for number, line in lines[1:]:
+        if re.fullmatch(r"=+", line):
+            continue
+        if not header and not pool and _EXOS_POOL.fullmatch(line):
+            pool = True
+            continue
+        if not header and not ports and _EXOS_PORTS.fullmatch(line):
+            ports = True
+            continue
+        if not header and re.fullmatch(r"(?:Netlogin Lease Timer|DHCP Lease Timer|DHCP Option Code\s+\d+)\s*:\s*.+", line):
+            continue
+        if not header and _EXOS_LEASE_HEADER.fullmatch(line):
+            header = True
+            continue
+        match = _EXOS_LEASE.fullmatch(line) if header else None
+        if match:
+            try:
+                address = str(ipaddress.IPv4Address(match[1]))
+            except ValueError:
+                match = None
+            else:
+                if match[3] == "Assigned":
+                    hours, minutes, seconds = map(int, match.groups()[3:])
+                    rows.append({"ip": address, "mac": match[2].lower(), "interface": selector[1],
+                                 "lease_seconds": hours * 3600 + minutes * 60 + seconds, "type": "dynamic"})
+        if match is None:
+            unparsed.append({"line": number, "text": "Unrecognized EXOS DHCP reply line"})
+    return (rows, unparsed) if pool and ports else ([], [error])
+
 
 def summarize(text: str, start: int, end: int) -> dict[str, Any]:
     section = None
@@ -376,15 +424,16 @@ def nxos_dai(text, vlan_id):
     return result, complete and bool(rows) and all(_NXOS_DAI_REQUIRED <= row.keys() for row in rows.values())
 
 
-# 1.0.12 dhcp dns (FP-12): `execute dhcp lease-list` without an interface prints every lease, one section per DHCP server
+# dhcp dns (FP-12): `execute dhcp lease-list` without an interface prints every lease, one section per DHCP server
 # interface. Measured on FortiGate-60F 7.6.8 build3744 (tests/fixtures/real/fortinet/fortigate60f_7.6.8_g20): the
 # section name is the interface, then the header `IP MAC-Address Hostname VCI SSID AP SERVER-ID Expiry`, then one row
-# per lease. The IP and MAC are separated by tabs; the remaining columns are 20 characters wide counted from the first
-# character after the blanks that follow the MAC, so an empty VCI/SSID/AP cell is only blanks.
+# per lease. The IP and MAC are separated by tabs. FortiOS 7.6.8 uses 20-character cells. The 8.0.2 capture
+# uses 30-character Hostname and VCI cells, with the same 20-character cells for SSID, AP and SERVER-ID.
 FORTIOS_LEASES_QUERY = "dhcp_leases_all"
 _LEASE_SECTION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.@ /:-]{0,34}")
 _LEASE_HEADER = re.compile(
-    r"[ \t]+IP[ \t]+MAC-Address[ \t]+Hostname {12}VCI {17}SSID {16}AP {18}SERVER-ID {11}Expiry[ \t]*")
+    r"[ \t]+IP[ \t]+MAC-Address[ \t]+(Hostname {12}VCI {17}|Hostname {22}VCI {27})"
+    r"SSID {16}AP {18}SERVER-ID {11}Expiry[ \t]*")
 _LEASE_ROW = re.compile(r"[ \t]+(" + _IPV4 + r")[ \t]+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\t(.*)")
 _LEASE_COLUMNS = ("hostname", "vci", "ssid", "ap", "server_id")
 _LEASE_WIDTH = 20
@@ -398,7 +447,7 @@ def fortios_leases(text: str, start: int, end: int) -> dict[str, Any]:
     counts cover the whole output. An empty output is a legitimate empty lease table, not an error.
     """
     section = None
-    headed: set[str] = set()
+    leading_widths: dict[str, int] = {}
     per_interface: dict[str, int] = {}
     leases: list[dict[str, Any]] = []
     unreadable = total = position = 0
@@ -415,11 +464,11 @@ def fortios_leases(text: str, start: int, end: int) -> dict[str, Any]:
                 section = None
                 unreadable += 1
             continue
-        if section is not None and _LEASE_HEADER.fullmatch(line):
-            headed.add(section)
+        if section is not None and (header := _LEASE_HEADER.fullmatch(line)):
+            leading_widths[section] = header[1].index("VCI")
             continue
         row = _LEASE_ROW.fullmatch(line)
-        lease = _lease(section, row) if row is not None and section in headed else None
+        lease = _lease(section, row, leading_widths[section]) if row is not None and section in leading_widths else None
         if lease is None:
             unreadable += 1
             continue
@@ -427,25 +476,28 @@ def fortios_leases(text: str, start: int, end: int) -> dict[str, Any]:
         per_interface[section] += 1
         if start <= line_start < end:
             leases.append(lease)
-    complete = not unreadable and set(per_interface) <= headed
+    complete = not unreadable and per_interface.keys() <= leading_widths.keys()
     return {"state": "incomplete" if not complete else "ok" if total else "empty",
             "total_leases": total, "unreadable_lines": unreadable,
             "interfaces": [{"interface": name, "leases": count} for name, count in per_interface.items()],
             "leases": leases}
 
 
-def _lease(interface, row) -> dict[str, Any] | None:
+def _lease(interface, row, leading_width) -> dict[str, Any] | None:
     ip, mac, rest = row.groups()
     if not _ipv4(ip):
         return None
-    # The columns are blank padded; a cell filling its 20 characters would run into the next one.
-    width = _LEASE_WIDTH * len(_LEASE_COLUMNS)
-    cells = [rest[index * _LEASE_WIDTH:(index + 1) * _LEASE_WIDTH] for index in range(len(_LEASE_COLUMNS))]
-    expiry = rest[width:].strip()
-    if len(rest) <= width or any(not cell.endswith(" ") for cell in cells) or not _LEASE_EXPIRY.fullmatch(expiry):
+    # The header defines the cell widths. A full cell has no trailing padding.
+    cells, offset = [], 0
+    for width in (leading_width, leading_width, _LEASE_WIDTH, _LEASE_WIDTH, _LEASE_WIDTH):
+        cells.append(rest[offset:offset + width])
+        offset += width
+    # An overflowing cell shifts the weekday away from the fixed expiry offset.
+    expiry = rest[offset:].rstrip()
+    if not _LEASE_EXPIRY.fullmatch(expiry):
         return None
     values = {name: cell.strip() or None for name, cell in zip(_LEASE_COLUMNS, cells)}
-    if values["server_id"] is None or not values["server_id"].isdigit():
+    if values["server_id"] is None or not values["server_id"].isdecimal():
         return None
     return {"interface": interface, "ip": ip, "mac": mac.lower(), "hostname": values["hostname"],
             "vci": values["vci"], "ssid": values["ssid"], "ap": values["ap"],

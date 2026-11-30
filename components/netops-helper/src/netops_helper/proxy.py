@@ -71,7 +71,8 @@ from netops_helper import inventory as helper_inventory
 from netops_helper.read_policy import LOG_WINDOW_KINDS, check_log_range
 from netops_helper.read_policy import _validate_slot as validate_template_slot
 from netops_helper import legacy_configuration
-from netops_helper.page_metadata import PAGED_TOOLS, page_metadata, strip_page_metadata
+from netops_helper.page_metadata import HISTORY_PAGED_TOOLS, PAGED_TOOLS, page_metadata, strip_page_metadata
+from netops_helper import registry
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper import progress as progress_module
 from netops_helper.overview import adapter as overview_adapter
@@ -128,12 +129,22 @@ WITHHELD_CLIENT_CAPABILITIES = ("sampling", "elicitation", "roots")
 CLIENT_CAPABILITIES_META_KEY = "io.modelcontextprotocol/clientCapabilities"
 SSH_TRANSPORT_FAILURE_MESSAGE = "The remote MCP SSH transport failed."
 SSH_HOST_KEY_FAILURE_MESSAGE = "SSH host-key verification failed."
-SSH_TOOLS = {"network_overview", "triage_port", "locate_endpoint", "vpc_compare", "switch_read", "ssh_read", "sftp_stat", "schema_read", "fortios_diagnostics", "triage_health",
+SSH_TOOLS = {"network_overview", "history_capture", "topology", "config_backup", "triage_port", "locate_endpoint", "vpc_compare", "switch_read", "ssh_read", "sftp_stat", "schema_read", "fortios_diagnostics", "triage_health",
              "triage_routing", "triage_vpn", "config_read", "config_diff", "triage_slb", "wifi_triage", "triage_flow", "triage_nxos_path"}
 TRIAGE_SLB_REQUIRED_QUERIES = ("slb_vs_stat", "slb_load", "system_performance")
 # A triage reserves its planned device reads on acceptance. They count against the target's total
 # rate_limit, which manual queries share, and against the triage sublimit of the same size.
 TRIAGE_READS = {**progress_module.TRIAGE_READS, "triage_flow": 5, "wifi_triage": 7, "triage_port": 16}
+# Multi-target and store-backed tools (registry.py): every branch below takes the tool names from these sets.
+MULTI_TARGET = registry.MULTI_TARGET
+DISK_TOOLS = registry.DISK_TOOLS
+STRICT_SCHEMA_TOOLS = registry.STRICT_SCHEMA_TOOLS
+# A store-backed call has no device read to wait for; this bounds the planning and the store read.
+DISK_TIMEOUT_SECONDS = registry.MAX_TIMEOUT_SECONDS
+# Configuration captures and comparisons may take up to this long before the proxy gives up on the answer.
+LONG_CALL_SECONDS = 670.0
+LONG_TOOLS = frozenset({"triage_port", "config_read", "config_diff", "triage_slb", "triage_health", "triage_routing",
+                        "triage_vpn", "wifi_triage", "triage_flow", "triage_nxos_path", *registry.LONG_TOOLS})
 TRIAGE_HEALTH_READS = TRIAGE_READS["triage_health"]
 TRIAGE_ROUTING_READS = TRIAGE_READS["triage_routing"]
 TRIAGE_VPN_READS = TRIAGE_READS["triage_vpn"]
@@ -361,6 +372,7 @@ READ_QUERY_NAMES = {
         "dhcp_snooping_entries",
         "diagnostics",
         "edp_neighbors",
+        "edp_ports",
         "elrp",
         "fans",
         "inline_power",
@@ -2093,29 +2105,29 @@ READ_QUERY_SLOTS = {
 }
 # EOS routing/probe slots must match the canonical catalogue at the proxy boundary.
 from netops_helper.query_catalog.arista import QUERIES as _EOS_READ_QUERIES
-from netops_helper.query_catalog.cisco import IOS_ADMIN_READS, IOS_G54_QUERIES, IOS_XE_ADMIN_READS, XE_LOG_HISTORY, xe_log_window, IOS_XE_G73_QUERIES
+from netops_helper.query_catalog.cisco import IOS_ADMIN_READS, IOS_HEALTH_READS, IOS_XE_ADMIN_READS, XE_LOG_HISTORY, xe_log_window, XE_SECURITY_QUERIES
 
-READ_QUERY_NAMES["cisco_ios"] |= frozenset(IOS_G54_QUERIES)
+READ_QUERY_NAMES["cisco_ios"] |= frozenset(IOS_HEALTH_READS)
 READ_QUERY_SLOTS["cisco_ios"].update({
     name: {slot: {"inventory": spec.inventory, "kind": spec.kind,
                   **({"optional": True} if slot in entry.optional_slots else {})}
            for slot, spec in entry.slots.items()}
-    for name, entry in IOS_G54_QUERIES.items() if entry.slots
+    for name, entry in IOS_HEALTH_READS.items() if entry.slots
 })
 
-READ_QUERY_NAMES["cisco_xe"] |= frozenset(IOS_XE_G73_QUERIES)
+READ_QUERY_NAMES["cisco_xe"] |= frozenset(XE_SECURITY_QUERIES)
 READ_QUERY_SLOTS["cisco_xe"].update({
     name: {key: {"inventory": slot.inventory, "kind": slot.kind} for key, slot in entry.slots.items()}
-    for name, entry in IOS_XE_G73_QUERIES.items() if entry.slots
+    for name, entry in XE_SECURITY_QUERIES.items() if entry.slots
 })
-from netops_helper.query_catalog.cisco import NXOS_G93_QUERIES, NXOS_LOG_HISTORY, nxos_log_window
+from netops_helper.query_catalog.cisco import NXOS_OPERATIONAL_QUERIES, NXOS_LOG_HISTORY, nxos_log_window
 
-READ_QUERY_NAMES["cisco_nxos"] |= frozenset(NXOS_G93_QUERIES)
+READ_QUERY_NAMES["cisco_nxos"] |= frozenset(NXOS_OPERATIONAL_QUERIES)
 READ_QUERY_SLOTS["cisco_nxos"].update({
     name: {key: {"inventory": slot.inventory, "kind": slot.kind,
                  **({"optional": True} if key in entry.optional_slots else {})}
            for key, slot in entry.slots.items()}
-    for name, entry in NXOS_G93_QUERIES.items() if entry.slots
+    for name, entry in NXOS_OPERATIONAL_QUERIES.items() if entry.slots
 })
 READ_QUERY_NAMES["cisco_xe"] |= frozenset({
     "c9800_aps",
@@ -2567,6 +2579,16 @@ DEVICE_TOOLS = {"network_overview", "triage_port",
 }
 TOOL_ARGUMENT_SCHEMAS = {
     "network_overview": (frozenset(), overview.ARGUMENTS),
+    "history_capture": (frozenset(), frozenset({"targets", "groups", "inventory_groups", "kinds", "managed_switches",
+                                               "limit", "after", "timeout_seconds"})),
+    "history_changes": (frozenset({"since"}), frozenset({"until", "targets", "groups", "inventory_groups", "kinds",
+                                                        "selection_sha256", "limit", "offset", "max_bytes"})),
+    "config_backup": (frozenset({"target", "platform"}), frozenset()),
+    "config_drift": (frozenset({"target", "platform"}), frozenset({"base_snapshot", "other_snapshot", "offset", "limit"})),
+    "topology": (frozenset(), frozenset({"targets", "groups", "inventory_groups", "source", "max_age_seconds", "limit",
+                                        "timeout_seconds"})),
+    "client_inventory": (frozenset(), frozenset({"targets", "groups", "inventory_groups", "new_since", "vlan_id", "mac",
+                                                "as_of", "selection_sha256", "limit", "offset", "max_bytes"})),
     "helper_status": (frozenset(), frozenset()),
     "read_query_catalog": (frozenset(), frozenset({"platform", "query_prefix", "offset", "limit"})),
     "target_scope": (frozenset({"target"}), frozenset()),
@@ -2613,6 +2635,14 @@ REMOTE_SERVER_TOOLS = frozenset(TOOL_ARGUMENT_SCHEMAS) - {"target_scope"}
 
 
 LOOKUP_SLOT_KINDS = {"ipv4_lookup": 4, "ipv6_lookup": 6}
+
+
+def _valid_typed_slot(value: object, kind: str) -> bool:
+    try:
+        validate_template_slot(value, kind)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def _lookup_network(value: object, version: int) -> Any:
@@ -2879,6 +2909,17 @@ ARGUMENT_HINTS = {
     "endpoint": "endpoint is one IPv4 or IPv6 address or MAC address literal, not a host name",
     "baseline": "baseline is the unchanged counter_baseline of an earlier interface_errors result of the same target, profile, interface selection and managed_switch",
     "summary": "summary is counts or changes and applies only to table interface_errors",
+    "inventory_groups": "inventory_groups lists 1 to 8 distinct inventory group names: a lower-case letter or digit, then up to 31 of a-z, 0-9, _, . or -; not switch, router or firewall",
+    "kinds": "kinds lists 1 to 16 distinct snapshot kinds: lower-case letters, digits and _",
+    "managed_switches": "managed_switches accepts 0 to 16 distinct enrolled FortiSwitch serials. Use [] for local units on all selected targets.",
+    "since": "since is an RFC 3339 UTC time such as 2026-11-24T10:00:00Z or a relative age of 1 to 9999 m, h or d (at most 90 days)",
+    "new_since": "new_since is an RFC 3339 UTC time such as 2026-11-24T10:00:00Z or a relative age of 1 to 9999 m, h or d",
+    "until": "until is an RFC 3339 UTC time such as 2026-11-25T10:00:00Z; continue with as_of of the first page",
+    "selection_sha256": "Continue with since=since_at, until=as_of and selection_sha256 of the first page (64 lower-case hexadecimal characters)",
+    "source": "source is snapshot (stored snapshots, no device reads) or live",
+    "max_age_seconds": "max_age_seconds is a whole number of seconds from 60 to 7776000",
+    "base_snapshot": "Give both base_snapshot and other_snapshot as stored backup IDs (cfg_ and 32 hexadecimal digits), or neither",
+    "other_snapshot": "Give both base_snapshot and other_snapshot as stored backup IDs (cfg_ and 32 hexadecimal digits), or neither",
 }
 
 
@@ -3186,11 +3227,90 @@ class Proxy:
         )
 
     @classmethod
+    def _validate_selection_arguments(cls, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Arguments of the tools that select targets by alias, device type and inventory group."""
+        def is_int(value: object) -> bool:
+            return type(value) is int
+
+        lists = [
+            ("targets", cls._valid_alias, overview.MAX_TARGETS),
+            ("groups", lambda value: isinstance(value, str) and value in {"switch", "router", "firewall"}, 3),
+            ("inventory_groups", registry.valid_inventory_group, registry.MAX_INVENTORY_GROUPS),
+            ("kinds", registry.valid_kind, registry.MAX_KINDS),
+            ("managed_switches", lambda value: _valid_typed_slot(value, "managed_switch_serial"),
+             registry.MAX_MANAGED_SWITCHES),
+        ]
+        for field, validator, maximum in lists:
+            if field in args:
+                values = args[field]
+                if (not isinstance(values, list) or not (0 if field == "managed_switches" else 1) <= len(values) <= maximum
+                        or not all(map(validator, values)) or len(set(values)) != len(values)):
+                    raise argument_error(field)
+        if "after" in args and not cls._valid_alias(args["after"]):
+            raise argument_error("after")
+        records = tool in registry.DISK_SELECTION_TOOLS
+        bounds = (("limit", 1, registry.MAX_RECORDS if records else overview.MAX_TARGETS),
+                  ("timeout_seconds", registry.MIN_TIMEOUT_SECONDS, registry.MAX_TIMEOUT_SECONDS),
+                  ("offset", 0, 8_000_000), ("max_bytes", 1_000, 48_000), ("vlan_id", 1, 4094),
+                  ("max_age_seconds", registry.MIN_AGE_SECONDS, registry.MAX_AGE_SECONDS))
+        hints = {"limit": "Choose a whole number from 1 to %d" % bounds[0][2],
+                 "vlan_id": "vlan_id is one VLAN number from 1 to 4094 (an integer)"}
+        for field, lower, upper in bounds:
+            if field in args and (not is_int(args[field]) or not lower <= args[field] <= upper):
+                raise argument_error(field, hints.get(field))
+        for field, validator in (("since", registry.valid_since), ("new_since", registry.valid_since),
+                                 ("until", registry.valid_utc), ("as_of", registry.valid_utc),
+                                 ("selection_sha256", registry.valid_sha256)):
+            if field in args and not validator(args[field]):
+                raise argument_error(field)
+        if "source" in args and args["source"] not in registry.TOPOLOGY_SOURCES:
+            raise argument_error("source")
+        if "mac" in args and not _valid_typed_slot(args["mac"], "mac_literal"):
+            raise argument_error("mac")
+        if tool == "history_changes" and args.get("offset", 0) > 0 and (
+                "selection_sha256" not in args or not registry.valid_utc(args["since"]) or "until" not in args):
+            # A continuation repeats the absolute window and the selection token of the first page.
+            raise argument_error("selection_sha256", "Continue with since=since_at, until=as_of and selection_sha256 "
+                                                     "of the first page")
+        if tool == "history_changes" and "since" in args:
+            # The window is an argument of the whole call: refused here also when no target is selected (the
+            # planner only runs per selected target).
+            from .history import kinds as history_kinds
+            try:
+                history_kinds.window(args, time.time())
+            except registry.PlanArgumentError as error:
+                raise argument_error(error.field, error.hint) from None
+        if tool == "client_inventory":
+            from .clients.report import window
+            if args.get("offset", 0) and not {"as_of", "selection_sha256"} <= args.keys():
+                raise argument_error("selection_sha256", "Continue with as_of and selection_sha256 of the first page")
+            try:
+                window(args, time.time())
+            except registry.PlanArgumentError as error:
+                raise argument_error(error.field, error.hint) from None
+        return args
+
+    @staticmethod
+    def _validate_drift_arguments(args: dict[str, Any]) -> None:
+        snapshots = [name for name in ("base_snapshot", "other_snapshot") if name in args]
+        if len(snapshots) == 1:
+            raise argument_error(snapshots[0], "Give both base_snapshot and other_snapshot, or neither")
+        for name in snapshots:
+            if not registry.valid_snapshot_id(args[name]):
+                raise argument_error(name, "A stored backup ID cfg_ followed by 32 hex digits")
+        if "offset" in args and (type(args["offset"]) is not int or not 0 <= args["offset"] <= 8_000_000):
+            raise argument_error("offset")
+        if args.get("offset", 0) > 0 and not snapshots:
+            raise argument_error("base_snapshot", "A continuation repeats both snapshot IDs of the first page")
+        if "limit" in args and (type(args["limit"]) is not int or not 1_000 <= args["limit"] <= 48_000):
+            raise argument_error("limit")
+
+    @classmethod
     def _validate_tool_arguments(
         cls, tool: str, args: dict[str, Any],
     ) -> dict[str, Any]:
         schema = TOOL_ARGUMENT_SCHEMAS.get(tool)
-        if schema is None:
+        if schema is None or tool in registry.unpublished():
             raise argument_error('tool', 'Use a tool listed by tools/list')
         required, optional = schema
         keys = set(args)
@@ -3200,22 +3320,13 @@ class Proxy:
                                           "hint": "Provide required fields only, plus documented optional fields"})
 
         normalized = dict(args)
-        if tool == "network_overview":
-            for field, validator, maximum in (
-                ("targets", cls._valid_alias, overview.MAX_TARGETS),
-                ("groups", lambda value: isinstance(value, str) and value in {"switch", "router", "firewall"}, 3),
-            ):
-                if field in args:
-                    values = args[field]
-                    if (not isinstance(values, list) or not 1 <= len(values) <= maximum
-                            or not all(map(validator, values)) or len(set(values)) != len(values)):
-                        raise argument_error(field)
-            if "after" in args and not cls._valid_alias(args["after"]):
-                raise argument_error("after")
-            for field, lower, upper in (("limit", 1, overview.MAX_TARGETS), ("timeout_seconds", 5, 120)):
-                if field in args and (type(args[field]) is not int or not lower <= args[field] <= upper):
-                    raise argument_error(field)
-            return normalized
+        if registry.selection_tool(tool):
+            return cls._validate_selection_arguments(tool, normalized)
+        if tool in registry.CONFIGURATION_TOOLS:
+            if not isinstance(normalized["platform"], str) or normalized["platform"] not in registry.CONFIGURATION_PLATFORMS:
+                raise argument_error("platform", "Use a config_read platform of the target")
+            if tool == "config_drift":
+                cls._validate_drift_arguments(normalized)
         if tool == "read_query_catalog":
             if (not isinstance(normalized.get("platform", ""), str)
                     or not re.fullmatch(r"[A-Za-z0-9_.-]{0,64}", normalized.get("platform", ""))
@@ -3614,23 +3725,23 @@ class Proxy:
             verify = normalized["recipe"] == "health_check_verify"
             # firewall resources (FP-01, FP-05, FP-06): FortiOS log category, session and sniffer filters, as the Helper checks them.
             from netops_helper import fortios_diagnostics as fortios_recipes
-            g10 = {name: normalized.get(name) for name in
+            diagnostic_filters = {name: normalized.get(name) for name in
                    ("log_category", "log_subtype", "log_action", "policy_id", "sniffer_filter")}
-            if any(value is not None for value in g10.values()):
+            if any(value is not None for value in diagnostic_filters.values()):
                 if adc:
                     raise argument_error('log_category/log_subtype/log_action/policy_id/sniffer_filter',
                                          'These filters apply only to FortiOS logs, sessions and sniffer recipes')
                 try:
-                    fortios_recipes.validate_filters(normalized["recipe"], **g10)
+                    fortios_recipes.validate_filters(normalized["recipe"], **diagnostic_filters)
                 except ValueError as error:
                     raise argument_error('log_category/log_subtype/log_action/policy_id/sniffer_filter',
                                          str(error)) from None
             partial = fortios_recipes.session_partial(
                 normalized["recipe"], normalized.get("source_address"), normalized.get("source_port"),
-                normalized.get("destination_port"), normalized.get("protocol"), g10["policy_id"])
-            sniffer_filter = g10["sniffer_filter"] if normalized["recipe"] == "sniffer" else None
+                normalized.get("destination_port"), normalized.get("protocol"), diagnostic_filters["policy_id"])
+            sniffer_filter = diagnostic_filters["sniffer_filter"] if normalized["recipe"] == "sniffer" else None
             open_address = not adc and normalized["address"] == "" and (
-                (normalized["recipe"] == "logs" and g10["log_category"] is not None)
+                (normalized["recipe"] == "logs" and diagnostic_filters["log_category"] is not None)
                 or (partial and normalized.get("source_address") is not None)
                 or sniffer_filter in ("port", "arp"))
             any_interface = normalized["recipe"] == "sniffer" and normalized["interface"] == "any"
@@ -3791,6 +3902,8 @@ class Proxy:
                     candidates.append('cisco_nxos')
                 if table in IOS_TABLES | {'mac_entry', 'neighbor_l3', 'dhcp_binding'} and 'cisco_xe' not in candidates:
                     candidates.append('cisco_xe')
+                if table == 'dhcp_binding':
+                    candidates.append('fortinet')
                 for position, candidate in enumerate(candidates):
                     try:
                         request(candidate, table, normalized.get('vlan_id'), normalized.get('mac'), normalized.get('ip'),
@@ -3859,7 +3972,7 @@ class Proxy:
 
     @classmethod
     def _authorize_tool(
-        cls, tool: str, args: dict[str, Any], entry: Any, section: Any,
+        cls, tool: str, args: dict[str, Any], entry: Any, section: Any, *, table_source=False,
     ) -> None:
         if tool not in DEVICE_TOOLS:
             raise PolicyScopeError()
@@ -3881,7 +3994,8 @@ class Proxy:
                     or tool == "ssh_read" and args.get("query") in IOS_XE_ADMIN_READS
                     or tool == "switch_read" and args.get("table") in {"mac_entry", "neighbor_l3", "dhcp_binding"},
                     "account_role")
-        if section.catalog_platform() == "cisco_nxos" and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE:
+        if (section.catalog_platform() in helper_inventory.CONFIG_ONLY_ADMIN_PROFILES
+                and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE):
             require(tool in {"config_read", "config_diff"}, "account_role")
 
         if tool == "dns_probe":
@@ -3978,9 +4092,8 @@ class Proxy:
 
             require(args["recipe"] in listed("diagnostic_recipes"), "diagnostic_recipes")
             enrolled_address("address")
-            # firewall resources FP-06: the sniffer on the interface any runs only when the target enrolls `any` in interfaces, like
-            # a named interface (review finding 1); its host or ARP-only form is validated above. An
-            # enrolled any scopes only the sniffer.
+            # The target must explicitly enroll `any` to use it for a sniffer.
+            # The sniffer's host or ARP-only filter is validated above.
             require(args["interface"] in listed("interfaces")
                     and (args["interface"] != "any" or args["recipe"] == "sniffer"), "interfaces")
             enrolled_address("source_address")
@@ -4129,7 +4242,7 @@ class Proxy:
                 raise PolicyScopeError()
             return
         if tool == "switch_read":
-            from netops_helper.tables import request
+            from netops_helper.tables import MANAGED_READERS, MANAGED_STEP_QUERIES, managed_sources, request
             profile = section.catalog_platform()
             table = args['table']
             if args.get('baseline') is not None:
@@ -4141,7 +4254,7 @@ class Proxy:
                 except ValueError as exc:
                     raise argument_error('baseline', str(exc)) from None
             try:
-                enabled = section.enabled_queries if profile in ('arista_eos', 'cisco_ios', 'cisco_xe', 'cisco_nxos') else None
+                enabled = section.enabled_queries
                 query, parameters, _ = request(profile, table, args.get('vlan_id'), args.get('mac'), args.get('ip'), section.device_types,
                                                args.get('interface'), args.get('managed_switch'), vr=args.get('vr'),
                                                vrf=args.get('vrf'), address_family=args.get('address_family'),
@@ -4168,6 +4281,21 @@ class Proxy:
                 if profile == 'cisco_nxos' and args['table'] in ('lag_member', 'optics_port') and args.get('interface') is None:
                     raise argument_error('interface', str(exc)) from None
                 raise argument_error('ip', 'route requires ip on this profile (an enrolled address for catalogue lookup)') from None
+            if profile == 'fortinet' and args.get('managed_switch') is not None and table in MANAGED_STEP_QUERIES:
+                # Every further FortiLink read of a multi-read table must be enabled; its slots are checked by the
+                # reader against the enrolled values before each read.
+                require(all(name in section.enabled_queries for name in MANAGED_STEP_QUERIES[table]),
+                        "enabled_queries")
+            if profile == 'fortinet' and args.get('managed_switch') is not None and table in MANAGED_READERS:
+                try:
+                    plan = managed_sources(table, args['managed_switch'], section.read_inventory)
+                except ValueError:
+                    refuse("managed_switches")
+                for source in plan:
+                    cls._authorize_tool("ssh_read", {"platform": profile, "query": source["query"],
+                                                     "parameters": source["parameters"]}, entry, section,
+                                        table_source=True)
+                return
             if query is None:
                 # Unsupported output is harmless, but still requires an enrolled
                 # SSH profile; never grants access to another platform.
@@ -4201,11 +4329,21 @@ class Proxy:
                         cls._authorize_tool('ssh_read', {'platform': profile, 'query': name,
                                                          'parameters': query_parameters}, entry, section)
                     return
+            if profile in {"fortinet", "extreme_exos"} and table == "dhcp_binding":
+                from .clients.capture import LEASE_SCOPES, lease_selectors
+                selectors = lease_selectors(profile, section.read_inventory, args.get("interface"))
+                require(bool(selectors), LEASE_SCOPES[profile][0])
+                for selector in selectors:
+                    cls._authorize_tool("ssh_read", {"platform": profile, "query": query,
+                                                     "parameters": selector}, entry, section,
+                                        table_source=True)
+                return
             if profile == 'arista_eos' and table == 'mac_entry' and query not in section.enabled_queries:
                 from netops_helper.eos_ports import mac_queries
                 raise PolicyScopeError(data={"field": "enabled_queries", "queries": mac_queries(
                     args.get('vlan_id'), args.get('mac'), args.get('interface'))})
-            return cls._authorize_tool('ssh_read', {'platform': profile, 'query': query, 'parameters': parameters}, entry, section)
+            return cls._authorize_tool('ssh_read', {'platform': profile, 'query': query, 'parameters': parameters},
+                                       entry, section, table_source=True)
         if tool == "ssh_read":
             platform = args["platform"]
             query = args["query"]
@@ -4221,7 +4359,16 @@ class Proxy:
             if platform == "fortiadc" and query == "certificate_inventory":
                 require(section.fortios_rest_certificate_sha256 is not None, "fortios_rest_certificate_sha256")
                 require(cls._port_allowed(section.fortios_rest_port, egress, "tcp"), "egress")
-            slots = READ_QUERY_SLOTS[platform].get(query, {})
+            from .read_policy import is_private_table_query, read_query_definition
+            if is_private_table_query(platform, query):
+                require(table_source, "enabled_queries")
+                template = read_query_definition(platform, query)
+                require(template is not None, "enabled_queries")
+                slots = {name: {"inventory": slot.inventory, "kind": slot.kind,
+                                "optional": name in template.optional_slots}
+                         for name, slot in template.slots.items()}
+            else:
+                slots = READ_QUERY_SLOTS[platform].get(query, {})
             parameters = args.get("parameters") or {}
             required = {name for name, slot in slots.items() if not slot.get("optional")}
             if not required <= set(parameters) <= set(slots):
@@ -4279,7 +4426,22 @@ class Proxy:
             require(cls._path_in_roots(args["remote_path"], section.sftp_roots), "sftp_roots")
 
     @staticmethod
+    def _configuration_arguments(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        """The arguments under which a configuration tool is authorized and charged."""
+        if tool == "config_backup":
+            # The complete redacted capture: every section, full redaction, defaults only where the platform
+            # stores its history with them (FortiADC).
+            return {"target": args["target"], "platform": args["platform"], "section": "all", "include_all": True,
+                    "redaction": "full", "include_defaults": args["platform"] == "fortiadc"}
+        if tool == "config_drift":
+            return {"target": args["target"], "platform": args["platform"],
+                    **{name: args[name] for name in ("base_snapshot", "other_snapshot") if name in args}}
+        return args
+
+    @staticmethod
     def _rate_costs_slot(tool: str, args: dict[str, Any]) -> bool:
+        if registry.disk_mode(tool, args):
+            return False
         offset = args.get("offset", 0)
         return not (
             tool in ("ssh_read","schema_read")
@@ -4392,6 +4554,17 @@ class Proxy:
             profile = section.catalog_platform()
             if profile == 'ruckus_unleashed':
                 return min(2, section.rate_limit["requests"])
+            trunk_reads = 0
+            if profile == 'fortinet':
+                from . import fortilink_tables as fl
+                if {fl.TRUNK_STATUS, fl.LLDP_DETAIL, 'managed_switch_lldp'} <= set(section.enabled_queries):
+                    enrolled = section.read_inventory
+                    for serial in enrolled.get('managed_switches', ()):
+                        trunks = fl.enrollments(enrolled, serial)
+                        if trunks:
+                            # LLDP summary and FDB are already included below. The execution caches one
+                            # status per enrolled trunk and one detail per enrolled port on this serial.
+                            trunk_reads += len(trunks) + len(enrolled.get('managed_switch_ports', ()))
             name_reads_cost = 0
             if args is not None:
                 kind, value = selector(args['endpoint'])
@@ -4408,13 +4581,25 @@ class Proxy:
                             + 2 * (profile == 'fortinet' and all(q in section.enabled_queries for q in (
                                 'managed_switch_port_vlans', 'interface_vlan_ids'))))
                        * len(section.read_inventory.get("managed_switches", ()))
-                       + name_reads_cost + (3 if rest_token else 0))
+                       + trunk_reads + name_reads_cost + (3 if rest_token else 0))
         if tool == "switch_read" and section is not None and args is not None:
             from netops_helper.port_vlan import CAMPUS, IOS_VOICE_PROFILES, SWITCHPORT
             profile, table = section.catalog_platform(), args.get('table')
+            from netops_helper.tables import MANAGED_COSTS, MANAGED_READERS, managed_sources
+            if profile == 'fortinet' and (serial := args.get('managed_switch')) is not None:
+                if table in MANAGED_READERS:
+                    minimum = len(managed_sources(table, serial, section.read_inventory))
+                    measured = MANAGED_COSTS.get(table)
+                    return max(minimum, measured(section.read_inventory)) if measured else minimum
+                if table in MANAGED_COSTS:
+                    return MANAGED_COSTS[table](section.read_inventory)
             if (profile in ('cisco_ios', 'cisco_xe') and table == 'route'
                     and isinstance(args.get('ip'), str) and ':' not in args['ip']):
                 return 1 + ('route_table' in section.enabled_queries)
+            if profile in {"fortinet", "extreme_exos"} and table == "dhcp_binding":
+                from .clients.capture import lease_selectors
+                cost = 2 if profile == "extreme_exos" else 1
+                return cost * len(lease_selectors(profile, section.read_inventory, args.get("interface")))
             if profile == 'fortinet' and table == 'port_vlan':
                 return 2
             if profile == 'fortinet' and table == 'interface_errors':
@@ -4495,7 +4680,7 @@ class Proxy:
                          and fortios_vdom.MEMBERSHIP_QUERY in section.enabled_queries)
         return max(spec.cost, cost)
 
-    def _overview_target(self, item, entry, section, policy):
+    def _overview_target(self, item, entry, section, policy, tool="network_overview"):
         platform = section.catalog_platform()
         try:
             module = overview_adapter(platform)
@@ -4517,15 +4702,7 @@ class Proxy:
         except (ProxyError, helper_inventory.InventoryError, core_vault.VaultError, OSError):
             item["reason"] = "auth_failed"
             return (), ()
-        token = None
-        if (name := section.fortios_rest_credential):
-            from netops_helper.wifi_rest import checked_token
-            try:
-                monitor = self._credential(self._vault((name,)), name)
-                if monitor.kind == "api-token":
-                    token = checked_token(monitor.use())
-            except (ValueError, OSError):
-                pass  # The optional HTTPS credential cannot block independent SSH reads.
+        token = self._planned_rest_token(section)
         scope = overview.Scope(platform, section.enabled_queries, section.read_inventory,
                                section.device_types, token is not None)
         specs = overview.with_identity(scope, module.plan(scope))
@@ -4547,18 +4724,154 @@ class Proxy:
                 costs.append(cost)
                 accepted.add(spec.id)
             item["steps"].append({"spec": spec.wire(), "reason": reason})
-        item["context"] = self._auth_context(entry, section, credential, None, "network_overview", token)
+        item["context"] = self._auth_context(entry, section, credential, None, tool, token)
         materials = (*self._session_secrets(credential, None), *((token,) if token else ()), item["context"])
         return tuple(costs), materials
 
-    def _overview_page(self, message, args, deadline):
-        started_at = overview.utc_now()
-        entries = self._load_inventory()
-        policy = self._load_egress_policy()
+    def _planned_rest_token(self, section):
+        token = None
+        if (name := section.fortios_rest_credential):
+            from netops_helper.wifi_rest import checked_token
+            try:
+                monitor = self._credential(self._vault((name,)), name)
+                if monitor.kind == "api-token":
+                    token = checked_token(monitor.use())
+            except (ValueError, OSError):
+                pass  # The optional HTTPS credential cannot block independent SSH reads.
+        return token
+
+    def _target_credential(self, item, entry, section, policy):
+        """The checked credential of one selected target, or None with the item's reason set."""
+        try:
+            self._check_resolvers(section, policy)
+        except ProxyError:
+            item["reason"] = "policy_scope"
+            return None
+        try:
+            vault = self._vault((entry.credential,))
+            helper_inventory._checked_credential("selected target", entry, self._credential_kinds(vault))
+            return self._credential(vault, entry.credential)
+        except (ProxyError, helper_inventory.InventoryError, core_vault.VaultError, OSError):
+            item["reason"] = "auth_failed"
+            return None
+
+    def _step_arguments(self, spec, entry):
+        """The public arguments of one planned read, as the same live call would carry them."""
+        if (not isinstance(spec, dict) or not isinstance(spec.get("id"), str) or not spec["id"]
+                or spec.get("tool") not in registry.STEP_TOOLS or not isinstance(spec.get("arguments"), dict)
+                or "target" in spec["arguments"]):
+            raise ValueError("invalid planned read")
+        tool = spec["tool"]
+        arguments = self._validate_tool_arguments(tool, {"target": entry.name, **spec["arguments"]})
+        return tool, arguments
+
+    def _planned_target(self, tool, item, entry, section, policy, args):
+        """Authorize every read that the tool's planner lists for one target.
+
+        Live reads return their costs for the reservation; a store-backed call reserves nothing, but its steps
+        still list exactly the reads the current policy authorizes: a stored snapshot outside them is withheld.
+        """
+        credential = self._target_credential(item, entry, section, policy)
+        if credential is None:
+            return (), ()
+        platform = section.catalog_platform()
+        from . import fortios_vdom, sources
+
+        token = self._planned_rest_token(section)
+        scope = overview.Scope(platform, section.enabled_queries, section.read_inventory, section.device_types,
+                               bool(token and (section.fortios_rest_certificate_sha256
+                                               or section.tls_ca_certificate)))
+        public = {name: value for name, value in args.items() if name not in PRIVATE_ARGUMENTS}
+        try:
+            specs = registry.planner(tool)(scope, public)
+        except registry.PlanArgumentError as error:
+            # An argument the planner refuses (an unknown kind) refuses the whole call before any reservation.
+            raise argument_error(error.field, error.hint) from None
+        except Exception:
+            item["reason"] = "internal_error"
+            return (), ()
+        if not specs:
+            item["reason"] = "unsupported_platform"
+        live = registry.live_multi_target(tool, args)
+        costs, seen = [], set()
+        for spec in specs:
+            reason, cost, source_plan = None, None, []
+            try:
+                step_tool, arguments = self._step_arguments(spec, entry)
+                if spec["id"] in seen:
+                    raise ValueError("repeated planned read")
+                seen.add(spec["id"])
+                if tool == "history_capture" and "managed_switches" in args:
+                    serial = arguments.get("managed_switch")
+                    serials = args["managed_switches"]
+                    if (serials and serial not in serials) or (not serials and serial is not None):
+                        continue
+                self._authorize_tool(step_tool, arguments, entry, section)
+                source_plan = sources.step_sources(scope, step_tool, arguments)
+                if not source_plan:
+                    raise PolicyScopeError()
+                if step_tool == sources.REST_CLIENTS:
+                    if platform != "fortinet" or not scope.https_enrolled:
+                        raise PolicyScopeError()
+                    cost = len(source_plan)
+                else:
+                    if not self._port_allowed(entry.port, section.egress, "tcp"):
+                        raise PolicyScopeError()
+                    if platform == "fortinet" and not section.fortios_output_standard_verified:
+                        raise PolicyScopeError()
+                    identity = sources.identity_query(platform)
+                    checked_reads = sum(source["query"] != identity for source in source_plan)
+                    if identity and checked_reads and all(source["query"] != identity for source in source_plan):
+                        source_plan.append(sources.source(platform, identity))
+                    if platform == "fortinet" and section.read_inventory.get("diagnostic_vdoms"):
+                        if (step_tool == "ssh_read" and arguments["query"] in fortios_vdom.MEMBERSHIP_READS
+                                and fortios_vdom.MEMBERSHIP_QUERY in section.enabled_queries):
+                            source_plan.append(sources.source(platform, fortios_vdom.MEMBERSHIP_QUERY, required=False))
+                    cost = 0
+                    for source in source_plan:
+                        query, params = source["query"], source["parameters"]
+                        self._authorize_tool("ssh_read", {"platform": platform, "query": query,
+                                                          "parameters": params}, entry, section,
+                                             table_source=step_tool == "switch_read")
+                        cost += sources.commands(source, section.read_inventory)
+                    if identity and checked_reads > 1:
+                        cost += checked_reads - 1  # Normalized table joins verify the product before each read.
+                    if platform == "fortinet" and section.read_inventory.get("diagnostic_vdoms"):
+                        # Multi-VDOM context of each checked read: `config vdom`, `edit <vdom>` and `end`, or
+                        # for a per-VDOM administrator the refused `config vdom`, the login status and the ARP
+                        # probe (`config global` and `end` for a global read fit the same reservation).
+                        cost += 3 * checked_reads
+                if live and cost > min(registry.multi_target_command_cap(tool, platform),
+                                       section.rate_limit["requests"]):
+                    reason = "source_limit"
+            except (ProxyError, ValueError, KeyError, TypeError):
+                reason = "policy_scope"
+            else:
+                if live and reason is None:
+                    costs.append(cost)
+                spec = {**spec, "arguments": {name: value for name, value in arguments.items() if name != "target"}}
+            planned = {name: spec[name] for name in ("id", "tool", "arguments") if name in spec} if isinstance(spec, dict) else {}
+            item["steps"].append({"spec": {**planned, "cost": cost, "sources": source_plan}, "reason": reason})
+        item["context"] = self._auth_context(entry, section, credential, None, tool, token)
+        return tuple(costs), (*self._session_secrets(credential, None), *((token,) if token else ()), item["context"])
+
+    def _select_targets(self, args, entries):
+        """The selected targets of a multi-target or store-backed call, in alias order, with the selection facts.
+
+        `groups` keeps its rule: a target whose device types do not match is skipped, also when named in
+        `targets`; an unverifiable declaration is reported for an explicit alias only. `inventory_groups` skips a
+        target outside every named group the same way; a name without any member is reported in
+        selection.unknown_inventory_groups. Both filters combine as an intersection, values inside one as OR.
+        """
         enrolled = {entry.name: entry for entry in helper_inventory.devices(entries)}
         all_aliases = {entry.name for entry in entries}
         explicit = "targets" in args
         groups = set(args.get("groups", ()))
+        inventory_groups = set(args.get("inventory_groups", ()))
+        members = {}
+        for alias, entry in enrolled.items():
+            declared = registry.target_inventory_groups(getattr(entry, "helper", None))
+            members[alias] = declared or frozenset()
         candidates = []
         unverified = 0
         for alias in sorted(args.get("targets", enrolled)):
@@ -4570,6 +4883,8 @@ class Proxy:
                 reason = "not_enrolled" if alias in all_aliases else "unknown_target"
             else:
                 reason = None
+                if inventory_groups and not inventory_groups.intersection(members[alias]):
+                    continue
                 if groups:
                     try:
                         types = helper_inventory._checked_device_types(
@@ -4590,12 +4905,32 @@ class Proxy:
             item = {"target": alias, "platform": section.catalog_platform() if section else None,
                     "reason": reason, "context": None, "steps": []}
             candidates.append((item, entry, section))
-
-        matched = len(candidates)
-        candidates = [row for row in candidates if row[0]["target"] > args.get("after", "")]
-        rows, scopes, materials = [], [], []
-        selection = {"matched": matched, "returned": 0, "remaining": 0, "next_after": None,
+        selection = {"matched": len(candidates), "returned": 0, "remaining": 0, "next_after": None,
                      "unverified": unverified}
+        if inventory_groups:
+            known = set().union(*members.values()) if members else set()
+            selection["unknown_inventory_groups"] = sorted(inventory_groups - known)
+        return candidates, selection
+
+    def _multi_target_page(self, tool, message, args, deadline):
+        """Plan one page of a multi-target or store-backed call and reserve its live reads.
+
+        Every target gets its own authorized context and every planned read is authorized separately with the
+        current policy. Live reads reserve a prefix of the steps up to the tool's cap (MULTI_TARGET); a
+        store-backed call reserves nothing.
+        """
+        started_at = overview.utc_now()
+        entries = self._load_inventory()
+        policy = self._load_egress_policy()
+        candidates, selection = self._select_targets(args, entries)
+        live = registry.live_multi_target(tool, args)
+        if tool in ("network_overview", "history_capture"):
+            candidates = [row for row in candidates if row[0]["target"] > args.get("after", "")]
+            page_limit = args.get("limit", overview.DEFAULT_LIMIT)
+        else:
+            # The graph and the store reports cover the whole selection without a cursor.
+            page_limit = args.get("limit", overview.MAX_TARGETS) if tool == "topology" else overview.MAX_TARGETS
+        rows, scopes, materials = [], [], []
         plan = {"remaining_ms": 120_000, "started_at": started_at, "rows": rows,
                 "selection": selection, "secrets": list(self.transport_secrets)}
         args[OVERVIEW_FIELD] = plan
@@ -4603,12 +4938,17 @@ class Proxy:
         # rate-limited step can acquire after the prefix has been charged.
         envelope_margin = 2048
         annotation_size = overview.encoded_size({"reason": "rate_limited", "retry_after_seconds": 3600})
-        for item, entry, section in candidates[:args.get("limit", overview.DEFAULT_LIMIT)]:
+        for item, entry, section in candidates[:page_limit]:
             if section is None:
                 costs, secrets = (), ()
             else:
                 try:
-                    costs, secrets = self._overview_target(item, entry, section, policy)
+                    if tool == "network_overview":
+                        costs, secrets = self._overview_target(item, entry, section, policy, tool)
+                    else:
+                        costs, secrets = self._planned_target(tool, item, entry, section, policy, args)
+                except ToolArgumentsError:
+                    raise
                 except Exception:
                     item.update(reason="internal_error", context=None, steps=[])
                     costs, secrets = (), ()
@@ -4626,14 +4966,16 @@ class Proxy:
                 break
             envelope_margin = margin
             materials.extend(secrets)
-            if costs and time.monotonic() < deadline:
+            if live and costs and time.monotonic() < deadline:
                 scopes.append((item, section.rate_limit, costs))
         remaining = len(candidates) - len(rows)
         selection.update(returned=len(rows), remaining=remaining,
-                         next_after=rows[-1]["target"] if remaining else None)
+                         next_after=rows[-1]["target"] if remaining and tool in ("network_overview", "history_capture")
+                         else None)
         for item, limit, costs in scopes:
             count, reason, retry = self._consume_rate_limits(
                 ((item["target"], limit, costs),), triage=True, prefix=True,
+                cap=registry.multi_target_command_cap(tool, item["platform"]),
             )[0]
             eligible = [step for step in item["steps"] if step["reason"] is None]
             for step in eligible[count:]:
@@ -4644,8 +4986,13 @@ class Proxy:
     def _consume_rate_limit(self, alias: str, limit: dict[str, int], cost: int = 1, *, triage: bool = False) -> None:
         self._consume_rate_limits(((alias, limit, cost),), triage=triage)
 
-    def _consume_rate_limits(self, scopes: Any, *, triage: bool = False, prefix: bool = False):
-        """Charge each (alias, limit, cost) to its own target, or charge none of them."""
+    def _consume_rate_limits(self, scopes: Any, *, triage: bool = False, prefix: bool = False,
+                             cap: int = MULTI_TARGET["network_overview"]):
+        """Charge each (alias, limit, cost) to its own target, or charge none of them.
+
+        With prefix=True a cost is the list of one target's step costs: the longest prefix that fits both the
+        target's budget and the tool's per-target cap is charged; a step over the cap is never started.
+        """
         now = time.monotonic()
         with self.rate_lock:
             charges, reservations = [], []
@@ -4669,15 +5016,15 @@ class Proxy:
                         })
                 if prefix:
                     used = max(map(len, histories))
-                    cap = min(limit["requests"], TRIAGE_READS["network_overview"])
-                    available = min(cap, max(0, limit["requests"] - used))
+                    step_cap = min(limit["requests"], cap)
+                    available = min(step_cap, max(0, limit["requests"] - used))
                     count = spent = 0
                     for step_cost in cost:
                         if spent + step_cost > available:
                             break
                         spent += step_cost
                         count += 1
-                    limited = count < len(cost) and available < cap and spent + cost[count] <= cap
+                    limited = count < len(cost) and available < step_cap and spent + cost[count] <= step_cap
                     retry = None
                     if limited:
                         index = used + spent + cost[count] - limit["requests"] - 1
@@ -4756,6 +5103,9 @@ class Proxy:
             "host_key_pinned": True,
             "rate_limit": self._rate_status(alias, section.rate_limit),
             "triage_rate_limit": self._rate_status(alias, section.rate_limit, triage=True),
+            # Present only for a target that declares inventory groups (netops capture selects by them).
+            **({"inventory_groups": sorted(groups)}
+               if (groups := registry.target_inventory_groups(getattr(entry, "helper", None))) else {}),
         }
 
     def _emit(self, message: dict[str, Any]) -> None:
@@ -4973,7 +5323,8 @@ class Proxy:
                 self._clear_pending(request_id)
             return None
         params["arguments"] = args
-        if tool == "network_overview" and (not has_id or request_id is None):
+        if (registry.live_multi_target(tool, args) or tool == "config_backup") and (not has_id or request_id is None):
+            # A planned live read needs an ID for its deadline and cancellation.
             if has_id:
                 self._clear_pending(request_id)
                 self._emit_proxy_error(request_id, argument_error("id"), False)
@@ -4981,9 +5332,8 @@ class Proxy:
         if has_id:
             with self.pending_lock:
                 self.pending_tools[request_id] = tool
-                if tool in {"triage_port", "config_read", "config_diff", "triage_slb", "triage_health", "triage_routing", "triage_vpn",
-                            "wifi_triage", "triage_flow", "triage_nxos_path"}:
-                    self.pending_deadlines[request_id] = time.monotonic() + 670.0
+                if tool in LONG_TOOLS:
+                    self.pending_deadlines[request_id] = time.monotonic() + LONG_CALL_SECONDS
         if tool == "target_scope":
             if set(args) != {"target"} or not self._valid_alias(args.get("target")):
                 self._emit_error(
@@ -5010,12 +5360,16 @@ class Proxy:
                 payload = self._helper_status_payload()
                 if has_id:
                     self.control_payloads[request_id] = payload
-            elif tool == "network_overview":
-                deadline = time.monotonic() + args.get("timeout_seconds", overview.DEFAULT_TIMEOUT)
-                secrets = self._overview_page(message, args, deadline)
-                with self.pending_lock:
-                    self.overview_deadlines[request_id] = deadline + OVERVIEW_RESPONSE_GRACE_SECONDS
-                    self.pending_deadlines[request_id] = deadline + OVERVIEW_RESPONSE_GRACE_SECONDS + 10
+            elif registry.selection_tool(tool):
+                live = registry.live_multi_target(tool, args)
+                timeout = args.get("timeout_seconds", overview.DEFAULT_TIMEOUT) if live else DISK_TIMEOUT_SECONDS
+                deadline = time.monotonic() + timeout
+                secrets = self._multi_target_page(tool, message, args, deadline)
+                if has_id:
+                    with self.pending_lock:
+                        if live:
+                            self.overview_deadlines[request_id] = deadline + OVERVIEW_RESPONSE_GRACE_SECONDS
+                        self.pending_deadlines[request_id] = deadline + OVERVIEW_RESPONSE_GRACE_SECONDS + 10
             elif tool in {"locate_endpoint", "vpc_compare"}:
                 contexts, materials, scopes = {}, [], []
                 wifi_endpoint = False
@@ -5073,7 +5427,13 @@ class Proxy:
                         self._clear_pending(request_id)
                     return None
                 entry, section, vault = self._target(alias)
-                self._authorize_tool(tool, args, entry, section)
+                # config_backup is authorized as its fixed complete config_read, config_drift as config_diff.
+                authorized_tool = registry.CONFIGURATION_TOOLS.get(tool, tool)
+                authorized_args = self._configuration_arguments(tool, args)
+                if tool in registry.CONFIGURATION_TOOLS and not {"read", "compare"} <= set(
+                        section.read_inventory.get("config_access", ())):
+                    raise PolicyScopeError(data={"field": "config_access"})
+                self._authorize_tool(authorized_tool, authorized_args, entry, section)
                 credential = self._credential(vault, entry.credential)
                 usm = self._snmp_usm(section, vault, tool == "snmp_get")
                 rest_token = None
@@ -5089,9 +5449,12 @@ class Proxy:
                 auth_context = self._auth_context(
                     entry, section, credential, usm, tool, rest_token,
                 )
-                if self._rate_costs_slot(tool, args) or not self._redeem_continuation(tool, args):
+                # A store-backed tool reads no device and never charges a slot, also with an exhausted budget.
+                if not registry.disk_mode(tool, args) and (
+                        self._rate_costs_slot(tool, args) or not self._redeem_continuation(tool, args)):
                     self._consume_rate_limit(
-                        alias, section.rate_limit, self._rate_cost(tool, rest_token, section, args),
+                        alias, section.rate_limit,
+                        self._rate_cost(authorized_tool, rest_token, section, authorized_args),
                         triage=tool in TRIAGE_READS or tool == "triage_nxos_path",
                     )
                 if has_id and tool in CONTINUATION_TOOLS:
@@ -5111,7 +5474,7 @@ class Proxy:
             if has_id:
                 self._clear_pending(request_id)
             return None
-        if tool in PAGED_TOOLS or tool in ("config_read", "config_diff"):
+        if tool in PAGED_TOOLS or tool in ("config_read", "config_diff") or tool in registry.CONFIGURATION_TOOLS:
             # Existing private proxy -> server handoff; never accepted from a client.
             # Separate from auth_context to avoid recursively growing session envelopes.
             # EXOS config_read stores and hashes its text with the same session secrets that the
@@ -5405,7 +5768,7 @@ class Proxy:
                     if not isinstance(item, dict):
                         continue
                     name = item.get("name")
-                    if name not in REMOTE_SERVER_TOOLS or name in seen:
+                    if name not in REMOTE_SERVER_TOOLS or name in registry.unpublished() or name in seen:
                         continue
                     schema = item.get("inputSchema") or item.get("input_schema") or {}
                     if not isinstance(schema, dict):
@@ -5420,7 +5783,7 @@ class Proxy:
                     required = schema.get("required") or []
                     if isinstance(required, list):
                         schema["required"] = [name for name in required if name not in PRIVATE_ARGUMENTS]
-                    if name == "network_overview":
+                    if name in STRICT_SCHEMA_TOOLS:
                         schema["additionalProperties"] = False
                     seen.add(name)
                     filtered.append(item)

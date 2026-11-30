@@ -8,6 +8,7 @@ import ast
 import ipaddress
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -22,17 +23,38 @@ PLANNING_FROM = {"netops_auditor": frozenset(("l1_fortios", "l1_exos")), "import
                  "netops_core": frozenset(("tested",))}
 EXECUTION_MODULES = PLANNING_MODULES | frozenset(("datetime", "fcntl", "os", "secrets", "stat", "time"))
 INPUTS = {"netops_core.inputs": frozenset(("InputError", "read_regular"))}
+VALIDATION = {"netops_core.validation": frozenset(("unprintable_character",))}
 FILE_RULES = {
+    # The FortiOS input boundary accepts text only. Decode URL parameter names without URL access
+    # and use the existing local logging configuration for safe unknown table names.
+    "fortios_redact.py": (PLANNING_MODULES | {"hmac"}, {
+        "logging": frozenset(("getLogger",)),
+        "netops.redaction": frozenset(("SECRET_FIELDS", "redact")),
+        "urllib.parse": frozenset(("unquote",)),
+    }),
+    # the vault values of one write are tagged (HMAC-SHA256) and resolved in the transport; the
+    # module reads no device and no file itself (the access reads the vault entry)
+    "fortios_secrets.py": (PLANNING_MODULES | {"hmac"}, {}),
+    # the create and the removal of an object with a secret are operations of their own
+    # (change id, journal times) on the held access of execute
+    "secret_object.py": (EXECUTION_MODULES, {}),
     "__init__.py": (PLANNING_MODULES, {"netops": frozenset(("__version__",))}),
     "access.py": (
-        EXECUTION_MODULES,
+        EXECUTION_MODULES | {"errno"},
         {
+            **VALIDATION,
             "contextlib": frozenset(("ExitStack", "contextmanager", "nullcontext")),
             "netops_core": frozenset(("hostkey", "platforms", "prompt", "session", "ssh", "vault", "schema", "fortios")),
-            "netops_auditor": frozenset(("collect",)),
+            # the validated FortiADC audit read of the Auditor's live collector
+            "netops_auditor": frozenset(("collect", "fortiadc_audit")),
             "socket": frozenset(("SOCK_STREAM", "getaddrinfo")),
         },
     ),
+    # The Admin audit projection reads its private configuration and audit file under a shared lock.
+    "audit_projection.py": (PLANNING_MODULES | {"fcntl", "os", "stat", "time"}, {
+        "contextlib": frozenset(("contextmanager",)),
+        "netops.files": frozenset(("MAX_MESSAGE", "UIDS", "read_private")),
+    }),
     # Operator-only FortiOS export. HTTPS and backup encryption stay in this module.
     "backup.py": (EXECUTION_MODULES, {
         "contextlib": frozenset(("contextmanager",)),
@@ -60,7 +82,7 @@ FILE_RULES = {
         "netops.files": frozenset(("write_private",)),
         "netops_core": frozenset(("hostkey", "session", "ssh", "tested", "vault")),
     }),
-    "notify.py": (EXECUTION_MODULES | frozenset(("ssl", "urllib.error", "urllib.request", "subprocess")), INPUTS),
+    "notify.py": (EXECUTION_MODULES | {"ssl", "urllib.error", "urllib.request", "subprocess"}, {**INPUTS, **VALIDATION}),
     "execute.py": (EXECUTION_MODULES, {"contextlib": frozenset(("ExitStack", "contextmanager")),
                                     "netops_core.target_lock": frozenset(("target_lock", "TargetBusy", "TargetLockError"))}),
     "enrollment.py": (EXECUTION_MODULES, {}),
@@ -68,7 +90,7 @@ FILE_RULES = {
     "exec_exos.py": (EXECUTION_MODULES, {}),
     "exec_eos.py": (EXECUTION_MODULES, {}),
     "exec_ios.py": (EXECUTION_MODULES, {}),
-    "exec_junos.py": (EXECUTION_MODULES, {}),
+    "exec_junos.py": (EXECUTION_MODULES, {"netops_core.port_protection": frozenset(("vlan_identifier",))}),
     "exec_fortiadc.py": (EXECUTION_MODULES, {"netops_core": frozenset(("prompt",))}),
     "exec_ruckus.py": (EXECUTION_MODULES, {}),
     "exec_nxos.py": (EXECUTION_MODULES, {}),
@@ -88,7 +110,14 @@ FILE_RULES = {
     })),
     "fortiadc_plan.py": (PLANNING_MODULES, {}),
     "membership.py": (PLANNING_MODULES, {"netops_auditor.management": frozenset(("exos_model", "port_inventory", "ports"))}),
-    "audit_gate.py": (PLANNING_MODULES, {"netops_auditor": frozenset(("checks_exos", "checks_fortios", "management")),
+    # These helpers normalize local selector text for policy checks.
+    "ios.py": (PLANNING_MODULES, {"netops_core.port_protection": frozenset(("IOS_PORT_NAMES",))}),
+    "oneshot.py": (PLANNING_MODULES, {
+        "netops_core.port_protection": frozenset(("port_name", "port_protected")),
+    }),
+    # the FortiADC rules and their snapshot context
+    "audit_gate.py": (PLANNING_MODULES, {"netops_auditor": frozenset(("checks_exos", "checks_fortiadc", "checks_fortios",
+                                                                      "management")),
                                          "netops_auditor.engine": frozenset(("EVALUATED", "NOT_EVALUATED", "SECTION_MISSING", "evaluate", "load_catalog")),
                                          "netops_auditor.state": frozenset(("evaluation_complete",))}),
     "mcp_server.py": (EXECUTION_MODULES | frozenset(("functools", "threading", "typing")),
@@ -96,6 +125,7 @@ FILE_RULES = {
     "state.py": (EXECUTION_MODULES | {"math", "subprocess"}, dict(INPUTS, **{"contextlib": frozenset(("contextmanager",))})),
     "audit.py": (EXECUTION_MODULES | {"math"}, INPUTS),
     "config.py": (EXECUTION_MODULES, dict(INPUTS, **{
+        **VALIDATION,
         "netops_auditor.management": frozenset(("load_policy",)),
         "netops_core.hostkey": frozenset(("HostKeyError", "checked_public_key")),
     })),
@@ -118,6 +148,20 @@ FILE_RULES = {
     }),
 }
 PATH_RULES = {
+    # The changeset CLI reads a bounded local document. The coordinator copies status and assigns run IDs.
+    # Only the journal uses filesystem primitives, for durable aggregate records and the ID lock.
+    "src/netops_admin/changeset/cli.py": (PLANNING_MODULES, INPUTS),
+    "src/netops_admin/changeset/run.py": (PLANNING_MODULES | {"copy", "secrets"}, {}),
+    "src/netops_admin/changeset/journal.py": (PLANNING_MODULES | {"os", "secrets"},
+                                           dict(INPUTS, contextlib=frozenset(("contextmanager",)))),
+    # NTP compares the appliance wall clock to Admin UTC using the host time-zone database.
+    "src/netops_admin/fortios_ntp.py": (PLANNING_MODULES | {"datetime"}, {
+        "zoneinfo": frozenset(("ZoneInfo",)),
+    }),
+    "src/netops_admin/fortios.py": (PLANNING_MODULES, {"hmac": frozenset(("digest",))}),
+    "src/netops_admin/fortios_tab_admin.py": (PLANNING_MODULES, {"datetime": frozenset(("datetime",))}),
+    # Profile evidence validates calendar dates without reading external state.
+    "src/netops_admin/profiles.py": (PLANNING_MODULES | {"datetime"}, {}),
     # ACL planning shares the policy limits. Only the execution adapter can transfer policy files.
     "src/netops_admin/exos_acl.py": (PLANNING_MODULES | {"base64", "binascii"}, {
         "netops_core.sftp": frozenset(("EXOS_POLICY_MAX_BYTES", "EXOS_POLICY_NAME")),
@@ -335,30 +379,37 @@ def _rules(relative: str):
     return modules, allowed_from
 
 
-def import_errors(root: Path = ROOT) -> list:
+@lru_cache(maxsize=512)
+def _file_import_errors(relative: str, source: str) -> tuple[str, ...]:
     errors = []
-    for path in sorted((root / "src" / PACKAGE).rglob("*.py")):
-        relative = path.relative_to(root).as_posix()
-        modules, allowed_from = _rules(relative)
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name not in modules and not _own(alias.name):
-                        errors.append("%s:%d imports %s" % (relative, node.lineno, alias.name))
-            elif isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                if node.level or _own(module) or module in modules:
-                    continue
-                allowed = allowed_from.get(module, set())
-                for alias in node.names:
-                    if alias.name not in allowed:
-                        errors.append("%s:%d imports %s from %s" % (relative, node.lineno, alias.name, module))
-            elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
-                errors.append("%s:%d uses %s" % (relative, node.lineno, node.id))
-            elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
-                errors.append("%s:%d calls %s" % (relative, node.lineno, node.attr))
-    return errors
+    modules, allowed_from = _rules(relative)
+    tree = ast.parse(source, filename=relative)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name not in modules and not _own(alias.name):
+                    errors.append("%s:%d imports %s" % (relative, node.lineno, alias.name))
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level or _own(module) or module in modules:
+                continue
+            allowed = allowed_from.get(module, set())
+            for alias in node.names:
+                if alias.name not in allowed:
+                    errors.append("%s:%d imports %s from %s" % (relative, node.lineno, alias.name, module))
+        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
+            errors.append("%s:%d uses %s" % (relative, node.lineno, node.id))
+        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
+            errors.append("%s:%d calls %s" % (relative, node.lineno, node.attr))
+    return tuple(errors)
+
+
+def import_errors(root: Path = ROOT) -> list:
+    # Tests edit temporary copies of the tree. Base reuse on source contents
+    # and relative paths, which also determine the import rules.
+    return [error
+            for path in sorted((root / "src" / PACKAGE).rglob("*.py"))
+            for error in _file_import_errors(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))]
 
 
 def profile_errors(root: Path = ROOT) -> list:

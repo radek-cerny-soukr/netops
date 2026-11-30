@@ -1,5 +1,8 @@
 """PoE and data port cycles on one ExtremeXOS port.
 
+New requests use the shared one-shot journal. The timer-based runner below describes
+the historical operation whose records still need recovery.
+
 The cycle runs as one journaled operation through the same admission as apply (target, enrollment, budgets,
 blocking, audit log, notification) and behind the same timed UPM safeguard; its plan is a plan of the
 action-only table inline-power, so recover and the safeguard settle it like any other EXOS change.
@@ -14,13 +17,15 @@ from __future__ import annotations
 
 import json
 
-from netops_admin import audit_gate, engine, execute, exec_exos, fortios, prediction
+from netops_admin import audit_gate, endpoint_neighbors, engine, execute, exec_exos, exos, fortios, oneshot, prediction
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
 ACTION = "poe-cycle"
 TABLE = "inline-power"
 BOUNCE = "port-bounce"
+TABLES = {ACTION: exos.POE_CYCLE_TABLE, BOUNCE: BOUNCE}
+ACTION_CHANGES = {action: {"admin-state": "disabled"} for action in TABLES}
 BOUNCE_HOLD_SECONDS = 5
 BOUNCE_WAIT_SECONDS = 10
 # measured: searching for about 1 s after disable, then disabled
@@ -60,7 +65,7 @@ CYCLE_NOT_PROVEN = "interrupted; PoE cycle not proven"
 
 def request(device: str, port: str, reason: str, user_request: str, request_id: str,
             *, action=ACTION, endpoint_impact=None):
-    body = {"device": device, "table": BOUNCE if action == BOUNCE else TABLE, "op": "update", "key": str(port),
+    body = {"device": device, "table": TABLES[action], "op": "update", "key": str(port),
             "changes": {"admin-state": "disabled"}, "reason": reason, "user_request": user_request,
             "request_id": request_id}
     if endpoint_impact is not None:
@@ -73,8 +78,6 @@ def _admissible(runtime, device_name, action):
     device = runtime.config.devices.get(device_name)
     if device is not None and device.platform != "exos":
         raise Rejected(["this cycle operation is for ExtremeXOS switches"], reason_codes=["action_unsupported"])
-    if device is not None:
-        _margin(device, action)
 
 
 def _budget(action):
@@ -117,11 +120,9 @@ def preview(runtime, device_name: str, cycle_request, *, action=ACTION) -> dict:
         raise
     if refused:
         execute._count_rejection(runtime)
-    if result.get("result") in ("ready", "rejected") and "commands" in result:
-        enable = "enable ports" if action == BOUNCE else "enable inline-power ports"
-        result = dict(result, operation=action, cycle_commands=[*result["commands"], f"{enable} {result['key']}"])
-        if action == BOUNCE:
-            result["hold_seconds"] = BOUNCE_HOLD_SECONDS
+    if result.get("oneshot"):
+        result = dict(result, operation=action, hold_seconds=BOUNCE_HOLD_SECONDS,
+                      cycle_commands=[line for step in result["oneshot"]["steps"] for line in step["commands"]])
     return result
 
 
@@ -129,7 +130,7 @@ def apply(runtime, device_name: str, cycle_request, *, action=ACTION, expected_p
           require_preview=False) -> dict:
     try:
         _admissible(runtime, device_name, action)
-        if (require_preview or action == BOUNCE) and expected_plan_sha256 is None:
+        if expected_plan_sha256 is None:
             raise Rejected(["ExtremeXOS cycle apply requires the approved preview's plan_sha256"],
                            reason_codes=["plan_changed"])
         expected_plan = execute._expected_plan(cycle_request, expected_plan_sha256)
@@ -144,6 +145,59 @@ def _read_state(access, port, action):
         state = exec_exos.data_admin_state(access, port)
         return {"configured": state, "state": state}
     return exec_exos.poe_state(access, port, check=True)
+
+
+def oneshot_plan(profile, key, before):
+    target = f"ports {key}" if profile.action == BOUNCE else f"inline-power ports {key}"
+    wait = BOUNCE_WAIT_SECONDS if profile.action == BOUNCE else ON_WAIT_SECONDS
+    return oneshot.off_on_plan(profile.action, [f"disable {target}"], [f"enable {target}"],
+                               pause=BOUNCE_HOLD_SECONDS, on_seconds=wait)
+
+
+def _action_state(access, action, port):
+    if action == ACTION:
+        return exec_exos.poe_state(access, port, check=True)
+    shown = exec_exos.port_configuration(access.check_query, port)
+    if shown["port_state"] not in ("enabled", "disabled") or shown["link_state"] not in ("active", "ready", "not present"):
+        raise Rejected(["the port admin or link state is unreadable"], reason_codes=["port_usage_unreadable"])
+    return {"admin": shown["port_state"], "link": "up" if shown["link_state"] == "active" else "down"}
+
+
+def _action_off(action, state):
+    if action == BOUNCE:
+        return state == {"admin": "disabled", "link": "down"}
+    return state["configured"] == "disabled" and state["state"] == "disabled"
+
+
+def _action_restored(action, before, state):
+    if action == BOUNCE:
+        return state["admin"] == "enabled" and (before["link"] == "down" or state["link"] == "up")
+    return state["configured"] == "enabled" and state["state"] == DELIVERING
+
+
+def _action_ready(plan, state):
+    expected = plan["cycle_state"]
+    if plan["oneshot"]["action"] == BOUNCE:
+        return state["admin"] == "enabled" and state["link"] == expected["link"]
+    return state["configured"] == "enabled" and state["state"] == expected["poe"] == DELIVERING
+
+
+def _action_send(access, commands, spec):
+    oneshot.send(access, commands, spec, mutation_line=0)
+
+
+def _action_link(access, action, port, state):
+    if action == BOUNCE:
+        return endpoint_neighbors.link_flag(state["link"], ("up",), ("down",))
+    shown = exec_exos.port_configuration(access.check_query, port)
+    return endpoint_neighbors.link_flag(shown["link_state"], ("active",), ("ready",))
+
+
+ONESHOT_DRIVER = oneshot.OffOn(
+    _action_state, _action_off, _action_restored, _action_ready, _action_send,
+    "On the console, run the enable command in the on step.",
+    read_neighbors=exec_exos.port_neighbors, read_link=_action_link, neighbor_ages=exec_exos.port_neighbor_ages,
+)
 
 
 def _observe(runtime, access, port, wanted, seconds, action):

@@ -531,7 +531,7 @@ def test_a_clear_does_not_need_the_scheduler_or_a_saved_configuration(tmp_path):
         "result"] == "confirmed"
 
 
-def test_an_untested_version_is_a_warning_and_never_a_block(tmp_path):
+def test_an_untested_version_is_never_a_block(tmp_path):
     from netops_admin import engine
     read, write = "show ip arp %s vrf default" % HOST_IP, "clear ip arp %s vrf default" % HOST_IP
     device = G105Nxos(read, write, lab("arp-hit"), lab("arp-miss"))

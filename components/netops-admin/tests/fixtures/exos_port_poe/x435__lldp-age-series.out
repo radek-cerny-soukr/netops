@@ -1,0 +1,24 @@
+$ 2026-11-28T15:21:17Z show lldp port 3 neighbors
+3       00:00:5E:00:53:30  00:00:5E:00:53:32  120     60      lab-hp-switch
+$ 2026-11-28T15:21:19Z show ports 3 no-refresh
+3        lab-port             netops-poe-iso      E     R                               
+$ 2026-11-28T15:21:28Z show lldp port 3 neighbors
+3       00:00:5E:00:53:30  00:00:5E:00:53:32  120     70      lab-hp-switch
+$ 2026-11-28T15:21:29Z show ports 3 no-refresh
+3        lab-port             netops-poe-iso      E     R                               
+$ 2026-11-28T15:21:38Z show lldp port 3 neighbors
+3       00:00:5E:00:53:30  00:00:5E:00:53:32  120     80      lab-hp-switch
+$ 2026-11-28T15:21:39Z show ports 3 no-refresh
+3        lab-port             netops-poe-iso      E     R                               
+$ 2026-11-28T15:21:48Z show lldp port 3 neighbors
+3       00:00:5E:00:53:30  00:00:5E:00:53:32  120     90      lab-hp-switch
+$ 2026-11-28T15:21:49Z show ports 3 no-refresh
+3        lab-port             netops-poe-iso      E     R                               
+$ 2026-11-28T15:21:58Z show lldp port 3 neighbors
+3       00:00:5E:00:53:30  00:00:5E:00:53:32  120     100     lab-hp-switch
+$ 2026-11-28T15:21:59Z show ports 3 no-refresh
+3        lab-port             netops-poe-iso      E     R                               
+$ 2026-11-28T15:22:08Z show lldp port 3 neighbors
+3       00:00:5E:00:53:30  00:00:5E:00:53:32  120     7       lab-hp-switch
+$ 2026-11-28T15:22:09Z show ports 3 no-refresh
+3        lab-port             netops-poe-iso      E     A      1000   FULL 

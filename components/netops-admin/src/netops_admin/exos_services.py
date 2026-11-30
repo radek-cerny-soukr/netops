@@ -219,8 +219,8 @@ def validate(snapshot, table, key, before, after, *, impact, undo):
         refuse("Both the current and requested system names must be usable ExtremeXOS prompt names")
 
     if vr is not None:
-        from netops_admin.exos import virtual_routers
-        if vr not in virtual_routers(snapshot):
+        from netops_admin.exos import SYSTEM_VRS, virtual_routers
+        if vr not in SYSTEM_VRS and vr not in virtual_routers(snapshot):
             refuse("The requested VR is not present in the ExtremeXOS configuration")
     if before is not None and after is None and table in (DNS, SUFFIX) and key != next(reversed(entries_by_key)):
         refuse("ExtremeXOS appends restored DNS entries. Remove the last configured entry to preserve order on undo")
@@ -376,9 +376,26 @@ def _sntp_state(text, key):
     return {"server": _server(value[0]), "vr": value[1]}
 
 
+def check_service_vrs(access, table, names, *, snapshot=None):
+    from netops_admin import exos
+    from netops_admin.access import AccessError
+    try:
+        if snapshot is None:
+            listed = exos.read_virtual_routers(access.check_query_status)
+        else:
+            listed = exos.verified_virtual_routers(access.check_query_status, snapshot)
+    except (AccessError, TimeoutError, Rejected):
+        unreadable(table)
+    missing = set(names) - listed
+    if missing:
+        refuse("The switch does not list the requested VR: %s" % ", ".join(sorted(missing)))
+
+
 def observe(access, table, key):
     from netops_admin import exos
     from netops_admin.access import AccessError
+    if table == NTP:
+        check_service_vrs(access, table, (key,))
     command = {NTP_SERVER: "show ntp server", NTP: "show ntp vr " + key, SNTP: "show sntp-client",
                SYSLOG: "show log configuration target syslog", DNS: "show dns-client",
                SUFFIX: "show dns-client", NAME: "show switch"}[table]

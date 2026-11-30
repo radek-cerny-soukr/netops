@@ -282,6 +282,11 @@ class FortiAdcF1Contract(unittest.TestCase):
 
 class FortiAdcF1Wire(unittest.TestCase):
     ERROR = "The live device did not identify itself as the selected product (%s); no query output was returned"
+    FORTIOS_REFUSAL_ERROR = (
+        "The live device refused the identity command `get system status` (fortios); the account "
+        "may lack the permission to run it (FortiOS admin profile `cli-get enable`). "
+        "No query output was returned"
+    )
     LEAK = "Hostname: f1-wire-leak-marker\n"
 
     def setUp(self):
@@ -309,11 +314,15 @@ class FortiAdcF1Wire(unittest.TestCase):
              patch.object(engine, "record", side_effect=lambda event, **fields: (events if events is not None else []).append(fields["status"])):
             return function(self.auth, platform, "f1_query", None, offset, 1000, snapshot)
 
-    def assert_identity_refused(self, result, platform):
+    def assert_identity_refused(self, result, expected_error, expected_reason=None):
         self.assertFalse(result["ok"], "F1-MISSING-WIRE-FAIL")
         self.assertEqual(result["error_code"], "product_identity", "F1-MISSING-WIRE-FAIL")
-        self.assertEqual(result["error"], self.ERROR % platform)
-        self.assertEqual(set(result), {"ok", "target", "platform", "query", "transport", "rc", "error_code", "error"})
+        self.assertEqual(result["error"], expected_error)
+        self.assertEqual(result.get("reason"), expected_reason)
+        fields = {"ok", "target", "platform", "query", "transport", "rc", "error_code", "error"}
+        if expected_reason is not None:
+            fields.add("reason")
+        self.assertEqual(set(result), fields)
         self.assertNotIn("f1-wire-leak-marker", json.dumps(result))
         self.assertEqual(self.cache, {})
 
@@ -350,21 +359,22 @@ class FortiAdcF1Wire(unittest.TestCase):
                         result = self.read(platform, requested, {"get system status": (0, self.LEAK + status)})
                         self.assertEqual(self.reads, [(platform, "get system status")],
                                          "F1-MISSING-WIRE-ORDER")
-                        self.assert_identity_refused(result, shown[platform])
+                        self.assert_identity_refused(result, self.ERROR % shown[platform])
 
     def test_f1_wire_refused_or_failed_probe_does_not_establish_identity(self):
         command = "diagnose netlink interface list port3"
-        for platform, status, rc, shown in (
-            ("fortinet", FORTIOS_STATUS, 1, "fortios"),
-            ("fortiadc", ADC_STATUS, 255, "fortiadc"),
-            ("fortinet", FORTIOS_STATUS + "Command fail. Return code -61\n", 0, "fortios"),
+        refused = FORTIOS_STATUS + "Command fail. Return code -61\n"
+        for platform, status, rc, expected_error, expected_reason in (
+            ("fortinet", FORTIOS_STATUS, 1, self.ERROR % "fortios", None),
+            ("fortiadc", ADC_STATUS, 255, self.ERROR % "fortiadc", None),
+            ("fortinet", refused, 0, self.FORTIOS_REFUSAL_ERROR, "identity_refused"),
         ):
             for requested in ("get system status", command):
                 with self.subTest(platform=platform, rc=rc, requested=requested):
                     self.reads.clear()
                     result = self.read(platform, requested, {"get system status": (rc, self.LEAK + status)})
                     self.assertEqual(self.reads, [(platform, "get system status")], "F1-MISSING-WIRE-FAIL")
-                    self.assert_identity_refused(result, shown)
+                    self.assert_identity_refused(result, expected_error, expected_reason)
                     self.assertEqual(result["rc"], rc)
 
     def test_f1_wire_a_failing_probe_read_sends_no_query(self):
@@ -400,7 +410,7 @@ class FortiAdcF1Wire(unittest.TestCase):
         events = []
         result = self.read("fortiadc", "get system status", {"get system status": (0, FORTIOS_STATUS)},
                            full=True, events=events)
-        self.assert_identity_refused(result, "fortiadc")
+        self.assert_identity_refused(result, self.ERROR % "fortiadc")
         self.assertEqual(events, ["started", "failed"], "F1-MISSING-WIRE-FAIL")
 
     def test_f1_refusal_fortiadc_parser_error_is_failed_without_caching(self):

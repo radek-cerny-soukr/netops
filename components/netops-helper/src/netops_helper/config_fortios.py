@@ -6,7 +6,7 @@ import shlex
 
 from . import configuration
 
-# Tested builds (startup, decision of 2026-11-17), one field policy config-fortios-<version>.json each. They are not a
+# Tested builds, one field policy config-fortios-<version>.json each. They are not a
 # gate: another version or build is read with the nearest policy (policy_firmware) and firmware_support "untested".
 # The redaction stays fail-closed there: a field outside the policy is hidden as <UNVERIFIED:...>.
 _BUILDS = {'7.6.8': '3744', '8.0.2': '0251'}
@@ -14,7 +14,7 @@ _HEADERS = frozenset(('config-version', 'conf_file_ver', 'buildno', 'global_vdom
 
 
 def _firmware(firmware):
-    # The product kind and a well-formed version are real boundaries; the version and build are not (startup §2.4).
+    # The product kind and a well-formed version are real boundaries; the version and build are not.
     if (type(firmware) is not tuple or len(firmware) != 3 or
             not all(type(value) is str for value in firmware) or
             not re.fullmatch(r'(?:FortiGate|FortiWiFi)-[A-Za-z0-9_.+-]+', firmware[0])):
@@ -58,8 +58,8 @@ def firmware_support(firmware, function='config_read and config_snapshot for For
                           function=function)
 
 
-@lru_cache(maxsize=2)
-def _policy(version):
+@lru_cache(maxsize=4)
+def _policy(version, backup=False):
     data = json.loads(Path(__file__).with_name('config-fortios-' + version + '.json').read_text())
     if data['version'] != version:
         raise ValueError('configuration policy identity mismatch')
@@ -71,6 +71,20 @@ def _policy(version):
     opaque = frozenset(prefix + tuple(path) for prefix in prefixes for path in data['opaque'])
     secret_fields = frozenset((prefix + tuple(path), field)
                               for prefix in prefixes for path, field in data['secret_fields'])
+    if backup:
+        # Free-form labels can contain credentials shared with a different account.
+        location_paths = {
+            ('system snmp sysinfo',), ('switch-controller snmp-sysinfo',),
+            ('switch-controller managed-switch', 'snmp-sysinfo'), ('wireless-controller snmp',),
+            ('wireless-controller global',), ('wireless-controller wtp',),
+        }
+        free_text = frozenset(
+            (path, field) for path, field in fields
+            if field in {'alias', 'comment', 'comments', 'description', 'contact-info'}
+            or (field == 'location' and tuple(part for part in path if part not in ('global', 'vdom')) in location_paths)
+        )
+        fields -= free_text
+        secret_fields |= free_text
     sibling_headers = ((('system automation-action', 'http-headers'), 'key', 'value'),
                        (('icap profile', 'icap-headers'), 'name', 'content'))
     return configuration.FullConfigPolicy('fortios', fields, edits, opaque, _HEADERS, True,
@@ -81,8 +95,9 @@ def _policy(version):
                                              for prefix in prefixes for path, name, value in sibling_headers))
 
 
-def policy_for(firmware):
-    return _policy(policy_firmware(firmware))
+def policy_for(firmware, *, backup=False):
+    version = policy_firmware(firmware)
+    return _policy(version, backup=True) if backup else _policy(version)
 
 
 def verify_identity(status):

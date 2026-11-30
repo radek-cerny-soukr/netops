@@ -17,6 +17,7 @@ def test_state_root_is_created_private_under_public_umask(tmp_path):
 
 
 def test_notification_has_a_total_deadline_for_a_slow_header(tmp_path):
+    outcome = []
     class SlowHeader(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
@@ -25,20 +26,28 @@ def test_notification_has_a_total_deadline_for_a_slow_header(tmp_path):
             try:
                 for byte in b"HTTP/1.1 200 OK\r\n":
                     self.connection.sendall(bytes([byte]))
-                    time.sleep(0.08)
+                    time.sleep(0.5)
             except OSError:
-                pass
+                outcome.append("cut")
+            else:
+                outcome.append("sent")
     server = ThreadingHTTPServer(("127.0.0.1", 0), SlowHeader)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     topic = tmp_path / "topic.env"
     topic.write_text("NTFY_TOPIC=abcdefgh_12345\n")
-    sender = NtfyNotifier("http://127.0.0.1:%d" % server.server_address[1], str(topic), 0.4)
+    # The 3 s deadline leaves the sending process ample time to start and connect on a slow or
+    # loaded runner. Each byte arrives well within a per-read timeout, so only the total deadline
+    # can fail the request; the server then sees the connection cut before its 8.5 s header ends.
+    # The verdict is that outcome, not a measured duration.
+    sender = NtfyNotifier("http://127.0.0.1:%d" % server.server_address[1], str(topic), 3.0)
     try:
-        started = time.monotonic()
         assert sender({"device": "fixture", "result": "confirmed"}) == "failed"
-        assert time.monotonic() - started < 1.2
+        deadline = time.monotonic() + 30  # hard stop only
+        while not outcome and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert outcome == ["cut"], outcome
     finally:
         server.shutdown()
         server.server_close()

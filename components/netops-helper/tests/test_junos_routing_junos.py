@@ -31,6 +31,14 @@ def auth():
                       egress=EgressPolicy(addresses=('192.0.2.10',)))
 
 
+def test_bgp_summary_keeps_established_peer_with_license_warning():
+    text = (REAL.parent / 'qualification_20261127' / 'bgp_summary_established.out').read_text()
+    result = tables.parse(PLATFORM, 'bgp_peer', 'bgp_summary', text)
+    assert result['status'] == 'ok' and result['coverage']['complete']
+    peer, = result['records']
+    assert (peer['remote_as'], peer['state'], peer['prefixes']) == ('64531', 'Established', 0)
+
+
 def current_command(row):
     # The original lab capture used a 15-hop limit. The recorded payload is still valid.
     return row['command'].replace(' ttl 15 wait 1 ', ' ttl 30 wait 1 ')

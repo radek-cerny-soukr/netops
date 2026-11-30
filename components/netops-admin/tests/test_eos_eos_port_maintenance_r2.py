@@ -5,6 +5,7 @@ import re
 from dataclasses import replace
 
 import pytest
+from legacy_cycle import legacy_cycle
 
 from fake_eos import FakeEos, eos_port_maintenance
 from fake_fortios import DeviceRefused
@@ -71,7 +72,6 @@ def test_cycle_distinguishes_data_svi_from_management(tmp_path, action, path, ex
             "SSHD status for Default VRF: enabled",
             "SSHD status for Default VRF: disabled\nSSHD status for VRF MGMT: enabled",
         )
-    device.lldp_extra.append("Et12")
     device.learned_macs[PORT] = 1
     device.poe_ports[PORT] = "powered"
     runtime = runtime_for(tmp_path, device, safeguard_seconds=240)
@@ -137,7 +137,8 @@ def test_cli_requires_the_approved_cycle_plan(tmp_path, monkeypatch, capsys, com
     monkeypatch.setattr(config, "load_config", lambda _path: runtime.config)
     monkeypatch.setattr(cli, "build_runtime", lambda _config, **_kwargs: runtime)
     args = [command, "--config", str(tmp_path / "admin.json"), "--device", TARGET, "--port", PORT,
-            "--reason", "cycle", "--user-request", "cycle the port", "--request-id", "eos-port-maintenance-r2-cli"]
+            "--reason", "cycle", "--user-request", "cycle the port", "--request-id", "eos-port-maintenance-r2-cli",
+            "--endpoint-impact", PORT]
     assert cli.main(args + ["--preview"]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert cli.main(args) == cli.EXIT_REJECTED
@@ -159,7 +160,7 @@ def test_mcp_requires_the_approved_cycle_plan(tmp_path, monkeypatch, table):
     monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
     args = {"device": TARGET, "table": table, "op": "update", "key": PORT,
             "changes": {"admin-state": "disabled"}, "reason": "cycle", "user_request": "cycle the port",
-            "request_id": "eos-port-maintenance-r2-mcp"}
+            "request_id": "eos-port-maintenance-r2-mcp", "endpoint_impact": PORT}
     plan = call("admin_preview", args)
     assert plan["result"] == "ready", plan
     assert call("admin_apply", args)["result"] == "rejected"
@@ -171,11 +172,11 @@ def test_mcp_requires_the_approved_cycle_plan(tmp_path, monkeypatch, table):
 def test_cycle_plan_changes_when_the_link_changes(tmp_path):
     device = FakeEos()
     runtime = make_runtime(tmp_path, device)
-    plan = preview(runtime, eos_cycle.BOUNCE, bounce())
+    plan = preview(runtime, eos_cycle.BOUNCE, bounce(endpoint_impact=PORT))
     device.link = "notconnect"
-    fresh = preview(runtime, eos_cycle.BOUNCE, bounce())
+    fresh = preview(runtime, eos_cycle.BOUNCE, bounce(endpoint_impact=PORT))
     assert plan["plan_sha256"] != fresh["plan_sha256"]
-    assert codes(apply, runtime, eos_cycle.BOUNCE, bounce(), plan) == ["plan_changed"]
+    assert codes(apply, runtime, eos_cycle.BOUNCE, bounce(endpoint_impact=PORT), plan) == ["plan_changed"]
     assert device.applied_blocks == []
 
 
@@ -257,14 +258,14 @@ def test_poe_cycle_cannot_confirm_when_power_does_not_return(tmp_path):
     device.poe_ports[PORT] = "powered"
     device.poe_after_cycle = "detecting"
     runtime = runtime_for(tmp_path, device, safeguard_seconds=240)
-    plan = preview(runtime, eos_cycle.POE, poe_cycle())
-    result = apply(runtime, eos_cycle.POE, poe_cycle(), plan)
-    assert result["result"] == "reverted" and result["reason"] == eos_cycle.PD_NOT_BACK
-    assert result["cycle"]["after"]["state"] == "detecting"
+    plan = preview(runtime, eos_cycle.POE, poe_cycle(endpoint_impact=PORT))
+    result = apply(runtime, eos_cycle.POE, poe_cycle(endpoint_impact=PORT), plan)
+    assert result["result"] == "unknown" and result["reason_codes"] == ["action_up_failed"]
+    assert result["cycle"]["current"]["state"] == "detecting"
     assert "poe disabled" not in device.interface(PORT)
 
 
-def test_reads_cannot_confirm_a_bounce_after_the_timer_expires(tmp_path):
+def test_reads_cannot_confirm_a_bounce_after_the_timer_expires(legacy_cycle, tmp_path):
     class SlowEos(FakeEos):
         def check_query(self, command):
             if self.link_after_bounce is None and self.link == "notconnect" and "shutdown" not in self.interface(PORT):
@@ -283,7 +284,7 @@ def test_reads_cannot_confirm_a_bounce_after_the_timer_expires(tmp_path):
     assert "shutdown" not in device.interface(PORT) and device.timer is None
 
 
-def test_slow_config_read_cannot_confirm_an_expired_bounce(tmp_path):
+def test_slow_config_read_cannot_confirm_an_expired_bounce(legacy_cycle, tmp_path):
     class SlowSnapshot(FakeEos):
         def snapshot(self):
             if any("no shutdown" in block for block in self.applied_blocks) and self.timer is not None:
@@ -303,7 +304,7 @@ def test_slow_config_read_cannot_confirm_an_expired_bounce(tmp_path):
     (eos_cycle.BOUNCE, bounce, "notconnect", eos_cycle.LINK_NOT_BACK, "confirmed"),
     (eos_cycle.POE, poe_cycle, "detecting", eos_cycle.PD_NOT_BACK, "reverted"),
 ])
-def test_uninterrupted_cycle_keeps_failed_return_when_save_fails(tmp_path, action, change, after, reason, result):
+def test_uninterrupted_cycle_keeps_failed_return_when_save_fails(legacy_cycle, tmp_path, action, change, after, reason, result):
     device = FakeEos()
     device.poe_ports[PORT] = "powered"
     if action == eos_cycle.BOUNCE:
@@ -332,7 +333,7 @@ def test_uninterrupted_cycle_keeps_failed_return_when_save_fails(tmp_path, actio
     (eos_cycle.BOUNCE, bounce, "notconnect", eos_cycle.LINK_NOT_BACK, "confirmed"),
     (eos_cycle.POE, poe_cycle, "detecting", eos_cycle.PD_NOT_BACK, "reverted"),
 ])
-def test_recover_keeps_the_failed_return(
+def test_recover_keeps_the_failed_return(legacy_cycle,
         tmp_path, monkeypatch, action, change, after, reason, result, interruption, persist_fails):
     from test_mcp_server import call, mcp_server
 

@@ -12,7 +12,7 @@ import inspect
 import sys
 import time
 from threading import Event
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from anyio import CancelScope
 from fastmcp import Context, FastMCP
@@ -20,7 +20,7 @@ from fastmcp.dependencies import CurrentContext
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from . import __version__, progress
+from . import __version__, progress, registry
 from .auth import TargetAuth
 from .engine import (
     dns_probe as engine_dns_probe,
@@ -180,27 +180,79 @@ OverviewLimit = Annotated[int, Field(strict=True, ge=1, le=overview.MAX_TARGETS)
 OverviewTimeout = Annotated[int, Field(strict=True, ge=5, le=120)]
 
 
-@mcp.tool
-async def network_overview(
-    targets: OverviewTargets = Field(default_factory=lambda: None),
-    groups: OverviewGroups = Field(default_factory=lambda: None),
-    limit: OverviewLimit = overview.DEFAULT_LIMIT,
-    after: OverviewAlias = Field(default_factory=lambda: None),
-    timeout_seconds: OverviewTimeout = overview.DEFAULT_TIMEOUT,
-    overview_plan: dict[str, Any] = Field(default_factory=dict),
-    ctx: Context = CurrentContext(),
-) -> dict[str, Any]:
-    """Collect a bounded operational snapshot from enrolled Helper targets and groups."""
-    from .overview import runner
+InventoryGroup = Annotated[str, Field(strict=True, min_length=1, max_length=32, pattern=registry.INVENTORY_GROUP_PATTERN)]
+InventoryGroups = Annotated[list[InventoryGroup], Field(min_length=1, max_length=registry.MAX_INVENTORY_GROUPS,
+                                                         json_schema_extra={"uniqueItems": True})]
+SnapshotKind = Annotated[str, Field(strict=True, min_length=1, max_length=32, pattern=registry.KIND_PATTERN)]
+SnapshotKinds = Annotated[list[SnapshotKind], Field(min_length=1, max_length=registry.MAX_KINDS,
+                                                    json_schema_extra={"uniqueItems": True})]
+ManagedSwitchSerial = Annotated[str, Field(strict=True, min_length=12, max_length=16, pattern=r"^S[A-Z0-9]{11,15}$")]
+ManagedSwitches = Annotated[list[ManagedSwitchSerial], Field(max_length=registry.MAX_MANAGED_SWITCHES,
+                                                             json_schema_extra={"uniqueItems": True})]
+HistorySince = Annotated[str, Field(strict=True, min_length=2, max_length=32, pattern=registry.SINCE_PATTERN)]
+HistoryUntil = Annotated[str, Field(strict=True, min_length=20, max_length=32, pattern=registry.UTC_PATTERN)]
+SelectionToken = Annotated[str, Field(strict=True, min_length=64, max_length=64, pattern=registry.SHA256_PATTERN)]
+BackupSnapshot = Annotated[str, Field(strict=True, min_length=36, max_length=36, pattern=registry.SNAPSHOT_ID_PATTERN)]
+DriftLimit = Annotated[int, Field(strict=True, ge=1_000, le=48_000)]
+TopologyAge = Annotated[int, Field(strict=True, ge=registry.MIN_AGE_SECONDS, le=registry.MAX_AGE_SECONDS)]
+ClientVlan = Annotated[int, Field(strict=True, ge=1, le=4094)]
+ClientMac = Annotated[str, Field(strict=True, min_length=12, max_length=17)]
+PLAN_FIELDS = {"remaining_ms", "started_at", "rows", "selection", "secrets"}
 
-    if set(overview_plan) != {"remaining_ms", "started_at", "rows", "selection", "secrets"}:
-        raise ToolError("The overview requires an authorization-bound plan from the Helper proxy")
-    remaining = overview_plan["remaining_ms"]
+
+class ClientInventoryRow(TypedDict):
+    mac: str
+    locally_administered: bool
+    vendor: NotRequired[str]
+    vendor_source: dict[str, str] | None
+    attachments: list[dict[str, Any]]
+    currently_attached: bool | Literal["unknown"]
+    first_seen_at: str
+    last_seen_at: str | None
+    ips: list[dict[str, Any]]
+    names: list[dict[str, Any]]
+    new: bool | Literal["unknown"]
+    sources: list[dict[str, Any]]
+
+
+class ClientInventoryResult(TypedDict, total=False):
+    ok: bool
+    status: str
+    reason: str
+    selection: dict[str, Any]
+    coverage: list[dict[str, Any]]
+    as_of: str
+    selection_sha256: str
+    offset: int
+    total: int
+    next_offset: int | None
+    returned: int
+    clients: list[ClientInventoryRow]
+    device_output_trust: str
+
+
+def _unpublished(tool: str):
+    function = registry.implementation(tool)
+    if function is None:
+        raise ToolError(f"{tool} is not available in this build")
+    return function
+
+
+async def _planned(ctx: Context | None, plan: dict[str, Any], timeout_seconds: int, function, *arguments,
+                   refusal: str = "This tool requires an authorization-bound plan from the Helper proxy") -> dict[str, Any]:
+    """Run a proxy-planned multi-target call in a worker thread; a cancelled call stops starting reads."""
+    if set(plan) != PLAN_FIELDS:
+        raise ToolError(refusal)
+    remaining = plan["remaining_ms"]
     if type(remaining) is not int or not 0 <= remaining <= timeout_seconds * 1000:
-        raise ToolError("Invalid internal overview time budget")
+        raise ToolError("Invalid internal time budget")
     deadline = time.monotonic() + remaining / 1000
+    return await _cancellable(ctx, function, deadline, plan, *arguments)
+
+
+async def _cancellable(ctx, function, deadline, *arguments):
     cancelled = Event()
-    operation = asyncio.create_task(_triage(ctx, runner.run, overview_plan, cancelled, deadline))
+    operation = asyncio.create_task(_triage(ctx, function, *arguments, cancelled, deadline))
     try:
         return await asyncio.shield(operation)
     except asyncio.CancelledError:
@@ -214,6 +266,137 @@ async def network_overview(
         if not operation.cancelled():
             operation.exception()
         raise
+
+
+@mcp.tool
+async def network_overview(
+    targets: OverviewTargets = Field(default_factory=lambda: None),
+    groups: OverviewGroups = Field(default_factory=lambda: None),
+    limit: OverviewLimit = overview.DEFAULT_LIMIT,
+    after: OverviewAlias = Field(default_factory=lambda: None),
+    timeout_seconds: OverviewTimeout = overview.DEFAULT_TIMEOUT,
+    overview_plan: dict[str, Any] = Field(default_factory=dict),
+    ctx: Context = CurrentContext(),
+    inventory_groups: InventoryGroups = Field(default_factory=lambda: None),
+) -> dict[str, Any]:
+    """Collect a bounded operational snapshot from enrolled Helper targets and groups."""
+    from .overview import runner
+
+    return await _planned(ctx, overview_plan, timeout_seconds, runner.run,
+                          refusal="The overview requires an authorization-bound plan from the Helper proxy")
+
+
+@mcp.tool
+async def history_capture(
+    targets: OverviewTargets = Field(default_factory=lambda: None),
+    groups: OverviewGroups = Field(default_factory=lambda: None),
+    inventory_groups: InventoryGroups = Field(default_factory=lambda: None),
+    kinds: SnapshotKinds = Field(default_factory=lambda: None),
+    managed_switches: ManagedSwitches = Field(default_factory=lambda: None),
+    limit: OverviewLimit = overview.DEFAULT_LIMIT,
+    after: OverviewAlias = Field(default_factory=lambda: None),
+    timeout_seconds: OverviewTimeout = registry.DEFAULT_TIMEOUT_SECONDS,
+    overview_plan: dict[str, Any] = Field(default_factory=dict),
+    ctx: Context = CurrentContext(),
+) -> dict[str, Any]:
+    """Store one snapshot per selected target, table kind and managed switch for later change reports. Reads at most 16 tables per target; unfinished units are listed in pending."""
+    arguments = {"kinds": kinds, "managed_switches": managed_switches}
+    return await _planned(ctx, overview_plan, timeout_seconds, _unpublished("history_capture"), arguments)
+
+
+@mcp.tool
+async def history_changes(
+    since: HistorySince,
+    until: HistoryUntil = Field(default_factory=lambda: None),
+    targets: OverviewTargets = Field(default_factory=lambda: None),
+    groups: OverviewGroups = Field(default_factory=lambda: None),
+    inventory_groups: InventoryGroups = Field(default_factory=lambda: None),
+    kinds: SnapshotKinds = Field(default_factory=lambda: None),
+    selection_sha256: SelectionToken = Field(default_factory=lambda: None),
+    limit: RecordLimit = 100,
+    offset: PageOffset = 0,
+    max_bytes: PageBytes = 16_000,
+    overview_plan: dict[str, Any] = Field(default_factory=dict),
+    ctx: Context = CurrentContext(),
+) -> dict[str, Any]:
+    """Report what changed between stored snapshots since a time (RFC 3339 UTC or 1-9999 m/h/d, at most 90 days). Reads no device. Continue with since=since_at, until=as_of and selection_sha256 of the first page."""
+    # The selection arguments travel along: the page token binds the request, not only the targets it selected.
+    arguments = {"since": since, "until": until, "kinds": kinds, "selection_sha256": selection_sha256,
+                 "limit": limit, "offset": offset, "max_bytes": max_bytes, "targets": targets, "groups": groups,
+                 "inventory_groups": inventory_groups}
+    return await _planned(ctx, overview_plan, registry.MAX_TIMEOUT_SECONDS, _unpublished("history_changes"), arguments)
+
+
+@mcp.tool
+@_refusals
+async def config_backup(target: str, platform: str, auth_context: str = "",
+                        redaction_context: list[str] | None = None) -> dict[str, Any]:
+    """Store one complete redacted configuration capture of an enrolled target as a backup; returns its snapshot ID, not the text."""
+    from .engine import config_backup as capture
+
+    auth = _paged_auth(target, auth_context, redaction_context)
+    deadline = time.monotonic() + registry.CONFIGURATION_CALL_SECONDS
+    return await _cancellable(None, capture, deadline, auth, {"platform": platform}, _unpublished("config_backup"))
+
+
+@mcp.tool
+@_refusals
+def config_drift(target: str, platform: str,
+                 base_snapshot: BackupSnapshot = Field(default_factory=lambda: None),
+                 other_snapshot: BackupSnapshot = Field(default_factory=lambda: None),
+                 offset: PageOffset = 0, limit: DriftLimit = 48_000, auth_context: str = "",
+                 redaction_context: list[str] | None = None) -> dict[str, Any]:
+    """Compare two stored configuration backups of one target: the two newest comparable ones, or both given snapshot IDs. Reads no device."""
+    arguments = {"platform": platform, "base_snapshot": base_snapshot, "other_snapshot": other_snapshot,
+                 "offset": offset, "limit": limit}
+    from . import configuration
+
+    auth = _paged_auth(target, auth_context, redaction_context)
+    for right in ("read", "compare"):
+        configuration.require(auth, platform, right)
+    return _unpublished("config_drift")(auth, arguments)
+
+
+@mcp.tool
+async def topology(
+    targets: OverviewTargets = Field(default_factory=lambda: None),
+    groups: OverviewGroups = Field(default_factory=lambda: None),
+    inventory_groups: InventoryGroups = Field(default_factory=lambda: None),
+    source: Literal[registry.TOPOLOGY_SOURCES] = "snapshot",
+    max_age_seconds: TopologyAge = 3600,
+    limit: OverviewLimit = overview.MAX_TARGETS,
+    timeout_seconds: OverviewTimeout = registry.DEFAULT_TIMEOUT_SECONDS,
+    overview_plan: dict[str, Any] = Field(default_factory=dict),
+    ctx: Context = CurrentContext(),
+) -> dict[str, Any]:
+    """Build the link graph of the selected targets from stored snapshots (source=snapshot, no device reads) or a live read of at most 10 tables per target (source=live)."""
+    arguments = {"source": source, "max_age_seconds": max_age_seconds}
+    # A snapshot graph reads only the store; the proxy bounds it like the other store-backed calls.
+    budget = timeout_seconds if source == "live" else registry.MAX_TIMEOUT_SECONDS
+    return await _planned(ctx, overview_plan, budget, _unpublished("topology"), arguments)
+
+
+@mcp.tool
+async def client_inventory(
+    targets: OverviewTargets = Field(default_factory=lambda: None),
+    groups: OverviewGroups = Field(default_factory=lambda: None),
+    inventory_groups: InventoryGroups = Field(default_factory=lambda: None),
+    new_since: HistorySince = Field(default_factory=lambda: None),
+    vlan_id: ClientVlan = Field(default_factory=lambda: None),
+    mac: ClientMac = Field(default_factory=lambda: None),
+    as_of: HistoryUntil = Field(default_factory=lambda: None),
+    selection_sha256: SelectionToken = Field(default_factory=lambda: None),
+    limit: RecordLimit = 100,
+    offset: PageOffset = 0,
+    max_bytes: PageBytes = 16_000,
+    overview_plan: dict[str, Any] = Field(default_factory=dict),
+    ctx: Context = CurrentContext(),
+) -> ClientInventoryResult:
+    """List the clients seen in stored MAC, neighbor, lease and Wi-Fi snapshots of the selected targets. Reads no device."""
+    arguments = {"new_since": new_since, "vlan_id": vlan_id, "mac": mac, "limit": limit, "offset": offset,
+                 "max_bytes": max_bytes, "as_of": as_of, "selection_sha256": selection_sha256,
+                 "targets": targets, "groups": groups, "inventory_groups": inventory_groups}
+    return await _planned(ctx, overview_plan, registry.MAX_TIMEOUT_SECONDS, _unpublished("client_inventory"), arguments)
 
 
 @mcp.tool
@@ -644,12 +827,17 @@ def switch_read(target: str, table: SwitchTable, vlan_id: str | None = None,
     Unsupported catalogue coverage is explicit.
     FortiOS local interface/LLDP tables need no serial; local MAC reads use enrolled software switches
     or report not_applicable. For MAC/LLDP/interface, managed_switch selects an enrolled FortiSwitch serial.
+    FortiOS dhcp_binding reads leases on enrolled local interfaces. Interface selects one enrolled interface,
+    and MAC and IPv4 filters are applied to the returned bindings.
     FortiSwitch interface_errors and port_vlan require that serial.
     FortiGate itself (no managed_switch): interface filters the physical table by name; bgp_peer and ospf_neighbor
     read the local routing protocols (bgp_peer and route accept address_family=ipv6; route without ip is the whole
     IPv6 table); lag and interface_errors need interface (an enrolled aggregate / interface); stp_port reads the STP
     state of hardware switch ports (empty when none is reported).
-    FortiSwitch interface/errors optionally select an enrolled managed_switch_ports port; VLANs are configuration.
+    FortiSwitch interface/errors optionally select an enrolled managed_switch_ports port; port_vlan is configuration.
+    With a managed_switch serial, stp_port and stp_bridge read the CST, lag reads up to eight serial-bound
+    trunks, and transceiver reads the qualified module summary. Unavailable operational VLAN or optics evidence
+    is reported as source_limit.
     interface_errors counters are cumulative. A complete read with records has counter_baseline (null with warning
     counter_baseline_too_large when too large); pass it unchanged as baseline in a
     later call with the same target, profile, interface selection and, for a managed FortiSwitch, the same
@@ -688,6 +876,11 @@ def locate_endpoint(targets: LocateTargets, endpoint: str, auth_context: str = "
 
 def main() -> None:
     mcp.run(show_banner=False)
+
+
+# A new tool is served only with its implementation; until then it is neither listed nor callable.
+if registry.unpublished():
+    mcp.disable(names=set(registry.unpublished()), components={"tool"})
 
 
 

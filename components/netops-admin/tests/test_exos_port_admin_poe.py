@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from legacy_cycle import legacy_cycle
 from conftest import request_bytes
 from enrollment_helpers import certify
 from fake_exos import FIRMWARE, FakeExos, fixture
@@ -325,20 +326,18 @@ def test_enabling_an_enabled_port_changes_nothing():
     assert caught.value.reasons == ["update changes nothing"]
 
 
-def test_admin_state_on_untested_firmware_is_planned_with_a_warning():
-    # STARTUP-1 (A5): other firmware is not refused, the plan warns
+def test_admin_state_on_untested_firmware_is_planned_without_a_warning():
+    # STARTUP-1 (A5): other firmware is not refused; the status stays internal in firmware_support
     text = FakeExos().snapshot().encode()
     plan = engine.build_plan("exos", text, port_request(), firmware="33.7.2")
     assert plan["commands"] == ["disable ports 10"] and plan["inverse"] == ["enable ports 10"]
     support = plan["firmware_support"]
     assert support["status"] == "untested" and support["device_version"] == "33.7.2"
-    assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14"] and "port admin state" in support["message"]
-    assert plan["prechecks"][0].startswith("firmware 33.7.2 is not among the tested versions")
+    assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14"] and support["message"] is None
     tested_plan = engine.build_plan("exos", text, port_request(), firmware=FIRMWARE)
     assert tested_plan["firmware_support"]["status"] == "tested"
-    # The measurement is claimed for the profile and its documented variants, not for the variant of this request
-    assert tested_plan["prechecks"][0] == ("profile measured on firmware 33.7.1.6; the measurement covers the variants"
-                                           " documented for this profile, not every variant of the request")
+    assert plan["prechecks"] == tested_plan["prechecks"]
+    assert not any("tested versions" in check for check in plan["prechecks"])
     assert not any("is measured for this profile" in check for check in tested_plan["prechecks"])
     # the display string keeps the tested scope of the ports profile, 33.6.1.14 included
     display = engine.build_plan("exos", text, parse_request(request_bytes(
@@ -347,7 +346,7 @@ def test_admin_state_on_untested_firmware_is_planned_with_a_warning():
     assert display["firmware_support"]["status"] == "tested"
 
 
-def test_admin_state_on_untested_firmware_is_confirmed_with_the_warning(tmp_path):
+def test_admin_state_on_untested_firmware_is_confirmed(tmp_path):
     device = FakeExos()
     device.firmware = "33.7.2"
     runtime = make_runtime(tmp_path, device, firmware=device.firmware)
@@ -396,8 +395,10 @@ def test_prediction_places_the_lines_where_the_switch_prints_them():
     after = prediction.snapshot_after(text, plan)
     assert exos.Snapshot(after, FIRMWARE).entries("ports")["10"].attributes["admin-state"] == "disabled"
     cycle = engine.build_plan("exos", text.encode(), cycle_request(), firmware=FIRMWARE, ports=INVENTORY)
-    after = prediction.snapshot_after(text, cycle)
-    poe = exos.Snapshot(after, FIRMWARE)
+    assert prediction.snapshot_after(text, cycle) == text
+    permanent = parse_request(request_bytes(table="inline-power", op="update", key="10", changes={"admin-state": "disabled"}))
+    plan = engine.build_plan("exos", text.encode(), permanent, firmware=FIRMWARE, ports=INVENTORY)
+    poe = exos.Snapshot(prediction.snapshot_after(text, plan), FIRMWARE)
     assert poe.entries("inline-power")["10"].attributes == {"admin-state": "disabled"}
     assert [command.module for command in poe.commands if command.text.startswith("disable inline-power")] == ["poe"]
 
@@ -569,7 +570,7 @@ def test_protected_port_is_refused(tmp_path):
 # ---- PoE cycle ----------------------------------------------------------------------------------------
 
 
-def test_poe_cycle_preview_reads_the_state_and_changes_nothing(tmp_path):
+def test_poe_cycle_preview_reads_the_state_and_changes_nothing(legacy_cycle, tmp_path):
     device = FakeExos()
     result = exos_poe.preview(poe_runtime(tmp_path, device), "sw", cycle_request())
     assert result["result"] == "ready", result
@@ -579,7 +580,7 @@ def test_poe_cycle_preview_reads_the_state_and_changes_nothing(tmp_path):
     assert device.applied_blocks == []
 
 
-def test_poe_cycle_is_confirmed_with_the_configuration_unchanged(tmp_path):
+def test_poe_cycle_is_confirmed_with_the_configuration_unchanged(legacy_cycle, tmp_path):
     device = FakeExos()
     before = device.snapshot()
     runtime = poe_runtime(tmp_path, device)
@@ -602,7 +603,7 @@ def test_poe_cycle_is_confirmed_with_the_configuration_unchanged(tmp_path):
     assert events[-1]["event"] == "result" and events[-1]["result"] == "confirmed"
 
 
-def test_powered_device_is_waited_for(tmp_path):
+def test_powered_device_is_waited_for(legacy_cycle, tmp_path):
     device = FakeExos()
     device.powered_devices.add("10")
     record = approved_cycle(exos_poe, poe_runtime(tmp_path, device), "sw", cycle_request())
@@ -610,7 +611,7 @@ def test_powered_device_is_waited_for(tmp_path):
     assert record["poe"]["before"]["state"] == "delivering" and record["poe"]["after"]["state"] == "delivering"
 
 
-def test_powered_device_that_does_not_return_is_reported(tmp_path):
+def test_powered_device_that_does_not_return_is_reported(legacy_cycle, tmp_path):
     device = FakeExos()
     device.powered_devices.add("10")
 
@@ -625,7 +626,7 @@ def test_powered_device_that_does_not_return_is_reported(tmp_path):
     assert not device.poe_disabled and clean(device)
 
 
-def test_power_that_stays_off_is_settled_by_the_safeguard(tmp_path):
+def test_power_that_stays_off_is_settled_by_the_safeguard(legacy_cycle, tmp_path):
     device = FakeExos()
 
     def stick(fake, steps):
@@ -638,7 +639,7 @@ def test_power_that_stays_off_is_settled_by_the_safeguard(tmp_path):
     assert not device.poe_disabled and clean(device)
 
 
-def test_lost_readback_during_the_cycle_is_reverted_by_the_safeguard(tmp_path):
+def test_lost_readback_during_the_cycle_is_reverted_by_the_safeguard(legacy_cycle, tmp_path):
     device = FakeExos()
 
     def lose_check_account(fake, steps):
@@ -652,7 +653,7 @@ def test_lost_readback_during_the_cycle_is_reverted_by_the_safeguard(tmp_path):
     assert ["enable inline-power ports 10"] not in plain_blocks(device)
 
 
-def test_failed_enable_is_left_to_the_safeguard(tmp_path):
+def test_failed_enable_is_left_to_the_safeguard(legacy_cycle, tmp_path):
     device = FakeExos()
     device.on_apply = lambda fake, steps: setattr(fake, "fail_at_line",
                                                   1 if steps == ["enable inline-power ports 10"] else None)
@@ -662,7 +663,7 @@ def test_failed_enable_is_left_to_the_safeguard(tmp_path):
     assert not device.poe_disabled and not device.poe_off and clean(device)
 
 
-def test_poe_cycle_on_a_port_without_poe_is_refused(tmp_path):
+def test_poe_cycle_on_a_port_without_poe_is_refused(legacy_cycle, tmp_path):
     device = FakeExos()
     runtime = poe_runtime(tmp_path, device)
     result = exos_poe.preview(runtime, "sw", cycle_request(port="13"))
@@ -673,7 +674,7 @@ def test_poe_cycle_on_a_port_without_poe_is_refused(tmp_path):
     assert device.applied_blocks == []
 
 
-def test_port_without_poe_gives_its_code_with_the_measured_exit_status(tmp_path):
+def test_port_without_poe_gives_its_code_with_the_measured_exit_status(legacy_cycle, tmp_path):
     device = FakeExos()
     for name, port in (("x435__27-ip-nopoe.out", "9"), ("x440__27-ip-nopoe.out", "13")):
         measured = fixture(name)
@@ -698,7 +699,7 @@ def test_port_without_poe_gives_its_code_with_the_measured_exit_status(tmp_path)
     (254, "Port 13 is not inline-power capable\n"),
     (1, ""),
 ])
-def test_other_failed_inline_power_queries_stay_refused_without_the_poe_code(tmp_path, rc, text):
+def test_other_failed_inline_power_queries_stay_refused_without_the_poe_code(legacy_cycle, tmp_path, rc, text):
     device = FakeExos()
     device.query_status = lambda command: (rc, text)
     result = exos_poe.preview(poe_runtime(tmp_path, device), "sw", cycle_request(port="13"))
@@ -706,7 +707,7 @@ def test_other_failed_inline_power_queries_stay_refused_without_the_poe_code(tmp
     assert device.applied_blocks == []
 
 
-def test_poe_cycle_on_a_switch_without_poe_is_refused(tmp_path):
+def test_poe_cycle_on_a_switch_without_poe_is_refused(legacy_cycle, tmp_path):
     device = FakeExos()
     device.poe_ports = set()
     original = device.query_status
@@ -716,7 +717,7 @@ def test_poe_cycle_on_a_switch_without_poe_is_refused(tmp_path):
     assert result["reason_codes"] == ["poe_unsupported"]
 
 
-def test_poe_cycle_on_disabled_inline_power_is_refused(tmp_path):
+def test_poe_cycle_on_disabled_inline_power_is_refused(legacy_cycle, tmp_path):
     device = FakeExos()
     device.poe_disabled.add("10")
     device.poe_off.add("10")
@@ -729,7 +730,7 @@ def test_poe_cycle_on_disabled_inline_power_is_refused(tmp_path):
     assert result["reason_codes"] == ["poe_disabled"]
 
 
-def test_poe_cycle_has_no_undo(tmp_path):
+def test_poe_cycle_has_no_undo(legacy_cycle, tmp_path):
     device = FakeExos()
     runtime = poe_runtime(tmp_path, device)
     record = approved_cycle(exos_poe, runtime, "sw", cycle_request())
@@ -740,7 +741,7 @@ def test_poe_cycle_has_no_undo(tmp_path):
     assert len(plain_blocks(device)) == 3
 
 
-def test_poe_cycle_counts_against_the_change_budget(tmp_path):
+def test_poe_cycle_counts_against_the_change_budget(legacy_cycle, tmp_path):
     device = FakeExos()
     runtime = poe_runtime(tmp_path, device, limits=dict(DEFAULT_LIMITS, changes_per_device_per_hour=1))
     assert approved_cycle(exos_poe, runtime, "sw", cycle_request())["result"] == "confirmed"
@@ -749,7 +750,7 @@ def test_poe_cycle_counts_against_the_change_budget(tmp_path):
     assert caught.value.reason_codes == ["budget_exhausted"]
 
 
-def test_poe_cycle_needs_enrollment(tmp_path):
+def test_poe_cycle_needs_enrollment(legacy_cycle, tmp_path):
     device = FakeExos()
     runtime = poe_runtime(tmp_path, device)
     runtime.store.clear_enrollment("sw")
@@ -759,7 +760,7 @@ def test_poe_cycle_needs_enrollment(tmp_path):
     assert device.applied_blocks == []
 
 
-def test_repeated_request_id_returns_the_cycle_without_running_it_again(tmp_path):
+def test_repeated_request_id_returns_the_cycle_without_running_it_again(legacy_cycle, tmp_path):
     device = FakeExos()
     runtime = poe_runtime(tmp_path, device)
     first = approved_cycle(exos_poe, runtime, "sw", cycle_request())
@@ -767,7 +768,7 @@ def test_repeated_request_id_returns_the_cycle_without_running_it_again(tmp_path
     assert again["change_id"] == first["change_id"] and len(plain_blocks(device)) == 3
 
 
-def test_interrupted_cycle_is_settled_by_recover(tmp_path):
+def test_interrupted_cycle_is_settled_by_recover(legacy_cycle, tmp_path):
     device = FakeExos()
 
     class Interrupted(BaseException):
@@ -788,7 +789,7 @@ def test_interrupted_cycle_is_settled_by_recover(tmp_path):
     assert not device.poe_disabled and not device.poe_off and clean(device)
 
 
-# ---- 1.0.10 B2: safeguard margin of the cycle ----------------------------------------------------------
+# ---- safeguard margin of the cycle ----------------------------------------------------------
 
 
 def test_cycle_budget_is_the_measured_reads_on_top_of_the_waits():
@@ -801,7 +802,7 @@ def test_cycle_budget_is_the_measured_reads_on_top_of_the_waits():
 @pytest.mark.parametrize(("safeguard", "margin", "admitted"), [
     (180, 45, False), (220, 45, False), (221, 45, True), (190, 15, False), (191, 15, True),
 ])
-def test_cycle_without_margin_is_refused_before_any_read_or_write(tmp_path, safeguard, margin, admitted):
+def test_cycle_without_margin_is_refused_before_any_read_or_write(legacy_cycle, tmp_path, safeguard, margin, admitted):
     device = FakeExos()
     runtime = make_runtime(tmp_path, device, safeguard_seconds=safeguard, confirm_margin_seconds=margin)
     if admitted:
@@ -831,7 +832,7 @@ def _slow_install(monkeypatch, device, seconds):
     monkeypatch.setattr(exec_exos, "install_safeguard", install)
 
 
-def test_cycle_is_refused_on_the_switch_clock_before_power_is_touched(tmp_path, monkeypatch):
+def test_cycle_is_refused_on_the_switch_clock_before_power_is_touched(legacy_cycle, tmp_path, monkeypatch):
     device = FakeExos()
     before = device.snapshot()
     _slow_install(monkeypatch, device, 30)
@@ -849,7 +850,7 @@ def test_cycle_is_refused_on_the_switch_clock_before_power_is_touched(tmp_path, 
     assert runtime.store.blocked("sw") is None
 
 
-def test_enough_time_left_on_the_switch_clock_runs_the_cycle(tmp_path, monkeypatch):
+def test_enough_time_left_on_the_switch_clock_runs_the_cycle(legacy_cycle, tmp_path, monkeypatch):
     device = FakeExos()
     _slow_install(monkeypatch, device, 15)
     record = approved_cycle(exos_poe, poe_runtime(tmp_path, device), "sw", cycle_request())
@@ -859,7 +860,7 @@ def test_enough_time_left_on_the_switch_clock_runs_the_cycle(tmp_path, monkeypat
     assert not device.history
 
 
-def test_unreadable_clock_refuses_the_cycle_and_removes_the_safeguard(tmp_path, monkeypatch):
+def test_unreadable_clock_refuses_the_cycle_and_removes_the_safeguard(legacy_cycle, tmp_path, monkeypatch):
     device = FakeExos()
     original = exec_exos.clock
     calls = []
@@ -877,7 +878,7 @@ def test_unreadable_clock_refuses_the_cycle_and_removes_the_safeguard(tmp_path, 
     assert "change_start" not in steps(record) and not device.poe_off and clean(device)
 
 
-# ---- 1.0.10 B2: recover of a cycle interrupted after confirm_start -------------------------------------
+# ---- recover of a cycle interrupted after confirm_start -------------------------------------
 
 
 class Interrupted(BaseException):
@@ -903,7 +904,7 @@ def _interrupted_after_confirm_start(tmp_path, port="8"):
     return device, runtime
 
 
-def test_recover_confirms_a_proven_cycle_and_removes_the_safeguard(tmp_path):
+def test_recover_confirms_a_proven_cycle_and_removes_the_safeguard(legacy_cycle, tmp_path):
     device, runtime = _interrupted_after_confirm_start(tmp_path)
     # measured on X435 port 8 after the cycle (verification, A6): Configured Admin State enabled, searching
     device.poe_detail_measured["8"] = fixture("x435__A6-ip-detail-post.out")
@@ -921,7 +922,7 @@ def test_recover_confirms_a_proven_cycle_and_removes_the_safeguard(tmp_path):
 
 
 @pytest.mark.parametrize("measured", ["x435__57-ip-detail-en.out", "x435__52-ip-detail-dis.out"])
-def test_recover_without_fresh_proof_lets_the_safeguard_restore_power(tmp_path, measured):
+def test_recover_without_fresh_proof_lets_the_safeguard_restore_power(legacy_cycle, tmp_path, measured):
     device, runtime = _interrupted_after_confirm_start(tmp_path)
     # measured on X435 port 8: 57 right after the enable (enabled, power still disabled), 52 after the disable
     device.poe_detail_measured["8"] = fixture(measured)
@@ -934,7 +935,7 @@ def test_recover_without_fresh_proof_lets_the_safeguard_restore_power(tmp_path, 
     assert clean(device) and not device.poe_disabled and not device.poe_off
 
 
-def test_recover_with_an_unreadable_check_account_does_not_claim_the_cycle(tmp_path):
+def test_recover_with_an_unreadable_check_account_does_not_claim_the_cycle(legacy_cycle, tmp_path):
     device, runtime = _interrupted_after_confirm_start(tmp_path)
     device.check_unreadable = True
     settled = execute.recover(runtime, "sw")
@@ -944,7 +945,7 @@ def test_recover_with_an_unreadable_check_account_does_not_claim_the_cycle(tmp_p
     assert device.history and clean(device)
 
 
-def test_recover_without_the_journaled_off_and_on_does_not_claim_the_cycle(tmp_path):
+def test_recover_without_the_journaled_off_and_on_does_not_claim_the_cycle(legacy_cycle, tmp_path):
     device, runtime = _interrupted_after_confirm_start(tmp_path)
     record = runtime.store.running("sw")[0]
     record["steps"] = [step for step in record["steps"] if step["step"] != "poe_off_observed"]
@@ -956,7 +957,7 @@ def test_recover_without_the_journaled_off_and_on_does_not_claim_the_cycle(tmp_p
     assert device.history and clean(device)
 
 
-def test_recover_of_a_cycle_whose_safeguard_is_absent_is_unchanged(tmp_path):
+def test_recover_of_a_cycle_whose_safeguard_is_absent_is_unchanged(legacy_cycle, tmp_path):
     device = FakeExos()
 
     def interrupt(fake, block):
@@ -984,7 +985,7 @@ def test_inline_power_profile_updates_admin_state():
     loaded = profiles.load_profiles()[("exos", "inline-power")]
     assert loaded.action is None and loaded.exact_versions and loaded.versions == ("33.7.1.6",)
     assert loaded.measured and not loaded.provisional
-    assert "delivering" in loaded.rollback_evidence and "reset inline-power" in loaded.rollback_evidence
+    assert "powered device" in loaded.rollback_evidence and "reset inline-power" in loaded.rollback_evidence
     # An untested firmware version (assembled to avoid an IPv4-shaped literal) finds the profile and is reported
     untested = "33.7." + "1.7"
     assert profiles.find_profile("exos", "inline-power", untested).versions == loaded.versions
@@ -998,13 +999,13 @@ def test_inline_power_profile_updates_admin_state():
 
 def test_doctor_lists_the_cycle_as_its_own_operation():
     operations = readiness._operations("exos", FIRMWARE)
-    assert operations["poe-cycle"] == "poe-cycle" and operations["inline-power"] == operations["ports"] == "update"
-    assert readiness._operations("exos", "33.6.1.14")["poe-cycle"] == "poe-cycle (untested on 33.6.1.14)"
+    assert operations["poe-cycle"] == "poe-cycle (one-shot, without a safeguard)" and operations["inline-power"] == operations["ports"] == "update"
+    assert readiness._operations("exos", "33.6.1.14")["poe-cycle"] == "poe-cycle (one-shot, without a safeguard)"
     assert readiness._operations("exos", "33.6.1.14")["ports"] == "update"
     assert readiness._firmware_support("exos", "33.6.1.14")["inline-power"]["status"] == "untested"
 
 
-def test_cli_poe_cycle_preview_and_apply(monkeypatch, tmp_path, capsys):
+def test_cli_poe_cycle_preview_and_apply(legacy_cycle, monkeypatch, tmp_path, capsys):
     from netops_admin import cli, config
 
     device = FakeExos()

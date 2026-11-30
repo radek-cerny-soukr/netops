@@ -1,4 +1,4 @@
-"""1.0.12 IOS-STATIC-ROUTING (IOS-M025 static routes, IOS-M026 L3 interfaces) on IOS over real anonymised answers.
+"""Ios static routing (IOS-M025 static routes, IOS-M026 L3 interfaces) on IOS over real anonymised answers.
 
 The fixtures (fixtures/ios_ios_static_routing, PROVENANCE.md) were captured in GNS3 on Cisco IOSv 15.9(3)M12
 and Cisco IOSvL2 15.2(20200924:215240) by independent CLI sessions of the write account and
@@ -180,7 +180,7 @@ def test_ios_profiles_are_measured_on_both_images():
     for table in ("static-route", "l3-interface"):
         profile = loaded[("ios", table)]
         assert profile.versions == ("15.9(3)M12", "15.2(20200924:215240)") and profile.ops == ("create", "update", "delete")
-        assert "IOSv 15.9(3)M12" in profile.rollback_evidence
+        assert "revert timer" in profile.rollback_evidence and "IOSv" not in profile.rollback_evidence
     pattern = loaded[("ios", "l3-interface")].key_pattern
     assert all(pattern.fullmatch(key) for key in ("Vlan900", "Vlan4094", "Loopback900", "GigabitEthernet0/3.900"))
     assert not any(pattern.fullmatch(key) for key in ("Vlan0", "Vlan4095", "GigabitEthernet0/3", "Port-channel1"))

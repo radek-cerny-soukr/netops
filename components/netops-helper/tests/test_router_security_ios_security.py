@@ -293,14 +293,14 @@ def test_scoped_parameters_are_authorized_before_transport(ios, arguments, query
     assert reply.get("error") and not calls, reply
 
 
-def test_untested_ios_warns_but_reads(ios):
+def test_untested_ios_reads(ios):
     call, calls = ios
     query, command = "ipv4_access_lists", "show ip access-lists"
     reply = call("ssh_read", {"platform": PROFILE, "query": query}, enabled=[query], command=command,
                  text=(DOCS / "acl4.out").read_text(), version=VERSION.replace("15.9(3)M12", "15.9(3)M99"))
     assert calls == ["show version", command]
     assert reply["status"] == "ok" and reply["firmware_support"]["status"] == "untested"
-    assert any(entry["code"] == "firmware_untested" for entry in reply["warnings"])
+    assert 'firmware_untested' not in [w.get('code') for w in reply.get('warnings', ()) if isinstance(w, dict)]
 
 
 

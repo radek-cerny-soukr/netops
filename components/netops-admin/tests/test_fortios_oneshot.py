@@ -1,0 +1,1096 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from copy import deepcopy
+from dataclasses import replace
+from datetime import datetime, timezone
+import hashlib
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import re
+import socket
+import time
+from threading import Event, Lock
+from types import SimpleNamespace
+
+import pytest
+
+from fake_fortios import FakeFortiOS
+from test_execute import SECRET, audit_lines, make_runtime, request as fortios_address_request, steps
+from test_mcp_server import arguments, call, mcp_server
+
+from netops_admin.access import AccessError, DeviceAccess
+from netops_admin.errors import StateUnreadable
+from netops_admin import access as transport
+from netops_admin import audit_gate, enrollment, engine, exec_fortios, execute, fortios, fortios_redact, oneshot, readiness
+from netops_admin.config import Notify
+from netops_admin.errors import Rejected
+from netops_auditor.management import load_policy
+from netops_core.session import SessionError, _FortinetSession, _fortinet_prompt
+
+
+CAPTURES = Path(__file__).parent / "fixtures" / "fortios_oneshot"
+
+
+def _unqualified(preview):
+    """Admin 1.0.14 shows no qualification notice (live verification or automated tests only) in a preview."""
+    return not any("live verification" in check or "automated tests only" in check or "tested versions" in check
+                   for check in preview["prechecks"])
+
+
+def capture(name):
+    return (CAPTURES / f"{name}.txt").read_text()
+
+
+class Switch(FakeFortiOS):
+    def __init__(self, data):
+        super().__init__()
+        self.data = data
+        self.model = "fg60" if data == "fg60" else "fg80"
+        self.config = capture(data + "-config")
+        self.firmware = re.search(r" v([\d.]+),build(\d+)", capture(self.model + "-version")).groups()
+        self.serial = re.search(r'edit "(S\w+)"', self.config)[1]
+        self.port = "port5" if data == "fg80-spare" else "port3"
+        self.key = f"{self.serial}:{self.port}"
+        self.admin = "up"
+        self.write_fault = None
+        self.diagnostic_lost = False
+        self.ap_is_bridge = True
+        self.ap_neighbor = None
+        self.managed_aps = ""
+        self.power = []
+        self.reset_dialog = False
+        self.reset_effect = "power"
+        self.lldp_samples = []
+        self.restore_link = True
+        self.power_loss = capture("fg80-searching").replace("S224EPTF00000001", "S224EPTF00000002")
+        self.powered = capture("fg80-powered")
+        self.status = capture({"fg60": "fg60-port", "fg80-spare": "fg80-spare-port",
+                               "fg80-poe": "fg80-active-port"}[data])
+
+    def port_config(self):
+        if self.admin == "up":
+            return self.config
+        marker = f'            edit "{self.port}"\n'
+        return self.config.replace(marker, marker + "                set status down\n")
+
+    def snapshot(self):
+        config = super().snapshot()
+        if self.model == "fg80":
+            config = config.replace("FGT60F-", "FGT80F-", 1)
+        return config + self.port_config()
+
+    def query(self, command):
+        assert "api-user" not in command and "show system global" != command
+        return super().query(command)
+
+    def check_query(self, command):
+        if command == f"show {fortios.MANAGED_SWITCH} {self.serial}":
+            return self.port_config()
+        prefix = exec_fortios.SWITCH_INFO
+        if command == f"{prefix} status":
+            version = ("FortiSwitch-108E v7.4.9,build0946" if self.model == "fg60"
+                       else "FortiSwitch-224E-POE v8.0.1,build0069")
+            return f"Managed Switch : {self.serial}  0\nVersion: {version}\nSerial-Number: {self.serial}\n"
+        if command == f"{prefix} port-stats {self.serial} {self.port}":
+            if self.diagnostic_lost:
+                return "Permission denied"
+            if self.admin == "down":
+                return self.status.replace("SW Admin up", "SW Admin down").replace(
+                    "line protocol is up", "line protocol is down")
+            if not self.restore_link and self.applied_blocks:
+                return self.status.replace("line protocol is up", "line protocol is down")
+            return self.status
+        if command == f"{prefix} trunk status {self.serial}":
+            return capture(self.data + "-trunk")
+        if command == f"{prefix} mac-table {self.serial}":
+            return capture(self.data + "-mac")
+        if command == f"{prefix} lldp neighbors-summary {self.serial}":
+            if self.lldp_samples:
+                return self.lldp_samples.pop(0)
+            text = capture("fg80-poe-lldp")
+            if self.ap_neighbor is not None:
+                name, port_id = self.ap_neighbor
+                text = text.replace("port3     Up     endpoint  120   BRWS    -         peer-port",
+                                    f"port3     Up     {name}  120   BRWS    -         {port_id}")
+            return text if self.ap_is_bridge else text.replace("BRWS", "WS  ")
+        if command == "get wireless-controller wtp-status":
+            return self.managed_aps
+        if command == f"{prefix} poe detail {self.serial} {self.port}":
+            if self.model == "fg60":
+                return capture("fg60-no-poe")
+            return self.power.pop(0) if self.power else self.powered
+        raise AssertionError(command)
+
+    def _run(self, lines, automatic=False):
+        assert not automatic
+        if lines == [fortios.switch_poe_reset(self.key)]:
+            self.power = [self.power_loss, self.powered]
+            return 1
+        assert lines[0] == "config " + fortios.MANAGED_SWITCH
+        self.admin = next(line.split()[-1] for line in lines if "set status " in line)
+        if self.admin == self.write_fault:
+            self.admin = "down"
+            raise ConnectionError("simulated failure on the wire")
+        return len(lines)
+
+
+def runtime_for(tmp_path, switch):
+    runtime = make_runtime(tmp_path, switch)
+    start = switch.clock
+    runtime.monotonic = lambda: (switch.clock - start).total_seconds()
+    return runtime
+
+
+def prepare(runtime, switch, action):
+    request = exec_fortios.request(action, "lab", switch.key, "test " + SECRET, SECRET, "oneshot-test-1",
+                                   switch.key if switch.data == "fg80-poe" else None)
+    preview = exec_fortios.preview(runtime, "lab", action, request)
+    assert preview["result"] == "ready", preview
+    return request, preview
+
+
+def apply(runtime, action, request, preview):
+    return exec_fortios.apply(runtime, "lab", action, request, expected_plan_sha256=preview["plan_sha256"])
+
+
+@pytest.mark.parametrize("action", ["port-bounce", "poe-cycle"])
+def test_loaded_fortios_policy_protects_the_qualified_switch_port(tmp_path, action):
+    switch = Switch("fg80-poe")
+    switch.ap_is_bridge = False
+    runtime = runtime_for(tmp_path, switch)
+    request, approved = prepare(runtime, switch, action)
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps({"version": 1, "platform": "fortios", "protected_ports": [switch.key.swapcase()]}))
+    runtime.config.devices["lab"] = replace(runtime.config.devices["lab"], audit_policy=load_policy(path, "fortios"))
+
+    preview = exec_fortios.preview(runtime, "lab", action, request)
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_protected"]
+    with pytest.raises(Rejected) as refused:
+        apply(runtime, action, request, approved)
+    assert refused.value.reason_codes == ["port_protected"]
+    assert not switch.applied_blocks and not runtime.store.records()
+
+
+@pytest.mark.parametrize("data", ["fg60", "fg80-spare"])
+def test_real_capture_bounce_through_mcp(tmp_path, monkeypatch, data):
+    switch = Switch(data)
+    runtime = runtime_for(tmp_path, switch)
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    args = arguments(table="port-bounce", key=switch.key, op="update", changes={"status": "down"},
+                     reason="test " + SECRET, user_request=SECRET)
+    preview = call("admin_preview", args)
+    assert preview["result"] == "ready", preview
+    assert preview["oneshot"]["primitive"] == "off-on"
+    assert preview["oneshot"]["criteria"]["pause_seconds"] == 2
+    assert preview["inverse_commands"] == 0 and preview["safeguard_seconds"] is None
+    assert preview["predicted"]["before"] == preview["predicted"]["after"]
+    assert _unqualified(preview)
+    assert "without a safeguard" in readiness._operations("fortios", preview["firmware"])["port-bounce"]
+    assert call("admin_apply", args)["reason_codes"] == ["plan_changed"]
+    before = switch.snapshot()
+    result = call("admin_apply", {**args, "expected_plan_sha256": preview["plan_sha256"]})
+    assert result["result"] == "confirmed", result
+    assert result["readback"]["after"] == {"admin": "up", "link": "down"}
+    assert switch.snapshot() == before
+    assert switch.applied_blocks == [item["commands"] for item in preview["oneshot"]["steps"]]
+    assert result["steps"][1:] == [
+        "change_start", "off_sending", "off_sent", "off_observed", "on_sending",
+        "on_sent", "on_observed", "postcheck_passed",
+    ]
+    assert audit_lines(tmp_path)[0]["safeguard"] is None
+    assert SECRET not in str(result) + str(runtime.store.records()) + str(audit_lines(tmp_path))
+    with pytest.raises(Rejected) as refused:
+        execute.preview_undo(runtime, result["change_id"], "Undo")
+    assert refused.value.reason_codes == ["undo_not_applicable"]
+
+
+@pytest.mark.parametrize("case, replies, failure", [
+    ("disconnected", ["down"], None),
+    ("delayed", ["up", "up", "up", "down"], None),
+    ("incomplete", ["incomplete"], "unreadable"),
+    ("wrong-port", ["wrong-port"], "unreadable"),
+    ("unchanged", ["up"], "not_observed"),
+])
+def test_bounce_observes_scoped_fortilink_samples(tmp_path, monkeypatch, case, replies, failure):
+    switch = Switch("fg80-spare")
+    switch.port = "port24"
+    switch.key = f"{switch.serial}:{switch.port}"
+    switch.status = (CAPTURES / "bounce-port24-up.out").read_text()
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    assert preview["oneshot"]["criteria"]["off_seconds"] == 20
+    read = switch.check_query
+    answers = iter(replies)
+
+    def query(command):
+        if command == f"{exec_fortios.SWITCH_INFO} port-stats {switch.serial} {switch.port}" and len(switch.applied_blocks) == 1:
+            reply = next(answers, replies[-1])
+            if case == "delayed" and reply == "up":
+                switch.advance(3)
+            return (CAPTURES / f"bounce-port24-{reply}.out").read_text()
+        return read(command)
+
+    monkeypatch.setattr(switch, "check_query", query)
+    result = apply(runtime, "port-bounce", request, preview)
+    cycle = result["cycle"]
+    samples = cycle["samples"]["down"]
+    assert switch.applied_blocks == [step["commands"] for step in preview["oneshot"]["steps"]]
+    assert cycle["before"] == cycle["after"] == {"admin": "up", "link": "down"}
+    assert cycle["samples"]["after"] == [
+        {"elapsed_ms": 0, "admin": "up", "link": "down", "outcome": "accepted"},
+    ]
+    assert runtime.store.operation(result["change_id"])["cycle"] == cycle
+    if failure is None:
+        assert result["result"] == "confirmed"
+        assert cycle["down"] == {"admin": "down", "link": "down"}
+        assert all(sample["admin"] == "up" and sample["link"] == "down" and sample["outcome"] == "not_matched"
+                   for sample in samples[:-1])
+        assert samples[-1] == {"elapsed_ms": 12_000 if case == "delayed" else 0,
+                               "admin": "down", "link": "down", "outcome": "accepted"}
+        assert len(samples) == len(replies)
+    else:
+        assert result["result"] == "unknown"
+        assert result["reason_codes"] == ["action_effect_unverified"]
+        assert cycle["phase_failures"] == {"down": failure}
+        assert "down" not in cycle
+        assert len(samples) == 20
+        for second, sample in enumerate(samples):
+            assert sample == ({"elapsed_ms": second * 1000, "admin": None, "link": None, "outcome": "unreadable"}
+                              if failure == "unreadable" else
+                              {"elapsed_ms": second * 1000, "admin": "up", "link": "down", "outcome": "not_matched"})
+        message = "Shutdown readback unreadable." if failure == "unreadable" else "Shutdown state not observed."
+        assert result["reason"].startswith(message)
+    assert switch.serial not in str(cycle) and "00:00:5e" not in str(cycle)
+
+
+def test_bounce_connected_port_requires_link_loss_and_return(tmp_path, monkeypatch):
+    switch = Switch("fg80-poe")
+    switch.ap_is_bridge = False
+    switch.status = (CAPTURES / "bounce-active-up.out").read_text()
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    read = switch.check_query
+    answers = iter(["link-up", "down", "down", "up"])
+
+    def query(command):
+        if command == f"{exec_fortios.SWITCH_INFO} port-stats {switch.serial} {switch.port}" and switch.applied_blocks:
+            return (CAPTURES / f"bounce-active-{next(answers)}.out").read_text()
+        return read(command)
+
+    monkeypatch.setattr(switch, "check_query", query)
+    result = apply(runtime, "port-bounce", request, preview)
+    assert result["result"] == "confirmed"
+    assert result["cycle"]["samples"] == {
+        "down": [
+            {"elapsed_ms": 0, "admin": "down", "link": "up", "outcome": "not_matched"},
+            {"elapsed_ms": 1000, "admin": "down", "link": "down", "outcome": "accepted"},
+        ],
+        "after": [
+            {"elapsed_ms": 0, "admin": "down", "link": "down", "outcome": "not_matched"},
+            {"elapsed_ms": 1000, "admin": "up", "link": "up", "outcome": "accepted"},
+        ],
+    }
+
+
+def test_bounce_rejects_link_drift_at_the_final_prewrite_read(tmp_path, monkeypatch):
+    switch = Switch("fg80-poe")
+    switch.status = (CAPTURES / "bounce-active-down.out").read_text().replace("SW Admin down", "SW Admin up")
+    switch.ap_is_bridge = False
+    query = switch.check_query
+
+    def without_learned_clients(command):
+        reply = query(command)
+        if command == f"{exec_fortios.SWITCH_INFO} mac-table {switch.serial}":
+            return reply.replace("Port: port3(", "Port: port4(")
+        return reply
+
+    monkeypatch.setattr(switch, "check_query", without_learned_clients)
+    runtime = runtime_for(tmp_path, switch)
+    request = exec_fortios.request("port-bounce", "lab", switch.key, "test bounce", "test bounce", "bounce-drift")
+    approved = exec_fortios.preview(runtime, "lab", "port-bounce", request)
+    assert approved["result"] == "ready" and approved["cycle_state"] == {"admin": "up", "link": "down"}
+    query_write = switch.query
+
+    def connect_endpoint(command):
+        reply = query_write(command)
+        if command == fortios.QUERY_SESSIONS and runtime.store.records():
+            switch.status = (CAPTURES / "bounce-active-up.out").read_text()
+        return reply
+
+    monkeypatch.setattr(switch, "query", connect_endpoint)
+    result = apply(runtime, "port-bounce", request, approved)
+    assert result["result"] == "rejected" and result["reason_codes"] == ["plan_changed"]
+    assert "change_start" not in steps(result)
+    assert not switch.applied_blocks
+
+
+@pytest.mark.parametrize(("initial_link", "failed_phase"), [("down", "down"), ("up", "down"), ("up", "after")])
+def test_bounce_requires_both_readable_link_observations(tmp_path, monkeypatch, initial_link, failed_phase):
+    switch = Switch("fg80-poe")
+    switch.ap_is_bridge = False
+    switch.status = (CAPTURES / "bounce-active-up.out").read_text().replace(
+        "line protocol is up", f"line protocol is {initial_link}")
+    runtime = runtime_for(tmp_path, switch)
+    request, approved = prepare(runtime, switch, "port-bounce")
+    read = switch.check_query
+    port_stats = f"{exec_fortios.SWITCH_INFO} port-stats {switch.serial} {switch.port}"
+
+    def query(command):
+        if command == port_stats:
+            if len(switch.applied_blocks) == 1 and failed_phase == "down":
+                return (CAPTURES / "bounce-active-link-up.out").read_text()
+            if len(switch.applied_blocks) == 2 and failed_phase == "after":
+                return (CAPTURES / "bounce-active-down.out").read_text().replace("SW Admin down", "SW Admin up")
+        return read(command)
+
+    monkeypatch.setattr(switch, "check_query", query)
+    result = apply(runtime, "port-bounce", request, approved)
+    assert result["result"] == "unknown"
+    assert result["reason_codes"] == ["action_up_failed" if failed_phase == "after" else "action_effect_unverified"]
+    cycle = result["cycle"]
+    assert cycle["before"] == approved["cycle_state"] == {"admin": "up", "link": initial_link}
+    assert cycle["phase_failures"] == {failed_phase: "not_observed"}
+    assert failed_phase not in cycle
+    elapsed = range(30 if failed_phase == "after" else 20)
+    admin, link = ("up", "down") if failed_phase == "after" else ("down", "up")
+    assert cycle["samples"][failed_phase] == [
+        {"elapsed_ms": second * 1000, "admin": admin, "link": link, "outcome": "not_matched"}
+        for second in elapsed
+    ]
+    assert switch.applied_blocks == [step["commands"] for step in approved["oneshot"]["steps"]]
+
+
+def test_bounce_late_readable_sample_is_not_unreadable(tmp_path, monkeypatch):
+    switch = Switch("fg80-spare")
+    runtime = runtime_for(tmp_path, switch)
+    request, approved = prepare(runtime, switch, "port-bounce")
+    read = switch.check_query
+
+    def query(command):
+        if command == f"{exec_fortios.SWITCH_INFO} port-stats {switch.serial} {switch.port}" and switch.admin == "down":
+            switch.advance(approved["oneshot"]["criteria"]["off_seconds"] + 1)
+        return read(command)
+
+    monkeypatch.setattr(switch, "check_query", query)
+    result = apply(runtime, "port-bounce", request, approved)
+    assert result["result"] == "unknown"
+    assert result["cycle"]["phase_failures"] == {"down": "not_observed"}
+    assert result["cycle"]["samples"]["down"] == [
+        {"elapsed_ms": 21000, "admin": "down", "link": "down", "outcome": "late"},
+    ]
+
+
+def test_real_non_poe_switch_refused_before_write(tmp_path):
+    switch = Switch("fg60")
+    runtime = runtime_for(tmp_path, switch)
+    req = exec_fortios.request("poe-cycle", "lab", switch.key, "test", "cycle", "oneshot-test-1")
+    preview = exec_fortios.preview(runtime, "lab", "poe-cycle", req)
+    assert preview["reason_codes"] == ["poe_not_capable"]
+    assert not switch.applied_blocks
+
+
+def test_real_powered_bridge_is_a_downstream_switch_with_endpoint_impact(tmp_path):
+    # Admin 1.0.14: a bridge neighbor on FortiLink is a downstream switch; endpoint_impact naming the port admits it.
+    switch = Switch("fg80-poe")
+    runtime = runtime_for(tmp_path, switch)
+    missing = exec_fortios.request("poe-cycle", "lab", switch.key, "test", "cycle", "oneshot-test-0")
+    assert exec_fortios.preview(runtime, "lab", "poe-cycle", missing)["reason_codes"] == ["endpoint_impact_required"]
+    req = exec_fortios.request("poe-cycle", "lab", switch.key, "test", "cycle", "oneshot-test-1", switch.key)
+    preview = exec_fortios.preview(runtime, "lab", "poe-cycle", req)
+    assert preview["result"] == "ready", preview
+    assert preview["cycle_state"]["downstream_switch"] and "managed_ap" not in preview["cycle_state"]
+    assert any("downstream switch" in check for check in preview["prechecks"])
+    assert not switch.applied_blocks
+
+
+@pytest.mark.parametrize("failure", [None, "dynamic-address", "other-serial", "read-only", "no-notification"])
+def test_scoped_enrollment_without_a_webhook(tmp_path, monkeypatch, failure):
+    switch = Switch("fg80-spare")
+    managed_ip = "192.0.2.3"
+    # FortiOS 8.0.2 HA reports a DHCP address and a separate management-ip on wan1.
+    switch.snapshot_extra += ["config system interface", '    edit "wan1"', "        set mode dhcp",
+                              "        set management-ip 192.0.2.3 255.255.255.0",
+                              "        set allowaccess ping https ssh", "    next", "end"]
+    status = capture("fg80-version") + "Serial-Number: FOSLABEXAMPLE001\nCurrent virtual domain: root\n"
+    write_query, own_query = switch.query, switch.own_query
+    monkeypatch.setattr(switch, "query", lambda command: status if command == "get system status" else write_query(command))
+    def check(command):
+        if command == "get system status":
+            return status.replace("FOSLABEXAMPLE001", "FOSLABEXAMPLE002") if failure == "other-serial" else status
+        if command == 'show firewall address "all"':
+            return FakeFortiOS.check_query(switch, command)
+        return Switch.check_query(switch, command)
+    monkeypatch.setattr(switch, "check_query", check)
+    custom = 'config system accprofile\n    edit "netops-write"\n        set wifi %s\n' \
+             '        set cli-config enable\n        set cli-exec enable\n    next\nend\n'
+    monkeypatch.setattr(switch, "own_query", lambda command, check=False:
+                        custom % ("read" if failure == "read-only" else "read-write")
+                        if command == 'show full-configuration system accprofile "netops-write"' and not check else own_query(command, check))
+    status_file = tmp_path / "export.json"
+    status_file.write_text('{"pending": 0, "updated_at": %s}' % time.time())
+    runtime = make_runtime(tmp_path, switch, export_status=str(status_file),
+                           address="192.0.2.1" if failure == "dynamic-address" else managed_ip)
+    runtime.config = replace(runtime.config, notify=Notify("https://example.test", "/unused", 5, True))
+    runtime.store.clear_enrollment("lab")
+    sent = []
+    runtime.notifier = lambda record: sent.append(record) or ("failed" if failure == "no-notification" else "sent")
+    if failure:
+        result = enrollment.run(runtime, "lab", None, oneshot=True)
+        assert result["enrollment"] == "refused" and runtime.store.enrollment("lab", oneshot=True) is None, result
+        code = {"dynamic-address": "enrollment_management_path_unverified", "other-serial": "enrollment_identity_unverified",
+                "read-only": "fortiswitch_write_permission_required", "no-notification": "notification_unavailable"}[failure]
+        assert code in result.get("reason_codes", []) + [code for item in result["checks"]
+                                                         for code in item.get("reason_codes", [])], result["checks"]
+        assert not switch.applied_blocks
+        return
+    assert not readiness.doctor(runtime, "lab", oneshot=True)["ready"]
+    result = enrollment.run(runtime, "lab", None, oneshot=True)
+    assert result["enrollment"] == "valid", [check for check in result["checks"] if check["status"] != "ok"]
+    scoped = readiness.doctor(runtime, "lab", oneshot=True)
+    assert scoped["ready"] and set(scoped["operations"]) == {"port-bounce", "poe-cycle"}
+    assert any(item["detail"] == f"{managed_ip} via wan1" for item in scoped["checks"])
+    assert not readiness.doctor(runtime, "lab")["ready"]
+    assert runtime.store.enrollment("lab") is None and not switch.applied_blocks
+    assert len(sent) == 1
+    req, preview = prepare(runtime, switch, "port-bounce")
+    assert apply(runtime, "port-bounce", req, preview)["result"] == "confirmed"
+    ordinary = execute.preview(runtime, "lab", fortios_address_request())
+    assert ordinary["result"] == "rejected"
+    runtime.store.clear_enrollment("lab")
+    assert runtime.store.enrollment("lab", oneshot=True) is None
+    assert not readiness.doctor(runtime, "lab", oneshot=True)["ready"]
+
+
+def test_clearing_enrollment_keeps_the_regular_certificate_of_a_different_alias(tmp_path):
+    runtime = make_runtime(tmp_path, Switch("fg80-spare"))
+    certificate = {"protocol": enrollment.PROTOCOL, "binding": "example"}
+    runtime.store.save_enrollment("lab.oneshot", certificate)
+    runtime.store.clear_enrollment("lab")
+    assert runtime.store.enrollment("lab.oneshot") == certificate
+
+
+@pytest.mark.parametrize("match", ["serial", "mac", "alias", "disconnected", "other-port"])
+def test_a_bridge_neighbor_other_than_the_managed_fortiap_is_a_downstream_switch(tmp_path, match):
+    switch = Switch("fg80-poe")
+    # Identity and reciprocal LLDP fields from the anonymized FortiOS 8.0.2 WTP status capture.
+    serial, mac = "FAPEXAMPLE0000001", "00:00:5e:00:53:01"
+    switch.ap_neighbor = (serial if match in {"serial", "disconnected", "other-port"} else "lab-ap",
+                          mac if match == "mac" else "lan1")
+    state = "Disconnected" if match == "disconnected" else "Connected"
+    port = "port16" if match == "other-port" else switch.port
+    switch.managed_aps = (
+        f"WTP: {serial}  0-192.0.2.10:5246\n"
+        f"    vdom             : root\n"
+        f"    wtp-id           : {serial}\n"
+        f"    name             : lab-ap\n"
+        f"    board-mac        : {mac}\n"
+        f"    connection-state : {state}\n"
+        f"  LLDP               : enabled (total 1)\n"
+        f"    local port       : lan1\n"
+        f"    sys name         : {switch.serial}\n"
+        f"    port id          : {port}\n")
+    runtime = runtime_for(tmp_path, switch)
+    req = exec_fortios.request("poe-cycle", "lab", switch.key, "test", "cycle", "oneshot-test-ap", switch.key)
+    preview = exec_fortios.preview(runtime, "lab", "poe-cycle", req)
+    if match in {"serial", "mac"}:
+        assert preview["result"] == "ready", preview
+        assert preview["cycle_state"]["managed_ap"] == serial
+        assert apply(runtime, "poe-cycle", req, preview)["result"] == "confirmed"
+        assert switch.applied_blocks == [[fortios.switch_poe_reset(switch.key)]]
+    else:
+        # Admin 1.0.14: another bridge neighbor is a downstream switch, admitted by endpoint_impact
+        assert preview["result"] == "ready", preview
+        assert "managed_ap" not in preview["cycle_state"] and preview["cycle_state"]["downstream_switch"]
+        with pytest.raises(Rejected) as refused:
+            apply(runtime, "poe-cycle", req, {"plan_sha256": "0" * 64})
+        assert refused.value.reason_codes == ["plan_changed"]
+        assert not switch.applied_blocks
+
+
+def test_real_power_samples_replay_a_single_reset_on_802(tmp_path):
+    switch = Switch("fg80-poe")
+    switch.ap_is_bridge = False
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "poe-cycle")
+    assert preview["endpoint_impact"] == switch.key
+    assert preview["firmware"] == "8.0.2 build0251"
+    assert preview["oneshot"]["primitive"] == "reset"
+    result = apply(runtime, "poe-cycle", request, preview)
+    assert result["result"] == "confirmed", result
+    assert switch.applied_blocks == [[fortios.switch_poe_reset(switch.key)]]
+    assert result["cycle"]["down"] == {"poe": "Searching", "watts": "0.00", "current_ma": 0}
+    assert result["cycle"]["after"] == {"poe": "Delivering Power", "watts": "7.70", "current_ma": 145}
+    assert steps(result)[2:] == ["reset_sending", "reset_sent", "depleted_observed",
+                                  "restored_observed", "postcheck_passed"]
+
+
+@pytest.mark.parametrize("fault", ["before", "unsent", "down", "up", "read", "link", "audit"])
+def test_refuses_or_reports_only_proven_effects(tmp_path, monkeypatch, fault):
+    switch = Switch("fg80-poe" if fault == "link" else "fg60")
+    switch.ap_is_bridge = False
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    if fault == "before":
+        def unreadable(*_):
+            raise TimeoutError
+        monkeypatch.setattr(exec_fortios, "oneshot_prepare", unreadable)
+    elif fault == "unsent":
+        def unsent(*_):
+            raise oneshot.NotSent
+        monkeypatch.setattr(exec_fortios, "oneshot_send", unsent)
+    elif fault in {"down", "up"}:
+        switch.write_fault = fault
+    elif fault == "read":
+        switch.on_apply = lambda *_: setattr(switch, "diagnostic_lost", True)
+    elif fault == "link":
+        switch.restore_link = False
+    elif fault == "audit":
+        prior = audit_gate.new_blocking
+        monkeypatch.setattr(audit_gate, "new_blocking",
+                            lambda *args: ["test.finding"] if switch.applied_blocks else prior(*args))
+    result = apply(runtime, "port-bounce", request, preview)
+    assert "safeguard" not in result
+    if fault in {"before", "unsent"}:
+        assert result["result"] == "rejected" and not switch.applied_blocks
+    else:
+        assert result["result"] == "unknown" and result["device_blocked"] is True
+        assert len(switch.applied_blocks) == 2
+        expected = "action_up_failed" if fault in {"up", "read", "link"} else "action_effect_unverified"
+        assert result["reason_codes"] == [expected]
+        assert result["cycle"]["current"]["admin"] == (None if fault == "read" else "down" if fault == "up" else "up")
+    if fault == "down":
+        assert "off_uncertain" in steps(result) and "off_observed" not in steps(result)
+    elif fault == "read":
+        assert result["cycle"]["phase_failures"] == {"down": "unreadable", "after": "unreadable"}
+        assert result["reason"].startswith("Shutdown readback unreadable. Restoration readback unreadable.")
+
+
+class Interrupted(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("boundary, expected", [
+    ("change_start", "rejected"), ("off_sending", "unknown"), ("off_sent", "unknown"),
+    ("off_observed", "unknown"), ("on_sending", "unknown"), ("on_sent", "unknown"),
+    ("on_observed", "confirmed"), ("postcheck_passed", "confirmed"),
+    ("reset_sending", "unknown"), ("reset_sent", "unknown"), ("depleted_observed", "unknown"),
+    ("restored_observed", "confirmed"),
+])
+def test_recover_never_writes_and_requires_both_journal_observations(tmp_path, monkeypatch, boundary, expected):
+    poe = boundary.startswith("reset_") or boundary in {"depleted_observed", "restored_observed"}
+    switch = Switch("fg80-poe" if poe else "fg60")
+    switch.ap_is_bridge = False
+    action = "poe-cycle" if poe else "port-bounce"
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, action)
+    journal = execute._step
+
+    def interrupt(runtime, record, name, detail=None):
+        journal(runtime, record, name, detail)
+        if name == boundary:
+            raise Interrupted
+
+    with monkeypatch.context() as patch:
+        patch.setattr(execute, "_step", interrupt)
+        with pytest.raises(Interrupted):
+            apply(runtime, action, request, preview)
+    writes = switch.applied_blocks[:]
+    saved = execute.recover(runtime, "lab")
+    assert len(saved) == 1 and saved[0]["result"] == expected, saved
+    assert switch.applied_blocks == writes
+    if expected == "unknown":
+        assert saved[0]["reason_codes"] == ["action_interrupted"]
+        assert saved[0]["device_blocked"] and runtime.store.blocked("lab")["change_id"] == saved[0]["change_id"]
+        assert saved[0]["cycle"]["current"]["admin"] == ("up" if poe else switch.admin)
+    if boundary == "off_sent":
+        second = exec_fortios.request(action, "lab", switch.key, "second request", "cycle", "oneshot-test-2")
+        with pytest.raises(Rejected) as blocked:
+            apply(runtime, action, second, preview)
+        assert blocked.value.reason_codes == ["device_blocked"]
+        with pytest.raises(Rejected) as unverified:
+            execute.preview_unblock(runtime, "lab")
+        assert unverified.value.reason_codes == ["unblock_state_unverified"]
+        switch.admin = "up"  # The operator restores the port outside Admin.
+        switch.diagnostic_lost = True
+        with pytest.raises(Rejected) as unverified:
+            execute.preview_unblock(runtime, "lab")
+        assert unverified.value.reason_codes == ["unblock_state_unverified"]
+        switch.diagnostic_lost = False
+        check = execute.preview_unblock(runtime, "lab", issue=True)
+        assert check["result"] == "ready", check
+        assert execute.unblock_observed(runtime, "lab", "verified repair", check["unblock_sha256"])["result"] == "unblocked"
+        assert runtime.store.blocked("lab") is None and switch.applied_blocks == writes
+
+
+def test_hash_changes_with_plan_bound_fields(tmp_path):
+    switch = Switch("fg60")
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    plan = apply(runtime, "port-bounce", request, preview)["plan"]
+    assert engine.plan_digest(plan) == preview["plan_sha256"]
+    for field, value in (("cycle_state", {"admin": "up", "link": "up"}), ("endpoint_impact", switch.key),
+                         ("port_impact", {"demo": True})):
+        assert engine.plan_digest(dict(plan, **{field: value})) != preview["plan_sha256"]
+    tampered = deepcopy(plan)
+    tampered["oneshot"]["criteria"]["pause_seconds"] = 10
+    assert engine.plan_digest(tampered) != preview["plan_sha256"]
+    tampered["plan_sha256"] = engine.plan_digest(tampered)
+    with pytest.raises(Rejected, match="invalid one-shot"):
+        engine._read_plan(tampered)
+
+
+@pytest.mark.parametrize("unmarked", [False, True], ids=["public", "legacy-raw"])
+def test_former_poe_reset_plan_is_only_read_for_status_and_recovery(tmp_path, monkeypatch, unmarked):
+    from netops_admin.mcp_server import _operation_status
+
+    switch = Switch("fg80-poe")
+    switch.ap_is_bridge = False
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "poe-cycle")
+    journal = execute._step
+
+    def interrupt(runtime, record, name, detail=None):
+        if name == "restored_observed":
+            plan = record["plan"]
+            profile = engine.find_profile("fortios", plan["table"], plan["firmware"])
+            plan["oneshot"] = exec_fortios.oneshot_plan(profile, plan["key"], legacy=True)
+            plan["commands"] = plan["oneshot"]["steps"][0]["commands"]
+            if unmarked:
+                raw = switch.snapshot()
+                plan["admin_version"] = "1.0.13"
+                del plan["snapshot_input"], plan["secret_digest"]
+                plan["snapshot_sha256"] = hashlib.sha256(raw.encode()).hexdigest()
+                plan["rest_sha256"] = fortios.load(raw, plan["firmware"]).rest_digest(plan["table"], plan["key"])
+            plan["plan_sha256"] = engine.plan_digest(plan)
+        journal(runtime, record, name, detail)
+        if name == "restored_observed":
+            raise Interrupted
+
+    with monkeypatch.context() as patch, pytest.raises(Interrupted):
+        patch.setattr(execute, "_step", interrupt)
+        apply(runtime, "poe-cycle", request, preview)
+
+    record, = runtime.store.records()
+    plan = record["plan"]
+    assert plan["commands"] == [fortios.switch_poe_reset(switch.key, legacy=True)]
+    with pytest.raises(Rejected, match="invalid one-shot"):
+        engine._read_plan(plan)
+    with pytest.raises(Rejected, match="invalid one-shot"):
+        engine.verify(plan, switch.snapshot().encode(), expect="before", offline=True)
+    assert _operation_status(runtime, record["change_id"], None)["change_id"] == record["change_id"]
+    if unmarked:
+        assert engine.legacy_fortios(plan)
+        monkeypatch.setattr(switch, "raw_snapshot", switch.snapshot, raising=False)
+
+        def audit_snapshot():
+            public = fortios_redact.public_text(switch.snapshot())
+            public.legacy_match = lambda plan, expect, **options: exec_fortios.legacy_match(
+                switch, plan, expect, **options)
+            return public, None
+
+        monkeypatch.setattr(switch, "snapshot_for_audit", audit_snapshot, raising=False)
+    writes = switch.applied_blocks[:]
+    recovered, = execute.recover(runtime, "lab")
+    assert recovered["result"] == "confirmed"
+    assert switch.applied_blocks == writes
+
+
+@pytest.mark.parametrize("criteria", [
+    {"off": "admin down and link down", "off_seconds": 10, "outage_estimate": "two-second hold plus link renegotiation"},
+    {"off": "software admin down and link down if it was up before the action"},
+])
+def test_recover_reads_bounce_records_with_former_criteria(tmp_path, criteria):
+    switch = Switch("fg80-spare")
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    record = apply(runtime, "port-bounce", request, preview)
+    plan = record["plan"]
+    plan["oneshot"]["criteria"].update(criteria)
+    plan["plan_sha256"] = engine.plan_digest(plan)
+    record["cycle"].pop("samples")
+    record.update(status="running", result=None)
+    runtime.store.save(record)
+
+    recovered, = execute.recover(runtime, "lab")
+    assert recovered["result"] == "confirmed"
+    assert len(switch.applied_blocks) == 2
+
+
+def test_legacy_fortios_safeguard_uses_legacy_recover(tmp_path, monkeypatch):
+    switch = Switch("fg60")
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    record = apply(runtime, "port-bounce", request, preview)
+    plan = record["plan"]
+    plan["inverse"] = plan.pop("oneshot")["steps"][-1]["commands"]
+    plan["predicted"]["after"] = {**plan["predicted"]["before"], "status": "down"}
+    plan["safeguard_id"] = record["change_id"]
+    plan["plan_sha256"] = engine.plan_digest(plan)
+    record.update(status="running", result=None, safeguard={"name": exec_fortios.safeguard_label(record["change_id"]),
+                                                            "fire_at": "2026-11-25 00:00:00"})
+    execute._step(runtime, record, "confirm_unverified")
+
+    def unexpected(*_):
+        pytest.fail("legacy safeguard must stay on the legacy recover path")
+
+    monkeypatch.setattr(oneshot, "recover", unexpected)
+    writes = switch.applied_blocks[:]
+    settled, = execute.recover(runtime, "lab")
+    assert settled["result"] == "unknown" and settled["reason"] == execute.UNVERIFIED_CYCLE
+    assert settled["device_blocked"] and switch.applied_blocks == writes
+
+
+def test_fixtures_contain_no_device_derived_identifier():
+    # §19: an automatic trunk name is derived from a hardware address; only documentation values may remain
+    for path in [*CAPTURES.glob("*.txt"), *CAPTURES.glob("*.out")]:
+        for found in re.findall(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])", path.read_text()):
+            assert found == "00005E005300", (path.name, "device-derived identifier")
+
+
+class ReplayShell(_FortinetSession):
+    """Replay the PTY below DeviceAccess, the CLI dialog and prompt validation."""
+
+    def __init__(self, hostname, answer=None, drop_reply=None):
+        self.hostname = hostname
+        self.answer = answer or (lambda _line: "")
+        self.drop_reply = drop_reply
+        self.sent = []
+        self.scopes = []
+        self._platform = "fortios"
+        self._limits = (5, 5, 2 ** 20, 10)
+        self._timestamp = lambda: datetime.now(timezone.utc)
+        self._command_lock = Lock()
+        self._prompt_pattern = _fortinet_prompt("fortios", hostname.encode("ascii"))
+        self._accept_prompt(self._prompt_pattern.fullmatch(self.prompt()))
+        self.closed = False
+        self.seen_bytes = 0
+
+    def prompt(self):
+        scope = " (" + self.scopes[-1] + ")" if self.scopes else ""
+        return (self.hostname + scope + " # ").encode()
+
+    def _alive(self):
+        if self.closed:
+            raise SessionError("replay session closed", code="closed")
+
+    def close(self):
+        self.closed = True
+
+    def _write_input(self, data, _deadline):
+        line = data.decode().strip()
+        self.sent.append(line)
+        reply = self.answer(line)
+        if not isinstance(reply, str):
+            self.pending = line.encode() + b"\r\n" + reply
+            return
+        if line.startswith("config "):
+            self.scopes.append(line.split()[-1])
+        elif line.startswith("edit "):
+            self.scopes[-1] = line.split()[1].strip('"')
+        elif line == "end":
+            self.scopes.pop()
+        self.pending = line.encode() + b"\r\n" + reply.replace("\n", "\r\n").encode() + self.prompt()
+
+    def _read_output(self, output, _deadline, _idle, _budget, _pages):
+        if len(self.sent) - 1 == self.drop_reply:
+            raise SessionError("reply lost after the CLI line was sent", code="disconnected")
+        output.feed(self.pending)
+        self.seen_bytes += len(self.pending)
+        return output.prompt()
+
+
+BOUNCE_LINES = ["config " + fortios.MANAGED_SWITCH, 'edit "S1"', "config ports", 'edit "port3"',
+                "set status down", "end", "end"]
+RESET_LINES = ["config global", "execute switch-controller poe-reset S1 port3", "end"]
+
+
+def cli_access(shell):
+    access = DeviceAccess.__new__(DeviceAccess)
+    access.device = SimpleNamespace(platform="fortios")
+    access.credential = SimpleNamespace(kind="ssh_key")
+    access._fortinet = lambda _credential: nullcontext(shell)
+    return access
+
+
+@pytest.mark.parametrize("lines, write_line", [(BOUNCE_LINES, 4), (RESET_LINES, 1)])
+@pytest.mark.parametrize("mode", ["drop", "stop"])
+def test_oneshot_send_not_sent_only_before_the_write_line(lines, write_line, mode):
+    spec = exec_fortios.prompt_spec("fw-replay")
+    for position in range(len(lines)):
+        shell = ReplayShell("fw-replay", drop_reply=position if mode == "drop" else None)
+        access = cli_access(shell)
+        if mode == "stop":
+            access.line_guard = lambda: len(shell.sent) < position
+        guard = access.line_guard
+        not_sent = position < write_line or (mode == "stop" and position == write_line)
+        with pytest.raises(oneshot.NotSent if not_sent else AccessError):
+            exec_fortios.oneshot_send(access, lines, spec)
+        assert access.line_guard is guard
+        assert shell.sent == lines[:position + (mode == "drop")]
+
+
+def test_oneshot_send_restores_the_guard_and_acknowledges_each_line():
+    shell = ReplayShell("fw-replay")
+    access = cli_access(shell)
+    guard = lambda: True
+    access.line_guard = guard
+    exec_fortios.oneshot_send(access, BOUNCE_LINES, exec_fortios.prompt_spec("fw-replay"))
+    assert access.line_guard is guard and shell.sent == BOUNCE_LINES
+    assert len(access.last_answers) == len(BOUNCE_LINES)
+
+
+def test_poe_reset_confirmation_uses_resolved_and_typed_command_and_original_prompt(monkeypatch):
+    access = cli_access(ReplayShell("fw-replay"))
+    command = fortios.switch_poe_reset("S12345678901:port3")
+    resolved = fortios.switch_poe_reset("S12345678902:port3")
+    spec = SimpleNamespace(**vars(exec_fortios.prompt_spec("fw-replay")))
+    spec.secret_bundle = SimpleNamespace(resolve_all=lambda lines: [line.replace(command, resolved) for line in lines],
+                                        hide=lambda text: text)
+    calls = []
+
+    def dialog(shell, line, seconds, **options):
+        calls.append((line, options))
+        return transport.fortinet_cli.Reply(0, b"", shell.context, False, False, len(calls) == 1)
+
+    monkeypatch.setattr(transport.fortinet_cli, "dialog", dialog)
+    assert access.apply([command], spec) == 1
+    assert calls == [(resolved, {"typed": spec.typed, "confirmation": True, "sent": None}),
+                     ("y", {"confirmation": True, "prompt_for": resolved})]
+
+
+def test_unknown_instruction_follows_the_firmware():
+    for action in ("port-bounce", "poe-cycle"):
+        plan = {"oneshot": {"primitive": "off-on" if action == "port-bounce" else "reset"}}
+        old = exec_fortios.oneshot_recovery_instruction({**plan, "firmware": "7.6.4 build3456"})
+        new = exec_fortios.oneshot_recovery_instruction({**plan, "firmware": "8.0.2 build0251"})
+        assert "preview" in old.lower() or "Preview" in old
+        assert "Preview" not in new and "preview" not in new and "console" in new and "refused" in new
+
+
+def test_unknown_after_a_failed_up_gives_the_console_instruction_on_802(tmp_path):
+    switch = Switch("fg80-spare")
+    switch.write_fault = "up"
+    runtime = runtime_for(tmp_path, switch)
+    request, preview = prepare(runtime, switch, "port-bounce")
+    assert preview["firmware"] == "8.0.2 build0251"
+    result = apply(runtime, "port-bounce", request, preview)
+    assert result["result"] == "unknown" and "console" in result["reason"] and "preview" not in result["reason"].lower()
+
+
+def test_switch_diagnostic_connection_errors_are_unreadable_not_raw():
+    class Access:
+        def __init__(self, error):
+            self.error = error
+
+        def check_query(self, command):
+            raise self.error
+
+    with pytest.raises(StateUnreadable):
+        exec_fortios._switch_query(Access(ConnectionResetError("reset")), "diagnose x")
+    with pytest.raises(Rejected) as timed:
+        exec_fortios._switch_query(Access(TimeoutError()), "diagnose x")
+    assert timed.value.reason_codes == ["fortiswitch_read_timeout"]
+
+
+def test_live_verification_is_not_computed_for_preview_or_doctor():
+    assert not hasattr(oneshot, "live_verified") and not hasattr(oneshot, "observed_model")
+
+
+@pytest.mark.parametrize("action", ("port-bounce", "poe-cycle"))
+def test_live_verification_identifies_the_switch_behind_one_controller(tmp_path, monkeypatch, action):
+    from dataclasses import replace
+
+    from netops_admin import profiles
+
+    switch = Switch("fg80-poe")
+    switch.ap_is_bridge = False
+    runtime = runtime_for(tmp_path, switch)
+    other = "S000000000000001"
+    switches = switch.config
+    start = switches.index(f'    edit "{switch.serial}"')
+    switch.config = switches[:-4] + switches[start:-4].replace(switch.serial, other) + "end\n"
+    status = (
+        f"Vdom: root\nManaged Switch : {switch.serial}  0\n"
+        f"Version: FortiSwitch-224E-POE v8.0.1,build0069,261107 (GA)\nSerial-Number: {switch.serial}\n\n"
+        f"Managed Switch : {other}  1\n"
+        f"Version: FortiSwitch-124F-POE v7.6.2,build1066,250212 (GA)\nSerial-Number: {other}\n"
+    )
+    query = switch.check_query
+
+    def read(command):
+        if command == f"{exec_fortios.SWITCH_INFO} status":
+            return status
+        if command.startswith(f"show {fortios.MANAGED_SWITCH} "):
+            return switches.replace(switch.serial, command.split()[-1])
+        return query(command.replace(other, switch.serial)).replace(switch.serial, other) if other in command else query(command)
+
+    monkeypatch.setattr(switch, "check_query", read)
+    registry = profiles.load_profiles()
+    table = exec_fortios.TABLES[action]
+    profile = registry["fortios", table]
+    evidence = next(record for record in profile.measured_evidence if record.version == "8.0.2 build0251")
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    request = arguments(table=table, key=switch.key, op="update", changes=exec_fortios.ACTION_CHANGES[action],
+                        endpoint_impact=switch.key)
+    chosen = call("admin_preview", request)
+    assert chosen["result"] == "ready", chosen
+    assert chosen["firmware_support"]["status"] == "tested"
+    assert chosen["firmware_support"]["tested_versions"] == ["7.6.8 build3744", "8.0.2 build0251"]
+    assert _unqualified(chosen)
+
+    second_key = other + ":" + switch.port
+    second = call("admin_preview", dict(request, key=second_key, endpoint_impact=second_key))
+    assert second["result"] == "ready", second
+    assert _unqualified(second)
+
+    # No positive match on an ambiguous identity or a controller-only or preview-only measurement.
+    status += status
+    ambiguous = call("admin_preview", request)
+    assert ambiguous["result"] == "ready" and _unqualified(ambiguous)
+    status = status[:len(status) // 2]
+    monkeypatch.setattr(profiles, "load_profiles", lambda: registry)
+    monkeypatch.setattr(readiness, "load_profiles", lambda: registry)
+    for rejected in (replace(evidence, platform="FortiGate-80F"), replace(evidence, operations=("preview",))):
+        monkeypatch.setitem(registry, ("fortios", table), replace(profile, measured_evidence=(rejected,)))
+        shown = call("admin_preview", request)
+        assert shown["result"] == "ready" and _unqualified(shown)
+        assert "automated tests only" not in readiness.doctor(runtime, "lab")["operations"][table]
+
+
+def test_doctor_does_not_count_a_controller_model_as_switch_evidence(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from netops_admin import profiles
+
+    runtime = runtime_for(tmp_path, Switch("fg80-spare"))
+    registry = profiles.load_profiles()
+    key = ("fortios", "port-bounce")
+    evidence = profiles.Evidence("FortiGate-80F", "8.0.2 build0251", None, ("apply",))
+    registry[key] = replace(registry[key], measured=True, versions=(evidence.version,), measured_evidence=(evidence,))
+    monkeypatch.setattr(readiness, "load_profiles", lambda: registry)
+    assert "automated tests only" not in readiness.doctor(runtime, "lab")["operations"]["port-bounce"]
+
+
+@pytest.fixture
+def wired_802(tmp_path, monkeypatch):
+    switch = Switch("fg80-poe")
+    switch.restore_link = True
+    switch.ap_is_bridge = False
+    runtime = runtime_for(tmp_path, switch)
+    credentials = {alias: SimpleNamespace(login=account.login, kind="ssh_key")
+                   for alias, account in (("rw", switch.credential), ("ro", switch.check_credential))}
+    monkeypatch.setattr(transport.vault, "load", lambda *_args, **_options:
+                        SimpleNamespace(credential=credentials.__getitem__))
+    mutations, network = [], []
+    entered, release = Event(), Event()
+    awaiting_reset = False
+
+    def network_attempt(*_args, **_kwargs):
+        network.append("unexpected network request")
+        pytest.fail("the replay may only use the substituted SSH transport")
+
+    monkeypatch.setattr(HTTPConnection, "request", network_attempt)
+    monkeypatch.setattr(socket.socket, "connect", network_attempt)
+    monkeypatch.setattr(socket.socket, "connect_ex", network_attempt)
+
+    def answer(command, read_only):
+        nonlocal awaiting_reset
+        if command == "get system console":
+            return "output: standard\n"
+        if command == "show":
+            return switch.snapshot()
+        if command.startswith(("show " + fortios.MANAGED_SWITCH, exec_fortios.SWITCH_INFO)):
+            assert read_only
+            return switch.check_query(command)
+        if command.startswith(("show ", "get ")):
+            return switch.query(command)
+        assert not read_only
+        if awaiting_reset:
+            assert command == "y"
+            awaiting_reset = False
+            mutations.append(command)
+        elif command.startswith(("set status ", fortios.SWITCH_POE_RESET)):
+            mutations.append(command)
+            if len(mutations) == 1:
+                entered.set()
+                assert release.wait(15)
+            if command.startswith("set status "):
+                switch.admin = command.split()[-1]
+                return ""
+            else:
+                assert command == fortios.switch_poe_reset(switch.key)
+                if switch.reset_dialog:
+                    awaiting_reset = True
+                    return (CAPTURES / "af7a/reset-confirmation.out").read_bytes()
+        else:
+            # A REST webhook or API user cannot be staged on this transport.
+            assert command in ("config " + fortios.MANAGED_SWITCH, "config ports", "end", "next",
+                               f'edit "{switch.serial}"', f'edit "{switch.port}"'), command
+            return ""
+        if switch.reset_effect == "power":
+            switch.power = [switch.power_loss, switch.powered]
+        elif switch.reset_effect == "lldp":
+            switch.lldp_samples = [(CAPTURES / "af7a/lldp-loss.out").read_text()]
+        return ""
+
+    def open_shell(_device, credential, **_options):
+        return nullcontext(ReplayShell(switch.hostname, lambda command: answer(command, credential.login == credentials["ro"].login)))
+
+    monkeypatch.setattr(transport.session, "fortinet_session", open_shell)
+    runtime.access_factory = DeviceAccess
+    return runtime, switch, mutations, network, entered, release
+
+
+@pytest.mark.parametrize("action", ("port-bounce", "poe-cycle"))
+def test_802_real_apply_replays_one_change_without_rest(wired_802, action):
+    runtime, switch, mutations, network, entered, release = wired_802
+    request, preview = prepare(runtime, switch, action)
+    other = exec_fortios.request(action, "lab", switch.key, "second request", "cycle", "oneshot-test-2", switch.key)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(apply, runtime, action, request, preview)
+        try:
+            assert entered.wait(15), first.result() if first.done() else "mutation was never sent"
+            competing = pool.submit(apply, runtime, action, other, preview)
+            with pytest.raises(Rejected, match="device lock"):
+                competing.result(timeout=15)
+        finally:
+            release.set()
+        result = first.result(timeout=15)
+    assert result["result"] == "confirmed", result
+    replay = apply(runtime, action, request, preview)
+    assert replay["change_id"] == result["change_id"]
+    assert len(runtime.store.records()) == 1
+    assert mutations == (["set status down", "set status up"] if action == "port-bounce"
+                         else [fortios.switch_poe_reset(switch.key)])
+    assert network == []
+
+
+@pytest.mark.parametrize("effect", ["lldp", "none"])
+def test_802_poe_confirms_the_prompt_once_and_requires_an_observed_interruption(wired_802, monkeypatch, effect):
+    runtime, switch, mutations, network, _entered, release = wired_802
+    release.set()
+    switch.reset_dialog = True
+    switch.reset_effect = effect
+    switch.powered = (CAPTURES / "af7a/poe-powered.out").read_text()
+    original = switch.check_query
+
+    def observed(command):
+        if command == f"{exec_fortios.SWITCH_INFO} lldp neighbors-summary {switch.serial}" and not switch.lldp_samples:
+            return (CAPTURES / "af7a/lldp-present.out").read_text()
+        return original(command)
+
+    monkeypatch.setattr(switch, "check_query", observed)
+    req, preview = prepare(runtime, switch, "poe-cycle")
+    reset = f"execute switch-controller switch-action poe reset {switch.serial} port3"
+    assert preview["commands"] == [reset]
+    record = apply(runtime, "poe-cycle", req, preview)
+    assert mutations == [reset, "y"] and not network
+    if effect == "lldp":
+        assert record["result"] == "confirmed", record
+        assert record["cycle"]["down"] == {"lldp": "absent"}
+        assert record["cycle"]["after"]["current_ma"] == 149
+    else:
+        assert record["result"] == "unknown" and record["reason_codes"] == ["action_effect_unverified"]
+        assert "No power drop or LLDP neighbor loss was verified within 10 seconds" in record["reason"]
+        assert "down" not in record["cycle"]

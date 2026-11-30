@@ -1,12 +1,14 @@
 import asyncio
 import json
-import time
+import threading
 import types
 import unittest
 from unittest.mock import patch
 
-from netops_helper import engine
+from netops_helper import engine, sanitize
 from netops_helper.sanitize import redact
+
+from loop_handoff import Windows, answered
 
 
 class HelperRedactionContract(unittest.TestCase):
@@ -69,28 +71,25 @@ class HelperRedactionContract(unittest.TestCase):
         self.assertEqual(result["error"],"SSH output exceeds the 2000000-byte safety cap")
 
     def test_threaded_maximum_redaction_keeps_the_loop_responsive(self):
-        async def measure():
-            value="\n"*(16*1024*1024)
-            intervals,cpu_intervals=[],[]
-            started=time.monotonic()
-            task=asyncio.create_task(asyncio.to_thread(redact,value))
-            while not task.done():
-                tick,tick_cpu=time.monotonic(),time.process_time()
-                await asyncio.sleep(0.05)
-                intervals.append(time.monotonic()-tick)
-                cpu_intervals.append(time.process_time()-tick_cpu)
-            wall=time.monotonic()-started
-            self.assertTrue(await task==value)
-            self.assertTrue(intervals)
-            stall_share=max(intervals)/wall
-            print("HELPER_REDACTION_LOOP="+json.dumps({
-                "bytes":len(value),"wall":wall,"samples":len(intervals),
-                "max_interval":max(intervals),"max_cpu_interval":max(cpu_intervals),
-                "stall_share":stall_share}),flush=True)
-            self.assertGreaterEqual(len(intervals),5)
-            self.assertLess(stall_share,0.5)
-            self.assertLess(max(cpu_intervals),4)
-        asyncio.run(measure())
+        # Nothing is timed: the redaction runs outside the loop, the label search of both assigned
+        # rules runs in bounded windows, and the loop answers while the first of them is half done.
+        value="\n"*(16*1024*1024)
+        middle=len(value)//sanitize.LABEL_CHUNK//2
+        async def run():
+            loop,loop_thread,answers=asyncio.get_running_loop(),threading.get_ident(),[]
+            def during(count):
+                if count==middle:answers.append(answered(loop,loop_thread))
+            scans=Windows(sanitize.SECRET_LABEL,during)
+            with patch.object(sanitize,"SECRET_LABEL",scans):
+                result=await asyncio.to_thread(redact,value)
+            return result,scans,answers
+        result,scans,answers=asyncio.run(run())
+        self.assertTrue(result==value)
+        print("HELPER_REDACTION_WINDOWS="+json.dumps({"bytes":len(value),"windows":len(scans.windows),
+            "largest_window":max(end-start for start,end in scans.windows)}),flush=True)
+        self.assertEqual(answers,[True],"the event loop must run while the text is redacted")
+        # Bound the lock held by one search independently of the scanner's configuration.
+        scans.check(self,len(value),256*1024,64,passes=2)
 
 
 if __name__=="__main__":

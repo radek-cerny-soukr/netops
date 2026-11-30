@@ -16,7 +16,7 @@ import pytest
 from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
-from netops_helper import audit, engine, proxy, server
+from netops_helper import audit, engine, port_errors, proxy, server
 from netops_helper.overview import model
 from test_proxy_contracts import _device, _egress, _egress_policy, _inventory, _write
 
@@ -253,6 +253,30 @@ def test_nxos_counters_virtual_environment_vpc_and_empty_licenses(lab):
     assert codes == {"admin_up_link_down", "interface_errors_present", "redundancy_degraded"}
 
 
+def test_nxos_missing_required_cpu_changes_row_and_page_status(lab):
+    lab.configure(device("nx", 14, "cisco_nxos", enabled=NXOS_ENABLED))
+    lab.answers["192.0.2.14"] = dict(NXOS)
+    complete = lab.call()
+    row, = complete["devices"]
+    assert complete["status"] == row["status"] == "complete"
+    assert row["cpu"] == {"used_pct": 11.98, "sample_seconds": None}
+    assert reasons(row, "cpu.sample_seconds") == set()
+    assert reasons(row, "power") == {"not_applicable"}
+
+    # Derived from the same capture: only the mandatory aggregate CPU line is absent.
+    command = "show system resources"
+    original = NXOS[command]
+    cpu_line, = (line for line in original.splitlines(keepends=True) if line.startswith("CPU states"))
+    lab.answers["192.0.2.14"][command] = original.replace(cpu_line, "", 1)
+
+    partial = lab.call()
+    changed, = partial["devices"]
+    assert partial["status"] == changed["status"] == "partial"
+    assert changed["cpu"] is None and changed["memory"] == row["memory"]
+    assert {"field": "cpu", "reason": "unparsed", "read_id": "system_resources"} in changed["missing"]
+    assert reasons(changed, "power") == {"not_applicable"}
+
+
 def test_nxos_formed_vpc_pair_is_ok(lab):
     lab.configure(device("nx", 14, "cisco_nxos", enabled=NXOS_ENABLED))
     lab.answers["192.0.2.14"] = dict(NXOS, **{
@@ -322,6 +346,12 @@ def test_plan_declares_catalog_queries_in_priority_order():
         specs = model.with_identity(scope, cisco.plan(scope))
         assert specs[0].query == "version" and specs[0].id == "version"
         assert all(spec.query in READ_QUERIES[platform] for spec in specs)
+    nxos = [(spec.id, spec.requires) for spec in cisco.plan(model.Scope("cisco_nxos", tuple(READ_QUERIES["cisco_nxos"]),
+                                                                        {}, ()))]
+    assert nxos[3] == ("vpc_status", ())
+    assert nxos[-2:] == [("license_usage", ()), ("vpc_peer_keepalive", ("vpc_status",))]
+    assert "vpc_peer_keepalive" not in [spec.id for spec in cisco.plan(
+        model.Scope("cisco_nxos", NXOS_ENABLED, {}, ()))]
     xe = model.Scope("cisco_xe", tuple(READ_QUERIES["cisco_xe"]), {}, ("router",))
     ids = [spec.id for spec in cisco.plan(xe)]
     # The preferred control-plane summary comes before its fallback; the controller pair comes last.
@@ -371,14 +401,9 @@ def test_live_deleted_subinterfaces_are_not_counted(lab, platform, image, delete
     assert not reasons(row, "interfaces.admin_up_down") and not reasons(row, "interfaces.with_errors")
     text = cisco.without_deleted(CAPTURES[f"{platform}/interfaces_details/{image}"])
     assert all(name not in text for name in deleted)
-    # Without the filter the shared detail parser cannot account for the deleted headers.
-    assert port_errors_unknown(CAPTURES[f"{platform}/interfaces_details/{image}"]) == len(deleted)
-
-
-def port_errors_unknown(value):
-    from netops_helper import port_errors
-
-    return len(port_errors.ios_details(value)[1])
+    rows, unknown = port_errors.ios_details(CAPTURES[f"{platform}/interfaces_details/{image}"])
+    assert not unknown
+    assert not set(deleted).intersection(row["port"] for row in rows)
 
 
 def test_live_nxos_without_vpc_feature_keeps_supervisor_state(lab):
@@ -401,7 +426,7 @@ def test_live_nxos_without_vpc_feature_keeps_supervisor_state(lab):
     (NXOS["show version"], 1),  # the virtual Nexus, but not the measured exit status 16
 ], ids=["physical-identity-rc16", "virtual-identity-rc1"])
 def test_nxos_vpc_syntax_error_outside_the_measured_virtual_answer_stays_unparsed(lab, version, rc):
-    """Review finding 1: the measured syntax error is a vPC answer only of the virtual Nexus with exit 16."""
+    """The measured syntax error is a vPC answer only of the virtual Nexus with exit 16."""
     assert "Nexus 9000v is a demo version" in NXOS["show version"]
     lab.configure(device("nx", 14, "cisco_nxos", enabled=NXOS_ENABLED))
     lab.answers["192.0.2.14"] = dict(NXOS, **{
@@ -424,10 +449,141 @@ def test_other_nxos_vpc_refusal_stays_unparsed(lab):
     assert reads(row)["vpc_status"] == "incomplete" and reasons(row, "redundancy") == {"unparsed"}
 
 
-# --- regressions of the review findings ----------------------------------------------------------------------------
+KEEPALIVE_ENABLED = (*NXOS_ENABLED, "vpc_peer_keepalive")
+FORMED = {"show vpc brief": CAPTURES["cisco_nxos/vpc_status/live_nexus9300v_9.3.12_peer_formed"]}
+
+
+@pytest.mark.parametrize(("keepalive", "state"), [
+    ("cisco_nxos/vpc_peer_keepalive/live_nexus9300v_9.3.12_peer_alive", "ok"),
+    ("cisco_nxos/vpc_peer_keepalive/derived_receive_failed", "degraded"),
+], ids=["live-alive", "derived-receive-failed"])
+def test_nxos_vpc_keepalive_detail_confirms_the_formed_pair(lab, keepalive, state):
+    """Live primary of a formed Nexus 9000v vPC pair: the brief and the keep-alive detail of one session.
+    The derived copy changes only `Receive status` to `Failed`."""
+    lab.configure(device("nx", 14, "cisco_nxos", enabled=KEEPALIVE_ENABLED))
+    lab.answers["192.0.2.14"] = dict(NXOS, **FORMED, **{"show vpc peer-keepalive": CAPTURES[keepalive]})
+    row = lab.call()["devices"][0]
+    assert row["redundancy"][0] == {"kind": "vpc", "state": state, "role": "primary",
+                                    "read_ids": ["vpc_status", "vpc_peer_keepalive"]}
+    assert reads(row)["vpc_peer_keepalive"] == "ok"
+    commands = [command for _, command in lab.calls]
+    assert commands[3] == "show vpc brief" and commands[-2:] == ["show license usage", "show vpc peer-keepalive"]
+    assert ({"code": "redundancy_degraded", "severity": "critical", "field": "redundancy", "subject": "vpc",
+             "read_ids": ["vpc_status", "vpc_peer_keepalive"]} in row["findings"]) is (state == "degraded")
+
+
+def test_nxos_suspended_keepalive_of_one_capture_stays_degraded(lab):
+    """The archived single-node captures print the same suspended keep-alive in the brief and the detail."""
+    lab.configure(device("nx", 14, "cisco_nxos", enabled=KEEPALIVE_ENABLED))
+    lab.answers["192.0.2.14"] = dict(NXOS, **{
+        "show vpc peer-keepalive": text("cisco_nxos/nexus9300v_9.3.12/vpc_peer_keepalive.txt")})
+    row = lab.call()["devices"][0]
+    assert row["redundancy"][0] == {"kind": "vpc", "state": "degraded",
+                                    "read_ids": ["vpc_status", "vpc_peer_keepalive"]}
+    assert row["status"] == "complete"
+
+
+@pytest.mark.parametrize("change", ["unreadable", "status-changed"])
+def test_nxos_keepalive_detail_that_does_not_confirm_the_brief_is_incomplete(lab, change):
+    alive = CAPTURES["cisco_nxos/vpc_peer_keepalive/live_nexus9300v_9.3.12_peer_alive"]
+    # Derived copies of the live detail: the send status line removed, or a keep-alive that changed between reads.
+    detail = ("\n".join(line for line in alive.splitlines() if not line.startswith("--Send status"))
+              if change == "unreadable"
+              else alive.replace("peer is alive", "peer is not reachable through peer-keepalive"))
+    lab.configure(device("nx", 14, "cisco_nxos", enabled=KEEPALIVE_ENABLED))
+    lab.answers["192.0.2.14"] = dict(NXOS, **FORMED, **{"show vpc peer-keepalive": detail})
+    row = lab.call()["devices"][0]
+    assert row["redundancy"][0]["state"] == "unknown"
+    assert reads(row)["vpc_peer_keepalive"] == "incomplete" and "unparsed" in reasons(row, "redundancy")
+    assert not any(item["code"] == "redundancy_degraded" for item in row["findings"])
+
+
+def test_live_nxos_without_vpc_feature_skips_the_keepalive_detail(lab):
+    """Live Nexus 9000v without `feature vpc`: `show vpc brief` and `show vpc peer-keepalive` both answer the
+    measured syntax error with exit 16. The detail depends on the brief, so it is not sent."""
+    assert CAPTURES["cisco_nxos/vpc_peer_keepalive/live_nexus9300v_9.3.12_feature_off"].startswith(
+        "Syntax error while parsing 'show vpc peer-keepalive'")
+    lab.configure(device("nx", 14, "cisco_nxos", enabled=KEEPALIVE_ENABLED))
+    lab.answers["192.0.2.14"] = dict(NXOS, **{
+        "show vpc brief": (16, CAPTURES["cisco_nxos/vpc_status/live_nexus9300v_9.3.12_feature_off"]),
+        "show vpc peer-keepalive": (16, CAPTURES["cisco_nxos/vpc_peer_keepalive/live_nexus9300v_9.3.12_feature_off"])})
+    row = lab.call()["devices"][0]
+    assert reads(row)["vpc_status"] == "empty" and reads(row)["vpc_peer_keepalive"] == "not_run"
+    assert reasons(row, "redundancy") == {"not_applicable"}
+    assert ("192.0.2.14", "show vpc peer-keepalive") not in lab.calls
+    assert row["redundancy"] == [{"kind": "ha", "state": "standalone", "role": "active",
+                                  "read_ids": ["redundancy_status"]}]
+
+
+@pytest.mark.parametrize("change", ["refusal", "unknown-receive", "partial-brief"])
+def test_nxos_vpc_requires_verified_keepalive_without_inventing_failures(lab, change):
+    lab.configure(device("nx", 14, "cisco_nxos", enabled=KEEPALIVE_ENABLED))
+    brief = FORMED["show vpc brief"]
+    detail = CAPTURES["cisco_nxos/vpc_peer_keepalive/live_nexus9300v_9.3.12_peer_alive"]
+    if change == "refusal":
+        # Replay the measured exit 16 against a formed brief.
+        detail = 16, CAPTURES["cisco_nxos/vpc_peer_keepalive/live_nexus9300v_9.3.12_feature_off"]
+    elif change == "unknown-receive":
+        detail = detail.replace("--Receive status                : Success", "--Receive status                : Pending")
+    else:
+        brief = "\n".join(line for line in brief.splitlines() if not line.startswith("Peer status"))
+        detail = "\n".join(line for line in detail.splitlines() if not line.startswith("--Receive status"))
+    lab.answers["192.0.2.14"] = dict(NXOS, **{"show vpc brief": brief, "show vpc peer-keepalive": detail})
+    row = lab.call()["devices"][0]
+    assert row["redundancy"][0]["state"] == "unknown"
+    assert reads(row)["vpc_peer_keepalive"] == "incomplete"
+    assert not any(item["code"] == "redundancy_degraded" for item in row["findings"])
+    if change == "partial-brief":
+        assert reads(row)["vpc_status"] == "incomplete"
+
+
+def test_nxos_vpc_keeps_degradation_from_incomplete_brief_with_a_down_link(lab):
+    lab.configure(device("nx", 14, "cisco_nxos", enabled=KEEPALIVE_ENABLED))
+    brief = FORMED["show vpc brief"].replace("Po200  up", "Po200  down")
+    # A known down peer link remains evidence even when another brief field and the detail are missing.
+    brief = "\n".join(line for line in brief.splitlines() if not line.startswith("Peer status"))
+    detail = 16, CAPTURES["cisco_nxos/vpc_peer_keepalive/live_nexus9300v_9.3.12_feature_off"]
+    lab.answers["192.0.2.14"] = dict(NXOS, **{"show vpc brief": brief, "show vpc peer-keepalive": detail})
+    row = lab.call()["devices"][0]
+    assert reads(row)["vpc_status"] == "incomplete"
+    assert row["redundancy"][0]["state"] == "degraded"
+    assert row["redundancy"][0]["read_ids"] == ["vpc_status"]
+
+
+@pytest.mark.parametrize("feature_off", [False, True], ids=["formed", "disabled"])
+def test_nxos_optional_keepalive_leaves_all_eight_base_reads_in_the_quota(lab, feature_off):
+    lab.configure(device("nx", 14, "cisco_nxos", enabled=KEEPALIVE_ENABLED, requests=len(NXOS_ENABLED)))
+    brief = ((16, CAPTURES["cisco_nxos/vpc_status/live_nexus9300v_9.3.12_feature_off"])
+             if feature_off else FORMED["show vpc brief"])
+    detail = CAPTURES["cisco_nxos/vpc_peer_keepalive/live_nexus9300v_9.3.12_peer_alive"]
+    lab.answers["192.0.2.14"] = dict(NXOS, **{"show vpc brief": brief, "show vpc peer-keepalive": detail})
+    row = lab.call()["devices"][0]
+    assert reads(row)["license_usage"] == "ok"
+    assert reads(row)["vpc_peer_keepalive"] == "not_run"
+    assert ("192.0.2.14", "show vpc peer-keepalive") not in lab.calls
+    assert reasons(row, "redundancy") == ({"not_applicable"} if feature_off else {"read_limit"})
+    if not feature_off:
+        assert row["redundancy"][0]["state"] == "unknown"
+
+
+@pytest.mark.parametrize(("platform", "key", "capture"), [
+    ("cisco_xe", "show switch", "cisco_xe/stack_members/live_iolxe_l2_17.18.2_privilege15"),
+    ("cisco_ios", "show switch", "cisco_ios/stack_members/live_iosv_15.9.3M12_privilege15"),
+])
+def test_live_virtual_images_have_no_stackwise_even_with_privilege_15(lab, platform, key, capture):
+    """Live 2026-11-25: IOL XE L2 17.18.2 and IOSv 15.9(3)M12 answer `show switch` with
+    `Line has invalid autocommand` under a privilege 15 account as well. The answer does not tell a missing
+    command from a refused one, so the overview keeps `permission_denied` and plans no stack-port read."""
+    base = IOLXE if platform == "cisco_xe" else IOSVL2
+    lab.configure(device("sw", 13, platform))
+    lab.answers["192.0.2.13"] = dict(base, **{key: CAPTURES[capture]})
+    row = lab.call()["devices"][0]
+    assert reads(row)["stack_members"] == "failed" and reads(row)["stack_ports"] == "not_run"
+    assert reasons(row, "redundancy") == {"permission_denied"} and row["redundancy"] is None
+
 
 def test_nxos_vpc_member_down_after_mtu_mismatch_is_degraded(lab):
-    """Finding 1: adjacency, keep-alive and global consistency are fine, the local vPC 128 is down*/failed."""
+    """Adjacency, keep-alive and global consistency are fine, the local vPC 128 is down*/failed."""
     from netops_helper import switch_vpc
 
     capture = text("cisco_nxos/nxos_ports_nexus9300v_9.3.12/peer-b-vpc-brief-mtu.out")

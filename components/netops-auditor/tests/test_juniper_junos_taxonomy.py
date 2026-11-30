@@ -119,8 +119,9 @@ set firewall family inet6 filter example-mgmt term permit then accept
 def test_capture_trunk_native_and_inheritance():
     trunk = (J1 / "show-configuration-interfaces-ge-0-0-2-display-set__junos_vlan_admin-trunk-native.txt").read_bytes()
     metadata, _ = replay(trunk)
-    hits, status = evaluate("l2.trunk-native", metadata,
-                            intent={"ports": {"ge-0/0/2": {"role": "trunk", "native_vlan": 20}}})
+    intent = {"ports": {"ge-0/0/2": {"role": "trunk", "native_vlan": 20}}}
+    assert evaluate("l2.trunk-native", metadata, intent=intent) == ((), ("not-evaluated", "visibility-unproven"))
+    hits, status = evaluate("l2.trunk-native", metadata, intent=intent, verified=True)
     assert status == ("evaluated", "")
     assert [hit.object_key for hit in hits] == ["ge-0/0/2"]
 
@@ -141,7 +142,9 @@ def test_capture_trunk_native_and_inheritance():
 def test_captured_system_family_readback(family, rule):
     filename = f"show-configuration-system-{family}-display-set__junos_port_ownership.txt"
     metadata, _ = replay((J1 / filename).read_bytes())
-    assert evaluate(rule, metadata) == ((), ("evaluated", ""))
+    expected = ("not-evaluated", "visibility-unproven") if family == "ntp" else ("evaluated", "")
+    assert evaluate(rule, metadata) == ((), expected)
+    assert evaluate(rule, metadata, verified=True) == ((), ("evaluated", ""))
 
 
 def test_actual_ro_mask_leaves_independent_findings_available():
@@ -228,7 +231,7 @@ def full_account(extra):
 
 @pytest.mark.parametrize("extra", [b"", b"set system syslog host 192.0.2.10 any notice\n"
                                    b"set system ntp server 192.0.2.123\n"], ids=["absent", "present"])
-def test_offline_file_never_proves_missing_ntp_or_syslog(tmp_path, capsys, extra):
+def test_offline_file_never_proves_ntp_coverage_or_missing_syslog(tmp_path, capsys, extra):
     path = tmp_path / "display-set.conf"
     path.write_bytes(composite() + extra)
     assert cli.main(["run", "--platform", PLATFORM, "--device", DEVICE, "--tenant", TENANT,
@@ -237,31 +240,45 @@ def test_offline_file_never_proves_missing_ntp_or_syslog(tmp_path, capsys, extra
     for short_id in ("time.no-ntp-source", "logging.no-syslog-target"):
         rule_id = RULES[short_id].id
         state = report["rule_status"][rule_id]
-        expected = ("evaluated", "") if extra else ("not-evaluated", "visibility-unproven")
+        expected = ("evaluated", "") if extra and short_id.startswith("logging.") else (
+            "not-evaluated", "visibility-unproven")
         assert (state["status"], state["reason"]) == expected
         assert not [hit for hit in report["findings"] if hit["rule_id"] == rule_id]
 
 
-@pytest.mark.parametrize(("short_id", "port", "extra"), [
-    ("l2.default-vlan", "ge-0/0/9",
-     b"set vlans default vlan-id 1\nset interfaces ge-0/0/9 unit 0 family ethernet-switching\n"),
-    ("ports.unused-up", "ge-0/0/11",
-     b"set interfaces interface-range example-unused member-range ge-0/0/10 to ge-0/0/12\n"
-     b"set interfaces interface-range example-unused disable\n"
-     b"set interfaces ge-0/0/11 unit 0 family ethernet-switching\n"),
-], ids=["member", "member-range"])
-def test_interface_range_member_is_not_evaluated(short_id, port, extra):
+def test_interface_range_member_with_its_own_switching_lines_is_not_evaluated():
+    # ge-0/0/9 is a member of the captured range and adds its own ethernet-switching statement,
+    # a merge the rules do not model.
+    short_id, port = "l2.default-vlan", "ge-0/0/9"
+    extra = b"set vlans default vlan-id 1\nset interfaces ge-0/0/9 unit 0 family ethernet-switching\n"
     metadata, _ = replay(full_account(extra))
-    role = {"l2.default-vlan": {"role": "edge", "default_vlan_allowed": False}, "ports.unused-up": {"role": "unused"}}
-    intent = {"ports": {port: role[short_id]}}
+    intent = {"ports": {port: {"role": "edge", "default_vlan_allowed": False}}}
     hits, status = evaluate(short_id, metadata, intent=intent)
     assert hits == () and status[0] == "not-evaluated"
     assert evaluate(short_id, metadata, verified=True, intent=intent) == (
         (), ("not-evaluated", "interface-range-unproven"))
     # A port outside the range keeps its evaluation.
-    other = {"ports": {"ge-0/0/1": role[short_id]}}
+    other = {"ports": {"ge-0/0/1": intent["ports"][port]}}
     hits, status = evaluate(short_id, metadata, verified=True, intent=other)
-    assert status == ("evaluated", "") and len(hits) == (short_id == "ports.unused-up")
+    assert status == ("evaluated", "") and not hits
+
+
+def test_interface_range_disable_applies_to_a_member_range_port():
+    extra = (b"set interfaces interface-range example-unused member-range ge-0/0/10 to ge-0/0/12\n"
+             b"set interfaces interface-range example-unused disable\n"
+             b"set interfaces ge-0/0/11 unit 0 family ethernet-switching\n")
+    metadata, _ = replay(full_account(extra))
+    for port in ("ge-0/0/11", "ge-0/0/12"):
+        intent = {"ports": {port: {"role": "unused"}}}
+        assert evaluate("ports.unused-up", metadata, verified=True, intent=intent) == ((), ("evaluated", ""))
+    hits, status = evaluate("ports.unused-up", metadata, verified=True, intent={"ports": {"ge-0/0/1": {"role": "unused"}}})
+    assert status == ("evaluated", "") and len(hits) == 1
+    # A member statement the rules cannot expand still leaves the port unresolved.
+    pattern = full_account(b"set interfaces interface-range example-any member ge-0/0/*\n"
+                           b"set interfaces interface-range example-any disable\n")
+    metadata, _ = replay(pattern)
+    assert evaluate("ports.unused-up", metadata, verified=True, intent={"ports": {"ge-0/0/11": {"role": "unused"}}}) == (
+        (), ("not-evaluated", "interface-range-unproven"))
 
 
 MGMT_FILTER = b"""set interfaces fxp0 unit 0 family inet filter input example-mgmt

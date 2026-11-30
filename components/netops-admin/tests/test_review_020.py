@@ -149,3 +149,15 @@ def test_partial_native_move_still_attempts_every_inverse_command(tmp_path):
     record = approved_apply(runtime, name, request("vlan-membership", "10", {"untagged": "staging", "tagged": ["guest", "users"]}))
     assert record["result"] == "reverted"
     assert engine.verify(record["plan"], target.snapshot().encode(), expect="before")["result"] == "match"
+
+
+def test_exos_vlan_row_never_joins_the_next_line():
+    # int-a9: with \s+ a cut row "DATA            20" consumed the line break and counted the next line as its rest,
+    # so an incomplete listing matched its total. A row is a name, spaces or tabs, the tag and the rest of one line.
+    from netops_admin import exos
+    head = "Name VID Protocol Addr Flags Ports\nDefault 1 --- ANY 0 /0 VR-Default\n"
+    cut = head + "DATA            20\n---------------------------------------------\nTotal number of VLAN(s) : 2\n"
+    assert not exos.vlan_absent_from_list(cut, "Mgmt")
+    complete = head + "DATA\t20\t--- ANY 0 /0 VR-Default\nTotal number of VLAN(s) : 2\n"
+    assert exos.vlan_absent_from_list(complete, "Mgmt")
+    assert not exos.vlan_absent_from_list(complete, "data")

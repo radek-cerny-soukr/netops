@@ -257,6 +257,32 @@ def test_ip_routing_matches_vrf_view_and_undo(tmp_path):
                ["ip routing vrf " + VRF, "ipv6 unicast-routing vrf " + VRF])
 
 
+@pytest.mark.parametrize("fault", ["missing-default", "contradictory-default", "wrong-rc", "extra-text", "short-error"])
+def test_ssh_vrf_unproven_on_apply_refuses_before_any_write(tmp_path, fault):
+    device = FakeL3Eos()
+    runtime = make_runtime(tmp_path, device)
+    item = change("ip-routing", VRF, {"ipv4": "enabled", "ipv6": "enabled"})
+    preview = execute.preview(runtime, "lab-ceos", item)
+    assert preview["result"] == "ready", preview
+    baseline = device.snapshot()
+    if fault == "missing-default":
+        device.ssh_status = "SSHD status for VRF MGMT: enabled\n"
+    elif fault == "contradictory-default":
+        device.ssh_status += "SSHD status for VRF default: disabled\n"
+    else:
+        query_status = device.query_status
+        absent = f"% VRF {VRF} not found under SSH management"
+        answer = {
+            "wrong-rc": (2, absent + " at line 1\n"),
+            "extra-text": (1, absent + " at line 1\nsession closed\n"),
+            "short-error": (1, absent + "\n"),
+        }[fault]
+        device.query_status = lambda command: answer if command == "show management ssh vrf " + VRF else query_status(command)
+    assert codes(lambda: execute.apply(runtime, "lab-ceos", item, expected_plan_sha256=preview["plan_sha256"])) == [
+        "port_usage_unreadable"]
+    assert not device.applied_blocks and device.snapshot() == baseline
+
+
 def test_vrrp_uses_configured_priority_and_undoes_just_the_group(tmp_path):
     device = FakeL3Eos()
     device.setup_interface("routed-svi", gateway=False)
@@ -355,7 +381,9 @@ def test_prediction_preserves_unmanaged_svi_configuration(tmp_path):
 
 def test_incomplete_vlan_read_refuses_before_any_write(tmp_path):
     device = FakeL3Eos()
-    device.query_status = lambda command: (0, "VLAN  Name  Status") if command == "show vlan id 3984" else (0, "")
+    real = device.query_status
+    device.query_status = lambda command: (0, "VLAN  Name  Status") if command == "show vlan id 3984" else (
+        real(command) if command.startswith("show management ssh vrf ") else (0, ""))
     runtime = make_runtime(tmp_path, device)
     assert codes(execute.preview, runtime, "lab-ceos", change("l3-interface", SVI, {}, "create")) == [
         "eos_l3_readback_unreadable"]

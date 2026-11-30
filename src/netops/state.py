@@ -1,8 +1,12 @@
 import json
+
+from netops_core.validation import unprintable_character
+
 from . import __version__
 from .files import STATE, UIDS, read_private
 
 INITIALIZE_HINT = "NetOps is not initialized; run docker compose run --rm netops init first"
+STATE_PREDECESSORS = {"1.0.13": "1.0.12", "1.0.14": "1.0.13"}
 
 class StateCompatibilityError(ValueError):
     pass
@@ -31,12 +35,27 @@ def _constant(value):
 def check_state_version(settings, *, allow_previous=False):
     if not isinstance(settings, dict) or type(settings.get("version")) is not int or settings["version"] != 1:
         raise StateCompatibilityError("Unsupported state schema; use the matching NetOps release and its verified recovery procedure")
-    previous = __version__ == "1.0.13" and settings.get("product_version") == "1.0.12"
-    if settings.get("product_version") != __version__ and not (allow_previous and previous):
-        if previous:
-            raise StateCompatibilityError("State belongs to NetOps 1.0.12; start NetOps 1.0.13 to upgrade it before running this command. Do not reinitialize existing state")
+    previous = STATE_PREDECESSORS.get(__version__)
+    belongs_to_previous = previous is not None and settings.get("product_version") == previous
+    if settings.get("product_version") != __version__ and not (allow_previous and belongs_to_previous):
+        if belongs_to_previous:
+            raise StateCompatibilityError(
+                f"State belongs to NetOps {previous}; start NetOps {__version__} to upgrade it before running this command. "
+                "Do not reinitialize existing state")
         raise StateCompatibilityError("State belongs to another product version; automatic upgrade or downgrade is refused. Use the verified release procedure")
     return settings
+
+def validate_syslog_host(host):
+    if not isinstance(host, str) or not host:
+        raise ValueError("Syslog host must be a non-empty string")
+    problem = unprintable_character(host)
+    if problem is not None:
+        raise ValueError("Syslog host must not contain " + problem)
+    from .certificates import names
+    try:
+        names(host)
+    except ValueError:
+        raise ValueError("Syslog host must be a valid DNS name or IP address") from None
 
 def read_state_settings(directory=None, *, allow_previous=False):
     directory = STATE if directory is None else directory
@@ -47,7 +66,14 @@ def read_state_settings(directory=None, *, allow_previous=False):
         raise StateCompatibilityError(INITIALIZE_HINT) from None
     except (OSError, ValueError, RecursionError):
         raise StateCompatibilityError("Initialized private state cannot be read safely; initialize a new instance or use the matching release to inspect existing state") from None
-    return check_state_version(settings, allow_previous=allow_previous)
+    check_state_version(settings, allow_previous=allow_previous)
+    audit = settings.get("audit")
+    if isinstance(audit, dict) and audit.get("mode") == "syslog":
+        try:
+            validate_syslog_host(audit.get("host"))
+        except ValueError as error:
+            raise StateCompatibilityError("Invalid audit.host in initialized private state: " + str(error)) from None
+    return settings
 
 AUDITOR_DEFAULTS = {"tenant": "default", "catalog": "fortios"}
 

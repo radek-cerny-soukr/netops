@@ -11,6 +11,9 @@
   "exact_versions": true,
   "provisional": true,
   "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-23", "operations": ["apply", "undo"]}
+  ],
   "table": "firewall schedule recurring",
   "key_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$",
   "protected_keys": [
@@ -61,5 +64,5 @@
       "uuid"
     ]
   },
-  "rollback_evidence": "Measured on FortiGate-60F 7.6.8 build3744 on 2026-11-23 with the check account: show firewall schedule recurring prints uuid, start and end unless 00:00, and day as weekday names in week order whatever order they were set in; show full-configuration lists start 00:00, end 00:00, label-day none, color 0 and fabric-object disable. A new schedule opened by edit and closed by abort accepted quoted day names and quoted times and normalized 8:5 to 08:05. Live through Admin on the same FortiGate-60F on 2026-11-23 (preview, apply with the approved plan hash, readback by the check account in its own held session, undo): create with two weekdays and times, an end update and its undo, the undo of the create; a schedule used by a firewall policy was refused for delete (fortios_object_referenced); apply without the plan hash was refused. show and show full-configuration of the table had the same sha256 before and after the run. On FortiOS 8.0.2 build0251 the preview was refused with safeguard_no_rest_inverse."
+  "rollback_evidence": "A recurring schedule is created, updated or deleted under the cli-script safeguard; undo returns each change, and the check account reads it back in its own held session. show firewall schedule recurring prints uuid, start and end unless 00:00, and day as weekday names in week order whatever order they were set in; show full-configuration lists start 00:00, end 00:00, label-day none, color 0 and fabric-object disable. FortiOS normalizes 8:5 to 08:05. A schedule used by a firewall policy is refused for delete (fortios_object_referenced); apply without the plan hash is refused. FortiOS 8.0.1 and later: refused before any write (safeguard_no_rest_inverse)."
 }

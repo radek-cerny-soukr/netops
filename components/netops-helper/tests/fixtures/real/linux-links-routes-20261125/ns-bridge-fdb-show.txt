@@ -1,0 +1,18 @@
+01:00:5e:90:10:31 dev dummy0 self permanent
+01:00:5e:90:10:01 dev dummy0 self permanent
+01:00:5e:90:10:31 dev dummy1 self permanent
+01:00:5e:90:10:01 dev dummy1 self permanent
+01:00:5e:90:10:31 dev lanbr0 self permanent
+01:00:5e:90:10:6a dev lanbr0 self permanent
+01:00:5e:90:10:36 dev lanbr0 self permanent
+01:00:5e:90:10:01 dev lanbr0 self permanent
+01:00:5e:90:10:3e dev lanbr0 self permanent
+01:00:5e:90:10:31 dev lanbr1 self permanent
+01:00:5e:90:10:6a dev lanbr1 self permanent
+01:00:5e:90:10:36 dev lanbr1 self permanent
+01:00:5e:90:10:01 dev lanbr1 self permanent
+01:00:5e:90:10:3f dev lanbr1 self permanent
+00:00:5e:00:53:03 dev vxlan42 vlan 1 master lanbr0 permanent
+00:00:5e:00:53:03 dev vxlan42 master lanbr0 permanent
+00:00:00:00:00:00 dev vxlan42 dst 192.0.2.7 self permanent
+00:00:00:00:00:00 dev vxlan42 dst 198.51.100.7 self permanent

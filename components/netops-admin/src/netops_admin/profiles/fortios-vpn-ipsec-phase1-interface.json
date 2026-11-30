@@ -1,0 +1,143 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {"transport": "auto"},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": true,
+  "table": "vpn ipsec phase1-interface",
+  "ops": [
+    "create",
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$",
+  "attributes": {
+    "interface": {
+      "type": "text",
+      "max_length": 15,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "ike-version": {
+      "type": "text",
+      "max_length": 1,
+      "pattern": "^2$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "remote-gw": {
+      "type": "ipv4-address",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "proposal": {
+      "type": "text",
+      "max_length": 255,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*( [a-z0-9]+(-[a-z0-9]+)*)*$",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": false
+    },
+    "dhgrp": {
+      "type": "text",
+      "max_length": 48,
+      "pattern": "^(14|15|16|17|18|19|20|21|27|28|29|30|31|32)( (14|15|16|17|18|19|20|21|27|28|29|30|31|32))*$",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": false
+    },
+    "peertype": {
+      "type": "text",
+      "max_length": 3,
+      "pattern": "^any$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "default": "any"
+    },
+    "net-device": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^disable$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "default": "disable"
+    },
+    "authmethod": {
+      "type": "text",
+      "max_length": 3,
+      "pattern": "^psk$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "default": "psk"
+    },
+    "comments": {
+      "type": "text",
+      "max_length": 255,
+      "pattern": "^[^\"\\\\?]{1,255}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "psksecret-ref": {
+      "type": "secret-ref",
+      "writes": "psksecret",
+      "length": [
+        6,
+        128
+      ],
+      "alphabet": "fortios-printable",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "rollback_evidence": "Create of a PSK IKEv2 gateway without Phase 2 under the timed safeguard, read back by the check account; undo removes the created gateway. The readback accepts the FortiOS default transport auto.",
+  "measured_evidence": [
+    {
+      "change_id": "d62252f76e4ad3d7b4b60c9b863a37d7",
+      "date": "2026-11-28",
+      "device": "fg60f",
+      "lab": true,
+      "operations": [
+        "apply"
+      ],
+      "plan_sha256": "a251c124c93144886786641b63163ed5f459c429b76eef465650bc8e3077e36d",
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744"
+    },
+    {
+      "change_id": "b41d477edcf5f3a1b32ab85aa3d01c87",
+      "date": "2026-11-28",
+      "device": "fg60f",
+      "lab": true,
+      "operations": [
+        "undo"
+      ],
+      "plan_sha256": "39fb6722bcedc32e2248a07b03b2b094e585f06e2cb6dab20318d52fa04d2427",
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744"
+    }
+  ]
+}

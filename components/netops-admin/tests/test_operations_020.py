@@ -18,7 +18,7 @@ DHCP = "system dhcp server/reserved-address"
 
 
 def request(table, key, changes, op="update", request_id="operation-example"):
-    # 1.0.12 DHCP-DNS: a DHCP reservation change names its impact (checklist 20b)
+    # Dhcp dns: a DHCP reservation change names its impact (checklist 20b)
     extra = {"endpoint_impact": key} if table == DHCP else {}
     return parse_request(request_bytes(table=table, op=op, key=key, changes=changes, request_id=request_id, **extra))
 

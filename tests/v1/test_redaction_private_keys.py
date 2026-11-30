@@ -1,8 +1,8 @@
 import random
 import re
-import time
 import unittest
 from netops.redaction import private_keys, redact
+from work_count import hard_stop
 
 REFERENCE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
 FRAGMENTS = ("-----BEGIN ", "-----END ", "RSA ", "EC ", "OPENSSH ", "PRIVATE KEY-----", "PRIVATE KEY", "-----", "-", "A", " ", "\n", "\r\n", "x", "key", "BEGIN", "END")
@@ -33,20 +33,14 @@ class PrivateKeyRedaction(unittest.TestCase):
         self.assertEqual(paths, [["output"]])
 
     def test_many_unterminated_headers_scale_linearly(self):
+        # Nothing is timed. The quadratic form searched for the end marker from every header to the
+        # end of the text: a number of calls that grows linearly, each scanning up to 4 MiB, so the
+        # verdict is the size of the input: quadratic handling of 4 MiB needs hours, linear handling
+        # a fraction of a second, and the hard stop lies between them for any runner.
         header = "-----BEGIN A PRIVATE KEY-----"
-        def elapsed(count):
-            text = header * count
-            best = None
-            for _ in range(3):  # the best of three is the least disturbed by a busy runner
-                start = time.perf_counter()
-                self.assertEqual(private_keys(text), text)
-                taken = time.perf_counter() - start
-                best = taken if best is None else min(best, taken)
-            return best
-        small, large = elapsed(20000), elapsed(80000)
-        self.assertLess(large, max(small, 0.01) * 8, (small, large))
-        whole = elapsed(4194304 // len(header))
-        self.assertLess(whole, 60, whole)  # hard stop; quadratic handling of 4 MiB needs hours
+        text = header * (4194304 // len(header))
+        with hard_stop("4 MiB of unterminated private key headers", 120):
+            self.assertEqual(private_keys(text), text)
 
 
 if __name__ == "__main__":

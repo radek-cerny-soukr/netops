@@ -2,8 +2,8 @@
 routing table (FG-21), the routing information base with inactive routes (FG-22) and BGP neighbor detail (FG-23).
 
 Real read-only captures of 2026-11-18 (anonymised, see fixtures/real/fortinet/firewall_routing_20261118/README.md): lab
-FortiGate-60F 7.6.8 build3744 (`60f`), fortigate-ha FortiGate-80F 8.0.2 build0251 with three iBGP peers and one BGP route
-that loses to a connected route (`fortigate-ha`), and the IPv6 table of a FortiGate-80F 8.0.2 with a static default route via
+FortiGate-60F 7.6.8 build3744 (`60f`), gateway-ha FortiGate-80F 8.0.2 build0251 with three iBGP peers and one BGP route
+that loses to a connected route (`gateway-ha`), and the IPv6 table of a FortiGate-80F 8.0.2 with a static default route via
 a link-local gateway and kernel routes (`80f`). Only the SSH transport is faked; the captured text goes through the
 real engine, rendering, paging and parsers. Mutations of a real capture are marked as such.
 """
@@ -22,7 +22,7 @@ from netops_helper.query_catalog.model import Slot
 from netops_helper.read_policy import _validate_query_command
 
 CAPTURES = json.loads((Path(__file__).parent / "fixtures/real/fortinet/firewall_routing_20261118/captures.json").read_text())
-SIXTY, FORTIGATE_HA, EIGHTY = CAPTURES["60f"], CAPTURES["fortigate-ha"], CAPTURES["80f"]
+SIXTY, FORTIGATE_HA, EIGHTY = CAPTURES["60f"], CAPTURES["gateway-ha"], CAPTURES["80f"]
 LIVE = json.loads((Path(__file__).parent / "fixtures/real/fortinet/firewall_routing_20261118/r2-live.json").read_text())
 NEW = {
     "ipv6_routing_table": ("get router info6 routing-table", {}),
@@ -105,7 +105,7 @@ def test_route_table_ipv6_reads_the_whole_table_of_the_80f(monkeypatch):
     assert result["coverage"]["complete"] is True
 
 
-@pytest.mark.parametrize("capture", [SIXTY, FORTIGATE_HA], ids=["60f-768", "80f-802-fortigate-ha"])
+@pytest.mark.parametrize("capture", [SIXTY, FORTIGATE_HA], ids=["60f-768", "80f-802-gateway-ha"])
 def test_a_firewall_with_only_the_ipv6_loopback_lists_it(monkeypatch, capture):
     _fake(monkeypatch, capture["ipv6_routing_table"])
     result = _table("route", ["ipv6_routing_table"], address_family="ipv6")
@@ -177,7 +177,7 @@ def test_the_60f_rib_has_every_route_selected(monkeypatch):
 
 
 def test_an_unknown_rib_line_makes_the_database_incomplete(monkeypatch):
-    # Mutation of the real fortigate-ha capture: the BGP entry in a shape that was not measured.
+    # Mutation of the real gateway-ha capture: the BGP entry in a shape that was not measured.
     _fake(monkeypatch, FORTIGATE_HA["routing_table_database"].replace("(recursive via HUB-O1", "(unresolved via HUB-O1"))
     rib = _read("routing_table_database")["route_database"]
     assert (rib["state"], rib["unreadable_lines"], rib["not_selected"]) == ("incomplete", 1, 0)
@@ -260,7 +260,7 @@ def test_a_refused_bgp_read_is_an_error_without_neighbors(monkeypatch):
 
 
 def test_an_unknown_bgp_line_makes_the_detail_incomplete(monkeypatch):
-    # Mutation of the real fortigate-ha capture: one line of a shape that was not measured.
+    # Mutation of the real gateway-ha capture: one line of a shape that was not measured.
     _fake(monkeypatch, FORTIGATE_HA["bgp_neighbors_peer"].replace("Default weight 200", "Update source is loopback0"))
     bgp = _read("bgp_neighbor_detail", {"peer": "203.0.113.254"}, {"addresses": ("203.0.113.254",)})["bgp_neighbors"]
     assert (bgp["state"], bgp["unreadable_lines"], bgp["total_neighbors"]) == ("incomplete", 1, 1)
@@ -274,7 +274,7 @@ def _interface_reads(text, box):
             "diagnose netlink interface packet-rate": LIVE[box]["packet-rate"]}
 
 
-@pytest.mark.parametrize("box,total,up", [("60f", 27, 18), ("fortigate-ha", 31, 26)])
+@pytest.mark.parametrize("box,total,up", [("60f", 27, 18), ("gateway-ha", 31, 26)])
 def test_the_interface_list_gives_link_state_of_every_logical_interface(monkeypatch, box, total, up):
     sent = _fake(monkeypatch, _interface_reads(CAPTURES[box]["interface_list"], box))
     answer = _read("interface_list", max_bytes=48_000)
@@ -293,7 +293,7 @@ def test_the_interface_list_gives_link_state_of_every_logical_interface(monkeypa
 
 
 def test_the_fortigate_ha_interface_list_keeps_aliases_and_tunnels(monkeypatch):
-    _fake(monkeypatch, _interface_reads(FORTIGATE_HA["interface_list"], "fortigate-ha"))
+    _fake(monkeypatch, _interface_reads(FORTIGATE_HA["interface_list"], "gateway-ha"))
     rows = {row["name"]: row for row in _read("interface_list")["interfaces"]["interfaces"]}
     assert (rows["quarantine"]["alias"], rows["quarantine"]["link"]) == ("quarantine.fortilink", "up")
     assert (rows["HUB-O1"]["role"], rows["HUB-O1"]["mtu"], rows["HUB-O1"]["link"]) == ("point_to_point", 1402, "up")
@@ -411,7 +411,7 @@ def test_filters_outside_their_table_are_refused():
         tables.request("fortinet", "lag", interface="wan1; show")
 
 
-# ---------------------------------------------------------------- live findings (verification live run on the fortigate-ha)
+# ---------------------------------------------------------------- live findings (verification live run on the gateway-ha)
 
 def test_fortigate_ha_802_interface_counters_with_the_session_line(monkeypatch):
     # The 8.0.2 netlink detail ends with `session_count4=..., session_count6=...` (live capture 2026-11-18).
@@ -437,7 +437,7 @@ def _section(queries, inventory):
 
 def test_the_proxy_passes_an_enrolled_aggregate_to_the_lag_table():
     section = _section(("lacp_detail",), {"interfaces": ("fortilink",)})
-    args = {"target": "lab-fortigate-ha", "table": "lag", "interface": "fortilink"}
+    args = {"target": "gateway-ha", "table": "lag", "interface": "fortilink"}
     assert proxy.Proxy._validate_tool_arguments("switch_read", args) == args
     proxy.Proxy._authorize_tool("switch_read", args, None, section)
     with pytest.raises(proxy.PolicyScopeError):
@@ -449,7 +449,7 @@ def test_the_proxy_passes_an_enrolled_aggregate_to_the_lag_table():
                                           ({"table": "bgp_peer", "interface": "wan1"}, "table")])
 def test_the_proxy_names_the_field_of_a_refused_fortigate_table_request(change, field):
     section = _section(("lacp_detail", "ospf_neighbors", "bgp_summary"), {"interfaces": ("fortilink", "wan1")})
-    args = {key: value for key, value in dict({"target": "lab-fortigate-ha"}, **change).items() if value is not None}
+    args = {key: value for key, value in dict({"target": "gateway-ha"}, **change).items() if value is not None}
     with pytest.raises(proxy.ToolArgumentsError) as refused:
         proxy.Proxy._authorize_tool("switch_read", args, None, section)
     assert refused.value.data["field"] == field

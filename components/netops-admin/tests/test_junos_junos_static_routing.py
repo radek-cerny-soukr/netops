@@ -313,7 +313,7 @@ def test_vrrp_unavailable_is_refused_before_commit(tmp_path):
     assert not fake.pending()
 
 
-def test_untested_firmware_remains_available_with_warning(tmp_path):
+def test_untested_firmware_remains_available(tmp_path):
     fake = FakeL3()
     fake.firmware = "27.1R1.1"
     fake.lines[0] = "set version " + fake.firmware

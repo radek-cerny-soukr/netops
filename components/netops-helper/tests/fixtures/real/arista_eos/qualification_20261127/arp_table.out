@@ -1,0 +1,12 @@
+Legend:
+ not learned: Associated MAC address is not present in the MAC address table
+ -: Static (configuration or programmed by feature)
+Address         Age (sec)  Hardware Addr   Interface
+192.0.2.1         2:16:24  0000.5e00.5301  Vlan10, Ethernet1
+192.0.2.2         3:28:25  0000.5e00.5302  Vlan10, Ethernet1
+192.0.2.5         0:11:34  0000.5e00.5303  Vlan10, Ethernet3
+192.0.2.6         2:02:00  0000.5e00.5304  Vlan10, Ethernet4
+192.0.2.7         2:21:12  0000.5e00.5305  Vlan10, Ethernet5
+198.51.100.2      0:48:29  0000.5e00.5306  Vlan20, not learned
+198.51.100.6      2:24:31  0000.5e00.5304  Vlan20, Ethernet4
+203.0.113.1       0:00:00  0000.5e00.5307  Management0

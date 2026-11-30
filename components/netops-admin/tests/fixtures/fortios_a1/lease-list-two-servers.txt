@@ -1,0 +1,6 @@
+internal
+  IP		MAC-Address		Hostname            VCI                 SSID                AP                  SERVER-ID           Expiry
+  198.51.100.112	00:00:5e:00:53:21	host-b                                                                          1                   Wed Nov 25 21:07:19 2026
+netops-a1s
+  IP		MAC-Address		Hostname            VCI                 SSID                AP                  SERVER-ID           Expiry
+  192.0.2.103	00:00:5e:00:53:22	SERIAL0000000002    FortiSwitch-108E                                            7                   Sun Nov 29 10:03:36 2026

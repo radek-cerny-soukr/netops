@@ -9,6 +9,8 @@ import re
 import ssl
 from urllib.parse import urlencode
 
+from .validation import unprintable_character
+
 
 class RequestError(ValueError):
     def __init__(self, code):
@@ -20,6 +22,8 @@ class Management:
     def __init__(self, address, port, pin):
         if not isinstance(pin, str) or re.fullmatch(r"[a-f0-9]{64}", pin) is None:
             raise RequestError("https_pin_required")
+        if not isinstance(address, str) or not address or unprintable_character(address) is not None:
+            raise RequestError("https_address_invalid")
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE

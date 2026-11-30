@@ -1,10 +1,13 @@
 import asyncio
 import importlib.util
-import time
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from netops import redaction
+
+from loop_handoff import Windows, answered
 
 spec = importlib.util.spec_from_file_location("redaction_full_baseline", Path(__file__).parent / "fixtures" / "redaction_reference.py")
 baseline = importlib.util.module_from_spec(spec)
@@ -12,6 +15,8 @@ spec.loader.exec_module(baseline)
 
 WINDOW = 262144
 EDGES = (16384, 32768, WINDOW, 2 * WINDOW)
+# has_candidate: windows 16384 characters apart, 64 more long (a label across the edge).
+CANDIDATE_STEP, CANDIDATE_OVERLAP = 16384, 64
 LABELS = sorted({variant for field in redaction.SECRET_FIELDS for variant in (field, field.replace("_", "-"), field.upper())}
                 | {"passwd", "PASSWD", "community", "Community", "-----BEGIN ", "\\"})
 
@@ -55,20 +60,23 @@ class WindowBoundaries(unittest.TestCase):
                 self.assertNotIn(secret, str(redaction.redact(value, (secret,))[0]))
 
     def test_a_large_neutral_string_does_not_hold_the_loop(self):
+        # Nothing is timed: the candidate scan runs in bounded windows (one window holds the
+        # interpreter lock at a time) and the loop answers while the scan is half done.
         value = "." * (8 * 1024 * 1024)
-        async def measure():
-            gaps, last = [], time.monotonic()
-            task = asyncio.create_task(asyncio.to_thread(redaction.redact, value))
-            while not task.done():
-                await asyncio.sleep(0.01)
-                now = time.monotonic()
-                gaps.append(now - last)
-                last = now
-            self.assertEqual(await task, (value, []))
-            return max(gaps)
-        largest = asyncio.run(measure())
-        print("largest loop gap %.3f s" % largest, flush=True)
-        self.assertLess(largest, 2.0, largest)
+        middle = len(value) // CANDIDATE_STEP // 2
+        async def run():
+            loop, loop_thread, answers = asyncio.get_running_loop(), threading.get_ident(), []
+            def during(count):
+                if count == middle:
+                    answers.append(answered(loop, loop_thread))
+            scans = Windows(redaction.CANDIDATE, during)
+            with patch.object(redaction, "CANDIDATE", scans):
+                result = await asyncio.to_thread(redaction.redact, value)
+            return result, scans, answers
+        result, scans, answers = asyncio.run(run())
+        self.assertEqual(result, (value, []))
+        self.assertEqual(answers, [True], "the event loop must run while the text is scanned")
+        scans.check(self, len(value), CANDIDATE_STEP, CANDIDATE_OVERLAP)
 
 
 if __name__ == "__main__":

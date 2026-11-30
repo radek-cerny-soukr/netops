@@ -204,7 +204,7 @@ def test_stp_port_guard_lines_are_known_through_ssh_read(monkeypatch, line):
     _assert_gi00_variant(result['normalized'], 'edge', False)
 
 
-# r5 (review finding 1): the PortFast and BPDU filter lines of the Cisco IOS 15.4SY one-port detail examples
+# r5: the PortFast and BPDU filter lines of the Cisco IOS 15.4SY one-port detail examples
 # (fixtures/docs/cisco_ios/router-ports/stp_interface_detail_*.out, verbatim). Each documented line is taken from its file.
 def _doc_line(fixture, start):
     [line] = [line.strip() for line in doc(fixture).splitlines() if line.strip().startswith(start)]
@@ -818,7 +818,7 @@ def test_public_enrolled_interface_errors_authorizes_whole_switch_fallback(tmp_p
     assert (row['rx_errors'], row['crc'], row['tx_errors']) == (0, 0, 0)
 
 
-# r5 (review finding 2): with a mixed set of enabled queries the worker uses for an enrolled port exactly
+# r5: with a mixed set of enabled queries the worker uses for an enrolled port exactly
 # the per-port queries the proxy authorized; it never adds a whole-switch read the proxy did not check.
 @pytest.mark.parametrize('interface', ['Gi0/1', 'GigabitEthernet0/1'])
 def test_public_one_port_errors_without_details_query_never_reads_the_whole_switch(tmp_path, monkeypatch, interface):

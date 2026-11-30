@@ -1,0 +1,11 @@
+Port           Mode             Encapsulation  Status        Native vlan
+Et3/3          on               802.1q         trunking      1
+
+Port           Vlans allowed on trunk
+Et3/3          20
+
+Port           Vlans allowed and active in management domain
+Et3/3          20
+
+Port           Vlans in spanning tree forwarding state and not pruned
+Et3/3          20

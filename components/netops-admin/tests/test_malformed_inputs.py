@@ -30,15 +30,18 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 import importlib.util as _guard_import
 _guard_spec = _guard_import.spec_from_file_location('netops_test_guard', Path(__file__).with_name('_test_guard.py'))
 guard = _guard_import.module_from_spec(_guard_spec)
 _guard_spec.loader.exec_module(guard)
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 from conftest import FIXTURES, request_bytes
@@ -46,7 +49,7 @@ from enrollment_helpers import certify
 from fake_exos import FIRMWARE, FakeExos
 from fake_fortios import FakeFortiOS
 
-from netops_admin import audit, cli, engine, execute, notify
+from netops_admin import audit, cli, engine, execute, notify, profiles, readiness
 from netops_admin import config as configuration
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
@@ -57,6 +60,7 @@ SOURCES = os.pathsep.join(item for item in (
     str(COMPONENT.parent / "netops-auditor" / "src"), str(COMPONENT.parent / "netops-core" / "src")) if item)
 SECONDS = 60
 IN_PROCESS_SECONDS = 15
+COPY_WAIT_SECONDS = 60
 PLAN_CODES = frozenset((0, 2, 3))
 VERIFY_CODES = frozenset((0, 1, 2, 3))
 APPLY_CODES = frozenset((0, 2, 3, 4, 6))
@@ -355,8 +359,25 @@ def _limited():
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
 
 
+# The processes the matrices start share one bytecode cache under the pytest base temporary directory: the sources
+# under test carry no compiled files (the image sets PYTHONDONTWRITEBYTECODE), and compiling all modules again took
+# most of a second of every process. Only this cache is written; the sources stay untouched.
+PYCACHE = {}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _shared_bytecode(tmp_path_factory):
+    PYCACHE["prefix"] = str(tmp_path_factory.getbasetemp() / "malformed-pycache")
+    yield
+    PYCACHE.clear()
+
+
 def launch(argv, module="netops_admin", environment=None, script=None):
-    command = [sys.executable, "-B", script] if script else [sys.executable, "-B", "-m", module]
+    cache = ["-X", "pycache_prefix=" + PYCACHE["prefix"]] if "prefix" in PYCACHE else ["-B"]
+    command = [sys.executable, *cache, script] if script else [sys.executable, *cache, "-m", module]
+    environment = dict(_environment() if environment is None else environment)
+    if "prefix" in PYCACHE:
+        environment.pop("PYTHONDONTWRITEBYTECODE", None)
     try:
         done = guard.run(
             [*command, *argv],
@@ -364,7 +385,7 @@ def launch(argv, module="netops_admin", environment=None, script=None):
             memory_limit=MEMORY, preexec_fn=_limited,
             capture_output=True,
             timeout=SECONDS,
-            env=_environment() if environment is None else environment,
+            env=environment,
             cwd=str(COMPONENT),
         )
     except subprocess.TimeoutExpired:
@@ -416,7 +437,7 @@ def bounded(call, seconds=IN_PROCESS_SECONDS):
     return guard.bounded(call, seconds, MEMORY, Hang)
 
 
-def outcome(capsys, call, codes):
+def outcome(capsys, call, codes, reason=None):
     try:
         code = bounded(call)
     except SystemExit as stop:
@@ -428,11 +449,24 @@ def outcome(capsys, call, codes):
         capsys.readouterr()
         return "traceback: %s: %s" % (type(error).__name__, str(error)[:300])
     out, err = capsys.readouterr()
-    return verdict(code, out, err, codes)
+    found = verdict(code, out, err, codes)
+    if found or reason is None:
+        return found
+    try:
+        document = json.loads(out)
+        if code == cli.EXIT_NOT_READY:
+            actual = [value for check in document["checks"] for value in check.get("reason_codes", ())]
+        else:
+            actual = document["reason_codes"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "no reason code in the refusal"
+    if actual != [reason]:
+        return "reason codes %r, expected [%r]" % (actual, reason)
+    return None
 
 
-def in_process(capsys, argv, codes):
-    return outcome(capsys, lambda: cli.main(argv), codes)
+def in_process(capsys, argv, codes, reason=None):
+    return outcome(capsys, lambda: cli.main(argv), codes, reason)
 
 
 def library(call, refusals):
@@ -529,6 +563,11 @@ class _BenchNotifier(notify.NtfyNotifier):
             return super().__call__(record)
 
 
+def _readonly(mapping):
+    return MappingProxyType({key: _readonly(value) if isinstance(value, dict) else value
+                             for key, value in mapping.items()})
+
+
 class Bench:
     """A configured admin whose devices are fakes and whose state directory is a fresh copy for every run."""
 
@@ -547,10 +586,23 @@ class Bench:
         self.fakes = {}
         self.wrap = {}
         self.runs = itertools.count()
+        self.runs_dir = self.root / "runs"
         self._load = configuration.load_config
         monkeypatch.setattr(configuration, "load_config", self.load)
         monkeypatch.setattr(cli, "build_runtime", self.runtime)
         monkeypatch.setattr(notify.urllib.request, "build_opener", _delivered)
+        # Parse once with the real loader. Profile is frozen, but its mappings also need
+        # to be read-only before separate calls can safely share it.
+        loaded = {
+            key: dataclasses.replace(profile, **{
+                field.name: _readonly(value)
+                for field in dataclasses.fields(profile)
+                if isinstance(value := getattr(profile, field.name), dict)
+            })
+            for key, profile in profiles.load_profiles().items()
+        }
+        for module in (profiles, execute, readiness):
+            monkeypatch.setattr(module, "load_profiles", lambda: dict(loaded))
 
     def load(self, path):
         loaded = self._load(path)
@@ -582,9 +634,9 @@ class Bench:
         return built
 
     def fresh(self, template=None):
-        if self.state is not None and self.state.parent == self.root / "runs":
+        if self.state is not None and self.state.parent == self.runs_dir:
             shutil.rmtree(self.state, ignore_errors=True)
-        target = self.root / "runs" / str(next(self.runs))
+        target = self.runs_dir / str(next(self.runs))
         if template is None:
             target.mkdir(parents=True)
         else:
@@ -640,12 +692,215 @@ class Bench:
         self.fresh(template)
         return in_process(capsys, argv, codes)
 
+    def spread(self, cases, check):
+        """The failures, by name, of check(case) over the named cases (check returns a failure or None), the cases
+        shared out to one forked copy of this process per CPU the test may use. Each case still runs exactly once,
+        on a state directory of its own; a copy sends its failures and the sandbox violations it met back to this
+        process. Without fork, or while another thread runs (a fork would copy its locks), the cases run here in
+        turn."""
+        cases = list(cases.items())
+        workers = min(guard.workers(), len(cases))
+        if workers < 2 or not hasattr(os, "fork") or threading.active_count() > 1:
+            return _checked(cases, check)
+        sandbox = sys.modules.get("netops_sandbox_guard")
+        active = sandbox.ACTIVE if sandbox is not None else None
+        children = {}
+        with ExitStack() as streams:
+            try:
+                for worker in range(1, workers):
+                    share = cases[worker::workers]
+                    # A report may exceed a pipe's capacity while the parent runs its own cases.
+                    stream = streams.enter_context(tempfile.TemporaryFile(dir=self.root))
+                    pid = os.fork()
+                    if pid == 0:
+                        self._check_copy(worker, share, check, stream, active)
+                    children[pid] = (worker, len(share), stream)
+
+                failures = _checked(cases[0::workers], check)
+                deadline = time.monotonic() + COPY_WAIT_SECONDS
+                for pid, (worker, count, stream) in tuple(children.items()):
+                    label = "copy %d (%d cases)" % (worker, count)
+                    code = _wait_for_copy(pid, deadline, label)
+                    del children[pid]
+                    stream.seek(0)
+                    data = stream.read()
+                    report = json.loads(data) if code == 0 and data else {"error": "ended with %r" % code}
+                    if active is not None:
+                        active.violations.extend(report.get("violations", ()))
+                    if "error" in report:
+                        failures[label] = report["error"]
+                    else:
+                        failures.update(report["failures"])
+            finally:
+                for pid in children:
+                    with suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+                for pid in children:
+                    os.waitpid(pid, 0)
+        return failures
+
+    def _check_copy(self, worker, cases, check, stream, active):
+        code = 1
+        try:
+            self.state = None
+            self.runs_dir = Path(tempfile.mkdtemp(prefix="runs-%d-" % worker, dir=self.root))
+            # The standalone target locks live under tempfile's directory. Each
+            # copy represents an independent fake device, even with the same pin.
+            tempfile.tempdir = str(self.runs_dir)
+            try:
+                report = {"failures": _checked(cases, check)}
+            except BaseException:
+                report = {"error": traceback.format_exc()[-2000:]}
+            report["violations"] = list(active.violations) if active is not None else []
+            stream.write(json.dumps(report).encode("utf-8"))
+            stream.flush()
+            code = 0
+        finally:
+            os._exit(code)
+
+
+def _wait_for_copy(pid, deadline, label):
+    while True:
+        exited, status = os.waitpid(pid, os.WNOHANG)
+        if exited:
+            return os.waitstatus_to_exitcode(status)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("%s did not exit within %s s" % (label, COPY_WAIT_SECONDS))
+        time.sleep(min(remaining, 0.02))
+
+
+def _checked(cases, check):
+    failures = {}
+    for name, case in cases:
+        found = check(case)
+        if found:
+            failures[name] = found
+    return failures
+
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
     root = tmp_path / "bench"
     root.mkdir()
     return Bench(root, monkeypatch)
+
+
+def test_bench_cached_profiles_cannot_be_changed_through_another_loader(bench):
+    key = ("fortios", "firewall policy")
+    first = profiles.load_profiles()
+    profile = first.pop(key)
+    with pytest.raises(TypeError):
+        profile.attributes["cache-probe"] = None
+    attribute_rules = next(iter(profile.value_requires.values()))
+    with pytest.raises(TypeError):
+        attribute_rules["cache-probe"] = ()
+    for loader in (profiles.load_profiles, execute.load_profiles, readiness.load_profiles):
+        loaded = loader()[key]
+        assert "cache-probe" not in loaded.attributes
+        assert all("cache-probe" not in rules for rules in loaded.value_requires.values())
+
+
+@pytest.fixture
+def forked_copies(monkeypatch):
+    if not hasattr(os, "fork") or threading.active_count() > 1:
+        pytest.skip("requires fork without additional threads")
+    original = os.fork
+    pids = []
+
+    def fork():
+        pid = original()
+        if pid:
+            pids.append(pid)
+        return pid
+
+    monkeypatch.setattr(os, "fork", fork)
+    monkeypatch.setattr(guard, "workers", lambda: 3)
+    yield pids
+    for pid in pids:
+        # Also clean up the test's own children when exercising a broken implementation.
+        with suppress(ChildProcessError):
+            if not os.waitpid(pid, os.WNOHANG)[0]:
+                with suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+
+
+@pytest.mark.parametrize("fail_on", [1, 2])
+def test_bench_fork_failure_closes_reports_and_reaps_started_copies(bench, forked_copies, monkeypatch, fail_on):
+    fork = os.fork
+    temporary_file, pipe = tempfile.TemporaryFile, os.pipe
+    streams, descriptors = [], []
+    attempts = itertools.count(1)
+
+    def fail_fork():
+        if next(attempts) == fail_on:
+            raise OSError("forced fork failure")
+        return fork()
+
+    def track_file(*args, **kwargs):
+        stream = temporary_file(*args, **kwargs)
+        streams.append(stream)
+        return stream
+
+    def track_pipe():
+        pair = pipe()
+        descriptors.extend(pair)
+        return pair
+
+    monkeypatch.setattr(os, "fork", fail_fork)
+    monkeypatch.setattr(tempfile, "TemporaryFile", track_file)
+    monkeypatch.setattr(os, "pipe", track_pipe)
+    try:
+        with pytest.raises(OSError, match="forced fork failure"):
+            bench.spread({"parent": None, "child": None, "other child": None}, lambda _: signal.pause())
+        assert len(forked_copies) == fail_on - 1
+        for pid in forked_copies:
+            with pytest.raises(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+        for fd in descriptors:
+            with pytest.raises(OSError):
+                os.fstat(fd)
+        assert all(stream.closed for stream in streams)
+    finally:
+        for stream in streams:
+            stream.close()
+        for fd in descriptors:
+            with suppress(OSError):
+                os.close(fd)
+
+
+@pytest.mark.parametrize("failure", ["timeout", "parent error"])
+def test_bench_reaps_a_stalled_copy_when_collection_aborts(bench, forked_copies, monkeypatch, failure):
+    monkeypatch.setattr(sys.modules[__name__], "COPY_WAIT_SECONDS", 0.1)
+
+    def check(case):
+        if case == "child":
+            signal.pause()
+        elif failure == "parent error":
+            raise RuntimeError("parent check failed")
+
+    error, message = ((TimeoutError, r"copy 1 .* did not exit")
+                      if failure == "timeout" else (RuntimeError, "parent check failed"))
+    with pytest.raises(error, match=message):
+        bounded(lambda: bench.spread({"parent": "parent", "child": "child"}, check), seconds=5)
+    assert len(forked_copies) == 1
+    with pytest.raises(ChildProcessError):
+        os.waitpid(forked_copies[0], os.WNOHANG)
+
+
+@pytest.mark.parametrize("failure", ["exception", "nonzero exit"])
+def test_bench_child_error_fails_the_matrix(bench, forked_copies, failure):
+    def check(case):
+        if case == "child":
+            if failure == "exception":
+                raise RuntimeError("child check failed")
+            os._exit(17)
+
+    expected = "child check failed" if failure == "exception" else "ended with 17"
+    failures = bench.spread({"parent": "parent", "child": "child"}, check)
+    with pytest.raises(AssertionError, match=expected):
+        clean(failures)
 
 
 def plan_argv(platform, snapshot, request, *extra):
@@ -842,6 +1097,126 @@ STATE_FILES = {
 }
 
 
+# These expectations describe the mutations applied to the fixture, independently
+# of the state reader under test. Older journals may omit optional metadata.
+OPTIONAL_TEXT = ("audit_delivery", "created_at", "hostname", "kind", "notification",
+                 "reason", "request_sha256", "result", "safeguard/name")
+OPTIONAL_NUMBER = ("budget_at_epoch", "created_at_epoch", "finished_at_epoch")
+OPERATION_SHAPES = {
+    **dict.fromkeys(OPTIONAL_TEXT, ("missing", "null", "text")),
+    **dict.fromkeys(OPTIONAL_NUMBER, ("missing", "null", "huge", "negative")),
+    **dict.fromkeys(("audit_policy", "plan"), ("missing", "null", "object", "extra-field")),
+    **dict.fromkeys(("device", "request_id", "safeguard/fire_at", "steps/0/step"), ("text",)),
+    "accounts": (),  # The FortiOS fixture's v2 journal requires both fingerprints.
+    "trust": (),
+    "fp_version": ("missing",),
+    "change_id": (),  # Must match the journal filename.
+    "status": (),  # The generated substitutes never spell a valid status.
+    "budget_changes": ("missing",),
+    "foreign_sessions": ("missing", "null", "huge"),
+    "differences": ("missing", "null", "list", "empty-list", "many-items"),
+    "safeguard": ("missing", "extra-field"),
+    "steps": ("missing", "list", "empty-list", "many-items"),
+    "steps/0": ("extra-field",),
+}
+
+# Undo and recovery also load the stored plan. These changes keep it usable:
+# ancillary strings, nullable metadata, list annotations and character counts.
+PLAN_SHAPES = {
+    **dict.fromkeys(("admin_version", "key", "request_sha256", "rest_sha256", "rollback_evidence",
+                     "snapshot_sha256", "table", "firmware_support/platform", "firmware_support/tested_versions/0",
+                     "ignored_attributes/0", "prechecks/0"), ("text", "long-digits")),
+    **dict.fromkeys(("request_id", "safeguard_id", "firmware_support/device_version",
+                     "firmware_support/model"), ("null", "text", "long-digits")),
+    **dict.fromkeys(("inverse_identity_changes", "firmware_support/tested_versions",
+                     "ignored_attributes", "prechecks"), ("list", "empty-list", "many-items")),
+    **dict.fromkeys(("firmware_support/message", "predicted/before"), ("null",)),
+    **dict.fromkeys(("reason_characters", "user_request_characters"), ("huge",)),
+    "firmware_support": ("missing",),
+    # AF2 (1.0.14): a simulated FortiOS device has no secret tag key, so its plans hold secret_digest null already
+    "secret_digest": ("null",),
+}
+
+STATE_UNREADABLE = "state_unreadable"
+UNSPECIFIED_REFUSAL = "unspecified_refusal"
+DIGIT_SHAPES = ("arabic-digits", "fullwidth-digits", "superscript-digits")
+UNCHANGED_SINGLE_LINE = ("line-separator", "next-line", "nul", "paragraph-separator")
+
+
+def _operation_result(name, command, field, mutation):
+    if field in OPERATION_SHAPES and mutation not in OPERATION_SHAPES[field]:
+        return STATE_UNREADABLE
+    if command == "undo" and field == "result":
+        return UNSPECIFIED_REFUSAL
+    if name == "running operation" and (field == "device" or (field, mutation) == ("safeguard", "missing")):
+        return 0  # No recoverable safeguard on this target.
+    if command in ("undo", "recover") and (field == "plan" or field.startswith("plan/")):
+        if mutation not in PLAN_SHAPES.get(field.removeprefix("plan/"), ()):
+            return STATE_UNREADABLE
+        if command == "undo" and field in ("plan/key", "plan/table"):
+            return UNSPECIFIED_REFUSAL
+    if command == "undo" and field == "device":
+        return UNSPECIFIED_REFUSAL
+    return cli.EXIT_CONFIRMED_BLOCKED if name == "running operation" else 0
+
+
+def _state_result(name, command, label, *, fingerprint_version=None):
+    """Expected exit status or reason code for a shape that must be refused."""
+    if label in ("missing", "root=null"):
+        if name == "enrollment":
+            return "enrollment_required"
+        if command in ("status", "status by request", "notify-retry", "undo"):
+            return UNSPECIFIED_REFUSAL
+        return 0
+    if label in ("cr", "crlf", "root:extra-field") or (
+        name in ("blocked", "running operation") and label in UNCHANGED_SINGLE_LINE
+    ):
+        if name == "blocked" and command != "unblock":
+            return "device_blocked"
+        return cli.EXIT_CONFIRMED_BLOCKED if name == "running operation" else 0
+    if label in DIGIT_SHAPES:
+        if name == "baseline" and fingerprint_version == 2:
+            return STATE_UNREADABLE
+        return {"baseline": UNSPECIFIED_REFUSAL, "enrollment": "enrollment_required"}.get(name, STATE_UNREADABLE)
+
+    field, separator, mutation = label.partition("=")
+    if not separator:
+        field, separator, mutation = label.rpartition(":")
+    if not separator or mutation in ("lone-surrogate", "long-number", "duplicate-key"):
+        return STATE_UNREADABLE
+    if field == "root":
+        if name == "enrollment" and mutation == "object":
+            return "enrollment_required"
+        if name == "rejections" and mutation in ("list", "empty-list", "many-items"):
+            return 0
+        return STATE_UNREADABLE
+
+    if (fingerprint_version == 2 and name in ("baseline", "operation", "running operation")
+            and field in ("accounts", "trust", "fp_version")):
+        return STATE_UNREADABLE
+    if name in ("operation", "running operation"):
+        return _operation_result(name, command, field, mutation)
+    if name == "baseline":
+        if field == "device":
+            return 0
+        if (field, mutation) == ("fp_version", "missing"):
+            return UNSPECIFIED_REFUSAL  # Readable as legacy state, with a fingerprint that fails comparison.
+        return STATE_UNREADABLE
+    if name == "blocked":
+        if (field, mutation) in (("device", "text"), ("reason", "text"), ("change_id", "null"), ("change_id", "missing")):
+            return 0 if command == "unblock" else "device_blocked"
+        return STATE_UNREADABLE
+    if name == "enrollment":
+        return "enrollment_required" if field in ("protocol", "binding") else 0
+    if name == "rejections":
+        return 0 if mutation in ("huge", "negative", "nan") else STATE_UNREADABLE
+    if name == "request":
+        if (field, mutation) in (("device", "text"), ("request_sha256", "text"), ("request_sha256", "long-digits")):
+            return "request_id_reused" if command == "apply again" else 0
+        return STATE_UNREADABLE
+    raise AssertionError(name)
+
+
 @pytest.mark.parametrize("name", sorted(STATE_FILES))
 def test_every_broken_state_file_is_refused(capsys, bench, name):
     bench.prepare(capsys)
@@ -850,22 +1225,28 @@ def test_every_broken_state_file_is_refused(capsys, bench, name):
     relative = pattern.format(change=bench.change_id, request=bench.request_id)
     valid = (template / relative).read_bytes()
     document = json.loads(valid)
+    fingerprint_version = document.get("fp_version") if isinstance(document, dict) else None
     shapes = {label: text.encode("utf-8", "surrogatepass") for label, text in json_shapes(document, STATE_WRONG).items()}
     shapes.update(byte_shapes(valid.decode("utf-8"), ANSWER_LONG))
     commands = _state_commands(bench)
-    failures = {}
-    for label in list(shapes) + list(PLACED):
-        for command in selected:
-            argv, codes = commands[command]
-            bench.fresh(template)
-            if label in shapes:
-                (bench.state / relative).write_bytes(shapes[label])
-            else:
-                placed(bench.state / relative, label, valid)
-            found = in_process(capsys, argv, codes)
-            if found:
-                failures["%s %s" % (label, command)] = found
-    clean(failures)
+
+    def check(case):
+        label, command = case
+        argv, _ = commands[command]
+        bench.fresh(template)
+        if label in shapes:
+            (bench.state / relative).write_bytes(shapes[label])
+        else:
+            placed(bench.state / relative, label, valid)
+        expected = _state_result(name, command, label, fingerprint_version=fingerprint_version)
+        if isinstance(expected, int):
+            return in_process(capsys, argv, (expected,))
+        exit_code = cli.EXIT_NOT_READY if command == "doctor" else cli.EXIT_REJECTED
+        return in_process(capsys, argv, (exit_code,), expected)
+
+    # command by command, so that the copies share out the cases of every command evenly
+    clean(bench.spread({"%s %s" % (label, command): (label, command)
+                        for command in selected for label in list(shapes) + list(PLACED)}, check))
 
 
 def _duplicates(document):

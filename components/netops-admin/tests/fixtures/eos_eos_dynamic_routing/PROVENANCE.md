@@ -39,3 +39,16 @@ Výstupy z 2026-11-19, anonymizované přes `components/netops-helper/tests/supp
 - `bgp-inactive.json`: answer `{"errors": ["BGP inactive"]}` recorded by the earlier live measurement of the BGP
   profile on the same cEOS 4.36.1F without a BGP process (the measurement evidence quotes the answer; it was not
   reproduced on 2026-11-22, when the switch answered `bgp-without-router.json`).
+
+## BGP neighbor route-map shapes (2026-11-25)
+
+- `bgp-neighbor-undefined-inbound-map.json`: selected fields of `show ip bgp neighbors <peer> | json` read by `netops-ro`
+  on the single cEOS 4.36.1F (`EOS-4.36.1F-48405728.4361F`) with a temporary `router bgp` whose neighbor had only an
+  inbound `route-map` naming a map that was not defined. EOS lists `routeMapInbound` with `routeMapInboundDefined:
+  false` and omits both `routeMapOutbound` keys (83 keys in the measured row; a neighbor of the same process with both
+  maps defined had 85 keys with `routeMapInbound`/`routeMapOutbound` and both `...Defined: true`, a neighbor without
+  maps 81 keys and no `routeMap...` key). Peer address, AS numbers and the map name are replaced by the values of
+  `MeasuredBgpEos` (198.51.100.6, AS 65126/65127) and a neutral name. The administrator added the process, the two
+  route maps and three neighbors in one configuration session and removed them in a second one; the session diffs of
+  the two were exact inverses and `show running-config diffs` (running against the unchanged startup configuration)
+  was empty afterwards.

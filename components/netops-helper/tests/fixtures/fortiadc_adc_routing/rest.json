@@ -18,8 +18,8 @@
       {
         "mkey": "Fortiadc_ssl",
         "status": "OK",
-        "issuer": "/CN=FDVMELTM26000872/O=Fortinet Ltd./OU=FortiADC/L=Sunnyvale/ST=California/C=US/emailAddress=support@fortinet.com",
-        "subject": "/CN=FDVMELTM26000872/O=Fortinet Ltd./OU=FortiADC/L=Sunnyvale/ST=California/C=US/emailAddress=support@fortinet.com",
+        "issuer": "/CN=SSSSSSSS00000001/O=Fortinet Ltd./OU=FortiADC/L=Sunnyvale/ST=California/C=US/emailAddress=support@fortinet.com",
+        "subject": "/CN=SSSSSSSS00000001/O=Fortinet Ltd./OU=FortiADC/L=Sunnyvale/ST=California/C=US/emailAddress=support@fortinet.com",
         "validfrom": "2026-11-18 01:24:07 PST",
         "validto": "2036-11-15 01:24:07 PST",
         "extension": []

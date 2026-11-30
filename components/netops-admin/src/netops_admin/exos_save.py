@@ -133,8 +133,6 @@ def prepare(access, device, request, snapshot, spec):
         "ignored_attributes": [], "inverse_identity_changes": [], "rollback_evidence": EVIDENCE,
         "safeguard_id": None,
     }
-    if warning := tested.warning(support):
-        plan["prechecks"].append(warning["message"])
     plan["plan_sha256"] = engine.plan_digest(plan)
     try:
         _independent(access, selected, diff)

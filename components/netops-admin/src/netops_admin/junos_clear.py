@@ -1,4 +1,4 @@
-"""Targeted operational clear on Junos ELS (1.0.12 junos targeted clear: J34 counters, J35 MAC, J36 ARP/ND, J37 BGP refresh).
+"""Targeted operational clear on Junos ELS (junos targeted clear: J34 counters, J35 MAC, J36 ARP/ND, J37 BGP refresh).
 
 A clear changes no configuration and has no undo. It follows the clear flow of ExtremeXOS (engine.build_clear_plan,
 execute._execute_clear): live preview, the approved plan_sha256, one command for exactly one object, readback against

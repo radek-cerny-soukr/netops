@@ -160,7 +160,7 @@ def environment(text: str) -> dict[str, Any]:
     return {"state": "partial" if missing else "measured", "temperatures": rows, "missing_fields": missing}
 
 
-# IOS `show interfaces <if> transceiver detail` (1.0.12 router ports): one table per metric, the value followed by
+# IOS `show interfaces <if> transceiver detail`: one table per metric, the value followed by
 # the four thresholds; the device may mark the value (++ high alarm, + high warning, - low warning, -- low alarm).
 _IOS_METRICS = (("temperature", "Temperature", "C"), ("voltage", "Voltage", "V"), ("tx_bias_current", "Current", "mA"),
                 ("tx_power", "Transmit Power", "dBm"), ("rx_power", "Receive Power", "dBm"))

@@ -302,7 +302,7 @@ def test_inherited_security_configuration_is_refused():
     assert exc.value.reason_codes == ["junos_srx_scope"]
 
 
-def test_profile_firmware_warning_never_blocks():
+def test_profile_untested_firmware_never_blocks():
     text = (BASELINE.replace(FIRMWARE, "27.1R1.2") + BASE)
     change = build_plan("junos", text.encode(), request("address-book-address", "Web-3", {"prefix": "198.51.100.42"}),
                         firmware="27.1R1.2")

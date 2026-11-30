@@ -259,6 +259,10 @@ def _available_memory():
         pass
     return min(values) if values else 0
 
+class ConfigurationCaptureBusy(ValueError):
+    pass
+
+
 @contextmanager
 def capture(limits=None, *, target=None):
     limits = ConfigurationLimits() if limits is None else limits
@@ -266,7 +270,7 @@ def capture(limits=None, *, target=None):
         raise ValueError("invalid configuration limits")
     global _ACTIVE_BUDGET, _ACTIVE_TARGET, _TARGET_BUDGET
     if not _CAPTURE_LOCK.acquire(blocking=False):
-        raise ValueError('another configuration capture or comparison is active')
+        raise ConfigurationCaptureBusy('another configuration capture or comparison is active')
     try:
         with _LOCK:
             if target is not None:
@@ -316,6 +320,9 @@ class Snapshot:
     filtered: tuple | None = None
     historical: bool = False
     redaction_tag: bytes | None = None
+    origin: str = 'read'
+    captured_at: str | None = None
+    started_at: str | None = None
 
     @property
     def memory_bytes(self):
@@ -999,8 +1006,8 @@ def store(auth, text, hidden, count, section, firmware, *, platform='fortios', p
 INCOMPARABLE = 'configuration snapshot section, firmware or profile mismatch'
 FORTIADC_VISIBILITY_MISMATCH = 'configuration snapshot account visibility mismatch'
 
-# config_diff of the ExtremeXOS, Cisco IOS, IOS XE, NX-OS and Arista EOS snapshots (verification) and, since
-# 1.0.10 (verification), of the FortiOS snapshots (minimal and full profiles), now also used by FortiADC: a line diff along a
+# config_diff of the ExtremeXOS, Cisco IOS, IOS XE, NX-OS, Arista EOS and FortiOS snapshots (minimal and full
+# profiles), also used by FortiADC: a line diff along a
 # shortest edit script (Myers 1986, greedy forward pass with a stored furthest-reaching trace), not a
 # positional comparison, so one inserted line is one '+' line and a device-rewritten header line is one '-'/'+'
 # pair without shifting the rest.  In the FortiOS minimal profile the hidden values stay outside the text
@@ -1281,7 +1288,7 @@ def _comparable_identity(snapshot, platform):
     return identity
 
 
-def compare(auth, base, other, *, platform='fortios', with_metadata=False, admit=None):
+def compare(auth, base, other, *, platform='fortios', with_metadata=False, admit=None, disk_only=False):
     approved = None
     if base == 'baseline':
         base, approved = load_baseline(auth, other, platform=platform)
@@ -1289,15 +1296,15 @@ def compare(auth, base, other, *, platform='fortios', with_metadata=False, admit
         raise ValueError('configuration snapshot not found or expired')
     with _LOCK:
         _prune()
-        left = _comparison_snapshot(auth, base, platform)
-        staged = left.memory_bytes if left is not None and left.historical and base not in _SNAPSHOTS else 0
-        right = _comparison_snapshot(auth, other, platform, staged=staged)
+        left = _comparison_snapshot(auth, base, platform, disk_only=disk_only)
+        staged = left.memory_bytes if left is not None and left.historical and (disk_only or base not in _SNAPSHOTS) else 0
+        right = _comparison_snapshot(auth, other, platform, staged=staged, disk_only=disk_only)
         pair = (left, right)
         if any(s is None for s in pair):
             raise ValueError('configuration snapshot not found or expired')
         if any(s.scope != scope(auth, platform) for s in pair):
             raise ValueError('configuration snapshot scope mismatch')
-        if right.historical and other not in _SNAPSHOTS:
+        if right.historical and (disk_only or other not in _SNAPSHOTS):
             staged += right.memory_bytes
     mark = _HISTORY_STAGED_BYTES.set(staged)
     try:
@@ -1430,8 +1437,8 @@ def _scoped_snapshot(auth, identity, section, platform):
     if not isinstance(identity, str) or not re.fullmatch('cfg_[0-9a-f]{32}', identity):
         raise ValueError('configuration snapshot not found or expired')
     with _LOCK:
-        value = _SNAPSHOTS.get(identity)
-        if value is None or time.monotonic() - value.created > _TTL:
+        value = _comparison_snapshot(auth, identity, platform)
+        if value is None:
             raise ValueError('configuration snapshot not found or expired')
         if value.scope != scope(auth, platform) or value.section != section:
             raise ValueError('configuration snapshot scope mismatch')
@@ -1564,6 +1571,14 @@ class ConfigurationBaselineError(ValueError):
     """Fixed safe refusal of durable baseline storage or approval."""
 
 
+class _RetentionBlocked(ConfigurationBaselineError):
+    """The configuration archive is full of captures that retention must keep or cannot read."""
+
+    def __init__(self, unavailable_count):
+        super().__init__('archive capacity is occupied by protected or unreadable captures')
+        self.unavailable_count = unavailable_count
+
+
 def _baseline_directory():
     # The bootstrap sets the audit path inside the persistent, private Helper state volume.
     directory = Path(os.environ.get('NETOPS_CONFIG_BASELINE_DIR',
@@ -1589,14 +1604,36 @@ def _baseline_target(auth, platform, *capture_options):
     return hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
 
 
+class HistoryRedactionChanged(ConfigurationBaselineError):
+    pass
+
+
 def _baseline_safe(snapshot, auth):
-    platform = snapshot.scope[1]
-    forbidden = auth.redaction_secrets if platform in ('fortios', 'fortiadc') or platform in _IDENTITY_METADATA_PLATFORMS else auth.secrets
-    if response_content(snapshot.text, forbidden) is not snapshot.text:
-        raise ConfigurationBaselineError('configuration baseline redaction changed; fresh capture required')
+    if response_content(snapshot.text, auth.redaction_secrets) is not snapshot.text:
+        raise HistoryRedactionChanged('configuration baseline redaction changed; fresh capture required')
 
 
-def _encode_saved_snapshot(snapshot, target, identity, approved):
+_UTC_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
+_UTC_PATTERN = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
+# Set by config_backup before the first device contact; retained with the backup record.
+_BACKUP_STARTED = ContextVar('netops_backup_started_at', default=None)
+
+
+def utc_now():
+    return time.strftime(_UTC_FORMAT, time.gmtime())
+
+
+@contextmanager
+def backup_started():
+    """Record when a backup capture starts, before the adapter opens a device session."""
+    token = _BACKUP_STARTED.set(utc_now())
+    try:
+        yield
+    finally:
+        _BACKUP_STARTED.reset(token)
+
+
+def _encode_saved_snapshot(snapshot, target, identity, approved, *, origin=None, started=None):
     # JSON encoding is bounded before constructing the serialized copy.
     _budget(8 * snapshot.text.total + 65536)
     record = dict(version=1, target=target, snapshot_id=identity, approved_at=approved,
@@ -1604,10 +1641,21 @@ def _encode_saved_snapshot(snapshot, target, identity, approved):
                   include_defaults=snapshot.include_defaults, metadata=snapshot_metadata(snapshot),
                   redacted_count=snapshot.redacted_count, content_sha256=snapshot.text.sha256,
                   text=snapshot.text.page(0, snapshot.text.total)[0])
+    if origin is not None:
+        record.update(version=2, origin=origin)
+    if started is not None:
+        # Only backups carry the start of the device read; it bounds the Admin correlation window.
+        if origin != 'backup' or _UTC_PATTERN.fullmatch(started) is None or started > approved:
+            raise ValueError('invalid capture start time')
+        record['started_at'] = started
     data = json.dumps(record, ensure_ascii=True, separators=(',', ':')).encode('ascii')
     if len(data) > BASELINE_FILE_BYTES:
         raise ConfigurationBaselineError('configuration baseline exceeds storage limit')
     return data
+
+
+def _saved_snapshot_limit(auth):
+    return min(BASELINE_FILE_BYTES, 2 * auth.configuration_limits.all_bytes + 65536)
 
 
 def approve_baseline(auth, identity, section, expected_sha256, *, platform='fortios'):
@@ -1625,7 +1673,7 @@ def approve_baseline(auth, identity, section, expected_sha256, *, platform='fort
             raise ConfigurationBaselineError('configuration baseline content fingerprint mismatch')
         _baseline_safe(snapshot, auth)
         target = _baseline_target(auth, platform, section, snapshot.include_defaults)
-        approved = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        approved = utc_now()
         data = _encode_saved_snapshot(snapshot, target, identity, approved)
         try:
             path = _baseline_directory() / (target + '.json')
@@ -1636,14 +1684,17 @@ def approve_baseline(auth, identity, section, expected_sha256, *, platform='fort
                     baseline_sha256=snapshot.text.sha256, hidden_lines_compared=False)
 
 
-def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None):
+def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, dir_fd=None, history=False):
     from netops.files import read_private
+    from .history.store import _strict_json
 
     # Bound allocation by this target's current limits, including JSON escaping.
-    maximum = min(BASELINE_FILE_BYTES, 2 * auth.configuration_limits.all_bytes + 65536)
+    maximum = _saved_snapshot_limit(auth)
     maximum += _ADC_ARCHIVE_OVERHEAD if key is not None else 0
-    _budget(staged + 8 * min(path.lstat().st_size, maximum))
-    raw = read_private(path, maximum, owner=os.getuid())
+    name = path if dir_fd is None else path.name
+    info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    _budget(staged + 8 * min(info.st_size, maximum))
+    raw = read_private(name, maximum, owner=os.getuid(), dir_fd=dir_fd)
     if key is not None:
         from cryptography.exceptions import InvalidTag
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -1655,11 +1706,28 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None):
             raw = AESGCM(key).decrypt(raw[start:start + 12], raw[start + 12:], _ADC_ARCHIVE_MAGIC)
         except InvalidTag:
             raise ValueError() from None
-    record = json.loads(raw)
+    record = _strict_json(raw)
+    version = record.get('version') if type(record) is dict else None
+    origin = 'read'
+    extra_keys = set()
+    if history and type(version) is int and version == 2:
+        extra_keys = {'origin'}
+        origin = record.get('origin')
+        if origin not in ('read', 'backup'):
+            raise ValueError()
+        if 'started_at' in record:
+            # Backups written before the start time was kept stay readable without it.
+            started = record['started_at']
+            if (origin != 'backup' or type(started) is not str or _UTC_PATTERN.fullmatch(started) is None
+                    or type(record.get('approved_at')) is not str or started > record['approved_at']):
+                raise ValueError()
+            time.strptime(started, _UTC_FORMAT)
+            extra_keys.add('started_at')
+    elif type(version) is not int or version != 1:
+        raise ValueError()
     if (type(record) is not dict or set(record) != {
             'version', 'target', 'snapshot_id', 'approved_at', 'section', 'firmware', 'profile',
-            'include_defaults', 'metadata', 'redacted_count', 'content_sha256', 'text'} or
-            type(record['version']) is not int or record['version'] != 1 or
+            'include_defaults', 'metadata', 'redacted_count', 'content_sha256', 'text'} | extra_keys or
             record['target'] != target or type(record['section']) is not str or
             type(record['include_defaults']) is not bool or
             type(record['snapshot_id']) is not str or re.fullmatch('cfg_[0-9a-f]{32}', record['snapshot_id']) is None or
@@ -1670,6 +1738,13 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None):
             type(record['text']) is not str):
         raise ValueError()
     _snapshot_profile(record['profile'], platform)
+    if history:
+        time.strptime(record['approved_at'], '%Y-%m-%dT%H:%M:%SZ')
+    if platform == 'extreme_exos' and origin == 'backup':
+        from . import config_exos_adapter
+
+        if record['profile'] != config_exos_adapter.PROFILE or not config_exos_adapter.firmware_record(tuple(record['firmware'])):
+            raise ValueError()
     if platform in ('cisco_ios', 'cisco_xe'):
         # startup stores image family (and XE train) in addition to the public firmware fields.
         # Validate with the same authority as cached config_read; optional fields may be None.
@@ -1683,7 +1758,7 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None):
     if platform == 'fortios' and record['profile'] != PROFILE:
         from . import config_fortios
         # An older full policy may have saved credentials in otherwise valid records.
-        if record['profile'] != config_fortios.policy_for(tuple(record['firmware'])).identifier:
+        if record['profile'] != config_fortios.policy_for(tuple(record['firmware']), backup=origin == 'backup').identifier:
             raise ValueError()
     if key is not None:
         from . import config_fortiadc
@@ -1693,6 +1768,10 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None):
                 record['profile'] != config_fortiadc.policy_for(tuple(record['firmware'])).identifier):
             raise ValueError()
     metadata = _capture_metadata(record['metadata'] if record['profile'] != PROFILE else None)
+    if origin == 'backup' and (record['section'] != 'all' or record['profile'] == PROFILE or not metadata or
+                               record['include_defaults'] != (platform == 'fortiadc') or
+                               dict(metadata).get('comparison_view', 'running') != 'running'):
+        raise ValueError()
     maximum = auth.configuration_limits.all_bytes if record['section'] == 'all' else auth.configuration_limits.section_bytes
     builder = ContentBuilder(maximum, serialized_markers=False)
     try:
@@ -1704,7 +1783,8 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None):
         raise ValueError()
     loaded = Snapshot(scope(auth, platform), content, HiddenRecords(), time.monotonic(),
                       record['redacted_count'], record['section'], tuple(record['firmware']),
-                      record['profile'], record['include_defaults'], metadata, historical=True)
+                      record['profile'], record['include_defaults'], metadata, historical=True,
+                      origin=origin, captured_at=record['approved_at'], started_at=record.get('started_at'))
     _baseline_safe(loaded, auth)
     return record, loaded
 
@@ -1754,6 +1834,10 @@ _ADC_ARCHIVE_MAGIC = b'NETOPS-FORTIADC-HISTORY\x00\x01'
 _ADC_ARCHIVE_OVERHEAD = len(_ADC_ARCHIVE_MAGIC) + 12 + 16
 _ADC_KEY_FILE = 'NETOPS_FORTIADC_BACKUP_KEY_FILE'
 _HISTORY_COUNT = 16
+# Backups have their own record limit: one per UTC day for 30 days plus the latest three.
+# Ordinary reads and unreadable archives keep _HISTORY_COUNT; bytes and the shared budget are common.
+_BACKUP_DAYS = 30
+_BACKUP_COUNT = _BACKUP_DAYS + 3
 _HISTORY_BYTES = 128 * 1024 * 1024
 
 
@@ -1771,27 +1855,19 @@ def _fortiadc_archive_key():
     return key
 
 
-def _history_directory(auth, platform, *, create):
-    directory = os.environ.get('NETOPS_CONFIG_HISTORY_DIR')
+def _history_directory(auth, platform):
+    from .history import store
+
+    directory = store.configuration_root()
     if directory is None:
-        audit_path = os.environ.get('NETOPS_HELPER_AUDIT_PATH')
-        if audit_path is None:
-            return None
-        directory = Path(audit_path).parent / 'config-history'
+        return None
     # A persisted capture follows the same configuration-limit scope as a cached capture.
     target = _baseline_target(auth, platform, auth.configuration_limits.identity())
-    directory = Path(directory)
     if platform == 'fortiadc':
         for path in (directory.absolute(), directory.resolve()):
             if any((parent / '.git').exists() for parent in (path, *path.parents)):
                 raise ConfigurationBaselineError('FortiADC archive directory must be outside a Git worktree')
-    try:
-        root = _private_directory(directory, create=create)
-        return _private_directory(root / target, create=create)
-    except FileNotFoundError:
-        if create:
-            raise
-        return None
+    return directory / target
 
 
 def _history_shape(snapshot, *, legacy_fortiadc=False):
@@ -1809,139 +1885,296 @@ def _history_shape(snapshot, *, legacy_fortiadc=False):
     return hashlib.sha256(material.encode()).hexdigest()
 
 
-def retain_history(auth, identity, section, *, platform='fortios'):
+def retain_history(auth, identity, section, *, platform='fortios', origin='read'):
     """Retain completed redacted text and return IDs for comparisons of the same capture scope."""
+    from .history import store
+
+    failure = {'history_retained': False}
     if 'compare' not in auth.read_inventory.get('config_access', ()):
-        return {}
+        return failure
     if platform == 'fortiadc' and not fortiadc_history_enabled(auth):
-        return {}
+        return {**failure, 'error_code': 'fortiadc_backup_key_missing'} if origin == 'backup' else {}
     snapshot = _scoped_snapshot(auth, identity, section, platform)
     try:
         key = _fortiadc_archive_key() if platform == 'fortiadc' else None
-        directory = _history_directory(auth, platform, create=True)
+    except (OSError, ValueError, RuntimeError, KeyError):
+        return {**failure, 'error_code': 'fortiadc_backup_key_missing'} if origin == 'backup' else failure
+    try:
+        directory = _history_directory(auth, platform)
         if directory is None:
-            return {'history_retained': False} if key is not None else {}
+            return failure
+        if key is not None:
+            from .config_fortiadc import full_capture_complete
+
+            if not full_capture_complete(snapshot.text):
+                return {**failure, 'error_code': 'incomplete_output'} if origin == 'backup' else failure
         _baseline_safe(snapshot, auth)
-        captured = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
-        data = _encode_saved_snapshot(snapshot, directory.name, identity, captured)
+        captured = utc_now()
+        started = _BACKUP_STARTED.get() if origin == 'backup' else None
+        if origin == 'backup' and started is None:
+            raise ValueError('backup capture start time missing')
+        if started is not None and started > captured:
+            # A wall clock stepped back during the read: keep the backup, leave the window unbounded
+            # so that the Admin correlation reports time_ambiguous instead of a narrowed window.
+            started = None
+        data = _encode_saved_snapshot(snapshot, directory.name, identity, captured, origin=origin, started=started)
+        if len(data) > _saved_snapshot_limit(auth):
+            raise store.StoreError('history_capacity', 'configuration history record limit exceeded')
         if key is not None:
             from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
             nonce = os.urandom(12)
             data = _ADC_ARCHIVE_MAGIC + nonce + AESGCM(key).encrypt(nonce, data, _ADC_ARCHIVE_MAGIC)
         if len(data) > _HISTORY_BYTES:
-            raise ValueError()
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
+            raise store.StoreError('history_capacity', 'configuration history target limit exceeded')
+
+        # Lock order: the shared budget lock, then the private target directory.
+        with (_shared_capacity() as root,
+              store.pin_root(directory.parent, create=True),
+              store.open_directory(directory, root=directory.parent, create=True) as fd):
             fcntl.flock(fd, fcntl.LOCK_EX)
-            return _publish_history(auth, platform, directory, identity, snapshot, captured, data, key)
-        finally:
-            os.close(fd)
+            return _publish_history(auth, platform, directory, fd, identity, snapshot, captured, data, key, root, origin)
+    except _RetentionBlocked as blocked:
+        return {**failure, 'history_reason': 'history_retention_blocked',
+                'history_unavailable_count': blocked.unavailable_count,
+                **({'error_code': 'history_capacity'} if origin == 'backup' else {})}
+    except HistoryRedactionChanged:
+        return {**failure, 'error_code': 'redaction_changed'} if origin == 'backup' else failure
+    except store.StoreError as exc:
+        return {**failure, 'error_code' if origin == 'backup' else 'history_reason': exc.reason}
     except (OSError, ValueError, RuntimeError, KeyError):
-        return {'history_retained': False}
+        return failure
 
 
-def _publish_history(auth, platform, directory, identity, snapshot, captured, data, key):
-    from netops.files import sync_directory, write_private
-    from . import config_fortiadc
+def retain_backup(auth, identity, section, *, platform):
+    try:
+        return retain_history(auth, identity, section, platform=platform, origin='backup')
+    finally:
+        discard_snapshot(identity)
+
+
+@contextmanager
+def _shared_capacity():
+    """Hold the budget lock while measuring, staging, and pruning either tree."""
+    from .history import store
+
+    if store.history_root() is None:
+        yield None
+        return
+    with store.global_lock() as root:
+        store._check_store(root, create=True)
+        yield root
+
+
+def _publish_history(auth, platform, directory, fd, identity, snapshot, captured, data, key, root, origin):
+    from netops.files import write_private
+    from .history import store
 
     shape = _history_shape(snapshot)
-    comparable_identity = _comparable_identity(snapshot, platform) if key is not None else None
+    comparable_identity = _comparable_identity(snapshot, platform)
     pattern, suffix = (_ADC_HISTORY_NAME, '.aesgcm') if key is not None else (_HISTORY_NAME, '.json')
     entries, unavailable_count, unavailable_bytes = [], 0, 0
-    for previous in directory.iterdir():
-        match = pattern.fullmatch(previous.name)
-        if match is None:
-            continue
-        info = previous.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            continue
-        comparable = match[2] == shape
-        if key is not None:
+    with os.scandir(fd) as files:
+        for item in files:
+            match = pattern.fullmatch(item.name)
+            if match is None:
+                if item.name.startswith('cfg_') and item.name.endswith(suffix):
+                    unavailable_count += 1
+                    unavailable_bytes += item.stat(follow_symlinks=False).st_size
+                continue
+            info = item.stat(follow_symlinks=False)
+            previous = directory / item.name
             try:
-                loaded = _verify_history_file(auth, platform, directory, previous, match, key=key)
+                loaded, approved = _verify_history_file(auth, platform, directory, previous, match, key=key,
+                                                        dir_fd=fd, with_time=True)
             except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-                # An unreadable file could belong to an earlier key. Preserve it.
                 unavailable_count += 1
                 unavailable_bytes += info.st_size
                 continue
-            comparable = (_comparable_identity(loaded, platform) == comparable_identity and
-                          config_fortiadc.full_capture_complete(loaded.text))
-        entries.append((info.st_mtime_ns, previous, info.st_size, match, comparable))
-    if unavailable_count >= _HISTORY_COUNT or unavailable_bytes + len(data) > _HISTORY_BYTES:
-        raise ConfigurationBaselineError('FortiADC archive capacity is occupied by unreadable captures')
-    retained_bytes = unavailable_bytes + len(data) + sum(entry[2] for entry in entries)
-    entries.sort(reverse=True)
-    expired_paths = []
-    while len(entries) + unavailable_count >= _HISTORY_COUNT or retained_bytes > _HISTORY_BYTES:
-        _, expired, size, _, _ = entries.pop()
-        expired_paths.append(expired)
-        retained_bytes -= size
-    write_private(directory / f'{identity}-{shape}{suffix}', data, owner=os.getuid())
+            comparable = _comparable_identity(loaded, platform) == comparable_identity
+            file = store._File(previous, info.st_size, info.st_blocks * 512, identity=store._identity(info))
+            complete = dict(loaded.metadata).get('configuration_complete') is True
+            entries.append((approved, info.st_mtime_ns, file, match[1], comparable, loaded.origin,
+                            complete and comparable and loaded.text == snapshot.text))
+            del loaded
+    entries.sort(key=lambda entry: (entry[0], entry[1], entry[3]), reverse=True)
+    backups = [item for item in entries if item[5] == 'backup']
+    reads = [item for item in entries if item[5] == 'read']
+    protected = {item[2].path for item in backups[:3 - (origin == 'backup')]}
+    if origin == 'backup' and reads:
+        protected.add(reads[0][2].path)
+    if not backups and origin == 'read':
+        # Preserve the previous minimum for a target with only ordinary reads.
+        protected.update(item[2].path for item in reads[:min(3, _HISTORY_COUNT) - 1])
+    horizon = time.strftime('%Y-%m-%d', time.gmtime(time.time() - (_BACKUP_DAYS - 1) * 86400))
+    days = {captured[:10]} if origin == 'backup' else set()
+    expired = []
+    for approved, _, file, _, _, _, _ in backups:
+        day = approved[:10]
+        if file.path not in protected and (day in days or day < horizon):
+            expired.append(file)
+        days.add(day)
+    excluded = protected | {file.path for file in expired}
+    candidates = [(item[5], item[2]) for item in (*reversed(reads), *reversed(backups)) if item[2].path not in excluded]
+    retained_bytes = unavailable_bytes + len(data) + sum(entry[2].size for entry in entries)
+    retained_bytes -= sum(file.size for file in expired)
+    # Unreadable archives have no verified origin; they count with the ordinary reads.
+    counts = {'read': len(reads) + unavailable_count + (origin == 'read'),
+              'backup': len(backups) + (origin == 'backup') - len(expired)}
+    limits = {'read': _HISTORY_COUNT, 'backup': _BACKUP_COUNT}
+
+    def within(kind):
+        return counts[kind] <= limits[kind]
+
+    for kind, item in candidates:
+        if retained_bytes <= _HISTORY_BYTES and within('read') and within('backup'):
+            break
+        if retained_bytes <= _HISTORY_BYTES and within(kind):
+            continue
+        expired.append(item)
+        counts[kind] -= 1
+        retained_bytes -= item.size
+    if retained_bytes > _HISTORY_BYTES or not within('read') or not within('backup'):
+        raise _RetentionBlocked(unavailable_count)
+    if root is not None:
+        plan = store.plan_write(root, len(data), None, config_expired=expired,
+                                config_candidates=[file for _, file in candidates if file not in expired])
+        pruned = (*plan.expired, *plan.pruned)
+    else:
+        pruned = expired
+
+    from .engine import _active_read_budget
+    if (budget := _active_read_budget()) is not None:
+        budget.remaining()
+    write_private(f'{identity}-{shape}{suffix}', data, dir_fd=fd)
     try:
-        for expired in expired_paths:
-            expired.unlink()
-        if expired_paths:
-            sync_directory(directory)
-        retention_ok = True
+        retention_ok = store._delete(pruned, directory.parent, root) == len(pruned)
     except OSError:
         retention_ok = False
     recent = [{'snapshot_id': identity, 'captured_at': captured}]
-    for modified, path, _, match, comparable in entries:
-        if not comparable:
-            continue
-        if key is None:
-            try:
-                _verify_history_file(auth, platform, directory, path, match)
-            except (OSError, ValueError, TypeError, KeyError, RuntimeError):
-                continue
-        recent.append({'snapshot_id': match[1],
-                       'captured_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(modified // 10**9))})
+    removed = {file.path for file in pruned}
+    recent.extend({'snapshot_id': previous, 'captured_at': approved}
+                  for approved, _, file, previous, comparable, _, _ in entries
+                  if comparable and file.path not in removed)
     result = {'history_retained': True, 'recent_snapshots': recent}
     if not retention_ok:
         result['history_retention_ok'] = False
     if unavailable_count:
         result['history_unavailable_count'] = unavailable_count
+    if origin == 'backup':
+        result.update(snapshot_id=identity, captured_at=captured, bytes=len(data),
+                      retention={'daily_days': _BACKUP_DAYS, 'minimum_backups': 3, 'max_backups': _BACKUP_COUNT,
+                                 'max_reads': _HISTORY_COUNT, 'max_bytes': _HISTORY_BYTES,
+                                 'pruned': len(pruned), 'ok': retention_ok})
+        result['configuration_complete'] = dict(snapshot.metadata).get('configuration_complete') is True
+        if result['configuration_complete']:
+            previous = next((entry[3] for entry in backups if entry[6] and entry[2].path not in removed), None)
+            if previous is not None:
+                result['identical_to'] = previous
     return result
 
 
-def _verify_history_file(auth, platform, directory, path, match, *, staged=0, key=None):
-    record, loaded = _decode_saved_snapshot(path, directory.name, auth, platform, staged=staged, key=key)
+def _verify_history_file(auth, platform, directory, path, match, *, staged=0, key=None, dir_fd=None,
+                         with_time=False):
+    from . import config_fortiadc
+
+    require(auth, platform, 'read')
+    record, loaded = _decode_saved_snapshot(path, directory.name, auth, platform,
+                                          staged=staged, key=key, dir_fd=dir_fd, history=True)
     if record['snapshot_id'] != match[1]:
         raise ValueError()
     if match[2] != _history_shape(loaded) and (key is None or match[2] != _history_shape(loaded, legacy_fortiadc=True)):
         raise ValueError()
-    return loaded
+    if key is not None and not config_fortiadc.full_capture_complete(loaded.text):
+        raise ValueError()
+    return (loaded, record['approved_at']) if with_time else loaded
 
 
 def _read_history_snapshot(auth, platform, directory, identity, *, staged=0, key=None):
-    from . import config_fortiadc
+    from .history import store
 
     pattern, suffix = (_ADC_HISTORY_NAME, '.aesgcm') if key is not None else (_HISTORY_NAME, '.json')
-    paths = list(directory.glob(identity + '-*' + suffix))
-    if not paths:
+    try:
+        with store.open_directory(directory, root=directory.parent) as fd:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            names = [name for name in os.listdir(fd) if name.startswith(identity + '-') and name.endswith(suffix)]
+            if not names:
+                return None
+            name, *duplicates = names
+            if duplicates or not (match := pattern.fullmatch(name)):
+                raise ValueError()
+            loaded = _verify_history_file(auth, platform, directory, directory / name, match,
+                                          staged=staged, key=key, dir_fd=fd)
+    except FileNotFoundError:
         return None
-    path, *duplicates = paths
-    if duplicates or not (match := pattern.fullmatch(path.name)):
-        raise ValueError()
-    loaded = _verify_history_file(auth, platform, directory, path, match, staged=staged, key=key)
-    if key is not None and not config_fortiadc.full_capture_complete(loaded.text):
-        raise ValueError()
     return loaded
 
 
-def _comparison_snapshot(auth, identity, platform, *, staged=0):
-    current = _SNAPSHOTS.get(identity)
-    if current is not None or platform not in ('fortios', 'fortiadc'):
+@dataclass(frozen=True)
+class BackupInfo:
+    snapshot_id: str
+    captured_at: str
+    identity: tuple
+
+
+def recent_backups(auth, platform):
+    """Read and authorize backup headers without holding multiple snapshots in memory.
+
+    A file that fails verification is never used. It is reported in the third value with the
+    reason, so that one unreadable archive does not block drift over the remaining backups.
+    """
+    from .history import store
+
+    require(auth, platform, 'read')
+    directory = _history_directory(auth, platform)
+    if directory is None:
+        return [], 'history_unavailable', []
+    key = _fortiadc_archive_key() if platform == 'fortiadc' else None
+    pattern = _ADC_HISTORY_NAME if key is not None else _HISTORY_NAME
+    suffix = '.aesgcm' if key is not None else '.json'
+    entries, unreadable = [], []
+    try:
+        with store.open_directory(directory, root=directory.parent) as fd:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            for name in os.listdir(fd):
+                if not name.startswith('cfg_') or not name.endswith(suffix):
+                    continue
+                match = pattern.fullmatch(name)
+                try:
+                    if match is None:
+                        raise ValueError()
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    loaded = _verify_history_file(auth, platform, directory, directory / name, match, key=key, dir_fd=fd)
+                    if loaded.origin == 'backup':
+                        item = BackupInfo(match[1], loaded.captured_at, _comparable_identity(loaded, platform))
+                        entries.append((item.captured_at, info.st_mtime_ns, item.snapshot_id, item))
+                    del loaded
+                except HistoryRedactionChanged:
+                    unreadable.append((match[1] if match else None, 'redaction_changed'))
+                except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+                    unreadable.append((match[1] if match else None, 'store_unreadable'))
+    except FileNotFoundError:
+        pass
+    entries.sort(reverse=True)
+    unreadable.sort(key=lambda item: (item[0] is None, item[0] or '', item[1]))
+    return ([item for _, _, _, item in entries], None,
+            [{'snapshot_id': identity, 'reason': reason} for identity, reason in unreadable])
+
+
+def _comparison_snapshot(auth, identity, platform, *, staged=0, disk_only=False):
+    current = None if disk_only else _SNAPSHOTS.get(identity)
+    if current is not None and time.monotonic() - current.created <= _TTL:
         return current
     if 'read' not in auth.read_inventory.get('config_access', ()):
         return None
-    if platform == 'fortiadc' and not fortiadc_history_enabled(auth):
+    if platform == 'fortiadc' and not os.environ.get(_ADC_KEY_FILE):
         return None
     try:
-        directory = _history_directory(auth, platform, create=False)
+        directory = _history_directory(auth, platform)
         if directory is not None:
             key = _fortiadc_archive_key() if platform == 'fortiadc' else None
             return _read_history_snapshot(auth, platform, directory, identity, staged=staged, key=key)
+    except HistoryRedactionChanged:
+        raise
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         raise ValueError('configuration history is invalid or unavailable; output withheld') from None

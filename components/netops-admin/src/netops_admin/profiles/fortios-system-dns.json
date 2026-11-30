@@ -7,6 +7,10 @@
   "exact_versions": true,
   "provisional": true,
   "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-23", "operations": ["apply", "undo"]},
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-25", "operations": ["apply", "undo"]}
+  ],
   "ops": [
     "update"
   ],
@@ -45,6 +49,15 @@
       "unset": false,
       "referenced_update": true
     },
+    "domain": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$",
+      "max_length": 127
+    },
     "protocol": {
       "type": "text",
       "default": "cleartext",
@@ -60,6 +73,6 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Verified live through Admin on the FortiGate-60F 7.6.8 build3744 with DNS in cleartext: update of secondary with endpoint_impact, readback by the check account and undo restoring the earlier server; DNS over TLS was refused before any write.",
+  "rollback_evidence": "Update of the DNS servers (with endpoint_impact) and of the search domain (set domain, shown quoted) under the timed safeguard; the check account reads the setting back, and undo restores the earlier server or unsets the domain. While DNS runs over TLS, a change is refused before any write.",
   "implicit_keys": true
 }

@@ -1,0 +1,14 @@
+config firewall policy
+    edit 5107
+        set status disable
+        set name "netops-a3s-p"
+        set uuid 00000000-0000-4000-8000-000000005107
+        set srcintf "port2"
+        set dstintf "port3"
+        set action accept
+        set srcaddr6 "netops-a3s-h"
+        set dstaddr6 "netops a3s a"
+        set schedule "always"
+        set service "ALL"
+    next
+end

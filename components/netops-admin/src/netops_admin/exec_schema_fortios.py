@@ -11,24 +11,36 @@ foreign_sessions=exec_fortios.foreign_sessions
 persist=exec_fortios.persist
 ports=exec_fortios.ports
 prechecks=exec_fortios.prechecks
-safeguard_fired=exec_fortios.safeguard_fired
 FIRING_OBSERVED=exec_fortios.FIRING_OBSERVED
 
 def hostname(access,text):
     return access.hostname
 
-def accounts_check(access,device,text):
-    table=access.query(fortios.QUERY_ADMINS)
+def accounts_check(access,device,text,*,tag_key=None):
+    table, raw_table = exec_fortios.account_table(access, tag_key)
     visible=fortios.visible_admins(table)
     from netops_admin.errors import Rejected
-    if visible!=sorted(device.accounts):
+    expected = sorted([*device.accounts, device.rescue_admin["name"]]) if getattr(device, "rescue_admin", None) else sorted(device.accounts)
+    if visible!=expected:
         raise Rejected(["schema write account sees an unexpected administrator inventory"])
+    # as the profile path, the fingerprint binds the tags of the administrator table, so a
+    # changed password of an administrator changes it although the public table hides the password
+    return exec_fortios.account_fingerprints(table, _fingerprint_text(access, text), tag_key=tag_key, raw_table=raw_table)
+
+def _fingerprint_text(access,text):
     tree=core_fortios.parse(text).section("global")
     profiles=core_fortios.parse(access.query("show full-configuration system accprofile")).section("system accprofile")
     if profiles is None:
+        from netops_admin.errors import Rejected
         raise Rejected(["the complete administrator profiles are not visible"])
     tree.sub["system accprofile"]=profiles
-    return fortios.admin_fingerprint(table,schema_runtime._text(tree),immutable_profiles=("super_admin",))
+    return schema_runtime._text(tree)
+
+def legacy_accounts_match(access,device,text,known):
+    """The baseline of Admin 1.0.13 of a schema device (the fingerprint over the unredacted administrator table):
+    compared over the raw table in this call only; a match lets execute upgrade the baseline (DK3), anything else
+    keeps the refusal."""
+    return exec_fortios.legacy_accounts_match(access,device,text,known,_fingerprint_text)
 
 def install_safeguard(access,record,plan,device,spec):
     access.apply(["config global"]+fortios.render_safeguard(record["change_id"],plan["inverse"],record["safeguard"]["fire_at"])+["end"],spec)

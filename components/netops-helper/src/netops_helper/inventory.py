@@ -21,6 +21,7 @@ from .read_policy import (
     PLATFORM_MAP,
     READ_QUERIES,
     normalize_platform,
+    read_query_definition,
     validate_inventory_item,
     validate_query_inventory,
 )
@@ -35,6 +36,7 @@ SECTION_FIELDS = (
     "ssh_platform",
     "enabled_queries",
     "device_types",
+    "inventory_groups",
     "read_inventory",
     "configuration_limits",
     "sftp_roots",
@@ -76,12 +78,13 @@ EGRESS_POLICY_FIELDS = (
 ACCOUNT_ROLE = "read-only"
 ADMIN_BOUNDED_ROLE = "admin-bounded"
 CATALOGUE_ROLE_BOUNDARY = "catalogue"
-ADMIN_BOUNDED_PLATFORMS = frozenset({"fortios", "fortiadc", "ruckus_unleashed", "cisco_ios", "cisco_xe", "cisco_nxos"})
+ADMIN_BOUNDED_PLATFORMS = frozenset({"fortios", "fortiadc", "ruckus_unleashed", "cisco_ios", "cisco_xe", "cisco_nxos", "exos"})
+CONFIG_ONLY_ADMIN_PROFILES = frozenset({"cisco_nxos", "extreme_exos"})
 CATALOG_PLATFORMS = {"fortios": "fortinet", "exos": "extreme_exos"}
 CREDENTIAL_KINDS = ("password", "ssh-key")
 SNMP_CREDENTIAL_KIND = "snmpv3-authpriv"
 SNMP_LEGACY_KIND = "snmp-community"
-INVENTORY_CATEGORIES = ("route_maps", "vrfs", "virtual_routers", "routing_instances", "interfaces", "services", "addresses", "lookup_prefixes", "switches", "vlans", "managed_switches", "managed_switch_ports", "managed_switch_trunks", "certificates", "firewall_addresses", "nat_pools", "wireless_clients", "wtp_ids", "wlan_names", "flow_ports", "firewall_filters", "security_zones", "ip_protocols", "policy_types", "sdwan_members", "sdwan_rules", "sdwan_health_checks", "link_monitors", "ipsec_tunnels", "schema_paths", "diagnostic_recipes", "diagnostic_vdoms", "diagnostic_virtual_servers", "diagnostic_names", "diagnostic_http_endpoints", "adc_health_checks", "config_access", "adc_vdoms", "adc_virtual_servers")
+INVENTORY_CATEGORIES = ("route_maps", "vrfs", "virtual_routers", "routing_instances", "interfaces", "services", "addresses", "lookup_prefixes", "switches", "vlans", "managed_switches", "managed_switch_ports", "managed_switch_trunks", "managed_switch_trunk_bindings", "certificates", "firewall_addresses", "nat_pools", "wireless_clients", "wtp_ids", "wlan_names", "flow_ports", "firewall_filters", "security_zones", "ip_protocols", "policy_types", "sdwan_members", "sdwan_rules", "sdwan_health_checks", "link_monitors", "ipsec_tunnels", "schema_paths", "diagnostic_recipes", "diagnostic_vdoms", "diagnostic_virtual_servers", "diagnostic_names", "diagnostic_http_endpoints", "adc_health_checks", "config_access", "adc_vdoms", "adc_virtual_servers")
 POLICY_SCHEMA = 1
 BACKEND = "iptables"
 BRIDGE_NAME = "nh-egress0"
@@ -153,6 +156,7 @@ class HelperSection:
     fortios_rest_certificate_sha256: str | None = None
     device_types: tuple = ()
     intent: dict = field(default_factory=dict)
+    inventory_groups: tuple[str, ...] = ()
 
     def catalog_platform(self) -> str | None:
         return catalog_platform(self.ssh_platform)
@@ -332,6 +336,18 @@ def _checked_device_types(where: str, value: Any) -> tuple:
     return tuple(items)
 
 
+def _checked_inventory_groups(where: str, item: dict) -> tuple[str, ...]:
+    from .registry import MAX_INVENTORY_GROUPS, target_inventory_groups
+
+    if target_inventory_groups(item) is None:
+        raise InventoryError(
+            "%s: inventory_groups must contain 1 to %d unique names matching "
+            "[a-z0-9][a-z0-9_.-]{0,31}; switch, router and firewall are reserved"
+            % (where, MAX_INVENTORY_GROUPS)
+        )
+    return tuple(item.get("inventory_groups", ()))
+
+
 def _checked_queries(where: str, platform: str | None, value: Any, device_types: tuple = ()) -> tuple:
     items = _bounded_list(where, "enabled_queries", value, MAX_QUERIES)
     for query in items:
@@ -347,8 +363,9 @@ def _checked_queries(where: str, platform: str | None, value: Any, device_types:
                 "%s: enabled_queries must be empty for a device without ssh_platform" % where
             )
         return ()
-    available = READ_QUERIES[catalog_platform(platform)]
-    unknown = [query for query in items if query not in available]
+    profile = catalog_platform(platform)
+    available = {query: read_query_definition(profile, query, catalogue=READ_QUERIES) for query in items}
+    unknown = [query for query, definition in available.items() if definition is None]
     if unknown:
         raise InventoryError(
             "%s: enabled_queries holds names outside the %s catalogue: %s"
@@ -639,8 +656,8 @@ def ios_management_read_only(queries, roots, read_inventory, snmp_credential):
             and populated <= allowed_inventory and snmp_credential is None)
 
 
-def nxos_config_access_only(queries, roots, read_inventory, snmp_credential):
-    """A privileged NX-OS login is enrolled only for the fixed configuration tools."""
+def configuration_access_only(queries, roots, read_inventory, snmp_credential):
+    """A privileged configuration login is enrolled only for the fixed configuration tools."""
     return (not queries and not roots and snmp_credential is None
             and "read" in read_inventory.get("config_access", ())
             and not any(value for name, value in read_inventory.items() if name != "config_access"))
@@ -744,6 +761,8 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
         boundary = _checked_role_boundary(where, role, platform, item)
     with _field("helper.device_types"):
         device_types = _checked_device_types(where, item.get("device_types", []))
+    with _field("helper.inventory_groups"):
+        inventory_groups = _checked_inventory_groups(where, item)
     with _field("helper.enabled_queries"):
         queries = _checked_queries(where, platform, item["enabled_queries"], device_types)
     with _field("helper.read_inventory"):
@@ -813,16 +832,17 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
         with _field("helper.account_role"):
             if not ios_management_read_only(queries, roots, read_inventory, snmp_credential):
                 raise RoleError("%s: an IOS admin-bounded account is limited to supported diagnostic queries" % where)
-    if platform == "cisco_nxos" and role == ADMIN_BOUNDED_ROLE:
+    if catalog_platform(platform) in CONFIG_ONLY_ADMIN_PROFILES and role == ADMIN_BOUNDED_ROLE:
         with _field("helper.account_role"):
-            if not nxos_config_access_only(queries, roots, read_inventory, snmp_credential):
-                raise RoleError("%s: an NX-OS admin-bounded account is limited to config_access" % where)
+            if not configuration_access_only(queries, roots, read_inventory, snmp_credential):
+                raise RoleError("%s: a configuration admin-bounded account is limited to config_access" % where)
     return HelperSection(
         account_role=role,
         role_boundary=boundary,
         ssh_platform=platform,
         enabled_queries=queries,
         device_types=device_types,
+        inventory_groups=inventory_groups,
         read_inventory=read_inventory,
         configuration_limits=configuration_limits,
         sftp_roots=roots,

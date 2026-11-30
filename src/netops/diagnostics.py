@@ -30,6 +30,7 @@ REASONS = {
     "inventory-role": "must be one of the documented inventory roles",
     "platform": "must be a supported platform identifier",
     "address": "must be null, a canonical IPv4 literal or a lowercase DNS name",
+    "control-character": "must not contain a NUL byte or another control character",
     "ipv4": "IPv6 targets are unsupported; use a canonical IPv4 literal or lowercase DNS name",
     "optional-port": "must be null or an integer in 1..65535",
     "address-port": "address and port must either both be null or both be set",
@@ -53,6 +54,7 @@ REASONS = {
     "admin-platform": "must be fortios, exos, eos, ios, iosxe, fortiadc, nxos, junos or ruckus",
     "opt-in": "must be a list of distinct opt-in table names; the only table is firewall policy",
     "protected": "must map table names to lists of names",
+    "lab-protected": "may not contain devices marked protected: true",
     "distinct-names": "must be a list of distinct non-empty account names",
     "distinct-wlans": "must be a list of distinct WLAN names in the documented format",
     "wlans": "is supported only for Ruckus Unleashed devices",
@@ -68,7 +70,7 @@ REASONS = {
     "policy": "audit policy cannot be loaded or is invalid for the platform",
     "channel-credential": "credential kind must match the collection channel: ssh uses password or ssh-key, fortios-rest uses api-token, file uses no credential",
     "auditor-platform": "the Auditor has no rule catalog for this platform",
-    "auditor-run-only": "FortiADC is not collected through collect; audit an exported snapshot with run --platform fortiadc",
+    "auditor-run-only": "this platform is not collected through collect; audit an exported snapshot with run --platform",
     "snmp-usm": "SNMPv3 authPriv needs auth_protocol sha256, priv_protocol aes128 and a value and priv_value of 8 to 4096 UTF-8 bytes each",
     "tls-ca-path": "must be a canonical absolute path to a PEM file under /etc/netops-helper/certs, not inline PEM",
     "tls-ca-symlink": "symlink leaves the /etc/netops-helper/certs directory",
@@ -85,7 +87,7 @@ FIELDS = {
     "config", "config.version", "config.devices", "config.devices[]", "config.notify",
     "config.notify.server", "config.notify.topic_file", "config.notify.timeout_seconds",
     "config.notify.x509_strict", "config.limits", "config.export_status_require_audit_file",
-    "config.mcp_undo",
+    "config.mcp_undo", "config.lab_measurement",
     "config.devices[].schema", "config.devices[].schema.vdoms",
     "config.devices[].schema.library", "config.devices[].schema.calibration",
     "auditor.tenant", "auditor.catalog",
@@ -98,7 +100,8 @@ FIELDS.update("config.devices[]." + field for field in (
     "name", "platform", "address", "port", "host_key_fingerprint", "host_key", "vault", "credential", "firmware",
     "safeguard_seconds", "confirm_margin_seconds", "protected", "legacy_ssh", "accounts",
     "check_credential", "check_address", "audit_policy", "opt_in", "wlans",
-    "fortiadc_https_port", "fortiadc_https_sha256"))
+    "fortiadc_https_port", "fortiadc_https_sha256",
+    "management_sources", "rescue_admin", "rescue_admin.address"))
 FIELDS.update("config." + field for field in (
     "state_dir", "audit_file", "vault", "audit_policy", "schema.library", "schema.calibration",
     "export_status_file", "safeguard_seconds", "confirm_margin_seconds", "port",

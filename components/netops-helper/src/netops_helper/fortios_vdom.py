@@ -19,7 +19,7 @@ target's `diagnostic_vdoms`; otherwise the read is refused before any per-VDOM c
 
 A per-VDOM administrator (an account with `set vdom <one VDOM>`, logged in through an interface of that VDOM) was
 measured too (verification, `ref/scenare-197-vdom/60f-cli/44-vd1acct-exec-run2`/`-run3`): `get system status` names
-its own VDOM (`Current virtual domain: nops172-vd1`), `config vdom` answers `Unknown action 0` even with
+its own VDOM (`Current virtual domain: fixture-vdom`), `config vdom` answers `Unknown action 0` even with
 `cli-config`, and the per-VDOM `get system arp` answers its table right after the login, where a global
 administrator gets `-61` (`503-A-noctx-arp`). Only after `config vdom` was refused, the same SSH session is
 taken for the login context of that VDOM when both device signals hold: the status read in the session names
@@ -36,7 +36,7 @@ _MODE_LINE = re.compile(r"(?m)^[ \t]*Virtual domain configuration:[ \t]*([^\r\n]
 _CURRENT_LINE = re.compile(r"(?m)^[ \t]*Current virtual domain:[ \t]*([^\r\n]*?)[ \t]*\r?$")
 # `Virtual domains status: <n> in NAT mode, <m> in TP mode`: the VDOM count of the whole device, the same for a
 # global and a per-VDOM administrator (measured, verification: `21-status-multivdom` 1 in NAT mode with only `root`,
-# `40-ctx-pre` and the VDOM account's `44-vd1acct-exec-run2` both 2 with `root` and `nops172-vd1`).
+# `40-ctx-pre` and the VDOM account's `44-vd1acct-exec-run2` both 2 with `root` and `fixture-vdom`).
 _COUNT_LINE = re.compile(
     r"(?m)^[ \t]*Virtual domains status:[ \t]*([0-9]{1,5}) in NAT mode, ([0-9]{1,5}) in TP mode[ \t]*\r?$")
 _MARKER = re.compile(r"(?m)^[ \t]*current vf=([^\r\n:]*):([0-9]{1,5})[ \t]*\r?$")

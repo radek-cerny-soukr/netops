@@ -1,4 +1,4 @@
-"""Transport replays from the Admin redacted baseline captures after O3.
+"""Transport replays from the Admin redacted baseline captures.
 
 The IOSv/IOL XE ACL baselines are 15.9/17.x running-config captures, NX-OS is
 9.3(12), EOS is 4.36.1F, and the Junos VLAN composite is from 26.2R1.7.
@@ -133,6 +133,7 @@ def test_refusal_with_rc_zero_does_not_expose_cli_echo():
     (1, b"% Invalid input detected\n", "command-unavailable"),
     (1, b"Unrecognized diagnostic\n", "transport-error"),
     (255, b"operator@192.0.2.9: Permission denied (publickey,password).\n", "authentication-failed"),
+    (255, b"Load key \"/run/local-identity\": Permission denied\n", "transport-error"),
     (255, b"Permission denied (publickey).\nConnection reset by peer\n", "transport-error"),
 ])
 def test_exec_failure_reasons_use_the_command_or_final_ssh_diagnostic(rc, stderr, reason):
@@ -142,6 +143,23 @@ def test_exec_failure_reasons_use_the_command_or_final_ssh_diagnostic(rc, stderr
     with pytest.raises(collect.CollectError, match=reason) as error:
         transport.collect("cisco_ios")
     assert CANARY not in str(error.value) + repr(error.value.events)
+
+
+REFUSED_LOGINS = (Path(__file__).parent / "fixtures/ssh-client/refused-login-closing-lines.txt").read_bytes().splitlines(True)
+
+
+@pytest.mark.parametrize("stderr", [b"".join(REFUSED_LOGINS[index:index + 2]) for index in (0, 2)],
+                         ids=("iosv", "nexus-9000v"))
+def test_real_refused_login_with_a_second_password_prompt_is_an_authentication_failure(stderr):
+    # Devices offering password and keyboard-interactive ask twice; the askpass program refuses the
+    # second prompt, and the client's closing line keeps that refusal before its own verdict.
+    transport = Transport(collect.RUNNING, b"")
+    transport.rc = 255
+    transport.stderr = CANARY.encode() + b"\n" + stderr
+    with pytest.raises(collect.CollectError, match="authentication-failed") as error:
+        transport.collect("cisco_ios")
+    assert CANARY not in str(error.value) + repr(error.value.events)
+    assert "operator@" not in str(error.value)
 
 
 def test_exec_auxiliary_authentication_failure_is_incomplete():
@@ -261,8 +279,10 @@ def test_collect_json_and_store_through_real_catalog(tmp_path, monkeypatch, caps
     prefix = b'set system login user example authentication encrypted-password ' if alias.startswith("juniper") else b'username example secret 0 '
     data = payload(alias)
     line = prefix + CANARY.encode() + b"\n" + prefix + SHORT.encode() + b"\n"
-    if alias.startswith(("juniper", "cisco_nxos")):
+    if alias.startswith("juniper"):
         data += line
+    elif alias == "cisco_nxos":
+        data = data.replace(b"\nline console\n", b"\n" + line + b"line console\n", 1)
     else:
         data = data.replace(b"\nend", b"\n" + line + b"end")
     transport = Transport(_primary(alias), data)
@@ -441,7 +461,7 @@ def _version_unknown(alias, data):
 
 
 def _routing_options_denied(data):
-    # Finding 4: the routing-options lines of the full output replaced by the denied line of the RO capture.
+    # Replace the routing-options lines of the full output with the denied line of the restricted capture.
     lines = data.split(b"\n")
     first = next(index for index, line in enumerate(lines) if line.startswith(b"set routing-options "))
     kept = [line for line in lines if not line.startswith(b"set routing-options ")]
@@ -456,7 +476,7 @@ def test_strict_conditions_leave_the_families_unproven(alias, case):
     if case == "read-only session":
         answers = session(alias, full=False)
     elif case == "full record but restricted session":
-        # Finding 3: a local record of a full role with the login, and a session with a restricted role.
+        # A local record shows a full role for the login, with a separate restricted session.
         data, answers = with_account(alias, FULL[alias]), session(alias, full=False)
     elif case == "other session user":
         answers = session(alias, login="someone-else")
@@ -502,19 +522,41 @@ def test_restricted_eos_role_at_privilege_15_has_no_proof(ambiguous):
 
 
 def test_nxos_output_cut_after_the_first_interface_block_is_not_proven():
-    # Finding 1: the output ends after the first finished interface block; line vty and the rest are missing.
+    # The output stops at the end of the first interface block before the line vty section.
     data = with_account("cisco_nxos", FULL["cisco_nxos"])
     first = data.index(b"\ninterface ")
     cut = data[:data.index(b"\ninterface ", first + 1) + 1]
     assert b"\nline vty" not in cut and cut.endswith(b"\n")
     snapshot = exec_collect("cisco_nxos", cut)
-    assert snapshot.metadata.complete
+    assert not snapshot.metadata.complete
+    assert snapshot.metadata.integrity_reason
     assert proven(snapshot.metadata) == set()
     assert snapshot.metadata.visibility("line vty").reason != VERIFIED
 
 
+def test_nxos_output_cut_immediately_after_line_vty_remains_incomplete():
+    data = payload("cisco_nxos")
+    cut = data.partition(b"\nline vty\n")[0] + b"\nline vty\n\n\n"
+    assert cut != data
+    snapshot = exec_collect("cisco_nxos", cut)
+    assert not snapshot.metadata.complete
+    assert snapshot.metadata.integrity_reason
+    assert not proven(snapshot.metadata)
+
+
+def test_nxos_local_account_does_not_prove_the_role_of_a_remote_aaa_session():
+    alias = "cisco_nxos"
+    data = with_account(alias, FULL[alias]).replace(
+        b"\nline console\n", b"\naaa authentication login default group radius\n\nline console\n",
+    )
+    assert data != with_account(alias, FULL[alias])
+    snapshot = exec_collect(alias, data)
+    assert snapshot.metadata.complete
+    assert not proven(snapshot.metadata)
+
+
 def test_junos_output_cut_after_the_super_user_class_is_not_proven():
-    # Finding 1: the measured account netops-admin reads; the output ends after its class line.
+    # The authorization output ends after the account class line.
     data = expanded("juniper_junos_els", payload("juniper_junos_els"))
     line = b"set system login user netops-admin class super-user\n"
     cut = data[:data.index(line) + len(line)]
@@ -549,12 +591,10 @@ def test_full_exos_dump_with_a_known_version_proves_each_finished_module():
 
 @pytest.mark.parametrize("model_in_version", [False, True])
 def test_full_x435_dump_proves_modules_before_upm(model_in_version):
-    version = X435_VERSION.replace(b"800979-00-09", b"800979-00-10").replace(b"33.7.1.6", b"33.6.1.14")
+    version = X435_VERSION
     if model_in_version:
         model_line = next(line for line in X435_SWITCH.splitlines() if line.startswith(b"System Type:"))
         version += model_line + b"\n"
-    else:
-        version = X435_VERSION
     snapshot, _, transport = exos_collect(X435_DUMP, version, X435_SWITCH)
     assert snapshot.metadata is not None and snapshot.metadata.complete
     assert transport.commands == ([EXOS_SHOW, EXOS_VERSION] if model_in_version
@@ -570,6 +610,38 @@ def test_exos_vm_dump_proves_modules_before_vpex():
     assert snapshot.metadata.complete
     assert snapshot.metadata.tree.modules[-1] == "vpex"
     assert proven(snapshot.metadata) == set(snapshot.metadata.tree.modules[:-1])
+
+
+@pytest.mark.parametrize(("data", "version", "switch"), [
+    (X435_DUMP, X435_VERSION, X435_SWITCH),
+    (EXOS_DUMP, EXOS_VERSION_ANSWER, X440_SWITCH),
+    (VM_DUMP, VM_VERSION, VM_SWITCH),
+], ids=("x435", "x440g2", "exos-vm"))
+def test_exos_cli_idle_timeout_uses_proven_cfgmgr(data, version, switch):
+    detail = (Path(__file__).parent / "fixtures" / "exos-taxonomy" / "cfgmgr-detail.conf").read_bytes()
+    rule_id = "exos.mgmt.idle-timeout"
+    rule = next(rule for rule in engine.load_catalog("exos") if rule.id == rule_id)
+    header = b"# Module cfgmgr configuration.\n"
+    assert header in data and b"enable cli idle-timeout\n" not in data
+    explicit = data.replace(header, detail, 1)
+    disabled = data.replace(header, header + b"disable cli idle-timeout\n", 1)
+    for config, expected in ((data, []), (explicit, []), (disabled, ["disabled"])):
+        snapshot, _, _ = exos_collect(config, version, switch)
+        context = platforms.AuditContext(snapshot=snapshot.metadata, live=True)
+        assert context.visibility("cfgmgr").reason == VERIFIED
+        findings, states = engine.evaluate(snapshot.metadata.tree, TENANT, DEVICE, (rule,), context=context)
+        assert states[rule_id] == (engine.EVALUATED, "")
+        assert [dict(finding.evidence)["state"] for finding in findings] == expected
+
+
+@pytest.mark.parametrize(("data", "version", "switch"), [
+    (X435_DUMP, X435_VERSION, X435_SWITCH.replace(b"X435-8P-4S", b"X435-24P-4S")),
+    (EXOS_DUMP, EXOS_VERSION_ANSWER, X440_SWITCH.replace(b"X440G2-12p-10G4", b"X440G2-24p-10G4")),
+], ids=("unmeasured-x435", "unmeasured-x440g2"))
+def test_exos_unmeasured_model_does_not_prove_module_defaults(data, version, switch):
+    snapshot, _, _ = exos_collect(data, version, switch)
+    assert snapshot.metadata.integrity_reason == "unknown-end-format"
+    assert snapshot.metadata.visibility("cfgmgr").state == "unproven"
 
 
 def test_exos_vpex_comment_inside_upm_does_not_prove_the_end():
@@ -591,7 +663,7 @@ EXOS_VERSION_UNREADABLE = EXOS_VERSION_ANSWER.replace(b"version 33.7.1.6 33.7.1.
                                      EXOS_VERSION_UNREADABLE],
                          ids=["empty", "no-image-line", "unreadable-version"])
 def test_exos_dump_without_a_known_version_is_not_proven(version):
-    # Finding 2: the same complete dump, but the software version is not known.
+    # The complete dump has no recognizable software version.
     assert EXOS_VERSION_UNREADABLE != EXOS_VERSION_ANSWER
     snapshot, events, _ = exos_collect(EXOS_DUMP, version)
     assert snapshot.metadata.integrity_reason == "unknown-end-format"
@@ -616,7 +688,7 @@ def test_failed_exos_version_read_keeps_an_incomplete_snapshot():
 ], ids=["clean-before-disable-telnet", "capture-before-disable-telnet", "capture-before-vpex", "pager",
         "cut-inside-a-quoted-value"])
 def test_exos_dump_without_its_end_is_not_proven(data):
-    # Finding 1: a cut on a line boundary, or a pager mark, leaves the dump without proof.
+    # A cut on a line boundary or a pager mark leaves the dump without proof.
     assert data.endswith(b"\n")
     snapshot, _, _ = exos_collect(data)
     assert snapshot.metadata is not None and not snapshot.metadata.complete

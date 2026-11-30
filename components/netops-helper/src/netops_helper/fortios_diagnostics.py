@@ -8,9 +8,9 @@ import threading
 from .read_policy import _canonical_fortios_interface
 
 RECIPES = frozenset({"ping", "traceroute", "sniffer", "sessions", "flow", "logs"})
-# Tested identities (startup, decision of 2026-11-17): these lists name the (model, version, build) each part of the
+# Tested identities: these lists name the (model, version, build) each part of the
 # recipes was tested on. They are not gates: on another identity the recipe runs and firmware_support() reports it
-# as untested with a warning. Only the range syntax of a filter differs by version (T3, filter_range_repeats).
+# as untested with a warning. Only the range syntax of a filter differs by version (filter_range_repeats).
 IDENTITIES = frozenset({
     ("FortiGate-VM64", "8.0.2", "0251"),
     ("FortiGate-VM64-KVM", "7.6.7", "3704"),
@@ -86,7 +86,7 @@ LOG_FILTER_FIELDS = frozenset({
 
 
 class UnsupportedPlatform(ValueError):
-    """A real scope limit (VDOM, product kind); never a version or build (startup H19)."""
+    """Check the VDOM and product kind for this operation."""
 
 
 class ScopeRefused(ValueError):
@@ -240,7 +240,7 @@ def sniffer_selector(address, sniffer_filter, destination_port=None, protocol=No
 
 
 def filter_range_repeats(identity):
-    """T3: the syntax variant of a single value in a session or flow filter tuple, chosen by the major version.
+    """The syntax variant of a single value in a session or flow filter tuple, chosen by the major version.
 
     Measured: the 60F 7.6.8 b3744 takes a single address or port as the range `value value`, the 80F 8.0.2 b0251
     takes `value`. FortiOS 7.x and older use the 7.6.8 form, 8.x and newer the 8.0.2 form; a refused form is still
@@ -469,7 +469,7 @@ def authorize(auth, recipe, address, interface, vdom=None, *, source_address=Non
         raise ValueError("diagnostic VDOM is not enrolled for this target")
     from .read_policy import enrolled_lookup
     # The sniffer on the interface any (FP-06) spans every interface: like a named interface it runs only when the
-    # target enrolls it (`any` in interfaces), also for ARP without an address (review finding 1).
+    # target enrolls it (`any` in interfaces), also for ARP without an address.
     grants = [("diagnostic_recipes", recipe), ("interfaces", interface)]
     for category, value in grants:
         if value not in auth.read_inventory.get(category, ()):
@@ -654,7 +654,7 @@ def log_read(output, baseline, address, count, window=None, timed_out=False):
     result.update(matched=len(matched), returned=len(kept), truncated=len(kept) < len(matched),
                   output="".join(kept))
     if not matched and result["searched_percent"] is not None:
-        # Review finding 3: the loaded records of a partial search all fell outside the time window or the
+        # The loaded records of a partial search all fell outside the time window or the
         # address; the part of the log the device has not searched may hold matching records, so this is no empty
         # answer.
         result.update(state="incomplete", truncated=True)
@@ -760,7 +760,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
         any_source_port=False, support=None, log_category=None, log_subtype=None, log_action=None,
         close_with_operation=False,
         policy_id=None, sniffer_filter=None):
-    """Run one bounded recipe. `support`, when a list, receives the firmware_support of the run (startup)."""
+    """Run one bounded recipe. `support`, when a list, receives the firmware_support of the run."""
     from netops_core import fortios
     partial = session_partial(recipe, source_address, source_port, destination_port, protocol, policy_id,
                               any_source_port)
@@ -901,7 +901,8 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
                 if (support is not None
                         and re.search(r"(?mi)^console timestamp:[ \t]*enable[ \t]*$", debug)):
                     # Timestamped trace lines were tested on TIMESTAMP_IDENTITIES only; elsewhere a line of an
-                    # unknown shape is not counted as a traced packet (flow_trace), and the warning says so.
+                    # unknown shape is not counted as a traced packet (flow_trace) and firmware_support is untested
+                    # (message null, no warning).
                     support[:] = [firmware_support(identity, recipe, tuple_given=source_address is not None,
                                                    prefix_given=prefix_given, timestamped=True)]
             display = "diagnose sys session filter" if recipe == "sessions" else "diagnose debug flow filter"
@@ -941,7 +942,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
                     shell.command(command_text)
                     expected[label] = operand
                 if policy_id is not None:
-                    # Review finding 2: a policy with the whole tuple is a device filter too; the shown
+                    # A policy with the whole tuple is a device filter too; the shown
                     # filter must hold every value (measured on the 60F: `policy id: 5-5` beside the tuple), as FP-05.
                     applied_session_filter(_diagnose(shell, display, context), expected)
             else:

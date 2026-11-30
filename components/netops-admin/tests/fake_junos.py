@@ -102,13 +102,13 @@ TEXT = r'(?:"[^"]*"|\S+)'
 _PORT_REST = (r"(?:description %s|disable|native-vlan-id [0-9]{1,4}|apply-groups %s"
               r"|unit 0 family ethernet-switching (?:interface-mode (?:access|trunk)|vlan members %s))" % (TEXT, NAME, NAME))
 # The simulated switch accepts the statement forms observed in the measurements.
-# 1.0.12 JUNOS-PORT-OWNERSHIP r2: the facilities of the message selectors of a remote host ("set system syslog host <ip> ?",
+# Junos port ownership: the facilities of the message selectors of a remote host ("set system syslog host <ip> ?",
 # private measurement record)
 SELECTORS = ("authorization|change-log|conflict-log|daemon|dfc|external|firewall|ftp|interactive-commands|kernel|ntp|pfe"
              "|security|user")
 SYNTAX = [re.compile(item) for item in (
     r"set interfaces %s %s" % (PORT, _PORT_REST),
-    # 1.0.12 JUNOS-PORT-MAINTENANCE (read by ? on vjunos-switch, private measurement record)
+    # Junos port maintenance (read by ? on vjunos-switch, private measurement record)
     r"set interfaces %s (?:speed (?:10m|100m|1g|10g|auto)|mtu (?:25[6-9]|2[6-9][0-9]|[3-8][0-9]{3}|9[01][0-9]{2}|91[0-8][0-9]|919[0-2])"
     r"|ether-options (?:no-)?auto-negotiation)" % PORT,
     r"set poe interface %s disable" % PORT,
@@ -119,7 +119,7 @@ SYNTAX = [re.compile(item) for item in (
     r"set vlans %s (?:vlan-id [0-9]{1,4}|description %s|l3-interface irb\.[0-9]+)" % (NAME, TEXT),
     r"set switch-options voip interface %s\.0 vlan %s" % (PORT, NAME),
     r"set protocols mstp msti [0-9]+ vlan %s" % NAME,
-    # 1.0.12 JUNOS-PORT-OWNERSHIP (private measurement record): the measured forms and the CLI completions ('?')
+    # Junos port ownership (private measurement record): the measured forms and the CLI completions ('?')
     r"set system host-name [A-Za-z0-9.-]+",
     r"set system domain-name [A-Za-z0-9.-]+",
     r"set system name-server %s" % ADDRESS,
@@ -204,7 +204,7 @@ class FakeJunos:
         self.learned_macs = {}
         self.vlan_macs = {}
         self.check_unreadable = False
-        # 1.0.12 JUNOS-PORT-MAINTENANCE: the ports with a link up, the PoE controller (vJunos has none) and the ports that power a device
+        # Junos port maintenance: the ports with a link up, the PoE controller (vJunos has none) and the ports that power a device
         self.up_ports = {"ge-0/0/0", "ge-0/0/1"}
         self.poe_capable = False
         self.powered = set()
@@ -271,7 +271,7 @@ class FakeJunos:
     # ---- interactive session (access.apply) ----
     def apply(self, steps, spec):
         anchors = (spec.anchor,) + tuple(getattr(spec, "anchors", ()))
-        # 1.0.12 JUNOS-PORT-OWNERSHIP: the anchor is "@<host name>", the part of the prompt after the account
+        # Junos port ownership: the anchor is "@<host name>", the part of the prompt after the account
         assert all(anchor.startswith(b"@") for anchor in anchors) and callable(spec.seconds)
         assert b"@" + self.hostname.encode("ascii") in anchors
         assert spec.seconds("commit comment \"x\"") >= 300 and spec.seconds("set interfaces x") >= 30

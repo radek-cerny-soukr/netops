@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from fake_exos import FakeExos
+from fake_exos import HTTP_OFF_MODULE, FakeExos
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request, steps
 from test_execute_exos import make_runtime as make_exos_runtime
@@ -113,7 +113,8 @@ def test_exos_check_account_is_asked_and_a_mismatch_reverts(tmp_path):
 
 
 def test_real_auditor_rules_report_a_new_finding(exos_snapshot):
-    before_text = exos_snapshot.decode("utf-8")
+    # The fixture holds no thttpd module; a whole dump prints it (here with HTTP off).
+    before_text = HTTP_OFF_MODULE + exos_snapshot.decode("utf-8")
     before = audit_gate.baseline("exos", before_text, "sw")
     after_text = before_text + "#\n# Module snmpMaster configuration.\n#\nconfigure snmp add community readonly public\n"
     assert audit_gate.new_blocking("exos", before, before_text, "sw") == []

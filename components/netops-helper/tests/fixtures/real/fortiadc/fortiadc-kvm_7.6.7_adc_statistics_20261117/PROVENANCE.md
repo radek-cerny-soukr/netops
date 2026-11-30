@@ -9,4 +9,4 @@ Anonymized  with tests/support/anonymize_fixture.py --keep FortiADC-KVM --check.
 Terminal captures retain echo/prompt/control characters; exec captures may interleave
 stdout/stderr prompts, so runtime statistics tests use the terminal captures only.
 
-Integration 461 (2026-11-17): the fixture files were renamed from `*.txt` to `*.out` (repository convention); contents unchanged.
+2026-11-17: the fixture files were renamed from `*.txt` to `*.out` (repository convention); contents unchanged.

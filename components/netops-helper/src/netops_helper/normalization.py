@@ -294,6 +294,22 @@ def exos_exit_250(profile: str | None, rc: int | None, output: str, command: str
             and _EXOS_ERROR_MARKS.search(output) is None)
 
 
+def eos_bgp_disabled(output: str, vrf: str = 'default') -> bool:
+    return output.strip() == f'BGP is disabled for VRF {vrf}'
+
+
+def confirmed_bgp_disabled(output: str, profile: str | None, command: str | None) -> bool:
+    """Match an entire qualified BGP summary reply, including its scope."""
+    if profile == 'arista_eos' and command:
+        summary = re.fullmatch(r'show ip bgp summary(?: vrf ([A-Za-z0-9_.:-]+))?', command)
+        return bool(summary and eos_bgp_disabled(output, summary[1] or 'default'))
+    if profile in ('juniper_junos', 'juniper_junos_els') and command == 'show bgp summary | no-more':
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        return lines in (['BGP is not running'],
+                         ["Warning: License key missing; requires 'BGP' license", 'BGP is not running'])
+    return False
+
+
 def output_status(output: str, *, rc: int | None = 0, truncated: bool = False, profile: str | None = None, command: str | None = None) -> str:
     """`truncated` is for a capture limit; a paged but complete capture is not truncated."""
     if truncated or _terminal_pager(output):
@@ -305,6 +321,7 @@ def output_status(output: str, *, rc: int | None = 0, truncated: bool = False, p
     if _UNSUPPORTED.search(output) or (profile == 'arista_eos' and _EOS_UNAVAILABLE.search(output)):
         return 'unsupported'
     if (_NOT_CONFIGURED.search(output)
+            or rc in (0, None) and confirmed_bgp_disabled(output, profile, command)
             or profile in {'cisco_ios', 'cisco_xe'} and command in {'show snmp', 'show snmp engineID'} and rc in (0, None)
             and output.strip() == '%SNMP agent not enabled'
             or profile in {'juniper_junos', 'juniper_junos_els'} and rc in (0, None)

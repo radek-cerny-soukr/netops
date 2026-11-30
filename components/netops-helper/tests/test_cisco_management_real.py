@@ -205,7 +205,7 @@ def test_nxos_nxos_management_snmp_keys_outside_community_section(monkeypatch):
     assert "[redacted]" in result["untrusted_device_output"]
 
 
-def test_nxos_nxos_management_untested_firmware_warns_without_blocking(monkeypatch):
+def test_nxos_nxos_management_untested_firmware_runs_without_blocking(monkeypatch):
     device, row = next((d, r) for d, r in CASES if d["device"] == "nxos" and r["role"] == "ADMIN"
                        and r["command"] == "show hosts")
     device = {**device, "captures": [

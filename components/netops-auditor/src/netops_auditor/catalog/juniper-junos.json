@@ -59,6 +59,7 @@
       ],
       "title": "Management input does not match the allowed prefixes",
       "remediation": "Bind effective input filters to the management paths and check ordered terms for each management service.",
+      "known_false_positives": "An inactive logical unit can coexist with active in-band units. Affected address families require a checked loopback input filter and decidable ordered terms.",
       "refs": [
         "https://www.juniper.net/documentation/us/en/software/junos/user-access/topics/example/permitted-ip-configuring.html"
       ],
@@ -141,6 +142,7 @@
       ],
       "title": "No active NTP source",
       "remediation": "Enable NTP and configure a reachable server or peer in the correct routing instance.",
+      "known_false_positives": "A visible server can coexist with a hidden disable statement. Both outcomes require a verified, resolved system hierarchy.",
       "refs": [
         "https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/statement/ntp-edit-system.html"
       ],
@@ -253,6 +255,7 @@
       ],
       "title": "Effective trunk native VLAN differs from intent",
       "remediation": "Set the approved native VLAN ID and include that VLAN in the trunk membership.",
+      "known_false_positives": "An exact interface-range can provide the native VLAN independently of the switching stanza. Conflicting declarations or unresolved ranges leave coverage incomplete.",
       "refs": [
         "https://www.juniper.net/documentation/us/en/software/junos/multicast-l2/topics/topic-map/bridging-and-vlans.html"
       ],

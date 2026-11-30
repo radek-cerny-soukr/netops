@@ -103,6 +103,8 @@ class Lab(FakeExos):
         return super().query_status(command)
 
     def check_query_status(self, command):
+        if command == "show virtual-router":
+            return super().check_query_status(command)
         if command.startswith("check policy "):
             return self.query_status(command)
         if command == "show access-list":
@@ -229,7 +231,7 @@ def test_device_check_failure_drops_stage_and_binding_mismatch_reverts(monkeypat
     assert not device.profiles and not device.timers
 
 
-def test_bad_file_rejects_and_new_firmware_warns(monkeypatch, tmp_path):
+def test_bad_file_rejects_and_new_firmware_is_planned(monkeypatch, tmp_path):
     firmware = "99.0.0"
     device, _ = runtime_for(monkeypatch, tmp_path, firmware=firmware)
     device.firmware = firmware

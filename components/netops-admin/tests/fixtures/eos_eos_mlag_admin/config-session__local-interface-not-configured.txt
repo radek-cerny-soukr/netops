@@ -1,0 +1,4 @@
+
+> local-interface Vlan3999
+
+! Interface Vlan3999 not configured at line 3

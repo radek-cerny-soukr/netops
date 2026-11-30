@@ -11,7 +11,7 @@ from .fortiadc_diagnostics import RECIPES as FORTIADC_LOG_RECIPES
 from .query_catalog import READ_QUERIES
 from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
 from .query_catalog.arista import LOGGING_STATUS_COMMAND as EOS_LOGGING_STATUS_COMMAND
-from .query_catalog.cisco import (IOS_XE_PROBE_QUERIES, NXOS_G93_QUERIES, NXOS_LOG_HISTORY, XE_LOG_COMMAND,
+from .query_catalog.cisco import (IOS_XE_PROBE_QUERIES, NXOS_OPERATIONAL_QUERIES, NXOS_LOG_HISTORY, XE_LOG_COMMAND,
                                  XE_LOG_HISTORY, nxos_log_window, xe_log_window)
 from .query_catalog.extreme import (
     LOG_HISTORY as EXOS_LOG_HISTORY, LOG_HISTORY_COMMAND as EXOS_LOG_HISTORY_COMMAND,
@@ -407,6 +407,7 @@ _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "fortiadc_member_id": re.compile(r"[1-9][0-9]{0,9}"),
     "fortiadc_vdom": SAFE_FORTIADC_OBJECT,
     "fortiadc_virtual_server": SAFE_FORTIADC_OBJECT,
+    "managed_switch_trunk_binding": re.compile(r"S[A-Z0-9]{11,15}:[A-Za-z0-9_][A-Za-z0-9_-]{0,34}"),
     "managed_switch_trunk": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,34}"),
     "extreme_physical_port": re.compile(
         r"[1-9][0-9]{0,2}(?:(?::[1-9][0-9]{0,2}){1,2}|"
@@ -495,6 +496,7 @@ _INVENTORY_KINDS = {
     "managed_switches": "managed_switch_serial",
     "managed_switch_ports": "managed_switch_port",
     "managed_switch_trunks": "managed_switch_trunk",
+    "managed_switch_trunk_bindings": "managed_switch_trunk_binding",
     "certificates": "certificate_name",
     "firewall_addresses": "fortios_address_object",
     "wireless_clients": "fortios_station_mac",
@@ -543,6 +545,7 @@ _LINUX_COMMANDS = frozenset({
     "df -h",
     "free -m",
     "ip -brief link",
+    "ip -s -d -j link show",
     "ip -brief address",
     "ip route show",
     "ss -lntup",
@@ -1095,7 +1098,7 @@ def validate_query_inventory(
     interface_kinds = {
         slot.kind
         for query_name in query_names
-        for slot in READ_QUERIES[normalized][query_name].slots.values()
+        for slot in read_query_definition(normalized, query_name).slots.values()
         if slot.inventory == "interfaces"
     }
     if not interface_kinds:
@@ -1220,8 +1223,8 @@ def _validate_query_command(platform: str, command: object) -> None:
     # wireless path (R02): the Unleashed CLI ping is bounded by the device (three echo requests); one enrolled IPv4 slot.
     if platform == "ruckus_unleashed" and inspected == "ping {address}":
         return
-    # wireless network services (RP08): the one configuration display admitted anywhere. Its text never leaves the engine unfiltered:
-    # `ruckus_config_allowlist` passes a fixed list of sections and redacts secret labels (tests/test_g110_ruckus.py).
+    # The Ruckus configuration display goes through `ruckus_config_allowlist`, which only returns approved
+    # sections and redacts secret labels.
     if platform == "ruckus_unleashed" and inspected == "show config":
         return
     words = inspected.split(" ")
@@ -1293,7 +1296,7 @@ def _validate_query_catalogs(
             xe_history = (not sequence and platform in {"cisco_ios", "cisco_xe"} and name == XE_LOG_HISTORY
                           and query.command == XE_LOG_COMMAND)
             nxos_history = (not sequence and platform == "cisco_nxos" and name == NXOS_LOG_HISTORY
-                            and query == NXOS_G93_QUERIES[NXOS_LOG_HISTORY])
+                            and query == NXOS_OPERATIONAL_QUERIES[NXOS_LOG_HISTORY])
             if not (junos_history or xe_history) and not filter_only <= query.optional_slots:
                 raise RuntimeError("output filter parameters must be optional")
             if not sequence and filter_only and not (
@@ -1407,11 +1410,10 @@ def render_read_query(
         )
     ):
         raise ValueError("query parameters must be a bounded string mapping")
-    queries = READ_QUERIES[normalized]
     # Internal identity aliases are not enrolled/renderable public queries.
-    if query_name not in queries:
+    query = read_query_definition(normalized, query_name)
+    if query is None:
         raise ValueError(f"unknown read query for platform: {normalized}")
-    query = queries[query_name]
     if isinstance(query, SequenceQuery):
         raise ValueError("query is a command sequence; use render_read_sequence")
     rendered = _render_slots(query, parameters, inventory)
@@ -1513,11 +1515,26 @@ def overview_read_cost(platform: str, query: str, parameters: dict, read_invento
     return 1
 
 
+def is_private_table_query(platform, name):
+    from .query_catalog.table_sources import CANDIDATES
+    return name in CANDIDATES.get(platform, {})
+
+
+def read_query_definition(platform, name, *, catalogue=None):
+    """Resolve a public or qualified table source without merging the catalogues."""
+    public = READ_QUERIES if catalogue is None else catalogue
+    if is_private_table_query(platform, name):
+        from .tables import private_query_definition
+
+        return private_query_definition(platform, name)
+    return public.get(platform, {}).get(name)
+
+
 def public_query_catalog() -> dict[str, dict[str, list[str]]]:
     return {
         platform: {
             name: sorted(slot.inventory for slot in query.slots.values() if slot.inventory is not None)
-            for name, query in sorted(queries.items())
+            for name, query in sorted(queries.items()) if not is_private_table_query(platform, name)
         }
         for platform, queries in sorted(READ_QUERIES.items())
     }
@@ -1542,7 +1559,7 @@ def public_query_metadata() -> dict[str, dict[str, dict[str, object]]]:
                     for slot_name, slot in sorted(query.slots.items())
                 },
             }
-            for name, query in sorted(queries.items())
+            for name, query in sorted(queries.items()) if not is_private_table_query(platform, name)
         }
         for platform, queries in sorted(READ_QUERIES.items())
     }

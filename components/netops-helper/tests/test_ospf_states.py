@@ -83,7 +83,7 @@ def test_slash_role_and_spacing_through_engine(monkeypatch, profile, capture, ro
     assert {(r['state'], r['role']) for r in result['records']} == {('full', None if role == '-' else role)}
 
 
-@pytest.mark.parametrize('profile', [p for p, bindings in tables.BINDINGS.items() if 'ospf_neighbor' not in bindings])
+@pytest.mark.parametrize('profile', [p for p in tables.BINDINGS if tables.request(p, 'ospf_neighbor')[0] is None])
 def test_profiles_without_ospf_binding_stay_explicitly_unsupported(monkeypatch, profile):
     def unexpected_transport(*args):
         pytest.fail('An unsupported OSPF table must not contact a device')

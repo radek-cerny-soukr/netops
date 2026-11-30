@@ -8,7 +8,7 @@ The EXOS exec channel returned rc 250 with the complete sharing and VLAN output,
 including the empty LAG table on the X440, and rc 0 for the other commands.
 
 The FortiGate 80F HA FG-80F (FortiOS 8.0.2 build0251) was read via one interactive
-OpenSSH connection as fixture-reader. The `fortigate-ha-ports` and `fortigate-ha-vlan-ids`
+OpenSSH connection as fixture-reader. The `gateway-ha-ports` and `gateway-ha-vlan-ids`
 fixtures project the balanced CLI blocks from `show switch-controller managed-switch
 <serial>` and `show system interface`, retaining only VLAN membership, tags and
 parent relationships. VLAN names and the switch serial are replaced consistently.

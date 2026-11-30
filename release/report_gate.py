@@ -276,28 +276,614 @@ def name_is_json(path):
     return path.endswith(".json")
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Refuse private or laboratory details in public release assets; findings name only the file and the kind")
-    parser.add_argument("directory")
-    args = parser.parse_args()
+# Structure of the signed acceptance set. The privacy checks above apply to every asset directory; the checks below
+# apply to a directory that holds an acceptance manifest (or to any directory with --acceptance): the reports that the
+# maintainer signs must be the declared ones, belong to one candidate and carry the fields that the release text and
+# the vulnerability assessments rely on. A set is checked only together with the release manifest and the checksum
+# list that cover it. Findings name the file and the field, never a value: a value read from the acceptance manifest is
+# named by its position (reports[N]) unless the directory holds the file of that name.
+ACCEPTANCE_MANIFEST = re.compile(r"netops-(\d+\.\d+\.\d+)-acceptance-manifest\.json")
+ROW = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+REPORT_FILE = re.compile(r"acceptance-([a-z0-9]+(?:-[a-z0-9]+)*)\.json")
+ARCHES = ("amd64", "arm64")
+STATUSES = ("PASS", "FAIL", "NOT RUN")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+VERSION = re.compile(r"\d+\.\d+\.\d+")
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+CLIENT_ROWS = {"codex-cli-e2e": "codex", "claude-code-e2e": "claude"}
+CLIENT_NAME = re.compile(r"(\S.*\S) (\d+(?:\.\d+)+)")
+CLIENT_IMAGE_NOTE = " (NetOps image "
+# Approved client check sets: name, the release versions it is approved for, SHA-256 and the exact checks. A new set,
+# or an existing set for another release, is added here by a reviewed commit. Every approved set holds the secret
+# gates of the client run.
+CLIENT_CHECK_SETS_FILE = os.path.join(HERE, "client-check-sets.json")
+CLIENT_REQUIRED_CHECKS = ("secret-scan", "secret-scan-report", "session-client-secret-gate", "session-receipts-secret-gate",
+                          "client-overall", "session-overall")
+BLIND_INSTALL_ROW = re.compile(r"blind-install-([a-z0-9]+)-(amd64|arm64)")
+# The checks of a blind installation report, the same eight that the release signing tool requires.
+BLIND_INSTALL_CHECKS = ("cosign-verify-blob", "sha256sum-check", "container-healthy", "health-ready", "version-is-candidate",
+                        "unauthenticated-401", "mcp-tools-list", "audit-without-token")
+PROBE_ROW = re.compile(r"probe-(amd64|arm64)")
+# Every probe records these measurements, including a documented NOT RUN for any architecture exception.
+PROBE_REQUIRED_MEASUREMENTS = ("openssl-library", "site-packages-scan", "openssl-padlock-engine")
+PROBE_ARCH_EXCEPTIONS = {"amd64": (), "arm64": ("openssl-padlock-engine",)}
+DOCKER_MODES = ("rootful", "rootless")
+STEP3_BRANCHES = ("root", "docker-group", "administrator", "rootless")
+STEP5_BRANCHES = ("download", "files-handed")
+# A release download is verified with the release signature; the TEST signature exists only in a testing kit, which is
+# handed to the tester. Files of a published release may also be handed over and are verified with its signature.
+STEP5_SIGNATURES = {"download": ("release",), "files-handed": ("test", "release")}
+STEP6_BRANCHES = ("same-host", "other-machines")
+DIGEST_METHODS = {"manifest-descriptor": "platform", "repo-digests": "index"}
+HEALTHZ_CODES = {"ok": 200, "degraded": 200, "failed": 503}
+MISSING = object()
+
+
+class AcceptanceSet:
+    """The signed acceptance set of one release directory: manifests, checksum list and parsed reports."""
+
+    def __init__(self, directory, version, manifest, release, sums, reports, findings, manifest_name=None):
+        self.directory, self.version, self.manifest, self.release = directory, version, manifest, release
+        self.sums, self.reports, self.findings, self.manifest_name = sums, reports, findings, manifest_name
+
+    @property
+    def commit(self):
+        return self.manifest.get("candidate_commit")
+
+    @property
+    def image(self):
+        return self.manifest.get("candidate_image")
+
+    def platform_digests(self):
+        """Digest of each candidate platform from the release manifest; only well-formed entries."""
+        platforms = ((self.release or {}).get("image") or {}).get("platforms")
+        if not isinstance(platforms, dict):
+            return {}
+        digests = {}
+        for arch in ARCHES:
+            entry = platforms.get(arch)
+            if isinstance(entry, dict) and entry.get("platform") == "linux/" + arch \
+                    and isinstance(entry.get("digest"), str) and DIGEST.fullmatch(entry["digest"]):
+                digests[arch] = entry["digest"]
+        return digests
+
+    def platform_findings(self):
+        """The release manifest must name a valid, distinct digest for each candidate platform and no other."""
+        if self.release is None:
+            return []
+        platforms = (self.release.get("image") or {}).get("platforms")
+        if not isinstance(platforms, dict):
+            return ["release manifest has no image.platforms"]
+        found = []
+        digests = self.platform_digests()
+        for arch in ARCHES:
+            if arch not in digests:
+                found.append("release manifest has no valid digest for platform " + arch)
+        if set(platforms) - set(ARCHES):
+            found.append("release manifest names a platform that is not a candidate platform")
+        if len(set(digests.values())) != len(digests):
+            found.append("release manifest gives two platforms the same digest")
+        return found
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def read_sums(path):
+    listed = {}
+    with open(path, encoding="utf-8") as stream:
+        for line in stream.read().splitlines():
+            match = re.fullmatch(r"([0-9a-f]{64}) [ *](\S+)", line)
+            if match is None or match.group(2) in listed:
+                return None
+            listed[match.group(2)] = match.group(1)
+    return listed
+
+
+def regular(directory, name):
+    return stat.S_ISREG(os.lstat(os.path.join(directory, name)).st_mode)
+
+
+def load_acceptance_set(directory, names=None):
+    """Read and cross-check the acceptance manifest, the release manifest, the checksum list and every report.
+
+    Returns an AcceptanceSet, or None when the directory holds no acceptance manifest. findings is a list of
+    (file, kind) pairs; reports maps a row to its parsed report (only reports whose file is the declared one). The
+    release manifest and the checksum list are required: without them the set is not the one that is signed."""
+    names = sorted(os.listdir(directory)) if names is None else names
+    manifests = [name for name in names if ACCEPTANCE_MANIFEST.fullmatch(name)]
+    if not manifests:
+        return None
+    findings = []
+    if len(manifests) > 1:
+        return AcceptanceSet(directory, None, {}, None, None, {}, [("acceptance", "more than one acceptance manifest")])
+    name = manifests[0]
+    version = ACCEPTANCE_MANIFEST.fullmatch(name).group(1)
+    if not regular(directory, name):
+        return AcceptanceSet(directory, version, {}, None, None, {}, [(name, "acceptance manifest is not a regular file")], name)
+    try:
+        manifest = read_json(os.path.join(directory, name))
+    except (OSError, ValueError):
+        return AcceptanceSet(directory, version, {}, None, None, {}, [(name, "unreadable acceptance manifest")], name)
+    if not isinstance(manifest, dict) or manifest.get("schema") != "netops-acceptance-manifest/1" \
+            or not isinstance(manifest.get("candidate_commit"), str) or not COMMIT.fullmatch(manifest["candidate_commit"]) \
+            or not isinstance(manifest.get("candidate_image"), str) or not DIGEST.fullmatch(manifest["candidate_image"]) \
+            or not isinstance(manifest.get("reports"), list):
+        return AcceptanceSet(directory, version, {}, None, None, {}, [(name, "acceptance manifest has an unknown schema or no candidate")], name)
+    release = None
+    release_name = "netops-%s-manifest.json" % version
+    if release_name not in names:
+        findings.append((release_name, "release manifest is missing"))
+    elif not regular(directory, release_name):
+        findings.append((release_name, "release manifest is not a regular file"))
+    else:
+        try:
+            release = read_json(os.path.join(directory, release_name))
+        except (OSError, ValueError):
+            release = None
+        if not isinstance(release, dict) or not isinstance(release.get("source"), dict) or not isinstance(release.get("image"), dict):
+            findings.append((release_name, "unreadable release manifest"))
+            release = None
+        elif release.get("version") != version or release["source"].get("commit") != manifest["candidate_commit"] \
+                or release["image"].get("index_digest") != manifest["candidate_image"]:
+            findings.append((release_name, "release manifest names another version, commit or image index than the acceptance manifest"))
+    sums = None
+    sums_name = "netops-%s-SHA256SUMS" % version
+    if sums_name not in names:
+        findings.append((sums_name, "checksum list is missing"))
+    elif not regular(directory, sums_name):
+        findings.append((sums_name, "checksum list is not a regular file"))
+    else:
+        try:
+            sums = read_sums(os.path.join(directory, sums_name))
+        except (OSError, UnicodeDecodeError):
+            sums = None
+        if sums is None:
+            findings.append((sums_name, "malformed checksum list"))
+            sums = {}
+    covered = [name] + ([release_name] if release is not None else [])
+    reports, declared = {}, set()
+    for position, entry in enumerate(manifest["reports"]):
+        where = "reports[%d]" % position
+        row, file, digest = (entry.get(key) if isinstance(entry, dict) else None for key in ("row", "file", "sha256"))
+        if not isinstance(row, str) or not ROW.fullmatch(row):
+            findings.append((name, where + ".row: malformed"))
+            continue
+        if file != "acceptance-%s.json" % row:
+            findings.append((name, where + ".file: not the file of its row"))
+            continue
+        if not isinstance(digest, str) or not HEX64.fullmatch(digest):
+            findings.append((name, where + ".sha256: malformed"))
+            continue
+        if file in declared:
+            findings.append((name, where + ".row: declared twice"))
+            continue
+        declared.add(file)
+        if file not in names:
+            findings.append((name, where + ": declared report is missing"))
+            continue
+        if not regular(directory, file):
+            findings.append((file, "declared report is not a regular file"))
+            continue
+        if sha256_file(os.path.join(directory, file)) != digest:
+            findings.append((file, "report differs from its acceptance manifest entry"))
+            continue
+        covered.append(file)
+        try:
+            report = read_json(os.path.join(directory, file))
+        except (OSError, ValueError):
+            findings.append((file, "unreadable report"))
+            continue
+        if not isinstance(report, dict):
+            findings.append((file, "report is not a JSON object"))
+            continue
+        if report.get("candidate_commit") != manifest["candidate_commit"]:
+            findings.append((file, "report is not for the candidate commit"))
+            continue
+        if report.get("candidate_image") != manifest["candidate_image"]:
+            findings.append((file, "report is not for the candidate image index"))
+            continue
+        reports[row] = report
+    for file in names:
+        if REPORT_FILE.fullmatch(file) and file not in declared:
+            findings.append((file, "report is not in the acceptance manifest"))
+    if sums is not None:
+        for file in covered:
+            if sums.get(file) != sha256_file(os.path.join(directory, file)):
+                findings.append((file, "not covered by the signed checksum list"))
+    return AcceptanceSet(directory, version, manifest, release, sums, reports, findings, name)
+
+
+def checks_findings(report):
+    checks = report.get("checks")
+    if not isinstance(checks, list) or not checks:
+        return ["report has no checks"]
+    found = []
+    names = [check.get("check") if isinstance(check, dict) else None for check in checks]
+    if any(not isinstance(item, str) or not item for item in names):
+        found.append("check without a name")
+    elif len(set(names)) != len(names):
+        found.append("check named twice")
+    if any(not isinstance(check, dict) or check.get("status") not in STATUSES for check in checks):
+        found.append("check with an unknown status")
+    return found
+
+
+def overall_findings(report):
+    """A report that states an overall result must not contradict its checks."""
+    if "overall" not in report:
+        return []
+    if report["overall"] not in ("PASS", "FAIL"):
+        return ["overall must be PASS or FAIL"]
+    if report["overall"] == "PASS" and any(check["status"] != "PASS" for check in report["checks"]):
+        return ["overall PASS contradicts a check that did not pass"]
+    return []
+
+
+def report_result(report):
+    """Result of a whole report for the release text: its verified overall result, otherwise the result of its checks."""
+    if report.get("overall") in ("PASS", "FAIL"):
+        return report["overall"]
+    statuses = [check.get("status") for check in report["checks"]]
+    if "FAIL" in statuses:
+        return "FAIL"
+    return "PASS" if all(status == "PASS" for status in statuses) else "NOT RUN"
+
+
+def nonempty(value):
+    return isinstance(value, str) and value.strip() != ""
+
+
+def integer(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def approved_check_sets():
+    """The approved client check sets; raises ValueError when the table itself is malformed."""
+    table = read_json(CLIENT_CHECK_SETS_FILE)
+    sets = table.get("sets") if isinstance(table, dict) and table.get("schema") == "netops-client-check-sets/1" else None
+    if not isinstance(sets, dict) or not sets:
+        raise ValueError("approved client check sets: unknown schema")
+    for name, entry in sets.items():
+        if not isinstance(entry, dict):
+            raise ValueError("approved client check sets: malformed entry")
+        checks = entry.get("checks")
+        versions = entry.get("versions")
+        if not nonempty(name) or not isinstance(versions, list) or not versions \
+                or not all(isinstance(version, str) and VERSION.fullmatch(version) for version in versions) \
+                or len(set(versions)) != len(versions) or not isinstance(entry.get("sha256"), str) or not HEX64.fullmatch(entry["sha256"]) \
+                or not isinstance(checks, list) or not checks or not all(nonempty(check) for check in checks) \
+                or len(set(checks)) != len(checks) or not set(CLIENT_REQUIRED_CHECKS) <= set(checks):
+            raise ValueError("approved client check sets: malformed entry")
+    return sets
+
+
+def client_report(row, report, candidate_version, check_sets=None):
+    """Fields of a client report used by the release addendum; raises ValueError naming the first bad field."""
+    check_sets = approved_check_sets() if check_sets is None else check_sets
+    if report.get("schema") != "netops-acceptance-client/3":
+        raise ValueError("unknown client report schema")
+    match = CLIENT_NAME.fullmatch(report.get("client") or "") if isinstance(report.get("client"), str) else None
+    if match is None:
+        raise ValueError("client is not a name and a version")
+    if report.get("client_id") != CLIENT_ROWS[row]:
+        raise ValueError("client_id does not match the report row")
+    if report.get("client_stub") is not False:
+        raise ValueError("client_stub must be JSON false")
+    if report.get("fault_injected") != "none":
+        raise ValueError("fault_injected must be none")
+    if not isinstance(report.get("private_report_sha256"), str) or not HEX64.fullmatch(report["private_report_sha256"]):
+        raise ValueError("private_report_sha256 malformed")
+    ref = report.get("candidate_image_ref")
+    if not isinstance(ref, str) or not ref.endswith("@" + report["candidate_image"]):
+        raise ValueError("candidate_image_ref is not the candidate image")
+    platform = report.get("platform")
+    if not nonempty(platform):
+        raise ValueError("platform missing")
+    if CLIENT_IMAGE_NOTE in platform:
+        platform, note = platform.split(CLIENT_IMAGE_NOTE, 1)
+        if note != ref + ")":
+            raise ValueError("platform names another image")
+    check_set = report.get("check_set")
+    if not isinstance(check_set, dict) or not integer(check_set.get("count")) or check_set["count"] < 1 \
+            or not nonempty(check_set.get("name")) or not isinstance(check_set.get("sha256"), str) or not HEX64.fullmatch(check_set["sha256"]):
+        raise ValueError("check_set malformed")
+    approved = check_sets.get(check_set["name"])
+    if approved is None:
+        raise ValueError("check_set.name is not an approved client check set")
+    if candidate_version not in approved["versions"]:
+        raise ValueError("check_set is not approved for the candidate version")
+    if check_set["sha256"] != approved["sha256"]:
+        raise ValueError("check_set.sha256 is not the approved value of its check set")
+    if check_set["count"] != len(approved["checks"]):
+        raise ValueError("check_set.count is not the number of checks of the approved check set")
+    problems = checks_findings(report)
+    if problems:
+        raise ValueError(problems[0])
+    checks = report["checks"]
+    if len(checks) != check_set["count"]:
+        raise ValueError("number of checks differs from check_set.count")
+    if [check["check"] for check in checks] != approved["checks"]:
+        raise ValueError("checks are not the checks of the approved check set")
+    passed = sum(1 for check in checks if check["status"] == "PASS")
+    overall = report.get("overall")
+    if overall not in ("PASS", "FAIL"):
+        raise ValueError("overall must be PASS or FAIL")
+    if (overall == "PASS") != (passed == len(checks) and report.get("stopped_at") is None):
+        raise ValueError("overall contradicts the checks")
+    date = report.get("date", MISSING)
+    if date is not MISSING and (not isinstance(date, str) or not DATE.fullmatch(date)):
+        raise ValueError("date must be YYYY-MM-DD")
+    return {"row": row, "name": match.group(1), "version": match.group(2), "platform": platform.strip(), "passed": passed,
+            "total": len(checks), "overall": overall, "date": None if date is MISSING else date, "check_set": check_set["name"]}
+
+
+def client_set_findings(clients):
+    """Both client reports state a run date or neither does, and both ran the same check set."""
+    found = []
+    if len({client["date"] is None for client in clients}) > 1:
+        found.append("only some client reports carry a run date")
+    if len({client["check_set"] for client in clients}) > 1:
+        found.append("the client reports ran different check sets")
+    return found
+
+
+def field(report, path):
+    """Value at a dotted path, or MISSING when a key is absent (an explicit null is None)."""
+    value = report
+    for key in path.split("."):
+        if not isinstance(value, dict) or key not in value:
+            return MISSING
+        value = value[key]
+    return value
+
+
+def blind_install_findings(arch, report, version, platform_digests, index_digest, historical=False):
+    """Required fields of a blind installation report (the installation by following only the quickstart).
+
+    historical: the published 1.0.13 reports, which precede the structured fields; only their checks are checked."""
+    found = []
+
+    def need(path, test):
+        if not test(field(report, path)):
+            found.append("blind installation field missing or malformed: " + path)
+
+    names = [check.get("check") for check in report["checks"]]
+    if sorted(names) != sorted(BLIND_INSTALL_CHECKS):
+        found.append("blind installation checks are not the eight checks of a blind installation")
+    need("protocol_sha256", lambda v: isinstance(v, str) and HEX64.fullmatch(v) is not None)
+    if historical:
+        need("version", lambda v: v == version)
+        need("rehearsal", lambda v: v is False)
+        return found + overall_findings(report)
+    if report.get("schema") != "netops-acceptance-blind-install/2":
+        return found + ["blind installation report without schema netops-acceptance-blind-install/2"]
+    need("version", lambda v: v == version)
+    need("rehearsal", lambda v: v is False)
+    need("overall", lambda v: v in ("PASS", "FAIL"))
+    need("host.os", nonempty)
+    need("host.os_version", nonempty)
+    need("host.architecture", lambda v: v == arch)
+    need("host.docker_mode", lambda v: v in DOCKER_MODES)
+    need("host.docker_version", nonempty)
+    need("step3.branch", lambda v: v in STEP3_BRANCHES)
+    need("step3.rc", integer)
+    for session in ("tty", "no_tty"):
+        need("step3.new_session.%s.rc" % session, integer)
+        need("step3.new_session.%s.server_version" % session, lambda v: v is None or nonempty(v))
+        if field(report, "step3.branch") == "docker-group":
+            need("step3.new_session.%s.docker_group" % session, lambda v: isinstance(v, bool))
+    need("step5.branch", lambda v: v in STEP5_BRANCHES)
+    need("step5.signature", lambda v: v in ("test", "release"))
+    need("step5.rc", integer)
+    if field(report, "step5.signature") == "test":
+        need("step5.release_rc", integer)
+        need("signature_scope", nonempty)
+    need("step6.branch", lambda v: v in STEP6_BRANCHES)
+    need("step6.rc", integer)
+    need("compose.state", nonempty)
+    need("compose.health", nonempty)
+    need("healthz.http_code", lambda v: integer(v) and 100 <= v <= 599)
+    need("healthz.body.status", lambda v: v in HEALTHZ_CODES)
+    need("healthz.body.version", nonempty)
+    need("digest_check.method", lambda v: v in DIGEST_METHODS)
+    need("digest_check.expected", lambda v: isinstance(v, str) and DIGEST.fullmatch(v) is not None)
+    need("digest_check.running", lambda v: isinstance(v, str) and DIGEST.fullmatch(v) is not None)
+    need("digest_check.result", lambda v: v in ("MATCH", "MISMATCH"))
+    if "selftest" in report:
+        need("selftest.status", lambda v: v in STATUSES)
+        for key in ("passed", "failed", "tools_listed", "tools_expected"):
+            need("selftest." + key, lambda v: integer(v) and v >= 0)
+    if found:
+        return found
+    if (field(report, "host.docker_mode") == "rootless") != (field(report, "step3.branch") == "rootless"):
+        found.append("blind installation: Docker mode contradicts the branch of step 3")
+    sessions = report["step3"]["new_session"]
+    if any(sessions[s]["rc"] == 0 and sessions[s]["server_version"] is None for s in ("tty", "no_tty")):
+        found.append("blind installation: step 3 in a new session exited with 0 but printed no Docker version")
+    step5 = report["step5"]
+    if step5["signature"] not in STEP5_SIGNATURES[step5["branch"]]:
+        found.append("blind installation: the signature of step 5 contradicts its branch")
+    if step5["signature"] == "release" and "release_rc" in step5:
+        found.append("blind installation: step5.release_rc belongs only to a TEST signature")
+    if step5["signature"] == "test" and step5.get("release_rc") == 0:
+        found.append("blind installation: the release signature cannot verify a testing kit")
+    status, code = report["healthz"]["body"]["status"], report["healthz"]["http_code"]
+    if HEALTHZ_CODES[status] != code:
+        found.append("blind installation: /healthz status contradicts its HTTP code")
+    check = report["digest_check"]
+    if (check["result"] == "MATCH") != (check["expected"] == check["running"]):
+        found.append("blind installation: digest_check.result contradicts the digests")
+    expected = platform_digests.get(arch) if DIGEST_METHODS[check["method"]] == "platform" else index_digest
+    if expected is None:
+        found.append("blind installation: no signed digest of platform %s to compare" % arch)
+    elif check["expected"] != expected:
+        found.append("blind installation: digest_check.expected is not the signed digest")
+    selftest = report.get("selftest")
+    if selftest is not None:
+        counts_pass = selftest["failed"] == 0 and selftest["passed"] > 0 and selftest["tools_listed"] == selftest["tools_expected"]
+        counts_nonzero = any(selftest[key] for key in ("passed", "failed", "tools_listed", "tools_expected"))
+        if (selftest["status"] == "PASS" and not counts_pass) or (selftest["status"] == "FAIL" and counts_pass) \
+                or (selftest["status"] == "NOT RUN" and counts_nonzero):
+            found.append("blind installation: selftest.status contradicts its counts")
+    success = (report["step3"]["rc"] == 0 and step5["rc"] == 0 and report["step6"]["rc"] == 0
+               and all(sessions[s]["rc"] == 0 and nonempty(sessions[s]["server_version"]) for s in ("tty", "no_tty"))
+               and all(sessions[s].get("docker_group", True) is True for s in ("tty", "no_tty"))
+               and status == "ok" and code == 200 and report["healthz"]["body"]["version"] == version
+               and report["compose"]["state"] == "running" and report["compose"]["health"] == "healthy"
+               and check["result"] == "MATCH"
+               and all(c["status"] == "PASS" for c in report["checks"])
+               and (selftest is None or selftest["status"] != "FAIL"))
+    if report["overall"] == "PASS" and not success:
+        found.append("blind installation: overall PASS contradicts the recorded steps")
+    if report["overall"] == "FAIL" and success:
+        found.append("blind installation: overall FAIL contradicts the recorded steps, which all succeeded")
+    return found
+
+
+def probe_findings(arch, report, platform_digests):
+    """Required fields of an image probe report (OpenSSL and site-packages of one platform image)."""
+    found = []
+
+    def need(path, test):
+        if not test(field(report, path)):
+            found.append("image probe field missing or malformed: " + path)
+
+    if report.get("schema") != "netops-acceptance-probe/1":
+        return ["image probe report without schema netops-acceptance-probe/1"]
+    need("architecture", lambda v: v == arch)
+    need("platform_digest", lambda v: isinstance(v, str) and DIGEST.fullmatch(v) is not None)
+    need("python.version", lambda v: isinstance(v, str) and VERSION.fullmatch(v) is not None)
+    need("python.site_packages", lambda v: isinstance(v, str) and v.startswith("/") and v.endswith("/site-packages"))
+    need("openssl.version", nonempty)
+    need("overall", lambda v: v in ("PASS", "FAIL"))
+    found.extend(checks_findings(report))
+    if found:
+        return found
+    expected = platform_digests.get(arch)
+    if expected is None:
+        found.append("image probe: no signed digest of platform %s to compare" % arch)
+    elif report["platform_digest"] != expected:
+        found.append("image probe is not for the signed platform digest")
+    major_minor = ".".join(report["python"]["version"].split(".")[:2])
+    if "/python%s/" % major_minor not in report["python"]["site_packages"] + "/":
+        found.append("image probe: site-packages is not the path of the probed Python version")
+    if any(check["status"] != "PASS" and not nonempty(check.get("detail")) for check in report["checks"]):
+        found.append("image probe: a check that did not pass has no explanation")
+    measurements = {check["check"] for check in report["checks"]}
+    missing = [name for name in PROBE_REQUIRED_MEASUREMENTS if name not in measurements]
+    if missing:
+        found.append("image probe: required measurements missing: " + ", ".join(missing))
+    exceptions = PROBE_ARCH_EXCEPTIONS[arch]
+    failed = any(check["status"] == "FAIL" for check in report["checks"])
+    not_run = [check["check"] for check in report["checks"] if check["status"] == "NOT RUN"]
+    required_not_run = [name for name in not_run if name not in exceptions]
+    measured = any(check["status"] == "PASS" for check in report["checks"])
+    if required_not_run:
+        found.append("image probe: a required measurement did not run")
+    success = measured and not failed and not required_not_run and not missing
+    if report["overall"] == "PASS" and not success:
+        found.append("image probe: overall PASS contradicts the checks")
+    if report["overall"] == "FAIL" and success:
+        found.append("image probe: overall FAIL contradicts the checks, which all passed or are documented exceptions")
+    return found
+
+
+def acceptance_findings(accepted, required, historical=False):
+    """Structural findings of the signed acceptance set, as (file, kind) pairs.
+
+    historical: the published 1.0.13 set (see release_addendum.py): its blind installation reports precede the
+    structured fields and it has no image probe reports; every other check applies."""
+    if accepted is None:
+        return [("acceptance", "no acceptance manifest")] if required else []
+    findings = list(accepted.findings)
+    if accepted.version is None or not accepted.manifest:
+        return findings
+    manifest_name = accepted.manifest_name
+    release_name = "netops-%s-manifest.json" % accepted.version
+    findings.extend((release_name, kind) for kind in accepted.platform_findings())
+    digests = accepted.platform_digests()
+    try:
+        check_sets = approved_check_sets()
+    except (OSError, ValueError):
+        check_sets = None
+        findings.append(("acceptance", "approved client check sets unreadable"))
+    clients = []
+    probe_measurements = {}
+    for row, report in sorted(accepted.reports.items()):
+        file = "acceptance-%s.json" % row
+        if row in CLIENT_ROWS:
+            if check_sets is None:
+                continue
+            try:
+                clients.append(client_report(row, report, accepted.version, check_sets))
+            except ValueError as error:
+                findings.append((file, "client report: %s" % error))
+            continue
+        problems = checks_findings(report)
+        if problems:
+            findings.extend((file, kind) for kind in problems)
+            continue
+        install = BLIND_INSTALL_ROW.fullmatch(row)
+        if install:
+            findings.extend((file, kind) for kind in blind_install_findings(
+                install.group(2), report, accepted.version, digests, accepted.image, historical))
+            continue
+        probe = PROBE_ROW.fullmatch(row)
+        if probe:
+            arch = probe.group(1)
+            findings.extend((file, kind) for kind in probe_findings(arch, report, digests))
+            probe_measurements[arch] = {check["check"] for check in report["checks"]}
+            continue
+        findings.extend((file, kind) for kind in overall_findings(report))
+    if len(clients) == len(CLIENT_ROWS):
+        findings.extend((manifest_name, kind) for kind in client_set_findings(clients))
+    rows = {entry["row"] for entry in accepted.manifest["reports"]
+            if isinstance(entry, dict) and isinstance(entry.get("row"), str)}
+    for row in CLIENT_ROWS:
+        if row not in rows:
+            findings.append((manifest_name, "required client report missing: " + row))
+    if not any(isinstance(row, str) and BLIND_INSTALL_ROW.fullmatch(row) for row in rows):
+        findings.append((manifest_name, "no blind installation report"))
+    if historical:
+        return findings
+    for arch in ARCHES:
+        if "probe-" + arch not in rows:
+            findings.append((manifest_name, "image probe report missing for platform " + arch))
+    if len(probe_measurements) == len(ARCHES) and probe_measurements["amd64"] != probe_measurements["arm64"]:
+        findings.append((manifest_name, "the image probes of the platforms ran different measurements"))
+    return findings
+
+
+def inspect_directory(directory, acceptance=False, historical=False):
+    """Return the parsed acceptance set and the report gate findings as output lines."""
     markers = privacy_rules()
-    asset_names = {name.lower() for name in os.listdir(args.directory) if ASSET_NAME.fullmatch(name)}
-    names = sorted(os.listdir(args.directory))
+    names = sorted(os.listdir(directory))
     if not names:
-        print("FAIL no release assets in the directory")
-        print("report_gate=FAIL")
-        return 1
-    failed = 0
+        return None, ["FAIL no release assets in the directory"]
+    asset_names = {name.lower() for name in names if ASSET_NAME.fullmatch(name)}
+    lines = []
     for name in names:
-        path = os.path.join(args.directory, name)
+        valid_name = ASSET_NAME.fullmatch(name)
+        path = os.path.join(directory, name)
         info = os.lstat(path)
         if not stat.S_ISREG(info.st_mode):
-            failed += 1
-            print("FAIL %s: not a regular file" % name)
+            lines.append("FAIL %s: not a regular file" % (name if valid_name else "unexpected file name"))
             continue
-        if not ASSET_NAME.fullmatch(name):
-            failed += 1
-            print("FAIL unexpected file name (not a release asset name)")
+        if not valid_name:
+            lines.append("FAIL unexpected file name (not a release asset name)")
             continue
         if name.endswith(".sigstore.json"):
             continue
@@ -308,10 +894,35 @@ def main():
         except ValueError:
             findings = {"invalid JSON": 1}
         if findings:
-            failed += 1
-            print("FAIL %s: %s" % (name, ", ".join("%s x%d" % item for item in sorted(findings.items()))))
-    print("report_gate=%s" % ("FAIL" if failed else "PASS"))
-    return 1 if failed else 0
+            lines.append("FAIL %s: %s" % (name, ", ".join("%s x%d" % item for item in sorted(findings.items()))))
+    accepted = None
+    try:
+        accepted = load_acceptance_set(directory, names)
+        structure = acceptance_findings(accepted, acceptance, historical)
+    except (OSError, UnicodeDecodeError, ValueError):
+        structure = [("acceptance", "unreadable acceptance set")]
+    lines.extend("FAIL %s: %s" % (name, kind) for name, kind in structure)
+    return accepted, lines
+
+
+def gate(directory, acceptance=False, historical=False):
+    """All findings of the report gate for a directory, as output lines without the final verdict."""
+    return inspect_directory(directory, acceptance, historical)[1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Refuse private or laboratory details in public release assets; findings name only the file and the kind")
+    parser.add_argument("directory")
+    parser.add_argument("--acceptance", action="store_true",
+                        help="require the signed acceptance set (acceptance manifest, release manifest, checksum list, client, "
+                             "blind installation and image probe reports); a directory with an acceptance manifest is always "
+                             "checked this way. Use it for every set that is signed or published.")
+    args = parser.parse_args()
+    lines = gate(args.directory, args.acceptance)
+    for line in lines:
+        print(line)
+    print("report_gate=%s" % ("FAIL" if lines else "PASS"))
+    return 1 if lines else 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,2 @@
+default via 192.0.2.1   dev if1 proto dhcp src 192.0.2.2 metric 100
+192.0.2.0/24 dev if1 proto kernel scope link src 192.0.2.2 metric 100

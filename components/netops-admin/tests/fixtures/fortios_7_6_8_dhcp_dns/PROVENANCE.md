@@ -3,7 +3,7 @@
 Real CLI output of the lab FG-60F read and written with the account `fixture-operator` in one held SSH session, answers
 framed the way `netops_core.prompt.cleaned` leaves them (echo and prompt removed). Written objects: the DNS zone
 `netops-dhcp dns.test` with two entries (type A and type PTR), and one DHCP reservation on the server of the interface
-`quarantine`. Everything was deleted afterwards (see the task evidence). Anonymized with
+`quarantine`. Everything was deleted afterwards (private measurement record). Anonymized with
 `components/netops-helper/tests/support/anonymize_fixture.py --check` (IPv4 into documentation space, MAC into
 `00:00:5e:00:53:NN`).
 

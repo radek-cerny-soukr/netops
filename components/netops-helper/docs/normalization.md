@@ -57,7 +57,11 @@ A refusal stops before the requested query and preserves `error_code:
 product_identity` with a stable `reason`: `identity_os_mismatch`,
 `identity_ambiguous` (conflicting software version), `identity_unparsed`, or
 `identity_<result status>`. No rejected device output is returned.
-FortiOS/FortiADC retain their existing product check.
+FortiOS/FortiADC retain their existing product check. When a FortiOS device refuses
+the identity command `get system status` itself (a CLI refusal such as `Unknown action 0`,
+for example for an admin profile without `cli-get enable`), the result also carries
+`reason: identity_refused` and an error that names the refused command; the read
+stays refused. FortiADC keeps its fixed product-identity answer without a `reason`.
 
 A `version` response includes `normalized.identity`: `hostname`, `model`,
 `serial_number`, `os_version`, `uptime` (reported text). Missing fields are null;
@@ -196,7 +200,7 @@ without a known equivalent can pass through as described below.
 | Field | Canonical values / mapping |
 |---|---|
 | Route `protocol` | known names in lower case; `direct` → `connected`, `is-is` → `isis`, `ospf3` (Junos) and `ospfv3` (NX-OS) and EOS `O3` → `ospf`; NX-OS process suffixes such as `ospf-1` and `ospfv3-1` are removed |
-| OSPF `state` | `down`, `attempt`, `init`, `2way`, `exstart`, `exchange`, `loading`, `full`; EOS `2 WAYS`, IOS/XE `2WAY`, NX-OS `TWOWAY` and Junos `2Way` → `2way` (DR roles remain separate); EXOS has no normalized OSPF binding and returns `unsupported` |
+| OSPF `state` | `down`, `attempt`, `init`, `2way`, `exstart`, `exchange`, `loading`, `full`; EOS `2 WAYS`, IOS/XE and EXOS `2WAY`, NX-OS `TWOWAY` and Junos `2Way` → `2way` (DR roles remain separate) |
 | OSPF `role` | `DR`, `BDR`, `DROTHER`, or null when absent |
 | BGP `state` | `Idle`, `Connect`, `Active`, `OpenSent`, `OpenConfirm`, `Established`; `Idle(admin)` and `Idle(prefixlimit)` retain the reason: IOS/IOS XE/NX-OS `Idle (Admin)` → `Idle(admin)`, `Idle (PfxCt)` → `Idle(prefixlimit)`, NX-OS `Shut (Admin)` → `Idle(admin)` (case-insensitive; compact spellings also accepted); numeric prefix counts and `Estab`/`Establ` mean `Established` |
 | LAG `protocol` | `lacp` → `LACP`, `pagp` → `PAgP`, `static` → `Static` (case-insensitive); `-` and `none` → null |
@@ -209,6 +213,13 @@ without a known equivalent can pass through as described below.
 
 Unknown-value handling depends on the accepted command layout:
 
+- On ExtremeXOS, `ospf_neighbor` defaults to IPv4 and uses `ospf_neighbors`.
+  Select `address_family: ipv6` for `ospfv3_neighbors`. OSPFv3 reports a
+  dotted-decimal router ID and leaves the IPv6 neighbor `address` null.
+  `bgp_peer` uses `bgp_summary` and returns IPv4 peer addresses with
+  `prefixes` null. An IPv6 BGP request is refused before any device read.
+  An unrecognized layout or failed command produces incomplete coverage with
+  `reason: source_limit`.
 - Route protocols are not merged when there is no known equivalent. IOS/IOS XE
   detail lookups take the first word and lowercase it; EOS route-code fallbacks and
   Junos detail lookups lowercase the protocol; NX-OS lowercases and takes the text

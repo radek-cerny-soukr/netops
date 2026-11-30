@@ -44,6 +44,8 @@ class SSHStep:
     snapshot: bool = False
     prompt: bool = False
     section: str = ""
+    # A required first step whose answer must prove the device identity before any further command.
+    identity: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,8 @@ class SnapshotMetadata:
     complete: bool = False
     integrity_reason: str = ""
     tree: object | None = field(default=None, repr=False)
+    # A platform's verified live audit context (FortiADC: identity, visibility, digest of the audited text).
+    audit_context: object | None = field(default=None, repr=False, compare=False)
 
     def visibility(self, section):
         return self.sections.get(section, SectionVisibility(UNPROVEN, "visibility-unproven"))
@@ -86,7 +90,7 @@ PLATFORMS = MappingProxyType({
     "cisco-ios": Platform(l1_cli, "checks_cisco_ios", ("file", "ssh"), ("cisco_ios", "cisco_xe")),
     "cisco-nxos": Platform(l1_cli, "checks_cisco_nxos", ("file", "ssh"), ("cisco_nxos",)),
     "exos": Platform(l1_exos, "checks_exos", ("file", "ssh"), ()),
-    "fortiadc": Platform(l1_fortios, "checks_fortiadc", (), ()),
+    "fortiadc": Platform(l1_fortios, "checks_fortiadc", ("ssh",), (), "fortiadc_audit"),
     "fortios": Platform(l1_fortios, "checks_fortios", ("file", "ssh", "fortios-rest"), (), "fortios_audit"),
     "juniper-junos": Platform(l1_junos, "checks_juniper_junos", ("file", "ssh"),
                              ("juniper_junos", "juniper_junos_els")),

@@ -1,4 +1,4 @@
-# junos_junos_srx_security – provenance (1.0.12 junos srx security: SRX zones, address book, policies, NAT)
+# junos_junos_srx_security – provenance (junos srx security: SRX zones, address book, policies, NAT)
 
 There is no SRX in the lab. The positive fixtures are **documentation-derived**, not captured from a device.
 

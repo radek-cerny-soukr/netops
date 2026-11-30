@@ -1,4 +1,4 @@
-"""FortiOS targeted DHCP lease release (1.0.12 dhcp dns FG-37): `execute dhcp lease-clear <IPv4>` for ONE lease.
+"""FortiOS targeted DHCP lease release: `execute dhcp lease-clear <IPv4>` for ONE lease.
 
 Measured on a FortiGate-60F running FortiOS 7.6.8 build3744. The raw measurements are private. See `components/netops-admin/tests/fixtures/fortios_7_6_8_dhcp_dns/lease-*.txt` for the replay captures:
 
@@ -11,6 +11,12 @@ Measured on a FortiGate-60F running FortiOS 7.6.8 build3744. The raw measurement
   so Admin reads IP, MAC, SERVER-ID and the expiry by their shape and keeps the middle text only as a description.
 
 An unrecognised row makes the list unreadable, never a success: Admin refuses to release a lease it cannot place.
+
+The preview of a change of a DHCP address range (``system dhcp server/ip-range``) reads the same list once more, only for
+the person who approves it (``range_leases``): the leases the server of the range gave (the column SERVER-ID holds the id
+of the ``system dhcp server``, measured on the lab FortiGate-60F) inside the range before the change and how many of them
+the range after the change no longer holds. Leases come and go between the preview and the apply, so the count is never
+bound into the plan or its plan_sha256, and an unreadable list leaves the count unknown without refusing the preview.
 """
 from __future__ import annotations
 
@@ -61,8 +67,10 @@ def unreadable():
     return Rejected(["the FortiOS DHCP lease list is incomplete or unrecognised"], reason_codes=["clear_readback_unreadable"])
 
 
-def observation(text: str) -> dict:
-    """Every lease of `execute dhcp lease-list` (all interfaces) as {"leases": [...]}, or unreadable."""
+def observation(text: str, *, unique: bool = True) -> dict:
+    """Every lease of `execute dhcp lease-list` (all interfaces) as {"leases": [...]}, or unreadable. An address leased
+    twice is unreadable (the release names its target by address alone) unless unique is False: DHCP servers in
+    separate VRFs may serve overlapping subnets, so the preview of a range checks the uniqueness per server."""
     lines = [line.rstrip() for line in text.replace("\r", "").replace("\t", "  ").split("\n") if line.strip()]
     if any(line.strip().startswith(ERROR_LINES) for line in lines):
         raise unreadable()
@@ -87,9 +95,59 @@ def observation(text: str) -> dict:
                 raise unreadable() from None
             leases.append({"interface": interface, "ip": address, "mac": mac.lower(), "server_id": server,
                            "detail": " ".join(detail.split()), "expiry": " ".join(expiry.split())})
-    if (interface is not None and not headed) or len({lease["ip"] for lease in leases}) != len(leases):
+    if (interface is not None and not headed) or (unique and _repeated(leases)):
         raise unreadable()
     return {"leases": sorted(leases, key=lambda lease: (lease["interface"], lease["ip"]))}
+
+
+def _repeated(leases) -> bool:
+    return len({lease["ip"] for lease in leases}) != len(leases)
+
+
+RANGE_TABLE = "system dhcp server/ip-range"
+
+
+def _bounds(state):
+    try:
+        first = ipaddress.IPv4Address((state or {}).get("start-ip", ""))
+        last = ipaddress.IPv4Address((state or {}).get("end-ip", ""))
+    except ValueError:
+        return None
+    return (first, last) if first <= last else None
+
+
+def _inside(lease, bounds) -> bool:
+    return bounds is not None and bounds[0] <= ipaddress.IPv4Address(lease["ip"]) <= bounds[1]
+
+
+def range_leases(plan, text):
+    """(the lease count of the preview, its preview line) for a plan of system dhcp server/ip-range; text is the answer
+    of `execute dhcp lease-list` read by the check account, or None when the read failed."""
+    server, _, rid = plan["key"].rpartition(":")
+    before, after = _bounds(plan["predicted"]["before"]), _bounds(plan["predicted"]["after"])
+    count = {"server": server, "range": rid, "read": LIST}
+    try:
+        if text is None:
+            raise unreadable()
+        # the leases of the server of the range first: the same address may be leased by a server in another VRF
+        leases = [lease for lease in observation(text, unique=False)["leases"] if lease["server_id"] == server]
+        if _repeated(leases):
+            raise unreadable()
+    except Rejected:
+        count["readable"] = False
+        return count, ("the DHCP lease list (%s) could not be read for this preview: the number of current leases in"
+                       " range %s of DHCP server %s is unknown" % (LIST, rid, server))
+    held = [lease for lease in leases if _inside(lease, before)]
+    leaving = [lease for lease in held if not _inside(lease, after)]
+    taken = [lease for lease in leases if _inside(lease, after) and not _inside(lease, before)]
+    count.update(readable=True, in_range=len(held), outside_after=len(leaving), already_leased_new=len(taken))
+    if plan["op"] == "create":
+        line = ("the new range %s of DHCP server %s holds %d addresses the server has leased now"
+                % (rid, server, len(taken)))
+    else:
+        line = ("range %s of DHCP server %s holds %d current leases; %d of them lie outside the range after the change"
+                % (rid, server, len(held), len(leaving)))
+    return count, line + " (%s, read for this preview only, not bound into the plan)" % LIST
 
 
 def _core(lease) -> dict:

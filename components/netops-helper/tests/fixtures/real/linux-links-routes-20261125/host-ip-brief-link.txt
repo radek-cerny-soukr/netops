@@ -1,0 +1,4 @@
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP>
+eth0             UP             00:00:5e:00:53:01 <BROADCAST,MULTICAST,UP,LOWER_UP>
+docker0          DOWN           00:00:5e:00:53:02 <NO-CARRIER,BROADCAST,MULTICAST,UP>
+sit0@NONE        DOWN           0.0.0.0 <NOARP>

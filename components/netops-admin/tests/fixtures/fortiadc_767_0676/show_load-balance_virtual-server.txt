@@ -8,7 +8,7 @@ FortiADC-KVM # config load-balance virtual-server
     set load-balance-pool POOL_APP
     set traffic-log enable
   next
-  edit "LAB_VS_HTTPS"
+  edit "LAP_VS_BRAVO"
     set type l7-load-balance
     set interface port2
     set ip 198.51.100.10
@@ -19,22 +19,22 @@ FortiADC-KVM # config load-balance virtual-server
     set load-balance-pool POOL_APP
     set traffic-log enable
   next
-  edit "LAB_VS_SMTP"
+  edit "LAP_VS_CHAR"
     set interface port2
     set ip 198.51.100.10
 --More--              set port 25 
     set load-balance-profile LB_PROF_TCP
     set load-balance-method LB_METHOD_ROUND_ROBIN
-    set load-balance-pool LAB_POOL_SMTP
+    set load-balance-pool LAP_POOL_CHAR
     set traffic-log enable
   next
-  edit "LAB_VS_DNS"
+  edit "LAP_VS_ALF"
     set interface port2
     set ip 198.51.100.10
     set port 53 
     set load-balance-profile LB_PROF_UDP
     set load-balance-method LB_METHOD_ROUND_ROBIN
-    set load-balance-pool LAB_POOL_DNS
+    set load-balance-pool LAP_POOL_ALF
   next
   edit "netops-tlsca-vs"
     set type l7-load-balance

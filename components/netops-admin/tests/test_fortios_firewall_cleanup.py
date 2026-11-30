@@ -269,7 +269,7 @@ def test_recovery_confirms_measured_sa_replacement_before_up(tmp_path):
     assert result["readback"]["after"]["up"] is True
 
 
-def test_other_firmware_warns_and_does_not_block(tmp_path):
+def test_other_firmware_does_not_block(tmp_path):
     target = FortiOSG26()
     target.firmware = ("7.6.9", "3745")
     rt = runtime(tmp_path, target)

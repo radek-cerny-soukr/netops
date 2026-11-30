@@ -7,7 +7,7 @@ from subprocess import CompletedProcess
 import pytest
 from fastmcp import Client
 
-from netops_auditor import cli, engine, l1_exos, mcp_server, platforms
+from netops_auditor import checks_exos, cli, engine, l1_exos, mcp_server, platforms
 from test_channel_events_on_failure import DEVICE, TENANT, stored, write_inventory, write_vault
 from test_multiplatform_collect import Transport, X440_SWITCH, EXOS_VERSION_ANSWER
 
@@ -227,7 +227,9 @@ def test_archived_vm_configuration_reaches_the_catalog():
     hits, states = engine.evaluate(tree, TENANT, DEVICE, tuple(RULES.values()),
                                    context=platforms.AuditContext(live=True))
     assert all(hit.rule_id in RULES for hit in hits)
-    assert states["exos.mgmt.http-enabled"] == ("not-evaluated", "http-listener-unproven")
+    # Without collection metadata the measured HTTP default applies: a later module header follows thttpd.
+    assert states["exos.mgmt.http-enabled"] == ("evaluated", "")
+    assert [hit.object_key for hit in hits if hit.rule_id == "exos.mgmt.http-enabled"] == ["http"]
 
 
 def test_ro_refusal_with_nonzero_exec_leaves_no_run(tmp_path, monkeypatch, capsys):
@@ -318,3 +320,188 @@ def test_proven_dump_applies_defaults_to_declared_intent(tmp_path, monkeypatch, 
     # STP domain membership through the default s0 auto-bind is not inferred.
     assert [gap["rule_id"] for gap in report["coverage"]["actionable_gaps"]] == ["exos.l2.bpdu-guard"]
     assert code == cli.EXIT_INCOMPLETE
+
+
+# The default HTTP listener measured read-only on 2026-11-25; real captures stay with the Admin fixtures.
+THTTPD = FIXTURES.parents[2] / "netops-admin/tests/fixtures/exos_default_http"
+MEASURED = ("exosvm-33.6.1.14", "x440g2-12p-10g4-33.7.1.6", "x435-8p-4s-33.7.1.6")
+HTTP = "exos.mgmt.http-enabled"
+NEXT_MODULE = "#\n# Module twamp configuration.\n#\n"
+
+
+def _measured(device, name):
+    return (THTTPD / ("%s__%s.txt" % (device, name))).read_text()
+
+
+def _without_metadata(body, context=None):
+    hits, states = engine.evaluate(l1_exos.parse(body), TENANT, DEVICE, [RULES[HTTP]], context=context)
+    return [(hit.object_key, dict(hit.evidence)) for hit in hits], states[HTTP]
+
+
+@pytest.mark.parametrize("device", MEASURED)
+def test_measured_default_http_listener(device):
+    normal = _measured(device, "show-configuration-thttpd")
+    assert "enable web https\n" in normal and "web http\n" not in normal
+    assert "enable web http\n" in _measured(device, "show-configuration-thttpd-detail")
+    assert "Web access                       : Enabled (tcp port 80)" in _measured(device, "show-management-web")
+    assert " Ready " in _measured(device, "show-process-thttpd")
+    headers = _measured(device, "module-headers").splitlines()
+    assert len(headers) == 3 and headers[1] == "# Module thttpd configuration."
+    # The default the rule applies is the measured one.
+    assert checks_exos._DEFAULTS["web http"] == ("thttpd", "enabled")
+    # A file or the Admin audit gate: the whole module is printed, so HTTP runs by default.
+    assert _without_metadata(normal + NEXT_MODULE) == ([("http", {"state": "enabled"})], ("evaluated", ""))
+
+
+def test_default_http_listener_in_a_whole_anonymised_dump():
+    text = DUMP.decode()
+    assert _without_metadata(text) == ([("http", {"state": "enabled"})], ("evaluated", ""))
+    # Derived: HTTP turned off is printed in the module and clears the finding.
+    off = text.replace("enable web https\n", "disable web http\nenable web https\n", 1)
+    assert _without_metadata(off) == ([], ("evaluated", ""))
+    # The same text through the file run of the CLI context.
+    assert _without_metadata(text, platforms.AuditContext())[0] == [("http", {"state": "enabled"})]
+
+
+def test_a_dump_that_ends_inside_thttpd_keeps_http_unproven():
+    cut = DUMP.decode()[:DUMP.decode().index(NEXT_MODULE)]
+    assert _without_metadata(cut) == ([], ("not-evaluated", "http-listener-unproven"))
+    assert _without_metadata(example(HTTP, "not-evaluated")) == ([], ("not-evaluated", "http-listener-unproven"))
+
+
+def test_collection_metadata_decides_the_http_default_by_its_own_proof():
+    normal = _measured("exosvm-33.6.1.14", "show-configuration-thttpd") + NEXT_MODULE
+    unproven = platforms.SnapshotMetadata("exos", integrity_reason="unknown-end-format")
+    assert _without_metadata(normal, platforms.AuditContext(snapshot=unproven, live=True)) == (
+        [], ("not-evaluated", "http-listener-unproven"))
+
+
+# Only the measured form of the dump proves the whole thttpd module.
+ARCHIVED = (
+    GOLDEN / "show-configuration/X440-G2-12p-10G4__normal-redacted-secrets.conf",
+    GOLDEN.parent / "X435-8P-4S/show-configuration/X435-8P-4S__normal-redacted-secrets.conf",
+    HELPER / "exos/switch-config-20261118/vm-running.out",
+    HELPER / "exos/switch-config-20261118/x440-running.out",
+)
+THTTPD_HEADER = "#\n# Module thttpd configuration.\n"
+
+
+def _headers(text):
+    return [line[len("# Module "):-len(" configuration.")] for line in text.splitlines() if line.startswith("# Module ")]
+
+
+def _http_dump():
+    return DUMP.decode()
+
+
+def _cut():
+    text = _http_dump()
+    return text[:text.index(NEXT_MODULE)]
+
+
+@pytest.mark.parametrize("path", ARCHIVED, ids=lambda path: path.name)
+def test_the_module_order_is_the_one_of_the_archived_dumps(path):
+    headers = _headers(path.read_text())
+    ranks = [checks_exos._MODULE_RANK[name] for name in headers]
+    assert ranks == sorted(set(ranks))
+    assert headers[headers.index("thttpd") + 1] == checks_exos._NEXT_MODULE["thttpd"] == "twamp"
+
+
+@pytest.mark.parametrize("device", MEASURED)
+def test_the_module_order_is_the_one_of_the_measured_switches(device):
+    headers = _headers(_measured(device, "module-headers"))
+    ranks = [checks_exos._MODULE_RANK[name] for name in headers]
+    assert ranks == sorted(set(ranks)) and headers[1:] == ["thttpd", "twamp"]
+    whole = _headers(_measured(device, "module-order"))
+    ranks = [checks_exos._MODULE_RANK[name] for name in whole]
+    assert ranks == sorted(set(ranks)) and whole[0] == "devmgr"
+    assert whole[whole.index("thttpd") - 1:whole.index("thttpd") + 2] == headers
+
+
+def test_every_module_of_the_order_is_printed_by_a_measured_or_archived_dump():
+    printed = {name for path in ARCHIVED for name in _headers(path.read_text())}
+    printed |= {name for device in MEASURED for name in _headers(_measured(device, "module-order"))}
+    assert printed == set(checks_exos._MODULE_ORDER)
+
+
+def test_the_documented_boundary_proves_the_module():
+    # The dump may end right after the header that the measured switches print after thttpd.
+    assert _without_metadata(_cut() + NEXT_MODULE) == ([("http", {"state": "enabled"})], ("evaluated", ""))
+    assert _without_metadata(_cut() + NEXT_MODULE.rstrip("#\n") + "\n") == (
+        [("http", {"state": "enabled"})], ("evaluated", ""))
+
+
+def _forged():
+    text, cut = _http_dump(), _cut()
+    return {
+        "unknown-module": cut + "#\n# Module bogus configuration.\n#\n",
+        "unknown-module-earlier": "#\n# Module bogus configuration.\n#\n" + text,
+        "successor-skipped": cut + "#\n# Module upm configuration.\n#\n",
+        "earlier-module-after-thttpd": cut + "#\n# Module aaa configuration.\n#\n",
+        "successor-before-thttpd": text.replace(NEXT_MODULE, "#\n# twamp moved\n", 1).replace(
+            THTTPD_HEADER, NEXT_MODULE + "#\n" + THTTPD_HEADER, 1),
+        "repeated-thttpd": cut + THTTPD_HEADER + "#\n" + text[text.index(NEXT_MODULE):],
+        "repeated-successor": text.replace(NEXT_MODULE, NEXT_MODULE + "#\n" + NEXT_MODULE, 1),
+        "repeated-earlier-module": text.replace(THTTPD_HEADER, "#\n# Module vlan configuration.\n#\n" + THTTPD_HEADER, 1),
+        "spacing": cut + "#\n#  Module twamp configuration.\n#\n",
+        "lower-case": cut + "#\n# module twamp configuration.\n#\n",
+        "trailing-space": cut + "#\n# Module twamp configuration. \n#\n",
+        "indented": cut + "#\n # Module twamp configuration.\n#\n",
+        "carriage-return": cut + "#\r\n# Module twamp configuration.\r\n#\r\n",
+        "unterminated-header": cut + "#\n# Module twamp configuration.",
+        "unterminated-dump": text.rstrip("\n"),
+        "control-character": text.replace("enable web https\n", "enable web https\x1b[K\n", 1),
+    }
+
+
+@pytest.mark.parametrize("variant", sorted(_forged()))
+def test_a_forged_reordered_or_repeated_boundary_keeps_http_unproven(variant):
+    body = _forged()[variant]
+    assert "web http\n" not in body.replace("web https", "")
+    expected = ([], ("not-evaluated", "http-listener-unproven"))
+    assert _without_metadata(body) == expected
+    assert _without_metadata(body, platforms.AuditContext()) == expected
+
+
+def test_the_dump_cut_inside_thttpd_keeps_http_unproven_with_or_without_later_text():
+    assert _without_metadata(_cut()) == ([], ("not-evaluated", "http-listener-unproven"))
+    # Commands after thttpd without a header still belong to the module that was cut.
+    assert _without_metadata(_cut() + "configure snmp sysName x\n") == ([], ("not-evaluated", "http-listener-unproven"))
+
+
+def test_a_header_inside_an_upm_profile_does_not_close_thttpd():
+    body = _cut() + "create upm profile p\n#\n# Module twamp configuration.\n#\n.\n"
+    assert _without_metadata(body) == ([], ("not-evaluated", "http-listener-unproven"))
+
+
+# The Auditor reports the rule as not evaluated when the thttpd module and HTTP command are both absent.
+def _without_thttpd():
+    text = _http_dump()
+    module = _measured("x440g2-12p-10g4-33.7.1.6", "show-configuration-thttpd")
+    assert module in text
+    return text.replace(module, "", 1)
+
+
+@pytest.mark.parametrize("context", (None, platforms.AuditContext()), ids=("admin", "file"))
+def test_a_dump_without_the_thttpd_module_keeps_http_unproven(context):
+    expected = ([], ("not-evaluated", "http-listener-unproven"))
+    assert _without_metadata(_without_thttpd(), context) == expected
+    assert _without_metadata(EXAMPLE.read_text(), context) == expected
+    assert _without_metadata("", context) == expected
+    # The whole catalog: the rule is the one that the dump leaves open.
+    hits, states = engine.evaluate(l1_exos.parse(_without_thttpd()), TENANT, DEVICE, tuple(RULES.values()),
+                                   context=context)
+    assert states[HTTP] == ("not-evaluated", "http-listener-unproven")
+    assert HTTP not in {hit.rule_id for hit in hits}
+
+
+def test_the_file_run_reports_the_missing_thttpd_module_as_a_gap(tmp_path, capsys):
+    config = tmp_path / "switch.conf"
+    config.write_text(_without_thttpd())
+    assert cli.main(["run", "--config", str(config), "--platform", "exos", "--tenant", TENANT,
+                     "--device", DEVICE, "--json"]) == cli.EXIT_INCOMPLETE
+    report = json.loads(capsys.readouterr().out)
+    assert {key: report["rule_status"][HTTP][key] for key in ("status", "reason")} == {
+        "status": "not-evaluated", "reason": "http-listener-unproven"}
+    assert HTTP in [gap["rule_id"] for gap in report["coverage"]["actionable_gaps"]]
+    assert not report["evaluation_complete"]

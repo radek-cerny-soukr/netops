@@ -43,7 +43,7 @@ CONFIG_COMMANDS = {
 }
 CONFIG_READ_QUERIES = frozenset({FILTER_BINDING_QUERY, *CONFIG_COMMANDS})
 PROFILES = frozenset({"juniper_junos", "juniper_junos_els"})
-TESTED_G134 = (("ex9214", "26.2R1.7"),)
+TESTED_JUNOS_PLATFORM = (("ex9214", "26.2R1.7"),)
 LOG_HISTORY_QUERY = "log_history"
 LOG_HISTORY_LINES = 2000
 LOG_HISTORY_COMMAND = f"show log messages | last {LOG_HISTORY_LINES} | no-more"
@@ -69,7 +69,7 @@ def log_window(parameters) -> tuple[datetime, datetime]:
     return start, end
 
 
-G134_QUERIES = frozenset({
+JUNOS_PLATFORM_QUERIES = frozenset({
     *CONFIG_COMMANDS, LOG_HISTORY_QUERY, "dhcp_server_bindings", "dhcp_server_statistics",
     "dhcp_relay_bindings", "dhcp_relay_statistics", "system_users", "dns_lookup", "snmp_statistics",
 })
@@ -188,7 +188,7 @@ SRX_QUERIES: dict[str, Query] = {
 }
 
 JUNOS_QUERIES = {**COMMON_QUERIES, **SRX_QUERIES}
-G135_QUERIES = frozenset({"firewall_filters", "firewall_filter", FILTER_BINDING_QUERY, *SRX_QUERIES})
+JUNOS_SECURITY_QUERIES = frozenset({"firewall_filters", "firewall_filter", FILTER_BINDING_QUERY, *SRX_QUERIES})
 
 ELS_QUERIES: dict[str, Query] = {
     **COMMON_QUERIES,

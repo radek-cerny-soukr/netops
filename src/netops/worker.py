@@ -12,7 +12,12 @@ from .bootstrap import role_environment
 from .state import AUDITOR_DEFAULTS, admin_devices, auditor_settings
 from .redaction import redact
 
-PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview"})
+PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview",
+                            "history_capture", "topology"})
+# Helper calls whose planning or capture runs in an owned thread and whose cancellation clears the pending
+# request: the multi-target reads (netops_helper.registry.MULTI_TARGET) and the device-wide configuration backup.
+OWNED_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
+CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
 
 def progress_line(done, total, text):
     return json.dumps({"progress": {"progress": done, "total": total, "message": text}}, separators=(",", ":")).encode() + b"\n"
@@ -155,19 +160,22 @@ class HelperBridge:
 
     async def tools(self, server):
         from netops_helper.proxy import PRIVATE_ARGUMENTS
+        from netops_helper.registry import STRICT_SCHEMA_TOOLS, unpublished
+        hidden = unpublished()
         descriptors = [(tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True)) for tool in await server.list_tools()]
+        descriptors = [descriptor for descriptor in descriptors if descriptor["name"] not in hidden]
         for descriptor in descriptors:
             schema = descriptor["inputSchema"]
             for private in PRIVATE_ARGUMENTS:
                 schema.get("properties", {}).pop(private, None)
             schema["required"] = [item for item in schema.get("required", []) if item not in PRIVATE_ARGUMENTS]
-            if descriptor["name"] == "network_overview":
+            if descriptor["name"] in STRICT_SCHEMA_TOOLS:
                 schema["additionalProperties"] = False
         descriptors.append(self.proxy._target_scope_tool())
         return descriptors
 
     async def call(self, server, name, arguments, sink=None):
-        from netops_helper.page_metadata import page_metadata
+        from netops_helper.page_metadata import HISTORY_PAGED_TOOLS, page_metadata
         if name == "ftp_list":
             return {"content": [{"type": "text", "text": "unencrypted_protocol: FTP/FTPS is unavailable in the SSH/HTTPS-only default profile"}], "isError": True}
         request_id = uuid.uuid4().hex
@@ -175,7 +183,7 @@ class HelperBridge:
         self.proxy.emitted = None
         page = None
         encoded_request = json.dumps(request).encode()
-        if name == "network_overview":
+        if name in OWNED_TOOLS:
             try:
                 forwarded = await _owned_thread(self.proxy.request, encoded_request)
             except asyncio.CancelledError:
@@ -195,6 +203,9 @@ class HelperBridge:
                 metadata = page_metadata(structured, name) if not result.is_error else None
                 if metadata is not None and isinstance(structured.get("untrusted_device_output"), str):
                     page = {**metadata, "untrusted_device_output": structured["untrusted_device_output"]}
+                elif metadata is not None and name in HISTORY_PAGED_TOOLS:
+                    # A structured store page has no device text field; its protocol metadata must survive too.
+                    page = dict(metadata)
                 payload = {"content": [item.model_dump(by_alias=True, exclude_none=True) for item in result.content], "structuredContent": result.structured_content, "isError": result.is_error, "_meta": result.meta or {}}
                 response = {"jsonrpc": "2.0", "id": request_id, "result": payload}
             except asyncio.CancelledError:
@@ -229,7 +240,7 @@ class HelperBridge:
         if page is not None:
             changed = _page_changes(result, page)
             if changed:
-                return _page_withheld_result(changed, "limit" if name in ("config_read", "config_diff") else "max_bytes")
+                return _page_withheld_result(changed, "limit" if name in ("config_read", "config_diff", "config_drift") else "max_bytes")
         return result
 
 def _admin_configuration_refusal(module):
@@ -239,8 +250,9 @@ def _admin_configuration_refusal(module):
         return {"content": [{"type": "text", "text": "admin_not_configured: Stop NetOps, run docker compose run --rm -T netops configure admin with the documented config/vault input, then start NetOps."}], "isError": True}
     return None
 
-async def _overview_ipc(reader, bridge, server, arguments, sink):
-    operation = asyncio.create_task(bridge.call(server, "network_overview", arguments, sink))
+async def _overview_ipc(reader, bridge, server, arguments, sink, name="network_overview"):
+    """Run a multi-target call; a closed gateway connection cancels it."""
+    operation = asyncio.create_task(bridge.call(server, name, arguments, sink))
     disconnect = asyncio.create_task(reader.read(1))
     try:
         await asyncio.wait((disconnect, operation), return_when=asyncio.FIRST_COMPLETED)
@@ -307,8 +319,8 @@ async def run(role):
                             async def sink(done, total, text):
                                 writer.write(progress_line(done, total, text))
                                 await writer.drain()
-                        if name == "network_overview":
-                            result = await _overview_ipc(reader, bridge, module.mcp, arguments, sink)
+                        if name in CANCELLABLE_TOOLS:
+                            result = await _overview_ipc(reader, bridge, module.mcp, arguments, sink, name)
                             if result is None:
                                 return
                         else:

@@ -21,7 +21,7 @@ MAX_PARALLEL = 4
 DEFAULT_LIMIT = MAX_PARALLEL
 ALIAS_PATTERN = r"^[^\x00-\x20\x7f]+$"
 
-ARGUMENTS = frozenset({"targets", "groups", "limit", "after", "timeout_seconds"})
+ARGUMENTS = frozenset({"targets", "groups", "inventory_groups", "limit", "after", "timeout_seconds"})
 
 REASONS = frozenset({
     "not_applicable", "not_enrolled", "unknown_target", "group_unverified", "unsupported_platform",

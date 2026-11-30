@@ -1,0 +1,3 @@
+config system global
+    set timezone "Europe/Prague"
+end

@@ -14,6 +14,7 @@ from netops_helper.read_policy import render_read_query, _validate_query_command
 
 EVIDENCE = Path(__file__).resolve().parent / 'fixtures/real/switch_routing_exos_20261117'
 FIXTURES = EVIDENCE
+NEIGHBORS = EVIDENCE.parent / 'exos' / 'routing-neighbors'
 INVENTORY = {'virtual_routers': ('VR-Default', 'VR-Mgmt'), 'addresses': ('192.0.2.4', '192.0.2.1')}
 CASES = {
     'ping_source': 'ping', 'traceroute_source': 'trace_source',
@@ -233,3 +234,159 @@ def test_vr_whole_table_still_filters_longest_prefix(monkeypatch):
     result=engine.switch_read(auth(query),'route',ip='192.0.2.200',vr='VR-Default')
     assert result['ok'] and result['coverage']['complete'],result
     assert [r['prefix'] for r in result['records']]==['192.0.2.0/24']
+
+
+ROUTING_TABLES = [
+    ('ospf_neighbor', 'ipv4', 'ospf_neighbors', 'ospf'),
+    ('ospf_neighbor', 'ipv6', 'ospfv3_neighbors', 'ospfv3'),
+    ('bgp_peer', 'ipv4', 'bgp_summary', 'bgp'),
+]
+
+
+@pytest.mark.parametrize('table,family,query,fixture', ROUTING_TABLES)
+@pytest.mark.parametrize('node,peer,remote_as', [(1, '192.0.2.2', 64512), (2, '192.0.2.1', 64511)])
+def test_exos_populated_routing_tables(monkeypatch, table, family, query, fixture, node, peer, remote_as):
+    text = (NEIGHBORS / f'{fixture}-populated-{node}.out').read_text()
+    calls = transport(monkeypatch, 'vm', query, text, 0)
+    answer = engine.switch_read(auth(query), table, address_family=family)
+    assert answer['ok'] and answer['status'] == 'ok', answer
+    assert answer['coverage']['complete'] and not answer['unparsed'], answer
+    assert calls == ['show version', QUERIES[query].command]
+    assert [source['query'] for source in answer['sources']] == [query]
+    if table == 'ospf_neighbor':
+        assert answer['records'] == [{
+            'neighbor_id': peer, 'address': peer if family == 'ipv4' else None,
+            'interface': 'host01', 'state': 'full', 'role': 'DROTHER', 'vrf': None,
+            'address_family': family,
+        }]
+    else:
+        assert answer['records'] == [{
+            'neighbor': peer, 'remote_as': remote_as, 'state': 'Established',
+            'prefixes': None, 'vrf': None, 'address_family': 'ipv4',
+        }]
+
+
+@pytest.mark.parametrize('table,family,query,fixture', ROUTING_TABLES)
+def test_exos_empty_routing_tables(monkeypatch, table, family, query, fixture):
+    text = (NEIGHBORS / f'{fixture}-before-1.out').read_text()
+    rc = 250 if fixture == 'ospf' else 0
+    calls = transport(monkeypatch, 'vm', query, text, rc)
+    answer = engine.switch_read(auth(query), table, address_family=family)
+    assert answer['ok'] and answer['status'] == 'empty' and answer['coverage']['complete'], answer
+    assert answer['records'] == [] and 'reason' not in answer and 'error_code' not in answer, answer
+    assert calls[-1] == QUERIES[query].command
+
+
+def test_exos_bgp_default_family_preserves_idle_state(monkeypatch):
+    query = 'bgp_summary'
+    transport(monkeypatch, 'vm', query, (NEIGHBORS / 'bgp-isolated-1.out').read_text(), 0)
+    answer = engine.switch_read(auth(query), 'bgp_peer')
+    assert answer['ok'] and answer['coverage']['complete'], answer
+    peer, = answer['records']
+    assert (peer['neighbor'], peer['state'], peer['prefixes']) == ('192.0.2.2', 'Idle', None)
+
+
+@pytest.mark.parametrize('table,family,query,fixture', ROUTING_TABLES)
+@pytest.mark.parametrize('failure', ['wrong_table', 'partial', 'blank', 'cli_error', 'exit_error', 'stderr'])
+def test_exos_routing_table_source_limit(monkeypatch, table, family, query, fixture, failure):
+    text = (NEIGHBORS / f'{fixture}-populated-1.out').read_text()
+    rc = 0
+    if failure == 'wrong_table':
+        other = {'ospf': 'ospfv3', 'ospfv3': 'ospf', 'bgp': 'ospf'}[fixture]
+        text = (NEIGHBORS / f'{other}-populated-1.out').read_text()
+    elif failure == 'partial':
+        text = text.replace('          None', '          unknown BFD state') if fixture.startswith('ospf') else (
+            text.replace('Total Peers       : 1', 'Total Peers       : 2'))
+    elif failure == 'blank':
+        text = ''
+    elif failure == 'cli_error':
+        text += '\n%% Invalid input detected.\n'
+    elif failure == 'exit_error':
+        rc = 254
+    transport(monkeypatch, 'vm', query, text, rc)
+    if failure == 'stderr':
+        original = engine._exec_read
+
+        def read_with_stderr(target, platform, command, **kwargs):
+            if command == QUERIES[query].command:
+                engine._READ_SCOPE.get()['unexpected_stderr'] = True
+            return original(target, platform, command, **kwargs)
+
+        monkeypatch.setattr(engine, '_exec_read', read_with_stderr)
+    answer = engine.switch_read(auth(query), table, address_family=family)
+    assert not answer['ok'] and not answer['coverage']['complete'], answer
+    assert answer['reason'] == 'source_limit' and answer['records'] == [], answer
+
+
+def test_exos_bgp_does_not_return_ipv6_peers_for_ipv4(monkeypatch):
+    query = 'bgp_summary'
+    # The command may include IPv6 transport peers. Keep a valid summary and change only the peer address.
+    text = (NEIGHBORS / 'bgp-populated-1.out').read_text().replace('192.0.2.2', '2001:db8::2')
+    transport(monkeypatch, 'vm', query, text, 0)
+    answer = engine.switch_read(auth(query), 'bgp_peer', address_family='ipv4')
+    assert answer['ok'] and answer['status'] == 'empty' and answer['records'] == [], answer
+    default = engine.switch_read(auth(query), 'bgp_peer')
+    assert default['records'] == [] and any('ipv6' in warning for warning in default['warnings']), default
+
+
+@pytest.mark.parametrize('table,family,query,fixture', ROUTING_TABLES)
+@pytest.mark.parametrize('enabled', [True, False])
+def test_exos_table_proxy_authorizes_and_reserves_exact_query(
+        tmp_path, monkeypatch, table, family, query, fixture, enabled):
+    import test_proxy_contracts as contracts
+    from netops_helper.auth import PolicyScopeError, TargetAuth
+
+    module = contracts._load_proxy()
+    inventory, _, _, _ = contracts._configure(module, tmp_path)
+    other_queries = [name for _, _, name, _ in ROUTING_TABLES if name != query]
+    section = contracts._section()
+    section.update(ssh_platform='exos', device_types=['switch'], enabled_queries=[query] if enabled else other_queries)
+    section['egress']['tcp_ports'].append(22)
+    contracts._write(inventory, contracts._inventory(contracts._device(section, 'exos')))
+    gateway = module.Proxy()
+    emitted = []
+    monkeypatch.setattr(gateway, '_emit', emitted.append)
+
+    text = (NEIGHBORS / f'{fixture}-populated-1.out').read_text()
+    calls = transport(monkeypatch, 'vm', query, text, 0)
+    arguments = {'table': table, 'address_family': family}
+    forwarded = gateway.request(contracts._request(1, 'switch_read', {'target': 'device-a', **arguments}))
+    used = gateway._rate_status('device-a', section['rate_limit'])['used']
+    if not enabled:
+        assert forwarded is None and emitted[-1]['error']['data']['category'] == 'policy_scope'
+        assert used == 0
+        with pytest.raises(PolicyScopeError):
+            engine.switch_read(auth(other_queries[0]), **arguments)
+        assert calls == []
+        return
+    assert used == 1
+    forwarded = json.loads(forwarded)['params']['arguments']
+    assert forwarded['address_family'] == family
+    target = TargetAuth.decode(forwarded['target'], forwarded['auth_context'])
+    answer = engine.switch_read(target, forwarded['table'], address_family=forwarded['address_family'])
+    assert answer['ok'] and answer['records']
+    assert calls == ['show version', QUERIES[query].command]
+
+
+def test_exos_ipv6_bgp_is_refused_before_io(monkeypatch):
+    query = 'bgp_summary'
+    calls = transport(monkeypatch, 'vm', query, '', 0)
+    with pytest.raises(ValueError, match='address_family'):
+        engine.switch_read(auth(query), 'bgp_peer', address_family='ipv6')
+    assert calls == []
+
+
+@pytest.mark.parametrize("printed,asn", [("65537", 65537), ("1.1", 65537)])
+def test_exos_bgp_four_byte_as_numbers(monkeypatch, printed, asn):
+    text = (NEIGHBORS / "bgp-populated-1.out").read_text().replace("64512", printed, 1)
+    transport(monkeypatch, "vm", "bgp_summary", text, 0)
+    result = engine.switch_read(auth("bgp_summary"), "bgp_peer")
+    assert result["coverage"]["complete"] and result["records"][0]["remote_as"] == asn
+
+
+def test_exos_ospfv3_missing_bfd_line_is_incomplete(monkeypatch):
+    text = (NEIGHBORS / "ospfv3-populated-1.out").read_text()
+    text = text[:text.rindex("None")]
+    transport(monkeypatch, "vm", "ospfv3_neighbors", text, 0)
+    result = engine.switch_read(auth("ospfv3_neighbors"), "ospf_neighbor", address_family="ipv6")
+    assert result["reason"] == "source_limit" and not result["coverage"]["complete"]

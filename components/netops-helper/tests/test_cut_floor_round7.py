@@ -85,7 +85,7 @@ def test_review_input_redact_then_cut(prefix, max_bytes):
     assert len(raw.encode()) == max_bytes
     # The 1.0.8 chain with the same limit: the cut keeps END, the product hides the key.
     assert _released_1_0_8(raw, max_bytes) == "A" * prefix + "\n" + "tacacs-server key x\n[REDACTED]"
-    # Without a cut the output is unchanged from r6: the later layers hide the key.
+    # Without a cut the output is unchanged from: the later layers hide the key.
     assert redact(raw) == "A" * prefix + "\ntacacs-server key <REDACTED>\n" + raw.split("\n", 2)[2]
     cleaned = redact(raw, cut_bytes=max_bytes)
     assert cleaned == "A" * prefix + "\ntacacs-server key <REDACTED>\n<REDACTED>"

@@ -14,7 +14,7 @@ from netops_core.fortios import tokenize
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_switch_ports"
-POE_RESET = f"execute switch-controller poe-reset {SERIAL} port5"
+POE_RESET = f"execute switch-controller switch-action poe reset {SERIAL} port5"
 POWERED = (FIXTURES / "poe-powered.txt").read_text().replace("S108EPXXXXXXXXXX", SERIAL).replace("Port(2)", "Port(5)")
 POWER_OFF = POWERED.replace("Delivering Power", "Searching").replace("6.40W", "0.00W").replace("120mA", "0mA")
 PORT5 = re.compile(r'(?ms)(^            edit "port5"\n)(.*?)(^            next$)')
@@ -160,23 +160,6 @@ def test_active_vlan_preview_binds_explicit_endpoint_impact(tmp_path):
     assert not lab.applied_blocks
 
 
-def test_unmeasured_poe_cycle_is_refused_through_mcp(tmp_path, monkeypatch):
-    lab = ManagedSwitch([POWERED])
-    runtime = make_runtime(tmp_path, lab)
-    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
-
-    def unexpected_access(_device):
-        pytest.fail("the disabled profile must be refused before opening the transport")
-
-    runtime.access_factory = unexpected_access
-    args = arguments(table=fortios.SWITCH_POE_CYCLE, key=KEY, op="update", changes={"poe-status": "disable"},
-                     endpoint_impact=KEY)
-    for tool in ("admin_preview", "admin_apply"):
-        assert call(tool, args)["reason_codes"] == ["profile_not_measured"]
-    assert not lab.applied_blocks and lab.resets == 0
-    assert runtime.store.records() == []
-
-
 @pytest.mark.parametrize(("answer", "code"), [
     (None, "poe_not_capable"),
     (POWERED.replace("Delivering Power", "Searching"), "poe_device_not_powered"),
@@ -184,7 +167,7 @@ def test_unmeasured_poe_cycle_is_refused_through_mcp(tmp_path, monkeypatch):
 ])
 def test_poe_cycle_checks_capability_and_impact_even_when_link_is_down(tmp_path, monkeypatch, answer, code):
     lab = ManagedSwitch([answer] if answer is not None else [])
-    runtime = make_runtime(tmp_path, lab, simulate_unmeasured_profiles=True)
+    runtime = make_runtime(tmp_path, lab)
     monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
     args = arguments(table=fortios.SWITCH_POE_CYCLE, key=KEY, op="update", changes={"poe-status": "disable"})
     assert call("admin_preview", args)["reason_codes"] == [code]
@@ -195,21 +178,22 @@ def test_poe_cycle_checks_capability_and_impact_even_when_link_is_down(tmp_path,
 def test_poe_cycle_requires_hash_and_proof_through_mcp(tmp_path, monkeypatch, observe_reset):
     lab = ManagedSwitch([POWERED], reset_readback=POWER_OFF if observe_reset else None)
     start = lab.clock
-    runtime = make_runtime(tmp_path, lab, simulate_unmeasured_profiles=True)
+    runtime = make_runtime(tmp_path, lab)
     runtime.monotonic = lambda: (lab.clock - start).total_seconds()
     monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
     args = arguments(table=fortios.SWITCH_POE_CYCLE, key=KEY, op="update", changes={"poe-status": "disable"},
                      endpoint_impact=KEY)
     preview = call("admin_preview", args)
     assert preview["result"] == "ready", preview
-    assert preview["firmware_support"]["status"] == "untested"
+    assert preview["firmware_support"]["status"] == "tested"
+    assert not any("live verification" in check or "automated tests only" in check for check in preview["prechecks"])
     assert preview["commands"] == [POE_RESET]
     assert preview["predicted"]["before"] == preview["predicted"]["after"]
     assert not lab.applied_blocks
     assert call("admin_apply", args)["reason_codes"] == ["plan_changed"]
     result = call("admin_apply", {**args, "expected_plan_sha256": preview["plan_sha256"]})
     assert lab.resets == 1
-    assert result["result"] == ("confirmed" if observe_reset else "reverted"), result
+    assert result["result"] == ("confirmed" if observe_reset else "unknown"), result
     if observe_reset:
         assert result["readback"]["down"] == {"poe": "Searching", "watts": "0.00", "current_ma": 0}
     assert result["readback"]["after"] == {"poe": "Delivering Power", "watts": "6.40", "current_ma": 120}
@@ -238,7 +222,7 @@ def test_verify_legacy_plan_with_existing_vlans():
 def test_poe_cycle_does_not_confirm_when_status_changes_without_power_loss(tmp_path, monkeypatch):
     lab = ManagedSwitch([POWERED], reset_readback=POWERED.replace("Delivering Power", "Searching"))
     start = lab.clock
-    runtime = make_runtime(tmp_path, lab, simulate_unmeasured_profiles=True)
+    runtime = make_runtime(tmp_path, lab)
     runtime.monotonic = lambda: (lab.clock - start).total_seconds()
     monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
     args = arguments(table=fortios.SWITCH_POE_CYCLE, key=KEY, op="update", changes={"poe-status": "disable"},
@@ -247,7 +231,8 @@ def test_poe_cycle_does_not_confirm_when_status_changes_without_power_loss(tmp_p
     assert preview["result"] == "ready", preview
     result = call("admin_apply", {**args, "expected_plan_sha256": preview["plan_sha256"]})
     assert lab.resets == 1
-    assert result["result"] == "reverted", result
+    assert result["result"] == "unknown", result
+    assert result["reason_codes"] == ["action_effect_unverified"]
     assert "down" not in result["readback"]
     assert lab.port_config() == ManagedSwitch().port_config()
     assert not (lab.stitches or lab.actions or lab.triggers)

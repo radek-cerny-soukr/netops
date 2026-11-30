@@ -7,6 +7,7 @@ import pytest
 
 from enrollment_helpers import certify
 from fake_junos import FakeJunos, fixture, fixture_junos_port_maintenance
+from oneshot_endpoint_replay import capture, replay
 from test_junos import CHANGE, NAME, make_runtime as _make_runtime, request, steps
 from test_junos_junos_port_maintenance import PORT, codes, cycle_request
 
@@ -114,11 +115,15 @@ def test_speed_undo_checks_link_and_accepts_the_measured_automatic_rate(tmp_path
 
 @pytest.mark.parametrize("operation", ["bounce", "mtu"])
 @pytest.mark.parametrize("path", ["fxp0", "nat-fxp0", "target-irb", "check-irb", "default-irb", "peer-irb", "unknown"])
-def test_disruptive_preview_on_junos_vlan_admin_irb_vlan(tmp_path, operation, path):
+def test_disruptive_preview_on_junos_vlan_admin_irb_vlan(tmp_path, monkeypatch, operation, path):
     device = FakeJunos()
     device.lines = fixture("show-configuration-display-set__junos_vlan_admin-composite.txt").splitlines()
     port = "ge-0/0/2"
     device.up_ports.add(port)
+    if operation == "bounce":
+        # The tagged voice VLAN requires a confirmed endpoint before the bounce can proceed.
+        device.lldp_extra.append(port)
+        replay(monkeypatch, device, {f"show lldp neighbors interface {port} | no-more": capture("junos-lldp-phone")})
     if path in ("target-irb", "check-irb", "default-irb", "peer-irb"):
         # Derived variants of JUNOS-VLAN-ADMIN with a client IRB address and, in one case, its default gateway.
         device.lines.append("set interfaces irb unit 3901 family inet address " + CLIENT_NET + "201/24")
@@ -137,7 +142,7 @@ def test_disruptive_preview_on_junos_vlan_admin_irb_vlan(tmp_path, operation, pa
     history = device.history[:]
     if operation == "bounce":
         action = junos_cycle.BOUNCE
-        args = (junos_cycle.preview, runtime, NAME, action, cycle_request(action, port))
+        args = (junos_cycle.preview, runtime, NAME, action, cycle_request(action, port, endpoint_impact=port))
     else:
         args = (execute.preview, runtime, NAME, request(key=port, changes={"mtu": 9000}))
     if path in ("fxp0", "nat-fxp0"):
@@ -216,10 +221,9 @@ def test_preview_reports_firmware_support_for_the_requested_operation(tmp_path, 
     runtime = make_runtime(tmp_path, device)
     if changes is None:
         action = junos_cycle.BOUNCE if operation == "bounce" else junos_cycle.POE
-        preview = junos_cycle.preview(runtime, NAME, action, cycle_request(action))
+        preview = junos_cycle.preview(runtime, NAME, action, cycle_request(action, endpoint_impact=PORT))
     else:
         preview = execute.preview(runtime, NAME, request(table=operation, key=PORT, changes=changes))
     assert preview["result"] == "ready"
     assert preview["firmware_support"]["status"] == expected
-    assert any(check.startswith("profile measured on firmware ") for check in preview["prechecks"]) == (
-        expected == "tested")
+    assert not any("automated tests only" in check or "tested versions" in check for check in preview["prechecks"])

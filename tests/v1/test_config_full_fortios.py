@@ -78,7 +78,7 @@ class FortiOSFullConfiguration(TestCase):
                 support = f.firmware_support(firmware)
                 self.assertEqual(support['status'], 'untested')
                 self.assertEqual(support['device_version'], '%s build%s' % expected[1:])
-                self.assertTrue(support['message'])
+                self.assertIsNone(support['message'])
                 self.assertEqual(f.policy_firmware(firmware), '7.6.8')
                 self.assertEqual(f.policy_for(firmware), f.policy_for(FW))
         for invalid in (status.replace('3744', '374'), status + status, status.replace('FortiGate-', 'FortiADC-')):

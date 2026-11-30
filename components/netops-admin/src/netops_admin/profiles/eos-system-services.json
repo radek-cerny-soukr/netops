@@ -2,6 +2,9 @@
   "platform": "eos",
   "table": "system-services",
   "measured": true,
+  "measured_evidence": [
+    {"platform": "cEOSLab", "version": "4.36.1F", "date": "2026-11-22", "operations": ["apply", "undo"]}
+  ],
   "versions": [
     "4.36.1F"
   ],
@@ -45,5 +48,5 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Live write and return on cEOSLab 4.36.1F (2026-11-22): DNS domain, syslog facility and trap level were set, read back by the check identity and undone. EOS timed configuration safeguard and a scoped inverse from running-config. Operational readback uses the separate check account. eos system services fixtures identify measured and documented cases."
+  "rollback_evidence": "EOS timed configuration safeguard and a scoped inverse from running-config. Operational readback uses the separate check account."
 }

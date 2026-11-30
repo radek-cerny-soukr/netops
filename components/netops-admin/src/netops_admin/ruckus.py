@@ -56,7 +56,7 @@ PSK_COMMANDS = {
     "wpa2": "open wpa2 passphrase %s algorithm aes" % PASSPHRASE_TOKEN,
     "wpa3": "open wpa3 passphrase %s algorithm aes" % PASSPHRASE_TOKEN,
 }
-# 1.0.12 wireless dhcp: attributes of a WLAN beyond the wireless wlans ones, with the device lines they are read from
+# wireless dhcp: attributes of a WLAN beyond the wireless wlans ones, with the device lines they are read from
 AUTH_VALUES = {"open": "open", "802.1x-eap": "dot1x"}
 SECURITY_MODES = ("wpa2", "wpa3")
 SECURITY_GROUP = ("authentication", "encryption", "auth-server", "passphrase-ref")
@@ -73,7 +73,7 @@ NO_ACL = "No ACLS"
 G112_ATTRIBUTES = frozenset((*LIMIT_FIELDS, *ACL_FIELDS, *SECURITY_GROUP))
 RATE = re.compile(r"^([0-9]+)\.00Mbps$")
 WHOLE = re.compile(r"^[0-9]{1,4}$")
-# 1.0.12 wireless dhcp R23: DHCP relay server entries (`show dhcp all`, `dhcp <name>`, `first`, `second`)
+# wireless dhcp R23: DHCP relay server entries (`show dhcp all`, `dhcp <name>`, `first`, `second`)
 RELAY_TABLE = "dhcp-relay"
 DHCP_HEADER = "\n#netops-ruckus-dhcp\n"
 DHCP_HEAD = "DHCP servers for DHCP relay agent:"
@@ -378,7 +378,7 @@ class Snapshot:
 
     @staticmethod
     def _g112_state(entry, values) -> None:
-        """1.0.12 wireless dhcp: the ACLs, limits and enterprise server the listing shows. A value the profile cannot write back
+        """wireless dhcp: the ACLs, limits and enterprise server the listing shows. A value the profile cannot write back
         (a fractional rate, an unknown rate line) is outside the profile, so the WLAN is not changed blindly."""
         attributes = entry.attributes
         for name, field in LIMIT_FIELDS.items():
@@ -674,7 +674,7 @@ def _has_default_settings(entry: Entry, values: dict, mode: str) -> bool:
 
 
 def _security_prechecks(snapshot, key: str, before, after, changes: dict) -> list:
-    """1.0.12 wireless dhcp R06: the WPA2/WPA3 mode, the passphrase reference and the enterprise server of one WLAN."""
+    """wireless dhcp R06: the WPA2/WPA3 mode, the passphrase reference and the enterprise server of one WLAN."""
     named = [name for name in SECURITY_GROUP if name in changes]
     if not named:
         return []

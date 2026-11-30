@@ -22,7 +22,7 @@ from netops_helper import proxy
 from netops_helper.read_policy import validate_query_inventory
 from test_error_branches_helper_engine import _OpenSession, _assert_audit, _diagnostic_target, audit_log  # noqa: F401
 
-# Integration 461: the fixture is not named fortios_*.json, so it stays out of the historical classifier captures
+# The fixture is not named fortios_*.json, so it stays out of the historical classifier captures
 # (support/classification_fixtures.real_captures, output_status_baseline.json).
 RECORDED = json.loads(pathlib.Path(__file__).with_name("fixtures").joinpath("firewall_health_fortios_60f_768.json").read_text())
 INTERFACE = "wan1"
@@ -221,14 +221,14 @@ def test_ipv6_traceroute_is_tracert6_with_its_own_arguments(address, first, last
     (NAME, {}, "with a DNS name target"),
     (PUBLIC_OTHER, {"source_address": WAN_ADDRESS}, "with an explicit source address"),
 ])
-def test_another_identity_runs_the_new_parts_with_an_untested_warning(address, kwargs, part) -> None:
+def test_another_identity_runs_the_new_parts_as_untested(address, kwargs, part) -> None:
     session, shell = _shell()
     status = session.responses["get system status"]
     status[0] = status[0].replace("v7.6.8,build3744", "v7.6.9,build3800")
     support = []
     d.run(shell, "ping", address, INTERFACE, 2, 10, support=support, **kwargs)
     assert support[0]["status"] == "untested" and support[0]["device_version"] == "7.6.9 build3800"
-    assert ("fortios_diagnostics ping " + part) in support[0]["message"]
+    assert support[0]["message"] is None
 
 
 # --- validation and enrollment ---------------------------------------------------------------------------------------

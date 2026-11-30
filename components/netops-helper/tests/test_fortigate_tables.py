@@ -9,6 +9,7 @@ from netops_helper import engine, tables, fortigate_tables as fg
 from netops_helper.auth import PolicyScopeError
 
 REAL = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.2_build0251/local_20261110'
+LOCAL_20261127 = REAL.parents[1] / 'fortigate_local_tables_20261127'
 
 
 def test_vdom_vlan_projection_refuses_duplicate_set_vdom():
@@ -101,6 +102,35 @@ def test_empty_local_bridge_and_unqualified_populated_layout(monkeypatch):
     result = engine.switch_read(replace(auth,read_inventory={}), 'mac_entry')
     assert result['status'] == 'not_applicable' and result['reason'] == 'FortiGate je L3; MAC klientů viz arp a FortiSwitch'
     assert calls == []
+
+
+@pytest.mark.parametrize('capture,expected', [
+    ('fg60-local-stp', [('internal1', 'designated', 'forwarding', 20000),
+                        *[(f'internal{port}', None, 'down', None) for port in range(2, 6)]]),
+    ('fg80-local-stp', [(f'internal{port}', None, 'down', None) for port in range(1, 4)]),
+])
+def test_measured_local_stp(monkeypatch, capture, expected):
+    text = (LOCAL_20261127 / f'{capture}.out').read_text()
+    auth, calls = setup_engine(monkeypatch, 'local_stp_ports', text)
+    result = engine.switch_read(auth, 'stp_port')
+    assert result['status'] == 'ok' and result['coverage']['complete']
+    assert {row['instance'] for row in result['records']} == {'internal'}
+    assert [(row['port'], row['role'], row['state'], row['cost']) for row in result['records']] == expected
+    assert calls == ['get system status', 'get system stp list']
+
+
+@pytest.mark.parametrize('table,query,capture,command,inventory', [
+    ('ospf_neighbor', 'ospf_neighbors', 'ospf-neighbors-empty', 'get router info ospf neighbor all', {}),
+    ('mac_entry', 'bridge_mac_table', 'local-fdb-empty', 'diagnose netlink brctl name host internal',
+     {'switches': ('internal',)}),
+])
+def test_measured_empty_local_tables(monkeypatch, table, query, capture, command, inventory):
+    text = (LOCAL_20261127 / f'{capture}.out').read_text()
+    auth, calls = setup_engine(monkeypatch, query, text, inventory)
+    result = engine.switch_read(auth, table)
+    assert result['status'] == 'empty' and result['coverage']['complete']
+    assert result['records'] == [] and result['unparsed'] == []
+    assert calls == ['get system status', command]
 
 
 def test_multiple_bridges_preserve_refusal(monkeypatch):

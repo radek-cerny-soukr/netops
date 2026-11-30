@@ -2,7 +2,7 @@
 
 Only one documented option set is admitted: platform ``extreme_exos``, redaction ``full``,
 section ``all`` with ``include_all`` true, no defaults, running view.  The live identity (model, image)
-must be read conclusively; it is compared with the tested identities (startup, decision of 2026-11-17): another
+must be read conclusively; it is compared with the tested identities: another
 model or image is read too and reported as ``firmware_support`` ``untested`` with a warning, never refused
 for its version.  The accepted consumer :class:`config_exos.StreamRedactor` decides which lines are kept
 on every version (unknown lines stay hidden); this module only checks request options and identity and

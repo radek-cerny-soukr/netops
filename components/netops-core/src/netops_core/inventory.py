@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import hostkey, legacy_ssh, platforms
 from .inputs import InputError, read_regular
-from .validation import ValidationError
+from .validation import ValidationError, unprintable_character
 
 FILE_VERSION = 2
 DOCUMENT_FIELDS = ("version", "devices")
@@ -125,6 +125,11 @@ def _checked_address(where: str, value):
         return None
     if not isinstance(value, str) or not value.strip():
         raise _address_refused(where, value)
+    problem = unprintable_character(value)
+    if problem is not None:
+        raise InventoryError(
+            "%s: address must not contain %s" % (where, problem)
+        , field='inventory.devices[].address', code='control-character')
     try:
         parsed = ipaddress.ip_address(value)
     except ValueError:

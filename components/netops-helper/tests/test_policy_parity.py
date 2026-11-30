@@ -363,9 +363,9 @@ class PolicyParityTests(unittest.TestCase):
             "fortiadc": "fortiadc",
         }
         expected_counts = {
-            "linux": 16,
+            "linux": 17,
             "fortinet": 136,
-            "extreme_exos": 115,
+            "extreme_exos": 116,
             "cisco_ios": 137,
             "cisco_xe": 163,
             "cisco_nxos": 156,
@@ -383,11 +383,13 @@ class PolicyParityTests(unittest.TestCase):
             },
             expected_counts,
         )
-        self.assertEqual(sum(expected_counts.values()), 1107)
+        self.assertEqual(sum(expected_counts.values()), 1109)
         expected_names = {
             platform: frozenset(queries)
             for platform, queries in read_policy.READ_QUERIES.items()
         }
+        # The fixed Linux overview read is authorized by enrollment and the read policy.
+        proxy_names = {**expected_names, "linux": expected_names["linux"] - {"overview_link_statistics"}}
         expected_slots = {
             platform: {
                 query_name: {
@@ -404,7 +406,7 @@ class PolicyParityTests(unittest.TestCase):
             for platform, queries in read_policy.READ_QUERIES.items()
         }
         self.assertEqual(proxy_module.PLATFORM_MAP, read_policy.PLATFORM_MAP)
-        self.assertEqual(proxy_module.READ_QUERY_NAMES, expected_names)
+        self.assertEqual(proxy_module.READ_QUERY_NAMES, proxy_names)
         self.assertEqual(proxy_module.READ_QUERY_SLOTS, expected_slots)
         self.assertEqual(set(helper_inventory.READ_QUERIES), set(expected_names))
         for canonical_name in helper_inventory.core.platforms.PLATFORMS:
@@ -988,7 +990,7 @@ class PolicyParityTests(unittest.TestCase):
             ALIAS,
             encode_envelope(device, policy),
         )
-        # ROUTER-PORTS r3: the short name of the enrolled IOS port is the same port on both paths.
+        # Both paths resolve the short IOS port name to the enrolled interface.
         proxy_module.Proxy._authorize_tool(
             "ssh_read",
             {

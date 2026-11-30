@@ -1,0 +1,71 @@
+Vdom: root
+
+Managed Switch : S224EPTF00000001 0
+
+flag bit pattern: 0x00000000
+flag bit Mask:    0x00000000
+vlan map: 0-4094
+port-id map: 0-29
+trunk-id map: 0-127
+
+MAC: 00:00:5e:00:53:01	VLAN: 4094 Trunk: _FlInK1_ICL0_(trunk-id 0)
+  Flags: 0x00000cc1 [ hit trunk dynamic src-hit dst-hit ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 100 Trunk: _FlInK1_ICL0_(trunk-id 0)
+  Flags: 0x00000cc1 [ hit trunk dynamic src-hit dst-hit ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4093 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x000104c1 [ hit trunk dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4094 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x00000cc1 [ hit trunk dynamic src-hit dst-hit ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4094 Port: port23(port-id 23)
+  Flags: 0x00010441 [ hit dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4092 Port: internal(port-id 29)
+  Flags: 0x00000030 [ static l3-lookup ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4094 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x000104c1 [ hit trunk dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4093 Port: port16(port-id 16)
+  Flags: 0x00010441 [ hit dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4094 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x000104c1 [ hit trunk dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4092 Trunk: _FlInK1_ICL0_(trunk-id 0)
+  Flags: 0x00000cc1 [ hit trunk dynamic src-hit dst-hit ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 60 Trunk: _FlInK1_ICL0_(trunk-id 0)
+  Flags: 0x00000cc1 [ hit trunk dynamic src-hit dst-hit ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 50 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x000104c1 [ hit trunk dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4092 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x000104c1 [ hit trunk dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 45 Port: port15(port-id 15)
+  Flags: 0x00010441 [ hit dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4094 Port: internal(port-id 29)
+  Flags: 0x00010470 [ static hit l3-lookup src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 45 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x00010cc1 [ hit trunk dynamic src-hit dst-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4094 Trunk: _FlInK1_ICL0_(trunk-id 0)
+  Flags: 0x00010cc1 [ hit trunk dynamic src-hit dst-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 4088 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x000104c1 [ hit trunk dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 100 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x000104c1 [ hit trunk dynamic src-hit native ]
+
+MAC: 00:00:5e:00:53:01	VLAN: 60 Trunk: FGT-TRUNK-B(trunk-id 2)
+  Flags: 0x000104c1 [ hit trunk dynamic src-hit native ]
+
+Total Displayed: 20

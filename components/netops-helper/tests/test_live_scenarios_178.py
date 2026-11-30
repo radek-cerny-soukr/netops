@@ -8,7 +8,7 @@
 3. N1: a device refusal of the IOS/IOS XE/EXOS read is the same ``device-refused`` answer as on EOS/NX-OS, and an
    unverifiable identity is ``config_platform_not_supported``, not ``-32603 Role operation failed``.  Since STARTUP
    (decision of 2026-11-17) an identity that is read but untested is no refusal: the configuration is read and
-   the reply carries ``firmware_support`` with a ``firmware_untested`` warning.
+   the reply carries ``firmware_support`` (since 1.0.14 without a ``firmware_untested`` warning, §54).
 
 End-to-end cases run through the real root ``netops.worker.HelperBridge.call`` -> ``Proxy.request`` -> FastMCP
 ``server.config_read``/``server.config_diff`` -> engine -> ``Proxy.response`` -> the worker (fixture ``env`` of
@@ -30,6 +30,7 @@ import pytest
 
 from netops_helper import configuration, engine, switch_mlag_eos_interfaces
 from netops_helper.config_buffers import ChangedRecords, ContentBuilder, HiddenRecords
+from support.work_count import hard_stop, profile
 
 import test_config_diff_ios_family as family
 from test_config_diff_ios_family import env  # noqa: F401  (pytest fixture, parametrized by platform)
@@ -157,10 +158,14 @@ def test_large_snapshot_with_small_changes_is_fast_and_exact():
     body = [f' ip address 192.0.2.{n % 250} 255.255.255.0' if n % 2 else f'interface Vlan{n}' for n in range(60000)]
     base = _lines('Current configuration : 1 bytes', *body, 'end')
     other = _lines('Current configuration : 2 bytes', *body[:59990], '!', *body[59990:], 'end')
-    started = time.monotonic()
-    assert _diff_text(base, other) == ('--- base\n+++ other\n-Current configuration : 1 bytes\n'
-                                       '+Current configuration : 2 bytes\n+!\n')
-    assert time.monotonic() - started < 60
+    with hard_stop('60000-line diff', 600):  # hard stop only
+        text, work = profile(_diff_text, base, other)
+    assert text == ('--- base\n+++ other\n-Current configuration : 1 bytes\n'
+                    '+Current configuration : 2 bytes\n+!\n')
+    # Counted steps, not seconds: two small edits cost a bounded number of steps per line;
+    # a quadratic comparison would need about 60000 steps per line.
+    print(f'60000-line diff steps={work.steps}')
+    assert work.steps < 100 * len(body), work.steps
 
 
 def test_edit_and_work_limits_refuse_instead_of_running_without_bound(monkeypatch):
@@ -413,14 +418,14 @@ UNTESTED_REAL = {
 
 
 @pytest.mark.parametrize('env', ['cisco_ios', 'extreme_exos'], indirect=True)
-def test_untested_real_identity_is_read_with_a_warning(env):
+def test_untested_real_identity_is_read_without_a_warning(env):
     _identity(env, **UNTESTED_REAL[env['platform']])
     result = _read(env)
     data = result['structuredContent']
     assert result['isError'] is False and data['ok'] is True, result
     assert data['firmware_support']['status'] == 'untested'
-    assert data['warnings'] == [{'code': 'firmware_untested', 'message': data['firmware_support']['message']}]
-    assert json.loads(result['content'][0]['text'])['warnings'] == data['warnings']
+    assert 'firmware_untested' not in [w.get('code') for w in data.get('warnings', ()) if isinstance(w, dict)]
+    assert json.loads(result['content'][0]['text']).get('warnings') == data.get('warnings')
     assert _config_commands(env)
 
 
@@ -444,7 +449,7 @@ def test_unverifiable_identity_is_config_platform_not_supported(env):
 
 
 @pytest.mark.parametrize('env', ['cisco_xe', 'cisco_nxos', 'arista_eos'], indirect=True)
-def test_other_release_of_the_family_is_read_with_a_warning(env):
+def test_other_release_of_the_family_is_read_without_a_warning(env):
     # DERIVED: the tested identity text with another release number (STARTUP: read, untested warning).
     version = env['spec']['identity']['show version']
     release = {'cisco_xe': '17.18.2', 'cisco_nxos': '9.3(12)', 'arista_eos': '4.36.1F'}[env['platform']]
@@ -453,5 +458,5 @@ def test_other_release_of_the_family_is_read_with_a_warning(env):
     _identity(env, **{'show version': version.replace(release, other)})
     data = _read(env)['structuredContent']
     assert data['ok'] is True and data['firmware']['version'] == other, data
-    assert data['firmware_support']['status'] == 'untested' and data['warnings'][0]['code'] == 'firmware_untested'
+    assert data['firmware_support']['status'] == 'untested' and 'firmware_untested' not in [w.get('code') for w in data.get('warnings', ()) if isinstance(w, dict)]
     assert _config_commands(env)

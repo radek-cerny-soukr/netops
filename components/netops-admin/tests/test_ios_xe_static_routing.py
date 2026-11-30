@@ -1,4 +1,4 @@
-"""1.0.12 XE-STATIC-ROUTING (XE-M026 static routes, XE-M027 L3 interfaces) on IOL XE 17.18.2 over real anonymised answers.
+"""Xe static routing (XE-M026 static routes, XE-M027 L3 interfaces) on IOL XE 17.18.2 over real anonymised answers.
 
 The fixtures (fixtures/ios_xe_static_routing) were captured on Cisco IOL XE 17.18.2 in GNS3 by independent CLI sessions of
 the write account and the privilege-1 check account (verification, private measurement record) and anonymised

@@ -1,4 +1,4 @@
-"""1.0.13 A2: a FortiOS simulator for firewall service group, firewall schedule recurring and firewall schedule onetime.
+"""a FortiOS simulator for firewall service group, firewall schedule recurring and firewall schedule onetime.
 
 Built on fake_fortios_tables (the registry simulator of A1-R) with the layout measured on FortiGate-60F 7.6.8
 build3744 (fixtures/fortios_a2/PROVENANCE.md):

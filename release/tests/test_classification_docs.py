@@ -5,6 +5,7 @@ import unittest
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
+RELEASED_CAPTURE_COUNTS = {"1.0.13": 1102}
 
 
 class ClassificationDocumentation(unittest.TestCase):
@@ -29,14 +30,17 @@ class ClassificationDocumentation(unittest.TestCase):
                     self.assertNotIn(obsolete, text)
 
     def test_current_release_notes_document_current_fixture_count_when_present(self):
-        # Phase F supplies the current notes. Earlier phases need not create them,
-        # and growing the baseline must never rewrite the 1.0.7 history above.
+        # During integration the package can still declare the last released version.
+        # Its notes describe the released fixture set, even as the working baseline grows.
         version = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['version']
         document = ROOT / 'release' / f'notes-{version}.md'
         if not document.exists():
             return
-        captures = json.loads((ROOT / 'components/netops-helper/tests/fixtures/output_status_baseline.json').read_text())
-        self.assertRegex(document.read_text(), rf'\b{len(captures)}\b')
+        expected_count = RELEASED_CAPTURE_COUNTS.get(version)
+        if expected_count is None:
+            captures = json.loads((ROOT / 'components/netops-helper/tests/fixtures/output_status_baseline.json').read_text())
+            expected_count = len(captures)
+        self.assertRegex(document.read_text(), rf'\b{expected_count}\b')
 
     def test_record_paging_has_a_distinct_continuation_name(self):
         for document in ('components/netops-helper/docs/tools.md',

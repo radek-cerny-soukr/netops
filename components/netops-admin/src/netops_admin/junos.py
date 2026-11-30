@@ -2,15 +2,14 @@
 with tagged and native VLAN, voice VLAN) and VLANs (create, rename, description, delete) from the set-format
 configuration (show configuration | display set).
 
-Measured on vJunos-switch 26.2R1.7 (ELS, model ex9214; verification, private measurement record; 1.0.12 junos vlan admin,
-private measurement record): the configuration is a flat list of "set..." statements and starts with "set version <release>".
+Measured on vJunos-switch 26.2R1.7 (ELS, model ex9214; private measurement record): the configuration is a flat list of "set..." statements and starts with "set version <release>".
 A description with a space is quoted ("description \"a b\""), without a space it is shown bare. Junos accepts the
 configuration of an interface that does not exist (set interfaces ge-0/0/99 description... is taken without an
 error) and checks a VLAN given by name only at commit time, so the plan relies on the device reads of the execution
 adapter for both. Interfaces are implicit keys: an unconfigured port is not in the configuration at all, its state is
 the default.
 
-1.0.12 junos vlan admin (JP12): a port takes configuration from its own statements, from an interface-range that lists it and from
+A port takes configuration from its own statements, from an interface-range that lists it and from
 configuration groups applied at the top level or at the port. The adapter evaluates these sources itself (the
 execution adapter compares the result with "show configuration interfaces <if> | display inheritance | display set"
 of the device) and edits a VLAN statement of the port where it is configured: in the port, in the interface-range or
@@ -95,14 +94,14 @@ CATEGORIES = {
     "interface": {"description": re.compile(r"^description(?: |$)"), "admin-state": re.compile(r"^disable$"),
                   "speed": re.compile(r"^speed(?: |$)"), "mtu": re.compile(r"^mtu(?: |$)"),
                   "auto-negotiation": re.compile(r"^ether-options (?:no-)?auto-negotiation$")},
-    # 1.0.12 junos port maintenance (J11): the port bounce owns the disable statement of the port only
+    # the port bounce owns the disable statement of the port only
     "port-bounce": {"admin-state": re.compile(r"^disable$")},
     "vlan-membership": {"mode": re.compile(r"^" + re.escape(MODE) + r"(?: |$)"),
                         "members": re.compile(r"^" + re.escape(MEMBERS) + r"(?: |$)"),
                         "native": re.compile(r"^" + NATIVE + r"(?: |$)")},
 }
-# 1.0.12 junos port maintenance: PoE is configured outside the interface (set poe interface <if> disable; J09 table poe, J10 table
-# inline-power of the poe-cycle operation) and the port bounce (J11) has its own action table
+# PoE is configured outside the interface (set poe interface <if> disable; table poe, and table inline-power of the
+# poe-cycle operation) and the port bounce has its own action table
 POE_TABLE = "poe"
 POE_CYCLE_TABLE = "inline-power"
 BOUNCE_TABLE = "port-bounce"
@@ -113,9 +112,11 @@ SPEEDS = ("10m", "100m", "1g", "10g", "auto")
 MTU_RANGE = (256, 9192)
 TRUNK = re.compile(r"^unit [0-9]+ family ethernet-switching interface-mode (?!access$)\S+")
 LAG = re.compile(r"^(?:ether|gigether)-options 802\.3ad(?: |$)")
+MCLAG_ICL = re.compile(r"set (?:multi-chassis|interfaces \S+(?: unit \d+)?) "
+                      r"multi-chassis-protection (?:peer )?\S+ interface (\S+)")
 ROUTED = re.compile(r"^unit [0-9]+ family (?:inet|inet6|mpls|iso)(?: |$)")
 INHERITANCE = re.compile(r"(?:^| )apply-groups(?:-except)?(?: |$)")
-# 1.0.12 junos vlan admin JP17: the longest description Admin writes (the interactive line stays far below the screen width)
+# the longest description Admin writes (the interactive line stays far below the screen width)
 DESCRIPTION_MAX = 240
 TRUNK_ATTRIBUTES = ("trunk-vlans", "native-vlan")
 ACCESS_ATTRIBUTES = ("access-vlan", "voice-vlan")
@@ -821,7 +822,7 @@ def render_delete(profile, key: str) -> list:
 
 
 def text_value(value: str) -> str:
-    """A description Junos stores and shows literally inside double quotes (1.0.12 junos vlan admin JP17, measured): any
+    """A description Junos stores and shows literally inside double quotes (measured): any
     printable character of UTF-8 text, also diacritics, except the double quote and the backslash (Junos escapes
     them), the question mark (CLI help even inside quotes), control and format characters, the no-break space and
     leading or trailing blanks."""
@@ -932,7 +933,7 @@ def render_update(profile, key: str, assign: dict, remove: list) -> list:
     return _session(lines)
 
 
-# ---- tables rendered from the whole state before and after (1.0.12 junos vlan admin) ----
+# ---- tables rendered from the whole state before and after ----
 
 ROUTE_TABLE, IRB_TABLE, VRRP_TABLE = "static-route", "irb", "vrrp"
 G139_TABLES = (ROUTE_TABLE, IRB_TABLE, VRRP_TABLE)
@@ -1096,7 +1097,7 @@ def disruptive(table: str, before, after) -> bool:
     if table in (BOUNCE_TABLE, *POE_TABLES):
         return True
     if table == "interface":
-        # 1.0.12 junos port maintenance (J23): speed, auto-negotiation and MTU restart the link of the port
+        # speed, auto-negotiation and MTU restart the link of the port
         return (after.get("admin-state", "enabled") != before.get("admin-state", "enabled")
                 or any(after.get(name) != before.get(name) for name in LINK_PARAMETERS))
     if table != "vlan-membership":
@@ -1236,7 +1237,7 @@ def _vlan_prechecks(snapshot, op, key, after) -> list:
         if name.casefold() in ("default", "all", "none"):
             raise Rejected(["VLAN name %s is reserved" % name], reason_codes=["vlan_name_reserved"])
         if (current is None or current.attributes["name"] != name) and name in snapshot.vlans:
-            raise Rejected(["VLAN name %s is already used in the configuration" % name])
+            raise Rejected(["VLAN name %s is already used in the configuration" % name], reason_codes=["vlan_in_use"])
     if op == "create":
         return texts
     name = current.attributes["name"]
@@ -1293,7 +1294,7 @@ def snapshot_after(text: str, plan) -> str:
 
 
 AUTONEG = re.compile(r"^set (interfaces \S+) ether-options (?:no-)?auto-negotiation$")
-# 1.0.12 junos port ownership r2: the message selectors "<facility> <severity>" of a remote host: the facilities of "set system syslog host <ip> ?"
+# the message selectors "<facility> <severity>" of a remote host: the facilities of "set system syslog host <ip> ?"
 # (measured, private measurement record); "any" is the severity of all facilities, each other facility has an
 # attribute "severity-<facility>"
 SYSLOG_FACILITIES = ("authorization", "change-log", "conflict-log", "daemon", "dfc", "external", "firewall", "ftp",
@@ -1328,7 +1329,7 @@ def _predict_set(lines, command) -> list:
     return lines if shown in lines else lines + [shown]
 
 
-# ---- 1.0.12 junos static routing: static routes, IRB and IPv4 VRRP on IRB ----
+# ---- static routes, IRB and IPv4 VRRP on IRB ----
 
 ROUTE_ROW = re.compile(r"(routing-options (?:rib (inet6?\.0) )?static route) (\S+)(?: (.*))?")
 IRB_ROW = re.compile(r"interfaces irb unit ([0-9]+)(?: (.*))?")
@@ -1613,7 +1614,7 @@ def l3_prechecks(snapshot, table, key, after):
             raise Rejected(["the target VLAN already has a different L3 interface"], reason_codes=["junos_l3_scope"])
 
 
-# ---- 1.0.12 junos port ownership (J31-J33): NTP servers, syslog hosts, DNS and the host name ----
+# ---- NTP servers, syslog hosts, DNS and the host name ----
 #
 # Measured on vJunos-switch 26.2R1.7 (vJunos-switch, private measurement record): every statement is one display set line,
 # "set system ntp server <ip>" with "prefer" on the same line (no bare line beside it; deleting "prefer" leaves the
@@ -1632,7 +1633,7 @@ NTP_SOURCE = re.compile(r"^set system ntp source-address (\S+)(?: (.*))?$")
 SYSLOG_HOST = re.compile(r"^set system syslog host (\S+)(?: (.*))?$")
 NAME_SERVER = re.compile(r"^set system name-server (\S+)(?: (.*))?$")
 DOMAIN_NAME = re.compile(r"^set system domain-name (\S+)$")
-# 1.0.12 junos port ownership r2: the pattern of the host-name attribute (profiles/junos-system.json); a configured name outside it is
+# the pattern of the host-name attribute (profiles/junos-system.json); a configured name outside it is
 # refused before a change, so the undo of a confirmed change can always return the name read from the device
 HOST_NAME_VALUE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
                              r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
@@ -1820,7 +1821,7 @@ def g145_prechecks(snapshot, table, op, key, after) -> list:
         raise Rejected(["the key must be written as %s, the form Junos shows" % canonical_address(key)])
     if table == SYSLOG_TABLE and after is not None and not any(
             after.get(name) for name in SYSLOG_OWN.values() if name.startswith("severity")):
-        # 1.0.12 junos port ownership r2: a remote host selects its messages by "any <severity>" or "<facility> <severity>"
+        # a remote host selects its messages by "any <severity>" or "<facility> <severity>"
         raise Rejected(["a syslog host %s needs severity or a severity-<facility> (one message selector at least)"
                         % ("create" if op == "create" else "update")])
     return []
@@ -1846,14 +1847,19 @@ def g145_notes(snapshot, table, op, key, before, after) -> list:
 BANNER = re.compile(r"^# commit confirmed will be rolled back in ")
 PROMPT_TAIL = re.compile(r"^\S+@\S+[>#] ?$")
 CONTEXT = re.compile(r"^\[edit(?: [^\]]*)?\]$")
-# 1.0.12 junos port ownership: a value outside its range ("Value 70000 is not within range (0..65535) at '70000'", measured)
+# a value outside its range ("Value 70000 is not within range (0..65535) at '70000'", measured)
 ERROR = re.compile(r"^(?:error:|syntax error|unknown command|missing argument|invalid |ambiguous "
                    r"|value \S+ is not within range)", re.IGNORECASE)
 DISCARD_WARNING = "warning: uncommitted changes will be discarded on exit"
 NOT_FOUND_WARNING = "warning: statement not found"
-# measured on vJunos-switch 26.2R1.7 (bgp-group commit): "warning: requires 'BGP' license" above "commit complete"; the
-# vendor deployment guide (Limitations) says to ignore it, the feature works. Only a commit that completed tolerates it.
-LICENSE_WARNING = re.compile(r"^warning: requires '[^']+' license$")
+# Measured on vJunos-switch 26.2R1.7 without a BGP license (bgp-group commits, 2026-11 and 2026-11-25): a commit that
+# changes BGP answers "warning: requires 'BGP' license" above "commit complete", the change is in effect and the check
+# account reads the group and neighbor back; a commit without a BGP change (the plain confirmation while BGP stays
+# configured) answers only "commit complete". Tolerating the warning rests on that measurement. The vendor note
+# ("License check message might come up. Ignore the license check messages.", vJunos-switch Overview, Limitations,
+# note to the bandwidth license item) covers license check messages of vJunos-switch in general and names no feature.
+# Only this measured row, in a commit that completed, is tolerated; a warning about any other license fails the line.
+LICENSE_WARNING = re.compile(r"^warning: requires 'BGP' license$")
 FOREIGN_EDITORS = "Users currently editing the configuration"
 FOREIGN_CHANGES = "The configuration has been changed but not committed"
 
@@ -2105,14 +2111,18 @@ def vlan_detail(text: str, name: str) -> dict:
     return {"interfaces": ports, "macs": int(count[0])}
 
 
-def lldp_ports(text: str) -> set:
+def lldp_rows(text: str) -> list[str]:
     """Local interfaces with an LLDP neighbor in show lldp neighbors (empty answer: no neighbor)."""
     rows = answer_rows(text)
     if not rows:
-        return set()
+        return []
     if rows[0].split()[:2] != ["Local", "Interface"]:
         raise unreadable("LLDP neighbor list")
-    return {row.split()[0].split(".", 1)[0] for row in rows[1:] if row.split()}
+    return [row.split()[0].split(".", 1)[0] for row in rows[1:] if row.split()]
+
+
+def lldp_ports(text: str) -> set:
+    return set(lldp_rows(text))
 
 
 def learned_macs(text: str, key: str) -> int:
@@ -2134,7 +2144,7 @@ def users(text: str) -> int:
 SESSION_PREFIX = "netops-"
 
 
-# ---- 1.0.12 junos port maintenance: PoE answer and the link of a port ----
+# ---- PoE answer and the link of a port ----
 
 POE_ROW = re.compile(r"^(Administrative status|Operational status)\s*:\s*(\S+)\s*$")
 POE_POWERED = ("on", "powered-up")

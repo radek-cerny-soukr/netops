@@ -19,6 +19,14 @@ FAMILIES = {
 SECTIONS = frozenset({"global", "ip ssh", *FAMILIES.values(), *(" ".join(b) for b in BLOCKS)})
 
 
+def ios_full_privilege(privilege, view):
+    """Recognize a privilege 15 IOS session in root view or privilege-level context."""
+    return bool(
+        re.search(r"(?m)^Current privilege level is 15[ \t]*$", privilege)
+        and re.search(r"""(?mi)^Current view is ['"]?root['"]?[ \t]*$|^No view is active[ \t]*!""", view)
+    )
+
+
 class ParseError(ValueError):
     pass
 

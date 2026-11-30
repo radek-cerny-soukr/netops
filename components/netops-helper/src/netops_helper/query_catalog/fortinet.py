@@ -500,7 +500,7 @@ QUERIES: dict[str, Query] = {
         "List DHCP leases on one enrolled interface, retaining IP/MAC/hostname association; a lease does not prove current client connectivity.",
         high_volume=True,
     ),
-    # 1.0.12 dhcp dns (FP-12): every lease of every DHCP server interface at once; ssh_read adds a normalized `dhcp_leases`
+    # dhcp dns (FP-12): every lease of every DHCP server interface at once; ssh_read adds a normalized `dhcp_leases`
     # object. Measured with a read-only account on FortiGate-60F 7.6.8 build3744 (tests/fixtures/real/fortinet/
     # fortigate60f_7.6.8_g20).
     "dhcp_leases_all": Query(

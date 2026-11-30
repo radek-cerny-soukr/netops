@@ -1,0 +1,15 @@
+______________________________________________________________
+                  SNMP USERS 
+______________________________________________________________
+
+User                Auth      Priv(enforce) Groups              acl_filter          
+____                ____      _____________ ______              __________          
+admin               md5       des(no)       network-admin       
+example-ro           md5       des(no)       network-operator    
+example-admin        md5       des(no)       network-admin       
+______________________________________________________________
+ NOTIFICATION TARGET USERS (configured  for sending V3 Inform) 
+______________________________________________________________
+
+User                          Auth      Priv          
+____                          ____      ____          

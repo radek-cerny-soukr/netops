@@ -103,7 +103,7 @@ def test_rejections(exos_snapshot, fields, fragment):
     rejected(exos_snapshot, fragment, **fields)
 
 
-def test_firmware_is_required_and_an_untested_one_is_planned_with_a_warning(exos_snapshot):
+def test_firmware_is_required_and_an_untested_one_is_planned_without_a_message(exos_snapshot):
     rejected(exos_snapshot, "must state it", firmware=None)
     tested = plan(exos_snapshot)
     assert tested["firmware_support"]["status"] == "tested"
@@ -112,7 +112,7 @@ def test_firmware_is_required_and_an_untested_one_is_planned_with_a_warning(exos
         support = document["firmware_support"]
         assert support["status"] == "untested" and support["device_version"] == firmware
         assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14"]
-        assert "may or may not work as designed and tested" in support["message"]
+        assert support["message"] is None
         assert document["commands"] == tested["commands"] and document["inverse"] == tested["inverse"]
         assert document["plan_sha256"] != tested["plan_sha256"]
 

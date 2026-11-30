@@ -102,3 +102,29 @@ def test_full_retains_controller_observations_and_scoped_groups_order_by_signal(
     full = call('wifi_rogue', {'full': True})['rogue']
     assert full[0]['signal_strength'] == -40
     assert [(w['name'], w['signal_strength']) for w in full[0]['observations'][0]['detected_by_wtp']] == [(w['name'], w['signal_strength']) for w in original['detected_by_wtp']]
+
+
+def test_signal_scope_names_the_source_of_the_published_value():
+    """`signal_scope` follows the value: relevant observers, the controller-wide rogue value, or no value."""
+    from netops_helper import wifi_relevance
+    docs = neighbor_documents()
+    a, b = rest.parse(rest.MONITOR + 'managed_ap', docs['managed_ap'])
+    radio = next(item for item in b['radio'] if item.get('radio_id') == 2)
+    # The context the tool builds for the radio of AP b that serves the client (channel 116, 40 MHz).
+    context = {'ap_id': b.get('serial'), 'ap_ids': [v for v in (b.get('serial'), b.get('name'), b.get('wtp_id')) if v],
+               'band': radio.get('band'), 'radio': 2, 'channel': radio.get('oper_chan'),
+               'channel_width_mhz': radio.get('channel_width_mhz')}
+    rogue, = rest.parse(rest.MONITOR + 'rogue_ap', docs['rogue_ap'])
+    scoped = wifi_relevance.scoped_observation(rogue, 'rogue', [context])
+    assert (scoped['signal_strength'], scoped['signal_scope']) == (-85, 'relevant_observers')
+    # derived(): the same rogue without observer rows; its controller-wide value is published as such.
+    alone = {key: value for key, value in rogue.items() if key != 'detected_by_wtp'}
+    scoped = wifi_relevance.scoped_observation(alone, 'rogue', [context])
+    assert (scoped['signal_strength'], scoped['signal_scope']) == (-40, 'controller_wide')
+    # derived(): an interfering entry heard only by AP a, whose radio does not overlap: no relevant observer
+    # remains, so there is no value and no scope (before, the entry was labelled `relevant_observers`).
+    interfering, = rest.parse(rest.MONITOR + 'interfering_ap', docs['interfering_ap'])
+    interfering = dict(interfering, wtps=[item for item in interfering['wtps'] if item.get('wtp_id') == a.get('wtp_id')])
+    assert interfering['wtps']
+    scoped = wifi_relevance.scoped_observation(interfering, 'interfering', [context])
+    assert scoped['wtps'] == [] and scoped['signal_strength'] is None and scoped['signal_scope'] is None

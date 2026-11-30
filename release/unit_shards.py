@@ -50,7 +50,9 @@ ROOT = Path(globals().get("__file__", "unit_shards.py")).resolve().parents[1]
 TESTS = ROOT / "tests" / "v1"
 
 # Seconds per module, measured one module per container with four modules in
-# parallel on four pinned cores (AMD; GitHub runners were 1.3-2x slower).
+# parallel on four pinned cores. The longest changed modules were remeasured
+# with the branch workflow. The full corpus weight estimates three partitions
+# at their mean measured duration.
 # Only the ratios matter.  A module without a weight gets DEFAULT_WEIGHT;
 # --check refuses weights of modules that no longer exist.
 WEIGHTS = {
@@ -96,7 +98,7 @@ WEIGHTS = {
     "test_config_full_redaction": 1.2,
     "test_config_minimal_real_fortios": 5.1,
     "test_config_semantic_redaction": 2.1,
-    "test_config_sibling_headers": 19.9,
+    "test_config_sibling_headers": 28.0,
     "test_config_unsupported_firmware": 4.9,
     "test_configuration_diagnostics": 3.3,
     "test_configure_exception_boundary": 2.5,
@@ -105,10 +107,11 @@ WEIGHTS = {
     "test_diagnostic_block": 7.0,
     "test_diagnostic_precision": 3.3,
     "test_f3_unreachable_ssh": 18.6,
+    "test_fortiadc_audit_parity": 2.0,
     "test_fortiadc_f1_contract": 2.2,
     "test_fortiadc_live_export": 2.1,
     "test_fortiadc_profile_coverage": 1.7,
-    "test_gateway_operator_inputs": 11.4,
+    "test_gateway_operator_inputs": 17.0,
     "test_health_live_tail": 1.0,
     "test_health_queue_bytes": 1.0,
     "test_healthz": 4.4,
@@ -119,6 +122,7 @@ WEIGHTS = {
     "test_helper_redaction_formats": 3.3,
     "test_helper_status_version": 1.2,
     "test_helper_text_limits": 13.9,
+    "test_history_bridge": 2.0,
     "test_import_read_only": 4.7,
     "test_init_audit_choice": 1.6,
     "test_init_server_name_placeholder": 1.1,
@@ -126,6 +130,7 @@ WEIGHTS = {
     "test_linear_time_parsers": 2.4,
     "test_mcp_argument_guidance": 5.9,
     "test_network_overview_bridge": 4.3,
+    "test_nul_rejection_syslog": 10.0,
     "test_operator_failure_consistency": 3.3,
     "test_operator_faults": 2.5,
     "test_parser_watchdog": 1.1,
@@ -140,16 +145,18 @@ WEIGHTS = {
     "test_proxy_negotiation_diagnostics": 1.3,
     "test_psk_occurrence_labels": 2.6,
     "test_read_admission_permissions": 1.1,
-    "test_redaction_1_0_6_floor": 757.2,
+    "test_redaction_1_0_6_floor": 1006.5,
     "test_redaction_adversarial": 6.0,
     "test_redaction_candidate_contract": 1.2,
-    "test_redaction_candidate_scan": 5.2,
+    "test_redaction_candidate_scan": 17.0,
     "test_redaction_capability": 1.0,
     "test_redaction_fastpath_contract": 0.9,
+    "test_redaction_json_accounts": 10.0,
     "test_redaction_private_keys": 0.9,
     "test_redaction_short_string_contract": 1.3,
     "test_redaction_spans_serialization": 0.7,
-    "test_redaction_window_boundaries": 97.4,
+    "test_redaction_window_boundaries": 138.0,
+    "test_required_nul_rejection": 10.0,
     "test_response_send_deadline": 4.5,
     "test_response_snmp_context": 1.1,
     "test_results": 3.3,
@@ -253,6 +260,15 @@ def parts(members, serial=None):
     return [name for name in members if name not in serial], [name for name in members if name in serial]
 
 
+def ordered_partitions(names, shards, weights):
+    """Balance collected tests by weight, retaining collection order within each shard."""
+    errors, partitions, _ = check(names, shards, weights, parallel=1, serial=())
+    if errors:
+        raise ShardError("; ".join(errors))
+    order = {name: index for index, name in enumerate(names)}
+    return [sorted(partition, key=order.__getitem__) for partition in partitions]
+
+
 def check(names, shards, weights=None, ignore_stale=False, serial=None, parallel=None):
     weights = WEIGHTS if weights is None else weights
     serial = SERIAL_MODULES if serial is None else tuple(serial)
@@ -318,7 +334,7 @@ def main(argv=None):
         partitioned = False
         if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" and REDACTION_FLOOR in names:
             floor_source = Path(args.tests, REDACTION_FLOOR + ".py").read_text(encoding="utf-8")
-            partitioned = "NETOPS_REDACTION_FUZZ_PART" in floor_source
+            partitioned = 'PART = "NETOPS_REDACTION_FUZZ_PART"' in floor_source.splitlines()
             if partitioned:
                 # Branch CI starts one partition in each runner's first slot.
                 # Balance the other modules across the remaining slots.

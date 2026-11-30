@@ -1,4 +1,7 @@
-"""Port bounce (1.0.12 ios port maintenance, IOS-C021) and PoE cycle (IOS-M024) of one Cisco IOS or IOS XE port.
+"""Port bounce and PoE cycle of one Cisco IOS or IOS XE port.
+
+New requests use the shared one-shot journal. The timer-based runner below describes
+the historical operation whose records still need recovery.
 
 Both run as ONE journaled operation through the same admission as apply (target, enrollment, budgets, blocking, audit
 log, notification) and behind the revert timer of Admin (exec_ios: configure terminal revert timer, confirmed with
@@ -24,7 +27,7 @@ from __future__ import annotations
 
 import json
 
-from netops_admin import audit_gate, engine, exec_ios, execute, fortios, ios, prediction
+from netops_admin import audit_gate, endpoint_neighbors, engine, exec_ios, execute, fortios, ios, oneshot, prediction
 from netops_admin.errors import Rejected
 from netops_admin.exos_poe import MARGIN_CODE, MARGIN_REASON, _wait_reads
 from netops_admin.request import parse_request
@@ -32,6 +35,7 @@ from netops_admin.request import parse_request
 BOUNCE = "port-bounce"
 POE = "poe-cycle"
 TABLES = {BOUNCE: ios.BOUNCE_TABLE, POE: ios.POE_CYCLE_TABLE}
+ACTION_CHANGES = {action: {"admin-state": "disabled"} for action in TABLES}
 # not measured on a physical port: the wait for the status disabled after shutdown (the lab node shows it at the first
 # read) and the time until a link is up again after no shutdown
 OFF_WAIT_SECONDS = 10
@@ -94,16 +98,6 @@ def _admissible(runtime, device_name, action, cycle_request):
                        reason_codes=["action_unsupported"])
     if device is not None:
         execute._measured(runtime, device, cycle_request)
-    if device is not None and cycle_seconds(action) + device.confirm_margin_seconds >= exec_ios.timer_seconds(device):
-        raise Rejected(["the %s can take up to %d s and needs confirm_margin_seconds %d s on top, but the revert timer "
-                        "of safeguard_seconds %d covers %d s; set safeguard_seconds of device %s to at least %d"
-                        % (action, cycle_seconds(action), device.confirm_margin_seconds, device.safeguard_seconds,
-                           exec_ios.timer_seconds(device), device.name, required_safeguard_seconds(device, action))],
-                       reason_codes=["safeguard_margin_insufficient"],
-                       reason_details=[{"code": MARGIN_CODE, "cycle_seconds": cycle_seconds(action),
-                                        "confirm_margin_seconds": device.confirm_margin_seconds,
-                                        "available_seconds": int(exec_ios.timer_seconds(device)),
-                                        "required_safeguard_seconds": required_safeguard_seconds(device, action)}])
 
 
 def preview(runtime, device_name: str, action: str, cycle_request) -> dict:
@@ -117,11 +111,9 @@ def preview(runtime, device_name: str, action: str, cycle_request) -> dict:
         raise
     if refused:
         execute._count_rejection(runtime)
-    if result.get("result") in ("ready", "rejected") and "commands" in result:
-        back = (["no shutdown"] if action == BOUNCE else ios.render_poe(result["key"], result["predicted"]["before"])[2:3])
+    if result.get("oneshot"):
         result = dict(result, operation=action, hold_seconds=HOLD_SECONDS,
-                      cycle_commands=list(result["commands"]) + ["configure terminal", "interface %s" % result["key"],
-                                                                  *back, "end"])
+                      cycle_commands=[line for step in result["oneshot"]["steps"] for line in step["commands"]])
     return result
 
 
@@ -163,6 +155,51 @@ def _back(action, before, state) -> bool:
 
 def _shown(state) -> str:
     return state["status"] if "status" in state else "%s/%s" % (state["admin"], state["oper"])
+
+
+def oneshot_plan(profile, key, before):
+    action = profile.action
+    if action == BOUNCE:
+        off, on = (["configure terminal", f"interface {key}", line, "end"]
+                   for line in ("shutdown", "no shutdown"))
+    else:
+        off, on = ios.render_poe(key, {"mode": "never"}), ios.render_poe(key, before)
+    return oneshot.off_on_plan(action, off, on, pause=HOLD_SECONDS, on_seconds=on_wait(action))
+
+
+def _action_off(action, state):
+    return _off(action, state, xe=True)
+
+
+def _action_restored(action, before, state):
+    if not _on(action, before, state, xe=True) or not _back(action, before, state):
+        return False
+    return action == BOUNCE or state["max-milliwatts"] == before["max-milliwatts"]
+
+
+def _action_ready(plan, state):
+    expected = plan["cycle_state"]
+    if plan["oneshot"]["action"] == BOUNCE:
+        return state["status"] in (CONNECTED, "notconnect") and state["status"] == expected["link"]
+    return state["admin"] in ("auto", "static") and state["oper"] == expected["poe"] == POWERED
+
+
+def _action_send(access, commands, spec):
+    oneshot.send(access, commands, spec, mutation_line=2)
+
+
+def _action_link(access, action, port, state):
+    status = state["status"] if action == BOUNCE else exec_ios.link_state(access, port)
+    return endpoint_neighbors.link_flag(status, (CONNECTED,), ("notconnect", DISABLED))
+
+
+# IOS and IOS XE print the remaining hold time of a discovery entry, not its age: the wait needs a link-down or
+# neighbor-loss reading before the return (oneshot.OffOn, endpoint_neighbors.ReturnWatch).
+ONESHOT_DRIVER = oneshot.OffOn(
+    _state, _action_off, _action_restored, _action_ready, _action_send,
+    "Run the approved on step at the console to restore the port.",
+    read_neighbors=exec_ios.port_neighbors, read_link=_action_link,
+)
 
 
 def _observe(runtime, deadline, access, action, port, wanted, seconds):

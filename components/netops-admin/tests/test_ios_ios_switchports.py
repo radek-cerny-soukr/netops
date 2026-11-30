@@ -60,7 +60,7 @@ def test_ios_switchports_profiles_cover_ios_switch_tables():
                                           'native-vlan', 'voice-vlan'}
     vlan = find_profile('ios', 'vlan', FW)
     assert vlan.ops == ('create', 'update', 'delete') or set(vlan.ops) == {'create', 'update', 'delete'}
-    assert 'IOSv 15.9(3)M12' in find_profile('ios', 'interface', FW).rollback_evidence
+    assert 'revert timer' in find_profile('ios', 'interface', FW).rollback_evidence
 
 
 # ---- IOS-C001: occupied port only after an explicit endpoint impact ----

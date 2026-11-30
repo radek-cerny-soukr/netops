@@ -549,7 +549,8 @@ def test_offline_plan_and_verify_print_no_secret(tmp_path, capsys):
     assert "passwd" in outputs[-1]
     assert run("plan", "--platform", "fortios", "--snapshot", clean, "--request", requests["delete"])[0] == cli.EXIT_REJECTED
     assert run("plan", "--platform", "fortios", "--snapshot", broken, "--request", requests["update"])[0] == cli.EXIT_REJECTED
-    assert "snapshot is cut off" in outputs[-1]
+    # the cut-off secret is refused at the input boundary, without any of its text
+    assert "snapshot_secret_unredacted" in outputs[-1]
     assert run("verify", "--plan", tmp_path / "plan.json", "--snapshot", dirty, "--expect", "before")[0] == cli.EXIT_MISMATCH
     assert run("verify", "--plan", tmp_path / "plan.json", "--snapshot", clean, "--expect", "before")[0] == 0
     assert run("plan", "--platform", "exos", "--firmware", FIRMWARE, "--snapshot", exos, "--request", requests["vlan"])[0] == 0

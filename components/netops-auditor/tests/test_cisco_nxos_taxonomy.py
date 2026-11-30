@@ -4,6 +4,7 @@ from contextlib import closing
 from dataclasses import replace
 import json
 from pathlib import Path
+import re
 import sqlite3
 
 from fastmcp import Client
@@ -19,6 +20,8 @@ ALIAS = "cisco_nxos"
 RULES = {rule.id.removeprefix(CATALOG + "."): rule for rule in engine.load_catalog(CATALOG)}
 FIXTURE_RULES = Path(__file__).parent / "fixtures" / "rules"
 BASE = "version 9.3(12) Bios:version\nhostname example\ninterface mgmt0\n  description sample\n"
+BOOT_FOOTER = payload(ALIAS).split(b"\nline vty\n", 1)[1]
+VTY_BLOCK = re.compile(rb"(?m)^line vty[ \t]*\n(?:[ \t]+[^\n]*\n)*")
 PORT = "Ethernet1/1"
 EDGE = {PORT: {"role": "edge"}}
 INTENT = {
@@ -51,9 +54,20 @@ FULL = {
 }
 
 
+def framed(body):
+    if body.endswith(BOOT_FOOTER):
+        return body
+    # Frame the synthetic bodies with the captured ending, retaining any VTY settings.
+    vty = VTY_BLOCK.search(body)
+    if vty is None:
+        return body.rstrip(b"\n") + b"\nline vty\n" + BOOT_FOOTER
+    return body[:vty.start()] + body[vty.end():].rstrip(b"\n") + b"\n" + vty[0] + BOOT_FOOTER
+
+
 def audit(name, body, *, intent=None, full=(), answers=None):
-    transport = Transport(collect.RUNNING, body, answers)
+    transport = Transport(collect.RUNNING, framed(body), answers)
     snapshot, _ = transport.collect(ALIAS)
+    assert snapshot.metadata.complete
     proven = dict.fromkeys(full, platforms.SectionVisibility(platforms.VISIBLE, "verified-profile"))
     metadata = replace(snapshot.metadata, sections={**snapshot.metadata.sections, **proven})
     policy = validate_intent(INTENT.get(name, {}) if intent is None else intent, CATALOG)
@@ -133,10 +147,13 @@ def test_real_admin_ntp_vrf_and_no_local_clock_or_parallel_vrf_removal():
 def test_snmp_user_table_reads_implicit_des_and_effective_auto_user():
     name = "snmp.v3-auth-priv"
     answers = {"show snmp user": b"User Auth Priv(enforce) Groups aclfilter\n"
+                                b"____ ____ _____________ ______ _________\n"
                                 b"sample-auto md5 des(no) network-admin\n"
                                 b"sample-auth sha no network-operator\n"
-                                b"sample-private sha aes-128(yes) network-operator\n"}
-    hits, state = replay(name, "", answers=answers)
+                                b"sample-private sha aes-128(yes) network-operator\n"
+                                b"________________________________________________\n"
+                                b"NOTIFICATION TARGET USERS (configured for sending V3 Inform)\n"}
+    hits, state = replay(name, "", answers=answers, full=("snmp",))
     assert {tuple(h.evidence) for h in hits} == {
         (("count", 1), ("privacy", "des")), (("count", 1), ("privacy", "no-auth-priv"))}
     assert state == (engine.EVALUATED, "")
@@ -154,7 +171,7 @@ def test_missing_auxiliary_leaves_vty_and_snmp_direct_evidence(auxiliary):
     body = ("!Command: show running-config\n" + BASE +
             "line vty\n  exec-timeout 0\n"
             "snmp-server user example-user network-operator auth sha [redacted] priv [redacted]\n")
-    transport = Transport(collect.RUNNING, body.encode(), {"show snmp user": auxiliary})
+    transport = Transport(collect.RUNNING, framed(body.encode()), {"show snmp user": auxiliary})
     snapshot, _ = transport.collect(ALIAS)
     names = ("mgmt.idle-timeout", "snmp.v3-auth-priv")
     hits, states = engine.evaluate(snapshot.metadata.tree, TENANT, DEVICE, tuple(RULES[n] for n in names),
@@ -166,11 +183,12 @@ def test_missing_auxiliary_leaves_vty_and_snmp_direct_evidence(auxiliary):
 def test_real_cli_parser_audit_store_and_mcp(tmp_path, monkeypatch, capsys):
     long_secret = "AuditNXOSCanaryValue"
     short_secret = "~J~"
-    data = payload(ALIAS) + (
-        "\nline vty\n  exec-timeout 0\nfeature telnet\n"
+    extra = (
+        "\nfeature telnet\n"
         "snmp-server community " + long_secret + " group network-operator\n"
         "snmp-server community " + short_secret + " use-acl EXAMPLE\n"
     ).encode()
+    data = payload(ALIAS).replace(b"\nline vty\n", extra + b"line vty\n  exec-timeout 0\n", 1)
     transport = Transport(collect.RUNNING, data)
     transport.install(monkeypatch)
     assert invoke(tmp_path, transport, ALIAS) == cli.EXIT_INCOMPLETE

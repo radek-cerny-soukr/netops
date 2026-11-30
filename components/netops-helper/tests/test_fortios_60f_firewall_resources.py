@@ -304,12 +304,12 @@ def test_scope_of_an_empty_address_and_of_the_interface_any() -> None:
     ("sessions", {"partial": True}, "a session filter by source, destination port or policy"),
     ("sniffer", {"sniffer_filter": "arp"}, "a host, port or ARP sniffer filter or the interface any"),
 ])
-def test_another_identity_runs_the_firewall_resources_parts_with_an_untested_warning(recipe, kwargs, part) -> None:
+def test_another_identity_runs_the_firewall_resources_parts_as_untested(recipe, kwargs, part) -> None:
     named = d.filter_part(recipe, INTERFACE, **kwargs)
     assert named == part
     assert d.firmware_support(SIXTY_F, recipe, filter_part=named)["status"] == "tested"
     other = d.firmware_support(OTHER, recipe, filter_part=named)
-    assert other["status"] == "untested" and part in other["message"]
+    assert other["status"] == "untested" and other["message"] is None
     assert d.filter_part("sniffer", INTERFACE, sniffer_filter="icmp") is None
     assert d.filter_part("sniffer", "any") is not None
 
@@ -579,12 +579,12 @@ def test_finding_4_traffic_logs_of_one_policy_are_filtered_on_the_device(wire, a
     ({"recipe": "logs", "address": "", "log_category": "traffic", "log_subtype": "sdwan"}, False),
 ])
 def test_finding_4_the_proxy_and_the_recipe_take_sdwan_and_a_log_policy(extra, accepted) -> None:
-    g10 = {name: extra.get(name) for name in ("log_category", "log_subtype", "log_action", "policy_id")}
+    log_filters = {name: extra.get(name) for name in ("log_category", "log_subtype", "log_action", "policy_id")}
     if accepted:
         assert _proxy_call(**extra)["recipe"] == "logs"
-        d.validate("logs", extra["address"], INTERFACE, 3, 10, 16000, **g10)
+        d.validate("logs", extra["address"], INTERFACE, 3, 10, 16000, **log_filters)
     else:
         with pytest.raises(proxy.ToolArgumentsError):
             _proxy_call(**extra)
         with pytest.raises(ValueError):
-            d.validate("logs", extra["address"], INTERFACE, 3, 10, 16000, **g10)
+            d.validate("logs", extra["address"], INTERFACE, 3, 10, 16000, **log_filters)

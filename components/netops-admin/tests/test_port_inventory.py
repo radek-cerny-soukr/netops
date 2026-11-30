@@ -7,6 +7,7 @@ import pytest
 from conftest import FIXTURES, request_bytes
 from enrollment_helpers import certify
 from fake_020 import ExosMembership
+from fake_exos import HTTP_OFF_MODULE
 from test_exos_switch_rest import G43Exos
 from test_execute_exos import make_runtime as make_exos_runtime
 from test_operations_020 import request
@@ -126,7 +127,7 @@ class FactoryVlanSwitch(G43Exos):
 
     def snapshot(self):
         accounts = super().snapshot().split("#\n# Module vlan configuration.", 1)[0]
-        return accounts + FACTORY
+        return accounts + HTTP_OFF_MODULE + FACTORY
 
     def answer(self, command):
         if command == exos.QUERY_PORTS:

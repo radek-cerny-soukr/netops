@@ -1,4 +1,4 @@
-"""1.0.12 SWITCH-REST (X14, XP14): ExtremeXOS VLAN rename and a VLAN plan with its ports.
+"""Switch rest (X14, XP14): ExtremeXOS VLAN rename and a VLAN plan with its ports.
 
 Fixtures in fixtures/exos_switch_rest are real answers of X440-G2-12p-10G4 33.7.1.6-patch1-11 (SWITCH-REST lab measurement on a
 test VLAN switch-rest-management/switch-rest-negative tag 3943 and test port 10), anonymised with tests/support/anonymize_fixture.py:

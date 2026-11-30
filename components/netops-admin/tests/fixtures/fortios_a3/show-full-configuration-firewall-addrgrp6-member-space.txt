@@ -1,0 +1,12 @@
+config firewall addrgrp6
+    edit "netops-grp6-space"
+        set type default
+        set category default
+        set uuid 00000000-0000-5000-8000-0000000000a3
+        set fabric-object disable
+        set color 0
+        set comment ''
+        set member "netops net6 a" "netops-net6-b"
+        set exclude disable
+    next
+end

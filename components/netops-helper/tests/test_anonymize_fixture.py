@@ -317,7 +317,8 @@ def _fixture_residuals(root):
 # placeholders of the anonymised FortiGate captures. They name no site; each is listed so that any other name fails.
 SYNTHETIC_NAMES = frozenset((
     "leaf2", "core-sw", "SEP00005E0053B0.example.net", "phone-1", "lab-ios", "lab-xe", "lab-isr", "lab-ios-router",
-    "lab-mx480", "lab-junos", "lab-els", "lab-vc", "FGTEXAMPLE0000000", "FGTEXAMPLE0001111", "FGTEXAMPLE0002222"))
+    "lab-mx480", "lab-junos", "lab-els", "lab-vc", "FGTEXAMPLE0000000", "FGTEXAMPLE0001111", "FGTEXAMPLE0002222",
+    "S224EP0000000001", "S224EP0000000003"))
 NAME_FINDINGS = ("name ", "SysName ", "System Name ", "Hostname ", "IOS hostname ", "Device ID ", "FQDN ", "prompt ")
 
 

@@ -1,1 +1,1 @@
-diagnose server-load-balance session filter 'vs-name LAB_VS_SMTP  source-ip 192.0.2.100'
+diagnose server-load-balance session filter 'vs-name LAP_VS_CHAR  source-ip 192.0.2.100'

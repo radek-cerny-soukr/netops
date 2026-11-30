@@ -37,7 +37,7 @@ def configure(tmp_path, monkeypatch, devices, outputs, *, virtual=False, late=Fa
         install(monkeypatch, clock)
     code = '''
 import json, threading, time
-from contextlib import nullcontext
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from netops_helper import engine, locate
@@ -85,12 +85,20 @@ def transport(address, port, login, credential, hostkey, command, **kwargs):
     return engine.core_ssh.Result(0, text.encode(), '', '', '')
 engine.core_ssh.run_command = transport
 
+@contextmanager
 def fortinet_session(device, credential, **kwargs):
     def run(command, **options):
         result = transport(device.address, device.port, credential.login, credential, None, command)
         return engine.core_session.FortinetResult(result.rc, result.stdout, result.said,
                                                   result.started_at, result.finished_at)
-    return nullcontext(SimpleNamespace(run=run))
+    trace = Path(wire).with_suffix(".sessions")
+    with trace.open("a") as handle:
+        print("connect", file=handle)
+    try:
+        yield SimpleNamespace(run=run)
+    finally:
+        with trace.open("a") as handle:
+            print("close", file=handle)
 engine.core_session.fortinet_session = fortinet_session
 ''' % ({item['address']: outputs[item['name']] for item in devices}, str(wire), KNOWN_HOSTS_LINE,
        str(tmp_path / 'lanes'), worker_source(clock) if virtual else '', capture_seconds, virtual, late, late, virtual, virtual, virtual)

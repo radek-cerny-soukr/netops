@@ -83,6 +83,9 @@ def targeted(body, command):
             if b"\n    set " + item.split()[0] + b" " not in block
         )
         block = block[:-4] + fields + b"end\n"
+    elif not block and section in (b"user radius", b"user tacacs+", b"user ldap"):
+        # FortiOS 7.6.8 frames an empty AAA server table (fortios-taxonomy/ldap-empty-full.conf).
+        block = b"config " + section + b"\nend\n"
     return block
 
 

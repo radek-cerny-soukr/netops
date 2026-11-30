@@ -114,7 +114,10 @@ def scoped_observation(row, kind, contexts):
     result[key] = observers
     signal = observation_signal(result, kind, contexts)
     result["signal_strength"] = signal if signal > -151 else None
-    result["signal_scope"] = "relevant_observers" if row.get(key) else "controller_wide"
+    # The scope names the source of the published value: the relevant observers that remain after the
+    # spectral selection, else the controller-wide row value of a rogue entry; no value has no scope.
+    result["signal_scope"] = (None if signal <= -151 else "relevant_observers" if observers
+                              else "controller_wide")
     result["signal_observers"] = sorted({w.get("name") or w.get("serial") or w.get("wtp_id") for w in observers
         if w.get("signal_strength", w.get("signal")) == signal
         and (w.get("name") or w.get("serial") or w.get("wtp_id"))})

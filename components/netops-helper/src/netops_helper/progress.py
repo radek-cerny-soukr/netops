@@ -12,7 +12,8 @@ from contextvars import ContextVar
 from typing import Any, Awaitable, Callable
 
 # Upper bounds for triage progress and default reservations when there is no target-specific plan.
-TRIAGE_READS = {"triage_health": 10, "triage_routing": 5, "triage_vpn": 6, "triage_slb": 21, "network_overview": 30}
+TRIAGE_READS = {"triage_health": 10, "triage_routing": 5, "triage_vpn": 6, "triage_slb": 21, "network_overview": 30,
+                "history_capture": 16, "topology": 10}
 
 Report = Callable[[int, int, str], None]
 Sink = Callable[[int, int, str], Awaitable[Any]]

@@ -1,4 +1,4 @@
-"""1.0.12 IOS-ACCESS-CONTROL (IOS-M028 ACL rules, IOS-M029 ACL attachments) on IOSv 15.9(3)M12 and IOL XE 17.18.2 over real answers.
+"""Ios access control (IOS-M028 ACL rules, IOS-M029 ACL attachments) on IOSv 15.9(3)M12 and IOL XE 17.18.2 over real answers.
 
 The fixtures (fixtures/ios_ios_access_control, PROVENANCE.md) were captured on Cisco IOSv 15.9(3)M12 and Cisco IOL XE 17.18.2 in GNS3. Independent CLI sessions used a write account (privilege 15) and a check account (privilege 1). The raw measurements are private. The Helper anonymizer (tests/support/anonymize_fixture.py) processed the public captures. G64Ios
 (fake_ios_acl.py) is FakeIos with that running configuration; test_the_fake_reproduces_the_measured_states compares its
@@ -466,11 +466,12 @@ def test_the_name_is_looked_up_exactly_and_other_uses_are_found():
     assert ios_acl.references(ios.load(vty, FW[node]), "ipv6:" + V4)[1] == []
 
 
-def test_a_netestovana_version_is_a_warning_and_never_a_block():
+def test_an_untested_version_is_never_a_block():
     text = measured("iosv", "acls")
     p = engine.build_plan("ios", text.encode(), acl_req("update", V4, "10 permit ip any any"), firmware="15.9(3)M13")
     assert p["firmware"] == "15.9(3)M13"
-    assert p["firmware_support"]["status"] == "untested" and "15.9(3)M13" in p["firmware_support"]["message"]
+    assert p["firmware_support"]["status"] == "untested" and p["firmware_support"]["device_version"] == "15.9(3)M13"
+    assert p["firmware_support"]["message"] is None
     tested = engine.build_plan("ios", text.encode(), acl_req("update", V4, "10 permit ip any any"), firmware=FW["iosv"])
     assert tested["firmware_support"]["status"] == "tested"
 

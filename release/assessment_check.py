@@ -1,22 +1,54 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+PLATFORM = re.compile(r"[a-z0-9]+/[a-z0-9_]+")
+ARCHITECTURE = re.compile(r"[a-z0-9_]+")
 
-def load_assessments(released_path=None):
-    """Overlay released assessments with current repository records by CVE, package, version and type."""
+
+def unique_json_object(pairs):
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("duplicate JSON key in vulnerability assessments")
+        result[name] = value
+    return result
+
+
+def applies_to_image(record, image):
+    if "image_digests" not in record:
+        return "requires" not in record
+    scope = record["image_digests"]
+    if (not isinstance(scope, dict) or not scope or any(
+            not PLATFORM.fullmatch(platform) or not isinstance(digests, list) or not digests or
+            any(not isinstance(digest, str) or not DIGEST.fullmatch(digest) for digest in digests)
+            for platform, digests in scope.items())):
+        raise ValueError("image_digests must map platforms to nonempty lists of SHA-256 digests")
+    if "requires" in record and record["requires"] != "nul-rejection":
+        return False
+    return (isinstance(image, dict) and isinstance(image.get("platform"), str)
+            and image.get("digest") in scope.get(image["platform"], []))
+
+
+def load_assessments(released_path=None, *, image=None):
+    """Resolve record precedence by finding identity, then enforce applicability."""
     repository_path = Path(__file__).resolve().with_name("vulnerability-assessments.json")
-    merged = {}
-    paths = ([Path(released_path)] if released_path else []) + [repository_path]
-    for path in paths:
+    historical_path = repository_path.with_name("historical-vulnerability-assessments.json")
+    released, historical, repository = {}, {}, {}
+    sources = [(historical_path, historical), (repository_path, repository)]
+    if released_path:
+        sources.insert(0, (Path(released_path), released))
+    for path, assessments in sources:
         try:
             with path.open(encoding="utf-8") as stream:
-                records = json.load(stream)
+                records = json.load(stream, object_pairs_hook=unique_json_object)
         except FileNotFoundError:
             if path != repository_path:
-                continue  # Daily scans can run without a released assessment asset.
+                continue
             raise
         if not isinstance(records, list) or any(
             not isinstance(item, dict) or any(
@@ -26,24 +58,105 @@ def load_assessments(released_path=None):
         ):
             raise ValueError("assessments must be a list of records with id, package, version and type: " + str(path))
         for item in records:
-            merged[item["id"], item["package"], item["version"], item["type"]] = item
-    return list(merged.values())
+            identity = item["id"], item["package"], item["version"], item["type"]
+            if assessments is historical:
+                if "image_digests" not in item:
+                    raise ValueError("historical assessments require image_digests")
+                assessments.setdefault(identity, None)
+                if applies_to_image(item, image):
+                    assessments[identity] = item
+            else:
+                assessments[identity] = item if applies_to_image(item, image) else None
+    for identity, record in historical.items():
+        current = repository.get(identity)
+        if current is None or (record is not None and binding_problem(current, image)):
+            repository[identity] = record
+    # A repository identity without a matching record still supersedes the release asset.
+    released.update(repository)
+    return [item for item in released.values() if item is not None]
 
 
-def check(gate, assessments):
+def gate_image(gate, digest=None, architecture=None):
+    """Digest and architecture of the scanned image, from the image record that scan_gate took from the scan.
+
+    The arguments only fill a value that the record lacks; a different value is an error (ValueError), so that no
+    argument can replace the identity of the image that was actually scanned."""
+    image = gate.get("image") if isinstance(gate.get("image"), dict) else {}
+    if image.get("conflict"):
+        raise ValueError("the gate result has a conflicting image identity: %s" % image["conflict"])
+    found = {}
+    for field, given, pattern in (("digest", digest, DIGEST), ("architecture", architecture, ARCHITECTURE)):
+        recorded = image.get(field) if isinstance(image.get(field), str) and pattern.fullmatch(image[field]) else None
+        if given is not None and not pattern.fullmatch(given):
+            raise ValueError("--%s %r is not valid" % ("image-digest" if field == "digest" else field, given))
+        if recorded and given and given != recorded:
+            raise ValueError("the scanned image has %s %s, not %s; the argument cannot override the scan"
+                             % (field, recorded, given))
+        found[field] = recorded or given
+    platform = image.get("platform")
+    if isinstance(platform, str) and PLATFORM.fullmatch(platform):
+        arch = platform.split("/")[1]
+        if found["architecture"] and arch != found["architecture"]:
+            raise ValueError("the scanned image platform %s conflicts with architecture %s" % (platform, found["architecture"]))
+        found["architecture"] = arch
+        if found["digest"] == image.get("digest") and found["digest"]:
+            found["platform"] = platform
+    return found
+
+
+def binding_problem(item, image):
+    """None when an assessment applies to the scanned image, else why not.
+
+    An assessment with ``image_bindings`` was made on specific images, for example by a probe of one digest; it
+    covers a finding only on an image of the same architecture and digest. Without the field it is not bound."""
+    if "image_bindings" not in item:
+        return None
+    bindings = item["image_bindings"]
+    if not isinstance(bindings, list) or not bindings or not all(
+            isinstance(b, dict) and isinstance(b.get("digest"), str) and DIGEST.fullmatch(b["digest"])
+            and isinstance(b.get("architecture"), str) and ARCHITECTURE.fullmatch(b["architecture"]) for b in bindings):
+        return "image_bindings must be a nonempty list of {architecture, digest sha256:<64 hex>}"
+    bound = ", ".join("linux/%s %s" % (b["architecture"], b["digest"]) for b in bindings)
+    image = image or {}
+    digest = image.get("digest")
+    architecture = image.get("architecture")
+    if not architecture and image.get("platform"):
+        architecture = image["platform"].split("/")[-1]
+    if not digest or not architecture:
+        return "the assessment is bound to %s, but the scan result names no image digest and architecture" % bound
+    if not any(b["architecture"] == architecture and b["digest"] == digest for b in bindings):
+        return "the assessment is bound to %s, not to the scanned linux/%s %s; repeat the evidence on this image " \
+               "and add its binding" % (bound, architecture, digest)
+    return None
+
+
+def check(gate, assessments, image=None):
     status = gate.get("status")
     if status == "pass":
         return 0, "no finding needs an assessment"
     if status != "needs-assessment":
         return 1, "gate status %s" % status
+    image = image or gate_image(gate)
     key = lambda item: (item.get("id"), item.get("package"), item.get("version"), item.get("type"))
-    covered = {key(item) for item in assessments if item.get("exploitable") is False
-               and isinstance(item.get("reasoning"), str) and item["reasoning"].strip()
-               and isinstance(item.get("evidence"), str) and item["evidence"].strip()}
-    missing = sorted({"|".join(str(part) for part in key(entry)) for entry in gate.get("assessment_required", [])
-                      if key(entry) not in covered})
-    if missing:
-        return 1, "not covered by the merged assessments: " + ", ".join(missing)
+    valid = [item for item in assessments if item.get("exploitable") is False
+             and isinstance(item.get("reasoning"), str) and item["reasoning"].strip()
+             and isinstance(item.get("evidence"), str) and item["evidence"].strip()]
+    covered, unbound = set(), {}
+    for item in valid:
+        problem = binding_problem(item, image)
+        if problem is None:
+            covered.add(key(item))
+        else:
+            unbound[key(item)] = problem
+    label = lambda entry: "|".join(str(part) for part in key(entry))
+    required = gate.get("assessment_required", [])
+    missing = sorted({label(entry) for entry in required if key(entry) not in covered and key(entry) not in unbound})
+    mismatched = sorted({"%s (%s)" % (label(entry), unbound[key(entry)]) for entry in required
+                         if key(entry) not in covered and key(entry) in unbound})
+    if missing or mismatched:
+        parts = (["not covered by the merged assessments: " + ", ".join(missing)] if missing else []) + \
+                (["assessment does not apply to this image: " + "; ".join(mismatched)] if mismatched else [])
+        return 1, "; ".join(parts)
     return 0, "every finding is covered by the merged assessments"
 
 
@@ -51,12 +164,17 @@ def main():
     parser = argparse.ArgumentParser(description="Compare a scan gate result with released and current repository assessments")
     parser.add_argument("gate")
     parser.add_argument("--assessments", help="Optional release asset; repository assessments take precedence")
+    parser.add_argument("--image-digest", help="digest of the scanned platform image, only when the gate result names none")
+    parser.add_argument("--architecture", help="architecture of the scanned image, only when the gate result names none")
     args = parser.parse_args()
     try:
         with open(args.gate, encoding="utf-8") as stream:
             gate = json.load(stream)
-        assessments = load_assessments(args.assessments)
-        rc, message = check(gate, assessments)
+        if not isinstance(gate, dict):
+            raise ValueError("the gate result is not a JSON object")
+        image = gate_image(gate, args.image_digest, args.architecture)
+        assessments = load_assessments(args.assessments, image=image)
+        rc, message = check(gate, assessments, image)
     except (OSError, ValueError) as error:
         rc, message = 2, "%s: %s" % (type(error).__name__, error)
     print("assessment_check=%s %s" % ("ok" if rc == 0 else "failed", message))

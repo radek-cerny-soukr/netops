@@ -1,4 +1,4 @@
-"""1.0.10 B4c: plan_sha256 binds a profile plan to its target (device alias, platform, firmware)."""
+"""plan_sha256 binds a profile plan to its target (device alias, platform, firmware)."""
 from __future__ import annotations
 
 import dataclasses

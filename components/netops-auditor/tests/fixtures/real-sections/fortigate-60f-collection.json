@@ -1,0 +1,189 @@
+{
+ "what": "One Auditor SSH collection of a FortiGate 60F, read in one held session opened with 120 s, 120 s idle and 16 MiB, so the measurement was not bounded by the collector defaults. Sizes are the answers the collector kept; max_gap_s is the longest wait for the next received chunk of a command, including the first one. The unqualified show full-configuration was read afterwards in the same session as the upper bound of a configuration dump; its content was not kept.",
+ "measured_utc": "2026-11-25T03:13:11Z",
+ "device": "FortiGate 60F",
+ "collection": {
+  "seconds": 8.636,
+  "bytes": 759611,
+  "snapshot_bytes": 644174,
+  "snapshot_lines": 25944,
+  "commands": 27,
+  "max_gap_s": 0.589
+ },
+ "show_full_configuration": {
+  "bytes": 1416988,
+  "lines": 49059,
+  "seconds": 3.549,
+  "max_gap_s": 0.426
+ },
+ "commands": [
+  {
+   "command": "get system status",
+   "output_bytes": 1305,
+   "seconds": 0.48,
+   "max_gap_s": 0.135
+  },
+  {
+   "command": "get system console",
+   "output_bytes": 93,
+   "seconds": 0.145,
+   "max_gap_s": 0.122
+  },
+  {
+   "command": "show",
+   "output_bytes": 644174,
+   "seconds": 3.259,
+   "max_gap_s": 0.589
+  },
+  {
+   "command": "show system admin",
+   "output_bytes": 541,
+   "seconds": 0.158,
+   "max_gap_s": 0.137
+  },
+  {
+   "command": "show log syslogd setting",
+   "output_bytes": 32,
+   "seconds": 0.159,
+   "max_gap_s": 0.137
+  },
+  {
+   "command": "show full-configuration system admin",
+   "output_bytes": 1491,
+   "seconds": 0.164,
+   "max_gap_s": 0.133
+  },
+  {
+   "command": "show full-configuration system global",
+   "output_bytes": 7865,
+   "seconds": 0.159,
+   "max_gap_s": 0.125
+  },
+  {
+   "command": "show full-configuration system interface",
+   "output_bytes": 77731,
+   "seconds": 0.799,
+   "max_gap_s": 0.125
+  },
+  {
+   "command": "show full-configuration system snmp sysinfo",
+   "output_bytes": 422,
+   "seconds": 0.154,
+   "max_gap_s": 0.127
+  },
+  {
+   "command": "show full-configuration system snmp user",
+   "output_bytes": 29,
+   "seconds": 0.16,
+   "max_gap_s": 0.131
+  },
+  {
+   "command": "show full-configuration system ntp",
+   "output_bytes": 241,
+   "seconds": 0.16,
+   "max_gap_s": 0.129
+  },
+  {
+   "command": "show full-configuration user group",
+   "output_bytes": 313,
+   "seconds": 0.16,
+   "max_gap_s": 0.131
+  },
+  {
+   "command": "show full-configuration user radius",
+   "output_bytes": 24,
+   "seconds": 0.16,
+   "max_gap_s": 0.132
+  },
+  {
+   "command": "show full-configuration user tacacs+",
+   "output_bytes": 25,
+   "seconds": 0.159,
+   "max_gap_s": 0.131
+  },
+  {
+   "command": "show full-configuration system accprofile",
+   "output_bytes": 2856,
+   "seconds": 0.16,
+   "max_gap_s": 0.122
+  },
+  {
+   "command": "show full-configuration system api-user",
+   "output_bytes": 28,
+   "seconds": 0.16,
+   "max_gap_s": 0.136
+  },
+  {
+   "command": "show full-configuration system automation-action",
+   "output_bytes": 8599,
+   "seconds": 0.161,
+   "max_gap_s": 0.128
+  },
+  {
+   "command": "show full-configuration system automation-trigger",
+   "output_bytes": 5533,
+   "seconds": 0.161,
+   "max_gap_s": 0.124
+  },
+  {
+   "command": "show full-configuration system automation-stitch",
+   "output_bytes": 6763,
+   "seconds": 0.161,
+   "max_gap_s": 0.128
+  },
+  {
+   "command": "show full-configuration log syslogd setting",
+   "output_bytes": 76,
+   "seconds": 0.158,
+   "max_gap_s": 0.135
+  },
+  {
+   "command": "show full-configuration log syslogd filter",
+   "output_bytes": 309,
+   "seconds": 0.16,
+   "max_gap_s": 0.134
+  },
+  {
+   "command": "show full-configuration log syslogd2 setting",
+   "output_bytes": 77,
+   "seconds": 0.162,
+   "max_gap_s": 0.137
+  },
+  {
+   "command": "show full-configuration log syslogd2 filter",
+   "output_bytes": 310,
+   "seconds": 0.161,
+   "max_gap_s": 0.134
+  },
+  {
+   "command": "show full-configuration log syslogd3 setting",
+   "output_bytes": 77,
+   "seconds": 0.161,
+   "max_gap_s": 0.136
+  },
+  {
+   "command": "show full-configuration log syslogd3 filter",
+   "output_bytes": 310,
+   "seconds": 0.161,
+   "max_gap_s": 0.135
+  },
+  {
+   "command": "show full-configuration log syslogd4 setting",
+   "output_bytes": 77,
+   "seconds": 0.158,
+   "max_gap_s": 0.132
+  },
+  {
+   "command": "show full-configuration log syslogd4 filter",
+   "output_bytes": 310,
+   "seconds": 0.159,
+   "max_gap_s": 0.134
+  },
+  {
+   "command": "show full-configuration",
+   "output_bytes": 1416988,
+   "seconds": 3.549,
+   "max_gap_s": 0.426
+  }
+ ]
+}

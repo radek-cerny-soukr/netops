@@ -3,10 +3,12 @@ from pathlib import Path
 import runpy
 import random
 import threading
-import time
 import unittest
+from unittest.mock import patch
 
 from netops_helper import sanitize
+
+from loop_handoff import WAIT, Windows
 
 SEED = 20261015
 FRAGMENTS = ("password", "Password", "PASSWD", "token", "api token", "api_key", "apikey", "access-token",
@@ -86,37 +88,37 @@ class AssignedSecrets(unittest.TestCase):
                 self.assertEqual(actual, expected, text)
 
     def test_a_large_secret_free_capture_does_not_hold_the_interpreter_lock(self):
+        # Nothing is timed: both assigned rules look for labels in bounded windows (one window
+        # holds the interpreter lock at a time), and the main thread runs while the worker is
+        # half way through the first rule. The waits are stops against a hang, not budgets.
         value = " " * (16 * 1024 * 1024)
-        done = threading.Event()
-        result, errors = [], []
+        middle = len(value) // sanitize.LABEL_CHUNK // 2
+        asked, answer = threading.Event(), threading.Event()
+        result, errors, answers = [], [], []
+        def during(count):
+            if count == middle:
+                asked.set()
+                answers.append(answer.wait(WAIT))
+        scans = Windows(sanitize.SECRET_LABEL, during)
         def work():
             try:
                 result.append(sanitize.redact(value))
             except BaseException as error:
                 errors.append(error)
-            finally:
-                done.set()
-        gaps, cpu_gaps = [], []
-        last, last_cpu = time.monotonic(), time.process_time()
-        deadline = last + 300
-        threading.Thread(target=work, daemon=True).start()
-        while not done.wait(0.01):
-            now, now_cpu = time.monotonic(), time.process_time()
-            gaps.append(now - last)
-            cpu_gaps.append(now_cpu - last_cpu)
-            last, last_cpu = now, now_cpu
-            self.assertLess(now, deadline, "redaction diagnostic exceeded 300 seconds")
-        gaps.append(time.monotonic() - last)
-        cpu_gaps.append(time.process_time() - last_cpu)
+        with patch.object(sanitize, "SECRET_LABEL", scans):
+            worker = threading.Thread(target=work, daemon=True)
+            worker.start()
+            self.assertTrue(asked.wait(WAIT), "the worker did not reach the middle of the label search")
+            answer.set()  # the main thread runs while the worker waits in the middle of its scan
+            worker.join(WAIT)
+            self.assertFalse(worker.is_alive(), "redaction did not finish")
         self.assertFalse(errors, errors)
         self.assertEqual(result, [value])
-        wall = sum(gaps)
-        stall_share = max(gaps) / wall
-        print("ASSIGNED_SECRETS_GIL=" + json.dumps({"wall": wall, "samples": len(gaps), "max_gap": max(gaps),
-            "max_cpu_gap": max(cpu_gaps), "stall_share": stall_share}), flush=True)
-        self.assertGreaterEqual(len(gaps), 5)
-        self.assertLess(stall_share, 0.5, max(gaps))
-        self.assertLess(max(cpu_gaps), 20.0, max(cpu_gaps))  # reserve for a slow or loaded runner; the stall share above is the relative check
+        self.assertEqual(answers, [True])
+        print("ASSIGNED_SECRETS_WINDOWS=" + json.dumps({"bytes": len(value), "windows": len(scans.windows),
+            "largest_window": max(end - start for start, end in scans.windows)}), flush=True)
+        # Bound the lock held by one search independently of the scanner's configuration.
+        scans.check(self, len(value), 256 * 1024, 64, passes=2)
 
 
 if __name__ == "__main__":

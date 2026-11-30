@@ -17,7 +17,7 @@ from test_fortiadc_adc_pool_members import (DNS, MEMBER, POOL, POOL_KEY, RS, SMT
 R2 = Path(__file__).with_name("fixtures") / "fortiadc_adc_pool_members" / "r2"
 SCHEDULE_CAPTURES = (Path(__file__).resolve().parents[2] / "netops-helper" / "tests" / "fixtures" /
                      "real" / "fortiadc" / "fortiadc-kvm_7.6.7_schedule_20261114")
-HTTPS = "LAB_VS_HTTPS"
+HTTPS = "LAP_VS_BRAVO"
 CR = "show full-configuration load-balance content-routing "
 SP = "show full-configuration load-balance schedule-pool "
 
@@ -37,7 +37,7 @@ def block(text, name):
 
 
 def with_https(replacement):
-    # derived: the measured virtual-server listing with the LAB_VS_HTTPS block replaced
+    # derived: the measured virtual-server listing with the LAP_VS_BRAVO block replaced
     listing = measured("show_load-balance_virtual-server.txt")
     start, end = block(listing, HTTPS)
     return listing[:start] + replacement + listing[end:]
@@ -49,7 +49,7 @@ def content_routing_block():
     return text[start:end]
 
 
-SCHEDULE_BLOCK = ('  edit "LAB_VS_HTTPS"\n    set type l7-load-balance\n    set schedule-list enable\n'
+SCHEDULE_BLOCK = ('  edit "LAP_VS_BRAVO"\n    set type l7-load-balance\n    set schedule-list enable\n'
                   '    set schedule-pool-list netops-173-sp-a \n    set load-balance-method LB_METHOD_ROUND_ROBIN\n'
                   '  next')
 
@@ -109,7 +109,7 @@ def test_r2_real_server_that_is_the_only_healthy_member_is_refused_as_an_outage(
     ({VS: [SMTP]}, SMTP),
     ({VS: [DNS.lower()]}, DNS),
     ({"load-balance pool": [POOL]}, POOL),
-    ({MEMBER: ["LAB_POOL_DNS:13"]}, "LAB_POOL_DNS:13"),
+    ({MEMBER: ["LAP_POOL_ALF:13"]}, "LAP_POOL_ALF:13"),
 ])
 @pytest.mark.parametrize("changes", [{"status": "maintain"}, {"ip": "192.0.2.12"}])
 def test_r2_real_server_change_refuses_a_protected_virtual_server_pool_or_member(tmp_path, protected, named, changes):
@@ -171,7 +171,7 @@ def test_r2_unrelated_content_routing_virtual_server_does_not_refuse_the_real_se
 
 
 def test_r2_unrelated_schedule_virtual_server_does_not_refuse_the_real_server(tmp_path):
-    # derived: the virtual server of the schedule capture renamed to LAB_VS_HTTPS ("no rs for this vs")
+    # derived: the virtual server of the schedule capture renamed to LAP_VS_BRAVO ("no rs for this vs")
     stat = r2("vs_stat_schedule_exec.txt").replace("netops-173-vs", HTTPS)
     wire = dynamic(SCHEDULE_BLOCK, {SP + "netops-173-sp-a": r2("schedule_pool_sp_a_full.txt")}, stat)
     result = execute.preview(make_runtime(tmp_path, wire), "adc",
@@ -184,13 +184,13 @@ def test_r2_unrelated_schedule_virtual_server_does_not_refuse_the_real_server(tm
 def test_r2_related_or_unreadable_dynamic_virtual_server_still_refuses(tmp_path, case):
     answers, stat = dict(CR_ANSWERS), r2("vs-stat-cr.out")
     if case == "related-entry":  # derived: the second entry names the pool of the target
-        answers[CR + "NETOPS_TEST_CR2"] = answers[CR + "NETOPS_TEST_CR2"].replace("POOL_APP", "LAB_POOL_DNS")
-    elif case == "related-stored-pool":  # derived: vs_stat names the stored pool LAB_POOL_SMTP
+        answers[CR + "NETOPS_TEST_CR2"] = answers[CR + "NETOPS_TEST_CR2"].replace("POOL_APP", "LAP_POOL_ALF")
+    elif case == "related-stored-pool":  # derived: vs_stat names the stored pool LAP_POOL_CHAR
         stat = stat.replace("real-server-pool: POOL_APP", "real-server-pool: " + POOL)
     elif case == "missing-entry":
         answers[CR + "NETOPS_TEST_CR2"] = r2("cr-missing.out")
     else:
-        stat = measured("diagnose_vs_stat_LAB_VS_SMTP.stderr.txt")
+        stat = measured("diagnose_vs_stat_LAP_VS_CHAR.stderr.txt")
     wire = dynamic(content_routing_block(), answers, stat)
     result = execute.preview(make_runtime(tmp_path, wire), "adc",
                              request(table=RS, key=TARGET, changes={"status": "maintain"}))

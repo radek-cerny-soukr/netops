@@ -1,0 +1,16 @@
+{
+  "schema": "netops-acceptance-token-output/1",
+  "summary": {
+    "PASS": 1
+  },
+  "checks": [
+    {
+      "check": "token-output-bytes",
+      "spec": "F14",
+      "status": "PASS",
+      "detail": "Exact token bytes absent from all captured outputs; explicitly allowed empty captures: 1"
+    }
+  ],
+  "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+  "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
+}

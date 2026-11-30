@@ -27,6 +27,47 @@ class ToolFailures(unittest.TestCase):
         self.assertTrue(tool_failed("admin", "admin_status", self.result(result="unknown-operation")))
         self.assertFalse(tool_failed("admin", "admin_status", self.result(result="rejected", status="finished")))
 
+    def test_admin_changeset_tools_and_secret_remove_results(self):
+        # Admin 1.0.14 slots (A-REG): and
+        for tool in ("admin_changeset_preview", "admin_changeset_undo_preview"):
+            self.assertFalse(tool_failed("admin", tool, self.result(result="ready")))
+            self.assertTrue(tool_failed("admin", tool, self.result(result="rejected")))
+        self.assertFalse(tool_failed("admin", "admin_changeset_apply", self.result(result="confirmed",
+                                                                                     record_persisted=True)))
+        for outcome in ("rejected", "unknown", "reverted", "revert-failed"):
+            self.assertTrue(tool_failed("admin", "admin_changeset_apply", self.result(result=outcome)))
+        self.assertFalse(tool_failed("admin", "admin_changeset_undo", self.result(result="reverted")))
+        for outcome in ("rejected", "unknown", "revert-failed", "confirmed", None):
+            self.assertTrue(tool_failed("admin", "admin_changeset_undo", self.result(result=outcome)))
+        # a changeset record that could not be persisted is unknown whatever its result says
+        for tool in ("admin_changeset_apply", "admin_changeset_undo"):
+            for outcome in ("confirmed", "reverted"):
+                self.assertTrue(tool_failed("admin", tool, self.result(result=outcome, record_persisted=False)))
+        self.assertTrue(tool_failed("admin", "admin_status", self.result(result="unknown-operation",
+                                                                         reason_codes=["changeset_not_found"])))
+        self.assertFalse(tool_failed("admin", "admin_status", self.result(result="unknown", changeset_id="abcde")))
+        # the undo of a create with a secret: removed is its success, not_removed its failure
+        self.assertFalse(tool_failed("admin", "admin_undo", self.result(kind="secret-remove", result="removed")))
+        self.assertTrue(tool_failed("admin", "admin_undo", self.result(kind="secret-remove", result="not_removed")))
+        self.assertTrue(tool_failed("admin", "admin_undo", self.result(result="reverted")))
+
+    def test_new_admin_results_preserve_the_existing_tool_classification(self):
+        for name in ("admin_apply", "admin_preview", "admin_schema_apply",
+                     "admin_undo", "admin_changeset_preview", "admin_changeset_undo_preview"):
+            with self.subTest(name=name):
+                self.assertFalse(tool_failed("admin", name, self.result(result="confirmed", record_persisted=False)))
+                self.assertFalse(tool_failed("admin", name, self.result(result="not_removed")))
+        self.assertFalse(tool_failed("admin", "admin_apply", self.result(kind="secret-remove", result="not_removed")))
+        self.assertFalse(tool_failed("admin", "admin_undo", self.result(kind="other", result="not_removed")))
+
+    def test_changeset_undo_requires_a_structured_confirmation(self):
+        for wire in ({"content": []}, self.result(), {"structuredContent": "reverted"},
+                     {"structuredContent": [{"result": "reverted"}]}):
+            with self.subTest(wire=wire):
+                self.assertTrue(tool_failed("admin", "admin_changeset_undo", wire))
+        self.assertTrue(tool_failed("admin", "admin_changeset_undo", {
+            "structuredContent": {"result": "reverted"}, "isError": True}))
+
     def test_local_doctor_uses_local_readiness(self):
         self.assertTrue(tool_failed("admin", "admin_doctor", self.result(scope="local", local_ready=False, ready=False)))
         self.assertFalse(tool_failed("admin", "admin_doctor", self.result(scope="local", local_ready=True, ready=False)))
@@ -117,7 +158,7 @@ class AdminUnifiedAuditPaths(unittest.TestCase):
              patch("netops_admin.config.load_config"), patch("netops_admin.cli.build_runtime") as build, \
              patch("netops_admin.readiness.doctor", return_value={"local_ready": True, "ready": False}) as doctor:
             self.assertEqual(operator.role_cli("admin", ["doctor", "--device", "lab", "--local"]), 0)
-        doctor.assert_called_once_with(build.return_value, "lab", local=True)
+            doctor.assert_called_once_with(build.return_value, "lab", local=True, allow_lab=True)
 
     def test_operator_supplies_state_configuration_to_fortiadc_pool_member_commands(self):
         from netops import operator
@@ -320,7 +361,7 @@ class SafeConfigurationDiagnostics(unittest.TestCase):
                 (state / "gateway").mkdir(mode=0o700)
                 from netops.files import write_private
                 write_private(state / "gateway/config.json", json.dumps({
-                    "version": 1, "product_version": "1.0.13", "audit": {"mode": "local"}}).encode())
+                    "version": 1, "product_version": "1.0.14", "audit": {"mode": "local"}}).encode())
                 (state / role).mkdir(mode=0o700)
                 stream = io.TextIOWrapper(io.BytesIO(json.dumps(document).encode()))
                 errors = io.StringIO()

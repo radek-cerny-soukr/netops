@@ -6,13 +6,34 @@ NetOps Auditor reads committed Junos OS configuration through pinned SSH or acce
 
 | Area | Coverage |
 |---|---|
-| Management | Telnet, plain HTTP, timed SSH/Telnet password retry lockout and ordered input filters on addressed management paths. ACL checks are scoped to the requested IPv4 and IPv6 prefixes. They support simple source, TCP destination port and terminal action terms. Unsupported term predicates, filter chains and unresolved paths leave a coverage gap. A service without an interface binding also answers on addressed in-band units such as `irb` or routed ports, so these units need an input filter on `lo0` for their address family; otherwise the rule is not evaluated. |
+| Management | Telnet, plain HTTP, timed SSH/Telnet password retry lockout and ordered input filters on addressed management paths. ACL checks are scoped to the requested IPv4 and IPv6 prefixes. They support simple source, TCP destination port and terminal action terms. Unsupported term predicates, filter chains and unresolved paths leave a coverage gap. A service without an interface binding also answers on addressed in-band units such as `irb` or routed ports, so these units need an input filter on `lo0` for their address family; otherwise the rule is not evaluated. Deactivating one unit leaves other active units in scope. |
 | AAA | Explicit root SSH password access and the selected RADIUS or TACACS+ backends. An explicit `password` entry enables local fallback after a rejection. Junos also falls back locally if all selected remote backends fail to respond. External password retry protections require separate evidence. |
 | SNMP | Active legacy communities, including read-only communities, and local USM users with VACM access at the authentication and privacy level. Community names and key values are omitted from findings. |
-| Time and logging | NTP server and peer declarations, key type, trust and binding, explicit NTS on supported configurations, remote syslog targets and requested authorization and daemon coverage. A syslog content filter requires additional evidence. |
-| Switching and ports | LLDP on declared edge ports, BPDU protection, access VLAN 1, native VLAN and membership on trunks, ELS DHCP snooping and trust, storm-control profile bindings and physical disable on declared unused ports. A declared port that may be a member of an `interfaces interface-range` (`member` or `member-range`) leaves the port rules not evaluated, because settings inherited from the range are not merged. |
+| Time and logging | NTP server and peer declarations, key type, trust and binding, explicit NTS on supported configurations, remote syslog targets and requested authorization and daemon coverage. The NTP presence rule requires verified `system` coverage even when a server or `disable` is visible. With verified coverage, `disable` yields `no-active-source`. A syslog content filter requires additional evidence. |
+| Switching and ports | LLDP on declared edge ports, BPDU protection, access VLAN 1, native VLAN and membership on trunks, ELS DHCP snooping and trust, storm-control profile bindings and physical disable on declared unused ports. A port named by an exact `member` or by a `member-range` within one slot takes the range's `disable` and `unit 0 family ethernet-switching` statements; a port that also has its own switching statements, belongs to two switching ranges or may match a wildcard or cross-slot member leaves the port rules not evaluated, because those settings are not merged. A proven member range can supply the native VLAN to a trunk whose switching mode is declared on the port itself or in another range. Multiple native-VLAN declarations leave `interface-range-unproven`. DHCP snooping stays not evaluated while any interface range is configured. An access port whose members all resolve to a visible `vlan-id` other than 1 passes the VLAN 1 check even though the end of the last `vlans` hierarchy is not proven by the session. |
 
 The SSH path uses `show configuration | display set | no-more` and consults `display inheritance` when the primary snapshot contains configuration groups. Deactivated statements are excluded. An `ACCESS-DENIED` marker limits dependent rules and `SECRET-DATA` can prove the existence of a value at a known leaf. A section that appears in a restricted snapshot supplies evidence for direct findings. Absence-based checks require an independently verified section and, where applicable, a documented device default. An offline `display set` file never verifies a section: a missing NTP source or remote syslog target in such a file leaves `time.no-ntp-source` and `logging.no-syslog-target` `not-evaluated` (`visibility-unproven`) instead of `evaluated` without a finding.
+
+`time.no-ntp-source` also requires the verified `system` hierarchy when a server,
+peer or `disable` is visible. A verified active source clears the rule. Verified
+absence or an explicit `disable` produces the `no-active-source` finding.
+Restricted or unresolved evidence leaves `visibility-unproven`, `access-denied`
+or `inheritance-unresolved`, according to the available hierarchy.
+
+For `l2.trunk-native`, an exact `interface-range` can supply `native-vlan-id`
+independently of the range or port that supplies the trunk switching stanza.
+Ambiguous membership, multiple native VLAN declarations or overlapping
+switching stanzas leave `interface-range-unproven`. Unknown membership can
+leave `vlan-membership-unproven`, and unproven interface or VLAN visibility
+leaves `visibility-unproven` where it affects the decision.
+
+`mgmt.access-acl` skips a disabled physical interface and checks the active
+logical units separately. With an unbound listener, addressed in-band units
+require a checked `lo0.0` input filter for their address family. Missing evidence
+for that path leaves `in-band-management-unproven`. An ordered filter can use
+`policer` and `count` alongside a terminal `accept`, `discard` or `reject`.
+A relevant term with an unsupported match or indeterminate action, such as
+`next term`, leaves `management-filter-terms-unproven`.
 
 Junos NTS on a committed server statement is recognized as configuration evidence. The manufacturer documents it for Junos OS Evolved 24.2R1 and newer on supported ACX, QFX and PTX models. Virtual test coverage for Telnet/HTTP, DHCP snooping, storm control and the routing-platform variants relies on the configuration fixtures.
 

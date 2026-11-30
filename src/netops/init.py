@@ -8,8 +8,9 @@ import subprocess
 import sys
 from . import __version__
 from .bootstrap import demote, prepare
-from .certificates import create_ca, names, server_name, renew
+from .certificates import create_ca, server_name, renew
 from .files import STATE, UIDS, check_regular, read_private, write_private
+from .state import read_state_settings, validate_syslog_host
 
 WARNING = "Local audit is discouraged but permitted. It stores inputs and outputs; disk usage can grow quickly with NetOps use."
 NONINTERACTIVE = "init needs an interactive terminal (docker compose run --rm netops init), or choose the audit explicitly: --audit local --accept-local-audit, or --audit syslog --syslog-host HOST [--syslog-port PORT]"
@@ -50,7 +51,7 @@ def connection(settings):
     url = "https://" + name + ":" + port + "/mcp"
     print("MCP URL: " + url)
     print("Authorization: Bearer ${NETOPS_TOKEN}")
-    print("Export the public CA: docker compose run --rm netops ca > netops-ca.pem (add -p <instance> before run for an additional instance)")
+    print("Export the public CA: docker compose run --rm -T netops ca > netops-ca.pem (add -p <instance> before run for an additional instance)")
     print("Claude Code: NODE_EXTRA_CA_CERTS=/absolute/path/netops-ca.pem")
     print("Codex: CODEX_CA_CERTIFICATE=/absolute/path/netops-ca.pem")
     print("Other MCP clients: configure HTTPS Streamable HTTP, the CA certificate and Authorization from NETOPS_TOKEN.")
@@ -63,7 +64,7 @@ def choose_audit(args):
     warned = False
     try:
         if audit_mode is None:
-            host = input("TLS syslog receiver (recommended; leave blank to choose local audit): ").strip()
+            host = input("TLS syslog receiver (recommended; leave blank to choose local audit): ").strip(" ")
             if host:
                 audit_mode = "syslog"
                 try:
@@ -90,7 +91,7 @@ def choose_audit(args):
             raise ValueError("--syslog-host is required")
         audit = {"mode": "syslog", "host": args.syslog_host, "port": args.syslog_port}
     if audit["mode"] == "syslog":
-        names(audit["host"])
+        validate_syslog_host(audit["host"])
         if not 1 <= int(audit["port"]) <= 65535:
             raise ValueError("Syslog port must be between 1 and 65535")
     audit.update({"budget_bytes": args.audit_budget, "segment_bytes": 16777216, "retention_seconds": 604800})
@@ -127,7 +128,6 @@ def initialize(args):
         raise ValueError("Initialization and the short start bootstrap require the declared container user and capabilities")
     config = STATE / "gateway" / "config.json"
     if config.exists() or config.is_symlink():
-        from .state import read_state_settings
         settings = read_state_settings(STATE)
         problem = changed_identity(settings)
         if problem:

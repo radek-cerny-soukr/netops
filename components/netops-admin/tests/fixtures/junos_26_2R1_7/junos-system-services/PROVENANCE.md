@@ -69,3 +69,30 @@ byte-identical to `show-bgp-group__license-empty.txt` and `show-bgp-group-summar
 simulation reuses those two files. Derived in `test_junos_junos_system_services.py`: the simulation chooses one of these
 answers by the simulated configuration and refuses states that were not measured (for example a summary with two
 neighbours).
+
+## 1.0.14: the confirmation commit with BGP configured (measured 2026-11-25)
+
+Measured on the same vJunos-switch 26.2R1.7 (local AS configured, no BGP license) by the administrator account over
+SSH, in one `configure exclusive` session: an external group with a peer AS and one neighbour was committed with
+`commit confirmed 10 comment "..."`, then confirmed with a plain `commit comment "..."` without any change, then the
+group was deleted and committed again. The change commit answered exactly the rows of
+`commit-confirmed-10__bgp-license-warning.txt`. The confirmation commit, with the BGP group still configured but no
+change in the candidate, answered only `commit complete` (`commit-comment__bgp-configured-no-change.txt`): the license
+warning belongs to a commit that changes BGP, not to every commit while BGP is configured. The commit that removed the
+group answered `commit complete` without a warning. `show configuration | display set` had the same SHA-256 before
+and after (the three commits stay in the commit history).
+
+Why Admin tolerates the license warning rests on these measurements, not on a vendor statement about BGP: in the
+1.0.13 measurement the commits that answered the warning completed, the check account read the group and the
+neighbor back (`show bgp group`, `show bgp neighbor`) and the undo returned the configuration to the same SHA-256;
+in this measurement the confirmation commit without a BGP change answered only `commit complete`. Admin tolerates
+exactly the measured row `warning: requires 'BGP' license`, only in a commit that answered `commit complete`; a
+warning naming any other license fails the line (`test_cli_error_accepts_the_measured_license_warning_only_on_a_completed_commit`).
+
+Vendor context, narrower than the measurement: Juniper's vJunos-switch Overview for KVM, section Limitations, has a
+note to the bandwidth license item: "Bandwidth licenses are not provided as there is no need for a bandwidth license.
+License check message might come up. Ignore the license check messages."
+(<https://www.juniper.net/documentation/us/en/software/vjunos/vjunos-switch-kvm/topics/vjunos-switch-overview-understanding.html>,
+read 2026-11-25; the address now redirects to the same page of the vendor documentation). The note is about license
+check messages of vJunos-switch in general; it names neither BGP nor the commit answer. The earlier link to the
+deployment guide PDF could not be loaded during the review and is no longer cited.

@@ -19,7 +19,7 @@ from .triage_health import (
     C9800_HA_QUERIES, REASONS, UnsupportedPlatform, _lines, _utc, firmware_fields, firmware_support, missing_read,
 )
 
-# Tested identity (startup): not a gate; another model or build runs with firmware_support "untested" and a warning.
+# Tested identity: not a gate; another model or build runs with firmware_support "untested" and a warning.
 IDENTITIES = frozenset({("FortiGate-80F", "8.0.2", "0251")})
 EVENT_LINES = 200
 HISTORY_LIMIT = 20
@@ -1228,8 +1228,7 @@ def c9800_identity(read, function):
         return None
     support = tested.support("IOS XE", identity["os_version"], c9800.DOCUMENTED_RELEASES,
                              model=identity["model"], function=function)
-    warning = tested.warning(support)
-    return {"identity": identity, "firmware_support": support, "warnings": [warning] if warning else [],
+    return {"identity": identity, "firmware_support": support,
             "source": {"query": "version", "content_sha256": response.get("content_sha256")}}
 
 

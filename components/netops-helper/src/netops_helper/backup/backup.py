@@ -1,0 +1,76 @@
+"""Persist the adapter's full redacted capture through the configuration history."""
+from contextlib import contextmanager
+import fcntl
+import os
+
+from ..history import store
+
+
+class CaptureBusy(ValueError):
+    pass
+
+
+@contextmanager
+def _capture_slot(directory):
+    from netops.files import check_regular
+
+    with store.open_directory(directory, root=directory.parent, create=True) as parent:
+        fd = os.open(".capture.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+                     0o600, dir_fd=parent)
+        try:
+            check_regular(fd, os.getuid())
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise CaptureBusy from None
+            yield
+        finally:
+            os.close(fd)
+
+
+def capture(auth, arguments):
+    from .. import configuration, engine
+
+    requested = arguments["platform"]
+    for right in ("read", "compare"):
+        configuration.require(auth, requested, right)
+    platform = engine._DIFF_PLATFORMS[requested]
+    response = {"target": auth.alias, "platform": platform, "origin": "backup"}
+
+    def failed(code, **fields):
+        return {**response, "ok": False, "status": "failed", "history_retained": False, "error_code": code, **fields}
+
+    if platform == "fortiadc" and not configuration.fortiadc_history_enabled(auth):
+        return failed("fortiadc_backup_key_missing")
+    try:
+        directory = configuration._history_directory(auth, platform)
+        if directory is None:
+            return failed("history_not_retained")
+        with _capture_slot(directory), configuration.backup_started():
+            retained = engine._config_read(auth, platform, "all", True, limit=1, redaction="full",
+                                           include_defaults=platform == "fortiadc", persist=True)
+    except (CaptureBusy, configuration.ConfigurationCaptureBusy):
+        return failed("capture_busy", retry_after_seconds=30)
+    except store.StoreError as exc:
+        return failed(exc.reason)
+    except engine.PaginationRefused as exc:
+        return failed(exc.code)
+    except (OSError, ValueError, RuntimeError) as exc:
+        transport = engine._transport_cause(exc)
+        if transport:
+            return failed(transport)
+        prefix = str(exc).partition(";")[0]
+        if prefix.startswith(("configuration stream-incomplete", "configuration capture-limit-exceeded")):
+            return failed("incomplete_output")
+        if prefix.startswith(("configuration redaction-", "configuration unverified-")):
+            return failed("redaction_unverifiable")
+        if prefix.startswith("configuration device-refused"):
+            return failed("device_cli_error")
+        return failed("configuration_capture_failed")
+    if retained.get("history_retained") is not True:
+        return failed(retained.get("error_code") or "history_not_retained")
+    fields = ("snapshot_id", "captured_at", "bytes", "retention", "identical_to")
+    complete = retained.get("configuration_complete") is True
+    return {**response, "ok": True, "status": "complete" if complete else "incomplete", "history_retained": True,
+            **({} if complete else {"reason": "configuration_visibility_incomplete"}),
+            **{key: retained[key] for key in fields if key in retained}}

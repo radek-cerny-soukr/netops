@@ -1,0 +1,9 @@
+#
+# Module vsm configuration.
+#
+create mlag peer "host04"
+configure mlag peer "host04" ipaddress 192.0.2.2 vr VR-Default
+configure mlag peer "host04" alternate ipaddress 198.51.100.2 vr VR-Default
+configure mlag peer "host04" lacp-mac 00:00:5e:00:53:03
+create mlag peer "measurement-peer"
+enable mlag port 5 peer "host04" id 104

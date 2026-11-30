@@ -1,6 +1,6 @@
 FROM python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS base
 LABEL org.opencontainers.image.title="netops" \
-      org.opencontainers.image.version="1.0.13" \
+      org.opencontainers.image.version="1.0.14" \
       org.opencontainers.image.licenses="MIT"
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
@@ -31,7 +31,7 @@ WORKDIR /build
 COPY build-requirements.lock /build/build-requirements.lock
 RUN --mount=type=secret,id=extra_ca,required=false --mount=type=tmpfs,target=/run/netops-ca \
     if [ -s /run/secrets/extra_ca ]; then cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra_ca > /run/netops-ca/ca.pem && export PIP_CERT=/run/netops-ca/ca.pem SSL_CERT_FILE=/run/netops-ca/ca.pem; fi \
-    && python -m pip install --root-user-action=ignore --no-cache-dir --no-deps --require-hashes -r /build/build-requirements.lock && python -m pip check
+    && python -m pip install --root-user-action=ignore --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /build/build-requirements.lock && python -m pip check
 COPY pyproject.toml LICENSE /build/
 COPY src/netops /build/src/netops
 COPY components/netops-core/src/netops_core /build/components/netops-core/src/netops_core
@@ -48,7 +48,7 @@ RUN cc -Os -static -s -Wall -Wextra -Werror -o /dist/netops-start /build/start.c
 
 FROM base AS runtime
 COPY --from=builder /dist /dist
-RUN umask 022 && python -m pip install --root-user-action=ignore --no-deps --no-index --no-compile /dist/netops-1.0.13-py3-none-any.whl \
+RUN umask 022 && python -m pip install --root-user-action=ignore --no-deps --no-index --no-compile /dist/netops-1.0.14-py3-none-any.whl \
     && python -m pip check \
     && askpass="$(python -c 'import sysconfig; print(sysconfig.get_path("purelib") + "/netops_core/askpass.py")')" \
     && cp "$askpass" /usr/local/bin/netops-askpass \

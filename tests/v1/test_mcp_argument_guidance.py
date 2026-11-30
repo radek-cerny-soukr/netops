@@ -171,6 +171,24 @@ class ArgumentGuidance(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.is_error)
         rpc.assert_awaited_once_with("admin", {"action": "call", "name": "admin_doctor", "arguments": arguments})
 
+    async def test_gateway_uses_the_served_admin_changeset_schema(self):
+        from netops_admin import changeset, mcp_server
+        published = changeset.implementation() is not None
+        names = {tool.name for tool in await mcp_server.mcp.list_tools()}
+        self.assertEqual(names & set(changeset.TOOL_NAMES), set(changeset.TOOL_NAMES) if published else set())
+        descriptor = await self.descriptor("admin", "admin_status")
+        self.assertEqual("changeset_id" in descriptor["inputSchema"]["properties"], published)
+        arguments = {"changeset_id": "m0-smoke-0001"}
+        rpc = AsyncMock(return_value={"result": {"content": [{"type": "text", "text": "synthetic status"}]}})
+        with patch.object(gateway, "rpc", rpc):
+            result = await self.remote("admin", descriptor).run(arguments)
+        self.assertEqual(result.is_error, not published)
+        if published:
+            rpc.assert_awaited_once_with("admin", {"action": "call", "name": "admin_status", "arguments": arguments})
+        else:
+            self.assertEqual(json.loads(result.content[0].text)["code"], -32602)
+            rpc.assert_not_awaited()
+
     async def test_ssh_switch_and_locate_descriptors_publish_their_limits(self):
         # Live 1.0.7 check: max_bytes 300, an unknown table and nine targets were refused without field or hint.
         ssh = (await self.descriptor("helper", "ssh_read"))["inputSchema"]["properties"]
@@ -330,7 +348,8 @@ class ArgumentGuidance(unittest.IsolatedAsyncioTestCase):
 
     async def test_large_invalid_argument_keeps_event_loop_responsive(self):
         import asyncio
-        import time
+        import threading
+        from loop_handoff import answered
         from netops_helper import server as helper_server
         descriptor = next(tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True)
                           for tool in await helper_server.mcp.list_tools() if tool.name == "snmp_get")
@@ -338,24 +357,23 @@ class ArgumentGuidance(unittest.IsolatedAsyncioTestCase):
         arguments = {"target": "synthetic.example.invalid", "oids": [1] * 1000000}
         self.assertLess(len(json.dumps(arguments, separators=(",", ":")).encode()), gateway.MAX_MESSAGE)
         rpc = AsyncMock()
-        started = time.monotonic()
+        loop, loop_thread, handoffs = asyncio.get_running_loop(), threading.get_ident(), []
+        validate = gateway.argument_error
 
-        async def heartbeat():
-            await asyncio.sleep(0.05)
-            return time.monotonic() - started
+        def handed_off(*args):
+            # Nothing is timed: the validation of the million-item array answers a request of the
+            # loop before and after its work, which the loop can only answer while it runs.
+            before = answered(loop, loop_thread)
+            try:
+                return validate(*args)
+            finally:
+                handoffs.append((before, answered(loop, loop_thread)))
 
-        with patch.object(gateway, "rpc", rpc):
-            pulse = asyncio.create_task(heartbeat())
-            await asyncio.sleep(0)
+        with patch.object(gateway, "rpc", rpc), patch.object(gateway, "argument_error", handed_off):
             result = await remote.run(arguments)
-            elapsed = time.monotonic() - started
-            delay = await pulse
+        self.assertEqual(handoffs, [(True, True)], "the validation must not run on the event loop")
         self.assertTrue(result.is_error)
         self.assertEqual(json.loads(result.content[0].text)["data"]["category"], "invalid_params")
-        # Large reserves instead of tight budgets: a validation that blocks the loop for the whole
-        # million-item array keeps the heartbeat waiting for the entire call, far beyond 10 s on any runner.
-        self.assertLess(delay, 10)
-        self.assertLess(elapsed, 60)
         rpc.assert_not_awaited()
 
 

@@ -392,10 +392,20 @@ def link_mode(snapshot, key):
     if mode == "routed" or "no switchport" in lines or (
             "no system default switchport" in snapshot.lines and "switchport" not in lines):
         raise Rejected(["interface %s is a routed port" % key], reason_codes=["port_routed"])
-    modes = [line.split()[-1] for line in lines if line.startswith("switchport mode ")]
+    modes = [line.removeprefix("switchport mode ") for line in lines if line.startswith("switchport mode ")]
     if len(modes) > 1 or modes and modes[0] not in ("access", "trunk"):
         raise Rejected(["interface %s has an unsupported switchport mode" % key], reason_codes=["port_uplink"])
     return modes[0] if modes else "access"
+
+
+def bounce_mode(snapshot, key):
+    mode = link_mode(snapshot, key)
+    # FEX host interfaces use Ethernet<fex-id>/1/<port>, unlike local breakout ports.
+    if re.fullmatch(r"Ethernet[1-9][0-9]{2}/1/\d+", key) or any(
+            line == "switchport monitor" or line.startswith("switchport monitor ")
+            for line in snapshot.interface_lines(key)):
+        raise Rejected(["interface %s is a monitor or FEX host port" % key], reason_codes=["port_uplink"])
+    return mode
 
 
 def channel_key(group):
@@ -420,8 +430,7 @@ def link_prechecks(snapshot, table, key, before, after, protected):
                                reason_codes=["nxos_vpc_dependency"])
         return
     if table == BOUNCE_TABLE:
-        if link_mode(snapshot, key) != "access":
-            raise Rejected(["bounce refuses trunk ports"], reason_codes=["port_uplink"])
+        bounce_mode(snapshot, key)
         if any(line.startswith("channel-group") for line in snapshot.interface_lines(key)):
             raise Rejected(["bounce refuses a port-channel member"], reason_codes=["port_lag_member"])
         if before or after != {"admin-state": "disabled"}:
@@ -1944,28 +1953,32 @@ def trunk_ports(text: str) -> set:
     return found
 
 
-def lldp_ports(text: str) -> set:
+def lldp_rows(text: str) -> list[str]:
     """Local ports with an LLDP neighbor (measured layout Device ID, Local Intf, Hold-time, Capability, Port ID;
     a long device ID is printed on its own line and the rest of the row on the next)."""
     header = LLDP_HEADER.search(text)
     total = LLDP_TOTAL.search(text)
     if header is None or total is None:
         raise unreadable("LLDP neighbor list")
-    found, count = set(), 0
+    found = []
     for line in text[header.end():total.start()].split("\n"):
         words = line.split()
         if not words:
             continue
-        local = [word for word in words[:2] if SHORT_PORT.match(word)]
-        if not local:
+        local = next((port for port, holdtime in zip(words[:2], words[1:3])
+                      if SHORT_PORT.fullmatch(port) and holdtime.isdecimal()), None)
+        if local is None:
             if len(words) == 1:
                 continue  # a long device ID; the next line holds the local port
             raise unreadable("LLDP neighbor list")
-        found.add(local[0])
-        count += 1
-    if count != int(total.group(1)):
+        found.append(local)
+    if len(found) != int(total.group(1)):
         raise unreadable("LLDP neighbor list")
     return found
+
+
+def lldp_ports(text: str) -> set:
+    return set(lldp_rows(text))
 
 
 def learned_macs(text: str) -> int:
@@ -1986,25 +1999,29 @@ def mac_types(text: str) -> list:
     return [match[1].lower() for match in matches]
 
 
-def cdp_ports(text: str) -> set:
+def cdp_rows(text: str) -> list[str]:
     header = re.search(r"^Device-ID\s+Local Intrfce\s+Hldtme\s+Capability\s+Platform\s+Port ID\s*$",
                        text, re.MULTILINE)
     total = LLDP_TOTAL.search(text)
     if not header or not total:
         raise unreadable("CDP neighbor list")
-    found, count = set(), 0
+    found = []
     for line in text[header.end():total.start()].splitlines():
         words = line.split()
         if not words or len(words) == 1:
             continue
-        local = next((word for word in words[:2] if SHORT_PORT.fullmatch(word)), None)
+        local = next((port for port, holdtime in zip(words[:2], words[1:3])
+                      if SHORT_PORT.fullmatch(port) and holdtime.isdecimal()), None)
         if not local:
             raise unreadable("CDP neighbor list")
-        found.add(local)
-        count += 1
-    if count != int(total[1]):
+        found.append(local)
+    if len(found) != int(total[1]):
         raise unreadable("CDP neighbor list")
     return found
+
+
+def cdp_ports(text: str) -> set:
+    return set(cdp_rows(text))
 
 
 def users(text: str) -> tuple:

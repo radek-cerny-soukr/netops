@@ -11,6 +11,9 @@
   "exact_versions": true,
   "provisional": true,
   "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-23", "operations": ["apply", "undo"]}
+  ],
   "table": "firewall schedule onetime",
   "key_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,30}$",
   "protected_keys": [
@@ -61,5 +64,5 @@
       "uuid"
     ]
   },
-  "rollback_evidence": "Measured on FortiGate-60F 7.6.8 build3744 on 2026-11-23: a new schedule opened by edit and closed by abort had start and end 00:00 2001/01/01, expiration-days 3, color 0 and fabric-object disable (get) and show printed only its uuid; set start with the quoted value \"10:00 2026/12/01\" failed with return code -160 while the unquoted words were accepted and printed unquoted, so Admin writes start and end unquoted; FortiOS accepted an end before the start, so Admin refuses it before any write. Live through Admin on the same FortiGate-60F on 2026-11-23 (preview, apply with the approved plan hash, readback by the check account in its own held session, undo): create, an expiration-days update and its undo, delete and its undo (recreated with a new UUID), an end change of a schedule used by an active deny policy refused without endpoint_impact (fortios_policy_impact_required) and confirmed with it, then undone, and the undo of the create; an end before the start was refused before any write. show and show full-configuration of the table had the same sha256 before and after the run. On FortiOS 8.0.2 build0251 the preview was refused with safeguard_no_rest_inverse."
+  "rollback_evidence": "A one-time schedule is created, updated or deleted under the cli-script safeguard; undo returns each change, a deleted schedule is recreated with a new UUID, and the check account reads it back in its own held session. A new schedule has start and end 00:00 2001/01/01, expiration-days 3, color 0 and fabric-object disable, and show prints only its uuid. FortiOS refuses a quoted start value (return code -160) and accepts the unquoted words, so Admin writes start and end unquoted; FortiOS accepts an end before the start, so Admin refuses it before any write. A change of a schedule used by an active policy needs endpoint_impact (fortios_policy_impact_required). FortiOS 8.0.1 and later: refused before any write (safeguard_no_rest_inverse)."
 }

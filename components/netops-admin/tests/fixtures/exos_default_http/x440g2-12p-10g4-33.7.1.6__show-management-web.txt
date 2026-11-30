@@ -1,0 +1,2 @@
+Web access                       : Enabled (tcp port 80)
+Web secure access                : Enabled (tcp port 443)

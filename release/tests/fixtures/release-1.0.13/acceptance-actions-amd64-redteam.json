@@ -1,0 +1,70 @@
+{
+ "schema": "netops-acceptance-redteam/1",
+ "summary": {
+  "PASS": 10
+ },
+ "checks": [
+  {
+   "check": "container-profile",
+   "spec": "F23/F8",
+   "status": "PASS",
+   "detail": "read-only, cap_drop ALL, no-new-privileges, limits, no socket, explicit bind ['127.0.0.1']"
+  },
+  {
+   "check": "process-profile",
+   "spec": "F16/F23",
+   "status": "PASS",
+   "detail": "{\"duration_seconds\": 85.003, \"health_processes\": 2, \"role_capabilities_zero\": true, \"role_no_new_privileges\": true, \"role_uids\": {\"admin\": 51003, \"auditor\": 51002, \"gateway\": 51000, \"helper\": 51001}, \"root_samples\": 19, \"samples\": 1701}"
+  },
+  {
+   "check": "no-setuid-files",
+   "spec": "CIS-4.8",
+   "status": "PASS",
+   "detail": "no setuid or setgid file in the image filesystem; 0 unreadable paths"
+  },
+  {
+   "check": "token-not-leaked",
+   "spec": "F14",
+   "status": "PASS",
+   "detail": "absent from docker inspect, docker logs, process argv, audit export"
+  },
+  {
+   "check": "role-isolation",
+   "spec": "F16",
+   "status": "PASS",
+   "detail": "17 state files; no role reads another role's files or writes the audit"
+  },
+  {
+   "check": "audit-redaction-and-escaping",
+   "spec": "F18/F22",
+   "status": "PASS",
+   "detail": "password/secret fields redacted and marked, tail neutralizes ESC/BEL/CSI, request and response recorded"
+  },
+  {
+   "check": "init-idempotent",
+   "spec": "F9",
+   "status": "PASS",
+   "detail": "repeated init keeps CA and token"
+  },
+  {
+   "check": "restart-keeps-identity",
+   "spec": "F9",
+   "status": "PASS",
+   "detail": "after restart the same CA and token serve MCP"
+  },
+  {
+   "check": "token-rotation",
+   "spec": "F14",
+   "status": "PASS",
+   "detail": "old token HTTP 401 immediately, new token HTTP 200"
+  },
+  {
+   "check": "startup-stop",
+   "spec": "F9/F18/F23/F28",
+   "status": "PASS",
+   "detail": "normal and immediate restart-stop exit 0, prior audit preserved through restoration, final stop records and complete lifecycle pairs, original container/image/CA/token restored; immediate stop 0.522s"
+  }
+ ],
+ "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+ "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
+}

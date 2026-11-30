@@ -3,7 +3,7 @@
 The registry of the FortiOS tables added in 1.0.13 (fortios_tables) gives each table the reason code of a missing hash
 (TableHooks.preview_code); the common check of every apply (execute._plan_required) keeps that code, while the other
 FortiOS tables keep their own code or plan_changed. The cases run through the shipped registry and the shipped
-profiles: every table the registry holds with every operation its profile allows, refused before the request journal,
+profiles: every enabled table with every operation its profile allows, refused before the request journal,
 the audit and any device session.
 """
 from __future__ import annotations
@@ -17,13 +17,31 @@ from fake_fortios_a3 import ADDRESS6, GROUP6, ROUTE6, FakeFortiOSA3
 from test_fortios_a3_ipv6 import runtime_for as a3_runtime_for  # noqa: F401 (fixture of the A3 simulator)
 from test_fortios_tables_registry import ask, audit_events, runtime_for, ssh_sessions  # noqa: F401 (fixture)
 
-from netops_admin import execute, fortios_tables, profiles
+from netops_admin import execute, fortios_tab_admin, fortios_tables, profiles
+from netops_admin.fortios_tab_snmp import SNMP_USER
+from netops_admin.fortios_tab_users import GROUP as USER_GROUP, LOCAL
+from netops_admin.fortios_tab_vpn import PHASE1
 from netops_admin.errors import Rejected
 
 SERVICE, OBJECT = "fortios_service_preview_required", "fortios_object_preview_required"
 POLICY = "firewall policy"
 # (table, op) -> (key, changes, endpoint_impact, reason code of a missing hash)
 CASES = {
+    (fortios_tab_admin.TABLE, "update"): ("netops-rw", {"ip6-trusted": ["2001:db8:1::/64"]}, None, OBJECT),
+    (PHASE1, "create"): ("hash-gateway", {"interface": "port2", "ike-version": "2", "remote-gw": "192.0.2.1",
+                                        "proposal": "aes256-sha256", "dhgrp": "14", "peertype": "any",
+                                        "net-device": "disable", "authmethod": "psk",
+                                        "psksecret-ref": "VPN_PSK"}, None, OBJECT),
+    (PHASE1, "update"): ("hash-gateway", {"comments": "hash check"}, None, OBJECT),
+    (LOCAL, "create"): ("hash-user", {"type": "password", "status": "disable", "passwd-ref": "USER_PW"}, None, OBJECT),
+    (LOCAL, "update"): ("hash-user", {"status": "enable"}, None, OBJECT),
+    (SNMP_USER, "create"): ("hash-snmp", {"status": "disable", "security-level": "auth-priv", "auth-proto": "sha256",
+                                         "priv-proto": "aes256", "auth-pwd-ref": "SNMP_AUTH",
+                                         "priv-pwd-ref": "SNMP_PRIV"}, None, OBJECT),
+    (SNMP_USER, "update"): ("hash-snmp", {"status": "enable"}, None, OBJECT),
+    (USER_GROUP, "create"): ("hash-users", {"member": ["guest"]}, None, OBJECT),
+    (USER_GROUP, "update"): ("hash-users", {"member": ["operator"]}, None, OBJECT),
+    (USER_GROUP, "delete"): ("hash-users", {}, None, OBJECT),
     (SERVER, "create"): ("9", {"interface": VLAN, "status": "disable", "netmask": "255.255.255.0",
                                "default-gateway": "192.0.2.1"}, None, SERVICE),
     (SERVER, "update"): ("7", {"lease-time": 3600}, None, SERVICE),
@@ -65,7 +83,8 @@ def shipped():
 def wired(runtime_for, tmp_path):
     runtime = runtime_for(tmp_path, FakeFortiOSA1(syslog=True))
     current = runtime.config.devices["lab"]
-    runtime.config = replace(runtime.config, devices={"lab": replace(current, opt_in=tuple(current.opt_in) + (POLICY,))})
+    opt_in = (*current.opt_in, POLICY, fortios_tab_admin.TABLE)
+    runtime.config = replace(runtime.config, devices={"lab": replace(current, opt_in=opt_in)})
     return runtime
 
 
@@ -79,11 +98,15 @@ def refused_without_a_session(runtime, tmp_path, request_):
 
 
 def test_the_cases_cover_every_operation_of_every_shipped_registry_table(shipped):
-    shipped_operations = {(table, op) for table in fortios_tables.all_tables()
-                          for op in shipped[("fortios", table)].ops}
-    assert set(CASES) == shipped_operations
-    for table in fortios_tables.all_tables():
-        assert shipped[("fortios", table)].measured, table  # a shipped table is enabled, the check is the product path
+    registered = set(fortios_tables.all_tables())
+    unshipped = {"system ntp", "system ntp/ntpserver"}
+    shipped_registry = {table: profile for (platform, table), profile in shipped.items()
+                        if platform == "fortios" and table in registered}
+    assert registered - shipped_registry.keys() == unshipped
+    unmeasured = {table for table, profile in shipped_registry.items() if not profile.measured}
+    assert unmeasured == {"wireless-controller vap"}
+    shipped_registry = {table: profile for table, profile in shipped_registry.items() if table not in unmeasured}
+    assert set(CASES) == {(table, op) for table, profile in shipped_registry.items() for op in profile.ops}
 
 
 @pytest.mark.parametrize(("table", "op"), sorted(CASES))

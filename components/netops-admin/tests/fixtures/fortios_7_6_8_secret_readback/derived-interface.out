@@ -1,0 +1,8 @@
+config system interface
+    edit "af34-gw"
+        set vdom "root"
+        set type tunnel
+        set snmp-index 29
+        set interface "port2"
+    next
+end

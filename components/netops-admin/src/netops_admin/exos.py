@@ -9,13 +9,15 @@ from dataclasses import dataclass
 from netops_auditor import l1_exos
 
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
-from netops_admin import exos_acl, exos_g44, exos_g46, exos_services, membership
+from netops_admin import endpoint_neighbors, exos_acl, exos_g44, exos_g46, exos_services, membership
 from netops_core import tested
 
 OWN_ATTRIBUTES = ("tag", "description")
 BOUNCE_TABLE = "port-bounce"
 PORT_STATE_SCHEMA = "exos-port-description-string"
-PORT_TABLES = ("ports", BOUNCE_TABLE, "inline-power")
+POE_CYCLE_TABLE = "poe-cycle"
+POE_TABLES = ("inline-power", POE_CYCLE_TABLE)
+PORT_TABLES = ("ports", BOUNCE_TABLE, *POE_TABLES)
 PORT_TEXT = ("display-string", "description-string")
 DEFAULT_RECOVERY = ("configure", "sys-recovery-level", "switch", "reset")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -152,7 +154,7 @@ class Snapshot:
         owner = self._owner(command)
         if owner is not None and owner[0].name.casefold() == folded:
             return True
-        # 1.0.12 switch ip routing: the IP lines of the VLAN (address, link-local, forwarding) belong to it (not for the switch rest
+        # switch ip routing: the IP lines of the VLAN (address, link-local, forwarding) belong to it (not for the switch rest
         # rename digest: there they are references followed under the new name, as before switch ip routing)
         owned = l3_owner(command) if l3 else None
         return owned is not None and owned[0].casefold() == folded
@@ -199,7 +201,7 @@ class Snapshot:
                     if "admin-state" in port.attributes:
                         entry.attributes["admin-state"] = port.attributes["admin-state"]
                 return result
-            return dict(self.inline_power if table == "inline-power" else self.ports)
+            return dict(self.inline_power if table in POE_TABLES else self.ports)
         if table == ROUTE_TABLE:
             return routes(self)
         if table == VRRP_TABLE:
@@ -212,7 +214,7 @@ class Snapshot:
         return dict(entry.attributes), list(entry.unsupported)
 
     def references(self, table: str, key: str) -> list:
-        if table in ("ports", "vlan-membership", "inline-power") or table in STATE_TABLES:
+        if table in ("ports", "vlan-membership", *POE_TABLES) or table in STATE_TABLES:
             return []
         return sorted(
             "line %d (module %s)" % (command.line, command.module or "-")
@@ -240,7 +242,7 @@ class Snapshot:
             return exos_g44.rest_digest(self, table, key, commands, scope, expected, require_default)
         if table == "vlan-membership":
             return membership.rest_digest(self, key, commands)
-        if table == "inline-power":
+        if table in POE_TABLES:
             lines = [command.text for command in commands if not port_owned(command, table, key)]
             return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
         if table in ("ports", BOUNCE_TABLE):
@@ -320,7 +322,7 @@ def _is_poe_disabled(command) -> bool:
 
 def port_owned(command, table: str, key: str) -> bool:
     """The configuration line belongs to the per-port object of the table (display string or admin state)."""
-    if table == "inline-power":
+    if table in POE_TABLES:
         return _is_poe_disabled(command) and command.tokens[3] == key
     return command.tokens[2:3] == (key,) and (
         _is_port_disabled(command) or (table == "ports" and _is_port_text(command))
@@ -359,7 +361,7 @@ def render_create(profile, key: str, attributes: dict) -> list:
     if profile.table == exos_acl.BINDING:
         return exos_acl.render_binding(key, attributes)
     if profile.table in STATE_TABLES or profile.table in exos_g44.TABLES:
-        return []           # 1.0.12 switch ip routing: rendered from the whole states by render_state
+        return []           # switch ip routing: rendered from the whole states by render_state
     lines = ["create vlan %s tag %s" % (key, attributes["tag"])]
     if "description" in attributes:
         lines.append('configure vlan %s description "%s"' % (key, _text(attributes["description"])))
@@ -380,7 +382,7 @@ def render_update(profile, key: str, assign: dict, remove: list) -> list:
         return exos_acl.render_file(key, assign)
     if profile.table in ("vlan-membership", *STATE_TABLES, *exos_g44.TABLES, *DHCP_TABLES):
         return []
-    if profile.table == "inline-power":
+    if profile.table in POE_TABLES:
         lines = [_admin_state("inline-power ports", key, value) for name, value in assign.items()]
         return lines + [_admin_state("inline-power ports", key, "enabled") for _name in remove]
     if profile.table in ("ports", BOUNCE_TABLE):
@@ -414,41 +416,41 @@ def render_delete(profile, key: str) -> list:
     return ["delete vlan %s" % key]
 
 
-def prechecks(snapshot, profile, op: str, key: str, after, endpoint_impact=False) -> list:
+def prechecks(snapshot, profile, op: str, key: str, after, endpoint_impact=False, *, oneshot=False) -> list:
     if profile.table in exos_acl.TABLES:
         return []
     if profile.table in PORT_TABLES and snapshot.inventory is not None and key not in snapshot.inventory:
         return ["port %s is not reported by the switch" % key]
     if profile.table in PORT_TABLES:
-        port_state_prechecks(snapshot, profile, key, after, endpoint_impact)
+        port_state_prechecks(snapshot, profile, key, after, endpoint_impact, oneshot=oneshot)
     if profile.table == "vlan-membership":
         return membership.prechecks(snapshot, key, membership.states(snapshot).get(key, {}), after)
     if op == "create" and after is not None and after.get("tag") in snapshot.tags():
-        return ["tag %s is already used by another VLAN" % after["tag"]]
+        raise Rejected(["tag %s is already used by another VLAN" % after["tag"]], reason_codes=["vlan_in_use"])
     return []
 
 
 # Data port operations cover the physical switch and the EXOS-VM. PoE measurements require a physical switch.
-# Firmware outside these measurements gets the startup firmware_support warning.
+# Firmware outside these measurements is untested in firmware_support (no refusal and no message).
 PORT_ACTION_FIRMWARE = ("33.7.1.6", "33.6.1.14")
 
 
 def port_action_support(firmware, table: str) -> dict:
-    poe = table == "inline-power"
+    poe = table in POE_TABLES
     return tested.support("ExtremeXOS", firmware, ("33.7.1.6",) if poe else PORT_ACTION_FIRMWARE,
                           function="per-port inline power" if poe else "the port admin state")
 
 
 def touches_admin_state(snapshot, table: str, key: str, after) -> bool:
-    entries = snapshot.inline_power if table == "inline-power" else snapshot.ports
+    entries = snapshot.inline_power if table in POE_TABLES else snapshot.ports
     before = entries.get(key).attributes if key in entries else {}
     return (after or {}).get("admin-state", "enabled") != before.get("admin-state", "enabled")
 
 
-def port_state_prechecks(snapshot, profile, key: str, after, endpoint_impact=False) -> None:
+def port_state_prechecks(snapshot, profile, key: str, after, endpoint_impact=False, *, oneshot=False) -> None:
     if not touches_admin_state(snapshot, profile.table, key, after):
         return
-    if profile.table == "inline-power":
+    if profile.table in POE_TABLES:
         return
     # the port checks apply to the admin state in both directions: enabling a disabled uplink or LAG member can
     # bring back a loop just as disabling it cuts traffic
@@ -460,7 +462,7 @@ def port_state_prechecks(snapshot, profile, key: str, after, endpoint_impact=Fal
                        reason_codes=["port_lag_member"])
     _vlans, members, _descriptions = membership.model(snapshot)
     tagged = sorted(members.get(key, {}).get("tagged", ()))
-    if tagged and not endpoint_impact:
+    if tagged and not endpoint_impact and not oneshot:
         raise Rejected(["port %s carries tagged VLANs (%d); a trunk is treated as an uplink and its admin state is not changed"
                         % (key, len(tagged))], reason_codes=["port_uplink"])
 
@@ -487,8 +489,9 @@ LLDP_HEADER = re.compile(r"^Port\s+Chassis ID\s+Port ID\s+TTL\s+Age\s+System Nam
 # EXOS-VM 33.6.1.14 lists the neighbors of the management port as `mgmt` (measured on ExtremeXOS VM 33.6.1.14)
 LLDP_ROW = re.compile(r"^([1-9][0-9]*(?::[1-9][0-9]*)?|mgmt)\s+\S", re.MULTILINE)
 FDB_HEADER = re.compile(r"^MAC\s+VLAN Name\( Tag\)\s+Age\s+Flags\s+Port / Virtual Port List\s*$", re.MULTILINE)
-FDB_ROW = re.compile(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}[^\S\n]+\S+\(\d{4}\)[^\S\n]+\d+[^\S\n]+"
-                     r"(?:[A-Za-z][^\S\n]+)*?([0-9][0-9:,-]*(?:,[^\S\n]*[0-9][0-9:,-]*)*)[^\S\n]*$", re.MULTILINE)
+FDB_ROW = re.compile(r"^(?P<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})[^\S\n]+(?P<vlan>\S+)\(\d{4}\)"
+                     r"[^\S\n]+\d+[^\S\n]+(?:[A-Za-z][^\S\n]+)*?"
+                     r"(?P<ports>[0-9][0-9:,-]*(?:,[^\S\n]*[0-9][0-9:,-]*)*)[^\S\n]*$", re.MULTILINE)
 FDB_TOTAL = re.compile(r"^Total:\s+(\d+)\s", re.MULTILINE)
 
 
@@ -500,8 +503,8 @@ def _lldp_unreadable(reason: str):
     return Rejected(["the LLDP neighbor list %s" % reason], reason_codes=["port_usage_unreadable"])
 
 
-def lldp_ports(text: str) -> set:
-    """Ports with an LLDP neighbor in show lldp neighbors; an unrecognised or incomplete answer is refused.
+def lldp_neighbor_counts(text: str) -> dict[str, int]:
+    """Count LLDP neighbor rows by port; refuse an unrecognised or incomplete answer.
 
     The list counts as complete only in the measured layout (33.7.1.6, X435 and X440): the header, a separator,
     the rows, the closing separator and the closing NOTE line. A list cut off anywhere before the NOTE, even
@@ -519,21 +522,55 @@ def lldp_ports(text: str) -> set:
     trailer = lines[closing + 1:]
     if trailer != [LLDP_NOTE]:
         raise _lldp_unreadable("is cut off or ends in an unknown way (no closing NOTE line)")
-    found = set()
+    found: dict[str, int] = {}
     for line in lines[1:closing]:
         match = LLDP_ROW.match(line)
         if match is None:
             raise _lldp_unreadable("holds a row that is not recognised")
-        found.add(match.group(1))
+        port = match.group(1)
+        found[port] = found.get(port, 0) + 1
     return found
+
+
+def lldp_ports(text: str) -> set:
+    return set(lldp_neighbor_counts(text))
+
+
+LLDP_DETAIL_SEPARATOR = re.compile(r"-{20,}")
+LLDP_DETAIL_NEIGHBOR = re.compile(r"  Neighbor: .+, age \d+ seconds?")
+LLDP_BASE_CAPABILITIES = re.compile(
+    r'(?m)^ {4}- System Capabilities[ \t]*: "[^"]+"\n {6}Enabled Capabilities: "[^"]+"$'
+)
+
+
+def lldp_endpoint_neighbors(text: str, key: str, count: int) -> list | None:
+    """Read each endpoint identity from a port-scoped detail reply."""
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    header = f"LLDP Port {key} detected {count} {'neighbor' if count == 1 else 'neighbors'}"
+    if lines and LLDP_DETAIL_SEPARATOR.fullmatch(lines[0]):
+        lines.pop(0)
+    if not lines or lines[0] != header:
+        return None
+    blocks = []
+    for line in lines[1:]:
+        if LLDP_DETAIL_NEIGHBOR.fullmatch(line):
+            blocks.append([])
+        elif not blocks or not re.match(r" {4,}\S", line):
+            return None
+        else:
+            blocks[-1].append(line)
+    if len(blocks) != count:
+        return None
+    details = ["\n".join(block) for block in blocks]
+    identities = [endpoint_neighbors.lldp_identity(block) for block in details if LLDP_BASE_CAPABILITIES.search(block)]
+    return identities if len(identities) == count and all(identities) else None
 
 
 FDB_SEPARATOR = re.compile(r"^-{3,}\s*$", re.MULTILINE)
 
 
-def fdb_ports(text: str) -> set:
-    """Ports with learned MAC addresses in show fdb; the list is complete only with its separator under the header
-    and the closing Total line after the last row, and the row count must equal that Total."""
+def fdb_locations(text: str) -> dict:
+    """Physical forwarding ports by (MAC, VLAN) from an unscoped show fdb."""
     header = FDB_HEADER.search(text)
     if header is None:
         raise Rejected(["the forwarding database is not recognised"], reason_codes=["port_usage_unreadable"])
@@ -542,31 +579,72 @@ def fdb_ports(text: str) -> set:
         separator = None
     total = FDB_TOTAL.search(text)
     rows = list(FDB_ROW.finditer(text))
-    if separator is None or total is None or int(total.group(1)) != len(rows) \
+    if endpoint_neighbors.PAGED.search(text) or separator is None or total is None or int(total.group(1)) != len(rows) \
             or any(row.start() < separator.end() or row.end() > total.start() for row in rows):
         raise Rejected(["the forwarding database is incomplete"], reason_codes=["port_usage_unreadable"])
-    found = set()
+    found = {}
     for row in rows:
         try:
-            found |= membership.ports(row.group(1).replace(" ", ""))
+            ports = membership.ports(row["ports"].replace(" ", ""))
         except Exception:
             raise Rejected(["the forwarding database names a port list that is not recognised"],
                            reason_codes=["port_usage_unreadable"]) from None
+        key = (endpoint_neighbors.mac_address(row["mac"]), row["vlan"].casefold())
+        found.setdefault(key, set()).update(ports)
     return found
+
+
+def fdb_ports(text: str) -> set:
+    """Ports with learned MAC addresses in the complete FDB."""
+    return set().union(*fdb_locations(text).values())
 
 
 PORT_STATES = {"E": "enabled", "D": "disabled", "F": "disabled by link-flap detection", "L": "disabled by licensing"}
 LINK_STATES = {"A": "active", "R": "ready", "NP": "not present", "L": "loopback"}
+# Captured on an X440-G2 on ExtremeXOS 33.7.1.6-patch1-11 on 2026-11-27.
+# See tests/fixtures/exos_port_poe/x440__33-7-p-cfg-missing-row.out (configuration no-refresh)
+# and x440__33-7-p-summary-with-display.out (no-refresh).
+PORT_CONFIGURATION_COLUMNS = "Port Virtual Port Link AutoNeg Speed Duplex Flow Load Media"
+PORT_SUMMARY_COLUMNS = re.compile(
+    r"\s*Port\s+(?P<display>Display)\s+VLAN Name\s+(?P<admin>Port)\s+(?P<link>Link)\s+(?P<speed>Speed)\s+Duplex\s*"
+)
 
 
-def port_configuration(text: str, key: str):
-    """Port State and Link State of show ports N configuration no-refresh, or None when not recognised."""
+def _port_summary(text: str, key: str):
+    lines = (line.expandtabs() for line in text.splitlines())
+    if not any(line.strip() == "Port Summary" for line in lines):
+        return None
+    for line in lines:
+        columns = PORT_SUMMARY_COLUMNS.fullmatch(line)
+        if columns is not None:
+            break
+    else:
+        return None
+    rows = [line for line in lines if line[:columns.start("display")].strip() == key]
+    if len(rows) != 1:
+        return None
+    # The column positions keep empty fields and free text in Display out of the state values.
+    row = rows[0]
+    admin = row[columns.start("admin"):columns.start("link")].strip()
+    link = row[columns.start("link"):columns.start("speed")].strip()
+    if admin not in PORT_STATES or link not in LINK_STATES:
+        return None
+    return {"port_state": PORT_STATES[admin], "link_state": LINK_STATES[link]}
+
+
+def port_configuration(text: str, key: str, *, summary_query=None):
+    """Read port and link state, with a Port Summary fallback for a configuration table missing the port row."""
     if "Port Configuration" not in text:
         return None
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for line in lines:
         words = line.split()
-        if len(words) >= 4 and words[0] == key and words[2] in PORT_STATES:
-            return {"port_state": PORT_STATES[words[2]], "link_state": LINK_STATES.get(words[3], words[3])}
+        if words[:1] == [key]:
+            if len(words) >= 4 and words[2] in PORT_STATES:
+                return {"port_state": PORT_STATES[words[2]], "link_state": LINK_STATES.get(words[3], words[3])}
+            return None
+    if summary_query is not None and any(" ".join(line.split()) == PORT_CONFIGURATION_COLUMNS for line in lines):
+        return _port_summary(summary_query(f"show ports {key} no-refresh"), key)
     return None
 
 
@@ -583,7 +661,8 @@ TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 SWITCH_CLOCK_FORMAT = "%a %b %d %H:%M:%S %Y"
 SWITCH_TIME = re.compile(r"^Current Time:\s+(\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s*$", re.MULTILINE)
 SYSNAME = re.compile(r"^SysName:\s+(\S+)\s*$", re.MULTILINE)
-IMAGE_VERSION = re.compile(r"^Image\s*:\s*ExtremeXOS version (\S+)", re.MULTILINE)
+IMAGE_VERSION = re.compile(r"^Image[ \t]*:[ \t]*ExtremeXOS version (?P<base>\S+)"
+                           r"(?:[ \t]+(?P<token>\S+))?", re.MULTILINE)
 TIMER_ROW = re.compile(r"^(\S+)\s+(\S+)\s+([edop]+)(?:\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}))?\s*$", re.MULTILINE)
 UPM_SEPARATOR = re.compile(r"\s*(?:={3,}|-{3,})\s*")
 PROFILE_BEGIN = "Profile Contents Begin"
@@ -806,6 +885,18 @@ def switch_field(pattern, text: str, label: str) -> str:
     return " ".join(match.group(1).split())
 
 
+def image_versions(text: str) -> tuple[str, str | None]:
+    """The accepted base release and the exact reported build."""
+    found = IMAGE_VERSION.search(text)
+    if found is None:
+        raise Rejected(["the switch does not report its software version"])
+    base, token = found.group("base", "token")
+    # When there is no separate build token, the version can be followed by "by release-manager".
+    if token in (None, "by"):
+        return base, base
+    return base, token if re.fullmatch(re.escape(base) + r"-patch[0-9]+-[0-9]+", token) else None
+
+
 ACCOUNT_COMMANDS = (("create", "account"), ("configure", "account"), ("create", "sshd2"), ("configure", "sshd2"))
 
 
@@ -829,6 +920,7 @@ VLAN_HEADER = re.compile(r"^VLAN Interface with name (\S+) created", re.MULTILIN
 VLAN_TAG = re.compile(r"802\.1Q Tag (\d+)")
 VLAN_DESCRIPTION = re.compile(r"^[^\S\n]*Description:\s*(.*)$", re.MULTILINE)
 VLAN_ABSENT = "Invalid numeric list"
+VLAN_STATE_UNREADABLE = "exos_vlan_state_unreadable"
 NO_DESCRIPTION = "None"
 
 
@@ -839,7 +931,7 @@ def shown_vlan(text: str, key: str, strict_l3=False, include_l3=True):
             return None
         raise Rejected(["the check account answer about VLAN %s is not recognised" % key])
     if header.group(1) != key:
-        raise Rejected(["the check account answer names another VLAN"])
+        raise Rejected(["the check account answer names another VLAN"], reason_codes=[VLAN_STATE_UNREADABLE])
     attributes = {}
     tag = VLAN_TAG.search(text)
     if tag is not None:
@@ -969,13 +1061,20 @@ def switch_ports(text: str) -> list:
         raise Rejected(["the port list of the switch is not recognised"])
     return sorted(found, key=port_order)
 
+# A complete row of the show vlan list (measured X435 and X440-G2, 33.7.1.6): name, VID, the protocol address and
+# flags columns, the protocol, the active/total port count and the virtual router, on one line.
+VLAN_LIST_ROW = re.compile(r"^([A-Za-z][A-Za-z0-9_-]{0,31})[ \t]+([0-9]{1,4})[ \t]+\S(?:[^\n]*\S)?"
+                           r"[ \t]+[0-9]+[ \t]*/[ \t]*[0-9]+[ \t]+\S+[ \t]*\r?$", re.MULTILINE)
+
+
 def vlan_absent_from_list(text, key):
+    """True only when a complete list (every row whole, as many rows as its total) has no VLAN of that name."""
     if not all(word in text for word in ("Name", "VID", "Protocol", "Ports", "Flags")):
         return False
     total = re.search(r"^Total number of VLAN\(s\) : (\d+)\s*$", text, re.MULTILINE)
     if total is None:
         return False
-    rows = re.findall(r"^([A-Za-z][A-Za-z0-9_-]{0,31})\s+([0-9]{1,4})\s+.+$", text, re.MULTILINE)
+    rows = VLAN_LIST_ROW.findall(text)
     names = [name for name, _tag in rows]
     if len(names) != int(total[1]) or len(set(names)) != len(names):
         return False
@@ -984,7 +1083,7 @@ def vlan_absent_from_list(text, key):
                    for name in names)
 
 
-# 1.0.12 switch rest (X14, XP14): a VLAN is renamed with "configure vlan <old> name <new>" and a VLAN plan may carry the
+# switch rest (X14, XP14): a VLAN is renamed with "configure vlan <old> name <new>" and a VLAN plan may carry the
 # tagged and untagged ports of the VLAN, so a VLAN is created with its ports (or several ports are added and
 # removed) in one plan with one preview, one safeguard and one compensating inverse. Measured on X440-G2-12p-10G4
 # 33.7.1.6-patch1-11 (switch rest): the rename keeps the tag, the description and the port membership, and show
@@ -1127,8 +1226,8 @@ def port_prechecks(snapshot, key: str, before, after, protected) -> list:
     except Rejected as exc:
         return reasons + list(exc.reasons)
     if touched & lag:
-        reasons.append("%s %s: %s" % ("port" if len(touched & lag) == 1 else "ports", _port_text(touched & lag),
-                                      membership.LAG_REFUSAL))
+        raise Rejected(["ports %s: %s" % (_port_text(touched & lag), membership.LAG_REFUSAL)],
+                       reason_codes=["port_lag_member"])
     guarded = set((protected or {}).get("ports", ())) & touched
     if guarded:
         reasons.append("port %s is protected" % _port_text(guarded))
@@ -1336,7 +1435,7 @@ def shown_vlan_ports(text: str) -> dict:
 #   "vr VR-Default" (another VR as "vr <name>"). A second gateway of the same destination is added as a second route,
 #   so a new gateway is added before the old route is deleted.
 #   The IPv6 default route ('configure iproute add default <IPv6 gw>') is printed the same way and shown by
-#   show iproute ipv6 as the row 'Default route' (verification, M2). A static route stays configured when the VLAN of its
+#   show iproute ipv6 as the row 'Default route'. A static route stays configured when the VLAN of its
 #   gateway is deleted (its gateway becomes unresolved).
 # * "configure vlan V ipaddress A/len" (printed "configure vlan V ipaddress A M"); a primary IPv4 address cannot be
 #   changed in place ("unconfigure vlan V ipaddress" first), and "unconfigure vlan V ipaddress" also disables IPv4
@@ -1546,7 +1645,7 @@ def route_name(vr: str, network) -> str:
     return ("" if vr == DEFAULT_VR else "vr:%s:" % vr) + str(network)
 
 
-# 1.0.12 switch ip routing r2 (review finding 1): an address attribute is a plain address before it is parsed. Python accepts an
+# switch ip routing: an address attribute is a plain address before it is parsed. Python accepts an
 # IPv6 zone identifier after "%" (with any text, white space included) and keeps it in str(), and str.strip() would
 # hide white space around the value; neither may reach a CLI line. The limits are the profile max_length values.
 ADDRESS_TEXT = {
@@ -1680,7 +1779,8 @@ def render_route(key: str, before, after) -> list:
 
 
 def virtual_routers(snapshot) -> set:
-    names = {DEFAULT_VR} | set(SYSTEM_VRS)
+    """The default VR and VRs explicitly created in the running configuration."""
+    names = {DEFAULT_VR}
     for command in snapshot.commands:
         tokens = command.tokens
         if tokens[:2] == ("create", "virtual-router") and len(tokens) >= 3:
@@ -1758,7 +1858,7 @@ def render_vrrp(key: str, before, after) -> list:
         if "priority" in after:
             lines.append("configure %s priority %s" % (base, after["priority"]))
         if "virtual-ip" in after:
-            # Review finding 4: an instance without VIP (measured, vrrp-created) is recreated without one
+            # An instance without VIP (measured, vrrp-created) is recreated without one
             lines.append("configure %s add %s" % (base, plain_address(after["virtual-ip"])))
         if after.get("admin-state", ENABLED) == ENABLED:
             lines.append("enable " + base)
@@ -1896,7 +1996,7 @@ def g45_prechecks(snapshot, profile, op: str, key: str, before, after, protected
         if address is None:
             return ["VLAN %s has no IPv4 address; VRRP needs one" % vlan]
         if "virtual-ip" not in after:
-            # Review finding 4 (M2 measured): an instance without VIP takes a priority and stays disabled; the switch
+            # An instance without VIP takes a priority and stays disabled; the switch
             # refuses to enable it ("VR must have at least 1 virtual IP address!")
             if after.get("admin-state", ENABLED) == ENABLED:
                 reasons.append("VRRP %s has no virtual address; the switch enables an instance only with at least one "
@@ -1976,13 +2076,98 @@ def session_addresses(text: str) -> list:
     return found
 
 
-def routing_vrs(snapshot) -> list:
-    """The VRs whose route table can carry a session: every VR of the configuration except VR-Control (measured on
-    33.6.1.14: the switch refuses "show iproute vr VR-Control"; it holds no route of a user interface)."""
-    return sorted(vr for vr in virtual_routers(snapshot) if vr != "VR-Control")
+VR_LIST_TABLE = re.compile(
+    r"^Virtual[ \t]+Number of[ \t]+Number of[ \t]+Flags[ \t]*\n"
+    r"Router[ \t]+VLANs[ \t]+Ports[ \t]*\n"
+    r"-{3,}[^\S\n]*\n(?P<rows>.*?)^-{3,}[^\S\n]*$",
+    re.MULTILINE | re.DOTALL,
+)
+VR_LIST_ROW = re.compile(rf"({VR_NAME.pattern})\s+\d+\s+\d+\s+[A-Za-z0-9-]{{8}}([DSUFN])[A-Za-z0-9-]{{3}}")
+VR_LIST_LEGEND = frozenset((
+    "Flags: Routing protocols configured on the Virtual Router",
+    "(b) BGP, (i) ISIS, (m) MPLS, (o) OSPF, (O) OSPFv3, (p) PIM,",
+    "(r) RIP, (R) RIPng.",
+    "Virtual Router type",
+    "(D) Dynamically created user VR, (F) Non-VPN VRF, (N) VPN VRF,",
+    "(S) System, (U) User.",
+    "Virtual Router admin state",
+    "(-) Disabled (4) IPv4 Enabled, (6) IPv6 Enabled.",
+    "System Totals :",
+))
+VR_LIST_TOTAL = re.compile(r"([^:]+?)\s*:\s*(\d+)(?:\s+([^:]+?)\s*:\s*\d+)?")
+VR_LIST_TOTAL_LABELS = {
+    "Total VRs": "Max VRs",
+    "Total User VRs": "Max User VRs",
+    "Total Non-VPN VRFs": "Max VRFs",
+    "Total VPN VRFs": None,
+    "Total System VRs": None,
+    "Total Router Interfaces": None,
+    "Total Protocols": "Max Protocols",
+    "Total IPv4 VLANs": "Total IPv6 VLANs",
+    "Active IPv4 VLANs": "Active IPv6 VLANs",
+    "Inactive IPv4 VLANs": "Inactive IPv6 VLANs",
+    "Max Shared GWs (Cur)": "Max Shared GWs (Cfg)",
+}
 
 
-def management_refusals(snapshot, table: str, key: str, before, after, clients, route_rows) -> list:
+def listed_virtual_routers(text: str) -> set[str]:
+    """Read a complete show virtual-router table, including the system VRs present on this switch."""
+    text = text.replace("\r\n", "\n")
+    table = VR_LIST_TABLE.search(text)
+    if table is None or text[:table.start()].strip():
+        raise Rejected(["the virtual-router inventory could not be read"])
+    totals = {}
+    for line in text[table.end():].splitlines():
+        line = " ".join(line.split())
+        if not line or line in VR_LIST_LEGEND:
+            continue
+        total = VR_LIST_TOTAL.fullmatch(line)
+        if (total is None or total[1] not in VR_LIST_TOTAL_LABELS
+                or total[3] != VR_LIST_TOTAL_LABELS[total[1]] or total[1] in totals):
+            raise Rejected(["the virtual-router inventory contains an unrecognised footer"])
+        totals[total[1]] = int(total[2])
+    rows = [VR_LIST_ROW.fullmatch(line.strip()) for line in table["rows"].splitlines()]
+    if any(row is None for row in rows):
+        raise Rejected(["the virtual-router inventory contains an unrecognised row"])
+    names = [row[1] for row in rows]
+    user_count = sum(row[2] in ("U", "D") for row in rows)
+    system_count = sum(row[2] == "S" for row in rows)
+    # A footer with the system total also lists the user total; both must match the rows of the table.
+    if "Total System VRs" in totals and (totals["Total System VRs"] != system_count
+                                         or "Total User VRs" not in totals):
+        raise Rejected(["the virtual-router inventory is incomplete or ambiguous"])
+    if (totals.get("Total VRs") != len(names) or totals.get("Total User VRs", user_count) != user_count
+            or len({name.casefold() for name in names}) != len(names) or DEFAULT_VR not in names):
+        raise Rejected(["the virtual-router inventory is incomplete or ambiguous"])
+    return set(names)
+
+
+def read_virtual_routers(query_status) -> set[str]:
+    status, text = query_status("show virtual-router")
+    # The measured inventory can be complete even though EXOS returns 250.
+    if status not in (0, 250):
+        raise Rejected(["the virtual-router inventory could not be read"])
+    return listed_virtual_routers(text)
+
+
+def verified_virtual_routers(query_status, snapshot) -> set[str]:
+    names = read_virtual_routers(query_status)
+    if not vlan_module_closed(snapshot) or virtual_routers(snapshot) - names:
+        raise Rejected(["the virtual-router inventory does not cover the configuration snapshot"])
+    if "VR-Mgmt" not in names:
+        if any(token.casefold() in ("mgmt", "vr-mgmt")
+               for command in snapshot.commands for token in _named_tokens(command)):
+            raise Rejected(["the configuration refers to Mgmt or VR-Mgmt but the inventory omits VR-Mgmt"])
+        status, text = query_status("show vlan")
+        if (status != 0 or cli_error(text) is not None or "--More--" in text or "Press <SPACE>" in text
+                or not re.search(r"^Default[ \t]+1[ \t]+.*[ \t]VR-Default[ \t]*\r?$", text, re.M)
+                or re.search(r"\bVR-Mgmt\b", text, re.I)
+                or not vlan_absent_from_list(text, MANAGEMENT_VLAN)):
+            raise Rejected(["the VLAN inventory does not verify the absence of VR-Mgmt"])
+    return names
+
+
+def management_refusals(vr_names, table: str, key: str, before, after, clients, route_rows) -> list:
     """A switch ip routing plan does not take or change the path of a session client.
 
     route_rows(vr, version) gives the rows of show iproute [ipv6] vr <vr> (every origin, dynamic routes included;
@@ -2006,7 +2191,7 @@ def management_refusals(snapshot, table: str, key: str, before, after, clients, 
                 continue
             if held is None:
                 held = {}
-                for name in routing_vrs(snapshot):
+                for name in vr_names:
                     lengths = [row.network.prefixlen for row in route_rows(name, client.version)
                                if row.active_unicast and client in row.network]
                     if lengths:
@@ -2036,7 +2221,7 @@ def shown_l3(text: str, strict=False) -> dict:
     """IP attributes of show vlan <name> (measured on 33.6.1.14): Primary IP, IPv4/IPv6 Forwarding and the IPv6
     address rows (the link-local row of the automatic address is not an attribute).
 
-    Forwarding is read explicitly (review finding 5): "Enabled" is the attribute, "Disabled" its default (no
+    Forwarding is read explicitly: "Enabled" is the attribute, "Disabled" its default (no
     attribute); strict (a plan with IP attributes) refuses an answer without the row or with another value, so a
     missing row never confirms a disabled forwarding."""
     fields = {}
@@ -2078,7 +2263,7 @@ def shown_l3(text: str, strict=False) -> dict:
 
 
 ROUTE_ROW = re.compile(r"^([#*@ ])([a-z0-9]{1,3})\s+(Default Route|\S+/\d+)\s+(\S+)\s+\d+\s+(\S+)\s+(\S+)\s+\S+\s*$")
-# measured (M2, 33.6.1.14): the IPv6 default route is the row "Default route", its gateway on the next line
+# The IPv6 default route is the row "Default route", its gateway on the next line
 ROUTE6_ROW = re.compile(r"^([#*@ ])([a-z0-9]{1,3})\s+(Default route|\S+/\d+)\s+\d+\s+(\S+)\s+\S+\s*$")
 ROUTE6_GATEWAY = re.compile(r"^\s+(\S+)\s+(\S+)\s*$")
 ROUTE_TOTAL = re.compile(r"^Total number of routes = (\d+)\s*$", re.MULTILINE)
@@ -2110,10 +2295,11 @@ def route_rows(text: str, version: int) -> list[RouteRow]:
     """Every row of show iproute [ipv6] vr <VR>; the list counts as complete only when
     the number of rows equals its "Total number of routes"."""
     total = ROUTE_TOTAL.findall(text)
-    if len(total) != 1:
+    lines = text.splitlines()
+    if (len(total) != 1 or any(line.lstrip().startswith(ERROR_PREFIXES) for line in lines)
+            or "--More--" in text or "Press <SPACE>" in text):
         raise Rejected(["the check account answer about the route table is not recognised"])
     rows = []
-    lines = text.splitlines()
     for index, line in enumerate(lines):
         match = (ROUTE_ROW if version == 4 else ROUTE6_ROW).match(line)
         if match is None:

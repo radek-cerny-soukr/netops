@@ -359,14 +359,15 @@ def during_the_last_snapshot(device, event):
     device.snapshot = taking
 
 
-def test_a_safeguard_that_fires_during_the_last_snapshot_is_reported_as_fired(tmp_path):
+def test_a_safeguard_that_fires_during_the_last_snapshot_is_reported_as_returned(tmp_path):
     device = FakeFortiOS()
     runtime = make_runtime(tmp_path, device)
     approved = preview_hash(runtime, "lab", request())
     during_the_last_snapshot(device, lambda fake: fake.advance(200))
     record = execute.apply(runtime, "lab", request(), expected_plan_sha256=approved)
     assert "final_check_failed" in steps(record) and "confirm_start" not in steps(record)
-    assert (record["result"], record["reason"]) == ("reverted", "safeguard fired during confirmation")
+    # FortiOS does not observe the firing of its stitch: the state before is reported, not its cause
+    assert (record["result"], record["reason"]) == ("reverted", execute.RETURNED_DURING_CONFIRMATION)
     assert runtime.store.blocked("lab") is None
     assert "new-host" not in device.addresses
     assert not device.stitches and not device.triggers and not device.actions

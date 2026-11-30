@@ -250,16 +250,17 @@ def test_reciprocal_ftp_deadline_after_transfer_closes_data_socket(monkeypatch):
 
 def test_reciprocal_ftp_watchdog_interrupts_blocked_control_read(monkeypatch):
     import socket
-    import time
     from types import SimpleNamespace
     reader, writer = socket.socketpair()
     budget = None
     try:
         monkeypatch.setattr(engine, "_FTP_TOTAL_TIMEOUT_SECONDS", 0.1)
         budget = engine._FTPBudget(SimpleNamespace(sock=reader))
-        started = time.monotonic()
+        # The verdict is the end of stream from the watchdog's shutdown; without the watchdog the
+        # read would block until this hard stop (200x the 0.1 s budget) and raise instead.
+        reader.settimeout(20)
         assert reader.recv(1) == b""
-        assert time.monotonic() - started < 2.0
+        assert budget.expired
         with pytest.raises(TimeoutError):
             budget.remaining()
     finally:

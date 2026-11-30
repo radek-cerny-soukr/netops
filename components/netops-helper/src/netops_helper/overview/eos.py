@@ -113,16 +113,39 @@ def _interfaces(facts, text):
                       if normalization.normalize_port(name)["kind"] == "physical"}
 
 
+# EOS reports Runts and Giants for outbound packets in this table.
+_ERROR_COLUMNS = {"FCS": "crc", "Rx": "rx_errors", "Tx": "tx_errors", "Align": "rx_align",
+                  "Symbol": "rx_symbol", "Runts": "tx_runts", "Giants": "tx_giants"}
+
+
+def _error_detail(text):
+    """Collect known detail cells independently of the other cells and columns."""
+    header, rows = None, {}
+    for line in text.splitlines():
+        cells = line.split()
+        if cells[:1] == ["Port"]:
+            header = cells[1:]
+        elif header and len(cells) == len(header) + 1 and cells[0] != "Totals":
+            try:
+                name = normalization.normalize_port(cells[0])["name"]
+            except ValueError:
+                continue
+            known = rows.setdefault(name, {})
+            for label, value in zip(header, cells[1:], strict=True):
+                if label in _ERROR_COLUMNS and re.fullmatch(r"[0-9]{1,20}", value):
+                    known[_ERROR_COLUMNS[label]] = int(value)
+    return rows
+
+
 def _errors(facts, text, physical_ports):
     rows, unknown = port_errors.tabular(_PLATFORM, text)
+    detail = _error_detail(text)
     entries = []
-    names = set()
+    names = {row["port"] for row in rows}
     complete = bool(rows) and not unknown
-    for row in rows:
-        name = row["port"]
-        names.add(name)
-        counters = {key: row[key] for key in ("rx_errors", "tx_errors", "crc") if row[key] is not None}
-        complete &= len(counters) == 3
+    for name in dict.fromkeys([*(row["port"] for row in rows), *detail]):
+        counters = detail.get(name, {})
+        complete &= len(counters) == len(_ERROR_COLUMNS)
         if any(counters.values()):
             entries.append({"name": name, "counters": counters, "counter_kind": "cumulative",
                             "read_ids": ["interfaces_counters_errors"]})

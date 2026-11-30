@@ -56,6 +56,7 @@ def _none_if(value: str, *empty: str) -> str | None:
 # --- get wireless-controller wtp-status ---------------------------------------------------------
 
 _WTP_HEADER = re.compile(r"WTP: (\S+) +(\d+)-(\S+):(\d+)")
+_WTP_WITHOUT_ENDPOINT = re.compile(r"WTP: (\S+) +N/A")
 _AP_KEYS = {
     "vdom", "vap in user", "wtp-id", "region-code", "name", "mgmt_vlanid", "data-chan-sec", "mesh-uplink",
     "mesh-hop-count", "parent-wtp-id", "software-version", "local-ip-addr", "board-mac", "ble-mac", "join-time",
@@ -76,6 +77,7 @@ _RADIO_KEYS = set(_RADIO_INTS) | {
     "country-name", "base-bssid", "radio_max_rate_standard", "radio_max_rate", "oper-chutil-time", "oper-chutil-val",
     "oper-txpower", "tx-retries", "antenna RSSI",
 }
+_RADIO_UNAVAILABLE_WITHOUT_ENDPOINT = {"country-code", "oper-chutil-time", "oper-chutil-val"}
 
 
 def _new_radio(number: int, mode: str) -> dict[str, Any]:
@@ -137,8 +139,9 @@ def parse_wtp_status(text: str) -> dict[str, Any]:
         if not line.strip():
             continue
         head = _WTP_HEADER.fullmatch(line)
-        if head:
-            ap = {"serial": head.group(1), "wtp_id": None, "name": None, "ip": head.group(3), "capwap_port": int(head.group(4)),
+        if match := head or _WTP_WITHOUT_ENDPOINT.fullmatch(line):
+            ap = {"serial": match[1], "wtp_id": None, "name": None, "ip": head[3] if head else None,
+                  "capwap_port": int(head[4]) if head else None,
                   "state": None, "version": None, "board_mac": None, "join_time": None, "join_time_note": "SSH wall clock has no timezone; use wifi_aps_live for UTC join time", "uptime_s": None,
                   "last_failure": None, "vdom": None, "lldp": None, "radios": []}
             records.append(ap)
@@ -174,15 +177,17 @@ def parse_wtp_status(text: str) -> dict[str, Any]:
                 elif key == "name":
                     ap["name"] = _none_if(value, "")
                 elif key == "local-ip-addr":
-                    ap["ip"] = value
+                    ap["ip"] = _none_if(value, "", "WRONG IP46 TYPE: 0") if ap["capwap_port"] is None else value
                 elif key == "connection-state":
                     ap["state"] = value
                 elif key == "software-version":
-                    ap["version"] = value
+                    ap["version"] = _none_if(value, "")
                 elif key == "board-mac":
-                    ap["board_mac"] = value.lower()
+                    ap["board_mac"] = (_none_if(value.lower(), "", "00:00:00:00:00:00")
+                                       if ap["capwap_port"] is None else value.lower())
                 elif key == "join-time":
-                    _local_time(value)  # validate wall clock; do not invent its timezone
+                    if ap["capwap_port"] is not None or value != "N/A":
+                        _local_time(value)  # validate wall clock; do not invent its timezone
                 elif key == "last-failure":
                     ap["last_failure"] = _none_if(value, "0 -- N/A")
                 elif key == "vdom":
@@ -197,7 +202,8 @@ def parse_wtp_status(text: str) -> dict[str, Any]:
             elif indent == 4 and section == "radio" and radio is not None and radio["exists"]:
                 if key not in _RADIO_KEYS:
                     raise ValueError(key)
-                _radio_value(radio, key, value)
+                if not (ap["capwap_port"] is None and value == "N/A" and key in _RADIO_UNAVAILABLE_WITHOUT_ENDPOINT):
+                    _radio_value(radio, key, value)
             else:
                 raise ValueError(key)
         except ValueError:

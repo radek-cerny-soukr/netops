@@ -8,7 +8,7 @@ import json
 import pytest
 
 from fake_fortios import FakeFortiOS
-from netops_admin import access, engine, enrollment, exec_fortios, execute
+from netops_admin import access, admin_accounts, engine, enrollment, exec_fortios, execute
 from netops_admin.errors import Rejected
 from netops_admin.fortinet_cli import Reply
 from netops_core.session import SessionError
@@ -148,7 +148,7 @@ def wired(tmp_path, monkeypatch):
 
     def certify(firmware):
         device = runtime.config.devices["lab"]
-        accounts = exec_fortios.accounts_check(fake, device, "config system accprofile\nend\n")
+        accounts = admin_accounts.observe(runtime, exec_fortios, fake, device, "config system accprofile\nend\n")
         runtime.store.save_enrollment("lab", {"protocol": enrollment.PROTOCOL, "firmware": firmware,
                                       "binding": enrollment.binding(device, accounts, firmware, runtime.config),
                                       "change_id": "0" * 32})

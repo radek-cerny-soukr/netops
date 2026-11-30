@@ -333,7 +333,8 @@ def test_proxy_refuses_foreign_or_damaged_baseline_as_argument_error(target, int
     token = port_errors.encode_baseline(key, '2026-11-17T09:00:00+00:00', [port_errors.record('1') | {'crc': 1}])
     if token_kind == 'damaged':
         token = token[:-6] + 'AAAAAA'
-    section = SimpleNamespace(catalog_platform=lambda: 'extreme_exos', device_types=('switch',), egress={})
+    section = SimpleNamespace(catalog_platform=lambda: 'extreme_exos', device_types=('switch',), egress={},
+                              account_role='read-only')
     args = {'target': target, 'table': 'interface_errors', 'baseline': token}
     if interface:
         args['interface'] = interface

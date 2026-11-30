@@ -1,0 +1,9 @@
+{
+  "registry": "IEEE MA-L",
+  "source_path": "/oui/oui.csv",
+  "retrieved_at": "2026-11-26",
+  "source_sha256": "7666a5bb9936e99b6e7027083e468154344f991e27c0ff30ac2917fbe6dc0c34",
+  "sha256": "ceeec0ad6ba64f373ea24d153e129134cd64b5a63ba8f05c682f4f78c1dacba3",
+  "records": 40562,
+  "projection": "MA-L Assignment and Organization Name, ordered by Assignment. Registration addresses omitted."
+}

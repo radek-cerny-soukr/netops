@@ -166,26 +166,48 @@ def _large_report(objects):
 
 
 def test_schema_report_redaction_cost_does_not_grow_with_known_secrets():
-    """A 1000-object report of about 200 kB with 60 long secrets: CPU-time comparison with the secret-free run.
+    """A 1000-object report of about 200 kB with 60 long secrets: counted rule evaluations.
 
-    The old per-leaf normalization of every secret took 30-50 s on a small ARM board; the
-    prepared secrets and per-string verdicts stay near the secret-free time (0.3 s here).
+    The old per-leaf normalization of every secret took 30-50 s on a small ARM board. The
+    secrets are prepared once per report (the calls on them are counted and stay the same for
+    a quarter of the values), and the per-string verdicts run the complete response rules exactly
+    as often as the secret-free run; the evaluations are counted, so the verdict does not depend
+    on the speed or load of the machine.
     """
-    import time
+    from netops.redaction import redact as product_redact
+    from support.work_count import hard_stop, profile
     report = _large_report(1000)
     plain_text = json.dumps(report, ensure_ascii=False, separators=(',', ':'))
     assert 100_000 < len(plain_text) < 300_000
     secrets = tuple(('s%02d' % i) + 'Qz9' * 200 for i in range(60))
-    timings = {}
+    rules = {}
     for count in (0, 60):
         target = replace(auth(), output_secrets=secrets[:count])
-        started = time.process_time()
-        candidate = engine._redact_schema_report(report, target)
-        timings[count] = time.process_time() - started
+        with hard_stop(f'schema report with {count} secrets', 600):
+            candidate, work = profile(engine._redact_schema_report, report, target)
+        rules[count] = (work.of(sanitize_object), work.of(product_redact), work.of(engine.redact), work.steps)
         assert candidate == plain_text  # nothing in this report is secret
-    # Relative to the secret-free run on the same machine; the old code needed 30-50 s on top of it.
-    assert timings[60] < 60, timings  # hard stop
-    assert timings[60] < 2 * timings[0] + 10, timings
+    print(f'schema report rule evaluations (sanitize, product, worker, all steps): {rules}')
+    assert rules[0][0] > 100, rules  # the per-string verdicts are counted at all
+    # The complete rules run once per distinct string or key, with or without known secrets.
+    assert rules[60][:3] == rules[0][:3], rules
+    # The cause of the old cost was the preparation of every known secret again for each value. Every
+    # call that takes a known secret as its first argument (its JSON forms, a normalization) is counted:
+    # it is bounded by the number of secrets and does not change with the number of report values.
+    target = replace(auth(), output_secrets=secrets)
+    prepared = {}
+    for objects in (250, 1000):
+        with hard_stop(f'schema report with {objects} objects', 600):
+            candidate, work = profile(engine._redact_schema_report, _large_report(objects), target,
+                                      watch=target.redaction_secrets)
+        assert candidate == json.dumps(_large_report(objects), ensure_ascii=False, separators=(',', ':'))
+        prepared[objects] = work.watched
+    known = len(target.redaction_secrets)  # the 60 output secrets and the credentials of auth()
+    print(f'schema report calls on the {known} known secrets (250 / 1000 objects): {prepared}')
+    # A few calls per secret (its JSON forms, the normalization of the final document passes; 6 today),
+    # never one set per value: 1000 values would be thousands of calls per secret.
+    assert known <= prepared[1000] <= 8 * known, (known, prepared)
+    assert prepared[250] == prepared[1000], prepared
     leaking = _large_report(1000)
     leaking['objects'][500]['attributes']['comment'] = ['before ' + secrets[59] + ' after']
     hidden = json.loads(engine._redact_schema_report(leaking, replace(auth(), output_secrets=secrets)))
@@ -194,16 +216,16 @@ def test_schema_report_redaction_cost_does_not_grow_with_known_secrets():
 
 
 def test_page_changed_at_its_start_is_returned_at_once_instead_of_shortened_repeatedly():
-    import time
+    from support.work_count import hard_stop, profile
     text = '{"a":"password 5 abc","b":[' + ','.join('"v%d"' % i for i in range(9000)) + ']}'
     offset = text.index('password 5')
     target = auth()
     original = engine._page_text(text, offset, 48000)
-    started = time.process_time()
-    page = engine._schema_page(text, offset, 48000, target)
-    elapsed = time.process_time() - started
+    with hard_stop('schema page changed at its start', 200):  # hard stop only; the unbounded loop never finished
+        page, work = profile(engine._schema_page, text, offset, 48000, target)
     assert page == original  # nothing a shorter end can repair; the worker will withhold it
-    assert elapsed < 20, elapsed  # reserve; the unbounded loop never finished for one such page
+    # The page itself and at most SCHEMA_PAGE_CUT_TRIES shorter ends are cleaned, not one per comma.
+    assert 1 <= work.of(sanitize_object) <= engine.SCHEMA_PAGE_CUT_TRIES + 1, work.of(sanitize_object)
 
 
 def test_page_cut_inside_a_marker_label_is_shortened_within_the_window():
@@ -221,6 +243,15 @@ def test_page_cut_inside_a_marker_label_is_shortened_within_the_window():
         fragment = shortened['untrusted_device_output']
         assert 'synthetic-window-value' not in fragment
         assert text.startswith(fragment) and shortened['returned_bytes'] == len(fragment.encode())
+
+
+def test_schema_page_cuts_at_json_boundary_after_a_path_value():
+    prefix = '{"path":"/opt/netops/' + 'x' * 1100 + '","status":"visible",'
+    text = prefix + '"password":"synthetic-window-value"}'
+    page = engine._schema_page(text, 0, 48000, auth())
+    assert page['untrusted_device_output'] == prefix
+    assert page['next_offset'] == len(prefix.encode())
+    assert page['complete'] is False
 
 
 def test_show_copy_is_rebuilt_from_redacted_attributes_not_hidden_as_a_whole():

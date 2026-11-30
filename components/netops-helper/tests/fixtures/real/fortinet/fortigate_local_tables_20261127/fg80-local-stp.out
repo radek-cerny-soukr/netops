@@ -1,0 +1,5 @@
+bridge 'internal'  prio 32768  mac 00:00:5E:00:53:01  vd 'root'
+  root prio 32768  mac 00:00:5E:00:53:01  cost 0
+  port 'internal1'  down
+  port 'internal2'  down
+  port 'internal3'  down

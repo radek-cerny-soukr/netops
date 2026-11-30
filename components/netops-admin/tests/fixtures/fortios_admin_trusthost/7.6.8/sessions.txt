@@ -1,0 +1,2 @@
+username             local          device                         vdom     profile               remote                 started
+fixture-reader       ssh            management:192.0.2.250:22       root     fixture-profile      192.0.2.13:40000       2026-01-01 12:00:00

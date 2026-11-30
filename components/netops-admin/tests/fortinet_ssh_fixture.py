@@ -3,6 +3,13 @@
 Configuration bodies and simulated writes come from FakeFortiOS and FakeADC
 (verification, FortiADC 7.6.7 build0676). PTY framing and failures are derived
 test inputs. The client never connects to a socket.
+
+The FortiOS prompt follows the measured dialog (FortiGate-60F 7.6.8, FortiGate-80F 8.0.2,
+task-evidence of the live runs): inside `config <table>` the prompt names the last word of the
+table, after `edit <name>` it names the object (`FortiGate-60F (netops sa1 a) $`), `next` returns
+to the table and `end` to the level above. On FortiOS 8.0.x `next` of an API user and `delete` in
+`config system api-user` ask "Please enter current administrator password: " and, once answered,
+return to the prompt of the table (`(api-user)`), not to the one of the object.
 """
 import base64
 import json
@@ -10,6 +17,7 @@ import os
 import pickle
 import re
 import sys
+import time
 import tty
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,14 +33,18 @@ PUBLIC_KEY = "ssh-ed25519 " + BLOB
 # idle timeouts and deadlines. The netops-core Fortinet session tests use their
 # own client and retain the production interval.
 TEST_QUIET_SECONDS = 0.005
+# The fake ssh process starts Python and unpickles the device before emitting
+# its login prompt. Some fakes live in test modules with expensive imports.
+TEST_LOGIN_SECONDS = 120.0
 
 
 def install_clients(directory, monkeypatch, pycache):
     """Install the fixture clients in directory and set PATH to that directory.
 
-    Use the shorter Fortinet quiet interval and let client subprocesses share
-    a bytecode cache under pytest's base temporary directory.
+    Give the fixture process time to start on shared runners. Use the shorter
+    Fortinet quiet interval and share a bytecode cache across client processes.
     """
+    from netops_admin import access
     from netops_core import session
 
     directory = Path(directory)
@@ -46,6 +58,7 @@ def install_clients(directory, monkeypatch, pycache):
         path.chmod(0o700)
     monkeypatch.setenv("PATH", str(directory))
     monkeypatch.setattr(session, "FORTINET_QUIET_SECONDS", TEST_QUIET_SECONDS)
+    monkeypatch.setattr(access, "LOGIN_TIMEOUT_SECONDS", TEST_LOGIN_SECONDS)
 
 
 @dataclass
@@ -78,9 +91,15 @@ def main(directory):
     platform = (directory / "platform").read_text()
     device = pickle.loads(state.read_bytes())
     check = login == device.check_credential.login
+    if not check and (directory / "refuse-write-login").exists():
+        client_log = Path(args[args.index("-E") + 1])
+        client_log.write_text(f"{login}@{address}: Permission denied (publickey,password,keyboard-interactive).\n")
+        raise SystemExit(255)
     check_prompt = directory / "check-prompt"
     check_prompt = check_prompt.read_text() if check and check_prompt.exists() else None
     block, frames = [], []
+    # the object an `edit` opened in each config level of the block (FortiOS only; None between edit and next)
+    objects = []
     quotes = (False, False)
     status_reads = 0
 
@@ -90,6 +109,7 @@ def main(directory):
             # FortiOS: discards the unfinished edit and returns to the top level (measured on the FortiGate-60F)
             block.clear()
             frames.clear()
+            objects.clear()
             return ""
         refused = directory / "refuse-line"
         if block and refused.exists() and refused.read_text() in line:
@@ -100,8 +120,15 @@ def main(directory):
                 quotes = fortios._quote_state("\n" + line, *quotes)
             elif line.startswith("config "):
                 frames.append(line.split()[-1])
+                objects.append(None)
+            elif line.startswith("edit ") and objects:
+                names = fortios.tokenize(line)
+                objects[-1] = names[1] if len(names) == 2 else None
+            elif line == "next" and objects:
+                objects[-1] = None
             elif line == "end":
                 frames.pop()
+                objects.pop()
                 if not frames:
                     current = pickle.loads(state.read_bytes())
                     current.apply(block, __import__("netops_admin.execute", fromlist=["_adapter"])
@@ -125,6 +152,8 @@ def main(directory):
             answer = capture.read_text()
         elif line == "show" and platform == "fortios":
             answer = current.snapshot()
+        elif line == "show load-balance pool" and not check and (directory / "disconnect-on-snapshot").exists():
+            return None
         elif line == "get system status" and platform == "fortiadc":
             status_reads += 1
             disconnect = directory / "disconnect-on-second-status"
@@ -132,6 +161,13 @@ def main(directory):
                 disconnect.unlink()
                 return None
             answer = (current.check_query if check else current.query)(line)
+        elif line == "show full-configuration" and platform == "fortiadc" and not check:
+            answer = current.query(line)
+            if current.applied_blocks:
+                if (directory / "disconnect-post-audit").exists():
+                    answer = None
+                elif (directory / "refuse-post-audit").exists():
+                    answer = "Command fail. Return code -284\n"
         elif line.startswith("diagnose ") and not check:
             answer = current.diagnose_query(line)
         elif re.match(r'show system (?:accprofile|admin) "', line):
@@ -144,7 +180,14 @@ def main(directory):
     def marker():
         if check_prompt is not None:
             return check_prompt
+        if platform == "fortios" and objects and objects[-1] is not None:
+            return device.hostname + f" ({objects[-1]})" + " # "
         return device.hostname + (f" ({frames[-1]})" if frames else "") + " # "
+
+    def asks_password(line):
+        # measured on FortiOS 8.0.2 build0251: next of a new API user and its delete ask for the administrator password
+        return (platform == "fortios" and str(getattr(device, "firmware", ("",))[0]).startswith("8.")
+                and frames == ["api-user"] and (line == "next" or line.startswith("delete ")))
 
     if len(args) > at + 3:
         answer = handle(args[at + 3])
@@ -159,6 +202,22 @@ def main(directory):
             sys.stdout.write("\r\n" + marker())
             sys.stdout.flush()
             continue
+        if (line.startswith("execute api-user generate-key ") and line != 'execute api-user generate-key "fixture"'
+                and hasattr(device, "generate_api_key")):
+            # the webhook fake issues the key of its API user after the password prompt of FortiOS 8.0.x
+            sys.stdout.write(line + "\r\r\nPlease enter current administrator password: ")
+            sys.stdout.flush()
+            assert sys.stdin.buffer.readline() == b"fixture-password\n"
+            with events.open("a") as out:
+                out.write(json.dumps(["password", login, line]) + "\n")
+            current = pickle.loads(state.read_bytes())
+            answer = current.generate_api_key(line, __import__("netops_admin.execute", fromlist=["_adapter"])
+                                              ._adapter(platform).prompt_spec(current.hostname))
+            state.write_bytes(pickle.dumps(current))
+            answer = answer.split("Please enter current administrator password:", 1)[-1].lstrip("\n")
+            sys.stdout.write("\r\n" + answer.replace("\n", "\r\n") + marker())
+            sys.stdout.flush()
+            continue
         if line == 'execute api-user generate-key "fixture"':
             if (directory / "no-password-prompt").exists():
                 sys.stdout.write("\r\nCommand fail. Return code -3\r\n" + marker())
@@ -166,12 +225,60 @@ def main(directory):
                 sys.stdout.write("\r\nPlease enter current administrator password: ")
                 sys.stdout.flush()
                 assert sys.stdin.buffer.readline() == b"fixture-password\n"
-                sys.stdout.write("\r\nNew API key: fixturetoken\r\n" + marker())
+                # the answer to the password loses every part of the password (access.PASSWORD_FRAGMENT_BYTES):
+                # the issued key shares none with the fixture password, as a random key of the device
+                sys.stdout.write("\r\nNew API key: k7Qm2Zr9Wd4Lb8Nc\r\n" + marker())
+            sys.stdout.flush()
+            continue
+        if asks_password(line):
+            sys.stdout.write(line + "\r\r\nPlease enter current administrator password: ")
+            sys.stdout.flush()
+            assert sys.stdin.buffer.readline() == b"fixture-password\n"
+            with events.open("a") as out:
+                out.write(json.dumps(["password", login, line]) + "\n")
+            answer = handle(line)
+            if answer is None:
+                return
+            # the webhook fake takes the answered line as a password step
+            at_line = len(block) - 1 if block and block[-1] == line else None
+            if at_line is not None:
+                block[at_line] = ("password", line)
+            # an answer of the line (the refusal of refuse-line) reaches the client before the prompt of the table,
+            # as in the general branch below
+            answer = prompt.cleaned(answer, platform)
+            sys.stdout.write("\r\n" + (answer.replace("\n", "\r\n") if answer else "\r\n") + marker())
             sys.stdout.flush()
             continue
         if "?" in line:
             assert "\x16?" in line
-        sys.stdout.write(line.replace("\x16", "") + "\r\n")
+        echo = line.replace("\x16", "")
+        wrap = directory / "echo-wrap"
+        if wrap.exists():
+            # AF3 (L-AF3-2): the terminal wraps a long echoed line after WIDTH columns with a space, a backspace and a
+            # line end (the form of the FG-60F terminal record, fixtures/fortios_7_6_8_firewall_cleanup/PROVENANCE.md)
+            width = int(wrap.read_text())
+            echo = " \x08\r\n".join(echo[index:index + width] for index in range(0, len(echo), width))
+        noise = directory / "echo-noise"
+        step, _, noisy = noise.read_text().partition("|") if noise.exists() else ("", "", "")
+        if step and noisy in line:
+            # AF34-r2 N2 (L-AF3-2): a terminal that redraws the echo of a long line puts ANSI sequences, a carriage
+            # return without a line end and a backspace overstrike into it, every STEP characters (file echo-noise:
+            # "STEP|TEXT", only the lines that hold TEXT)
+            step, marks = int(step), ("\x1b[K", "x\x08", "\r", "\x1b[0m")
+            echo = "".join(echo[index:index + step] + marks[(index // step) % len(marks)]
+                           for index in range(0, len(echo), step))
+        cut = directory / "cut-line"
+        if cut.exists():
+            text, _, mode = cut.read_text().partition("|")
+            if text in line:
+                # AF34-r2 B2: the session ends (eof), or the device falls silent (stall), in the middle of the echo of
+                # this line, or right after its whole echo (eof-after-echo); the device never gets the line
+                sys.stdout.write(echo + "\r\n" if mode == "eof-after-echo" else echo[:len(echo) // 2])
+                sys.stdout.flush()
+                if mode == "stall":
+                    time.sleep(600)
+                return
+        sys.stdout.write(echo + "\r\n")
         answer = handle(line.replace("\x16", ""))
         if answer is None:
             return
@@ -183,5 +290,11 @@ def main(directory):
             sys.stdout.flush()
             assert sys.stdin.buffer.read(1) == b" "
             sys.stdout.write("\r         \r")
-        sys.stdout.write(pages[-1].replace("\n", "\r\n") + ("> " if quotes[0] else marker()))
+        last = pages[-1]
+        if last and not last.endswith("\n") and not quotes[0]:
+            # FortiOS prints its prompt at the start of a line. Output cut inside a line (a test's
+            # incomplete readback) must not hide the prompt, or the client would wait for its read
+            # deadline (about a minute) instead of judging the readback.
+            last += "\n"
+        sys.stdout.write(last.replace("\n", "\r\n") + ("> " if quotes[0] else marker()))
         sys.stdout.flush()

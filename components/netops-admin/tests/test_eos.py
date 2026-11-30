@@ -489,15 +489,15 @@ def test_doctor_is_ready_after_enrollment(tmp_path):
     statuses = {item["check"]: item["status"] for item in report["checks"]}
     assert statuses["check account"] == "ok" and statuses["leftover safeguards"] == "ok"
     assert statuses["device prechecks"] == "ok" and statuses["enrollment"] == "ok", report
-    # 1.0.12 EOS-PORT-MAINTENANCE: the EOS port bounce and PoE cycle are operations of their own tables
+    # Eos port maintenance: the EOS port bounce and PoE cycle are operations of their own tables
     assert report["operations"] == {"interface": "update", "vlan-membership": "update", "vlan": "create update delete",
-                                    "port-bounce": "port-bounce", "inline-power": readiness.unmeasured("poe-cycle"),
+                                    "port-bounce": "port-bounce (one-shot, without a safeguard)", "inline-power": "poe-cycle (one-shot, without a safeguard)",
                                     "static-route": "create update delete", "l3-interface": "create update delete",
                                     "ip-routing": "update", "vrrp": "create update delete",
                                     "varp": "create update delete", "varp-mac": "update",
                                     "ip-access-list": "create update delete", "interface-access-group": "update",
                                     "port-channel": "create update delete", "port-channel-member": "update",
-                                    "mlag-port": "update", "mlag-peer": readiness.unmeasured("update"), "stp-port": "update", "stp-vlan": "update",
+                                    "mlag-port": "update", "mlag-peer": "update", "stp-port": "update", "stp-vlan": "update",
                                     "ospf-process": "create delete", "ospf-network": "create update delete",
                                     "ospf-interface": "update", "ip-prefix-list": "create update delete",
                                     "route-map": "create update delete", "bgp-neighbor": "create update delete",

@@ -308,6 +308,8 @@ def test_clear_protected_target(tmp_path, table, key, changes, read, before, pro
     preview = execute.preview(runtime, "sw", request(op="clear", table=table, key=key, changes=changes))
     assert preview["result"] == "rejected"
     assert preview["reason_codes"] == ["clear_protected_target"], preview["reasons"]
+    if changes.get("vr") == "VR-Mgmt":
+        assert read not in device.checks
     assert device.clears == [] and runtime.store.records() == []
 
 

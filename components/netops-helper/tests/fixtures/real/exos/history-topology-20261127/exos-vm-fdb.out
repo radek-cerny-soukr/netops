@@ -1,0 +1,24 @@
+MAC                                      VLAN Name( Tag)  Age  Flags          Port / Virtual Port List
+------------------------------------------------------------------------------------------------------
+00:00:5e:00:53:01                              vlan-01(0010) 0100  d m            2
+00:00:5e:00:53:02                         vlan-02(0304) 0122  d m        S   5
+00:00:5e:00:53:03                              vlan-01(0010) 0160  d m            1
+00:00:5e:00:53:04                          vlan-03(4090) 0000  s m        S   3
+00:00:5e:00:53:04                           vlan-04(4091) 0261  d m            4
+00:00:5e:00:53:05                              vlan-01(0010) 0210  d m            1
+00:00:5e:00:53:05                              vlan-05(0020) 0157  d m            1
+00:00:5e:00:53:06                              vlan-01(0010) 0020  d m            1
+00:00:5e:00:53:07                              vlan-01(0010) 0261  d m            1
+00:00:5e:00:53:08                              vlan-01(0010) 0271  d m            1
+00:00:5e:00:53:08                              vlan-05(0020) 0128  d m            1
+00:00:5e:00:53:09                              vlan-01(0010) 0254  d m            1
+
+Flags : d - Dynamic, s - Static, p - Permanent, n - NetLogin, m - MAC, i - IP,
+        x - IPX, l - lockdown MAC, L - lockdown-timeout MAC, M- Mirror, B - Egress Blackhole,
+        b - Ingress Blackhole, v - MAC-Based VLAN, P - Private VLAN, T - VLAN translation,
+        D - drop packet, h - Hardware Aging (Age=0), o - IEEE 802.1ah Backbone MAC,
+        S - Software Controlled Deletion, r - MSRP,
+        X - VXLAN, E - EVPN
+
+Total: 12 Static: 1  Perm: 0  Dyn: 11  Dropped: 0  Locked: 0  Locked with Timeout: 0
+FDB Aging time: 300

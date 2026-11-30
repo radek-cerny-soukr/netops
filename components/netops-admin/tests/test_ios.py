@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import datetime
 import json
+from pathlib import Path
 
 import pytest
 from conftest import request_bytes
 from fake_ios import NODES, FakeIos, fixture
 
 from netops_admin import audit_gate, exec_ios, execute, ios
+from netops_admin.access import AccessError
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, SnapshotRejected
@@ -452,6 +454,21 @@ def test_archive_not_configured_privilege_and_unsaved_changes_are_refused(tmp_pa
     assert device.applied_blocks == []
 
 
+def test_doctor_reports_unsaved_configuration_with_a_specific_code(tmp_path):
+    from netops_admin import readiness
+
+    device = FakeIos("iosv")
+    device.query_override[exec_ios.QUERY_UNSAVED] = (
+        "\n!Contextual Config Diffs:\ninterface GigabitEthernet0/2\n +description pending operator change\n"
+    )
+    report = readiness.doctor(make_runtime(tmp_path, device), "lab-ios")
+    prechecks = next(check for check in report["checks"] if check["check"] == "device prechecks")
+    assert prechecks["status"] == "refused" and not report["ready"]
+    assert "unsaved configuration changes of someone else" in prechecks["detail"]
+    assert prechecks["reason_codes"] == ["unsaved_configuration"]
+    assert device.applied_blocks == []
+
+
 def test_another_firmware_or_platform_than_the_device_is_refused(tmp_path):
     device = FakeIos("iolxe")
     with pytest.raises(Rejected) as caught:
@@ -583,7 +600,7 @@ def test_an_unverified_own_installation_is_left_to_the_device_and_never_confirme
     assert device.timer is None and device.lines == device.saved
 
 
-# ---- the safeguard protects the whole write (review finding 2) ----
+# ---- the safeguard protects the whole write ----
 
 def test_the_shortest_timer_is_two_minutes():
     assert [exec_ios._minutes(seconds) for seconds in (60, 61, 120, 121, 180, 900)] == [2, 2, 2, 3, 3, 15]
@@ -723,7 +740,7 @@ def test_a_foreign_timer_before_the_confirmation_leaves_the_operation_unknown(tm
     assert device.foreign_touched == [] and device.foreign_timer is not None and device.saves == 0
 
 
-# ---- a failed write or readback is returned at once (review finding 3) ----
+# ---- a failed write or readback is returned at once ----
 
 @pytest.mark.parametrize("node", ALL)
 def test_a_failed_readback_is_returned_at_once_with_configure_revert_now(tmp_path, node):
@@ -784,6 +801,165 @@ def test_the_enrollment_self_test_is_left_to_the_expiry(tmp_path, node):
     record = enrollment.run(runtime, "lab-ios", device.port)
     assert record["result"] == "reverted" and record["reason"] == "enrollment self-test", steps(record)
     assert REVERT_NOW not in device.applied_blocks and device.uptime >= 180
+
+
+@pytest.mark.parametrize("scenario,seconds", [
+    ("active", 120), ("active", 121), ("unreadable", 180), ("transport", 180), ("returned", 180),
+    ("early_absence", 180), ("failed_probe_active", 180), ("failed_probe_unreadable", 180),
+    ("foreign", 180), ("failed_probe_returned", 180), ("paused_clock", 180), ("max_active", 900),
+    ("missing_minutes", 180),
+])
+def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, seconds):
+    from netops_admin import enrollment
+
+    returns = ("returned", "early_absence", "failed_probe_returned", "paused_clock", "missing_minutes")
+    node = "iolxe-l2" if scenario in returns else "iosvl2"
+    device = FakeIos(node)
+    runtime = make_runtime(tmp_path, device, seconds=seconds)
+    runtime.notifier = lambda record: "sent"
+    runtime.store.clear_enrollment("lab-ios")
+    before = device.snapshot()
+    nominal = ((seconds + 59) // 60) * 60
+    last_observations = []
+    if scenario in returns:
+        # FakeIos returns the measured IOL-L2 XE no-pending response after the rollback.
+        device.timer_shift = -90 if scenario in ("early_absence", "paused_clock") else 10
+        if scenario == "paused_clock":
+            def pause_clock_after_early_rollback(fake, command):
+                if command == exec_ios.QUERY_TIMER and fake.timer is None and fake.uptime and not last_observations:
+                    last_observations.append(fake.uptime)
+                    runtime.monotonic = lambda: last_observations[0]
+
+            device.on_query = pause_clock_after_early_rollback
+        if scenario == "missing_minutes":
+            wait = execute._wait_for_ios_enrollment_expiry
+
+            def missing_duration(runtime, access, record, due):
+                return wait(runtime, access, {**record, "safeguard": {"verified": True}}, due)
+
+            monkeypatch.setattr(execute, "_wait_for_ios_enrollment_expiry", missing_duration)
+    else:
+        capture = Path(__file__).parent / "fixtures" / "ios_enrollment_expiry" / f"iosvl2-timer-{min(nominal, 180)}.txt"
+        measured = capture.read_text(encoding="utf-8")
+        if scenario == "max_active":
+            measured = measured.replace("3 min", "15 min")
+            device.read_seconds = None
+        # The acceptance transcript omits User. The fake supplies its known write account on readable polls.
+        active = measured + f"User: {device.timer_user}\n"
+        timer = exec_ios.parse_timer(active)
+        device.now, device.zone = timer["configured"], timer["zone"]
+        device.timer_shift = 3600
+
+        def final_timer_reads(fake, command):
+            if command != exec_ios.QUERY_TIMER or fake.uptime < nominal:
+                return
+            last_observations.append(fake.uptime)
+            if scenario == "transport" and fake.uptime > nominal:
+                raise AccessError("timer SSH read failed")
+            if scenario == "foreign":
+                fake.query_override[command] = measured + "User: another-operator\n"
+            else:
+                fake.query_override[command] = measured if scenario.endswith("unreadable") else active
+            if scenario == "max_active" and fake.uptime == nominal + 55:
+                assert fake.read_seconds == 5
+                fake.advance(fake.read_seconds)
+
+        device.on_query = final_timer_reads
+    if scenario.startswith("failed_probe"):
+        device.revert_now_ignored = True
+
+        def stale_probe_view(fake, command):
+            if command == "show interfaces description" and fake.timer:
+                fake.check_override = {command: fixture(node, "show-interfaces-description__ro-baseline.txt")}
+
+        device.on_check_query = stale_probe_view
+
+    record = enrollment.run(runtime, "lab-ios", device.port)
+
+    assert CONFIRM not in device.applied_blocks
+    if not scenario.startswith("failed_probe"):
+        assert REVERT_NOW not in device.applied_blocks
+    if scenario in ("returned", "early_absence"):
+        assert record["result"] == "reverted" and record["enrollment"] == "valid"
+        assert device.timer is None and device.snapshot() == before
+        assert (190 if scenario == "returned" else nominal) <= device.uptime <= 240
+        return
+    if scenario == "failed_probe_returned":
+        assert record["result"] == "reverted" and record["reason"] == "check identity mismatch"
+        assert record.get("enrollment") is None and runtime.store.enrollment("lab-ios") is None
+        assert "revert_now_unverified" in steps(record)
+        assert device.timer is None and device.snapshot() == before
+        assert 190 <= device.uptime <= 240
+        return
+    code = "revert_timer_still_active" if scenario.endswith("active") else "revert_timer_read_failed"
+    assert record["result"] == "unknown" and record.get("reason_codes") == [code], record["steps"]
+    assert record["device_blocked"] and runtime.store.blocked("lab-ios")
+    assert record.get("enrollment") is None and runtime.store.enrollment("lab-ios") is None
+    if scenario == "paused_clock":
+        assert 0 < runtime.monotonic() == last_observations[0] < nominal
+        assert device.timer is None and device.snapshot() == before
+        return
+    if scenario == "missing_minutes":
+        assert device.uptime < nominal
+        return
+    # The last read starts with five seconds of the one-minute reserve left.
+    assert code in steps(record) and last_observations[-1] == nominal + 55
+    assert device.uptime == (960 if scenario == "max_active" else nominal + 55)
+    if scenario.endswith("active"):
+        for identity in (timer["configured"].strftime("%Y-%m-%d %H:%M:%S"),
+                         timer["zone"], timer["user"], f"{timer['minutes']} min"):
+            assert identity in record["reason"]
+    if scenario == "max_active":
+        assert ["configure terminal revert timer 15", "end"] in device.applied_blocks
+    assert device.timer is not None and device.saves == 0
+
+
+@pytest.mark.parametrize("snapshot_seconds,result", [(2, "reverted"), (8, "unknown")])
+def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
+        tmp_path, monkeypatch, snapshot_seconds, result):
+    from netops_admin import enrollment
+
+    device = FakeIos("iolxe-l2")
+    device.timer_shift = 50
+    device.rollback_seconds = 0
+    device.read_seconds = None
+    runtime = make_runtime(tmp_path, device, seconds=900)
+    runtime.notifier = lambda record: "sent"
+    runtime.store.clear_enrollment("lab-ios")
+    before = device.snapshot()
+    observations = {}
+
+    def read_timer(fake, command):
+        if (command == exec_ios.QUERY_TIMER and fake.timer is None and fake.uptime >= 950
+                and "timer_read" not in observations):
+            observations["timer_read"] = fake.uptime
+            fake.advance(1)
+
+    def snapshot():
+        if "timer_read" in observations:
+            observations.setdefault("snapshot", device.uptime)
+            limit = device.read_seconds if device.read_seconds is not None else snapshot_seconds
+            device.advance(min(snapshot_seconds, limit))
+            if snapshot_seconds > limit:
+                raise AccessError("snapshot read hit its deadline")
+        return original_snapshot()
+
+    original_snapshot = device.snapshot
+    device.on_query = read_timer
+    monkeypatch.setattr(device, "snapshot", snapshot)
+    record = enrollment.run(runtime, "lab-ios", device.port)
+
+    assert observations["timer_read"] == 950
+    assert observations["snapshot"] > observations["timer_read"] + 1  # Grace ran after the timer read.
+    assert device.uptime <= 960
+    assert record["result"] == result, record["steps"]
+    assert CONFIRM not in device.applied_blocks and device.timer is None
+    assert original_snapshot() == before
+    if result == "reverted":
+        assert record["enrollment"] == "valid"
+    else:
+        assert runtime.store.enrollment("lab-ios") is None and device.saves == 0
+        assert runtime.store.blocked("lab-ios")
 
 
 def test_safeguard_minutes_are_rounded_up_and_the_own_timer_is_proven_by_the_own_session():
@@ -1060,35 +1236,32 @@ def test_doctor_is_ready_after_enrollment(tmp_path, node):
     assert statuses["device prechecks"] == "ok" and statuses["enrollment"] == "ok", report
     expected = {"interface": "update", "vlan-membership": "update"}
     expected["vlan"] = "create update delete"
-    # 1.0.12 IOS-STATIC-ROUTING: static routes and L3 interfaces of IOS (measured on IOSv 15.9(3)M12 and IOSvL2 15.2)
+    # Ios static routing: static routes and L3 interfaces of IOS (measured on IOSv 15.9(3)M12 and IOSvL2 15.2)
     expected["static-route"] = expected["l3-interface"] = "create update delete"
-    # 1.0.12 IOS-PORT-MAINTENANCE: the port bounce and the PoE tables (measured on IOSvL2 15.2 and IOL-L2 XE 17.18.2)
-    expected.update({"port-bounce": "port-bounce", "poe-cycle": readiness.unmeasured("poe-cycle"),
-                     "inline-power": readiness.unmeasured("update")})
+    # Ios port maintenance: the port bounce and the PoE tables (measured on IOSvL2 15.2 and IOL-L2 XE 17.18.2)
+    expected.update({"port-bounce": "port-bounce (one-shot, without a safeguard)", "poe-cycle": "poe-cycle (one-shot, without a safeguard)",
+                     "inline-power": "update"})
+    if node == "iolxe-l2":
+        expected["port-bounce"] = "port-bounce (one-shot, without a safeguard)"
     if node == "iosv":
-        expected["vlan-membership"] = "update (untested on 15.9(3)M12)"
-        expected["vlan"] = "create update delete (untested on 15.9(3)M12)"
-        expected["port-bounce"] += " (untested on 15.9(3)M12)"
+        expected["vlan-membership"] = "update"
+        expected["vlan"] = "create update delete"
     if node in ("iosv", "iosvl2"):
-        # 1.0.12 IOS-ETHERCHANNEL: EtherChannel/LACP membership of IOS 15.2 (measured on IOSvL2 15.2(20200924:215240))
-        expected["etherchannel-member"] = ("create update delete (untested on 15.9(3)M12)" if node == "iosv"
-                                           else "create update delete")
+        # Ios etherchannel: EtherChannel/LACP membership of IOS 15.2 (measured on IOSvL2 15.2(20200924:215240))
+        expected["etherchannel-member"] = "create update delete"
     # DHCP was measured on IOSv (IOS-DHCP) and IOL XE (XE-DHCP).
-    dhcp_suffix = " (untested on 15.2(20200924:215240))" if node == "iosvl2" else ""
+    dhcp_suffix = ""
     expected["dhcp-pool"] = expected["dhcp-reservation"] = "create update delete" + dhcp_suffix
     expected["dhcp-exclusion"] = expected["dhcp-relay"] = "create delete" + dhcp_suffix
-    # 1.0.12 IOS-ACCESS-CONTROL: ACL rules and attachments (measured on IOSv 15.9(3)M12 and IOL XE 17.18.2)
+    # Ios access control: ACL rules and attachments (measured on IOSv 15.9(3)M12 and IOL XE 17.18.2)
     expected["ip-access-list"], expected["interface-access-group"] = "create update delete", "update"
-    if node == "iosvl2":
-        expected["ip-access-list"] += " (untested on 15.2(20200924:215240))"
-        expected["interface-access-group"] += " (untested on 15.2(20200924:215240))"
     if device.platform == "iosxe":
         expected["vlan"] = "create update delete"
         expected["static-route"] = expected["l3-interface"] = "create update delete"
         expected["etherchannel-member"] = "create update delete"
     services = {"ntp-server": "create delete", "syslog-host": "create delete",
                 "static-host": "create update delete", "system-services": "update", "startup-config": "save"}
-    suffix = " (untested on 15.2(20200924:215240))" if node == "iosvl2" else ""
+    suffix = ""
     expected.update({table: ops + suffix for table, ops in services.items()})
     assert report["operations"] == expected
 

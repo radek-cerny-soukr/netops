@@ -88,6 +88,37 @@ class UpgradeRoleData(unittest.TestCase):
         changed['calls']['prompts/list']['reply']['result']['prompts'][0]['description'] = 'other'
         self.assertFalse(verify.compare_mcp(after, changed, '1.0.7', '1.0.7', [], [])[0])
 
+    def test_regenerating_a_declaration_into_the_same_file_keeps_its_connection_lines(self):
+        import json
+        import subprocess
+        import tempfile
+        before, after = mcp(), mcp()
+        after['calls']['audit_status']['reply']['result']['structuredContent']['devices'][0]['coverage'] = {'complete': True}
+        connection = [{'from': 'Export the public CA: netops ca', 'to': 'Export the public CA: netops ca -T',
+                       'reason': 'The hint runs ca with -T.'}]
+        declaration = generator.generate(before, after, '1.0.6', '1.0.7', {'audit_status response': 'Coverage added.'},
+                                         connection=connection)
+        self.assertEqual(declaration['connection'], connection)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / 'from-mcp.json').write_text(json.dumps(before))
+            (work / 'to-mcp.json').write_text(json.dumps(after))
+            out = work / 'api-changes-1.0.6-1.0.7.json'
+            out.write_text(json.dumps(declaration, indent=1) + '\n')
+            subprocess.run([sys.executable, '-B', str(HERE / 'generate_api_changes.py'), str(work / 'from-mcp.json'),
+                            str(work / 'to-mcp.json'), '--from-version', '1.0.6', '--to-version', '1.0.7',
+                            '--reasons', str(out), '--out', str(out)], check=True, cwd=HERE)
+            again = json.loads(out.read_text())
+            self.assertEqual(again, declaration)
+            items, problems, info = verify.load_api_changes(str(out), {'FROM_VERSION': '1.0.6', 'TO_VERSION': '1.0.7'})
+            self.assertEqual(problems, [])
+            self.assertEqual(info['connection'], connection)
+            fresh = work / 'api-changes-new.json'
+            subprocess.run([sys.executable, '-B', str(HERE / 'generate_api_changes.py'), str(work / 'from-mcp.json'),
+                            str(work / 'to-mcp.json'), '--from-version', '1.0.6', '--to-version', '1.0.7',
+                            '--reasons', str(out), '--out', str(fresh)], check=True, cwd=HERE)
+            self.assertNotIn('connection', json.loads(fresh.read_text()))
+
 
 if __name__ == '__main__':
     unittest.main()

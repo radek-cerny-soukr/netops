@@ -1,0 +1,46 @@
+{
+ "schema": "netops-acceptance-device/1",
+ "summary": {
+  "PASS": 6
+ },
+ "checks": [
+  {
+   "check": "device-configure",
+   "spec": "F32",
+   "status": "PASS",
+   "detail": "operator configure helper with an ssh-key credential, two Linux devices and an opt-in query"
+  },
+  {
+   "check": "device-read",
+   "spec": "F32",
+   "status": "PASS",
+   "detail": "ssh_read kernel over SSH with a pinned host key returned the fixture's forced-command output"
+  },
+  {
+   "check": "device-host-key-pin",
+   "spec": "F32",
+   "status": "PASS",
+   "detail": "wrong host key pin refused as an MCP error before any device output"
+  },
+  {
+   "check": "device-query-opt-in",
+   "spec": "F32",
+   "status": "PASS",
+   "detail": "query outside enabled_queries refused as an MCP error (policy_scope)"
+  },
+  {
+   "check": "device-audit",
+   "spec": "F32",
+   "status": "PASS",
+   "detail": "three ssh_read requests audited, each with its response; the device output is in the audited response"
+  },
+  {
+   "check": "device-unenroll",
+   "spec": "F32",
+   "status": "PASS",
+   "detail": "empty helper configuration restored: configure rc 0, up rc 0"
+  }
+ ],
+ "candidate_commit": "fa791af30eae5dd732cb26f54139f5e69499d3b7",
+ "candidate_image": "sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20"
+}

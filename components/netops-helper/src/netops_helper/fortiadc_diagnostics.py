@@ -527,7 +527,7 @@ def run(shell, count, timeout, *, recipe=RECIPE, reconnect=None, start_line=0,
 
     log_type, log_subtype = RECIPES[recipe]
     admin_log = recipe == "admin_event_logs"
-    # startup (H12): verify_identity refuses only an unreadable identity or another product; the caller reports a model
+    # Verify_identity refuses only an unreadable identity or another product; the caller reports a model
     # or build outside config_fortiadc.TESTED in firmware_support with a warning.
     identity = verify_identity(shell.command(GET_STATUS))[0]
     baseline_show = _clean(shell.command(SHOW))

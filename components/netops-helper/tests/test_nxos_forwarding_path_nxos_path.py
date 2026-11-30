@@ -20,7 +20,7 @@ def nexus(tmp_path, monkeypatch):
     calls = []
 
     def invoke(device="nexus9300v", *, argument_updates=None, modify_rib=lambda text: text, omit=(), firmware=None,
-               blank_source=None, accounting=None):
+               blank_source=None, accounting=None, answers=None):
         port = "Ethernet1/2" if device == "nexus9300v" else "Port-channel128"
         address = "203.0.113.1" if device == "nexus9300v" else "192.0.2.99"
         responses = {
@@ -40,6 +40,8 @@ def nexus(tmp_path, monkeypatch):
             calls.append(command)
             suffix, rc, query = responses[command]
             output = (CAPTURES / f"{device}-{suffix}").read_text()
+            if answers and command in answers:
+                rc, output = answers[command]
             if query == blank_source:
                 output, rc = "", 0
             if suffix == "rib":
@@ -140,6 +142,19 @@ def test_blank_source_is_missing_and_other_evidence_is_retained(nexus, device, s
     else:
         assert result["rib_status"] == ("route_observed" if device == "nexus9300v" else "route_not_found")
         assert "route_lookup" in result["findings"]
+
+
+def test_port_channel_path_without_the_vpc_feature_keeps_the_other_evidence(nexus):
+    """Live Nexus 9000v 9.3(12) without `feature vpc` (2026-11-25): `show vpc brief` answers the syntax error
+    with exit 16. The local vPC source is refused, the verdict is incomplete, the rest of the path remains."""
+    item = json.loads((CAPTURES.parents[2] / "cisco_live_20261125/captures.json").read_text())[
+        "cisco_nxos/vpc_status/nexus9300v_9.3.12_feature_off"]
+    invoke, _ = nexus
+    result = invoke("nexus-peer-a", answers={item["command"]: (item["rc"], item["output"])})
+    assert result["verdict"] == "incomplete"
+    assert "vpc_status" not in result["findings"] and "route_lookup" in result["findings"]
+    assert result["sources"]["vpc_status"]["status"] != "ok"
+    assert any(entry["source"] == "vpc_status" for entry in result["missing"])
 
 
 def test_missing_route_continuation_and_unenrolled_optional_read(nexus):

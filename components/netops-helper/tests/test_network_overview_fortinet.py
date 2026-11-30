@@ -414,6 +414,39 @@ def cli_children(answers):
 CLI_CHILD_QUERIES = ("managed_switch_status", "managed_switch_poe", "wifi_ap_status")
 
 
+@pytest.mark.parametrize("poe_shape", ["absent", "unreadable", "complete", "not_applicable"])
+def test_switch_poe_health_and_cli_precedence(setup, monkeypatch, poe_shape):
+    monitors = documents()
+    health = derived(monitors["switch_health"])
+    first = next(item for item in health["results"] if item["serial"] == SWITCHES[0])
+    if poe_shape in {"absent", "not_applicable"}:
+        del first["poe"]
+    elif poe_shape == "unreadable":
+        first["poe"]["value"] = "unknown"
+    monitors["switch_health"] = health
+    if poe_shape == "not_applicable":
+        status = derived(monitors["switch_status"])
+        next(item for item in status["results"] if item["serial"] == SWITCHES[0])["max_poe_budget"] = 0
+        monitors["switch_status"] = status
+
+    rows, _, _ = overview(setup, monkeypatch, entry=controller(enabled=(*QUERIES, *CLI_CHILD_QUERIES)),
+                          answers=cli_children(commands()), monitors=monitors)
+    row = rows["controller"]
+    index, child = next((i, child) for i, child in enumerate(row["managed"]) if child["id"] == SWITCHES[0])
+    poe_read = f"managed_switch_poe:{SWITCHES[0]}"
+    assert read(row, poe_read)["status"] == "ok"
+    assert "switch_health" in child["read_ids"]
+    if poe_shape == "not_applicable":
+        assert child["poe"] is None and missing(row, f"managed[{index}].poe") == {"not_applicable"}
+    elif poe_shape == "complete":
+        assert child["poe"]["used_w"] == float(first["poe"]["value"])
+        assert poe_read not in child["read_ids"]
+    else:
+        assert child["poe"] == {"budget_w": 180.0, "used_w": 0.0, "available_w": 180.0}
+        assert poe_read in child["read_ids"]
+        assert missing(row, f"managed[{index}].poe") == set()
+
+
 def test_refused_monitors_keep_what_the_permitted_cli_reads_show(setup, monkeypatch):
     error = wifi_rest.RestError("authorization_failed", "HTTP 403", http_status=403)
     entry = controller(enabled=(*QUERIES, *CLI_CHILD_QUERIES))
@@ -760,3 +793,71 @@ def test_other_poe_refusal_and_unknown_address_line_stay_unparsed(setup, monkeyp
     assert missing(row, "managed[0].poe") == {"unparsed"}
     assert read(row, f"managed_switch_port_stats:{SWITCH_60F}")["status"] == "incomplete"
     assert read(row, "wifi_ap_status")["status"] == "incomplete"
+
+
+# --- Access point PoE input, unexplained nulls, refused identity -------------------------------------------------
+
+
+
+def access_points(row):
+    return {child["id"]: (index, child) for index, child in enumerate(row["managed"]) if child["kind"] == "fortiap"}
+
+
+def test_access_point_operating_poe_mode_is_its_power_entry(setup, monkeypatch):
+    """`poe_mode_oper` of the real managed AP monitor (80F 8.0.2): the connected AP runs in `full` mode."""
+    rows, _, _ = overview(setup, monkeypatch)
+    row = rows["controller"]
+    aps = access_points(row)
+    (online_index, online), = [item for item in aps.values() if item[1]["reported_state"] == "connected"]
+    assert online["power"] == [{"name": "poe", "state": "ok", "mode": "full", "read_ids": ["managed_ap"]}]
+    assert missing(row, f"managed[{online_index}].power") == set()
+    assert missing(row, f"managed[{online_index}].fans") == {"source_limit"}
+    assert online["poe"] is None and missing(row, f"managed[{online_index}].poe") == {"not_applicable"}
+    for index, child in aps.values():
+        if child["reported_state"] != "connected":
+            # A disconnected AP reports the placeholder mode `auto`: no claim about its supply.
+            assert child["power"] is None and missing(row, f"managed[{index}].power") == {"unreachable"}
+            assert missing(row, f"managed[{index}].fans") == {"source_limit"}
+    assert not [item for item in row["findings"] if item["field"].endswith(".power")]
+
+
+@pytest.mark.parametrize("mode,state", [("high", "warning"), ("low", "warning"), ("bt-class8", "unknown")])
+def test_reduced_or_unknown_access_point_poe_mode(setup, monkeypatch, mode, state):
+    monitors = documents()
+    # derived(): `high` is the value the same 80F reported for another FortiAP (fortios_80f_802 managed_ap
+    # capture); `low` is the other reduced mode of the FortiOS option; `bt-class8` is an unknown value.
+    managed = derived(monitors["managed_ap"])
+    connected, = [item for item in managed["results"] if item["status"] == "connected"]
+    connected["poe_mode_oper"] = mode
+    monitors["managed_ap"] = managed
+    rows, _, _ = overview(setup, monkeypatch, monitors=monitors)
+    row = rows["controller"]
+    index, child = access_points(row)[connected["serial"]]
+    assert child["power"] == [{"name": "poe", "state": state, "mode": mode, "read_ids": ["managed_ap"]}]
+    degraded = [item for item in row["findings"] if item["field"] == f"managed[{index}].power"]
+    if state == "warning":
+        assert degraded == [{"code": "hardware_degraded", "severity": "warning", "field": f"managed[{index}].power",
+                             "read_ids": ["managed_ap"], "subject": "poe"}]
+        assert missing(row, f"managed[{index}].power") == set()
+    else:
+        assert degraded == [] and missing(row, f"managed[{index}].power") == {"unparsed"}
+        assert child["status"] == "partial"
+
+
+def test_declared_field_left_null_without_cause_is_unparsed(setup, monkeypatch):
+    """The frame names a null that an adapter left without a cause; the real adapter output is otherwise kept."""
+    from netops_helper.overview import fortinet
+    original = fortinet.assemble
+
+    def silent(scope, reads):
+        facts = original(scope, reads)
+        facts.fields["fortiguard"] = None  # an adapter defect: the answered read is dropped without a cause
+        return facts
+    monkeypatch.setattr(fortinet, "assemble", silent)
+    rows, _, _ = overview(setup, monkeypatch)
+    row = rows["controller"]
+    assert row["fortiguard"] is None
+    assert {"field": "fortiguard", "reason": "unparsed", "read_id": "autoupdate_versions"} in row["missing"]
+    assert read(row, "autoupdate_versions")["status"] == "ok"
+    # Fields with a stated cause get no second entry.
+    assert missing(row, "licenses") == {"not_applicable"} and missing(row, "poe") == {"not_applicable"}

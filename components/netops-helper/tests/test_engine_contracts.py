@@ -1224,6 +1224,8 @@ def test_phase1_server_and_engine_expose_no_generic_body_reads() -> None:
         "wifi_triage",
         "wifi_clients", "wifi_aps_live", "wifi_rogue",
         "triage_flow", "fortiswitch_overview", "firewall_policy_hits", "network_overview",
+        # Registered wrappers served only with their package implementation (netops_helper.registry).
+        "history_capture", "history_changes", "config_backup", "config_drift", "topology", "client_inventory",
     }
 
     server_engine_imports = {

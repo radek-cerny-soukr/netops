@@ -66,9 +66,9 @@ def runtime(tmp_path,monkeypatch):
     cfg=Config(str(tmp_path/"state"),str(tmp_path/"audit.jsonl"),None,None,dict(DEFAULT_LIMITS),{"lab":device})
     value=execute.Runtime(cfg,lambda _:fake,sleep=fake.advance)
     value.store.save_enrollment("lab",{"protocol":enrollment.PROTOCOL,
-        "binding":enrollment.binding(device,"fp",device.firmware,cfg)})
+        "binding":enrollment.binding(device,"f" * 64,device.firmware,cfg)})
     monkeypatch.setattr(schema_runtime,"Access",lambda base,_device:base)
-    monkeypatch.setattr(exec_schema_fortios,"accounts_check",lambda *_:"fp")
+    monkeypatch.setattr(exec_schema_fortios,"accounts_check",lambda *_, **__:("f" * 64, "e" * 64, "fp"))
     monkeypatch.setattr(schema_runtime,"audit_snapshot",lambda *_:({},{"fixture":True}))
     monkeypatch.setattr(schema_runtime,"after_audit",lambda *_:([],{"fixture":True}))
     return value,fake
@@ -169,7 +169,7 @@ def test_generic_doctor_checks_bound_schema_independent_reader_and_enrollment(tm
                                     notify=Notify("https://example.invalid",str(tmp_path/"topic"),10,True))
     device=value.config.devices["lab"]
     value.store.save_enrollment("lab",{"protocol":enrollment.PROTOCOL,
-        "binding":enrollment.binding(device,"fp",device.firmware,value.config)})
+        "binding":enrollment.binding(device,"f" * 64,device.firmware,value.config)})
     report=readiness.doctor(value,"lab")
     assert report["ready"],report["checks"]
     assert report["operations"]["firewall address"]["vdom"]==["create","delete","update"]

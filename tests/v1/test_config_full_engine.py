@@ -236,9 +236,12 @@ class FullConfigurationEngine(TestCase):
     def test_cache_scope_rejects_other_account_without_ssh(self):
         history = self.enterContext(TemporaryDirectory())
         self.enterContext(mock.patch.dict(os.environ, NETOPS_CONFIG_HISTORY_DIR=history))
+        # Exercise the explicit history directory without a shared capacity store from the caller's environment.
+        for name in ('NETOPS_HELPER_AUDIT_PATH', 'NETOPS_HISTORY_DIR'):
+            os.environ.pop(name, None)
         with mock.patch.object(engine,'read_from_device',side_effect=self.wire()):
             first=self.read()
-        self.assertTrue(first['history_retained'])
+        self.assertTrue(first['history_retained'], first.get('history_reason'))
         with mock.patch.object(engine,'read_from_device',side_effect=AssertionError('no SSH')):
             with self.assertRaises(ValueError):
                 self.read(auth=replace(enrolled(),login='another-reader'),snapshot_id=first['snapshot_id'])

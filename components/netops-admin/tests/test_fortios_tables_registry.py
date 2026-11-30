@@ -1,4 +1,4 @@
-"""1.0.13 A1-R: the registry of the FortiOS tables added in 1.0.13 (fortios_tables) and its shared checks.
+"""the registry of the FortiOS tables added in 1.0.13 (fortios_tables) and its shared checks.
 
 The registry ships empty (the groups A1-S, A2 and A3 fill it); these tests register framework test tables with test
 profiles (not shipped) and drive them through the real path: execute (preview, apply, undo) -> exec_fortios -> the
@@ -24,7 +24,8 @@ from fake_fortios_tables import FakeFortiOSTables, FakeFortiOSTablesWebhook, Tab
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, Counter, install_clients
 from test_execute import make_runtime, request
 
-from netops_admin import (access, engine, execute, fortios, fortios_tab_ipv6, fortios_tab_policy, fortios_tab_services,
+from netops_admin import (fortios_redact, access, engine, execute, fortios, fortios_tab_ipv6, fortios_tab_policy, fortios_tab_services,
+                          fortios_tab_snmp, fortios_tab_users, fortios_tab_vpn, fortios_tab_wifi,
                           fortios_tables, profiles, readiness)
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.fortios_tables import TableHooks
@@ -51,7 +52,9 @@ def profile(table, attributes, ops=("create", "update", "delete"), key=r"^[A-Za-
     return {"platform": "fortios", "table": table, "versions": [TESTED], "ops": list(ops), "key_pattern": key,
             "protected_keys": [], "attributes": attributes, "fixed": {}, "volatile": [], "reserved_values": {},
             "inverse_identity_changes": {}, "rollback_evidence": "A1-R framework test profile, not shipped",
-            "exact_versions": True, "provisional": True, **extra}
+            "exact_versions": True, "provisional": True, "measured": True,
+            "measured_evidence": [{"platform": "FortiGate-60F", "version": TESTED, "date": None, "operations": ["apply"]}],
+            **extra}
 
 
 SWITCH = r"^(enable|disable)$"
@@ -83,22 +86,22 @@ def hooks(**changed):
     REST inverse and policy use, an A3 object."""
     tables = {
         "fortios_tab_services": {
-            DNS: TableHooks(DNS, kind="singleton", impact=True, rest_permission="sysgrp",
+            DNS: TableHooks(DNS, changeset_step=True, kind="singleton", impact=True, rest_permission="sysgrp",
                             excluded=("ssl-certificate", "dns-over-tls", "server-hostname", "fqdn-*", "source-ip"),
                             **SERVICE),
-            SYSLOG: TableHooks(SYSLOG, kind="singleton", impact=True, rest_permission="loggrp",
+            SYSLOG: TableHooks(SYSLOG, changeset_step=True, kind="singleton", impact=True, rest_permission="loggrp",
                                excluded=("certificate", "enc-algorithm"), **SERVICE),
-            SERVER: TableHooks(SERVER, rest_path="system.dhcp/server", rest_key="id", rest_permission="netgrp",
+            SERVER: TableHooks(SERVER, changeset_step=True, rest_path="system.dhcp/server", rest_key="id", rest_permission="netgrp",
                                child_sections=("ip-range", "reserved-address"), impact=True, excluded=DHCP_EXCLUDED,
                                **SERVICE),
-            RANGE: TableHooks(RANGE, kind="nested", parent=(SERVER, "ip-range"), rest_path="system.dhcp/server",
+            RANGE: TableHooks(RANGE, changeset_step=True, kind="nested", parent=(SERVER, "ip-range"), rest_path="system.dhcp/server",
                               rest_key="id", rest_permission="netgrp", impact=True, excluded=DHCP_EXCLUDED, **SERVICE),
         },
         "fortios_tab_policy": {
-            GROUP: TableHooks(GROUP, rest_path="firewall.service/group", rest_key="name",
+            GROUP: TableHooks(GROUP, changeset_step=True, rest_path="firewall.service/group", rest_key="name",
                               rest_verified=frozenset(("create", "delete")), policy_attributes=("service",)),
         },
-        "fortios_tab_ipv6": {ROUTE6: TableHooks(ROUTE6)},
+        "fortios_tab_ipv6": {ROUTE6: TableHooks(ROUTE6, changeset_step=True)},
     }
     for table, item in changed.items():
         for module in tables.values():
@@ -120,6 +123,9 @@ def registered(monkeypatch):
         for name, module in (("fortios_tab_services", fortios_tab_services), ("fortios_tab_policy", fortios_tab_policy),
                              ("fortios_tab_ipv6", fortios_tab_ipv6)):
             monkeypatch.setattr(module, "TABLES", (tables or hooks())[name])
+        # the AF3/AF4 modules (1.0.14) stay out of the test registry
+        for module in (fortios_tab_vpn, fortios_tab_wifi, fortios_tab_users, fortios_tab_snmp):
+            monkeypatch.setattr(module, "TABLES", {})
         fortios_tables.reset()
 
     shipped = profiles.load_profiles()
@@ -258,16 +264,22 @@ def audit_events(tmp_path):
 def test_the_shipped_registry_lists_the_group_modules_and_tables():
     fortios_tables.reset()
     try:
-        assert fortios_tables.MODULES == ("fortios_tab_services", "fortios_tab_policy", "fortios_tab_ipv6")
+        assert fortios_tables.MODULES == ("fortios_tab_services", "fortios_tab_policy", "fortios_tab_ipv6",
+                                          "fortios_tab_vpn", "fortios_tab_wifi", "fortios_tab_users",
+                                          "fortios_tab_snmp", "fortios_tab_ntp", "fortios_tab_admin")
         services = {DNS, SYSLOG, SERVER, RANGE}
         policy = {GROUP, "firewall schedule recurring", "firewall schedule onetime"}
         ipv6 = {"firewall address6", "firewall addrgrp6", ROUTE6}
         assert fortios_tab_services.TABLES.keys() == services
         assert fortios_tab_policy.TABLES.keys() == policy
         assert fortios_tab_ipv6.TABLES.keys() == ipv6
-        expected = services | policy | ipv6
-        assert fortios_tables.all_tables() == tuple(sorted(expected))
-        assert fortios_tables.impact_tables() == tuple(sorted(expected - {ROUTE6}))
+        # The tables with a vault secret and the firewall user group (impact: a group of a policy)
+        af34 = {"vpn ipsec phase1-interface", "wireless-controller vap", "user local", "user group",
+                "system snmp user"}
+        ntp = {"system ntp", "system ntp/ntpserver"}
+        expected = services | policy | ipv6 | af34 | ntp
+        assert fortios_tables.all_tables() == tuple(sorted(expected | {"system admin"}))
+        assert fortios_tables.impact_tables() == tuple(sorted((services | policy | ipv6 | {"user group"} | ntp) - {ROUTE6}))
         assert fortios_tables.PLANNED_TABLES == expected
         assert fortios_tables.hooks("firewall address") is None
     finally:
@@ -275,22 +287,23 @@ def test_the_shipped_registry_lists_the_group_modules_and_tables():
 
 
 def test_the_registry_refuses_a_double_and_a_fortios_table():
-    group = TableHooks(GROUP)
+    group = TableHooks(GROUP, changeset_step=True)
     with pytest.raises(fortios_tables.RegistryError, match="registered twice"):
         fortios_tables.build({"fortios_tab_policy": {GROUP: group}, "fortios_tab_ipv6": {GROUP: group}})
     for table in ("firewall address", "firewall policy", "system interface", fortios.DHCP_TABLE, "router static"):
         with pytest.raises(fortios_tables.RegistryError, match="handled by fortios.py"):
-            fortios_tables.build({"fortios_tab_policy": {table: TableHooks(table)}})
+            fortios_tables.build({"fortios_tab_policy": {table: TableHooks(table, changeset_step=True)}})
     with pytest.raises(fortios_tables.RegistryError, match="singleton"):
-        fortios_tables.build({"fortios_tab_services": {DNS: TableHooks(DNS, kind="singleton",
+        fortios_tables.build({"fortios_tab_services": {DNS: TableHooks(DNS, changeset_step=True, kind="singleton",
                                                                        rest_verified=frozenset(("update",)))}})
     with pytest.raises(fortios_tables.RegistryError, match="differs"):
-        fortios_tables.build({"fortios_tab_policy": {GROUP: TableHooks(ROUTE6)}})
+        fortios_tables.build({"fortios_tab_policy": {GROUP: TableHooks(ROUTE6, changeset_step=True)}})
 
 
 def test_registered_tables_are_known_to_the_shared_code(registered):
-    assert fortios_tables.all_tables() == tuple(sorted((DNS, SYSLOG, SERVER, RANGE, GROUP, ROUTE6)))
-    assert fortios_tables.impact_tables() == tuple(sorted((DNS, SYSLOG, SERVER, RANGE)))
+    ntp = {"system ntp", "system ntp/ntpserver"}
+    assert set(fortios_tables.all_tables()) == {DNS, SYSLOG, SERVER, RANGE, GROUP, ROUTE6, "system admin"} | ntp
+    assert set(fortios_tables.impact_tables()) == {DNS, SYSLOG, SERVER, RANGE} | ntp
     assert fortios.NESTED[RANGE] == (SERVER, "ip-range") and fortios.IP_RANGE_TABLE == RANGE
     assert fortios.rest_path(GROUP) == "firewall.service/group" and fortios.rest_key(RANGE) == "id"
     assert fortios.webhook_permissions(SERVER)["netgrp"] == "read-write"
@@ -357,7 +370,7 @@ def test_singleton_update_is_applied_read_back_and_undone(registered, runtime_fo
     assert plan["predicted"] == {"before": {"primary": "192.0.2.53", "secondary": "192.0.2.54"},
                                  "after": {"primary": "192.0.2.53", "secondary": "192.0.2.55"}}
     assert runtime.lab.device.tables[DNS].attrs["secondary"] == "192.0.2.55"
-    # one held session per account for the preview, the apply and the undo (design A 1.11)
+    # one held session per account for the preview, the apply and the undo
     sessions = ssh_sessions(runtime)
     assert sessions and set(sessions) == {("netops-rw", "192.0.2.1"), ("netops-check", "198.51.100.15")}
     undone(runtime, record, before)
@@ -504,7 +517,7 @@ def test_the_range_readback_refuses_excluded_configuration_of_the_parent_after_t
 # ------------------------------------------------------------------------------------------- r2 finding 2: default
 
 def test_a_change_from_the_default_value_has_a_working_undo(registered, runtime_for, tmp_path):
-    # design A 1.5b: secondary 0.0.0.0 is the default of the test profile, which unset does not restore by measurement
+    # secondary 0.0.0.0 is the default of the test profile, which unset does not restore by measurement
     # (undo_to_default false, unset false); the inverse and the undo set it explicitly
     assert profiles.parse_profile(PROFILES[DNS]).attributes["secondary"].undo_to_default is False
     device = lab()
@@ -567,7 +580,7 @@ def test_rest_digest_has_no_empty_wrapper_of_a_registered_object_table(registere
 ])
 def test_the_undo_returns_to_a_default_the_request_validation_refuses(registered, runtime_for, tmp_path, table, name,
                                                                       definition, value, set_default):
-    # design A 1.5b: the undo returns to the measured default by an explicit set, as the plan inverse does, without
+    # the undo returns to the measured default by an explicit set, as the plan inverse does, without
     # validating the default as a request value
     changed = dict(PROFILES[table], attributes={**PROFILES[table]["attributes"], name: definition})
     registered(extra_profiles=(changed,))
@@ -621,7 +634,7 @@ def test_route6_prechecks_run_through_the_table_hook_with_ipv4_management(regist
     snapshot = fortios.Snapshot(lab().snapshot())
     # the arguments the hook has (no device address): rule (f) runs in exec_fortios.plan_prechecks
     fortios.route6_prechecks(snapshot, "1", None, route, protected)
-    registered(hooks(**{ROUTE6: TableHooks(ROUTE6, prechecks=fortios.route6_hook)}))
+    registered(hooks(**{ROUTE6: TableHooks(ROUTE6, changeset_step=True, prechecks=fortios.route6_hook)}))
     item, parsed = fortios_tables.hooks(ROUTE6), profiles.parse_profile(PROFILES[ROUTE6])
     assert item.prechecks(snapshot, parsed, "create", "1", None, route, protected, None, False) == []
     with pytest.raises(Rejected) as caught:
@@ -722,7 +735,7 @@ def test_endpoint_impact_is_refused_for_a_registered_table_without_impact(regist
 
 @pytest.mark.parametrize("verified", [(), ("create",), ("delete",), ("update",)])
 def test_create_without_a_verified_delete_is_refused_before_any_write(registered, runtime_for, tmp_path, verified):
-    registered(hooks(**{GROUP: TableHooks(GROUP, rest_path="firewall.service/group", rest_key="name",
+    registered(hooks(**{GROUP: TableHooks(GROUP, changeset_step=True, rest_path="firewall.service/group", rest_key="name",
                                           rest_verified=frozenset(verified))}))
     device = lab(webhook=True)
     runtime = runtime_for(tmp_path, device)
@@ -746,6 +759,51 @@ def test_a_verified_pair_is_planned_on_8_0_2(registered, runtime_for, tmp_path):
     assert any("8.0.2 build0251" in json.dumps(value) for value in preview.values())
 
 
+def test_the_webhook_safeguard_is_installed_and_removed_over_the_measured_dialog_of_8_0_2(registered, runtime_for,
+                                                                                        tmp_path):
+    """The OpenSSH fixture answers like FortiOS 8.0.2 (measured): after edit the prompt names the object, after next the
+    table, and next of the API user, its delete and the key request ask for the administrator password and return to
+    the prompt of the table. The production DeviceAccess installs the webhook safeguard, applies, confirms and removes
+    it, and the undo does the same; a dialog that awaited the prompt of the object after the password (the defect the
+    live run on 8.0.2 found) times out here."""
+    device = lab(webhook=True)
+    runtime = runtime_for(tmp_path, device)
+    record, before = approved(runtime, ask(GROUP, "a1r-web", "create", {"member": ["HTTP", "HTTPS"]}))
+    current = runtime.lab.device
+    assert current.tables[GROUP].objects["a1r-web"]["attrs"]["member"] == "HTTP HTTPS"
+    assert not current.api_users and not current.accprofiles and not current.webhooks
+    undone(runtime, record, before)
+    assert not runtime.lab.device.api_users and not runtime.lab.device.accprofiles
+    asked = [json.loads(line) for line in (runtime.lab.directory / "events").read_text().splitlines()]
+    asked = [event[2].split()[0] for event in asked if event[0] == "password"]
+    # each of the two operations: next of the new API user, the key request, the delete of the API user
+    assert asked == ["next", "execute", "delete"] * 2, asked
+
+
+@pytest.mark.parametrize("refused", ["next", 'delete "netops-fixture-u"'])
+def test_a_refusal_after_the_administrator_password_reaches_the_client(registered, runtime_for, tmp_path, refused):
+    """On 8.0.2 the fixture answers next of an API user and its delete only after
+    the administrator password; a refusal of that line (refuse-line) must reach the client like any other refusal. The
+    production DeviceAccess then reports the line as refused by the device with the answer of the device, sends no
+    further line and leaves the device unchanged; a fixture that swallowed the answer let the write pass."""
+    from netops_admin import exec_fortios
+    runtime = runtime_for(tmp_path, lab(webhook=True))
+    (runtime.lab.directory / "refuse-line").write_text(refused)
+    before = runtime.lab.device.snapshot()
+    steps = (["config system api-user", 'edit "netops-fixture-u"', ("password", "next"), "end"] if refused == "next"
+             else ["config system api-user", ("password", 'delete "netops-fixture-u"'), "end"])
+    handle = access.DeviceAccess(runtime.config.devices["lab"])
+    with handle.operation():
+        with pytest.raises(access.AccessError) as caught:
+            handle.apply(steps, exec_fortios.prompt_spec(runtime.lab.device.hostname))
+    assert "was refused by the device" in str(caught.value) and "Return code -651" in str(caught.value), caught.value
+    assert caught.value.accepted_lines == len(steps) - 2
+    asked = [json.loads(line) for line in (runtime.lab.directory / "events").read_text().splitlines()]
+    assert [event[2] for event in asked if event[0] == "password"] == [refused]
+    current = runtime.lab.device
+    assert current.snapshot() == before and not current.api_users
+
+
 def test_singletons_are_refused_on_8_0_2(registered, runtime_for, tmp_path):
     device = lab(webhook=True)
     preview = execute.preview(runtime_for(tmp_path, device), "lab",
@@ -754,7 +812,7 @@ def test_singletons_are_refused_on_8_0_2(registered, runtime_for, tmp_path):
 
 
 def test_service_group_of_32_long_members_is_refused_on_8_0_2_before_any_write(registered, runtime_for, tmp_path):
-    # design A 14.2: the undo of the create (a delete) returns the group by a POST whose body exceeds 1023 bytes
+    # the undo of the create (a delete) returns the group by a POST whose body exceeds 1023 bytes
     members = ["svc-%018d" % number for number in range(32)]
     assert all(len(member) == 22 for member in members)
     device = lab(webhook=True)
@@ -786,15 +844,15 @@ def test_the_original_webhook_tables_stay_allowed_on_8_0_2(registered, runtime_f
 
 
 def test_doctor_lists_only_the_verified_pairs_on_8_0_2(registered):
-    registered(hooks(**{GROUP: TableHooks(GROUP, rest_path="firewall.service/group", rest_key="name",
+    registered(hooks(**{GROUP: TableHooks(GROUP, changeset_step=True, rest_path="firewall.service/group", rest_key="name",
                                           rest_verified=frozenset(("update",)))}))
     operations = readiness._operations("fortios", "8.0.2 build0251")
-    assert operations[GROUP].startswith("update (untested on 8.0.2 build0251)")
+    assert operations[GROUP].startswith("update; ") and "untested" not in operations[GROUP]
     assert "create delete refused on 8.0.2 build0251" in operations[GROUP]
     assert operations[DNS].startswith("refused on 8.0.2 build0251") and operations[ROUTE6].startswith("refused")
     assert readiness._operations("fortios", TESTED)[GROUP] == "create update delete"
     # an incomplete pair (create without delete) leaves no operation: the table is refused, its operations not listed
-    registered(hooks(**{GROUP: TableHooks(GROUP, rest_path="firewall.service/group", rest_key="name",
+    registered(hooks(**{GROUP: TableHooks(GROUP, changeset_step=True, rest_path="firewall.service/group", rest_key="name",
                                           rest_verified=frozenset(("create",)))}))
     refused = readiness._operations("fortios", "8.0.2 build0251")[GROUP]
     assert refused.startswith("refused on 8.0.2 build0251") and "safeguard_no_rest_inverse" in refused
@@ -804,7 +862,7 @@ def test_doctor_lists_only_the_verified_pairs_on_8_0_2(registered):
 # ------------------------------------------------------------------------------------------- secrets unchanged
 
 # snapshot_sha256 and rest_sha256 of the secret canary (ENC values, an SNMP community in plain text) computed on
-# dev-1.0.13 46e961f before A1-R: wave A does not change the redaction, the hash or the serialisation (design A 2)
+# dev-1.0.13 46e961f before A1-R: wave A does not change the redaction, the hash or the serialisation
 CANARY_DIGESTS = {
     "snapshot_sha256": "8b3742add4aa1b9e17afd3bc80c08b1253d432fd657a8121e0516a94580cf3af",
     "plan_rest_sha256": "fba8b86e3e6d9dcfe9551a5c358e7ee8ac0778d9d2d3c2ac0faf0b51999eac7e",
@@ -818,14 +876,20 @@ CANARY_DIGESTS = {
 
 @pytest.mark.parametrize("with_registry", [False, True])
 def test_the_hashes_of_a_configuration_with_secrets_are_unchanged(request, with_registry):
+    """The registry does not change the digest of the rest (the digests over the raw text stay those of 1.0.13); since
+    A plan hashes the public text from the input boundary."""
     if with_registry:
         request.getfixturevalue("registered")
     header = "#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=netops-rw\n"
     raw = (header + CANARY.read_text()).encode()
     assert b"ENC CANARY-SECRET" in raw and b'set name "CANARY-SECRET-05"' in raw
     plan = engine.build_plan("fortios", raw, parse_request(request_bytes(key="canary-new")))
-    assert hashlib.sha256(raw).hexdigest() == plan["snapshot_sha256"] == CANARY_DIGESTS["snapshot_sha256"]
-    assert plan["rest_sha256"] == CANARY_DIGESTS["plan_rest_sha256"]
+    public = fortios_redact.public_text(raw.decode())
+    assert b"CANARY-SECRET" not in public.encode()
+    assert hashlib.sha256(raw).hexdigest() == CANARY_DIGESTS["snapshot_sha256"]
+    assert plan["snapshot_sha256"] == hashlib.sha256(public.encode()).hexdigest() != CANARY_DIGESTS["snapshot_sha256"]
+    assert plan["rest_sha256"] == fortios.Snapshot(str(public)).rest_digest("firewall address", "canary-new")
+    assert plan["snapshot_input"] == "redacted-v1" and plan["secret_digest"] is None
     snapshot = fortios.Snapshot(raw.decode())
     for (table, key), digest in ((item, value) for item, value in CANARY_DIGESTS.items() if isinstance(item, tuple)):
         assert snapshot.rest_digest(table, key) == digest, (table, key)

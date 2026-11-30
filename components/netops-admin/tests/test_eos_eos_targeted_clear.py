@@ -1,4 +1,4 @@
-"""1.0.12 EOS-TARGETED-CLEAR: targeted EOS clear of port counters, one MAC, one ARP/ND entry and a BGP soft refresh.
+"""Eos targeted clear: targeted EOS clear of port counters, one MAC, one ARP/ND entry and a BGP soft refresh.
 
 The reads are captured outputs of cEOSLab 4.36.1F (ceos-peer-a and ceos, anonymised; fixtures/eos_eos_targeted_clear/PROVENANCE.md). The
 answers after a clear are the real ones that the lab gave. A state that the lab did not produce (a failed clear, an entry
@@ -688,7 +688,7 @@ def test_a_switch_that_runs_no_bgp_has_no_neighbor_to_refresh(tmp_path):
     refused_preview(tmp_path, "bgp-in", code="clear_no_entry", device=(device, change, write))
 
 
-def test_an_untested_eos_version_is_only_a_warning_of_the_preview(tmp_path):
+def test_an_untested_eos_version_is_only_a_status_of_the_preview(tmp_path):
     # STARTUP-1: the version outside the tested list never blocks the clear; the plan carries the warning
     device, change, write = case_device("counters")
     device.firmware = "4.40.0F"

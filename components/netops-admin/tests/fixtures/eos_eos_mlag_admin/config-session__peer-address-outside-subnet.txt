@@ -1,0 +1,4 @@
+
+> peer-address 198.51.100.9
+
+! Peer address must be in local-interface's subnet at line 6

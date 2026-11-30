@@ -139,8 +139,6 @@ def run(host, port, login, pin, directory, keep, confirmation, *, status=False):
     created_at = name.removeprefix(prefix + "-").partition("-")[0]
     result = dict(result="confirmed", artifact=name, retention_ok=retention_ok, firmware_support=support,
                   created_at=created_at, **backup._metrics(sealed))
-    if warning := tested.warning(support):
-        result["warnings"] = [warning]
     return result
 
 

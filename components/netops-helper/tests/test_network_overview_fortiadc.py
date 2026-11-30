@@ -119,7 +119,8 @@ def test_fortiadc_denied_interface_list_keeps_other_reads(h5, monkeypatch):
         "permission_denied",
     }
     assert next(item for item in row["reads"] if item["id"] == "interface_list")["status"] == "failed"
-    assert row["interfaces"]["with_errors"][0]["name"] == "port3"
+    assert row["interfaces"]["with_errors"] is None
+    assert next(item for item in row["reads"] if item["id"] == "interface_counters")["status"] == "incomplete"
     assert row["redundancy"][0]["state"] == "standalone"
 
 
@@ -241,3 +242,91 @@ def test_fortiadc_unknown_contract_shape_is_unparsed(h5, monkeypatch, damage):
     reasons = {(item["field"], item["reason"]) for item in row["missing"] if item.get("read_id") == "autoupdate_contract"}
     assert reasons == {("licenses", "unparsed"), ("fortiguard", "unparsed")}
     assert row["fortiguard"] is None
+
+
+_READ_FIELDS = {
+    "get system performance": ("system_performance", ("cpu", "memory", "uptime_seconds")),
+    "get system ha-status": ("ha_status", ("redundancy",)),
+    "diagnose system vm": ("vm_license", ()),
+    "execute autoupdate contract": ("autoupdate_contract", ("fortiguard",)),
+    "diagnose netlink device": ("interface_counters", ()),
+}
+
+
+@pytest.mark.parametrize("command", sorted(_READ_FIELDS))
+def test_fortiadc_empty_answer_is_never_a_confirmed_value(h5, monkeypatch, command):
+    """An empty body (no data, no prompt text) leaves the field unknown; the other reads keep their facts."""
+    answers, _ = adc(monkeypatch)
+    answers["execute autoupdate contract"] = CONTRACT
+    answers[command] = ""
+    read_id, fields = _READ_FIELDS[command]
+    row, = h5(overview_device("fortiadc", QUERIES))
+    read = next(item for item in row["reads"] if item["id"] == read_id)
+    assert read["status"] != "ok", read
+    for field in fields:
+        assert row[field] is None, field
+    if read_id == "interface_counters":
+        assert row["interfaces"]["with_errors"] is None
+    if read_id == "vm_license":
+        assert all(item["name"] != "vm_license" for item in row["licenses"] or [])
+    assert row["version"] == "7.6.7 build 0676"
+    if read_id != "system_performance":
+        assert row["cpu"]["used_pct"] == 3
+
+
+LIVE_COUNTERS = FIXTURES / "real/fortiadc/fortiadc-kvm_7.6.7_overview_20261125/interface_counters.txt"
+
+
+def test_fortiadc_kernel_devices_are_not_interface_errors(h5, monkeypatch):
+    """Live netlink table: `haport0` (an internal kernel device) has drops; only configured ports count."""
+    answers, _ = adc(monkeypatch)
+    answers["diagnose netlink device"] = LIVE_COUNTERS.read_text()
+    row, = h5(overview_device("fortiadc", QUERIES))
+    assert next(item for item in row["reads"] if item["id"] == "interface_counters")["status"] == "ok"
+    assert row["interfaces"]["with_errors"] == []
+    assert all(finding["code"] != "interface_errors_present" for finding in row["findings"])
+
+
+def test_fortiadc_configured_port_errors_still_reported_beside_kernel_devices(h5, monkeypatch):
+    answers, _ = adc(monkeypatch)
+    lines = LIVE_COUNTERS.read_text().splitlines()
+    for index, line in enumerate(lines):
+        if line.strip().startswith("port2:"):  # derived copy: three receive errors on a configured port
+            name, values = line.split(":", 1)
+            cells = values.split()
+            cells[2] = "3"
+            lines[index] = f"{name}: {' '.join(cells)}"
+    answers["diagnose netlink device"] = "\n".join(lines) + "\n"
+    row, = h5(overview_device("fortiadc", QUERIES))
+    assert [(item["name"], item["counters"]["rx_errors"]) for item in row["interfaces"]["with_errors"]] == [("port2", 3)]
+
+
+@pytest.mark.parametrize("config", ["empty", "denied", "partial", "truncated"])
+def test_fortiadc_counter_scope_requires_configuration_evidence(h5, monkeypatch, config):
+    answers, _ = adc(monkeypatch)
+    answers["diagnose netlink device"] = LIVE_COUNTERS.read_text()
+    if config == "partial":
+        answers["get system interface"] = answers["get system interface"].split("== [ port2 ]")[0]
+        lines = answers["diagnose netlink device"].splitlines()
+        for index, line in enumerate(lines):
+            if line.strip().startswith("port2:"):
+                name, values = line.split(":", 1)
+                cells = values.split()
+                cells[2] = "3"
+                lines[index] = f"{name}: {' '.join(cells)}"
+        answers["diagnose netlink device"] = "\n".join(lines)
+    else:
+        answers["get system interface"] = {
+            "empty": "",
+            "denied": "Parsing error at 'interface'. err=1\nCommand fail. Return code is -284 (CLI parsing error.)\n",
+            "truncated": answers["get system interface"].split("== [ port2 ]")[0] + "--More--\n",
+        }[config]
+    row, = h5(overview_device("fortiadc", QUERIES))
+    read = next(item for item in row["reads"] if item["id"] == "interface_counters")
+    assert read["status"] == "incomplete"
+    assert [item["name"] for item in row["interfaces"]["with_errors"] or []] == (
+        ["port2"] if config == "partial" else []
+    )
+    assert [item["subject"] for item in row["findings"] if item["code"] == "interface_errors_present"] == (
+        ["port2"] if config == "partial" else []
+    )

@@ -1,4 +1,5 @@
-"""STARTUP-1 (verification): an untested firmware warns instead of refusing; the warning is part of plan_sha256.
+"""STARTUP-1 (verification): an untested firmware is neither refused nor reported as a warning; its status is
+internal (firmware_support, part of plan_sha256) and the verified scope is documented.
 
 The golden digests were computed by private measurement record on the unchanged dev-1.0.12 tree (fef1757),
 where the same plans had no firmware_support: a tested plan keeps the plan_sha256 of 1.0.10/1.0.11.
@@ -16,8 +17,11 @@ from netops_admin import engine, execute, mcp_server, notify, readiness
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
+# A FortiOS plan also binds snapshot_input and secret_digest, so its digest differs from
+# the one of 1.0.10-1.0.13 on purpose (a preview of 1.0.13 is never approvable after the upgrade: plan_changed)
+FORTIOS_1013 = "72f85c581357136f1e2f9f457cb42555b76d78e06c2edaa3685fee3873858823"
 GOLDEN = {
-    ("fortios", None): "72f85c581357136f1e2f9f457cb42555b76d78e06c2edaa3685fee3873858823",
+    ("fortios", None): "b9d8269c081cdeb629b0b5e100d1939f764d4c66f6446e2e60cfed8b66a438b7",
     ("exos", "33.7.1.6"): "ca1f629e4945153c5122ffe462354ab79cfb6db008f9ad8ea266b4d20d4c95ba",
     ("exos", "33.6.1.14"): "4a54b93d07e0e0d6e0c8f59d843d456c8e6838d33c19eae3cb2b1d44fc2efae9",
 }
@@ -30,10 +34,14 @@ def _plan(platform, snapshot, firmware=None):
 
 
 def _content_1011(plan):
-    """The digest of 1.0.10 and 1.0.11, written out independently of engine.plan_digest."""
-    return engine._digest({"device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
-                           "commands": plan["commands"], "inverse": plan["inverse"],
-                           "before": plan["predicted"]["before"], "after": plan["predicted"]["after"]})
+    """The digest of 1.0.10 and 1.0.11, written out independently of engine.plan_digest (a FortiOS plan of 1.0.14 adds
+    its snapshot input form and its secret digest, None for a file without a key)."""
+    bound = {"device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
+             "commands": plan["commands"], "inverse": plan["inverse"],
+             "before": plan["predicted"]["before"], "after": plan["predicted"]["after"]}
+    if plan["platform"] == "fortios":
+        bound.update(snapshot_input="redacted-v1", secret_digest=plan["secret_digest"])
+    return engine._digest(bound)
 
 
 @pytest.mark.parametrize(("platform", "firmware"), sorted(GOLDEN, key=str))
@@ -42,15 +50,16 @@ def test_tested_plans_keep_the_golden_digest(platform, firmware, fortios_snapsho
     assert plan["firmware_support"]["status"] == "tested"
     assert plan["firmware_support"]["message"] is None
     assert plan["plan_sha256"] == GOLDEN[(platform, firmware)] == _content_1011(plan)
+    assert plan["plan_sha256"] != FORTIOS_1013
 
 
 @pytest.mark.parametrize("firmware", ["33.7.2", "33.6.1", "32.6.2.68"])
-def test_untested_plan_binds_the_warning_in_its_digest(firmware, exos_snapshot):
+def test_untested_plan_binds_its_status_in_the_digest(firmware, exos_snapshot):
     plan = _plan("exos", exos_snapshot, firmware)
     support = plan["firmware_support"]
     assert support["status"] == "untested" and support["device_version"] == firmware
     assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14"]
-    assert support["message"].startswith("ExtremeXOS %s is not among the versions" % firmware)
+    assert support["message"] is None  # §54: no qualifying sentence (int-a9-r4)
     content = _content_1011(plan)
     assert plan["plan_sha256"] != content
     unbound = json.loads(json.dumps(plan))
@@ -60,7 +69,7 @@ def test_untested_plan_binds_the_warning_in_its_digest(firmware, exos_snapshot):
     assert engine._read_plan(plan) is plan
 
 
-def test_untested_plan_without_its_warning_is_not_accepted(exos_snapshot):
+def test_untested_plan_without_its_support_status_is_not_accepted(exos_snapshot):
     plan = _plan("exos", exos_snapshot, "33.7.2")
     stripped = {name: value for name, value in plan.items() if name != "firmware_support"}
     with pytest.raises(Rejected) as caught:
@@ -111,48 +120,49 @@ def test_untested_build_preview_hash_approves_the_apply(tmp_path):
     status = runtime.store.operation(record["change_id"])
     assert mcp_server.summary(status)["firmware_support"]["status"] == "untested"
     title, body = notify.message(record)
-    assert "warning: firmware 8.0.0 build0168 is not among the tested versions" in body
-    assert "check the result" in body
+    assert "warning" not in body and "tested" not in body
+    assert not any("tested" in check or "verification" in check for check in preview["prechecks"])
 
 
 def test_doctor_lists_untested_operations_and_the_t1_limit():
     operations = readiness._operations("fortios", "8.0.2 build0251")
     assert operations["firewall address"] == "create update delete"
-    assert operations["firewall addrgrp"] == "create update delete (untested on 8.0.2 build0251)"
-    # 1.0.12 DHCP-DNS: the webhook safeguard has a REST inverse for DHCP reservations (the T1 limit applies to no table now)
-    assert operations["system dhcp server/reserved-address"] == "create update delete (untested on 8.0.2 build0251)"
-    assert operations["system dns-database/dns-entry"] == "create update delete (untested on 8.0.2 build0251)"
+    assert operations["firewall addrgrp"] == "create update delete"
+    # The webhook safeguard has a REST inverse for DHCP reservations (the T1 limit applies to no table now)
+    assert operations["system dhcp server/reserved-address"] == "create update delete"
+    assert operations["system dns-database/dns-entry"] == "create update delete"
     support = readiness._firmware_support("fortios", "8.0.2 build0251")
     assert support["firewall address"]["status"] == "tested"
     assert support["firewall addrgrp"]["status"] == "untested"
     assert support["system dhcp server/reserved-address"]["status"] == "untested"
     older = readiness._operations("fortios", "7.6.9 build4000")
-    assert older["system dhcp server/reserved-address"] == "create update delete (untested on 7.6.9 build4000)"
+    assert older["system dhcp server/reserved-address"] == "create update delete"
 
 
-def test_doctor_reports_disabled_profiles_as_refused_not_untested():
-    # 1.0.13: preview and apply refuse a profile without live measurement for every firmware (profile_not_measured),
-    # so doctor lists its table as refused with that code, also on a version the profile names, never as available
-    # "(untested on ...)". A measured table keeps its operations.
+def test_doctor_lists_every_profile_without_qualification():
+    # Neither the firmware nor a missing live verification changes the operations doctor lists.
     from netops_admin.profiles import load_profiles
 
-    disabled = 0
+    from netops_admin import oneshot
+    unmeasured = 0
     for (platform, table), profile in sorted(load_profiles().items()):
         operations = profile.action or " ".join(profile.ops)
+        action = oneshot.kind(profile, platform)
         for firmware in (profile.versions[0], "99.9.9"):
             shown = readiness._operations(platform, firmware)[table]
-            if profile.measured:
-                assert "profile_not_measured" not in shown, (platform, table, shown)
-            else:
-                assert shown == ("refused: %s is disabled until a live verification of this profile"
-                                 " (profile_not_measured)" % operations), (platform, table, shown)
-                assert "untested" not in shown
-        disabled += not profile.measured
-    # 24 before the live measurements of EOS bgp-neighbor, NX-OS vpc-domain and vpc-peer-link and Junos bgp-group and
-    # bgp-neighbor enabled those five profiles; the 19 are the list of docs/verified-support.md
-    assert disabled == 19
-    assert readiness._operations("junos", "26.2R1.7")["inline-power"] == (
-        "refused: poe-cycle is disabled until a live verification of this profile (profile_not_measured)")
+            for text in ("untested", "live verification", "automated tests only", "profile_not_measured"):
+                assert text not in shown, (platform, table, shown)
+            if action:
+                assert shown == f"{operations} (one-shot, without a safeguard)"
+            elif (platform, table) == ("nxos", "port-bounce"):
+                assert shown == f"{operations} (with a safeguard)"
+            elif not profile.measured:
+                assert shown == operations, (platform, table, shown)
+        unmeasured += not profile.measured and not action
+    assert unmeasured == 11
+    assert readiness._operations("fortios", "7.6.8 build3744")["system admin"] == "update"
+    assert "safeguard_no_rest_inverse" in readiness._operations("fortios", "8.0.2 build0251")["system admin"]
+    assert readiness._operations("junos", "26.2R1.7")["inline-power"] == "poe-cycle (one-shot, without a safeguard)"
 
 
 def test_doctor_report_carries_firmware_support(tmp_path):
@@ -162,7 +172,7 @@ def test_doctor_report_carries_firmware_support(tmp_path):
     assert set(report["firmware_support"]) == set(report["operations"])
 
 
-def test_tool_descriptions_promise_a_warning_not_a_refusal():
+def test_tool_descriptions_promise_no_refusal_and_no_warning():
     import asyncio
 
     fastmcp = pytest.importorskip("fastmcp")
@@ -172,8 +182,12 @@ def test_tool_descriptions_promise_a_warning_not_a_refusal():
             return {tool.name: tool for tool in await client.list_tools()}
 
     tools = asyncio.run(run())
+    # §54 (int-a9-r4): the field is named, but no instruction or description qualifies a firmware or function
+    qualifying = ("untested", "show the warning", "tested version", "live verification", "verified scope",
+                  "is not among the versions", "may or may not", "firmware outside", "measur", "qualif",
+                  "unverified function", "without a live")
     for name in ("admin_preview", "admin_apply", "admin_status", "admin_doctor"):
         assert "firmware_support" in tools[name].description, name
-        assert "untested" in tools[name].description, name
+        assert not any(text in tools[name].description.lower() for text in qualifying), name
+    assert not any(text in mcp_server.INSTRUCTIONS.lower() for text in qualifying)
     assert "Unmeasured operations are refused" not in tools["admin_schema_apply"].description
-    assert "firmware_support" in mcp_server.INSTRUCTIONS

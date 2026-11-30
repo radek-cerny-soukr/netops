@@ -1,0 +1,24 @@
+config system admin
+    edit "fixture-reader"
+        set trusthost1 192.0.2.10 255.255.255.255
+        set trusthost2 192.0.2.11 255.255.255.255
+        set trusthost3 192.0.2.12 255.255.255.255
+        set trusthost4 192.0.2.13 255.255.255.255
+        set trusthost5 0.0.0.0 0.0.0.0
+        set trusthost6 0.0.0.0 0.0.0.0
+        set trusthost7 0.0.0.0 0.0.0.0
+        set trusthost8 0.0.0.0 0.0.0.0
+        set trusthost9 0.0.0.0 0.0.0.0
+        set trusthost10 0.0.0.0 0.0.0.0
+        set ip6-trusthost1 ::/0
+        set ip6-trusthost2 ::/0
+        set ip6-trusthost3 ::/0
+        set ip6-trusthost4 ::/0
+        set ip6-trusthost5 ::/0
+        set ip6-trusthost6 ::/0
+        set ip6-trusthost7 ::/0
+        set ip6-trusthost8 ::/0
+        set ip6-trusthost9 ::/0
+        set ip6-trusthost10 ::/0
+    next
+end

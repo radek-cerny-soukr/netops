@@ -71,7 +71,9 @@ def _record(snapshot, table, command):
             keys = _port_set(t[3], snapshot)
             return [(key, {"jumbo-frame": "enabled"}) for key in keys]
     if table == JUMBO and t[:2] == ("configure", "jumbo-frame-size"):
-        return [("global", {"size": t[2]} if len(t) == 3 and t[2].isdigit() else None)]
+        # ExtremeXOS 33.6 accepts "configure jumbo-frame-size N" and saves it as "configure jumbo-frame-size size N"
+        value = t[3:] if t[2:3] == ("size",) else t[2:]
+        return [("global", {"size": value[0]} if len(value) == 1 and value[0].isdigit() else None)]
     if table == ELRP and t[:3] == ("configure", "elrp-client", "periodic") and len(t) >= 4:
         params = t[3:] if t[3] != "vlan" else t[4:]
         if not params:
@@ -592,25 +594,65 @@ def bindings_readback(text):
 
 
 def peers_readback(text):
-    if "Multi-switch Link Aggregation Peers:" not in text or re.search(r"^\s*(?:%%|Error:)", text, re.M):
+    text = text.replace("\r\n", "\n")
+    blocks = re.split(r"^MLAG Peer[ \t]*:[ \t]*(\S+)[ \t]*$", text, flags=re.M)
+    if blocks[0].strip() != "Multi-switch Link Aggregation Peers:" or re.search(r"^\s*(?:%%|Error:)", text, re.M):
         read_error("the MLAG peers cannot be read")
     peers = {}
-    blocks = re.split(r"^MLAG Peer\s*:\s*(\S+)\s*$", text, flags=re.M)
-    if not blocks[1:] and blocks[0].strip() != "Multi-switch Link Aggregation Peers:":
-        read_error("the empty MLAG peer list could not be established")
+    path_row = r"VLAN[ \t]*:[ \t]*(\S*)[ \t]+Virtual Router[ \t]*:[ \t]*(\S*)[ \t]*"
+    address_row = r"Local IP Address[ \t]*:[ \t]*(\S*)[ \t]+Peer IP Address[ \t]*:[ \t]*(\S*)[ \t]*"
     for name, block in zip(blocks[1::2], blocks[2::2]):
-        path = re.findall(r"^VLAN\s*:\s*(\S+)\s+Virtual Router\s*:\s*(\S+)", block, re.M)
-        addresses = re.findall(r"^Local IP Address\s*:.*?Peer IP Address\s*:\s*(\S+)", block, re.M)
-        statuses = re.findall(r"^Checkpoint Status\s*:\s*(\S+)", block, re.M)
-        counts = re.findall(r"^MLAG ports[ \t]*:[ \t]*(\d+)\b", block, re.M)
-        alternate = re.search(r"^Alternate path information:[ \t]*$", block, re.M)
-        if (name in peers or len(statuses) != 1 or len(counts) != 1 or not path or len(path) != len(addresses)
-                or "Authentication" not in block or (alternate and len(path) != 2)):
+        # A peer created without an address shows its VLAN, virtual router and addresses empty (ExtremeXOS VM
+        # 33.6.1.14); the fields are read within their own line so that an empty value never takes the next line.
+        primary, separator, alternate = block.partition("\nAlternate path information:")
+        paths = re.findall(rf"^{path_row}$", primary, re.M)
+        addresses = re.findall(rf"^{address_row}$", primary, re.M)
+        statuses = re.findall(r"^Checkpoint Status[ \t]*:[ \t]*(\S+)", primary, re.M)
+        counts = re.findall(r"^MLAG ports[ \t]*:[ \t]*(\d+)\b", primary, re.M)
+        if (name in peers or len(statuses) != 1 or len(counts) != 1 or len(paths) != 1 or len(addresses) != 1
+                or not separator or not re.search(r"^Authentication[ \t]*:[ \t]*\S[^\n]*[ \t\n]*\Z", primary, re.M)):
             read_error("an MLAG peer row is incomplete")
-        vr, address = path[0][1], addresses[0]
-        attrs = {} if address in ("0.0.0.0", "None") else {"peer-ip": address, "vr": vr}
-        peers[name] = (attrs, statuses[0], {vlan.casefold() for vlan, _vr in path}, int(counts[0]))
+        if not re.fullmatch(r"[ \t]+None[ \t\n]*", alternate):
+            path = re.fullmatch(
+                rf"[ \t]*\n{path_row}\n{address_row}\n"
+                r"Rx-Hellos[ \t]*:[ \t]*\d+[ \t]+Tx-Hellos[ \t]*:[ \t]*\d+[ \t]*\n"
+                r"Rx-Hello Errors[ \t]*:[ \t]*\d+[ \t]+Tx-Hello Errors[ \t]*:[ \t]*\d+[ \t]*\n"
+                r"Hello Timeouts[ \t]*:[ \t]*\d+[ \t\n]*", alternate)
+            if path is None or not all(path.groups()):
+                read_error("an MLAG alternate path row is incomplete")
+            paths.append(path.group(1, 2))
+            addresses.append(path.group(3, 4))
+        if any(bool(vlan) != bool(vr) or bool(vlan) != bool(peer) or bool(vlan) != bool(local)
+               for (vlan, vr), (local, peer) in zip(paths, addresses)):
+            read_error("an MLAG peer row is incomplete")
+        vr, address = paths[0][1], addresses[0][1]
+        attrs = {} if address in ("", "0.0.0.0", "None") else {"peer-ip": address, "vr": vr}
+        peers[name] = (attrs, statuses[0], {vlan.casefold() for vlan, _vr in paths if vlan}, int(counts[0]))
     return peers
+
+
+def jumbo_readback(text, ports):
+    """The switch-wide jumbo frame size from the Jumbo Size column of show ports information, which the check
+    account may read (show configuration is refused to it). Every port row shows the same size, also a port without
+    jumbo frames (ExtremeXOS VM 33.6.1.14)."""
+    lines = text.splitlines()
+    bounds = [index for index, line in enumerate(lines) if re.fullmatch(r"={10,}\s*", line)]
+    heading = [index for index, line in enumerate(lines[:bounds[0]] if bounds else ())
+               if re.search(r"\bJumbo\b", line)]
+    if len(bounds) != 2 or len(heading) != 1 or heading[0] + 1 >= bounds[0]:
+        read_error("the port information table is incomplete")
+    column = re.search(r"\bSize\b", lines[heading[0] + 1])
+    rows = [line for line in lines[bounds[0] + 1:bounds[1]] if line.strip()]
+    if column is None or not rows:
+        read_error("the port information table names no jumbo frame size")
+    # The first column may display an alias instead of a port number.
+    if len(rows) != len(ports):
+        read_error("the port information row count differs from the planned port inventory")
+    start = column.start()
+    sizes = {line[start - 1:start + 5].strip() for line in rows}
+    if len(sizes) != 1 or not next(iter(sizes)).isdigit():
+        read_error("the jumbo frame size of the switch could not be established")
+    return {"size": sizes.pop()}
 
 
 def stpd_readback(text, key):

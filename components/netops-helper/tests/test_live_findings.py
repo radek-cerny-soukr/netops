@@ -33,14 +33,14 @@ def test_triage_failed_identity_is_structured(monkeypatch, tool, args, error, co
     assert "synthetic-secret" not in str(result)
 
 
-def test_health_untested_identity_runs_with_a_warning(monkeypatch):
+def test_health_untested_identity_runs_without_a_warning(monkeypatch):
     # STARTUP (2026-11-17): an untested build is triaged; the result carries firmware_support and a warning.
     monkeypatch.setattr(engine, "read_from_device", lambda *a: (
         0, "Version: FortiGate-80F v8.0.2,build0252,260928 (GA.F)\nVirtual domain configuration: disable\n"))
     result = engine.triage_health(_target("fortinet", "system_status"))
     assert result["identity"] == {"product": "FortiGate-80F", "version": "8.0.2", "build": "0252"}
     assert result["firmware_support"]["status"] == "untested"
-    assert result["warnings"] == [{"code": "firmware_untested", "message": result["firmware_support"]["message"]}]
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
     assert result.get("error_code") != "config_platform_not_supported"
 
 

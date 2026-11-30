@@ -1,0 +1,327 @@
+{
+ "code": {
+  "binding": "e81a98f6c284b661df4705f8780faf3463b3192b6be6b01a59b24b2deb0a9c59",
+  "require": "1ed5db67c08bee58eaef6da4cc494ec79cbc5fd92f030742d3a269c4d6bd3a4b"
+ },
+ "commit": "765f5c0ead0375a8cea4f8d7323c62ea575c23ee",
+ "fields": {
+  "Device": [
+   [
+    "name",
+    "str",
+    null
+   ],
+   [
+    "platform",
+    "str",
+    null
+   ],
+   [
+    "address",
+    "str",
+    null
+   ],
+   [
+    "port",
+    "int",
+    null
+   ],
+   [
+    "host_key_fingerprint",
+    "str",
+    null
+   ],
+   [
+    "vault",
+    "str",
+    null
+   ],
+   [
+    "credential",
+    "str",
+    null
+   ],
+   [
+    "firmware",
+    "str | None",
+    null
+   ],
+   [
+    "safeguard_seconds",
+    "int",
+    null
+   ],
+   [
+    "confirm_margin_seconds",
+    "int",
+    null
+   ],
+   [
+    "protected",
+    "dict",
+    null
+   ],
+   [
+    "legacy_ssh",
+    "str | None",
+    "None"
+   ],
+   [
+    "accounts",
+    "tuple",
+    "()"
+   ],
+   [
+    "check_credential",
+    "str",
+    "''"
+   ],
+   [
+    "check_address",
+    "str | None",
+    "None"
+   ],
+   [
+    "audit_policy",
+    "dict | None",
+    "None"
+   ],
+   [
+    "schema",
+    "dict | None",
+    "None"
+   ],
+   [
+    "opt_in",
+    "tuple",
+    "()"
+   ],
+   [
+    "wlans",
+    "tuple",
+    "()"
+   ],
+   [
+    "host_key",
+    "str | None",
+    "None"
+   ],
+   [
+    "fortiadc_https_port",
+    "int",
+    "443"
+   ],
+   [
+    "fortiadc_https_sha256",
+    "str | None",
+    "None"
+   ]
+  ],
+  "Notify": [
+   [
+    "server",
+    "str",
+    null
+   ],
+   [
+    "topic_file",
+    "str",
+    null
+   ],
+   [
+    "timeout_seconds",
+    "float",
+    null
+   ],
+   [
+    "x509_strict",
+    "bool",
+    null
+   ]
+  ]
+ },
+ "profiles": {
+  "eos-bgp-neighbor.json": "560ccf206a44c3680bf91fa6056c62332d4c9455aa9a07d97a60b27c7c0b54f4",
+  "eos-dhcp-pool.json": "d7545abd48bcd1ec934ad8e64fab2050eb9e62d3079d63705f10f8fb04601e84",
+  "eos-dhcp-relay.json": "a9be39d8dabdf71f4b578a020f4c5e3e8b4fcaddd5f1a9a375ae643731b02d5d",
+  "eos-dns-server.json": "290dae20122273169d4f7afbc35763e6d7be2aca6c91d5a86c789f2b6cdc7b13",
+  "eos-inline-power.json": "385c6ab6779b16e1dbc7f1c3490b930a4a33a21c18ab80fe7b7ee79c3178b68a",
+  "eos-interface-access-group.json": "6bdbfb083848706fd48a919350f827604357ebdb1a68814a5e1f5bb2d9ac3532",
+  "eos-interface.json": "d1be02f410f9d45d67b4adcf0ae50e668653f8f60ae418a2204535fd5e7df28c",
+  "eos-ip-access-list.json": "0e15ef50e3fa6a6fd6b66b95415b4424660df314ca103815e49cd2f3b6de9cec",
+  "eos-ip-prefix-list.json": "ec78b8fcb3a7665d31f2a0e8ba744ddbbdcc9b7c4d2cbc3f5b34c625090797a5",
+  "eos-ip-routing.json": "2f62e7901510e4d3d039333f22fde46e4debfa6a15a8911dd1138f5424f4b675",
+  "eos-l3-interface.json": "9cbdbc496e7f9b6e2f86498f901bb81a4ef6fe5b634a2c3d3db384f41b3822a9",
+  "eos-mlag-peer.json": "3ef0681a4b9f78f3d892a39636adc655f16cb22d9b16150d702b79f2269c0edd",
+  "eos-mlag-port.json": "9bf5e7b19dd9994281dd46854a9f89fb5892345ac018f05bf7c7b86281a91fe6",
+  "eos-ntp-server.json": "600a5aa3e6d8b10f77860518cafc40afe15ddee8879cd60d94e048e548190ae6",
+  "eos-ospf-interface.json": "f0b451e8ef8d64bc056c0d6c9d4987303db191ef382cf8e45c22fa4dcba6af8b",
+  "eos-ospf-network.json": "0bf2194677d97abfc05ef7434030e818977ef85db7b5a99f80fd760649722efb",
+  "eos-ospf-process.json": "7f766de642c07fcc1942045bafd3ce0917032dca3ff2568b53642a76e5543231",
+  "eos-port-bounce.json": "3aa7fcbf57f08944f76119ffbbbe87a43a140360f1c551fb36b397d58c8822e7",
+  "eos-port-channel-member.json": "2c207455719fd9f4bae96b2812b5b53ef81aad5f6ae5c78b369d3b187883bae2",
+  "eos-port-channel.json": "08b316a51910a025d0c46fd61d557e395b5767ec5814d2def5aff3d9e7605190",
+  "eos-route-map.json": "acb8feabb3822683719f505dbef8968a52fc6020a9f77055992b68082781f07d",
+  "eos-startup-config.json": "a165c4fd53a0c903304de85d545849e7793735944f210ea298137040a72bf1a2",
+  "eos-static-route.json": "998badb33c33c55fb63a860a113e51c69da7055d50692f0cc41c12d5d61b66a0",
+  "eos-stp-port.json": "565f77b036eeb9ae46fb9149d1bbb0e4e0a20f0f4c08b5f09eeda1d982ae9d06",
+  "eos-stp-vlan.json": "64ab1078572373b681939fbb6cab7be63c90e609f1415ae5c7b09c6dc7e3bbff",
+  "eos-syslog-host.json": "3ceb17bfec590a475f07503004996bd205fc9b04538a1c40b68a39c3658be051",
+  "eos-system-services.json": "5f54ed777f2e4ef02e2b7157bb50537d36a8d22802785ab73ed8a0a994045e26",
+  "eos-varp-mac.json": "f37f841c69e52648ad2ea0b456122a0028e74cb3c86b6adb05eac108b43292bb",
+  "eos-varp.json": "36d09b2c5c2e248c2bb059b581eb57bd8fbdf99c1e5d716cd2a30ff21f86e805",
+  "eos-vlan-membership.json": "b3eee964351eb3a1f88c64d0cf849c6c11e8117b09686a741734d5386bd9863e",
+  "eos-vlan.json": "002a1a237fa1e7ee8ca25dc7d217a100df02b0dbc64fb6140ff5d5dfa40b5a8e",
+  "eos-vrrp.json": "62f16c4b4df38227ac7710ee26e0ccc6824f7f6ad1d609ec2b5dc4c0b6812605",
+  "exos-acl-attachment.json": "12992e0a68447612b33e63dd523ade3b0ac8e2331df0a2ba70ffca27ca7ce4fc",
+  "exos-acl-policy.json": "849b2abaecaee12f662f1c5e09ec8863070db2417be47dcf1a589c5c2f01fe70",
+  "exos-bgp-neighbor.json": "97cf96565997b706994d5cff6536ccfa03aced0ac3094eb7632ef5947d1cef5d",
+  "exos-bgp.json": "3de2756b3fc9de6381c5d2b92460e9e4831a939152369bc6cf5566323cd38a43",
+  "exos-bootprelay.json": "8ae197c098e756ca6872729c2fa40032015b766086f6a589bc12b35d701787f0",
+  "exos-dhcp-server.json": "6c29e4ba1d1a8a18b1ed40a8a21fc991e035b3e8a926e98b0c283eedbc9a2045",
+  "exos-dns-server.json": "8d5cab0a9ca4b2a18d373250330f5e76a82c5734d4d4ad3eeabadc079e61b7db",
+  "exos-dns-suffix.json": "47ffc8cad87b02dad56edb0f6cc1762f6218e3ff7b3bfb57a1cf87530613d05f",
+  "exos-elrp.json": "fc999f80d0140bda18ff78292b4efdcc681b325bc2a45523cd9de1c4c93c8f48",
+  "exos-inline-power.json": "ce2e4b5edb2781e2f6c435d2867032d547825c2138a21aef8ad7680ab7978677",
+  "exos-iproute.json": "0eb8d2f644640c7bb606b1ec6a38e8fe2ee7e0f5cf9f972854f5054848b6d9fc",
+  "exos-jumbo-frame-size.json": "846482035e72c1460db66ab6f9f1f9c75e085dfce4d17621d3fc02e100b21a0f",
+  "exos-mlag-peer.json": "e0d0f1f5a808a494b61e1264f79bafe70423765f9f3baf324c81f43729b29c6e",
+  "exos-mlag-port.json": "56b6c7dbc1386c6815557d795050839f4db3803fb5c30cb0e06df8936bc11622",
+  "exos-ntp-server.json": "b351d436606def0ab672a9eedb90ad8e69d12aebb1adc91956cdc310db67f907",
+  "exos-ntp.json": "1eef4bb76e14fd3c36931036ba2aa51a19f252ed498c34b9d0687f8f783ff0d8",
+  "exos-ospf-area.json": "b8ea7577ceb03550efd7357da7e9582aca6107f4259de750d18594a56acf056f",
+  "exos-ospf-interface.json": "d3ff70667f0a6833629c112ee7affee78f0175787117746468e967d28f82e444",
+  "exos-ospf.json": "9ed2dd66fd86aa794b80327001b362fe24a36c87c0cf532ea7e32fce1c2a4ad6",
+  "exos-port-bounce.json": "4f2c1b4b9952e00438fadc6d74f0d9069b20d068a50303b23450e2b7eaed5136",
+  "exos-port-link.json": "e3a9270070b390e15f57a457eb0b1ba4a7062d96518c27a194495f2da4b7e7e0",
+  "exos-ports.json": "445003ccf3fb11534339f9ec0b683a859f01bc29744a5a0d440b12fc6a38a270",
+  "exos-sharing.json": "5a589217affa50d56985d9bdf6fe3ebb2fba38efb78c047f9a6f6696af6dbce1",
+  "exos-sntp-server.json": "84429c628e44b212f6e3d7c737406cd2c767ea5a9f0f0b8d4c254eea9f894881",
+  "exos-stpd-port.json": "bb0f31b9d553b688b56d0a5780188fd67607d7358048b065ab056c729dec576a",
+  "exos-stpd.json": "90636e2494423834380160a3219264221d5d11186fb5dd2d8caf231e688d3fe6",
+  "exos-syslog-target.json": "6fc376458b9b3bcdc8cfa46e557a046ddacd23c59c90a5c7817ce8cad5b62957",
+  "exos-system-name.json": "b25d536edca36f8a05b0136755b7d4564f2b6fa9f956f9d6b97e4c21319e8363",
+  "exos-vlan-membership.json": "7ac0a6c0439e2c5ce400611a9540c83e0129ef26df780cdc52ba19f2ca83b514",
+  "exos-vlan.json": "3931c81dec17aac2e0bfa1132d50083883a5e5c08727664640918d5ab12e2bb0",
+  "exos-vrrp.json": "37844b68bec16266ad0a169ee9c19bdd8075d095f2712c8bdfb401492225fc03",
+  "fortiadc-certificate-member.json": "1b2eda32ad6798227ac32395354c08ac1fc2d2bced7badd5319094dbdefca5d8",
+  "fortiadc-pool-member.json": "83a4defe4d6cf8912526150ead63d8faaaf74e98572dfb8397a9ba08c7bf59ed",
+  "fortiadc-real-server.json": "362f1d26661b68386e43debaf91d64227be73d40802150307e0f4a820c95794f",
+  "fortiadc-virtual-server.json": "41612e4c209f3234c93fa1045e41862c856b7ac2b7fc3e06467a724520c9cbcd",
+  "fortios-dhcp-reservation.json": "b12520b5f7a41ff9a64b8fe54158c8d613120add4ad19a45fc08e01dd6bb7882",
+  "fortios-dns-entry.json": "9287d4277cd0ddbecb0c2468de71f9d16dc60499fa8de1b8f54a9bd2fd1d1de8",
+  "fortios-firewall-address.json": "482bdeea6dbfbc1d43745f29c48f4d0001b6bab8e7aa82c84df58bb6bf391421",
+  "fortios-firewall-addrgrp.json": "b2154813e79b5d5e9f11e0897063205274afac86f0cdfe4dfa6a05f297abfa5a",
+  "fortios-firewall-ippool.json": "26763c089b35589d413ee1b248cc877bbdad1280a1158ec79258d9c548e0e30b",
+  "fortios-firewall-policy.json": "959fb23ad8ebfe45b8d56e8a1cdf0af459efe8c826401ebb0a264723f698ab64",
+  "fortios-firewall-service-custom.json": "6aafbe586e29a728c3e895ca82011e6ba9a229dc3ad4bcbb830a1d337f2ab688",
+  "fortios-firewall-vip.json": "a176dd30557187b6e9cafe262b662c77ef8129c91bb327c500178359e5d51846",
+  "fortios-ipsec-phase2-interface.json": "e2156bbdb8bf10d6a1fa8b0a7ca2e63683f1b25c9cbad444cab52d2bd73f590a",
+  "fortios-managed-switch-port.json": "f5ced65feaa28d62bcbc4dffdf8164f8fa08acba1e78a2d2a8d3dc6825b799aa",
+  "fortios-poe-cycle.json": "eb0c3cc19382dc7f6cc9d8d6544cf84b891238d2164b6497636d18a563d9e9f1",
+  "fortios-port-bounce.json": "06c33564e2b7d79cb04eb28824ee8416d4f110318d3cabe60236d99fda6e4733",
+  "fortios-router-static.json": "21916b3661d98031444e1743ee59fd83eb340d5ae81e845dd77c53b83cb7a72a",
+  "fortios-system-interface.json": "ea4d04e77e951b569d24a7720f24566bc00fa9be891bb6b1738adfda6002d054",
+  "ios-dhcp-exclusion.json": "c2d1971e1f2157791aeade0640f651533e78890ee319baa78cb889b4c96f288b",
+  "ios-dhcp-pool.json": "2f0b6501e83b3278957fe230abaa42bfed95e1091b9aed6cc5cf071160a83c40",
+  "ios-dhcp-relay.json": "0ccfa1036efaa7cefd8170437ff38155a412b02f3bc4008c7ebf1fbb23b62d30",
+  "ios-dhcp-reservation.json": "2a2ef521b9eec55686f0d07a91e3b92068cc623eabe168429910e2773dce209f",
+  "ios-etherchannel-member.json": "2bead91caccb295364a7178ae5bb6f67fb1514463f3d3030e5bde6dc99c8540d",
+  "ios-inline-power.json": "5b8d4d946d9df3fd3cbb27e1a8453b1c0ed7bd2fe37f346d694a57b6958c44bd",
+  "ios-interface-access-group.json": "0aabb23fc8b1ab01b253b5e62f5c4278c1ce5dda534cf61810f48c6aed88fa2f",
+  "ios-interface.json": "2a8a28b750866440b9979e77423a53363117b677624cd916991cf35e5fd08bbe",
+  "ios-ip-access-list.json": "5d159becfa60876c686c5ffbe1c6af6566b1781752f4674d4350344e2b27d7ea",
+  "ios-l3-interface.json": "73af24d5f61ab00a8d47679ab23f38a627ad229b99e621258d2d395e936530b0",
+  "ios-ntp-server.json": "da05ccda0ea7302538fcda3924a46453ed6752bbc62eb3dcf5486580d31e5b5b",
+  "ios-poe-cycle.json": "8deab70c38b79c97c781e45eacb11329a92899e3ed77d4e8eceddcdb1242c721",
+  "ios-port-bounce.json": "41d398cba5d046c2151f47b4a5476a36d0d23e96b6489e294272599353e5e3e4",
+  "ios-startup-config.json": "3eaa66d2c6774ef8fde8c80c197cdcd06b48acf02a0cc8185ed8a4028feb542e",
+  "ios-static-host.json": "8181e62bff3dad6568b2b772633559e1bc36763740946a3c1d0cd0eba92ebb79",
+  "ios-static-route.json": "feb45119cf5d34938ce474d07dd5b07f06f95ec9011638619c91ec2db0d26af5",
+  "ios-syslog-host.json": "4de471310b10ab0a7f89bf0eec06255e9f6cffbc76b9061d5a41df226e1aa72b",
+  "ios-system-services.json": "11d825f215a2c2e72662ba64fdcbda942164b28a84df1f2ec65304c30f5406fc",
+  "ios-vlan-membership.json": "77d28bec3bcebd1f44a19e34bc445774471a5ae99de7153e2673997647ae9475",
+  "ios-vlan.json": "0d080bef815dcbbd55dc624e87d93feb96f65ed3f4a633c6b108b898d1d30c8c",
+  "iosxe-dhcp-exclusion.json": "6afa02b1bb7c65e439c629830d39cd3c82365ec885b78f2d9ce076132be60ce2",
+  "iosxe-dhcp-pool.json": "08f5c5b711b6ab0c8b06d68e37b1f3b0463c1f3923c61d2d03cc501b91e00479",
+  "iosxe-dhcp-relay.json": "63c365fc36f272320c3803fb7bdd8333b86db196a4069c752447f95258e0abd7",
+  "iosxe-dhcp-reservation.json": "fa12e9a345fca67e95e4d4b41bbd930ec0fd8c3d74a295d6c8cea9cd2d36255b",
+  "iosxe-etherchannel-member.json": "551735199785a5b296dd5beb99feca5f525c4359262aa18608e45220339dd62d",
+  "iosxe-inline-power.json": "d545bea4765f850328f1891bc855ca345640d38091187503e89a70bdef42aec2",
+  "iosxe-interface-access-group.json": "16dc64bafa8153db60f4d70c4dceb5181c8a10e5d68dce76d8f43922e719dcd6",
+  "iosxe-interface.json": "97af3b5274b49e7f25ef6979788c0e5017a2e02e6d2ae54942181846a7ba38d2",
+  "iosxe-ip-access-list.json": "dde693e49f78bde023bfc267b080965c25ddb68fcd99a5a8766a85e75fc8fcd8",
+  "iosxe-l3-interface.json": "869b1d16e316bcdaf5c78cc5a0e6730d9810ba55163424379306e86b836d0a01",
+  "iosxe-ntp-server.json": "4846a7d795fda2e3cc4a208af260c30048095a821d8eeaa1b6be26704f127051",
+  "iosxe-poe-cycle.json": "17c03d2b09825f30e70d6e23adef2976f92c136d95b4a79a4dc0ad38b5a28413",
+  "iosxe-port-bounce.json": "eaaec287e8a41cb44905490b1ea9dace42f12db146f71f953a18343541fce1cb",
+  "iosxe-startup-config.json": "6fd938380fc5f2d0e456264b4a7f211308df0f784b212fa02d3b7676e3519da0",
+  "iosxe-static-host.json": "1de60028d0fc6dd47b8810634aecb03dfdf699f005a94a19e22406c126e487d6",
+  "iosxe-static-route.json": "514b10c9b48d7bd95c1dc158f11d93b7f7abb025f87ff224ecf455ea1db72b23",
+  "iosxe-syslog-host.json": "e01a057d2f9fe5798fb8ff2cd321ca4d8b9c85d03ac33084bd726013674fe92f",
+  "iosxe-system-services.json": "2acdf5c7c99ef94c520952c6f63e62c2172f5097276edd2030411578a414959f",
+  "iosxe-vlan-membership.json": "e68a5ccf5375227928c076b5d80120aa20cba65adc3d820a523adc63a9faef1c",
+  "iosxe-vlan.json": "abc7cd5015a3b08bcd824fa22178a006cc917b8969b7f2975d865833486c296e",
+  "junos-address-book-address.json": "b0783bfe04a9a395b7f1150558833dd2dd58e0601cef53e97c3c2440bcc964fc",
+  "junos-address-book-set.json": "570f7c7236e7798e498ff9914d3bb6193fdd552c711f6c5cf48f551ea078a068",
+  "junos-bgp-group.json": "4d7699bf3ead75da8edc7695531715967712e97636b155692fbed357c5afad44",
+  "junos-bgp-neighbor.json": "0184815a26b7e0664b8fc01c197f9f6c007e4ae47afe3d4ad48e545d8d7f943e",
+  "junos-dhcp-pool.json": "77e33e6dc0e7eca9d1e11069a99a660a8b4ffa0fbface527aafa43aa12225bfe",
+  "junos-dhcp-relay-group.json": "a2f1b96811ea79be6eb59c6ad575566cb7834e09c11c6d59aff7dedc01e00d54",
+  "junos-dhcp-relay-server.json": "a42f0f350ff19acdc438a7b6c891cf863a82b7c97ae4540e2bec4dbb998109d3",
+  "junos-dhcp-reservation.json": "71c7195c0e8e17d6f263bf7f02d1734424cb91b68ab46ba810910d46516167b9",
+  "junos-filter-binding.json": "6e5f0d032ee7676c0ac0b89f3ddf63ebe7281dafaa7cd45d61a3db39d7f02d8c",
+  "junos-firewall-filter.json": "6ec3197a49ef27b47b6e36b17863367cd7344a1b1cce6e12e92ed9131cb73186",
+  "junos-inline-power.json": "058c9846787d1f1b7896e52021b2d68f377c3319950703d18343d596bc52818a",
+  "junos-interface.json": "074c5427f7b30e39fd67c487b7fb9abf1fdc4249d88cd5bae71a14e5d45cb19f",
+  "junos-irb.json": "bdfc765edb3b71b115f96f9893893307701bd46bf2174be1804bcf00168bc713",
+  "junos-lag.json": "c7b0fabfb6bf4f8fd8de9350f4cb7b9bed4f629d9e48aba2d9ec6c096d763ae5",
+  "junos-nat-destination-pool.json": "07241c26a12a19886c184f1c0eeb867755832467fc3e34b694f15386e61632c8",
+  "junos-nat-destination-rule.json": "2222e6a73f33e5b1215d24a2f375db3d87d4b8479ca67eb1d0c7ee8e5817a66f",
+  "junos-nat-source-rule.json": "f6a65d30b36dfb0c9121cc91d9b75c1e09252089457c499158f2cd14baead891",
+  "junos-ntp-server.json": "ad179c559da402816f28404b7e9f1403a297b558fa24be0351e86801e1a0d5e5",
+  "junos-ospf-interface.json": "fb182ea20b4a4e4c8e48fe9343d918824b67920754ecb56dc3047be8d35a086e",
+  "junos-ospf3-interface.json": "5ce8886e34db0e94bc1eb2f62b5c3f1473fe19975924a938c4d3c932aa51fd80",
+  "junos-poe.json": "d735e2bc39dc082eeffeb193193af2044fa6245f2e029e6faca3a7295a971c1b",
+  "junos-port-bounce.json": "7ef9c93dd155f93df3aa8b4de712726c786aa3f117e6bd4e5ea7e0c5abffc0db",
+  "junos-prefix-list.json": "7d657e7db0ce0fc031bbf07f3920c7d331f84cb759a18a78e4e5f55828e3bea3",
+  "junos-route-policy.json": "0d1656c4fe51daa0aec1b87a94ac33616ac3b1249208570574f23d7ad5253dc2",
+  "junos-rstp-interface.json": "4fd8f905dcba8d5c29bf2908b581c2e0a052a1a52ae2234ef4f72ac9cd8fd1a2",
+  "junos-rstp.json": "2edd2249761b5b651ec3ac7cd2462c8c573f3da75ef81ce07289099b8dbd8096",
+  "junos-security-policy.json": "491b8891bfbccb9b60f4f2b516834bcc6c46385c8a9eb052fd81175a080022ec",
+  "junos-security-zone.json": "238668e08dd5c44e583a8bea57a845b8911c1a5851880d2ed6994378d8e3dbcf",
+  "junos-static-route.json": "3725f067631592bad5d97bd7cb42372454b6980c37d7cb16f31f0cd8c9466942",
+  "junos-syslog-host.json": "8b154e30ae3297eb05a92238c43a6d31e3818be3d8faacb4b72ebcb63ba1ff72",
+  "junos-system.json": "4c37a7a39378d794b8c6044238a7a3aaaae9b6eb686861366fc8b10a6e85adef",
+  "junos-vlan-membership.json": "e7b54250685074ad510815fa5900216937d45ad026f4d00ab9c541db6a23f61c",
+  "junos-vlan.json": "6e82ab52658950f45d2910532a37555c4b115615db4bacb9cf6194b2a98ed2a4",
+  "junos-vrrp.json": "0ff44019d1e7f9bc17ebb797e1e1fa6d3b4211be8f8d989fd7261eb7ef77d09b",
+  "nxos-dhcp-relay.json": "aa61f9ef94a3b746592b42ee0179f461326249dcc07ecd3b73529a2d1a73f912",
+  "nxos-dns-domain.json": "5959a0a2081c6de283172c1605cb056cf6372980809e28c337612a95c8896548",
+  "nxos-dns-server.json": "14d4b1b7363bae7b29636e118e5e408f541665b96ae584ff963770209e66e0c0",
+  "nxos-interface-access-group.json": "2309cfcdc045adfbd3f58c5f6c1f21f4d4948e3dc62a87b6f230b9b4198d9ddf",
+  "nxos-interface.json": "10f8e6bcc51298c3c805e55d360a6d6bf88c1ee06f80b4574d8f2844b29a5fb6",
+  "nxos-ip-access-list.json": "f9d8930c27c219eb06af0cdf441d258ef05a6cb7ba1d46324ddc68f2dae570b6",
+  "nxos-l3-interface.json": "bd578fa9527864e5e571eea802f992cd16f24527db12f9c1d2ad47ff2508661e",
+  "nxos-ntp-server.json": "80c1b4c1efb5504946cbaa7e27784804fd8b4719f3f651ab38b34f98103fb5f8",
+  "nxos-ntp-source.json": "d25a138c9ba43bbc64d20dd10f2a27e05c4df23f88aa6e7f862ce868cb422c1e",
+  "nxos-port-bounce.json": "f95b0f0957c31a13c8a0e6818cd4027ee6cc1205822504c7ac436ef2fe91c3bd",
+  "nxos-port-channel-member.json": "2d500f279f6f4edcb3c5f9d2309bf6032dc029d9c3ce82a2431296b0aeba4963",
+  "nxos-port-channel.json": "d86b897b838a35305ce3ac3d81bd0acb8fb10472d909874a167e30634e2dfb80",
+  "nxos-startup-config.json": "8d00d2fc449609c3a4508c7a073e46712e20203a90b7624a7a57943cfe7f40d9",
+  "nxos-static-route.json": "576bb5d9e3dcc25665fa34fa1f2485bf538c16513bee47a6defe66815f4a5753",
+  "nxos-syslog-server.json": "d867493ef7df40818b5c14578a0959180c1e5baf7874a5830eaba4a69d280ac9",
+  "nxos-syslog-source.json": "cea490c4844fc8457b880cd95ca410e009c86f4bd6ba068ca5cb63f3063532b4",
+  "nxos-vlan-membership.json": "b718e8019b25f1f9cf8d514020da888e3171c73332af9bf8bbdac023aa972775",
+  "nxos-vlan.json": "587c3dcddbaab7aa8f9e73a4e852cc8e77d0e3f11dc4f98e258ff91aa064f60c",
+  "nxos-vpc-domain.json": "29d9fc4c493057dc847ae81a7e78b596d0f36a5f73faab3665319b13bf8b2c6e",
+  "nxos-vpc-peer-link.json": "877326e00a654d6c09f3ee40baaa7bf7b9ed783e0d3d5a645abaaaa41ec47b5f",
+  "nxos-vpc-port.json": "89dff89ae570ccdc626b25cb32ef85bc1921dbf71940864834170aca419ee802",
+  "ruckus-dhcp-relay.json": "f5b72b1372794b77984a1c3179403eb855922409ac6736ceb88b24869f9e3b0c",
+  "ruckus-wlan.json": "998d93585289060ceae22cd538f830f1161c290f73d7b02f8aee964e877ae016"
+ },
+ "protocol": "netops-enrollment/1",
+ "ref": "v1.0.12",
+ "schema": "netops-enrollment-binding/1",
+ "version": "1.0.12"
+}

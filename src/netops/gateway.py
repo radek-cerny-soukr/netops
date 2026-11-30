@@ -35,7 +35,10 @@ CONTENT = TypeAdapter(list[ContentBlock])
 
 # The long Helper triage tools report progress. A client that sent a progressToken then gets the call as
 # a server-sent event stream: audited notifications/progress events, then the audited result.
-PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview"})
+PROGRESS_TOOLS = frozenset({"triage_health", "triage_routing", "triage_vpn", "triage_slb", "network_overview",
+                            "history_capture", "topology"})
+# Multi-target Helper reads (netops_helper.registry.MULTI_TARGET): a client disconnect cancels the whole call.
+CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology", "config_backup"})
 MAX_PROGRESS_EVENTS = 64
 PROGRESS_SINK = contextvars.ContextVar("netops_progress_sink", default=None)
 
@@ -559,7 +562,7 @@ class AuditBoundary:
                 return await dispatch_receive()
             request = _tool_request(scope, body)
             asked = progress_request(scope, body, request=request)
-            overview_call = request is not None and request["params"]["name"] == "network_overview"
+            overview_call = request is not None and request["params"]["name"] in CANCELLABLE_TOOLS
             dispatch_receive = receive
             streamed = False
             async def refuse_streamed(message):

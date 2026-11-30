@@ -95,6 +95,11 @@ def _document(rules: list, results: list, devices: list) -> dict:
     }
 
 
+def _device_properties(report):
+    return {key: report[key] for key in DEVICE_KEYS if key in report
+            and (key != "snapshot_sha256" or report["platform"] != "fortiadc")}
+
+
 def document(report: dict, rules, config_path: str) -> dict:
     described = [_rule(rule, report["platform"]) for rule in rules]
     index = {rule.id: position for position, rule in enumerate(rules)}
@@ -104,8 +109,7 @@ def document(report: dict, rules, config_path: str) -> dict:
         _result(item, index[item["rule_id"]], titles[item["rule_id"]], uri, report)
         for item in report["findings"]
     ]
-    device = {key: report[key] for key in DEVICE_KEYS if key in report}
-    return _document(described, results, [device])
+    return _document(described, results, [_device_properties(report)])
 
 
 def _mapping(value, source: str, what: str) -> dict:
@@ -165,7 +169,8 @@ def merge(documents) -> dict:
             merged = dict(result)
             merged["ruleIndex"] = positions[result["ruleId"]]
             results.append(merged)
-        devices.extend(run.get("properties", {}).get("devices", []))
+        devices.extend(_device_properties(device) if device.get("platform") == "fortiadc" else device
+                       for device in run.get("properties", {}).get("devices", []))
     return _document(rules, results, devices)
 
 

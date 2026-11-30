@@ -1,0 +1,37 @@
+{
+  "platform": "exos",
+  "table": "poe-cycle",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "implicit_keys": true,
+  "key_pattern": "^[1-9][0-9]*(?::[1-9][0-9]*)?$",
+  "protected_keys": [],
+  "attributes": {
+    "admin-state": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^(enabled|disabled)$",
+      "default": "enabled",
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "required_on_create": false,
+      "undo_to_default": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "One-shot PoE cycle with disable and enable inline-power; it has no inverse. Independent CLI readback shows 0 W during the cycle, then the restored power and the return of the same device by its LLDP chassis ID, and the audit records the result.",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "X440G2-12p-10G4", "version": "33.7.1.6-patch1-11", "date": "2026-11-28", "operations": ["apply"]}
+  ],
+  "action": "poe-cycle"
+}

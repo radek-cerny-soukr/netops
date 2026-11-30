@@ -1,0 +1,13 @@
+config vpn ipsec phase1-interface
+    edit "af34-gw"
+        set interface "port2"
+        set ike-version 2
+        set peertype any
+        set net-device disable
+        set proposal aes256-sha256
+        set dhgrp 14
+        set transport auto
+        set remote-gw 203.0.113.10
+        set psksecret ENC <redacted-secret>
+    next
+end

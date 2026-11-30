@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import copy
 import io
@@ -38,7 +39,7 @@ class StructuredConfigurationDiagnostics(unittest.TestCase):
             (state / "gateway").mkdir(mode=0o700)
             (state / role).mkdir(mode=0o700)
             write_private(state / "gateway/config.json", json.dumps({
-                "version": 1, "product_version": "1.0.13", "audit": {"mode": "local"}}).encode())
+                "version": 1, "product_version": "1.0.14", "audit": {"mode": "local"}}).encode())
             stream = io.TextIOWrapper(io.BytesIO(json.dumps(document).encode()))
             errors, output = io.StringIO(), io.StringIO()
             with patch.dict(UIDS, {"gateway": current_uid, "auditor": current_uid}), patch.object(operator, "STATE", state), patch.object(operator, "demote"), \
@@ -99,11 +100,13 @@ class StructuredConfigurationDiagnostics(unittest.TestCase):
         document = self.auditor()
         document["catalog"] = "cisco-ios"
         with tempfile.TemporaryDirectory() as directory:
-            broken = Path(directory) / "cisco-ios.json"
-            broken.write_text("{", encoding="utf-8")
-            catalog_path = engine.catalog_path
-            with patch.object(engine, "catalog_path", side_effect=lambda platform: (
-                    broken if platform == "cisco-ios" else catalog_path(platform))):
+            # The installed catalogs in a directory of their own, with the selected one broken;
+            # catalog_path and every reader of the catalog stay the product's own code.
+            catalogs = Path(directory)
+            for installed in engine.CATALOG_DIR.glob("*.json"):
+                (catalogs / installed.name).write_bytes(installed.read_bytes())
+            (catalogs / "cisco-ios.json").write_text("{", encoding="utf-8")
+            with patch.object(engine, "CATALOG_DIR", catalogs):
                 with self.assertLogs(engine.LOGGER, level="WARNING"):
                     available = engine.available_platforms()
                 self.assertNotIn("cisco-ios", available)
@@ -111,15 +114,36 @@ class StructuredConfigurationDiagnostics(unittest.TestCase):
                 message = self.invoke("auditor", document)
         self.assertIn("auditor.catalog: catalog cisco-ios: catalog is not readable JSON", message)
 
-    def test_fortiadc_inventory_explains_exported_snapshot_workflow(self):
+    def fortiadc(self, host_key):
         document = self.auditor()
         document["catalog"] = "fortiadc"
-        document["inventory"]["devices"][0]["platform"] = "fortiadc"
-        message = self.invoke("auditor", document)
-        self.assertIn("inventory.devices[0].platform: FortiADC", message)
-        self.assertIn("not collected through collect", message)
-        self.assertIn("run --platform fortiadc", message)
-        self.assertNotIn("must be one of", message)
+        device = document["inventory"]["devices"][0]
+        device["platform"] = "fortiadc"
+        device["auditor"]["required_sections"] = ["system admin"]
+        if host_key is not None:
+            device["host_key"] = host_key
+        from netops_core import hostkey, session
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("configure auditor must not open an SSH connection")
+
+        with patch.object(session, "fortinet_session", forbidden), patch.object(hostkey, "scan", forbidden):
+            return self.invoke("auditor", document)
+
+    def test_fortiadc_inventory_requires_the_enrolled_host_key(self):
+        # Live FortiADC collection pins the public host key itself: a fingerprint alone is pin-required.
+        message = self.fortiadc(None)
+        self.assertIn("inventory.devices[0].host_key: requires an explicit host-key fingerprint", message)
+        self.assertNotIn("run --platform", message)
+
+    def test_fortiadc_inventory_refuses_a_host_key_of_another_device(self):
+        # Core refuses the pair before the Auditor reads the section (ssh-public-key).
+        kind = b"ssh-ed25519"
+        data = bytes(range(32))
+        blob = len(kind).to_bytes(4, "big") + kind + len(data).to_bytes(4, "big") + data
+        key = kind.decode() + " " + base64.b64encode(blob).decode()
+        message = self.fortiadc(key)
+        self.assertIn("host_key: must be an OpenSSH public host key matching host_key_fingerprint", message)
 
     def test_actual_auditor_failure_for_wrong_channel_credential_is_explained(self):
         document = self.auditor()

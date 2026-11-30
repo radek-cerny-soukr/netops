@@ -112,7 +112,8 @@ def test_junos_long_description_through_switch_read(monkeypatch, profile, unit):
         assert result['coverage']['complete'] and not result['unparsed']
         assert result['records'] == baseline['records']
         return result
-    result = measured_growth(lambda size: size, run)
+    # The description is one long line matched by regular expressions (builtin scans): the large input.
+    result = measured_growth(lambda size: size, run, big=64)
     assert result['status'] == baseline['status'] == 'ok'
     assert result['coverage']['complete'] and not result['unparsed']
     assert result['records'] == baseline['records']
@@ -134,7 +135,9 @@ def test_junos_malformed_counter_line_is_fast_and_preserves_coverage(monkeypatch
         assert result['status'] == 'unparsed' and not result['coverage']['complete']
         assert result['records'] == baseline['records']
         return result
-    result = measured_growth(lambda size: size, run)
+    # No larger input: the engine read caps a line of 80000 characters or more, so the unparsed
+    # line would change. The parser itself takes the large input in the test below.
+    result = measured_growth(lambda size: size, run, big=None)
     assert result['status'] == 'unparsed' and not result['coverage']['complete']
     assert result['records'] == baseline['records']
 
@@ -144,8 +147,9 @@ def test_junos_original_short_malformed_counter_reproduction():
     body = (REAL / 'juniper_junos_els/vjunosswitch_26.2R1.7/interface_details.txt').read_text()
     payload = 'Errors: 1, , Drops: 2'
     changed = body.replace('  Active alarms', '    ' + payload + '\n  Active alarms', 1)
+    # Blank lines: the regular expression scans run over the whole text, so the large input.
     result = measured_growth(lambda size: changed + '\n' * size,
-                             lambda text: tables.parse(profile, 'interface_errors', 'interface_details', text))
+                             lambda text: tables.parse(profile, 'interface_errors', 'interface_details', text), big=64)
     assert result['status'] == 'unparsed'
     assert [line['text'].strip() for line in result['unparsed']] == [payload]
 
@@ -350,7 +354,9 @@ def test_proxy_invalid_platform_interface_reports_interface():
     from types import SimpleNamespace
     from netops_helper.proxy import Proxy, ToolArgumentsError
 
-    section = SimpleNamespace(catalog_platform=lambda: 'extreme_exos', device_types=('switch',), egress={})
+    section = SimpleNamespace(catalog_platform=lambda: 'extreme_exos', device_types=('switch',), egress={},
+                              account_role='read-only',
+                              enabled_queries=frozenset())
     args = {'target': 'switch', 'table': 'interface_errors', 'interface': 'Et1'}
     Proxy._validate_tool_arguments('switch_read', args)
     with pytest.raises(ToolArgumentsError) as caught:
@@ -366,7 +372,8 @@ def test_proxy_missing_junos_interface_reports_required_enrolled_interface(profi
     from types import SimpleNamespace
     from netops_helper.proxy import Proxy, ToolArgumentsError
 
-    section = SimpleNamespace(catalog_platform=lambda: profile, device_types=('switch',), egress={})
+    section = SimpleNamespace(catalog_platform=lambda: profile, device_types=('switch',), egress={},
+                              enabled_queries=frozenset())
     args = {'target': 'switch', 'table': 'interface_errors'}
     Proxy._validate_tool_arguments('switch_read', args)
     with pytest.raises(ToolArgumentsError) as caught:

@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import pytest
 
+from fake_exos import HTTP_OFF_MODULE
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request
 from netops_admin import audit_gate, execute
@@ -51,7 +52,7 @@ def test_required_unconfigured_check_refuses_before_mutation(tmp_path):
 
 
 def test_changed_evidence_for_an_existing_blocking_finding_is_not_silenced():
-    before_text = "# Module vlan configuration.\n"
+    before_text = HTTP_OFF_MODULE + "# Module vlan configuration.\n"
     before_text += "configure vlan one add ports 10 untagged\nconfigure vlan two add ports 10 untagged\n"
     after_text = before_text + "configure vlan three add ports 10 untagged\n"
     before = audit_gate.baseline("exos", before_text, "switch-example")

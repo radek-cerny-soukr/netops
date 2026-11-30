@@ -1,4 +1,4 @@
-# FortiGate-60F 7.6.8 build3744: system interface and router static (1.0.12 firewall routing admin, verification)
+# FortiGate-60F 7.6.8 build3744: system interface and router static (firewall routing admin, verification)
 
 Real output of the lab FortiGate-60F (FortiOS v7.6.8,build3744), read 2026-11-17 over SSH (account `ai-login`).
 

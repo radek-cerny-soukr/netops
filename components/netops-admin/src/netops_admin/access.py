@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager, nullcontext
+import errno
 import re
+import time
 from socket import SOCK_STREAM, getaddrinfo
 
-from netops_auditor import collect
+from netops_auditor import collect, fortiadc_audit
 from netops_core import hostkey, platforms, prompt, session, ssh, vault, schema
 from netops_core import fortios as core_fortios
-from netops_admin import fortinet_cli, fortios, schema_runtime
+from netops_admin import fortinet_cli, fortios, fortios_redact, schema_runtime
 from netops_admin.errors import Rejected
+from netops_core.validation import unprintable_character
 
 QUERY_TIMEOUT_SECONDS = 60.0
 # vJunos under load answered ssh exec reads in more than 60 s (verification; the measurement of verification saw 121 s until
@@ -18,6 +21,8 @@ SNAPSHOT_TIMEOUT_SECONDS = 180.0
 LINE_TIMEOUT_SECONDS = 30.0
 LOGIN_TIMEOUT_SECONDS = 30.0
 PASSWORD_PROMPT = b"password:"
+# the shortest part of the administrator password removed from the device answer to it (a shorter password: whole)
+PASSWORD_FRAGMENT_BYTES = 4
 EOS_SNAPSHOT = "show running-config"
 NXOS_SNAPSHOT = "show running-config"
 IOS_SNAPSHOT = "show running-config"
@@ -34,6 +39,34 @@ class AccessError(Exception):
     def __init__(self, message, accepted_lines=0):
         super().__init__(message)
         self.accepted_lines = accepted_lines
+
+
+# The full FortiADC configuration export for the auditor rules, read with the write account in
+# the session of the operation. A login runs only when the operation has none yet (preview, doctor), within
+# LOGIN_TIMEOUT_SECONDS; the identity and the export then share SNAPSHOT_TIMEOUT_SECONDS and FORTIADC_AUDIT_BYTES
+# (counted from the bytes the transport received) with the pager and idle limits of fortiadc_audit.
+FORTIADC_AUDIT_UNREADABLE = "fortiadc_audit_unreadable"
+FORTIADC_AUDIT_BYTES = fortiadc_audit.MAX_BYTES
+# the class of a budget the read spent before a command (fortiadc_audit.run_step), as the collector names it
+_BUDGET_CLASSES = {"timeout": "timeout", "output_limit": "output-limit"}
+
+
+class AuditSessionLost(AccessError):
+    """The write session of the operation is closed or its login failed earlier: no audit read and no new login.
+
+    ``failure`` names the fixed class of the read that closed it (Core closes the shell when run() fails), or
+    "session-lost" when the session was already gone."""
+
+    def __init__(self, failure="session-lost"):
+        super().__init__("the write session of the operation is lost; the FortiADC audit export was not read")
+        self.failure = failure
+
+
+def fortiadc_audit_rejected(failure: str) -> Rejected:
+    """The refusal of an unreadable FortiADC audit export; ``failure`` is a fixed class or integrity reason."""
+    return Rejected(["the FortiADC configuration export for the auditor rules could not be read completely (%s)"
+                     % failure], reason_codes=[FORTIADC_AUDIT_UNREADABLE],
+                    reason_details=[{"code": FORTIADC_AUDIT_UNREADABLE, "class": failure}])
 
 
 def operation(access):
@@ -53,6 +86,8 @@ def fortios_version_record(status):
 class DeviceAccess:
     _fortinet_shells = None
     read_seconds = None
+    # An absolute budget shared by the individual SSH queries in a bounded readback.
+    read_time_left = None
     last_stderr = ""
     # set only for an adapter that watches its on-device timer (TIMER_WATCH: IOS, IOS XE, NX-OS and Junos; Junos
     # through its line_guard_for, see execute.py): a callable that answers whether the next configuration line may
@@ -68,6 +103,9 @@ class DeviceAccess:
     # For interactive SSH batches, called with the line number after send and before waiting for its answer.
     # FortiOS calls it without an argument after sending the first line of an apply.
     line_sent = None
+    # The HMAC key of the FortiOS secret tags (execute.Runtime sets it from the state directory); without
+    # it a FortiOS read is still redacted, but its secret_digest is None
+    secret_tag_key = None
 
     def __init__(self, device):
         self.device = device
@@ -96,6 +134,7 @@ class DeviceAccess:
         with ExitStack() as stack:
             self._fortinet_stack = stack
             self._fortinet_shells = {}
+            self._fortinet_login_times = {}
             try:
                 yield self
             finally:
@@ -104,26 +143,137 @@ class DeviceAccess:
     @contextmanager
     def _fortinet(self, credential, address=None):
         with self.operation():
+            audited_writer = self.device.platform == "fortiadc" and credential is self.credential
             # Keep failed attempts and closed sessions in the map until operation exit.
             if credential.login not in self._fortinet_shells:
                 self._fortinet_shells[credential.login] = None
+                began = time.monotonic()
                 try:
                     shell = self._fortinet_stack.enter_context(session.fortinet_session(
                         self.device, credential, address=address, connect_timeout_seconds=LOGIN_TIMEOUT_SECONDS,
                     ))
                 except hostkey.HostKeyError as exc:
                     raise AccessError("host key check failed: %s" % exc) from None
+                except (session.SessionError, ssh.SshError, OSError) as exc:
+                    if audited_writer:
+                        raise AuditSessionLost(collect.fortiadc_failure(exc, True)) from None
+                    raise
                 self._fortinet_shells[credential.login] = shell
+                self._fortinet_login_times[credential.login] = (began, time.monotonic())
             shell = self._fortinet_shells[credential.login]
+            if audited_writer and (shell is None or shell._closed):
+                raise AuditSessionLost()
             if shell is None:
                 raise AccessError("Fortinet SSH login already failed in this operation")
             yield shell
+
+    def fortios_login_times(self):
+        return dict(self._fortinet_login_times)
+
+    def fortios_rescue(self, rescue):
+        credential = vault.load(self.device.vault, names=[rescue["credential"]]).credential(rescue["credential"])
+        if credential.login != rescue["name"]:
+            raise AccessError("the rescue credential does not match the rescue administrator")
+        return self._fortios_path(credential, rescue["address"])
+
+    def fortios_managed_path(self, address, *, check=False):
+        credential = self.check_credential if check else self.credential
+        return self._fortios_path(credential, address)
+
+    @contextmanager
+    def _fortios_path(self, credential, address):
+        began = time.monotonic()
+        with session.fortinet_session(self.device, credential, address=address,
+                                      connect_timeout_seconds=LOGIN_TIMEOUT_SECONDS) as shell:
+            opened = (began, time.monotonic())
+            result = self._fortinet_read(shell, "get system status", QUERY_TIMEOUT_SECONDS)
+            if result.rc or fortios_version_record(result.stdout.decode("utf-8")) is None:
+                raise AccessError("the independent FortiOS session could not be verified")
+            yield opened
+
+    def fresh_fortios_query(self, command, *, check=False):
+        credential, address = (self.check_credential, self.device.check_address or self.device.address) if check else (
+            self.credential, self.device.address)
+        with session.fortinet_session(self.device, credential, address=address,
+                                      connect_timeout_seconds=LOGIN_TIMEOUT_SECONDS) as shell:
+            result = self._fortinet_read(shell, command, QUERY_TIMEOUT_SECONDS)
+            if result.rc:
+                raise AccessError("the new FortiOS session could not read the administrator slots")
+            return prompt.cleaned(result.stdout.decode("utf-8"), "fortios")
+
+    def renew_lost_session(self) -> bool:
+        """Forget the held write session of this operation when it was lost (closed), so the next command of the
+        operation logs in again. Only the removal of the own safeguard objects after an interrupted installation
+        calls it (the API user, its access profile and key of the webhook safeguard): that removal names its objects
+        and reads them back, so it may run on a new session; a lost write itself is never continued."""
+        if not self.write_session_lost():
+            return False
+        del self._fortinet_shells[self.credential.login]
+        return True
 
     def write_session_lost(self) -> bool:
         if self._fortinet_shells is None:
             return False
         shell = self._fortinet_shells.get(self.credential.login)
         return shell is not None and shell._closed
+
+    def fortiadc_audit_read(self):
+        """One validated read of the FortiADC configuration export with the write account.
+
+        Returns ``fortiadc_audit.Audited`` with its live context. The read uses the write session of the operation;
+        it logs in only when the operation has not tried to yet (preview, doctor). A lost write session (closed, or
+        its login failed earlier in the operation) raises AuditSessionLost without a new login. A failed first
+        login, a refused, limited or malformed read with the session still open raise Rejected with
+        fortiadc_audit_unreadable and a fixed class, never device text."""
+        if self.device.platform != "fortiadc":
+            raise AccessError("the FortiADC audit export is read only from a FortiADC")
+        with self.operation():
+            login = self.credential.login
+            if login not in self._fortinet_shells:
+                # Keep the failed attempt in the map, as _fortinet does: the operation never logs in twice.
+                self._fortinet_shells[login] = None
+                try:
+                    shell = self._fortinet_stack.enter_context(session.fortinet_session(
+                        self.device, self.credential, connect_timeout_seconds=LOGIN_TIMEOUT_SECONDS,
+                    ))
+                except (hostkey.HostKeyError, session.SessionError, ssh.SshError, OSError) as exc:
+                    raise fortiadc_audit_rejected(collect.fortiadc_failure(exc, True)) from None
+                self._fortinet_shells[login] = shell
+            shell = self._fortinet_shells[login]
+            if shell is None or shell._closed:
+                raise AuditSessionLost()
+            budget = fortiadc_audit.Budget(SNAPSHOT_TIMEOUT_SECONDS, FORTIADC_AUDIT_BYTES)
+            budget.base = shell.seen_bytes
+
+            def run(command):
+                original = shell.context
+                try:
+                    result = fortiadc_audit.run_step(shell, budget, command)
+                except fortiadc_audit.BudgetSpent as exc:
+                    raise fortiadc_audit_rejected(_BUDGET_CLASSES.get(exc.code, "transport-error")) from None
+                except (session.SessionError, ssh.SshError, OSError) as exc:
+                    if shell._closed:
+                        # Core closes the shell when run() fails: the write session of the operation is lost
+                        raise AuditSessionLost(collect.fortiadc_failure(exc, False)) from None
+                    raise fortiadc_audit_rejected(collect.fortiadc_failure(exc, False)) from None
+                if result.continuation or result.context != original:
+                    shell.close()
+                    raise AuditSessionLost("transport-error")
+                if result.rc == 1:
+                    raise fortiadc_audit_rejected("command-refused")
+                if result.rc != 0:
+                    raise fortiadc_audit_rejected("transport-error")
+                if budget.remaining_bytes(shell) < 0:
+                    raise fortiadc_audit_rejected("output-limit")
+                return bytes(result.stdout)
+
+            try:
+                audited = fortiadc_audit.read(run, login)
+            except fortiadc_audit.IdentityError as exc:
+                raise fortiadc_audit_rejected("identity-" + exc.code) from None
+            if audited.integrity_reason or audited.context is None:
+                raise fortiadc_audit_rejected(audited.integrity_reason or "context-missing")
+            return audited
 
     def _host_key(self, address=None) -> str:
         address = address or self.device.address
@@ -161,7 +311,7 @@ class DeviceAccess:
                 from netops_admin import ios
                 text = ios.with_vlan_database(text, self._query(self.credential, "show vlan brief"))
             if re.search(r"^(?:ip|ipv6) access-list ", text, re.MULTILINE):
-                # 1.0.12 ios access control: the running configuration of IOS 15.9 omits the sequence numbers of ACL rules, so the
+                # ios access control: the running configuration of IOS 15.9 omits the sequence numbers of ACL rules, so the
                 # ACL listings (the answers of the check account too) are part of the snapshot
                 from netops_admin import ios_acl
                 text = ios_acl.with_listing(text, self._query(self.credential, ios_acl.LISTING_COMMANDS["ipv4"]),
@@ -189,7 +339,7 @@ class DeviceAccess:
             try:
                 with self.operation():
                     return exec_fortiadc.snapshot(self)
-            except Rejected:
+            except (Rejected, AuditSessionLost):
                 raise
             except Exception as exc:
                 raise AccessError("snapshot collection failed: %s" % exc) from None
@@ -203,7 +353,15 @@ class DeviceAccess:
             raise AccessError("snapshot collection failed: %s" % exc) from None
         return taken.text
 
-    def _fortios_snapshot(self):
+    def raw_snapshot(self) -> str:
+        """A fresh unredacted FortiOS show for legacy_match of a 1.0.13 record."""
+        return self._fortios_snapshot(raw=True)
+
+    def snapshot_for_audit(self):
+        """Return the public snapshot and its audit input from one FortiOS show."""
+        return self._fortios_snapshot(for_audit=True)
+
+    def _fortios_snapshot(self, raw=False, for_audit=False):
         # The Auditor integration runs separately. Preserve its console check
         # and decoding here, using the write-account PTY for both commands.
         try:
@@ -218,14 +376,26 @@ class DeviceAccess:
                 result = self._fortinet_read(shell, "show", SNAPSHOT_TIMEOUT_SECONDS)
                 if result.rc or not result.stdout.strip():
                     raise AccessError("show did not return a complete snapshot")
-                return prompt.cleaned(result.stdout.decode("utf-8"), "fortios")
-        except (AccessError, UnicodeDecodeError) as exc:
+                text = prompt.cleaned(fortios_redact.decode_config(result.stdout), "fortios")
+                # the single input boundary; only the public text leaves for every other reader
+                if raw:
+                    return text
+                public = fortios_redact.public_text(text, self.secret_tag_key)
+                # a record of 1.0.13 is compared over a new raw read of this held session
+                public.legacy_match = lambda plan, expect, **options: _legacy_match(self, plan, expect, **options)
+                return (public, text) if for_audit else public
+        except AccessError as exc:
             raise AccessError("snapshot collection failed: %s" % exc) from None
         except session.SessionError as exc:
             raise AccessError("snapshot collection failed: %s" % exc) from None
 
     def query(self, command: str) -> str:
         return self._query(self.credential, command)
+
+    def raw_query(self, command: str) -> str:
+        """The unredacted answer of a FortiOS show of the write account, only for the internal checks of exec_fortios
+        whose result is a verdict (the own safeguard objects netops-sg-*, the audit gate); never shown or kept."""
+        return self._query(self.credential, command, raw=True)
 
     def diagnose_query(self, command: str) -> str:
         return self._query(self.credential, command, with_stderr=True)
@@ -240,6 +410,9 @@ class DeviceAccess:
         return self._query(self.credential, command, any_status=True, with_status=True)
 
     def resolve_addresses(self, address: str) -> set[str]:
+        # The resolver would cut a name off at a NUL (CVE-2026-116566); the configuration refuses one already.
+        if not isinstance(address, str) or unprintable_character(address) is not None:
+            raise OSError(errno.EINVAL, "the address holds a control character")
         return {entry[4][0] for entry in getaddrinfo(address, None, type=SOCK_STREAM)}
 
     def check_query(self, command: str) -> str:
@@ -270,17 +443,26 @@ class DeviceAccess:
         return result
 
     def _query(self, credential, command: str, any_status: bool = False, address=None,
-               with_stderr: bool = False, with_status: bool = False):
+               with_stderr: bool = False, with_status: bool = False, raw: bool = False):
         address = address or self.device.address
         if self.device.platform == "ruckus":
             return self._ruckus_query(credential, address, command, with_status)
         limit = JUNOS_QUERY_TIMEOUT_SECONDS if self.device.platform == "junos" else QUERY_TIMEOUT_SECONDS
         limit = limit if self.read_seconds is None else min(limit, self.read_seconds)
+        if self.read_time_left is not None:
+            limit = min(limit, self.read_time_left())
+            if limit <= 0:
+                raise AccessError("no time left for the device read")
         guarded = self._is_fortinet and self.device.platform == "fortios" and FORTIOS_GUARD_ENTRY.fullmatch(command)
         try:
             if self._is_fortinet:
                 with self._fortinet(credential, address) as shell:
-                    result = self._fortinet_read(shell, command, limit, keep_refusal=any_status or guarded)
+                    try:
+                        result = self._fortinet_read(shell, command, limit, keep_refusal=any_status or guarded)
+                    except (session.SessionError, ssh.SshError, OSError, AccessError) as exc:
+                        if self.device.platform == "fortiadc" and credential is self.credential and shell._closed:
+                            raise AuditSessionLost(collect.fortiadc_failure(exc, False)) from None
+                        raise
             else:
                 result = ssh.run_command(
                     address, self.device.port, None, credential, self._host_key(address), command,
@@ -288,12 +470,19 @@ class DeviceAccess:
                 )
         except (ssh.SshError, session.SessionError) as exc:
             raise AccessError("query failed: %s" % exc) from None
-        absent_guard = guarded and _fortios_missing(result.stdout.decode("utf-8", "replace"))
+        config = self.device.platform == "fortios" and _fortios_show(command)
+        decode = fortios_redact.decode_config if config else lambda data: data.decode("utf-8", "replace")
+        stdout = decode(result.stdout)
+        absent_guard = guarded and _fortios_missing(stdout)
         if result.rc != 0 and not (any_status or absent_guard):
             raise AccessError("query ended with exit status %s" % result.rc)
-        text = prompt.cleaned(result.stdout.decode("utf-8", "replace"), self.device.platform)
+        text = prompt.cleaned(stdout, self.device.platform)
         raw_stderr = getattr(result, "stderr", b"") or b""
-        error_text = prompt.cleaned(raw_stderr.decode("utf-8", "replace"), self.device.platform)
+        error_text = prompt.cleaned(decode(raw_stderr), self.device.platform)
+        if config and not raw:
+            # Every FortiOS show passes the input boundary, including the error channel.
+            text = fortios_redact.public_text(text, self.secret_tag_key)
+            error_text = fortios_redact.public_text(error_text)
         self.last_stderr = error_text
         if not with_stderr:
             return (result.rc, text) if with_status else text
@@ -319,17 +508,20 @@ class DeviceAccess:
         text = data.decode("utf-8", "replace")
         return (0, text) if with_status else text
 
-    def _session(self):
+    def _session(self, *, check=False):
         if self._is_fortinet:
             raise AccessError("Fortinet interactive SSH needs the operation session")
+        address = (self.device.check_address or self.device.address) if check else self.device.address
+        credential = self.check_credential if check else self.credential
         return session.Session(
-            self.device.address, self.device.port, None, self.credential, self._host_key(),
+            address, self.device.port, None, credential, self._host_key(address) if check else self._host_key(),
             legacy_ssh=self.device.legacy_ssh, timeout_seconds=LOGIN_TIMEOUT_SECONDS,
         )
 
-    def _login(self, shell, spec) -> bytes:
+    def _login(self, shell, spec, *, check=False) -> bytes:
         if getattr(spec, "login", None) is not None:
-            return spec.login(shell, self.credential, LOGIN_TIMEOUT_SECONDS)
+            credential = self.check_credential if check else self.credential
+            return spec.login(shell, credential, LOGIN_TIMEOUT_SECONDS)
         _index, data = shell.expect([_login_anchor(spec)] + [anchor.lstrip(b"\n") for anchor in _alternatives(spec)],
                                     LOGIN_TIMEOUT_SECONDS)
         shell.discard(data)
@@ -351,11 +543,15 @@ class DeviceAccess:
         """Read session-local CLI data that SSH exec does not expose."""
         return self.with_interactive_reader(spec, lambda read: read(command))
 
-    def with_interactive_reader(self, spec, inspect):
+    def with_interactive_reader(self, spec, inspect, *, check=False):
         """Keep related read commands in the same interactive SSH session."""
         if self._is_fortinet:
             try:
-                with self._fortinet(self.credential) as shell:
+                if check:
+                    reader = self._fortinet(self.check_credential, self.device.check_address or self.device.address)
+                else:
+                    reader = self._fortinet(self.credential)
+                with reader as shell:
                     self._verify_fortinet_hostname(shell, spec)
 
                     def read(command):
@@ -363,17 +559,25 @@ class DeviceAccess:
                         if self.read_seconds is not None:
                             seconds = min(seconds, self.read_seconds)
                         result = self._fortinet_read(shell, command, seconds)
-                        text = result.stdout.decode("utf-8", "replace")
+                        config = self.device.platform == "fortios" and _fortios_show(command)
+                        text = (fortios_redact.decode_config(result.stdout) if config
+                                else result.stdout.decode("utf-8", "replace"))
                         if result.rc or spec.error("\n" + text) is not None:
                             raise AccessError("interactive query was refused")
+                        if config:
+                            # a show of an interactive reader is public too
+                            return fortios_redact.public_text(text, self.secret_tag_key)
                         return text
 
                     return inspect(read)
             except session.SessionError as exc:
                 raise AccessError("interactive query failed: %s" % exc) from None
         try:
-            with self._session() as shell:
-                self._login(shell, spec)
+            with self._session(check=True) if check else self._session() as shell:
+                if check:
+                    self._login(shell, spec, check=True)
+                else:
+                    self._login(shell, spec)
                 def read(command):
                     seconds = _line_seconds(spec, command)
                     if self.read_seconds is not None:
@@ -427,7 +631,7 @@ class DeviceAccess:
                     typed = spec.typed(text) if spec.typed else text
                     resolve = getattr(spec, "resolve", None)
                     if resolve is not None:
-                        # 1.0.12 wireless dhcp: a vault reference in the line becomes its secret only here, in the transport
+                        # wireless dhcp: a vault reference in the line becomes its secret only here, in the transport
                         typed = resolve(typed, self)
                     if answer_secrets is not None:
                         secret_values.update(answer_secrets(typed))
@@ -475,10 +679,11 @@ class DeviceAccess:
             raise AccessError("the Fortinet prompt does not match the device hostname")
 
     def _fortinet_password(self, shell, command, seconds, *, typed=None, required=False):
-        reply = fortinet_cli.dialog(shell, command, seconds, typed=typed, password=True)
+        # both dialogs await the prompt of the command (a `next` returns to the table), never the one of the password
+        reply = fortinet_cli.dialog(shell, command, seconds, typed=typed, password=True, prompt_for=command)
         if reply.password and not reply.rc:
             try:
-                answer = fortinet_cli.dialog(shell, self.credential.use(), seconds, password=True)
+                answer = fortinet_cli.dialog(shell, self.credential.use(), seconds, password=True, prompt_for=command)
                 if answer.password:
                     raise AccessError("the device did not accept the administrator password")
                 return answer
@@ -500,6 +705,27 @@ class DeviceAccess:
         accepted, frames, answers = 0, [], []
         self.last_answers = answers
         continuing, quotes = False, (False, False)
+        password = self.credential.use() if any(kind == "password" for kind, _, _ in prepared) else ""
+        tokens = {match[1].encode("ascii") for _, text, _ in prepared
+                  if (match := re.fullmatch(r'set value "Bearer ([0-9A-Za-z]+)"', text))}
+        # A write with vault secrets resolves every line before the first one is
+        # sent (nothing is sent when one cannot be resolved) and hides the values in every answer right after it is
+        # decoded, before it is kept, passed to line_answered or named by an error
+        bundle = getattr(spec, "secret_bundle", None)
+        wire = [text for _, text, _ in prepared]
+        if bundle is not None:
+            from netops_admin import fortios_secrets
+            try:
+                wire = bundle.resolve_all(wire)
+            except fortios_secrets.SecretUnusable as exc:
+                raise AccessError("no line was sent: %s (%s)" % (exc, fortios_secrets.REF_UNUSABLE), 0) from None
+
+        def redacted(data, secret):
+            for token in tokens:
+                data = data.replace(token, b"<token>")
+            text = _without_secret(data, secret).decode("utf-8", "replace")
+            return bundle.hide(text) if bundle is not None else text
+
         try:
             with self._fortinet(self.credential) as shell:
                 self._verify_fortinet_hostname(shell, spec)
@@ -517,17 +743,27 @@ class DeviceAccess:
                                 reply = self._fortinet_password(shell, text, seconds, typed=spec.typed)
                             except AccessError as exc:
                                 raise AccessError(str(exc), accepted) from None
+                        elif (self.device.platform == "fortios" and re.fullmatch(
+                                re.escape(fortios.SWITCH_POE_RESET) + r"S[A-Z0-9]{11,15} port[1-9][0-9]{0,2}", text)):
+                            command = wire[number - 1]
+                            reply = fortinet_cli.dialog(shell, command, seconds, typed=spec.typed, confirmation=True,
+                                                        sent=self.line_sent if number == 1 else None)
+                            if reply.confirmation and reply.rc == 0:
+                                reply = fortinet_cli.dialog(shell, "y", seconds, confirmation=True, prompt_for=command)
                         else:
-                            reply = fortinet_cli.dialog(shell, text, seconds, typed=spec.typed,
+                            reply = fortinet_cli.dialog(shell, wire[number - 1], seconds, typed=spec.typed,
                                                         sent=self.line_sent if number == 1 else None)
                         data = b"\n" + reply.stdout
-                        answers.append(data.decode("utf-8", "replace"))
-                        marker = spec.error(answers[-1])
-                        if marker is not None or reply.rc == 1 or reply.password:
-                            if reply.continuation or reply.password:
+                        answer = data.decode("utf-8", "replace")
+                        secret = password if kind == "password" else ""
+                        answers.append(redacted(data, secret))
+                        marker = spec.error(answer)
+                        if marker is not None or reply.rc == 1 or reply.password or reply.confirmation:
+                            if reply.continuation or reply.password or reply.confirmation:
                                 shell.close()
+                            detail = _answer(spec, answer if bundle is None else answers[-1], marker or "CLI error")
                             raise AccessError("line %d%s was refused by the device: %s"
-                                              % (number, _where(frames), _answer(spec, answers[-1], marker or "CLI error")),
+                                              % (number, _where(frames), redacted(detail.encode("utf-8"), secret)),
                                               accepted)
                         if self.device.platform == "fortios":
                             if continuing or text.startswith('set script "'):
@@ -554,11 +790,12 @@ class DeviceAccess:
                         shell.close()
                     raise
         except session.SessionError as exc:
-            raise AccessError("interactive session failed after %d lines: %s" % (accepted, exc), accepted) from None
+            reason = redacted(str(exc).encode("utf-8"), password)
+            raise AccessError("interactive session failed after %d lines: %s" % (accepted, reason), accepted) from None
         return accepted
 
     def _abort_block(self, shell, original, spec) -> bool:
-        """1.0.12 firewall commit: a line the device refused inside a config or edit block leaves FortiOS in that block. `abort`
+        """firewall commit: a line the device refused inside a config or edit block leaves FortiOS in that block. `abort`
         discards the unfinished edit and returns the held session to its context, so the return of a profile batch
         runs on the same session (one held session per operation and account)."""
         try:
@@ -568,6 +805,7 @@ class DeviceAccess:
         return reply.rc == 0 and not reply.continuation and not reply.password and shell.context == original
 
     def generate_api_key(self, command: str, spec) -> str:
+        """Return only the validated key line expected by the webhook installer."""
         if getattr(self.credential, "kind", None) != "password":
             raise AccessError("the API key needs a password write credential")
         if not HOSTNAME.fullmatch(spec.anchor.decode("ascii", "replace").strip().rstrip(".")):
@@ -581,9 +819,11 @@ class DeviceAccess:
                     if reply.continuation or reply.context != original:
                         shell.close()
                         raise AccessError("API key generation did not return to its original CLI context")
-                    if reply.rc or spec.error("\n" + reply.stdout.decode("utf-8", "replace")) is not None:
+                    answer = reply.stdout.decode("utf-8", "replace")
+                    if reply.rc or spec.error("\n" + answer) is not None:
                         raise AccessError("the device refused API key generation")
-                    return reply.stdout.decode("utf-8", "replace")
+                    # Parse before redaction: a password fragment can occur in the fixed header or the key.
+                    return fortios.api_key(answer, response=True)
             except session.SessionError as exc:
                 raise AccessError("interactive session failed while generating the API key: %s" % exc) from None
         try:
@@ -598,7 +838,7 @@ class DeviceAccess:
                 shell.expect(list(spec.ends), LINE_TIMEOUT_SECONDS)
         except session.SessionError as exc:
             raise AccessError("interactive session failed while generating the API key: %s" % exc) from None
-        return (asked + answer).decode("utf-8", "replace")
+        return fortios.api_key((asked + answer).decode("utf-8", "replace"), response=True)
 
 
 def _scope_transition(frames, command, home, context, continuing):
@@ -615,6 +855,22 @@ def _scope_transition(frames, command, home, context, continuing):
         tokens = core_fortios.tokenize(command)
         return len(tokens) == 2 and context == tokens[1]
     return True
+
+
+def _legacy_match(access, plan, expect, **options):
+    from netops_admin import exec_fortios
+
+    return exec_fortios.legacy_match(access, plan, expect, **options)
+
+
+def _fortios_show(command) -> bool:
+    """Whether a FortiOS command is a show (its answer is configuration): the first word separated by any whitespace
+    (a tab, several spaces), in any case and also abbreviated as the CLI accepts it (sh, sho). Fail-closed: a command
+    that is no text is treated as a show."""
+    if not isinstance(command, str):
+        return True
+    words = command.split()
+    return bool(words) and len(words[0]) >= 2 and "show".startswith(words[0].casefold())
 
 
 def _fortios_missing(text):
@@ -648,6 +904,33 @@ def _where(frames) -> str:
     return " (%s)" % ", ".join(parts) if parts else ""
 
 
+def _without_secret(data: bytes, secret: str) -> bytes:
+    """The device answer without the secret and without any part of it of PASSWORD_FRAGMENT_BYTES or more (a device
+    that repeats, cuts or wraps the typed password in an error line); each covered run becomes <redacted>."""
+    value = secret.encode("utf-8")
+    if not value or not data:
+        return data
+    size = min(len(value), PASSWORD_FRAGMENT_BYTES)
+    covered = bytearray(len(data))
+    for fragment in {value[index:index + size] for index in range(len(value) - size + 1)}:
+        start = data.find(fragment)
+        while start >= 0:
+            covered[start:start + size] = b"\1" * size
+            start = data.find(fragment, start + 1)
+    if not any(covered):
+        return data
+    kept, index = bytearray(), 0
+    while index < len(data):
+        if covered[index]:
+            while index < len(data) and covered[index]:
+                index += 1
+            kept += b"<redacted>"
+        else:
+            kept.append(data[index])
+            index += 1
+    return bytes(kept)
+
+
 def _hide_values(text: str, values: set[str]) -> str:
     if not values:
         return text
@@ -669,12 +952,12 @@ def _login_anchor(spec) -> bytes:
 
 
 def _alternatives(spec) -> list:
-    """The alternative prompt anchors of the spec (1.0.12 junos port ownership: the old and the new Junos host name)."""
+    """The alternative prompt anchors of the spec (junos port ownership: the old and the new Junos host name)."""
     return list(getattr(spec, "anchors", ()) or ())
 
 
 def _usable_anchor(anchor: bytes) -> bool:
-    """A prompt anchor is a host name, optionally after the "@" of a Junos prompt (1.0.12 junos port ownership)."""
+    """A prompt anchor is a host name, optionally after the "@" of a Junos prompt."""
     text = anchor.decode("ascii", "replace").strip().rstrip(".")
     return bool(HOSTNAME.fullmatch(text[1:] if text.startswith("@") else text))
 
@@ -703,12 +986,17 @@ class SchemaAccess:
         try:self.lib.require_identity(*identity)
         except ValueError:raise Rejected(["schema live identity differs from the measured library"]) from None
         self.hostname=names[0]
+        # A composed schema read has no #config-version header; the verified identity names its model
+        # and firmware (the measured volatile values of fortios_redact.VOLATILE are left out of secret_digest only for
+        # that model and firmware)
+        self.firmware=fortios_redact.firmware_identity(identity[0],identity[1],identity[2])
         self.spec=schema_runtime.exec_fortios.prompt_spec(self.hostname)
 
     def _require_vdom(self,domain):
         if domain not in self.device.schema["vdoms"]:
             raise Rejected(["schema live VDOM is outside the declared binding"])
         try:
+            # the VDOM inventory is parsed from the public answer only
             answer=self._context(None,"show full-configuration system vdom-property")
             table=core_fortios.parse(self._body(answer)).section("system vdom-property")
         except Exception:
@@ -716,7 +1004,17 @@ class SchemaAccess:
         if table is None or domain not in table.entries:
             raise Rejected(["schema live VDOM does not exist"])
 
-    def _context(self, domain, command, check=False, allow_not_found=False):
+    def _context(self, domain, command, check=False, allow_not_found=False, raw=False):
+        """The answer of one command in the global or VDOM context. A show answer passes the input boundary
+        unless ``raw`` - only the composition of a whole snapshot (redacted once as a
+        whole, so the tags carry the full paths) and the own safeguard check read it raw."""
+        answer=self._context_raw(domain, command, check, allow_not_found)
+        if raw or not _fortios_show(command):
+            return answer
+        return fortios_redact.public_text(answer,self.base.secret_tag_key,getattr(self,"firmware",None),
+                                          prompt_hostname=getattr(self,"hostname",None))
+
+    def _context_raw(self, domain, command, check=False, allow_not_found=False):
         if domain is not None:
             self._require_vdom(domain)
         credential = self.check_credential if check else self.credential
@@ -757,7 +1055,7 @@ class SchemaAccess:
     def _read_scope(self, shell, command, allow_not_found):
         result = self.base._fortinet_read(shell, command, 180 if command == "show" else 60,
                                          keep_refusal=allow_not_found, capture_max_bytes=schema_runtime.MAX_BYTES)
-        text = result.stdout.decode("utf-8", "replace")
+        text = fortios_redact.decode_config(result.stdout)
         if (result.rc or fortios.cli_error("\n" + text)) and not (allow_not_found and _fortios_missing(text)):
             raise Rejected(["schema live read context was refused"])
         return text
@@ -766,22 +1064,36 @@ class SchemaAccess:
         with self.base.operation():
             return self._snapshot(check)
 
-    def _snapshot(self, check):
+    @property
+    def secret_tag_key(self):
+        return self.base.secret_tag_key
+
+    def raw_snapshot(self):
+        """The unredacted composed snapshot of the write account, only for the audit gate of exec_fortios.audit_source.
+        It stays in memory and is excluded from plan hashes."""
+        with self.base.operation():
+            return self._snapshot(False, raw=True)
+
+    def snapshot_for_audit(self):
+        with self.base.operation():
+            return self._snapshot(False, for_audit=True)
+
+    def _snapshot(self, check, raw=False, for_audit=False):
         outputs={}
         for domain in [None]+self.device.schema["vdoms"]:
-            answer=self._context(domain,"show",check)
-            lines=answer.splitlines()
-            start=next((i for i,x in enumerate(lines) if x.lstrip().startswith("config ")),None)
-            end=max((i for i,x in enumerate(lines) if x.strip()=="end"),default=-1)
-            if start is None or end<start:raise Rejected(["schema live snapshot boundaries are missing"])
-            outputs[domain]="\n".join(lines[start:end+1])+"\n"
+            outputs[domain]=self._body(self._context(domain,"show",check,raw=True))
         text="config global\n"+outputs[None]+"end\nconfig vdom\n"
         for domain in self.device.schema["vdoms"]:
             text+="edit "+schema.quoted(domain)+"\n"+outputs[domain]+"next\n"
         text+="end\n"
+        # the live schema snapshot composed of the global and VDOM show passes the boundary too
+        composed=text
+        text=fortios_redact.public_text(text,self.base.secret_tag_key,getattr(self,"firmware",None))
         tree=schema_runtime._parse(text)
         schema_runtime.scoped_fortios.views(self.lib,tree)
-        return text
+        if for_audit:
+            return text, composed
+        return composed if raw else text
 
     def observe(self, plan):
         with self.base.operation():
@@ -791,12 +1103,13 @@ class SchemaAccess:
         domains=list(dict.fromkeys(step["operation"]["scope"] for step in plan["schema_plan"]["operations"]))
         text="config global\n"
         if None in domains:
-            text+=self._body(self._context(None,"show",True))
+            text+=self._body(self._context(None,"show",True,raw=True))
         text+="end\nconfig vdom\n"
         for domain in domains:
             if domain is not None:
-                text+="edit "+schema.quoted(domain)+"\n"+self._body(self._context(domain,"show",True))+"next\n"
+                text+="edit "+schema.quoted(domain)+"\n"+self._body(self._context(domain,"show",True,raw=True))+"next\n"
         text+="end\n"
+        text=fortios_redact.public_text(text,self.base.secret_tag_key,getattr(self,"firmware",None))
         tree=schema_runtime._parse(text)
         schema_runtime._generated(tree,plan,"after")
         objects=[]
@@ -805,22 +1118,32 @@ class SchemaAccess:
             objects.append(schema_runtime.schema_plan._digest(schema_runtime.schema_plan._state(node) if node is not None else None))
         return {"objects":objects}
 
-    @staticmethod
-    def _body(answer):
-        lines=answer.splitlines()
-        start=next((i for i,x in enumerate(lines) if x.lstrip().startswith("config ")),None)
+    def _body(self, answer, required=True):
+        # Check the whole reply before cutting out its blocks. Keep the original values internally so the composed
+        # snapshot can bind them to their global or VDOM paths.
+        lines=[]
+        fortios_redact.redact(answer, normalized_lines=lines, prompt_hostname=getattr(self,"hostname",None))
+        start=next((i for i,x in enumerate(lines) if re.match(r"[ \t]*config[ \t]+",x)),None)
         end=max((i for i,x in enumerate(lines) if x.strip()=="end"),default=-1)
-        if start is None or end<start:
+        if start is not None and end>=start:
+            return "\n".join(lines[start:end+1])+"\n"
+        if required:
             raise Rejected(["schema live snapshot boundaries are missing"])
-        return "\n".join(lines[start:end+1])+"\n"
+        return answer
 
-    def query(self,command):
+    def query(self,command,raw=False):
         allow_missing=re.fullmatch(r"show system automation-(?:action|trigger|stitch) "+re.escape(schema_runtime.fortios.SAFEGUARD_PREFIX)+r"[0-9a-f]{12}-[ats]",command) is not None
-        answer=self._context(None,command,allow_not_found=allow_missing)
-        lines=answer.splitlines()
-        start=next((i for i,x in enumerate(lines) if x.lstrip().startswith("config ")),None)
-        end=max((i for i,x in enumerate(lines) if x.strip()=="end"),default=-1)
-        return "\n".join(lines[start:end+1])+"\n" if start is not None and end>=start else answer
+        answer=self._context(None,command,allow_not_found=allow_missing,raw=True)
+        if not _fortios_show(command):
+            return answer
+        body=self._body(answer, required=False)
+        if raw:
+            return body
+        return fortios_redact.public_text(body,self.base.secret_tag_key,getattr(self,"firmware",None))
+
+    def raw_query(self,command):
+        """The unredacted answer for the own safeguard check of exec_fortios (DeviceAccess.raw_query)."""
+        return self.query(command,raw=True)
 
     def apply(self,lines,spec):
         return self.base.apply(lines,spec)

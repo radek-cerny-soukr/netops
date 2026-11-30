@@ -55,6 +55,12 @@ class InitAuditChoice(unittest.TestCase):
                 self.assertNotIn(init.WARNING, output)
                 self.assertIn("Audit queue budget: 268435456 bytes", output)
 
+    def test_nul_rejection_syslog_init_checks_the_untrimmed_host(self):
+        with self.assertRaisesRegex(ValueError, r"Syslog host must not contain the control character U\+0009"):
+            self.choose(["\tsyslog.example.invalid", ""])
+        with self.assertRaisesRegex(ValueError, "Syslog host must not contain a null byte"):
+            self.choose([], audit="syslog", syslog_host="syslog\x00.example.invalid")
+
     def test_unaccepted_local_and_bad_port_are_refused_with_fixed_text(self):
         with self.assertRaisesRegex(ValueError, "^Local audit was not explicitly accepted$"):
             self.choose(["", "no"])

@@ -1,4 +1,4 @@
-"""1.0.13 A1-S: the FortiOS service tables (system dhcp server, system dhcp server/ip-range, system dns, log syslogd
+"""the FortiOS service tables (system dhcp server, system dhcp server/ip-range, system dns, log syslogd
 setting) registered in fortios_tab_services, driven through the real path of the registry tests: execute (preview,
 apply, undo, recover) -> exec_fortios -> the production access.DeviceAccess over the OpenSSH test client
 (fortinet_ssh_fixture) -> the simulated lab FortiGate-60F (fake_fortios_a1, the shapes of fixtures/fortios_a1). The
@@ -93,7 +93,7 @@ def test_the_services_register_four_tables_with_their_codes():
     assert {"ssl-certificate", "dns-over-tls", "server-hostname", "fqdn-*", "source-ip"} == set(registry[DNS].excluded)
     assert {"certificate", "enc-algorithm", "ssl-min-proto-version", "custom-field-name",
             "interface"} == set(registry[SYSLOG].excluded)
-    # no REST inverse is verified on 8.0.2 yet (design A 5.1): every A1 table is refused there
+    # no REST inverse is verified on 8.0.2 yet: every table of this file is refused there
     assert not any(registry[table].rest_verified for table in A1)
     assert {registry[table].rest_permission for table in A1} == {"netgrp", "sysgrp", "loggrp"}
     fortios_tables.reset()
@@ -106,7 +106,7 @@ def test_the_shipped_profiles_hold_the_measured_shape():
         assert item.versions == ("7.6.8 build3744",) and item.exact_versions and item.provisional
         assert not item.isolated_update
         fortios_tables.check_profile(item)
-    # design A 14.1: timezone-option (shown as default on the lab servers) is a managed attribute
+    # timezone-option (shown as default on the lab servers) is a managed attribute
     assert dhcp.attributes["timezone-option"].default == "disable"
     assert dhcp.attributes["timezone-option"].pattern.fullmatch("default")
     assert not dhcp.attributes["timezone-option"].pattern.fullmatch("specify")
@@ -127,7 +127,7 @@ def test_the_shipped_profiles_hold_the_measured_shape():
 # ------------------------------------------------------------------------------------------- DHCP (live sequence)
 
 def test_new_dhcp_service_on_a_vlan_in_three_steps_and_undo_in_the_opposite_order(a1, runtime_for, tmp_path):
-    # design A 4: server status disable -> ip-range -> status enable with impact; undo in the opposite order
+    # server status disable -> ip-range -> status enable with impact; undo in the opposite order
     device = lab(server=False)
     runtime = runtime_for(tmp_path, device)
     start = device.snapshot()
@@ -154,7 +154,7 @@ def test_new_dhcp_service_on_a_vlan_in_three_steps_and_undo_in_the_opposite_orde
 
 
 def test_a_change_of_status_alone_passes_over_the_measured_server_shape(a1, runtime_for, tmp_path):
-    # design A 14.1 regression: the lab server 3 as shown (dhcp-server-empty.txt: timezone-option default, one range)
+    # regression: the lab server 3 as shown (dhcp-server-empty.txt: timezone-option default, one range)
     shown = prompt.cleaned(EMPTY_SERVER.read_text(), "fortios")
     parsed = fortios.Snapshot("#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=x\n" + shown)
     entry = parsed.entries(SERVER)["3"]
@@ -272,6 +272,146 @@ def test_the_last_range_of_a_disabled_server_is_deleted_and_restored(a1, runtime
     undone(runtime, record, before)
 
 
+def test_the_first_range_of_an_enabled_server_and_its_undo(a1, runtime_for, tmp_path):
+    """N21: an enabled server without an address range takes its first range with endpoint_impact; the undo of that
+    create deletes the range it created and returns the server without ranges it was before (outside an undo, the
+    last range of an enabled server is still never deleted)."""
+    device = lab()
+    server(device)["attrs"]["status"] = "enable"
+    server(device)["children"]["ip-range"].clear()
+    runtime = runtime_for(tmp_path, device)
+    rejected(runtime, ask(RANGE, "7:1", "create", {"start-ip": "192.0.2.100", "end-ip": "192.0.2.150"}), IMPACT)
+    record, before = approved(runtime, ask(RANGE, "7:1", "create", {"start-ip": "192.0.2.100", "end-ip": "192.0.2.150"},
+                                           endpoint_impact="7:1"))
+    rejected(runtime, ask(RANGE, "7:1", "delete", {}, endpoint_impact="7:1"), IN_USE)
+    undone(runtime, record, before)
+    assert not server(runtime.lab.device)["children"]["ip-range"]
+
+
+def test_the_undo_of_a_range_never_deletes_the_last_range_left_after_another_was_removed(a1, runtime_for, tmp_path):
+    """Review r2 finding 3: Admin adds a second range to the enabled server, then its first range is removed outside
+    Admin. The undo of the create would delete the last range of the enabled server: the undo may do so only while
+    the configuration outside the range (the other ranges too) equals the state before the create, so the undo preview
+    and the undo are refused before any write and the remaining range stays."""
+    device = lab()
+    server(device)["attrs"]["status"] = "enable"
+    runtime = runtime_for(tmp_path, device)
+    record, _before = approved(runtime, ask(RANGE, "7:2", "create", {"start-ip": "192.0.2.160", "end-ip": "192.0.2.170"},
+                                            endpoint_impact="7:2"))
+    current = runtime.lab.device
+    server(current)["children"]["ip-range"].pop("1")
+    runtime.lab.store(current)
+    blocks = list(runtime.lab.device.applied_blocks)
+    preview = execute.preview_undo(runtime, record["change_id"], "Restore the A1-R baseline")
+    assert preview["result"] == "rejected" and preview["reason_codes"] == [IN_USE], preview
+    assert "differs from the state before its creation" in " ".join(preview["reasons"]), preview
+    with pytest.raises(Rejected):
+        execute.undo(runtime, record["change_id"], "Restore the A1-R baseline")
+    assert runtime.lab.device.applied_blocks == blocks
+    assert set(server(runtime.lab.device)["children"]["ip-range"]) == {"2"}
+
+
+LEASES = (LAB / "lease-list-two-servers.txt").read_text()
+
+
+def test_the_range_preview_counts_the_current_leases_of_the_range(a1, runtime_for, tmp_path):
+    """N21: the preview of a change of a DHCP address range reads `execute dhcp lease-list` (the check account, the
+    real FG-60F capture) and counts the leases the server of the range gave inside it and those the changed range no
+    longer holds; a lease of another server is not counted. The count is not bound into the plan: another lease list
+    gives the same plan_sha256, and the apply neither reads the list nor depends on it."""
+    device = lab()
+    server(device)["attrs"]["status"] = "enable"
+    device.lease_list = LEASES
+    runtime = runtime_for(tmp_path, device)
+    request_ = ask(RANGE, "7:1", "update", {"start-ip": "192.0.2.110"}, endpoint_impact="7:1")
+    preview = execute.preview(runtime, "lab", request_)
+    assert preview["result"] == "ready", preview
+    assert preview["dhcp_leases"] == {"server": "7", "range": "1", "read": "execute dhcp lease-list", "readable": True,
+                                      "in_range": 1, "outside_after": 1, "already_leased_new": 0}
+    assert ("range 1 of DHCP server 7 holds 1 current leases; 1 of them lie outside the range after the change"
+            " (execute dhcp lease-list, read for this preview only, not bound into the plan)") in preview["prechecks"]
+    assert runtime.lab.device.lease_reads == 1
+    current = runtime.lab.device
+    current.lease_list = ""
+    runtime.lab.store(current)
+    again = execute.preview(runtime, "lab", request_)
+    assert again["plan_sha256"] == preview["plan_sha256"]
+    assert (again["dhcp_leases"]["in_range"], again["dhcp_leases"]["outside_after"]) == (0, 0)
+    record = execute.apply(runtime, "lab", request_, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed", record
+    assert runtime.lab.device.lease_reads == 2  # the two previews; the apply did not read the list
+    assert not any("lease" in line for line in record["plan"]["prechecks"])
+    # the undo preview of the change counts again (the lease of 192.0.2.103 returns into the range)
+    current = runtime.lab.device
+    current.lease_list = LEASES
+    runtime.lab.store(current)
+    undo = execute.preview_undo(runtime, record["change_id"], "Restore the A1-R baseline")
+    assert undo["result"] == "ready", undo
+    assert (undo["dhcp_leases"]["in_range"], undo["dhcp_leases"]["outside_after"]) == (0, 0)
+    assert undo["dhcp_leases"]["already_leased_new"] == 1
+
+
+def test_the_range_preview_without_a_readable_lease_list_says_the_count_is_unknown(a1, runtime_for, tmp_path):
+    """N21: an unreadable lease list (an error answer) leaves the count unknown and does not refuse the preview."""
+    device = lab()
+    device.lease_list = "Unknown action 0\n"
+    runtime = runtime_for(tmp_path, device)
+    preview = execute.preview(runtime, "lab", ask(RANGE, "7:2", "create", {"start-ip": "192.0.2.160",
+                                                                          "end-ip": "192.0.2.170"}))
+    assert preview["result"] == "ready", preview
+    assert preview["dhcp_leases"] == {"server": "7", "range": "2", "read": "execute dhcp lease-list",
+                                      "readable": False}
+    assert any(line.startswith("the DHCP lease list (execute dhcp lease-list) could not be read for this preview")
+               for line in preview["prechecks"]), preview["prechecks"]
+    # a preview of another table reads no lease list
+    dns = execute.preview(runtime, "lab", ask(DNS, "-", "update", {"secondary": "198.51.100.55"}, endpoint_impact="-"))
+    assert dns["result"] == "ready" and "dhcp_leases" not in dns
+    assert runtime.lab.device.lease_reads == 1
+
+
+def test_the_range_lease_count_of_a_create_and_a_delete(a1):
+    """N21: the count over the real capture for a create (addresses of the new range the server has leased) and a
+    delete (every lease of the range leaves it)."""
+    from netops_admin import fortios_lease
+    create = {"key": "7:2", "op": "create", "predicted": {"before": None, "after": {"start-ip": "192.0.2.100",
+                                                                                    "end-ip": "192.0.2.110"}}}
+    assert fortios_lease.range_leases(create, LEASES)[0]["already_leased_new"] == 1
+    delete = {"key": "7:1", "op": "delete", "predicted": {"before": {"start-ip": "192.0.2.100", "end-ip": "192.0.2.150"},
+                                                          "after": None}}
+    count, line = fortios_lease.range_leases(delete, LEASES)
+    assert (count["in_range"], count["outside_after"]) == (1, 1) and "holds 1 current leases" in line
+    other = dict(delete, key="1:1")
+    assert fortios_lease.range_leases(other, LEASES)[0]["in_range"] == 0  # 198.51.100.112 lies outside 192.0.2.100-150
+    assert fortios_lease.range_leases(delete, None)[0]["readable"] is False
+
+
+def test_the_same_address_leased_by_servers_in_separate_vrfs_is_counted_per_server(a1):
+    """DHCP servers in separate VRFs may serve overlapping subnets, so the same
+    address may be leased by two servers. The preview of a range counts the leases of its server, so it checks the
+    uniqueness of the addresses only among them; the lease release, which names its target by address alone, still
+    refuses such a list. The same address twice for one server leaves the count unknown."""
+    from netops_admin import fortios_lease
+    # server 1 (interface internal) leased 192.0.2.103 too, the address server 7 leased (the real capture otherwise)
+    shared = LEASES.replace("198.51.100.112", "192.0.2.103")
+    assert shared.count("192.0.2.103") == 2
+    delete = {"key": "7:1", "op": "delete", "predicted": {"before": {"start-ip": "192.0.2.100", "end-ip": "192.0.2.150"},
+                                                          "after": None}}
+    count, line = fortios_lease.range_leases(delete, shared)
+    assert count["readable"] is True and (count["in_range"], count["outside_after"]) == (1, 1), count
+    assert "holds 1 current leases" in line
+    assert fortios_lease.range_leases(dict(delete, key="1:1"), shared)[0] == {
+        "server": "1", "range": "1", "read": "execute dhcp lease-list", "readable": True, "in_range": 1,
+        "outside_after": 1, "already_leased_new": 0}
+    with pytest.raises(Rejected):
+        fortios_lease.observation(shared)
+    # one server that lists the same address twice: the list is not trusted for that server, the other still counts
+    row = next(line for line in LEASES.splitlines() if "192.0.2.103" in line)
+    twice = LEASES.rstrip("\n") + "\n" + row.replace("00:00:5e:00:53:22", "00:00:5e:00:53:23") + "\n"
+    assert fortios_lease.range_leases(delete, twice)[0] == {"server": "7", "range": "1",
+                                                            "read": "execute dhcp lease-list", "readable": False}
+    assert fortios_lease.range_leases(dict(delete, key="1:1"), twice)[0]["readable"] is True
+
+
 def test_a_server_on_a_protected_or_unknown_interface_is_refused(a1, runtime_for, tmp_path):
     device = lab()
     runtime = runtime_for(tmp_path, device)
@@ -286,7 +426,7 @@ def test_a_server_on_a_protected_or_unknown_interface_is_refused(a1, runtime_for
     ("update", {"start-ip": "192.0.2.160", "end-ip": "192.0.2.170"}),
 ])
 def test_a_range_change_whose_undo_would_restore_a_vip_conflict_is_refused(a1, runtime_for, tmp_path, op, changes):
-    # review finding 3 over the lab capture dhcp-server-one-range.txt (disabled server 7, range 7:1
+    # over the lab capture dhcp-server-one-range.txt (disabled server 7, range 7:1
     # .100-.150) and a VIP at .120 made by hand: the undo keeps every conflict check, so the apply checks the range its
     # undo would restore as well and refuses before any write; Admin never confirms a change it cannot return
     device = captured(lab(), "dhcp-server-one-range.txt")
@@ -354,7 +494,7 @@ def test_an_excluded_attribute_seen_by_the_readback_is_a_mismatch_and_the_safegu
     record = execute.apply(runtime, "lab", request_, expected_plan_sha256=preview["plan_sha256"])
     assert record["result"] == "reverted", record
     assert readback_refused(record) == ["Rejected (%s)" % READBACK]
-    # the inverse sets the measured default explicitly (design A 1.5b); show omits it again
+    # the inverse sets the measured default explicitly; show omits it again
     assert server(runtime.lab.device)["attrs"].get("lease-time", "604800") == "604800"
     assert "lease-time" not in "\n".join(runtime.lab.device.table_lines(SERVER, "7"))
     assert "c2VjcmV0LWNhbmFyeQ" not in json.dumps(record)
@@ -373,13 +513,60 @@ def test_dns_secondary_change_and_undo(a1, runtime_for, tmp_path):
     undone(runtime, record, before)
 
 
+def test_dns_domain_set_and_undo(a1, runtime_for, tmp_path):
+    """N21: the search domain of system dns is a plain attribute on FortiOS 7.6.8 (measured: set domain, shown quoted,
+    unset removes it; config domain is Unknown action). It changes no DNS server, so it needs no endpoint_impact; the
+    undo unsets it."""
+    runtime = runtime_for(tmp_path, lab())
+    record, before = approved(runtime, ask(DNS, "-", "update", {"domain": "netops-a1.example"}))
+    assert record["plan"]["commands"] == ["config system dns", '    set domain "netops-a1.example"', "end"]
+    assert record["plan"]["inverse"] == ["config system dns", "    unset domain", "end"]
+    assert "endpoint_impact" not in record["plan"]
+    assert 'set domain "netops-a1.example"' in runtime.lab.device.snapshot()
+    undone(runtime, record, before)
+    assert "domain" not in runtime.lab.device.tables[DNS].attrs
+
+
+def test_dns_domain_replaced_and_undone_to_the_earlier_value(a1, runtime_for, tmp_path):
+    """Undo unsets domain only after it was added to a section
+    without one; the undo of a replacement sets the earlier value again."""
+    device = lab()
+    device.tables[DNS].attrs["domain"] = "earlier.example"
+    runtime = runtime_for(tmp_path, device)
+    record, before = approved(runtime, ask(DNS, "-", "update", {"domain": "netops-a1.example"}))
+    assert record["plan"]["commands"] == ["config system dns", '    set domain "netops-a1.example"', "end"]
+    assert record["plan"]["inverse"] == ["config system dns", '    set domain "earlier.example"', "end"]
+    undone(runtime, record, before)
+    assert runtime.lab.device.tables[DNS].attrs["domain"] == "earlier.example"
+
+
+@pytest.mark.parametrize("domain", ["two words.example", 'netops"a1.example', "-netops.example", "x" * 128])
+def test_a_dns_domain_outside_one_dns_name_is_refused(a1, runtime_for, tmp_path, domain):
+    runtime = runtime_for(tmp_path, lab())
+    preview = execute.preview(runtime, "lab", ask(DNS, "-", "update", {"domain": domain}))
+    assert preview["result"] == "rejected" and "domain" in " ".join(preview["reasons"]), preview
+    assert not runtime.lab.device.applied_blocks
+
+
+def test_a_dns_domain_while_dns_runs_over_tls_is_refused(a1, runtime_for, tmp_path):
+    """The lab FortiGate runs DNS over TLS (the shape of its show before the preparation): Admin does not manage it, so
+    even the search domain is refused before any write, naming no value."""
+    device = lab()
+    device.tables[DNS].attrs.update(protocol="dot", **{"server-hostname": "dns.example.invalid"})
+    runtime = runtime_for(tmp_path, device)
+    for changes in ({"domain": "netops-a1.example"}, {"domain": "netops-a1.example", "protocol": "cleartext"}):
+        preview = rejected(runtime, ask(DNS, "-", "update", changes), SCOPE)
+        assert "dns.example.invalid" not in json.dumps(preview)
+    assert not runtime.lab.device.applied_blocks
+
+
 def test_dns_primary_is_never_emptied(a1, runtime_for, tmp_path):
     runtime = runtime_for(tmp_path, lab())
     rejected(runtime, ask(DNS, "-", "update", {"primary": "0.0.0.0"}, endpoint_impact="-"), SCOPE)
 
 
 def test_dns_primary_added_beside_a_secondary_alone_is_undone_to_the_default(a1, runtime_for, tmp_path):
-    # review finding 2 over the lab capture dns-cleartext.txt without its primary (show omits the default
+    # over the lab capture dns-cleartext.txt without its primary (show omits the default
     # 0.0.0.0): an apply never leaves the FortiGate without a primary, the undo returns exactly the state before
     device = captured(lab(), "dns-cleartext.txt")
     del device.tables[DNS].attrs["primary"]
@@ -390,6 +577,41 @@ def test_dns_primary_added_beside_a_secondary_alone_is_undone_to_the_default(a1,
     assert record["plan"]["predicted"]["before"].get("primary", "0.0.0.0") == "0.0.0.0"
     undone(runtime, record, before)
     assert runtime.lab.device.tables[DNS].attrs.get("primary", "0.0.0.0") == "0.0.0.0"
+
+
+def test_the_undo_to_the_default_is_an_explicit_set_in_preview_audit_and_journal(a1, runtime_for, tmp_path):
+    """N20: the internal null of the undo of a value added over an omitted default is written as an explicit set of
+    the measured default; the preview, the audit and the journal say so instead of a removal."""
+    device = captured(lab(), "dns-cleartext.txt")
+    del device.tables[DNS].attrs["primary"]
+    runtime = runtime_for(tmp_path, device)
+    record, before = approved(runtime, ask(DNS, "-", "update", {"primary": "198.51.100.45"}, endpoint_impact="-"))
+    preview = execute.preview_undo(runtime, record["change_id"], "Restore the A1-R baseline")
+    assert "primary returns to its default 0.0.0.0 by an explicit set" in preview["prechecks"], preview["prechecks"]
+    assert "set primary 0.0.0.0" in [line.strip() for line in preview["commands"]], preview["commands"]
+    restored = undone(runtime, record, before)
+    start = [event for event in audit_events(tmp_path)
+             if event["event"] == "start" and event["change_id"] == restored["change_id"]]
+    assert [event["changes"] for event in start] == [{"primary": "set to the default"}]
+    journaled = runtime.store.operation(restored["change_id"])
+    assert journaled["result"] == "confirmed"
+    assert "set primary 0.0.0.0" in [line.strip() for line in journaled["plan"]["commands"]]
+
+
+def test_a_null_of_an_attribute_without_unset_is_refused_before_the_journal_and_counted(a1, runtime_for, tmp_path):
+    """N20: outside an undo a null is an unset; system dns has no unset of its servers, so the request is refused
+    by name with the explicit default to set, before any operation record, and the refusal is counted."""
+    runtime = runtime_for(tmp_path, lab())
+    records, refusals = len(runtime.store.records()), runtime.store.rejections_since(0)
+    request_ = ask(DNS, "-", "update", {"secondary": None}, endpoint_impact="-")
+    preview = execute.preview(runtime, "lab", request_)
+    assert preview["result"] == "rejected", preview
+    assert "attribute secondary cannot be removed; set its default 0.0.0.0 explicitly" in preview["reasons"], preview
+    with pytest.raises(Rejected, match="secondary cannot be removed"):
+        execute.apply(runtime, "lab", request_, expected_plan_sha256="0" * 64)
+    assert len(runtime.store.records()) == records
+    assert runtime.store.rejections_since(0) == refusals + 2
+    assert runtime.lab.device.applied_blocks == []
 
 
 @pytest.mark.parametrize("shown", [
@@ -422,32 +644,73 @@ def syslog_enabled():
     return lab(syslog=True)
 
 
-def test_syslog_at_its_defaults_is_missing_from_the_whole_show_and_refused(a1, runtime_for, tmp_path):
-    # measured on the lab FortiGate-60F 7.6.8: show log syslogd setting prints the empty section, the whole show (the
-    # snapshot of Admin) omits it; the shared registry treats a missing singleton as an incomplete snapshot, so every
-    # change of a syslogd at its defaults is refused before any write (fail closed, a finding for the framework)
+def test_syslog_enabled_from_its_defaults_and_undone_to_the_missing_section(a1, runtime_for, tmp_path):
+    """N21: measured on the lab FortiGate-60F 7.6.8: show log syslogd setting prints the empty section, the whole show
+    (the snapshot of Admin) omits it while every attribute is at its default. The snapshot reads the missing section as
+    the empty one: syslog is enabled from its defaults, the prediction and the readback match, and the undo returns the
+    defaults, after which the whole show omits the section again. The undo returns exactly the approved state before
+    the change, so the audit gate lets it restore the missing syslog target the change removed."""
     shown = (LAB / "syslogd-initial.txt").read_text()
     assert shown.strip() == "config log syslogd setting\nend"
     device = lab()
     assert "config log syslogd setting" not in device.snapshot()
-    with pytest.raises(SnapshotRejected) as caught:
-        engine.build_plan("fortios", device.snapshot().encode(),
-                          ask(SYSLOG, "-", "update", {"status": "enable", "server": "192.0.2.80"}))
-    assert caught.value.category == fortios.SNAPSHOT_INCOMPLETE
+    plan = engine.build_plan("fortios", device.snapshot().encode(),
+                             ask(SYSLOG, "-", "update", {"status": "enable", "server": "192.0.2.80"}))
+    assert plan["predicted"]["before"] == {}
     runtime = runtime_for(tmp_path, device)
-    preview = execute.preview(runtime, "lab", ask(SYSLOG, "-", "update", {"status": "enable", "server": "192.0.2.80"}))
-    assert preview["result"] == "rejected" and "no log syslogd setting section" in " ".join(preview["reasons"])
-    assert not runtime.lab.device.applied_blocks
+    record, before = approved(runtime, ask(SYSLOG, "-", "update", {"status": "enable", "server": "192.0.2.80"}))
+    # measured: while disabled the section takes no other attribute, so the enable comes first and the disable last
+    assert record["plan"]["commands"] == ["config log syslogd setting", '    set status "enable"',
+                                          '    set server "192.0.2.80"', "end"]
+    # measured: set server "" is a value parse error; unset server empties it (an enable without a server then fails)
+    assert record["plan"]["inverse"] == ["config log syslogd setting", "    unset server", '    set status "disable"',
+                                         "end"]
+    assert "config log syslogd setting" in runtime.lab.device.snapshot()
+    undone(runtime, record, before)
+    assert "config log syslogd setting" not in runtime.lab.device.snapshot()
+
+
+def test_the_syslog_undo_after_another_change_still_meets_the_audit_gate(a1, runtime_for, tmp_path):
+    """The exception of the audit gate holds only for the exact return: when the rest of the configuration changed
+    since the change, the undo that would leave the device without a syslog target is refused before any write."""
+    runtime = runtime_for(tmp_path, lab())
+    record, _before = approved(runtime, ask(SYSLOG, "-", "update", {"status": "enable", "server": "192.0.2.80"}))
+    current = runtime.lab.device
+    current.tables[DNS].attrs["secondary"] = "198.51.100.46"
+    runtime.lab.store(current)
+    blocks = list(runtime.lab.device.applied_blocks)
+    preview = execute.preview_undo(runtime, record["change_id"], "Restore the A1-R baseline")
+    assert preview["result"] == "rejected", preview
+    assert "fortios.logging.no-syslog-target" in " ".join(preview["reasons"]), preview
+    assert runtime.lab.device.applied_blocks == blocks
 
 
 def test_disabling_the_only_syslog_target_meets_the_audit_gate(a1, runtime_for, tmp_path):
     # the audit gate of Admin (execute.py, shared) refuses a change that brings back fortios.logging.no-syslog-target,
     # even with endpoint_impact: Admin never leaves the device without a syslog target it had
     runtime = runtime_for(tmp_path, syslog_enabled())
-    request_ = ask(SYSLOG, "-", "update", {"status": "disable"}, endpoint_impact="-")
+    request_ = ask(SYSLOG, "-", "update", {"status": "disable", "server": None}, endpoint_impact="-")
     preview = execute.preview(runtime, "lab", request_)
     assert preview["result"] == "rejected", preview
     assert "fortios.logging.no-syslog-target" in " ".join(preview["reasons"])
+    # disabling while the server stays set is refused by name: FortiOS hides and keeps it (measured)
+    preview = rejected(runtime, ask(SYSLOG, "-", "update", {"status": "disable"}, endpoint_impact="-"), SCOPE)
+    assert "neither shows nor takes server" in " ".join(preview["reasons"]), preview
+
+
+def test_a_disabled_syslog_that_keeps_a_hidden_server_is_not_changed(a1, runtime_for, tmp_path):
+    """On FortiGate-60F 7.6.8 (measured on 2026-11-25), disabling syslog hides its existing server from show,
+    show full-configuration and get. Enabling syslog with a different server would overwrite the hidden server.
+    Admin refuses the change before writing because the undo could not restore the hidden server."""
+    device = lab(syslog=True)
+    device.tables[SYSLOG].attrs["status"] = "disable"
+    assert "config log syslogd setting\nend\n" in device.snapshot()
+    assert device.check_query("show log syslogd setting").strip() == "config log syslogd setting\nend"
+    runtime = runtime_for(tmp_path, device)
+    preview = rejected(runtime, ask(SYSLOG, "-", "update", {"status": "enable", "server": "192.0.2.81"}), SCOPE)
+    assert "keeps values it does not show" in " ".join(preview["reasons"]), preview
+    assert not runtime.lab.device.applied_blocks
+    assert runtime.lab.device.tables[SYSLOG].attrs == {"status": "disable", "server": "192.0.2.80"}
 
 
 def test_syslog_facility_change_and_undo(a1, runtime_for, tmp_path):
@@ -464,7 +727,7 @@ def test_syslog_facility_change_and_undo(a1, runtime_for, tmp_path):
 
 @pytest.mark.parametrize("changes", [{"port": 1514}, {"mode": "legacy-reliable"}])
 def test_the_port_or_mode_of_the_active_syslog_is_refused_before_any_write(a1, runtime_for, tmp_path, changes):
-    # review finding 1 over the lab capture syslogd-enabled.txt (enabled, one server, port 514 and mode udp
+    # over the lab capture syslogd-enabled.txt (enabled, one server, port 514 and mode udp
     # by default): another port or transport of the same collector moves the active target. Measured live:
     # on end FortiOS 7.6.8 asks to confirm a port other than the default of the mode (514 udp, 601
     # legacy-reliable), a question the Admin write does not answer (change_failed, device blocked). The profile
@@ -480,6 +743,37 @@ def test_the_port_or_mode_of_the_active_syslog_is_refused_before_any_write(a1, r
     record, before = approved(runtime, ask(SYSLOG, "-", "update", {"server": "192.0.2.81"}, endpoint_impact="-"))
     assert record["plan"]["endpoint_impact"] == "-"
     undone(runtime, record, before)
+
+
+@pytest.mark.parametrize("changes", [{"facility": "local5"}, {"server": "192.0.2.81"}, {"status": "disable",
+                                                                                   "server": None}])
+def test_any_change_of_a_syslog_on_a_port_other_than_the_default_is_refused(a1, runtime_for, tmp_path, changes):
+    """N21, measured on the lab FortiGate-60F 7.6.8 (2026-11-25): with port 5514 every end of the section, a facility
+    change too, asks "Confirm to use port 5514 instead? (y/n)" and another answer sets port 514; no change is planned
+    while such a port is shown, with or without endpoint_impact."""
+    device = syslog_enabled()
+    device.tables[SYSLOG].attrs["port"] = "5514"
+    runtime = runtime_for(tmp_path, device)
+    for extra in ({}, {"endpoint_impact": "-"}):
+        preview = rejected(runtime, ask(SYSLOG, "-", "update", changes, **extra), SCOPE)
+        assert "uses port 5514, not the default 514 of mode udp" in " ".join(preview["reasons"]), preview
+    device = syslog_enabled()
+    device.tables[SYSLOG].attrs.update(mode="legacy-reliable", port="514")
+    runtime = runtime_for(tmp_path / "reliable", device)
+    preview = rejected(runtime, ask(SYSLOG, "-", "update", {"facility": "local5"}), SCOPE)
+    assert "uses port 514, not the default 601 of mode legacy-reliable" in " ".join(preview["reasons"]), preview
+    assert not runtime.lab.device.applied_blocks
+
+
+def test_syslog_is_enabled_only_with_a_server_and_keeps_no_attribute_while_disabled(a1, runtime_for, tmp_path):
+    """Measured on 7.6.8: an enable without a server fails ("Attribute 'server' MUST be set."), and while disabled
+    the section takes no other attribute (command parse error); both are refused before any write."""
+    runtime = runtime_for(tmp_path, lab())
+    preview = rejected(runtime, ask(SYSLOG, "-", "update", {"status": "enable"}), SCOPE)
+    assert "enabled only with a server" in " ".join(preview["reasons"]), preview
+    preview = rejected(runtime, ask(SYSLOG, "-", "update", {"facility": "local5"}), SCOPE)
+    assert "neither shows nor takes facility" in " ".join(preview["reasons"]), preview
+    assert not runtime.lab.device.applied_blocks
 
 
 @pytest.mark.parametrize("shown", [
@@ -563,7 +857,7 @@ def test_fortios_8_0_2_refuses_every_a1_change_before_any_write(a1, runtime_for,
     assert current.applied_blocks == [] and not current.api_users and not current.webhooks
 
 
-def test_an_untested_build_runs_with_the_warning(a1, runtime_for, tmp_path):
+def test_an_untested_build_runs_as_untested(a1, runtime_for, tmp_path):
     device = lab(syslog=True)
     device.firmware = ("7.6.7", "3704")
     runtime = runtime_for(tmp_path, device)

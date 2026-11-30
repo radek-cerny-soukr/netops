@@ -19,7 +19,6 @@ import importlib.util
 import itertools
 import json
 import pathlib
-import time
 
 import pytest
 
@@ -29,6 +28,7 @@ from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper.sanitize import redact, redact_response
+from support.work_count import Volume, growth, hard_stop, track
 
 HERE = pathlib.Path(__file__).parent
 V1_FIXTURES = pathlib.Path(__file__).resolve().parents[3] / "tests/v1/fixtures"
@@ -336,12 +336,6 @@ def test_nested_key_document_stays_withheld():
 
 # --- Linear time ---------------------------------------------------------------------------------
 
-def _seconds(function, text):
-    start = time.perf_counter()
-    function(text)
-    return time.perf_counter() - start
-
-
 @pytest.mark.parametrize("build", [
     lambda size: "enable secret " + " " * size + "x\n",
     lambda size: "enable secret sha512" + " " * size + "\n",
@@ -351,16 +345,17 @@ def _seconds(function, text):
     lambda size: "username a " + "role x " * size + "\n",
 ], ids=["spaces", "type-spaces", "repeated-enable", "lines", "proxy-tabs", "username-options"])
 def test_new_rules_scale_linearly(build):
+    # One substitution is one regular expression scan whatever its length, so nothing is timed: at
+    # a million repetitions (at least 10^6 characters) quadratic matching needs about 10^12 steps and
+    # cannot finish within the hard stop on any machine, while linear matching needs well under a second.
     rules = (S.CISCO_ENABLE_ACCOUNT_SECRET, S.CISCO_USER_ACCOUNT_SECRET, P.CISCO_TYPED_SECRET)
+    text = build(1_000_000)
     for rule in rules:
-        run = lambda text, rule=rule: rule.sub("", text)  # noqa: E731
-        small, large = build(5000), build(20000)
-        run(small)
-        timings = [min(_seconds(run, text) for _ in range(5)) for text in (small, large)]
-        assert timings[1] < max(timings[0], 0.002) * 8, (rule.pattern[:40], timings)
+        with hard_stop(f"rule {rule.pattern[:40]!r}", 60):
+            rule.sub("", text)
 
 
-def test_json_value_floor_iterates_without_copies():
+def test_json_value_floor_iterates_without_copies(monkeypatch):
     # the earlier change (non-blocking): N string tokens and N floor ranges stay roughly linear.
     def build(count):
         values = ["v%05d" % index for index in range(count)]
@@ -377,7 +372,28 @@ def test_json_value_floor_iterates_without_copies():
         assert reduced == [(start + 2, end) for start, end in floor]
         assert sum(1 for start, end in floor for _ in S._outside(text, start, end, tokens)) == len(floor)
 
-    small, large = build(4000), build(16000)
-    run(small)
-    timings = [min(_seconds(run, case) for _ in range(5)) for case in (small, large)]
-    assert timings[1] < max(timings[0], 0.002) * 8, timings
+    # Counted steps, not seconds: four times the tokens is at most 6x the steps; restarting the
+    # token walk at every range is quadratic (16x).
+    with hard_stop("JSON value floor n=4000/16000"):
+        ratio, small, large = growth(run, build(4000), build(16000))
+    assert ratio <= 6, (small, large)
+    # A copy of the content ranges per floor range is one builtin step per range (review): the
+    # ranges handed out by the list of ``_content_ranges`` (index, bisection, slice, copy,
+    # iteration) are counted instead, and a copy per range makes them quadratic.
+    content_ranges, volumes = S._content_ranges, []
+
+    def tracked(*args):
+        volumes.append(Volume())
+        return track(content_ranges(*args), volumes[-1])
+
+    handed = []
+    for count in (4000, 16000):
+        volumes.clear()
+        case = build(count)
+        with monkeypatch.context() as patch, hard_stop(f"JSON content ranges n={count}"):
+            patch.setattr(S, "_content_ranges", tracked)
+            run(case)
+        assert volumes, "the floor was not reduced through _content_ranges"
+        handed.append(sum(volume.elements for volume in volumes))
+    print(f"JSON value floor n=4000/16000 steps={small}/{large} content ranges taken={handed}")
+    assert handed[0] >= 4000 and handed[1] <= handed[0] * 6, handed

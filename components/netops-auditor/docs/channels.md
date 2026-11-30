@@ -155,6 +155,19 @@ the client.
   would show it to every user on the machine, and never reaches a value in the environment: only the
   path of the file that holds it does. The directory is removed when the call ends, on every path.
 - Default timeout 120 s per command. The FortiOS session also has a separate bounded login. ExtremeXOS bounds the key probe and the configuration read.
+- **Limits of an SSH collection.** A FortiOS command and an IOS, NX-OS, EOS or Junos read end
+  after 15 s without output (`SSH_IDLE_TIMEOUT_SECONDS`); the wait for the first output counts
+  too. All commands of one collection share one byte budget, by default 8 MiB
+  (`SSH_MAX_RESPONSE_BYTES`); `--max-response-bytes` of `collect` sets it for every remote
+  channel, SSH included, and an ExtremeXOS configuration read is bounded by it as well. Both
+  defaults come from a measured dump, not from the REST body cap: on 25 November 2026 one
+  collection of a FortiGate 60F, read in one session opened with 120 s idle and 16 MiB, kept
+  759,611 bytes in 27 commands over 8.6 s, of which `show` was 644,174 bytes (25,944 lines,
+  3.3 s); the longest wait for the next chunk of any command was 0.59 s. The unqualified
+  `show full-configuration` of the same device, read only for this measurement, was 1,416,988
+  bytes (49,059 lines, 3.5 s). The budget is about eleven times the measured collection and the
+  idle limit about twenty-five times the longest gap. A larger configuration needs a larger
+  `--max-response-bytes`; the refusal names the command that exceeded it.
 
 ### Old algorithms, one device at a time
 
@@ -514,14 +527,25 @@ ends with at least two empty lines after `line vty` and the sections behind it. 
 mark gives no proof, and a cut inside `vlans` can still look complete, so that hierarchy stays
 without the proof.
 
-The EXOS collector reads module headers outside UPM profiles. It expects a terminal `upm`
-header on X435 models and `vpex` on X440-G2 and EXOS-VM. It reads the model from `show version`
-when available and uses `show switch` when the version output omits the model. The dump must
+The EXOS collector reads module headers outside UPM profiles. The terminal header depends on
+the exact model. The firmware column lists the captures used to verify each layout.
+
+| Model | Measured firmware | Terminal header |
+| --- | --- | --- |
+| X435-8P-4S | 33.7.1.6-patch1-11 | `upm` |
+| X440G2-12p-10G4 | 33.7.1.6-patch1-11 | `vpex` |
+| EXOS-VM | 33.6.1.14 | `vpex` |
+
+These are the recognized end formats. Other model variants, including other X435 and
+X440G2 models, yield `unknown-end-format`.
+
+The collector reads the model from `show version` when available and uses `show switch`
+when the version output omits the model. The dump must
 start with `devmgr` and carry no stray, error, pager or control output. Only modules before the
 terminal header are proven. A missing expected terminal header yields `truncated`. A sound
 configuration frame with a failed or unreadable version read or an unknown model yields
-`unknown-end-format`. Both reasons mark the snapshot incomplete and leave the rules
-`not-evaluated`.
+`unknown-end-format`. Both reasons mark the snapshot incomplete. Module defaults
+remain unproven and rules that depend on them are `not-evaluated`.
 
 The device also reports the full role of the session. NX-OS `show user-account` lists
 `network-admin` or `vdc-admin` for the login, and Junos `show cli authorization` gives the
@@ -536,7 +560,8 @@ is `unproven`. Pager output, timeouts, byte limits, malformed framing and invali
 `incomplete` read. Explicitly unavailable supplemental commands are `not-supported`. A failed
 supplemental command changes coverage for the rules that need it. A primary refusal stops
 collection. The exec collector reports `permission-denied` for command authorization failures
-and `authentication-failed` when OpenSSH rejects the login credential.
+and `authentication-failed` when OpenSSH rejects the login credential or the device asks for
+more than the one password answer, as the transport classifies the client's closing line.
 A truncated or paginated primary exec produces the platform's incomplete snapshot
 marker. `ACCESS-DENIED` identifies a hidden Junos path. `SECRET-DATA` identifies a masked value.
 The SSH response body stays in memory during the audit. Events and findings carry only bounded

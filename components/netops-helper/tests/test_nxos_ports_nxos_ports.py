@@ -1,5 +1,6 @@
 """NXOS-PORTS through the Helper device read path with redacted Nexus and Cisco captures."""
 from dataclasses import replace
+import json
 from pathlib import Path
 import re
 
@@ -146,6 +147,29 @@ def test_vpc_compare_and_incomplete_peer(fake_nx):
     assert calls == []
 
 
+FEATURE_OFF = {query: json.loads((ROOT / 'cisco_live_20261125/captures.json').read_text())[
+    f'cisco_nxos/{query}/nexus9300v_9.3.12_feature_off'] for query in (
+    'vpc_status', 'vpc_peer_keepalive', 'vpc_role', 'vpc_member_consistency')}
+
+
+def test_vpc_reads_and_vpc_compare_without_the_vpc_feature(fake_nx):
+    """Live Nexus 9000v 9.3(12) without `feature vpc` (2026-11-25): every vPC command answers the syntax error
+    with exit 16. A catalogue read reports the device CLI error with status `unsupported`; vpc_compare stays
+    incomplete."""
+    auth, responses, calls = fake_nx
+    for query, item in FEATURE_OFF.items():
+        responses[item['command']] = item['rc'], item['output']
+        parameters = {'vpc_id': '128'} if query == 'vpc_member_consistency' else None
+        answer = engine.ssh_read(auth, PROFILE, query, parameters, 0, 16000)
+        assert (answer['ok'], answer['rc'], answer['error_code'], answer.get('status')) == (
+            False, 16, 'device_cli_error', 'unsupported'), query
+    peer = replace(auth, alias='nexus-b', port=auth.port + 1)
+    result = engine.vpc_compare([auth, peer], '128')
+    assert result['ok'] is False and result['state'] == 'incomplete' and result['differences'] == []
+    assert [item['vpc'] for item in result['peers']] == [{}, {}]
+    assert {source['status'] for item in result['peers'] for source in item['sources']} == {'unsupported'}
+
+
 @pytest.mark.parametrize(('port', 'query', 'source', 'rc', 'expected'), [
     ('mgmt0', 'lldp', 'single-lldp-mgmt-compact', 0, 'ok'),
     ('Ethernet1/2', 'lldp', 'single-lldp-port', 244, 'empty'),
@@ -194,7 +218,7 @@ def test_proxy_accepts_nexus_switch_read_selectors():
         assert Proxy._validate_tool_arguments('switch_read', args) == args
 
 
-def test_unmeasured_firmware_warns_and_still_reads(fake_nx):
+def test_unmeasured_firmware_still_reads_without_a_warning(fake_nx):
     auth, responses, _ = fake_nx
     version = (ROOT / 'identity/cisco_nxos.txt').read_text()
     responses['show version'] = 0, version.replace('9.3(12)', '9.3(13)')
@@ -202,7 +226,7 @@ def test_unmeasured_firmware_warns_and_still_reads(fake_nx):
     result = engine.switch_read(auth, 'stp_topology')
     assert result['ok'] and result['records']
     assert result['firmware_support']['status'] == 'untested'
-    assert any(isinstance(w, dict) and w['code'] == 'firmware_untested' for w in result['warnings'])
+    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
 
 
 # Review (verification): regressions through the engine with the fake device transport.

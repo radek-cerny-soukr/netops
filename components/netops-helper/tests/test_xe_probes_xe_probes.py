@@ -310,7 +310,7 @@ def test_incomplete_capture(tmp_path, monkeypatch, case, mutation):
     assert "probe" not in answer
 
 
-def test_untested_firmware_warns_and_runs(tmp_path, monkeypatch):
+def test_untested_firmware_runs(tmp_path, monkeypatch):
     query, params, command = case_arguments("blue6_ping_source")
     body = (FIXTURES / "ping_ipv6_vrf_source.out").read_text()
     relay, calls, commands = device(tmp_path, monkeypatch, body, version=VERSION.replace("17.18.2", "17.99.1"))
@@ -318,7 +318,7 @@ def test_untested_firmware_warns_and_runs(tmp_path, monkeypatch):
 
     assert answer["probe"]["received"] == 5
     assert answer["firmware_support"]["status"] == "untested"
-    assert [warning["code"] for warning in answer["warnings"]] == ["firmware_untested"]
+    assert 'firmware_untested' not in [w.get('code') for w in answer.get('warnings', ()) if isinstance(w, dict)]
     assert calls == ["show version"]
     assert commands.read_text().splitlines() == [command]
 

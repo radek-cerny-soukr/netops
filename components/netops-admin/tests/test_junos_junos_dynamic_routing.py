@@ -262,7 +262,7 @@ def test_apply_requires_approved_preview(tmp_path):
     assert not target.pending()
 
 
-def test_capacity_is_only_raised_and_an_untested_release_warns():
+def test_capacity_is_only_raised_and_an_untested_release_is_planned():
     target = G140Transport()
     target.lines.append(COUNT + " 42")
     raw = target.snapshot().replace(FIRMWARE, "25.4R1.1").encode()

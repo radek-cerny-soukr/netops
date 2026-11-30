@@ -28,7 +28,7 @@ KUF = {"vlan": [{"port": "port3", "vlan_id": 100, "membership": "untagged", "man
 
 
 def replay(monkeypatch, source="exosvm", overrides=None):
-    fortios = source == "fortigate-ha"
+    fortios = source == "gateway-ha"
     platform = "fortinet" if fortios else "extreme_exos"
     exos = {"show sharing": (250, "lag"), "show vlan detail": (250, "vlan"),
             "show ports no-refresh": (0, "ports"), "show inline-power info ports 1": (0, "poe")}
@@ -80,9 +80,9 @@ def test_real_exos_match_and_all_three_mismatches(monkeypatch):
 
 
 def test_real_fortiswitch_config_membership_and_read_reuse(monkeypatch):
-    read, calls = replay(monkeypatch, "fortigate-ha")
+    read, calls = replay(monkeypatch, "gateway-ha")
     other = {**KUF["vlan"][0], "vlan_id": 4093, "membership": "untagged"}
-    result = engine.check_intent(PLAN, [("fortigate-ha", "fortinet", {"vlan": [KUF["vlan"][0], other]})], read)
+    result = engine.check_intent(PLAN, [("gateway-ha", "fortinet", {"vlan": [KUF["vlan"][0], other]})], read)
     assert result["status"] == "pass", result
     assert [check["actual"] for check in result["checks"]] == ["untagged", "untagged"]
     assert calls.count(f"show switch-controller managed-switch {SERIAL}") == 1
@@ -107,9 +107,9 @@ def test_read_failure_preserves_other_observations_without_claiming_a_mismatch(m
 
 
 def test_forti_vlan_unresolved_is_incomplete(monkeypatch):
-    original = (LINK_DISCOVERY / "fortigate-ha-vlan-ids.out").read_text()
-    read, _ = replay(monkeypatch, "fortigate-ha", {"show system interface": (0, original.replace("fixture-vlan-003", "another-vlan"))})
-    result = engine.check_intent(PLAN, [("fortigate-ha", "fortinet", KUF)], read)
+    original = (LINK_DISCOVERY / "gateway-ha-vlan-ids.out").read_text()
+    read, _ = replay(monkeypatch, "gateway-ha", {"show system interface": (0, original.replace("fixture-vlan-003", "another-vlan"))})
+    result = engine.check_intent(PLAN, [("gateway-ha", "fortinet", KUF)], read)
     assert result["status"] == "incomplete", result
 
 

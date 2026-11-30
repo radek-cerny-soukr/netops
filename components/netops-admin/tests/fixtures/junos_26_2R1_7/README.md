@@ -33,7 +33,7 @@ copied from a private measurement record (exec header, echo, `[edit]`
 and prompt removed, commit histories cut below the safeguard row of the measurement); the anonymiser
 (`components/netops-helper/tests/support/anonymize_fixture.py`) changed nothing and `--check` passes.
 
-## 1.0.12 junos vlan admin (verification): files named `*__junos_vlan_admin-*` and `show-vlans-junos vlan admin-*`
+## junos vlan admin (verification): files named `*__junos_vlan_admin-*` and `show-vlans-junos vlan admin-*`
 
 Measured on the same lab switch (vJunos-switch 26.2R1.7, GNS3 `netops-emulated environment`) on 2026-11-18 09:52-10:41 UTC under the
 measurement's own `commit confirmed 30` with an explicit return (configuration SHA-256 before = after). Test objects:

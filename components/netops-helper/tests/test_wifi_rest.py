@@ -611,7 +611,6 @@ def test_wifi_triage_names_the_rest_failure_cause(monkeypatch, error, detail):
 
 @pytest.mark.parametrize("public", [False, True])
 def test_dns_deadline_kills_and_reaps_stalled_resolver(monkeypatch, public):
-    import time
     import subprocess
     processes = []
     original = subprocess.Popen
@@ -627,7 +626,6 @@ def test_dns_deadline_kills_and_reaps_stalled_resolver(monkeypatch, public):
     monkeypatch.setattr(r.socket, "create_connection", lambda *a, **k: pytest.fail("network after timeout"))
     target = auth(host="resolver.example.invalid", egress=EgressPolicy(
         addresses=("127.0.0.1",), tcp_ports=(443,), allow_dns=True))
-    started = time.monotonic()
     if public:
         result = engine.wifi_clients(target)
         assert result["error_subcode"] == "timeout"
@@ -635,8 +633,10 @@ def test_dns_deadline_kills_and_reaps_stalled_resolver(monkeypatch, public):
         with pytest.raises(r.RestError) as error:
             r.get(target, r.MONITOR + "client")
         assert error.value.code == "timeout"
-    assert time.monotonic() - started < 30  # the blocked child sleeps 60 s; waiting for it would exceed this on any runner
+    # Nothing is timed: the blocked child sleeps 60 s and ends with 0 on its own, so a negative
+    # return code shows that the deadline killed and reaped it instead of waiting for it.
     assert len(processes) == 1 and processes[0].poll() is not None
+    assert processes[0].returncode < 0, processes[0].returncode
 
 
 def test_dns_time_is_subtracted_from_connect_budget(transport, monkeypatch):

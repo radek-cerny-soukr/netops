@@ -1,5 +1,11 @@
 # ExtremeXOS taxonomy fixture provenance
 
+`cfgmgr-detail.conf` keeps the module header and CLI idle-timer lines from
+`show configuration detail cfgmgr`. X435-8P-4S, X440G2-12p-10G4 and
+EXOS-VM all returned these lines on the releases listed in the [channel notes](../../../docs/channels.md).
+The normal configuration captures omit the timer lines. The replay with
+`disable cli idle-timeout` is derived for the negative case.
+
 Each triple under `../rules/exos.<area>.<check>/` is derived. The inputs
 retain module headers and command tokens, with deliberate order changes
 to exercise overrides. The `not-evaluated.conf` cases omit the relevant

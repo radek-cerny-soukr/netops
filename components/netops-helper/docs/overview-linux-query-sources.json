@@ -1,23 +1,28 @@
 {
   "profile": "linux",
-  "activation": "pending",
   "provenance": "../tests/fixtures/overview_h5/PROVENANCE.md",
   "queries": {
     "linux/overview_dmi_model": {
+      "activation": "pending",
       "command": "cat /sys/class/dmi/id/product_name",
       "capture": "linux/overview_dmi_model/debian"
     },
     "linux/overview_proc_uptime": {
+      "activation": "pending",
       "command": "cat /proc/uptime",
       "capture": "linux/overview_proc_uptime/debian"
     },
     "linux/overview_proc_stat": {
+      "activation": "pending",
       "command": "cat /proc/stat",
       "captures": ["linux/overview_proc_stat/debian", "linux/overview_proc_stat/second"]
     },
     "linux/overview_link_statistics": {
-      "command": "ip -s -j link show",
-      "capture": "linux/overview_link_statistics/debian"
+      "activation": "active",
+      "command": "ip -s -d -j link show",
+      "capture": "linux/overview_link_statistics/debian",
+      "detail_captures": ["../tests/fixtures/real/linux-links-routes-20261125/host-ip-s-d-j-link-show.json",
+                          "../tests/fixtures/real/linux-links-routes-20261125/ns-ip-s-d-j-link-show.json"]
     }
   }
 }
