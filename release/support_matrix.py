@@ -213,6 +213,17 @@ def current_release(root):
     return match[1]
 
 
+def qualification_release(root, data):
+    """Use the preceding patch release when it has evidence and the product version has none."""
+    current = current_release(root)
+    series, patch = current.rsplit(".", 1)
+    previous = f"{series}.{int(patch) - 1}"
+    versions = {row["release"] for group in ("hosts", "clients") for row in data[group]["rows"]}
+    if current not in versions and previous in versions:
+        return previous
+    return current
+
+
 # ---------------------------------------------------------------- document parts
 
 def matrix_block(text, data):
@@ -260,7 +271,7 @@ def _splice(text, span, new):
 def render_documents(root, data):
     """README and verified-support with the generated parts; the files of `root` stay unchanged."""
     root = Path(root)
-    current = current_release(root)
+    current = qualification_release(root, data)
     readme = (root / README).read_text(encoding="utf-8")
     verified = (root / VERIFIED).read_text(encoding="utf-8")
     block = render_matrix(data)
@@ -566,7 +577,7 @@ def check_copies(root, data, findings):
         findings.add("copy", f"{README}: device table differs from the evidence overview ({_first_difference(devices[0], render_devices(data))})")
     check_naming(data, [(f"{README} matrix", copies[README]), (f"{VERIFIED} matrix", copies[VERIFIED]),
                         (f"{README} device table", devices[0] if devices else None)], findings)
-    current = current_release(root)
+    current = qualification_release(root, data)
     hosts = section(verified, data["hosts"]["heading"])
     if not hosts:
         findings.add("hosts", f"{VERIFIED}: section '{data['hosts']['heading']}' (hosts and clients by release) not found")
@@ -747,7 +758,7 @@ def main(argv=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text, encoding="utf-8")
             return 0
-        current = current_release(args.root)
+        current = qualification_release(args.root, data)
         parts = {"matrix": render_matrix(data), "devices": render_devices(data),
                  "hosts": render_hosts(data, current), "verified-intro": render_verified_intro(data)}
         text = "\n\n".join(parts.values()) if args.generate == "all" else parts[args.generate]

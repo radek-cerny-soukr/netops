@@ -1,5 +1,12 @@
 # NetOps changelog
 
+## 1.0.15 - 2026-12-01
+
+- Quickstart step 5 adds a shared preparation block and commands to copy files supplied with the release or pre-publication test kit into `~/netops`, verify the signature and check the checksums of the three installation files.
+- The historical Python 3.14.10 vulnerability assessments specify their scope within NetOps 1.0.5 through 1.0.12.
+- Each MCP client acceptance report records the UTC date of its own run. The report gate requires a valid `YYYY-MM-DD` calendar date, and the release addendum displays the reported date. The release tooling recognizes `netops-client-acceptance/1` as the approved MCP client check set for 1.0.15.
+- The [MCP API declaration](release/acceptance/api-changes-1.0.14-1.0.15.json) records an unchanged API. See the [release notes](release/notes-1.0.15.md) for the upgrade and acceptance checks.
+
 ## 1.0.14 - 2026-11-30
 
 NetOps 1.0.14 adds Admin changesets, one-shot port bounce and PoE cycle on every platform with such ports, FortiOS vault-backed objects and read-boundary redaction, and Helper history, client inventory, topology and configuration backup tools. Auditor checks and the platform qualification are extended.

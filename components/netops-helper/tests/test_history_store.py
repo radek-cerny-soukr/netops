@@ -103,7 +103,7 @@ def test_rows_over_the_limit_are_truncated_and_marked_partial(disk):
 
 
 @pytest.mark.parametrize("document", [
-    {"version": 2, "product_version": "1.0.14"},
+    {"version": 2, "product_version": "<current>"},
     {"version": True, "product_version": "<current>"},
     {"version": 1.0, "product_version": "<current>"},
     '{"version": 1, "version": 1, "product_version": "<current>"}',

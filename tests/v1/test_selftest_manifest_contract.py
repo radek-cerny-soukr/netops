@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from netops import cli
+from netops import __version__, cli
 
 
 HELPER_TOOLS = {
@@ -26,7 +26,7 @@ class SelftestManifestContract(unittest.IsolatedAsyncioTestCase):
         with contextlib.redirect_stdout(output):
             self.assertEqual(await cli.selftest(), 0)
         value = json.loads(output.getvalue())
-        self.assertEqual(value["version"], "1.0.14")
+        self.assertEqual(value["version"], __version__)
         roles = value["roles"]
         self.assertEqual(set(roles), {"helper", "auditor", "admin"})
         self.assertEqual(set(roles["helper"]["names"]), HELPER_TOOLS)

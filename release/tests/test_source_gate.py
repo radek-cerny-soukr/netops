@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import tomllib
 import unittest
 from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
@@ -911,6 +912,22 @@ class ReleaseSupportText(unittest.TestCase):
         self.notes_exist = (ROOT / f"release/notes-{self.version}.md").is_file()
     def test_current_support_text_names_the_live_verification(self):
         self.assertEqual(blocking(gate.support_errors(self.readme, self.verified, self.version, self.notes_exist)), [])
+        product = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+        self.assertEqual(gate.support_errors(self.readme, self.verified, product), [])
+
+    def test_device_verification_carry_forward_needs_the_predecessors_evidence(self):
+        reference = "NetOps 1.0.15 carries forward the device verification of NetOps 1.0.14."
+        measurement = "Live verification of NetOps 1.0.14 on 2026-01-02: FortiOS 8.0.2 build0251."
+        readme = ("## Supported devices and firmware\n\n| Platform | Documented scope |\n|---|---|\n"
+                  "| FortiOS | 8.0.2 build0251 |\n\n" + reference + "\n\n" + measurement + "\n\n"
+                  "## Next\n\n#### Tested MCP clients\n\n" + SIGNED % ("1.0.15", "1.0.15"))
+        verified = "Live verification of NetOps 1.0.14."
+        self.assertEqual(gate.support_errors(readme, verified, "1.0.15"), [])
+        for stale in (readme.replace(reference, ""), readme.replace(measurement, ""),
+                      readme.replace("build0251.", "build99999.")):
+            self.assertTrue(gate.support_errors(stale, verified, "1.0.15"))
+        self.assertTrue(gate.support_errors(readme, "", "1.0.15"))
+
     def test_stale_or_incomplete_support_text_is_refused(self):
         # A synthetic section, so that the mutations do not depend on how many live lines and platforms
         # the current README names; the current README itself is checked by the test above.

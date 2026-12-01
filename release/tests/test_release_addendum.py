@@ -11,10 +11,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acceptance_fixture import (BUNDLE, DELETE, INDEX, SUMS, AcceptanceDir, blind_install,  # noqa: E402
                                 probe)
+from test_acceptance_set import set_candidate_version  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "release_addendum.py")
@@ -235,6 +237,37 @@ class CompleteSet(Case):
         self.assertIn("| Client | Version | Platform | Date (UTC) | Result | Checks passed |", out)
         self.assertIn("| Codex CLI | 0.172.0 | Debian GNU/Linux 13 (trixie) amd64 | 2026-11-23 | PASS | 99/99 |", out)
         self.assertIn("before the maintainer signed the release checksum list. ", out)
+
+    def test_candidate_requires_both_run_dates(self):
+        sys.path.insert(0, os.path.dirname(TOOL))
+        import release_addendum
+
+        version = "1.0.15"
+        check_sets = release_addendum.report_gate.approved_check_sets()
+        check_sets["netops-client-acceptance/1"]["versions"].append(version)
+        bundle = self.set.load(BUNDLE)
+        del bundle["verificationMaterial"]["tlogEntries"]
+        self.set.write(BUNDLE, bundle)
+        for row, date in (("codex-cli-e2e", "2024-02-29"), ("claude-code-e2e", "2024-03-01")):
+            report = self.set.load("acceptance-%s.json" % row)
+            report["date"] = date
+            self.set.set_report(row, report)
+        set_candidate_version(self.set, version)
+
+        with mock.patch.object(release_addendum.report_gate, "approved_check_sets", return_value=check_sets):
+            out, not_passed = release_addendum.build(self.set.path, COSIGN)
+        self.assertEqual(not_passed, [])
+        self.assertIn("| Client | Version | Platform | Date (UTC) | Result | Checks passed |", out)
+        self.assertIn("| Codex CLI | 0.172.0 | Debian GNU/Linux 13 (trixie) amd64 | 2024-02-29 | PASS | 99/99 |", out)
+        self.assertIn("| Claude Code | 2.1.331 | Debian GNU/Linux 13 (trixie) amd64 | 2024-03-01 | PASS | 99/99 |", out)
+        self.assertIn("before the maintainer signed the release checksum list. ", out)
+
+    def test_1014_without_run_dates_uses_signing_date(self):
+        set_candidate_version(self.set, "1.0.14")
+        rc, out, err = run(self.set.path)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("signed the release checksum list on 2026-11-24 (UTC)", out)
+        self.assertIn("| Client | Version | Platform | Result | Checks passed |", out)
 
     def test_a_date_is_required(self):
         bundle = self.set.load(BUNDLE)

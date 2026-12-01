@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from netops import cli, operator
+from netops import __version__, cli, operator
 from netops.files import UIDS, write_private
 from netops_auditor import cli as auditor
 from netops.state import OperatorAccessError
@@ -26,7 +26,9 @@ class CollectInventoryGuidance(unittest.TestCase):
             state = Path(raw)
             for role in ("gateway", "auditor"):
                 (state / role).mkdir(mode=0o700)
-            write_private(state / "gateway/config.json", b'{"version":1,"product_version":"1.0.14","audit":{"mode":"local"}}')
+            write_private(state / "gateway/config.json", json.dumps({
+                "version": 1, "product_version": __version__, "audit": {"mode": "local"}
+            }).encode())
             write_private(state / "auditor/config.json", b'{"tenant":"default","catalog":"fortios"}')
             if data is not None:
                 write_private(state / "auditor/inventory.json", data)

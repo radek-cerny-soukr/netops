@@ -3,9 +3,10 @@
 
 The addendum is appended to the release body taken from the release notes, so the notes and the README of the
 candidate stay unchanged after the acceptance. Every statement comes from a field of a report covered by the
-signed checksum list: client names and versions, results, the candidate commit and image index digest, and the date.
-A report may carry its run date (`date`, YYYY-MM-DD, in both client reports or in neither); without it the addendum
-states the day the release checksum list was signed, read from the transparency log time of its Sigstore bundle.
+signed checksum list: client names and versions, results, the candidate commit and image index digest, and client run dates.
+Starting with 1.0.15, each client report must carry its own valid UTC calendar date (`date`, YYYY-MM-DD), shown in
+the addendum. For earlier releases, both reports may omit their run dates, in which case the addendum states the day
+the release checksum list was signed, read from the transparency log time of its Sigstore bundle.
 
 Before it writes anything the tool copies the input assets into a private temporary directory and runs the full report gate (`report_gate.py --acceptance`:
 privacy, the acceptance and release manifests, the checksum list, client check sets, blind installation fields and
@@ -153,7 +154,9 @@ def build_from_snapshot(directory, cosign, historical):
     check_sets = report_gate.approved_check_sets()
     clients = [report_gate.client_report(row, accepted.reports[row], version, check_sets) for row in CLIENT_ORDER]
     dated = all(client["date"] for client in clients)
-    signed = None if dated else signing_date(directory, version)
+    signed = None
+    if not dated and not report_gate.client_run_dates_required(version):
+        signed = signing_date(directory, version)
     declared = sorted(entry["row"] for entry in accepted.manifest["reports"])
     results = {row: report_gate.report_result(accepted.reports[row]) for row in declared}
     not_passed = ["acceptance-%s.json" % row for row in declared if results[row] != "PASS"]

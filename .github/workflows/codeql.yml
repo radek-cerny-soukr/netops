@@ -3,7 +3,7 @@ name: CodeQL
 on:
   push:
     branches:
-      - release/1.0.14-candidate
+      - release/1.0.15-candidate
   workflow_dispatch:
 
 permissions:

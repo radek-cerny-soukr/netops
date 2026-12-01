@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acceptance_fixture import (DELETE, FIXTURE, INDEX, PLATFORMS, AcceptanceDir, blind_install,  # noqa: E402
@@ -26,6 +27,21 @@ def run_gate(directory, *options):
 
 def failures(out):
     return sorted(line for line in out.splitlines() if line.startswith("FAIL "))
+
+
+def set_candidate_version(acceptance, version):
+    # Keep the client report bytes and their hashes. Change the candidate version and rehash the covered files.
+    for os_id, os_name in (("debian", "Debian GNU/Linux"), ("fedora", "Fedora Linux")):
+        acceptance.set_report("blind-install-%s-amd64" % os_id, blind_install(
+            os_name, "amd64", version=version, healthz__body__version=version))
+    path = Path(acceptance.path)
+    release = (path / RELEASE_MANIFEST).read_text(encoding="utf-8")
+    acceptance.write(RELEASE_MANIFEST, release.replace("1.0.13", version))
+    acceptance.resum()
+    for asset in sorted(path.glob("netops-1.0.13-*")):
+        asset.rename(asset.with_name(asset.name.replace("1.0.13", version)))
+    sums = path / SUMS.replace("1.0.13", version)
+    sums.write_text(sums.read_text(encoding="utf-8").replace("netops-1.0.13-", "netops-%s-" % version), encoding="utf-8")
 
 
 class RealReleaseReports(unittest.TestCase):
@@ -444,28 +460,16 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
         change(report)
         self.set.set_report(row, report)
 
-    def as_version(self, version):
-        # Keep the client report bytes and their hashes. Change the candidate version and rehash the covered files.
-        for os_id, os_name in (("debian", "Debian GNU/Linux"), ("fedora", "Fedora Linux")):
-            self.set.set_report("blind-install-%s-amd64" % os_id, blind_install(
-                os_name, "amd64", version=version, healthz__body__version=version))
-        path = Path(self.set.path)
-        release = (path / RELEASE_MANIFEST).read_text(encoding="utf-8")
-        self.set.write(RELEASE_MANIFEST, release.replace("1.0.13", version))
-        self.set.resum()
-        for asset in sorted(path.glob("netops-1.0.13-*")):
-            asset.rename(asset.with_name(asset.name.replace("1.0.13", version)))
-        sums = path / SUMS.replace("1.0.13", version)
-        sums.write_text(sums.read_text(encoding="utf-8").replace("netops-1.0.13-", "netops-%s-" % version), encoding="utf-8")
-
-    def test_client_check_set_is_approved_for_each_of_its_versions(self):
-        self.as_version("1.0.14")
+    def test_1014_accepts_undated_reports_with_its_approved_check_set(self):
+        set_candidate_version(self.set, "1.0.14")
         rc, out = self.gate()
         self.assertEqual(rc, 0, out)
         self.assertEqual(failures(out), [])
 
     def test_client_check_set_cannot_be_reused_for_another_candidate_version(self):
-        self.as_version("1.0.15")
+        for row in ("claude-code-e2e", "codex-cli-e2e"):
+            self.client(row, lambda report: report.update(date="2026-11-23"))
+        set_candidate_version(self.set, "1.0.16")
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
         self.assertEqual(failures(out), [
             "FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version",
@@ -500,6 +504,41 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
         self.client("claude-code-e2e", lambda report: report.update(date="2026-11-23"))
         rc, out = self.gate()
         self.assertEqual(rc, 0, out)
+
+    def test_candidate_requires_both_run_dates(self):
+        sys.path.insert(0, os.path.dirname(GATE))
+        import report_gate
+
+        version = "1.0.15"
+        check_sets = report_gate.approved_check_sets()
+        check_sets["netops-client-acceptance/1"]["versions"].append(version)
+        claude, codex = "claude-code-e2e", "codex-cli-e2e"
+        valid = "2024-02-29"
+        missing = "date is required"
+        cases = (
+            (None, None, {claude: missing, codex: missing}),
+            (valid, None, {codex: missing}),
+            (None, valid, {claude: missing}),
+            ("2025-02-29", valid, {claude: "date must be a valid calendar day"}),
+            (valid, "2024-3-01", {codex: "date must be YYYY-MM-DD"}),
+            (valid, "2024-03-01", {}),
+        )
+        for claude_date, codex_date, expected in cases:
+            with self.subTest(claude_date=claude_date, codex_date=codex_date):
+                acceptance = AcceptanceDir().complete()
+                self.addCleanup(acceptance.close)
+                for row, date in ((claude, claude_date), (codex, codex_date)):
+                    if date is not None:
+                        report = acceptance.load("acceptance-%s.json" % row)
+                        report["date"] = date
+                        acceptance.set_report(row, report)
+                set_candidate_version(acceptance, version)
+                with mock.patch.object(report_gate, "approved_check_sets", return_value=check_sets):
+                    lines = report_gate.gate(acceptance.path, acceptance=True)
+                self.assertEqual(lines, [
+                    "FAIL acceptance-%s.json: client report: %s" % (row, finding)
+                    for row, finding in expected.items()
+                ])
 
     def test_every_approved_check_set_holds_the_secret_gates(self):
         sys.path.insert(0, os.path.join(os.path.dirname(GATE)))

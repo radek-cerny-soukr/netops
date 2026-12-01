@@ -399,10 +399,13 @@ with patch.object(scan_gate, "datetime", wraps=datetime) as clock:
                 self.assertEqual(bool(gate["fixable_blocking"]), bool(options))
 
     def test_openssl_assessments_require_a_probed_platform_digest(self):
-        openssl = [a for a in self.records if a["package"] in ("libcrypto3", "libssl3")]
+        def historical_openssl(record):
+            return record["package"] in ("libcrypto3", "libssl3") and record["version"] == "3.5.9-r1"
+
+        openssl = [a for a in self.records if historical_openssl(a)]
         self.assertEqual(len(openssl), 14)
         self.assertFalse(any("image_digests" in a for a in openssl))
-        self.scope_repository(lambda a: a["package"] in ("libcrypto3", "libssl3"), "1.0.13")
+        self.scope_repository(historical_openssl, "1.0.13")
         self.scan_report["matches"] = []
         for record in openssl:
             finding = match("High", "not-fixed", record["id"], record["package"])

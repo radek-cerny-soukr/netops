@@ -2,6 +2,10 @@
 
 These summaries and dated verification records describe earlier versions. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope.
 
+## What's new in 1.0.14
+
+This version adds Admin changesets of 2 to 8 approved steps, makes port bounce and PoE cycle one-shot actions with independent readback on FortiOS (including managed FortiSwitch ports on FortiOS 8.0.x), EOS, IOS, IOS XE, Junos and ExtremeXOS, adds FortiOS objects with vault secrets and one redaction boundary for FortiOS configuration reads, and adds the Helper tools `history_capture`, `history_changes`, `client_inventory`, `topology`, `config_backup` and `config_drift`. Auditor coverage checks are stricter, and the audit policy loader rejects invalid protection selectors. The release notes list the known limitations, including the FortiOS 8.0.x tables without a measured REST inverse. [Release notes](../release/notes-1.0.14.md) · [Changelog](../CHANGELOG.md)
+
 ## What's new in 1.0.13
 
 This version updates runtime dependencies, adds the `network_overview` Helper tool, Auditor rules for Cisco IOS/IOS XE, NX-OS, Arista EOS and Juniper Junos, FortiOS Admin tables for DHCP servers and ranges, DNS, syslog, service groups, schedules, IPv6 addresses and address groups and IPv6 static routes, and a configurable memory limit; every Admin apply requires the approved preview hash, and Admin profiles require live evidence. Admin returns `profile_not_measured` on every firmware for the PoE cycle on FortiOS, IOS, IOS XE, EOS and Junos, persistent PoE on IOS, IOS XE and Junos, MLAG peer settings on EOS and ExtremeXOS, the ExtremeXOS global jumbo frame size and NTP process state, and the Junos SRX profiles for address books, destination NAT pools and rules, source NAT rules, security policies and zones. [Disabled Admin profiles](admin-configuration.md#live-verification-required-for-admin-profiles) · [Release notes](../release/notes-1.0.13.md) · [Changelog](../CHANGELOG.md)

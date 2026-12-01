@@ -164,6 +164,26 @@ class SupportMatrixTest(unittest.TestCase):
         for row in self.data["hosts"]["rows"]:
             self.assertIn(row["docker"], sm.HOST_DOCKER)
 
+    def test_current_qualification_follows_recorded_evidence(self):
+        root = self.check_tree()
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.15"\n', encoding="utf-8")
+        self.assertEqual(sm.qualification_release(root, self.data), ACCEPTED_RELEASE)
+        self.assertEqual(self.copies(root), [])
+        data = copy.deepcopy(self.data)
+        data["hosts"]["rows"].append(dict(data["hosts"]["rows"][-1], release="1.0.15"))
+        self.assertEqual(sm.qualification_release(root, data), "1.0.15")
+        self.assertIn(("hosts", "the overview needs one version of Claude Code for 1.0.15"), self.copies(root, data))
+
+    def test_qualification_rejects_a_gap_in_evidence(self):
+        root = self.check_tree()
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.16"\n', encoding="utf-8")
+        self.assertEqual(sm.qualification_release(root, self.data), "1.0.16")
+        rc, output = self.cli(root, enforce=True)
+        self.assertEqual(rc, 1, output)
+        self.assertIn("the overview has no host qualification for 1.0.16", output)
+        for client in ("Codex CLI", "Claude Code"):
+            self.assertIn(f"the overview needs one version of {client} for 1.0.16", output)
+
     def test_helper_qualification_is_generated_and_checked(self):
         root = self.tree()
         verified = root / sm.VERIFIED

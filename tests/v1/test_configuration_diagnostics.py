@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from netops_auditor.engine import available_platforms
-from netops import cli, operator
+from netops import __version__, cli, operator
 from netops.diagnostics import configuration_error
 from netops.files import UIDS, write_private
 
@@ -39,7 +39,7 @@ class StructuredConfigurationDiagnostics(unittest.TestCase):
             (state / "gateway").mkdir(mode=0o700)
             (state / role).mkdir(mode=0o700)
             write_private(state / "gateway/config.json", json.dumps({
-                "version": 1, "product_version": "1.0.14", "audit": {"mode": "local"}}).encode())
+                "version": 1, "product_version": __version__, "audit": {"mode": "local"}}).encode())
             stream = io.TextIOWrapper(io.BytesIO(json.dumps(document).encode()))
             errors, output = io.StringIO(), io.StringIO()
             with patch.dict(UIDS, {"gateway": current_uid, "auditor": current_uid}), patch.object(operator, "STATE", state), patch.object(operator, "demote"), \

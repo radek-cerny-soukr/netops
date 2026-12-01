@@ -1,12 +1,12 @@
 # NetOps
 
-NetOps is a self-hosted MCP server for network diagnostics, audits and changes on enrolled devices. Clients use **MCP Streamable HTTP over HTTPS only**, with a bearer token and TLS verification.
+NetOps is a self-hosted MCP server for network diagnostics, audits and changes on enrolled devices. MCP clients connect over **HTTPS** with a bearer token and TLS verification.
 
-This README describes NetOps 1.0.14, the current release.
+This README describes NetOps 1.0.15, including installation and upgrade instructions.
 
-## What's new in 1.0.14
+## What's new in 1.0.15
 
-This version adds Admin changesets of 2 to 8 approved steps, makes port bounce and PoE cycle one-shot actions with independent readback on FortiOS (including managed FortiSwitch ports on FortiOS 8.0.x), EOS, IOS, IOS XE, Junos and ExtremeXOS, adds FortiOS objects with vault secrets and one redaction boundary for FortiOS configuration reads, and adds the Helper tools `history_capture`, `history_changes`, `client_inventory`, `topology`, `config_backup` and `config_drift`. Auditor coverage checks are stricter, and the audit policy loader rejects invalid protection selectors. The release notes list the known limitations, including the FortiOS 8.0.x tables without a measured REST inverse. [Release notes](release/notes-1.0.14.md) · [Changelog](CHANGELOG.md)
+This maintenance release updates the quickstart download checks, specifies the scope of the historical Python 3.14.10 vulnerability assessments within NetOps 1.0.5 through 1.0.12, and requires a UTC run date in each report for the approved MCP client check set, `netops-client-acceptance/1`. The product features and MCP API are unchanged. [Release notes](release/notes-1.0.15.md) · [Changelog](CHANGELOG.md)
 
 ## Roles
 
@@ -15,7 +15,7 @@ This version adds Admin changesets of 2 to 8 approved steps, makes port bounce a
 - **Auditor** evaluates configurations and serves stored findings with per-rule coverage: FortiOS, FortiADC and ExtremeXOS; from 1.0.13 also Cisco IOS/IOS XE, NX-OS, Arista EOS and Juniper Junos. [Auditor workflows](docs/quickstart-1.0.md#auditor-operator-workflows)
 - **Core** provides shared inventory, private vaults and pinned SSH/SFTP. [Architecture](docs/architecture-1.0.md#core-inventory-and-transport)
 
-In 1.0.14, `netops selftest` lists **38 Helper, 8 Auditor and 14 Admin tools**. Requests are audited before dispatch. [Security model](docs/architecture-1.0.md#security-model)
+In 1.0.15, `netops selftest` lists **38 Helper, 8 Auditor and 14 Admin tools**. Requests are audited before dispatch. [Security model](docs/architecture-1.0.md#security-model)
 
 ## Helper tools added in 1.0.14
 
@@ -42,7 +42,7 @@ In 1.0.14, `netops selftest` lists **38 Helper, 8 Auditor and 14 Admin tools**. 
 
 ## Quick start
 
-1. Download [compose.yaml](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.14/compose.yaml) and the other files listed in the quickstart. Verify the signature with `netops-1.0.14-SHA256SUMS.sigstore.json` and check the files against netops-1.0.14-SHA256SUMS before installing.
+1. Download [compose.yaml](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.15/compose.yaml) and the other files listed in the quickstart. Verify the signature with `netops-1.0.15-SHA256SUMS.sigstore.json` and check the files against netops-1.0.15-SHA256SUMS before installing.
 2. Keep the release image digest, configure the bind address and DNS name, then initialize and start with Compose.
 3. Export the instance CA and bearer token, connect a client and enroll devices.
 
@@ -52,7 +52,9 @@ A release candidate is tested before publication with a pre-publication test kit
 
 #### Tested MCP clients
 
-**NetOps 1.0.14:** the client results of Codex CLI and Claude Code are in the signed acceptance reports (`acceptance-*.json`) covered by `netops-1.0.14-SHA256SUMS` of the GitHub release v1.0.14.
+**NetOps 1.0.15:** the signed acceptance reports (`acceptance-*.json`) covered by `netops-1.0.15-SHA256SUMS` record the Codex CLI and Claude Code results for the release.
+
+The client reports for NetOps 1.0.14 are covered by the signed checksum list of the [GitHub release v1.0.14](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.14).
 
 **Tested for NetOps 1.0.14 (2026-11-29)**: Codex CLI 0.172.0 and Claude Code 2.1.332, on a release candidate image, before the maintainer signed the release checksum list:
 
@@ -72,11 +74,11 @@ Codex CLI 0.171.0 and Claude Code 2.1.330 passed the client acceptance of the Ne
 
 ## Releases and upgrades
 
-Restore a backup of a 1.0.13 instance into a clean 1.0.14 installation. For the upgrade from 1.0.13 to 1.0.14, re-enroll every Admin device (`admin enroll`) before making changes with Admin. The changed Admin profiles invalidate the binding of the restored enrollment. Run a new preview for every change, and correct audit policies before you load them ([release notes](release/notes-1.0.14.md#upgrade)). [Upgrade and rollback](docs/quickstart-1.0.md#upgrade-from-the-previous-release)
+Restore a backup of a 1.0.14 instance into a clean 1.0.15 installation. For the upgrade from 1.0.14 to 1.0.15, no re-enrollment is required because the Admin enrollment binding inputs are unchanged. Before the backup, finish open Admin operations with `admin recover`. Take a fresh preview for each change after the upgrade. [Upgrade and rollback](docs/quickstart-1.0.md#upgrade-from-the-previous-release)
 
 ## Verification and release
 
-**Acceptance of 1.0.14:** [release notes](release/notes-1.0.14.md#acceptance) and [signature and qualification](docs/testing-1.0.md#release-verification-and-acceptance).
+**Acceptance of 1.0.15:** [release notes](release/notes-1.0.15.md#acceptance) and [signature and qualification](docs/testing-1.0.md#release-verification-and-acceptance).
 
 ## Documentation
 
@@ -114,6 +116,8 @@ Only NetOps 1.0.x is supported. NetOps is distributed exclusively through GitHub
 | Linux | Ubuntu 24.04.5, Debian 13.7, Proxmox VE on Debian 13.7 |
 
 From NetOps 1.0.14, Admin does not refuse a firmware or a function outside this list and shows no qualification notice in preview, `doctor` or notifications; it runs the change with the same checks, safeguard, postcheck and undo. Using it outside the verified scope is your responsibility. [Verified scope and limits](docs/verified-support.md#verified-scope-and-responsibility-in-netops-1014)
+
+NetOps 1.0.15 carries forward the device verification of NetOps 1.0.14. [Verified platform support](docs/verified-support.md)
 
 Live verification of NetOps 1.0.14 on 2026-11-28: development builds, in runs on 2026-11-27 and 2026-11-28, measured Admin changesets on FortiOS 7.6.8 build3744 (FortiGate 60F with a FortiSwitch 108E series switch), ExtremeXOS, Cisco IOS XE, Arista EOS and Juniper Junos; port bounce on managed FortiSwitch ports through FortiOS 7.6.8 build3744 (FortiGate 60F) and FortiOS 8.0.2 build0251 (FortiGate 80F) and on ExtremeXOS, Cisco IOS (IOSvL2), Cisco IOS XE, NX-OS, Arista EOS and Juniper Junos; and confirmed PoE cycles on a FortiSwitch 224E-POE through FortiOS 8.0.2 build0251 and on ExtremeXOS X440G2-12p-10G4 and X435-8P-4S. [Results and limits](docs/verified-support.md#live-acceptance-of-admin-in-netops-1014)
 

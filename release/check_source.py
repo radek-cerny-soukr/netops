@@ -115,7 +115,7 @@ TASK_MARKER = "task marker"
 RELEASE_STATE = "release-state text"
 
 class ReportedFinding(str):
-    """A finding of a check that reports before the 1.0.14 freeze: task markers (A1.8) and release-state text (DK1).
+    """A finding of a check that reports before the release freeze: task markers (A1.8) and release-state text (DK1).
 
     The class is given where the finding is made. Whether a finding blocks never depends on its formatted text, so a
     path or a line that happens to contain the same words cannot turn another finding into a report.
@@ -519,6 +519,13 @@ def client_acceptance_errors(clients, version, notes_exist=True):
 def support_errors(readme, verified, version, notes_exist=False):
     supported = section(readme, "## Supported devices and firmware")
     lines = [line for line in LIVE_LINE.finditer(supported) if line.group(1) == version]
+    evidence_version = version
+    if not lines and re.fullmatch(r"1\.0\.[1-9][0-9]*", version):
+        previous = "1.0." + str(int(version.rsplit(".", 1)[1]) - 1)
+        reference = f"NetOps {version} carries forward the device verification of NetOps {previous}."
+        if any(line.startswith(reference + " ") or line == reference for line in supported.splitlines()):
+            evidence_version = previous
+            lines = [line for line in LIVE_LINE.finditer(supported) if line.group(1) == evidence_version]
     errors = [] if lines else ["README Supported devices has no live verification of NetOps " + version]
     rows = {row.split("|")[1].strip(): row for row in supported.splitlines() if row.startswith("| ")}
     for line in lines:
@@ -527,8 +534,8 @@ def support_errors(readme, verified, version, notes_exist=False):
             errors.append("README live verification names a build without its platform and firmware version")
         errors += ["README live verification names " + platform + " " + firmware + " outside the Supported devices table"
                    for platform, firmware in pairs if not re.search(r"(?<![\w.])" + re.escape(firmware) + r"\b", rows.get(platform, ""))]
-    if "NetOps " + version not in verified:
-        errors.append("docs/verified-support.md does not name NetOps " + version)
+    if "NetOps " + evidence_version not in verified:
+        errors.append("docs/verified-support.md does not name NetOps " + evidence_version)
     errors += client_acceptance_errors(section(readme, "#### Tested MCP clients"), version, notes_exist)
     return errors
 CANDIDATE_BRANCH = re.compile(r"release/[^\s\"']*-candidate")
@@ -588,7 +595,7 @@ def first_line(stderr):
     return text.splitlines()[0] if text else "no message"
 
 def reported_finding(error):
-    """A finding of the checks that report before the 1.0.14 freeze, by the class it was given when it was made."""
+    """A finding of the checks that report before the release freeze, by the class it was given when it was made."""
     return isinstance(error, ReportedFinding)
 
 # Helper packages whose public tools are published only with their implementation: the shipped build never

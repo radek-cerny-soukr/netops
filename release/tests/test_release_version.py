@@ -21,7 +21,7 @@ class ReleaseVersion(unittest.TestCase):
     def test_signing_gate_requires_the_current_predecessor(self):
         tool = (ROOT / 'release/sign/netops-release-sign.ps1').read_text()
         self.assertIn('$MinimumVersion = [version]"1.0.13"', tool)
-        self.assertIn('$UpgradeFromVersion = "1.0.13"', tool)
+        self.assertIn('$UpgradeFromVersion = "1.0.14"', tool)
         image = re.search(r'(?m)^FROM_IMAGE=(.+)$', (ROOT / 'release/acceptance/release.env').read_text())[1]
         self.assertIn(f'$UpgradeFromImage = "{image}"', tool)
 
@@ -141,16 +141,16 @@ class ReleaseVersion(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('release_verify_version', here / 'verify_state.py')
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
-        path = here / 'api-changes-1.0.13-1.0.14.json'
+        path = here / 'api-changes-1.0.14-1.0.15.json'
         self.assertTrue(path.is_file(), path.name)
-        items, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.13', 'TO_VERSION': '1.0.14'})
+        items, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.14', 'TO_VERSION': '1.0.15'})
         self.assertEqual(problems, [])
-        self.assertIn(('admin_changeset_apply', 'added'), {(item['tool'], item['kind']) for item in items})
+        self.assertEqual(items, [])
         self.assertEqual(info['file'], path.name)
         env = (here / 'release.env').read_text()
-        self.assertIn('# Input of upgrade-check.sh for the upgrade 1.0.13 -> 1.0.14.', env)
-        self.assertIn('TO_IMAGE=netops-candidate:1.0.14', env)
-        self.assertIn('FROM_IMAGE=ghcr.io/radek-cerny-soukr/netops@sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20', env)
+        self.assertIn('# Input of upgrade-check.sh for the upgrade 1.0.14 -> 1.0.15.', env)
+        self.assertIn('TO_IMAGE=netops-candidate:1.0.15', env)
+        self.assertIn('FROM_IMAGE=ghcr.io/radek-cerny-soukr/netops@sha256:2a4bdf470ea634cf22f44d6a4ccca28e2d9736fee833d8551d35834301d53768', env)
 
 if __name__ == '__main__':
     unittest.main()

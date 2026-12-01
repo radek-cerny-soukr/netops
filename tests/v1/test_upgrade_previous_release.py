@@ -141,17 +141,20 @@ class PreviousReleaseUpgrade(unittest.TestCase):
         self.assertEqual(str(caught.exception), PREVIOUS_STATE_HINT)
         self.assertEqual(self.snapshot(), before)
 
-    def test_start_upgrades_1013_state_to_1014(self):
-        settings = dict(self.settings, product_version="1.0.13")
-        self.store(settings)
-        with patch.object(state, "__version__", "1.0.14"):
-            with self.assertRaisesRegex(state.StateCompatibilityError, r"start NetOps 1\.0\.14 to upgrade"):
-                state.read_state_settings(self.root)
-            self.start()
-        self.assertEqual(json.loads(self.path.read_bytes()), dict(settings, product_version="1.0.14"))
-        self.assertEqual(json.loads((self.path.parent / "upgrade-pending.json").read_bytes()),
-                         {"from": "1.0.13", "to": "1.0.14"})
-        self.assertEqual(self.gateway_start.call_args.kwargs, {"upgraded_from": "1.0.13"})
+    def test_start_upgrades_each_supported_state_predecessor(self):
+        for previous, version in (("1.0.13", "1.0.14"), ("1.0.14", "1.0.15")):
+            with self.subTest(previous=previous, version=version):
+                settings = dict(self.settings, product_version=previous)
+                self.store(settings)
+                with patch.object(state, "__version__", version):
+                    with self.assertRaisesRegex(state.StateCompatibilityError, r"to upgrade"):
+                        state.read_state_settings(self.root)
+                    self.start()
+                self.assertEqual(json.loads(self.path.read_bytes()), dict(settings, product_version=version))
+                pending = self.path.parent / "upgrade-pending.json"
+                self.assertEqual(json.loads(pending.read_bytes()), {"from": previous, "to": version})
+                self.assertEqual(self.gateway_start.call_args.kwargs, {"upgraded_from": previous})
+                pending.unlink()
 
     def test_only_exact_previous_software_schema_tuple_is_admitted(self):
         cases = [
@@ -162,6 +165,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
             ("1.0.13", {"version": 2, "product_version": "1.0.12"}),
             ("1.0.13", {"version": 1}),
             ("1.0.14", {"version": 1, "product_version": "1.0.12"}),
+            ("1.0.15", {"version": 1, "product_version": "1.0.13"}),
             ("1.0.13", {"version": 1, "product_version": "1.0.11"}),
             ("1.0.13", {"version": 1, "product_version": "1.0.4"}),
         ]

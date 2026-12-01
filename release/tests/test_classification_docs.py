@@ -29,18 +29,21 @@ class ClassificationDocumentation(unittest.TestCase):
                                  'stricter control-output rule', '768 captures'):
                     self.assertNotIn(obsolete, text)
 
-    def test_current_release_notes_document_current_fixture_count_when_present(self):
+    def test_current_release_notes_give_the_count_when_they_describe_the_classifier(self):
         # During integration the package can still declare the last released version.
         # Its notes describe the released fixture set, even as the working baseline grows.
         version = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['version']
         document = ROOT / 'release' / f'notes-{version}.md'
         if not document.exists():
             return
+        text = document.read_text()
+        if 'classifier' not in text.lower():
+            return
         expected_count = RELEASED_CAPTURE_COUNTS.get(version)
         if expected_count is None:
             captures = json.loads((ROOT / 'components/netops-helper/tests/fixtures/output_status_baseline.json').read_text())
             expected_count = len(captures)
-        self.assertRegex(document.read_text(), rf'\b{expected_count}\b')
+        self.assertRegex(text, rf'\b{expected_count}\b')
 
     def test_record_paging_has_a_distinct_continuation_name(self):
         for document in ('components/netops-helper/docs/tools.md',

@@ -3,6 +3,7 @@ import argparse
 import base64
 import binascii
 import collections
+import datetime
 import hashlib
 import importlib.util
 import ipaddress
@@ -570,6 +571,10 @@ def approved_check_sets():
     return sets
 
 
+def client_run_dates_required(candidate_version):
+    return tuple(map(int, candidate_version.split("."))) >= (1, 0, 15)
+
+
 def client_report(row, report, candidate_version, check_sets=None):
     """Fields of a client report used by the release addendum; raises ValueError naming the first bad field."""
     check_sets = approved_check_sets() if check_sets is None else check_sets
@@ -626,12 +631,19 @@ def client_report(row, report, candidate_version, check_sets=None):
     date = report.get("date", MISSING)
     if date is not MISSING and (not isinstance(date, str) or not DATE.fullmatch(date)):
         raise ValueError("date must be YYYY-MM-DD")
+    if client_run_dates_required(candidate_version):
+        if date is MISSING:
+            raise ValueError("date is required")
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError as error:
+            raise ValueError("date must be a valid calendar day") from error
     return {"row": row, "name": match.group(1), "version": match.group(2), "platform": platform.strip(), "passed": passed,
             "total": len(checks), "overall": overall, "date": None if date is MISSING else date, "check_set": check_set["name"]}
 
 
 def client_set_findings(clients):
-    """Both client reports state a run date or neither does, and both ran the same check set."""
+    """Run dates are consistent in presence, and both clients ran the same check set."""
     found = []
     if len({client["date"] is None for client in clients}) > 1:
         found.append("only some client reports carry a run date")
