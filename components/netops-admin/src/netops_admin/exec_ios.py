@@ -36,8 +36,10 @@ import hashlib
 import ipaddress
 import re
 
+from netops_admin import cisco_routing, cisco_tracking_profiles
 from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, ios, ios_acl, ios_save, oneshot
-from netops_admin.access import AccessError
+from netops_admin.access import AccessError, fresh_ssh_readback
+from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_management_auth, cisco_port_auth, cisco_port_settings
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
 
@@ -226,22 +228,41 @@ def clear_prechecks(access, device, target, snapshot_text):
                 ("X86_64BI_LINUX-", "X86_64BI_LINUX_L2-")):
             raise Rejected(["per-address IPv6 neighbor clear has no verified command on the IOS XE IOL image"],
                            reason_codes=["iosxe_iol_nd_clear_unsupported"])
-        if (target.table == "fdb" and target.port is not None and identity["xe"]
-                and identity["image"].startswith("X86_64BI_LINUX_L2-")):
+        if target.table == "fdb" and target.port is not None and ios.is_iol_l2(identity):
             raise Rejected(["port-scoped MAC clear does not remove MAC entries on IOS XE IOL-L2; select a MAC address"],
                            reason_codes=["iosxe_iol_mac_port_clear_unsupported"])
-        observed = observe_clear(access, target)
-        _protect_clear(access, device, target, observed, snapshot_text)
+        observed = observe_clear(access, target, iol_l2=ios.is_iol_l2(identity))
+        if target.table == cisco_port_auth.REAUTH:
+            cisco_port_settings.protect_port(device.platform, ios.load(snapshot_text, device.firmware),
+                                             cisco_port_auth.TABLE, target.key, device.protected)
+            if target.key in device.protected.get(cisco_port_auth.REAUTH, ()):
+                raise _clear_protected()
+            cisco_port_settings.live_prechecks(access, device, {
+                "platform": device.platform, "table": cisco_port_auth.TABLE, "key": target.key,
+                "firmware": device.firmware, "prechecks": [], "endpoint_impact": target.key,
+            }, snapshot_text, require_connected=True)
+        elif target.table == cisco_management_auth.CLEAR:
+            if target.key in device.protected.get(target.table, ()):
+                raise _clear_protected()
+        else:
+            _protect_clear(access, device, target, observed, snapshot_text)
     except AccessError as exc:
         raise clear_access_error(exc, target) from None
     return observed
 
 
-def observe_clear(access, target):
+def observe_clear(access, target, *, iol_l2=False):
     try:
         rc, text = access.check_query_status(target.read)
         if rc != 0:
             raise ios.clear_unreadable()
+        if target.table == cisco_port_auth.REAUTH:
+            if iol_l2 and text.strip() == f'Line has invalid autocommand "{target.read}"':
+                raise Rejected(["IOS XE IOL-L2 does not expose 802.1X or MAB sessions"],
+                               reason_codes=["iosxe_iol_l2_auth_sessions_unsupported"])
+            return cisco_port_auth.sessions(text, target.port)
+        if target.table == cisco_management_auth.CLEAR:
+            return cisco_management_auth.sessions(text, target.key)
         observed = ios.clear_observation(target, text)
         if target.table == "fdb" and not (observed["entries"] or observed["other_entries"]):
             rc, counts = access.check_query_status("show mac address-table count")
@@ -351,6 +372,10 @@ def write_clear(access, spec, target, plan):
              [ios.clear_entry_identity(row) for row in current["entries"]] !=
              [ios.clear_entry_identity(row) for row in before["entries"]])):
         raise Rejected(["the IOS operational clear scope changed before the write"], reason_codes=["clear_scope_unverified"])
+    if target.table == cisco_management_auth.CLEAR:
+        return _write_vty_clear(access, spec, target, current), current
+    if target.table == cisco_port_auth.REAUTH:
+        return access.apply([cisco_port_auth.clear_command(current)], spec), current
     if target.table == "port-counters":
         accepted = access.apply([("ask", target.write, COUNTERS_CONFIRM), ""], spec)
         return int(accepted == 2), current
@@ -365,7 +390,36 @@ def write_clear(access, spec, target, plan):
         raise
 
 
+def _write_vty_clear(access, spec, target, current):
+    previous = access.line_guard
+
+    def guard():
+        if previous is not None and not previous():
+            return False
+        answers = _answers(access)
+        if len(answers) != 1:
+            return True
+        try:
+            seen = cisco_management_auth.sessions(answers[0], target.key, interactive=True)
+        except Rejected:
+            return False
+        return seen["entries"] == current["entries"]
+
+    access.line_guard = guard
+    try:
+        # The target must still identify the same session and cannot be the session issuing the clear.
+        accepted = access.apply([target.read, ("ask", target.write, b"[confirm]"), ""], spec)
+        return int(accepted == 3)
+    finally:
+        access.line_guard = previous
+
+
 def clear_readback(target, before, observed, *, platform):
+    if target.table == cisco_port_auth.REAUTH:
+        old, = before["entries"]
+        replaced = [row for row in observed["entries"] if row["mac"] == old["mac"]
+                    and row["session"] != old["session"] and row["authorized"]]
+        return len(replaced) == len(observed["entries"]) == 1, observed
     if target.table == "port-counters":
         previous, current = before["last_clearing"], observed["last_clearing"]
         if platform == "ios" and (not COUNTERS_AGE.fullmatch(current) or (
@@ -1055,9 +1109,126 @@ def _dhcp_impact(plan, reason):
     plan["prechecks"].append("DHCP impact accepted for %s: %s" % (key, reason))
 
 
+def routing_management(access, device, snapshot, interfaces, network=None):
+    if not interfaces and network is None:
+        return
+    try:
+        management, vlans = _management(access, snapshot, require_all=True)
+        tcp = _query(access, QUERY_TCP, "TCP connections")
+        management |= _loopback_management_egress(access, snapshot, tcp, management)
+    except AccessError as exc:
+        code = ("cisco_routing_read_timeout" if re.search(r"timeout|timed out|within", str(exc), re.I)
+                else "cisco_routing_read_unreadable")
+        raise cisco_routing.refuse("the IOS management path could not be read", code) from None
+    local_names = {name.casefold() for name in management}
+    cisco_routing.protected_interfaces(snapshot, {"interface": tuple(local_names),
+                                                 "vlan": vlans | _inventory_management_vlans(device)},
+                                       interfaces, ios.short_name)
+    if network is not None:
+        guarded = [item for name, vrf, item in ios.interface_networks(snapshot)
+                   if name in management and vrf is None and item.version == 4]
+        guarded.extend(ipaddress.ip_network(peer) for peer in ios.session_peers(tcp))
+        if any(network.overlaps(item) for item in guarded if item.version == 4):
+            raise cisco_routing.refuse("the IPv4 prefix overlaps the SSH management path",
+                                       "port_management_interface")
+
+
+def _contextual_routing_prechecks(access, device, snapshot, plan, interfaces):
+    from netops_admin import cisco_acl_objects, cisco_edge_gateway, cisco_ios_rib, cisco_vrf_profiles
+
+    read = access.query_status
+    table, key = plan["table"], plan["key"]
+    tcp = cisco_routing.read_operational(read, QUERY_TCP)
+    addresses = {}
+    for name in snapshot.interfaces:
+        for configured in cisco_routing.interface_networks(snapshot, name):
+            addresses.setdefault(str(configured.ip), set()).add(name)
+    brief = cisco_routing.read_operational(read, QUERY_ADDRESSES)
+    if cisco_edge_gateway.ios_nat_vfr(device.platform, table, snapshot.firmware, key):
+        # IOS assigns the real interface's address to its automatically created NVI0.
+        operational = ((address, name) for address, name in ios.ip_interface_addresses(brief)
+                       if name != "NVI0" or name in snapshot.interfaces)
+    else:
+        operational = ios.ip_interfaces(brief).items()
+    for address, name in operational:
+        addresses.setdefault(address, set()).add(name)
+    ssh = ios.session_pairs(tcp)
+    if not ssh or {local for local, _ in ssh} != ios.session_addresses(tcp) or any(
+            len(addresses.get(local, ())) != 1 or not addresses[local] <= snapshot.interfaces.keys() for local, _ in ssh):
+        raise cisco_routing.refuse("the IPv4 SSH session path could not be identified", "port_management_interface")
+    management, active_vrfs, endpoints, next_hops = set(), set(), set(), set()
+    for local, peer in sorted(ssh):
+        interface, = addresses[local]
+        vrf = ios.vrf_of(snapshot, interface)
+        if vrf and not ios.VRF_NAME.fullmatch(vrf):
+            raise ios.unreadable("the VRF of the SSH session")
+        command = "show ip cef" + (" vrf " + vrf if vrf else "") + f" {peer} detail"
+        forwarding = cisco_routing.read_operational(read, command)
+        egress = ios.cef_egress(forwarding, peer)
+        if not egress <= snapshot.interfaces.keys():
+            raise ios.unreadable("routed interfaces to the SSH peer")
+        management.update({interface, *egress})
+        active_vrfs.update(ios.vrf_of(snapshot, name) for name in {interface, *egress})
+        endpoints.update({ipaddress.IPv4Address(local), ipaddress.IPv4Address(peer)})
+        if table == cisco_edge_gateway.ROUTE:
+            hops, resolved = cisco_ios_rib.resolve(read, peer, vrf)
+            cef_hops = set(re.findall(r"^\s*(?:recursive via|nexthop) (\S+)", forwarding, re.M))
+            if resolved != egress or not cef_hops <= {peer, *map(str, hops)}:
+                raise cisco_routing.refuse("the RIB and CEF disagree on the SSH path", "port_management_interface")
+            next_hops.update(hops)
+
+    vlans = _inventory_management_vlans(device) | {name[4:] for name in management if ios.SVI.fullmatch(name)}
+    cisco_routing.protected_interfaces(snapshot, {"interface": management, "vlan": vlans}, interfaces, ios.short_name)
+    before, after = (plan["predicted"][side] for side in ("before", "after"))
+    cisco_vrf_profiles.protect_vrfs(device.platform, table, key, before, after, {}, active_vrfs)
+    cisco_vrf_profiles.protect_names({ios.vrf_of(snapshot, name) for name in interfaces}, {}, active_vrfs)
+    if table == cisco_edge_gateway.ROUTE:
+        network = cisco_routing.prefix(key)
+        if any(peer in network for peer in endpoints | next_hops) or any(
+                item.version == 4 and network.overlaps(item) for name, vrf, item in ios.interface_networks(snapshot)
+                if name in management and vrf is None):
+            raise cisco_routing.refuse("the IPsec route overlaps the SSH management path", "port_management_interface")
+    if table == cisco_edge_gateway.TUNNEL and any(
+            state and cisco_routing.ipv4(state["peer"]) in endpoints for state in (before, after)):
+        raise cisco_routing.refuse("the tunnel peer is an SSH endpoint", "port_management_interface")
+    if table in cisco_acl_objects.TABLES:
+        cisco_acl_objects.protect_vty(device.platform, snapshot, plan, endpoints)
+    cisco_edge_gateway.require_idle_pat(access, plan)
+    for name in sorted(interfaces):
+        if cisco_vrf_profiles.PORT.fullmatch(name) or ios.SVI.fullmatch(name):
+            shown = cisco_routing.read_operational(read, "show interfaces " + name)
+            link = re.findall(rf"^{re.escape(name)} is (administratively down|down|up), line protocol is (down|up)\b",
+                              shown, re.M | re.I)
+            if len(link) != 1:
+                raise ios.unreadable("the state of a routed endpoint")
+            if "up" in link[0]:
+                raise cisco_routing.refuse("the active routed link could be an uplink", "port_uplink")
+
+
 def plan_prechecks(access, device, plan, snapshot_text="", undo=False, *, pending_vlans=(), removed_vlans=(),
                    pending_interfaces=(), batch_step=False) -> list:
+    if plan["table"] in cisco_port_settings.TABLES:
+        return cisco_port_settings.live_prechecks(access, device, plan, snapshot_text)
+    if cisco_identity.supports(plan.get("platform"), plan["table"]):
+        return cisco_identity.live_prechecks(access, device, plan, snapshot_text)
     key, table = plan["key"], plan["table"]
+    if cisco_routing.registered(device.platform, table):
+        snapshot = ios.load(snapshot_text, plan["firmware"])
+        if device.platform == "iosxe":
+            snapshot.platform = device.platform
+        if cisco_routing.forwarding_profile(device.platform, table):
+            return cisco_forwarding_guard.prechecks(access, device, snapshot, plan)
+        before, after = (plan["predicted"][side] for side in ("before", "after"))
+        interfaces = cisco_routing.affected(device.platform, snapshot, table, key, before, after)
+        network = (cisco_routing.prefix(key.split(":")[1 if table == "bgp-network" else 0])
+                   if table in ("bgp-network", "tracked-static-route") else None)
+        if table in cisco_routing.contextual_tables():
+            _contextual_routing_prechecks(access, device, snapshot, plan, interfaces)
+        else:
+            routing_management(access, device, snapshot, interfaces, network)
+        notes = cisco_routing.live_prechecks(access, device, plan, snapshot)
+        plan["prechecks"].extend(notes or ["The check account read the operational routing views"])
+        return []
     if table in ios.PORT_ACTION_TABLES:
         try:
             return _port_action_prechecks(access, device, plan, snapshot_text)
@@ -1482,6 +1653,7 @@ def revert_now(access, record, spec) -> bool:
         sent, answer = _send_owned(access, record, REVERT_NOW, spec)
         if not sent:
             return False
+        fresh_ssh_readback(access)
         rolled = ROLLING_TO.search(answer)
         if rolled is not None and rolled.group(1) != record["safeguard"].get("archive"):
             return False
@@ -1555,6 +1727,15 @@ def _observe_acl(access, plan):
 
 
 def observe(access, plan):
+    if cisco_routing.registered(plan.get("platform"), plan["table"]):
+        state = cisco_routing.observe(access, plan, ios.load, ios.Entry)
+        if cisco_tracking_profiles.ios_vrrp(plan["platform"], plan["table"]):
+            return cisco_tracking_profiles.vrrp_effective_state(state)
+        return state
+    if plan["table"] in cisco_port_settings.TABLES:
+        return cisco_port_settings.observe(access, plan)
+    if cisco_identity.supports(plan.get("platform"), plan["table"]):
+        return cisco_identity.observe(access, plan)
     key = plan["key"]
     if plan["table"] == "vlan":
         from netops_admin import exec_ios_vlan

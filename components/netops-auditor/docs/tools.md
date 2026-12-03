@@ -1,6 +1,6 @@
 # Auditor tools in NetOps
 
-The HTTPS MCP endpoint exposes eight Auditor tools. They read the finished findings of the configured tenant from the private Auditor store, which they open read-only, and the rules of the configured catalog. They contact no device, start no collection and write nothing; findings come from `auditor run` and `auditor collect` in the [operator workflow](../../../docs/quickstart-1.0.md#auditor-operator-workflows).
+The HTTPS MCP endpoint exposes Auditor tools for reading finished findings and rules. The instance token reads the private operator store populated by `auditor run` and `auditor collect`. Delegated tokens read their assigned profile's store. A caller with a collection grant can also collect from that profile's FortiOS or Fabric Engine devices.
 
 | Tool | Arguments | Current behavior |
 |---|---|---|
@@ -12,6 +12,7 @@ The HTTPS MCP endpoint exposes eight Auditor tools. They read the finished findi
 | compare | `device`, `first_run_id`, `second_run_id` (whole numbers) | `added`, `removed` and `kept` findings between two completely evaluated runs of the device |
 | schema_report | `device`, optional `view`, `offset`, `limit` | Reads an operator-pinned schema report manifest; NetOps 1.0 configures none, so the call is refused |
 | findings_summary | optional `device`, `severity`, `state`, `rule_id`, `platform`, `limit` (whole number 1 to 200, default 50) | Brief findings of the last run of every device of the tenant, or of one `device`: `device`, `rule_id`, `severity`, `state`, `object_key` and `fingerprint` only, without evidence, section or line; see [Findings summary](#findings-summary) |
+| audit_collect | `device` | Collects over the profile's pinned FortiOS or Fabric Engine SSH channel and returns the committed run ID, `evaluation_complete` and coverage. Requires a delegated token with `collect: true`. |
 
 `list_findings` accepts these values:
 
@@ -53,13 +54,56 @@ and devices without a run remain visible in unfiltered responses. There is no `s
 
 Every state and severity key is always present, also with the value 0. Without a `rule_id` filter, the sum of `total_matching` over the devices equals the sum of `total` of `list_findings` with the same `severity` and `state` for each device. NetOps 1.0 has no supported way to supply a suppression file, so `suppressions_configured` is `false` and `suppressed` is always 0; a 0 there does not mean that nothing would be suppressed.
 
+## Delegated FortiOS and Fabric Engine collection
+
+Pipe a private JSON document into `docker compose run --rm -T netops configure auditor-delegation` while NetOps is stopped, or into `docker compose exec -T netops netops configure auditor-delegation` in the running instance. The two top-level fields are `profiles` and `callers`.
+
+- Each profile has a unique name and an `inventory` and `vault` in the existing [Auditor formats](inventory.md). Enroll only FortiOS or Fabric Engine SSH devices and include the public `host_key` alongside its fingerprint. Use a dedicated read-only account for each required device. On FortiOS, grant CLI get/show only for the areas the delegates may audit. The device enforces its access profile. Validate it when enrolling the account. [FortiOS access profile](fortios.md#access-profile-for-collection) · [Fabric Engine delegation](fabric-engine.md#ssh-and-delegated-collection)
+- Each caller name maps to `{"profile": "edge-read", "collect": true, "token": "<generated token>"}`. Generate an independent token per caller with a cryptographic generator such as `secrets.token_urlsafe(32)`. Names start with a lowercase ASCII letter and contain up to 64 lowercase letters, digits, underscores or hyphens. The gateway and Auditor worker read the same grants file, which contains token digests.
+
+The token is sent in the HTTPS MCP Authorization header. `collect: false` gives read access to existing and future results of that profile. A caller may see every device and past run in the assigned profile. Each profile has its own store, including run IDs and history. The instance token continues to read the operator store. The instance tool list and selftest manifest omit `audit_collect`. Auditor schema reports, other roles' tools, gateway tools, resources and prompts are outside delegate access. The gateway audit record includes the authenticated caller and profile.
+
+`audit_collect` takes the enrolled device alias. The server selects the credentials and the fixed SSH commands. The configured Auditor catalog must match the device, so use `fortios` for delegated FortiOS collection and `fabric-engine` for delegated Fabric Engine collection. A complete capture can commit with hidden rules marked `not-evaluated`. Check `evaluation_complete` and coverage when interpreting the receipt. A truncated snapshot or failed login produces `delegated-collection-failed` without creating a run. `delegated-collection-in-progress` means another collection is running for the profile. `delegated-collection-denied` means the caller cannot collect for that target, and `delegated-results-denied` means the requested data or tool is outside the grant.
+
+Resubmit the full document to add, revoke or rotate caller tokens. An empty `callers` object revokes all delegate access while retaining stored results. Keep the profile name and its exact inventory and vault to retain history across caller changes. Supply a new profile name to change the enrolled device list or credential. This creates a separate store so an access change cannot disclose the old profile's history.
+
+The worker checks the latest grant before starting SSH and immediately before committing a run, and the gateway checks it before delivering the result. A revocation after the worker's final check can still race with the SQLite commit.
+
+The HTTPS authorization and store isolation are tested with restricted-profile FortiOS captures. Delegated collection and login refusal were also verified on a physical FortiGate 60F. [Live verification](../tests/fixtures/fortios-delegated/PROVENANCE.md#live-delegated-mcp-verification) and [coverage limits](fortios.md#access-profile-for-collection).
+
 ## Collection while NetOps is running
 
-Use `docker compose exec netops netops auditor collect --device example-device --json` against the running instance. `auditor run` and `auditor status` also support this path; a second container started with `docker compose run` cannot share the running instance. One private `auditor/store.lock` serializes writers, and each MCP read sees a committed store state. The store uses the SQLite write-ahead log (WAL), so a long MCP read does not hold up the commit of a running collection and does not copy the store; the first writer after an upgrade switches an older store once, without changing its data. Collection uses the Auditor UID, inventory and vault, and writes operator preflight/result audit records. Configuration and imports still require the stopped instance. The command shares the running container resource limits; see the [operator workflow](../../../docs/quickstart-1.0.md#collect-while-netops-is-running) for lock refusals, audit failures and memory limits.
+Use `docker compose exec netops netops auditor collect --device example-device --json` against the running instance. `auditor run` and `auditor status` also support this path; a second container started with `docker compose run` cannot share the running instance. One private `auditor/store.lock` serializes writers, and each MCP read sees a committed store state. The store uses the SQLite write-ahead log (WAL), so a long MCP read does not hold up the commit of a running collection and does not copy the store; the first writer after an upgrade switches an older store once, without changing its data. Collection uses the Auditor UID, inventory and vault, and writes operator preflight/result audit records. Instance Auditor configuration and imports require the stopped instance. The command shares the running container resource limits; see the [operator workflow](../../../docs/quickstart-1.0.md#collect-while-netops-is-running) for lock refusals, audit failures and memory limits.
 
 ## FortiADC snapshots
 
-`auditor run --platform fortiadc` audits an exported FortiADC `show` or `show full-configuration` text. `auditor collect` refuses this platform before it loads any credential. The catalogue was tested on FortiADC-KVM 7.6.7 build 0676. The report retains the supplied model, version and build.
+`auditor run --platform fortiadc` audits an exported FortiADC `show` or `show full-configuration` text. `auditor collect` verifies identity and reads the export through one pinned SSH session. The catalogue was tested on FortiADC-KVM 7.6.7 build 0676. The report retains the supplied model, version and build. [FortiADC support and collection limits](../../../docs/verified-support.md#fortiadc-bounds)
+
+`fortiadc.tls.certificate-expiry` supplements a live SSH collection with certificate validity read
+from the pinned management HTTPS API. Set the FortiADC SSH entry's
+[`tls_fingerprint`](inventory.md#the-auditor-section) and use a read-only password credential that
+can read System and Load Balance over both protocols. Each HTTPS-enabled collection opens a fresh
+management HTTPS login session and attempts to log out afterward. If the account enforces a lockout
+policy, repeated failed logins during scheduled collections can lock the account.
+The rule checks the account-visible global inventory of local certificates, intermediate CAs and
+root CAs. It flags expiry at or before the
+collection time plus the policy's [warning window](management-policy.md#fortiadc-certificate-expiry).
+Findings show the UTC expiry, whether it has passed, and the number and up to eight pseudonymous
+references to certificate groups, TLS profiles and virtual servers that use client TLS profiles.
+References to targets absent from the account-visible inventory are omitted. Real-server TLS
+profiles can appear as references, but their use by virtual servers through pools is outside
+the binding coverage.
+These references describe configuration. A TLS handshake is required to observe the certificate
+served to a client.
+
+The export carries certificate filenames and configuration references. Offline runs and SSH-only
+collections report `certificate-validity-unavailable`. If the configured HTTPS channel is
+unreachable, the TLS handshake fails, or the identity, permissions or response format cannot
+be verified, the rule reports
+`certificate-inventory-unverified` and the configuration rules still run. A pinned read-only
+HTTPS session on FortiADC-KVM 7.6.7 build 0676 captured certificate validity and client TLS
+bindings. Automated rule tests replay the anonymized projection.
+[FortiADC 7.6.7 local certificate CLI reference](https://docs.fortinet.com/document/fortiadc/7.6.7/cli-reference/67686/config-system-certificate-local)
 
 For redaction, offline FortiADC `auditor run --sarif` omits `properties.devices[].snapshot_sha256` from the SARIF report. Finding fingerprints remain available for correlation. Other platforms' SARIF snapshot digests are unchanged.
 

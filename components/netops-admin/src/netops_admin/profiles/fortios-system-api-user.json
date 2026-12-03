@@ -1,0 +1,57 @@
+{
+  "platform": "fortios",
+  "table": "system api-user",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "provisional": true,
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-12-02",
+      "operations": ["apply", "undo", "rollback"]
+    }
+  ],
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,34}$",
+  "protected_keys": [],
+  "attributes": {
+    "accprofile": {
+      "type": "text",
+      "max_length": 35,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,34}$",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": false
+    },
+    "trusted-ipv4": {
+      "type": "ipv4-address",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": false
+    },
+    "comments": {
+      "type": "text",
+      "max_length": 255,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 .,:;@()/_+#-]{0,254}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The CLI safeguard restores the API administrator with one IPv4 trusted host and an existing access profile. The profile manages accounts without an API key. A new write session reads the target and the read-only account verifies the FortiOS configuration event."
+}

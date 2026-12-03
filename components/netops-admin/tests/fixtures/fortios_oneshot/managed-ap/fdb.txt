@@ -1,0 +1,14 @@
+Vdom: root
+
+Managed Switch : S224EPTF00000002 0
+
+flag bit pattern: 0x00000000
+flag bit Mask:    0x00000000
+vlan map: 0-4094
+port-id map: 0-29
+trunk-id map: 0-127
+
+MAC: 00:00:5e:00:53:01	VLAN: 100 Port: port3(port-id 3)
+  Flags: 0x00010441 [ hit dynamic src-hit native ]
+
+Total Displayed: 1

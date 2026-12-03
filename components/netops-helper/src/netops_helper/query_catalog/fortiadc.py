@@ -82,6 +82,13 @@ QUERIES: dict[str, Query] = {
         "Show the IPv4 neighbor (ARP) table with hardware addresses and interfaces.",
         high_volume=True,
     ),
+    "ipv6_neighbors": Query(
+        "diagnose netlink neighbor6 list",
+        NO_SLOTS,
+        "Show IPv6 Neighbor Discovery entries with age, link-layer address and interface.",
+        high_volume=True,
+        pty=True,
+    ),
     "firewall_timeouts": Query(
         "get firewall global",
         NO_SLOTS,
@@ -264,6 +271,14 @@ QUERIES: dict[str, Query] = {
         "mode, each time with an empty config system traffic-group section in the configuration. In "
         "active-active-VRRP empty output was not measured: check it against ha_status and the traffic group "
         "configuration.",
+        pty=True,
+        empty_allowed=True,
+    ),
+    "traffic_group_detail": Query(
+        "get system traffic-group-status detail",
+        NO_SLOTS,
+        "Show traffic-group node assignments, preemption and floating IP addresses. "
+        "On standalone, empty output means the device reports no traffic-group records.",
         pty=True,
         empty_allowed=True,
     ),

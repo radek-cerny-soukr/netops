@@ -1,0 +1,2 @@
+Port         Name               Status       Vlan       Duplex  Speed Type
+Et1/0                           disabled     901          full   auto 10/100/1000BaseTX

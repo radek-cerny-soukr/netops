@@ -1,0 +1,40 @@
+{
+  "platform": "nxos",
+  "table": "l2-trust",
+  "versions": [
+    "9.3(12)"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^Ethernet[1-9][0-9]{0,2}/[1-9][0-9]{0,2}(?:/[1-9][0-9]{0,2})?$",
+  "protected_keys": [],
+  "attributes": {
+    "dhcp-snooping-trust": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^enabled$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "arp-inspection-trust": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^enabled$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Owns port trust only. Trunks and ports with LLDP or CDP neighbors are refused. Admin arms the NX-OS scheduled checkpoint before writing and compares a full running configuration against the prediction plus a scoped read using the separate check credential. A failed write or readback leaves the safeguard in charge of verifying the return. Undo restores the previous configured attributes. Live firmware and hardware coverage has yet to be recorded.",
+  "measured": false
+}

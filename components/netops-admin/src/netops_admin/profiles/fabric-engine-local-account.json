@@ -1,0 +1,42 @@
+{
+  "platform": "fabric_engine",
+  "table": "local-account",
+  "versions": [
+    "9.3.1.0"
+  ],
+  "ops": [
+    "create"
+  ],
+  "key_pattern": "^[a-z][a-z0-9_-]{0,19}$",
+  "protected_keys": [
+    "ro",
+    "rw",
+    "rwa",
+    "l1",
+    "l2",
+    "l3",
+    "admin",
+    "priv",
+    "operator",
+    "security",
+    "auditor"
+  ],
+  "attributes": {
+    "role": {
+      "type": "text",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^ro$",
+      "max_length": 2
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The read-only user is stored outside running and startup configuration. Admin uses an explicit inverse and verifies the targeted table and SSH authentication refusal after removal.",
+  "measured": false,
+  "table_scoped_key": true
+}

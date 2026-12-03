@@ -65,13 +65,11 @@ carry `#` must not be at risk, and by construction it cannot be.
 | `fortios`, alias `fortinet` | `^([^#$\n]+ [#$] )` |
 | `exos`, alias `extreme_exos` | the same |
 | `fortiadc` | the same, no alias |
+| `fabric_engine`, aliases `extreme_fabric_engine`, `fabric engine`, `voss`, `vsp` | ACLI `hostname:slot>`, `hostname:slot#` and recognized config prompts |
 | everything else | no-op, the text is returned unchanged |
 
-The two spellings are the two vocabularies of the family: the auditor names platforms `fortios` and
-`exos`, the helper catalogue names the same devices `fortinet` and `extreme_exos`. `ALIASES` maps the
-second spelling onto the first so a caller can pass whichever name it already holds, and
-`prefix(platform)` answers `None` for anything the table does not name - including a value that is not
-a string.
+Core normalizes the shared platform aliases before selecting the prompt. `prefix(platform)` returns
+`None` if that platform has no prompt cleaner.
 
 ## Who cleans what
 

@@ -291,10 +291,10 @@ class Sandbox:
                 return guarded
             return factory
 
-        def creating(label):
+        def creating(label, destination_fd):
             def factory(original):
                 def guarded(src, dst, *args, **kwargs):
-                    sandbox.target(label, dst, kwargs.get("dir_fd"), special_follow=False, follow=False)
+                    sandbox.target(label, dst, kwargs.get(destination_fd), special_follow=False, follow=False)
                     return original(src, dst, *args, **kwargs)
                 return guarded
             return factory
@@ -415,8 +415,8 @@ class Sandbox:
         self._patch(os, "open", os_opener)
         for name in ("replace", "rename"):
             self._patch(os, name, moving("os." + name))
-        for name in ("link", "symlink"):
-            self._patch(os, name, creating("os." + name))
+        self._patch(os, "link", creating("os.link", "dst_dir_fd"))
+        self._patch(os, "symlink", creating("os.symlink", "dir_fd"))
         for name in ("unlink", "remove", "rmdir"):
             self._patch(os, name, removing("os." + name))
         for name in ("mkdir", "mkfifo", "mknod"):

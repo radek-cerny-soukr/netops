@@ -1,0 +1,9 @@
+Session 1
+---------
+Type : Local Session
+Source Ports :
+Both : Gi4/0/2
+Destination Ports : Gi4/0/3
+Encapsulation : Native
+Ingress : Enabled, default VLAN = 5
+Ingress encap : DOT1Q

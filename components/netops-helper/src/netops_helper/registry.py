@@ -46,6 +46,7 @@ def multi_target_command_cap(tool: str, platform: str) -> int:
 DISK_TOOLS = frozenset({"history_changes", "config_drift", "client_inventory"})
 # Single-target configuration tools and the existing tool whose authorization they reuse.
 CONFIGURATION_TOOLS = {"config_backup": "config_read", "config_drift": "config_diff"}
+SNMP_TOOLS = frozenset({"snmp_get", "snmp_walk"})
 PACKAGES = {
     "history_capture": history, "history_changes": history,
     "config_backup": backup, "config_drift": backup,
@@ -55,7 +56,7 @@ NEW_TOOLS = frozenset(PACKAGES)
 # Store-backed multi-target tools: the proxy plans and authorizes every selected target, the server reads the store.
 DISK_SELECTION_TOOLS = frozenset({"history_changes", "client_inventory"})
 # Tools whose public input schema refuses undeclared properties in the proxy and in the gateway worker.
-STRICT_SCHEMA_TOOLS = frozenset({"network_overview", "switch_read", *NEW_TOOLS})
+STRICT_SCHEMA_TOOLS = frozenset({"network_overview", "switch_read", "snmp_walk", *NEW_TOOLS})
 # Tools that report progress per processed target or device read.
 PROGRESS_TOOLS = frozenset({"network_overview", "history_capture", "topology"})
 # Calls that may run for minutes: device-wide configuration captures.

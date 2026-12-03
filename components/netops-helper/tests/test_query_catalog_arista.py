@@ -17,6 +17,9 @@ from netops_helper.query_catalog.arista import QUERIES  # noqa: E402
 EXPECTED = {
     "version": ("show version", {}, False), "clock": ("show clock", {}, False),
     "hostname": ("show hostname", {}, False), "inventory": ("show inventory", {}, False),
+    "chassis_modules": ("show module", {}, True),
+    "supervisor_redundancy": ("show redundancy status", {}, False),
+    "supervisor_file_replication": ("show redundancy file-replication", {}, False),
     "environment": ("show system environment all", {}, False),
     "interfaces": ("show interfaces status", {}, True),
     "ip_interfaces": ("show ip interface brief", {}, True),

@@ -1,0 +1,102 @@
+{
+  "platform": "fortiadc",
+  "table": "load-balance virtual-server/rollout",
+  "versions": [
+    "7.6.7 build0676"
+  ],
+  "exact_versions": true,
+  "table_scoped_key": true,
+  "ops": [
+    "create",
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+  "protected_keys": [],
+  "attributes": {
+    "type": {
+      "type": "text",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^(l4-load-balance|l7-load-balance)$",
+      "max_length": 15,
+      "default": "l4-load-balance",
+      "undo_to_default": true
+    },
+    "interface": {
+      "type": "text",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+      "max_length": 63
+    },
+    "ip": {
+      "type": "ipv4-address",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "port": {
+      "type": "integer",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "minimum": 1,
+      "maximum": 65535,
+      "default": "80",
+      "undo_to_default": true
+    },
+    "load-balance-profile": {
+      "type": "text",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+      "max_length": 63
+    },
+    "load-balance-method": {
+      "type": "text",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+      "max_length": 63
+    },
+    "load-balance-pool": {
+      "type": "text",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+      "max_length": 63
+    },
+    "status": {
+      "type": "text",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^(enable|disable|maintain)$",
+      "max_length": 8,
+      "default": "enable",
+      "undo_to_default": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin verifies the result with a separate check account and uses a compensating inverse on failure.",
+  "measured": false,
+  "undo_ops": [
+    "delete"
+  ]
+}

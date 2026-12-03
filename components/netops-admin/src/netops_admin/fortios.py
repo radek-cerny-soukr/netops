@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 from netops_auditor import l1_fortios
 
-from netops_admin import fortios_tables
+from netops_admin import fortios_tab_wifi, fortios_tables, fortios_write_scope
 from netops_admin.config import NAT_TABLES
 from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_SCOPE_UNSUPPORTED,
                                  SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable)
@@ -24,7 +24,7 @@ VIP_GROUP_TABLE = "firewall vipgrp"
 ISDB_TABLE = "firewall internet-service-name"
 
 HEADER = re.compile(
-    r"^#config-version=(?P<model>[A-Z0-9]+)-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-FW-build(?P<build>[0-9]+)"
+    r"^#config-version=(?P<model>[A-Z0-9]+(?:-[A-Z0-9]+)*)-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-FW-build(?P<build>[0-9]+)"
     r"-[0-9]+:opmode=[0-9]+:vdom=(?P<vdom>[0-9]+)"
 )
 MANAGED_SWITCH = "switch-controller managed-switch"
@@ -68,6 +68,9 @@ ORIGINAL_NESTED = tuple(NESTED)
 # its hooks come from the registry, fortios_tables)
 IP_RANGE_TABLE = "system dhcp server/ip-range"
 NESTED[IP_RANGE_TABLE] = ("system dhcp server", "ip-range")
+# the entries of a URL filter table, keyed "<table id>:<entry id>" (1.0.16, fortios_tab_webfilter)
+URL_ENTRIES_TABLE = "webfilter urlfilter/entries"
+NESTED[URL_ENTRIES_TABLE] = ("webfilter urlfilter", "entries")
 MAC_TEXT = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
 
 
@@ -286,7 +289,8 @@ def _repetitions(text: str) -> dict:
 
 
 class Snapshot:
-    def __init__(self, text: str, firmware: str | None = None):
+    def __init__(self, text: str, firmware: str | None = None, *, vdom=None):
+        self.vdom = vdom
         first = text.lstrip("﻿").split("\n", 1)[0].strip()
         match = HEADER.match(first)
         if match is None:
@@ -295,11 +299,16 @@ class Snapshot:
         self.firmware = "%s build%s" % (match["version"], match["build"])
         model = match["model"]
         self.model_code = model
-        self.model = "FortiGate-" + model[3:] if model.startswith("FGT") else None
+        self.model = ("FortiGate-" + model[3:] if model.startswith("FGT") else
+                      "FortiGate-" + model[2:] if model.startswith("FGVM") else None)
         if firmware is not None and firmware != self.firmware:
             raise SnapshotRejected(["snapshot firmware %r differs from the expected %r" % (self.firmware, firmware)],
                                    SNAPSHOT_FIRMWARE_MISMATCH)
-        if match["vdom"] != "0":
+        if vdom is not None:
+            if match["vdom"] == "0":
+                raise fortios_write_scope.refuse("the FortiOS snapshot does not have VDOMs enabled")
+            text = fortios_write_scope.project(text, vdom)
+        elif match["vdom"] != "0":
             raise SnapshotRejected(["snapshot has VDOMs enabled; only single-VDOM configurations are evaluated"],
                                    SNAPSHOT_SCOPE_UNSUPPORTED)
         self.root = parse_snapshot(text)
@@ -339,8 +348,9 @@ class Snapshot:
             parent_table, child_table = NESTED[table]
             parents = self.root.section(parent_table)
             if parents is None:
-                # a FortiGate without any DNS zone omits the section; the prechecks then name the missing zone
-                return {} if table == DNS_TABLE else None
+                # a FortiGate without any DNS zone omits the section; the prechecks then name the missing zone (so does
+                # the whole show of 7.6.8 without any URL filter table: the prechecks name the missing table)
+                return {} if table in (DNS_TABLE, URL_ENTRIES_TABLE) else None
             result = {}
             for pid, parent in parents.entries.items():
                 section = parent.section(child_table)
@@ -368,6 +378,12 @@ class Snapshot:
         unsupported = ["%s: a list item holds whitespace" % name for name in lists
                        if name in entry.attrs and _list_has_unsupported_whitespace(entry, name, entry.attrs[name].values)]
         registered = fortios_tables.hooks(entry.path[0]) if len(entry.path) == 2 else None
+        if len(entry.path) == 3:
+            # a table nested in a registered singleton (system sdwan/health-check) names its own child sections
+            nested = fortios_tables.hooks("/".join(entry.path[:2]))
+            parent = fortios_tables.hooks(entry.path[0])
+            if nested is not None and parent is not None and parent.kind == "singleton":
+                registered = nested
         children = set(entry.sub) - set(registered.child_sections if registered is not None else ())
         if entry.path == ("system ntp",):
             from netops_admin import fortios_tab_ntp
@@ -375,12 +391,28 @@ class Snapshot:
             attributes = fortios_tab_ntp.manage_singleton(_shown_attributes(entry))
         else:
             attributes = _shown_attributes(entry)
+        if entry.path[:1] == ("system snmp community",) and len(entry.path) == 2:
+            from netops_admin.fortios_tab_snmp import community_attributes
+
+            attributes = community_attributes(entry)
+        if entry.path[:1] == ("system api-user",) and len(entry.path) == 2:
+            from netops_admin.fortios_tab_admin import api_state
+
+            attributes = api_state(entry)
         if children or entry.entries:
             unsupported.append("nested configuration")
-        unsupported.extend("unset %s" % name for name, attr in entry.attrs.items() if attr.unset)
+        unsupported.extend("unset %s" % name for name, attr in entry.attrs.items()
+                           if attr.unset and not service_unset_shown(entry, name))
         if self._repeated is None:
             self._repeated = _repetitions(self._text)
         unsupported.extend(self._repeated.get(entry.path, ()))
+        if entry.path[:1] in ((fortios_tab_wifi.WTP,), (fortios_tab_wifi.WTP_PROFILE,)):
+            repeated = [name for path, names in self._repeated.items()
+                        if path[:len(entry.path)] == entry.path for name in names]
+            return fortios_tab_wifi.ap_state(entry), repeated
+        if entry.path[:1] == ("system api-user",) and len(entry.path) == 2:
+            unsupported.extend(item for path, repeated in self._repeated.items()
+                               if len(path) > 2 and path[:2] == entry.path for item in repeated)
         if registered is not None and registered.managed_attrs:
             values = _shown_attributes(entry)
             names = fortios_tables.managed_names(registered, values)
@@ -424,17 +456,27 @@ class Snapshot:
 
     def rest_digest(self, table: str, key: str, safeguard_id=None, *,
                     include_empty_group=False, omit_empty_policy=False, switch_port_g18=False,
-                    ignore_uuid=frozenset(), batch=False, singleton_names=frozenset(), tag_key=None) -> str:
+                    ignore_uuid=frozenset(), batch=False, singleton_names=frozenset(), tag_key=None,
+                    renamed=False, community_scope=False) -> str:
+        """The digest of the configuration outside the planned object. renamed (FOS-P08): key is the name of a renamed firewall address on one side of the plan; the references
+        a rename carries over (RENAME_REFERENCES) hold a placeholder for that name, so the rest before the rename under
+        the old name equals the rest after it under the new name only when every reference moved and nothing else
+        changed."""
+        moved = {table: names for table, names in RENAME_REFERENCES} if renamed else {}
         own_names = safeguard_names(safeguard_id) if safeguard_id else {}
         target = (table, key)
         registered = fortios_tables.hooks(table)
+        if table == "system snmp community" and not community_scope:
+            registered = None
         # the section of a singleton stays in the digest without the attributes of the plan state
         singleton = (table,) if registered is not None and registered.kind == "singleton" else None
         # the child sections of a registered object (DHCP ranges and reservations of a server) are not
         # part of its state, so they stay in the digest of the rest
+        wtp_config = table in (fortios_tab_wifi.WTP, fortios_tab_wifi.WTP_PROFILE)
         object_table = (registered is not None and registered.kind == "object"
-                        and (not registered.managed_attrs or tag_key is not None))
-        kept = registered.child_sections if object_table else ()
+                        and (not registered.managed_attrs or tag_key is not None or wtp_config))
+        # The API user's trusted host is part of the managed object state.
+        kept = registered.child_sections if object_table and table != "system api-user" else ()
         singleton_child = None
         if registered is not None and registered.parent is not None:
             parent_table, section = registered.parent
@@ -442,6 +484,8 @@ class Snapshot:
             if parent_hooks is not None and parent_hooks.kind == "singleton":
                 singleton_child = (parent_table, section)
                 target = (*singleton_child, split_nested(table, key)[1])
+                # the child sections of the target (the config sla of an SD-WAN health check) stay in the rest
+                kept = registered.child_sections
         managed = registered.managed_attrs if object_table else ()
         if table in NESTED:
             parent, child = split_nested(table, key)
@@ -458,7 +502,13 @@ class Snapshot:
         def canonical(node):
             attrs = {}
             for name, attr in sorted(node.attrs.items()):
+                if (community_scope and node.path[:3] == (*target, "hosts")
+                        and len(node.path) == 4 and name == "host-type"):
+                    continue
                 if managed and node.path == target and fortios_tables.managed_names(registered, (name,)):
+                    continue
+                if (table == fortios_tab_wifi.WTP_PROFILE and name == "vaps" and node.path[:-1] == target
+                        and node.path[-1] in fortios_tab_wifi.RADIOS):
                     continue
                 if port_target and node.path == target and name in port_fields:
                     continue
@@ -468,6 +518,8 @@ class Snapshot:
                     # the identity the device gave an object created by an earlier step of the batch
                     continue
                 values = list(attr.values)
+                if len(node.path) == 2 and name in moved.get(node.path[0], ()):
+                    values = [RENAME_PLACEHOLDER if item.casefold() == key.casefold() else item for item in values]
                 volatile = ((node.path[:1] == ("vpn certificate local",) and name in ("password", "private-key"))
                             or (node.path[:1] == ("wireless-controller vap",) and name == "sae-password"))
                 if volatile and len(values) == 2 and values[0] == "ENC":
@@ -521,8 +573,8 @@ class Snapshot:
         return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
-def load(text: str, firmware: str | None) -> Snapshot:
-    return Snapshot(text, firmware)
+def load(text: str, firmware: str | None, *, vdom=None) -> Snapshot:
+    return Snapshot(text, firmware, vdom=vdom)
 
 
 def absent(snapshot, table: str, key: str) -> list:
@@ -635,6 +687,14 @@ def _value(profile, name: str, value: str) -> str:
         return _quoted(value)
     if profile.table in SWITCH_PORT_TABLES and name in SWITCH_OPTIONS:
         return value
+    if profile.table == SERVICE_TABLE and name in SERVICE_PORTS:
+        # each range quoted on its own: FortiOS 7.6.8 keeps only the first range of one quoted "80 443"
+        return " ".join(_quoted(item) for item in value.split(" "))
+    if profile.table == SERVICE_TABLE and name == "protocol":
+        return value
+    if profile.table == INTERFACE_TABLE and name == "allowaccess":
+        # one quoted word per access type, like the port ranges of a custom service
+        return " ".join(_quoted(item) for item in value.split(" "))
     if profile.attributes[name].type in LIST_TYPES:
         return " ".join(_quoted(item) for item in list_items(profile.attributes[name], value, profile.platform))
     if profile.attributes[name].type == "text":
@@ -681,6 +741,79 @@ def _registered_render(profile, op, key, assign, remove):
 # "<name> address" (type interface-subnet) that blocks the delete of the VLAN (-23, used by 1 entry). Created with
 # role undefined, the VLAN has no such address, show omits the role and the delete succeeds.
 INTERFACE_CREATE_FIXED = {"role": "undefined"}
+# FOS-15, measured on the same build (2026-12-02): roles dmz and wan create no address; a change of the role of a VLAN
+# away from undefined drops "device-identification enable" from show, and the way back restores it exactly only in two
+# edits: "set role undefined", then "set device-identification enable" with "unset device-user-identification" (in
+# one edit with the role FortiOS drops it again). Role lan creates "<name> address" (interface-subnet), which no other
+# role nor unset role removes and which blocks the delete of the VLAN (-23): Admin never sets role lan.
+INTERFACE_ROLES = ("undefined", "dmz", "wan")
+ROLE_LAN = "lan"
+IDENTIFICATION = "device-identification"
+ROLE_ISOLATED = ("alias", "description", "status")
+
+
+def interface_create_after(changes: dict, after: dict) -> None:
+    """A VLAN is created with role undefined; FortiOS shows it with device-identification enable (measured), which
+    Admin never writes itself. A recreation (undo of a delete) names the device-identification the VLAN showed."""
+    role = changes.get("role") or "undefined"
+    if role != "undefined":
+        raise Rejected(["a VLAN is created with role undefined; change its role with a separate update (role %s)"
+                        % role])
+    if changes.get(IDENTIFICATION) not in (None, "enable"):
+        raise Rejected(["device-identification follows the role of the interface and is not written by Admin"])
+    after.pop("role", None)
+    after[IDENTIFICATION] = "enable"
+
+
+def interface_delete_prechecks(key: str, before: dict) -> None:
+    """The inverse of a delete recreates the VLAN with role undefined (INTERFACE_CREATE_FIXED, interface_create_after),
+    so a VLAN with another role (dmz, wan after a role change, lan with its "<name> address") would come back with
+    a different role and its undo would be refused: such a delete is refused before any write. The way is to return
+    its role to undefined first (the undo of the role change or an update role undefined), then delete it."""
+    role = (before or {}).get("role", "undefined")
+    if role != "undefined":
+        raise Rejected(["interface %s has role %s: the inverse of a delete recreates a VLAN with role undefined only;"
+                        " return its role to undefined first (undo of the role change or update role undefined),"
+                        " then delete it" % (key, role)], reason_codes=["fortios_interface_role_delete_refused"])
+
+
+def interface_role_after(key: str, before: dict, after: dict, changes: dict, undo) -> None:
+    """The predicted state of a role change (FOS-15). Only the role of a VLAN changes, between undefined, dmz and wan;
+    a change away from undefined drops device-identification (measured), and only the undo that returns the role to
+    undefined writes device-identification enable again. An interface with role lan keeps it and changes only alias,
+    description and status."""
+    old, new = before.get("role", "undefined"), after.get("role", "undefined")
+    if ROLE_LAN in (old, new):
+        if new != old:
+            raise Rejected(["role lan makes FortiOS create the firewall address \"%s address\" (interface-subnet), which"
+                            " no later role removes and which blocks the delete of the VLAN (-23); Admin never sets"
+                            " or leaves role lan" % key])
+        if set(changes) - set(ROLE_ISOLATED):
+            raise Rejected(["interface %s has role lan; Admin changes only its alias, description and status" % key])
+    if IDENTIFICATION in changes and not (undo and old != "undefined" and new == "undefined"):
+        raise Rejected(["device-identification follows the role of the interface; Admin writes it only when an undo"
+                        " returns the role to undefined"])
+    if new == old:
+        return
+    if not (before.get("interface") and before.get("vlanid")):
+        raise Rejected(["Admin changes the role of a VLAN interface only"])
+    if old == "undefined":
+        after.pop(IDENTIFICATION, None)
+    elif IDENTIFICATION not in changes:
+        after.pop(IDENTIFICATION, None)
+
+
+def _interface_role_lines(assign: dict, remove) -> tuple:
+    """The role first and on its own edit: an explicit role undefined instead of unset role (a VLAN would inherit
+    the role of its parent), never an unset of device-identification (the role change drops it), and the restored
+    device-identification in a following edit."""
+    assign, remove = dict(assign), set(remove)
+    if "role" in remove:
+        remove.discard("role")
+        assign["role"] = "undefined"
+    remove.discard(IDENTIFICATION)
+    identification = assign.pop(IDENTIFICATION, None)
+    return assign, remove, identification
 
 POLICY_CONTROLS = ("action", "srcintf", "dstintf", "nat", "ippool", "utm-status", "internet-service")
 POLICY_OPTIONAL_TOGGLES = ("nat", "ippool", "utm-status", "internet-service")
@@ -688,7 +821,8 @@ VIP_CONTROLS = ("portforward",)
 
 
 def _write_order(table, names):
-    controls = POLICY_CONTROLS if table == POLICY_TABLE else VIP_CONTROLS if table == VIP_TABLE else ()
+    controls = (POLICY_CONTROLS if table == POLICY_TABLE else VIP_CONTROLS if table == VIP_TABLE
+                else SERVICE_CONTROLS if table == SERVICE_TABLE else ())
     return [*(name for name in controls if name in names), *sorted(set(names) - set(controls))]
 
 
@@ -700,6 +834,7 @@ def render_create(profile, key: str, attributes: dict) -> list:
     lines = prefix + ["    edit " + local_key]
     values = {name: _value(profile, name, value) for name, value in attributes.items()}
     if profile.table == INTERFACE_TABLE:
+        values.pop(IDENTIFICATION, None)  # FortiOS sets it on the create (measured)
         values.update((name, _quoted(value)) for name, value in INTERFACE_CREATE_FIXED.items())
     if profile.table == PHASE2_TABLE:
         # Establish the parent before setting any selector options, and PFS before the DH groups.
@@ -739,6 +874,11 @@ def render_update(profile, key: str, assign: dict, remove: list) -> list:
                 + ["    unset %s" % name for name in sorted(remove)] + ["end"])
     prefix, local_key, suffix = _context(profile, key)
     lines = prefix + ["    edit " + local_key]
+    identification = None
+    if profile.table == INTERFACE_TABLE and ({"role", IDENTIFICATION} & (set(assign) | set(remove))):
+        assign, remove, identification = _interface_role_lines(assign, remove)
+        if "role" in assign:
+            lines += ["        set role %s" % _quoted(assign.pop("role")), "    next", "    edit " + local_key]
     # Restoring these defaults is an unset before changing the surrounding CLI context.
     defaults = POLICY_OPTIONAL_TOGGLES if profile.table == POLICY_TABLE else ("protocol",) if profile.table == VIP_TABLE else ()
     resets = {name for name in defaults if name in assign and assign[name] == profile.attributes[name].default}
@@ -770,6 +910,11 @@ def render_update(profile, key: str, assign: dict, remove: list) -> list:
         lines.append("        unset %s" % name)
     if profile.table == SWITCH_PORT and wildcard == "enable":
         lines.append("        set allowed-vlans-all enable")
+    if identification is not None:
+        lines += ["        set %s %s" % (IDENTIFICATION, identification), "        unset device-user-identification"]
+    if lines[-1] == "    edit " + local_key:
+        lines.pop()  # the role alone
+        return lines + suffix
     return lines + ["    next"] + suffix
 
 
@@ -903,6 +1048,16 @@ def ipsec_recovery_commands(before):
 
 SERVICE_TABLE = "firewall service custom"
 SERVICE_PORTS = ("tcp-portrange", "udp-portrange")
+SERVICE_DEFAULT_PROTOCOL = "TCP/UDP/UDP-Lite/SCTP"
+# the attributes each protocol of the profile takes (measured on FortiGate-60F 7.6.8 build3744): ICMP prints
+# "unset icmptype"/"unset icmpcode" while they are empty, IP omits protocol-number 0 (any protocol)
+SERVICE_FIELDS = {SERVICE_DEFAULT_PROTOCOL: SERVICE_PORTS, "ICMP": ("icmptype", "icmpcode"),
+                  "IP": ("protocol-number",)}
+SERVICE_CONTROLS = ("protocol",)
+SERVICE_MAX_RANGES = 16
+# ICMP, IP and more than one port range per protocol were measured on this build only (1.0.16); the REST inverse
+# of these shapes (webhook safeguard from 8.0.1) is not verified
+SERVICE_SHAPES_FIRMWARE = "7.6.8 build3744"
 PORT_RANGE = re.compile(r"([0-9]{1,5})(?:-([0-9]{1,5}))?")
 
 
@@ -921,23 +1076,79 @@ def _port_range(value: str) -> bool:
     return True
 
 
+def _port_ranges(value: str) -> bool:
+    """One or more port ranges separated by single spaces, as FortiOS prints them (set tcp-portrange 80 443)."""
+    items = value.split(" ")
+    return 1 <= len(items) <= SERVICE_MAX_RANGES and all(_port_range(item) for item in items)
+
+
+def _service_set(state, name) -> bool:
+    value = (state or {}).get(name)
+    return value not in (None, "") and not (name == "protocol-number" and value == "0")
+
+
+def service_unset_shown(entry, name) -> bool:
+    """FortiOS 7.6.8 shows the empty type and code of an ICMP custom service as "unset icmptype"/"unset icmpcode"
+    (measured); these lines are the absent attribute, not configuration outside the profile."""
+    return (entry.path[:1] == (SERVICE_TABLE,) and name in SERVICE_FIELDS["ICMP"]
+            and entry.value("protocol") == "ICMP")
+
+
+def service_shape(state) -> bool:
+    """True for a service the 1.0.16 profile added: protocol ICMP or IP, or more than one range of a protocol."""
+    state = state or {}
+    return (state.get("protocol", SERVICE_DEFAULT_PROTOCOL) != SERVICE_DEFAULT_PROTOCOL
+            or any(" " in (state.get(name) or "") for name in SERVICE_PORTS)
+            or any(_service_set(state, name) for name in ("icmptype", "icmpcode", "protocol-number")))
+
+
+def _service_state(entry) -> dict:
+    names = ("protocol", *(name for fields in SERVICE_FIELDS.values() for name in fields))
+    return {name: entry.value(name) for name in names if entry.value(name) is not None}
+
+
 def service_prechecks(snapshot, key: str, after) -> list:
     reasons = []
-    states = [] if after is None else [after]
     entry = (snapshot.entries(SERVICE_TABLE) or {}).get(key)
-    if entry is not None:
-        states.append({name: entry.value(name) for name in SERVICE_PORTS if entry.value(name) is not None})
-    if after is not None and not any(after.get(name) for name in SERVICE_PORTS):
-        reasons.append("a TCP/UDP/SCTP service needs tcp-portrange or udp-portrange")
+    states = [state for state in (after, None if entry is None else _service_state(entry)) if state is not None]
+    for state in states:
+        protocol = state.get("protocol", SERVICE_DEFAULT_PROTOCOL)
+        if protocol not in SERVICE_FIELDS:
+            reason = "protocol %s is outside the profile (%s)" % (protocol, ", ".join(SERVICE_FIELDS))
+            if reason not in reasons:
+                reasons.append(reason)
+    if after is not None and after.get("protocol", SERVICE_DEFAULT_PROTOCOL) in SERVICE_FIELDS:
+        protocol = after.get("protocol", SERVICE_DEFAULT_PROTOCOL)
+        foreign = sorted(name for fields in SERVICE_FIELDS.values() for name in fields
+                         if name not in SERVICE_FIELDS[protocol] and _service_set(after, name))
+        if foreign:
+            reasons.append("a service with protocol %s does not take %s" % (protocol, ", ".join(foreign)))
+        if protocol == SERVICE_DEFAULT_PROTOCOL and not any(after.get(name) for name in SERVICE_PORTS):
+            reasons.append("a TCP/UDP/SCTP service needs tcp-portrange or udp-portrange")
+        if protocol == "ICMP" and _service_set(after, "icmpcode") and not _service_set(after, "icmptype"):
+            reasons.append("icmpcode needs icmptype")
     for state in states:
         for name in SERVICE_PORTS:
             value = state.get(name)
-            if value is not None and not _port_range(value):
-                reason = ("%s %r is not one port range low[-high][:low[-high]] with ports 1-65535 and low <= high"
-                          % (name, value))
+            if value is not None and not _port_ranges(value):
+                reason = ("%s %r is not one port range low[-high][:low[-high]] or up to %d of them separated by"
+                          " single spaces, with ports 1-65535 and low <= high" % (name, value, SERVICE_MAX_RANGES))
                 if reason not in reasons:
                     reasons.append(reason)
     return reasons
+
+
+def service_support(profile, firmware, before, after) -> dict:
+    """The tested status of a custom service plan: a shape added in 1.0.16 counts as tested on its measured build only.
+    From 8.0.1 the change is returned through the REST API (webhook safeguard), whose inverse of these shapes is not
+    verified: such a plan is refused before any write."""
+    new_shape = any(service_shape(state) for state in (before, after) if state is not None)
+    if new_shape and webhook_firmware(firmware):
+        raise Rejected(["the webhook safeguard of FortiOS %s cannot return a custom service with protocol ICMP or IP"
+                        " or with more than one port range: its REST inverse is not verified (technical limit, not an"
+                        " untested version)" % firmware], reason_codes=[NO_REST_INVERSE])
+    measured = replace(profile, versions=(SERVICE_SHAPES_FIRMWARE,)) if new_shape else profile
+    return firmware_support(measured, firmware)
 
 
 def protected_interfaces(snapshot, protected) -> set:
@@ -1168,10 +1379,162 @@ def predict_interface_subnet(snapshot, key, state) -> None:
     state["subnet"] = _interface_subnet(snapshot, name)
 
 
-def address_support(profile, firmware, op, before, after) -> dict:
+ADDRESS_POLICY_FIELDS = ("srcaddr", "dstaddr")
+
+
+def policy_only_references(snapshot, key: str) -> bool:
+    """True when the address is referenced only as a member of address groups and in srcaddr/dstaddr of firewall
+    policies, and each group that holds it (directly or through another group) is referenced the same way only. Any
+    other reference (a VIP, a route, a local-in policy, SD-WAN, ...) keeps the subnet of a referenced address fixed."""
+    holders = containing_groups(snapshot.entries(GROUP_TABLE), key)
+    for table, name in ((ADDRESS_TABLE, key), *((GROUP_TABLE, group) for group in sorted(holders))):
+        for reference in snapshot.references(table, name):
+            path, _, attribute = reference.rpartition(": ")
+            parts = path.split(" / ")
+            allowed = (len(parts) == 2 and ((parts[0] == GROUP_TABLE and attribute == "member")
+                                            or (parts[0] == POLICY_TABLE and attribute in ADDRESS_POLICY_FIELDS)))
+            if not allowed:
+                return False
+    return True
+
+
+def referenced_subnet_change(snapshot, profile, op, key, before, after) -> bool:
+    """A subnet change of an address that policies or address groups use (FOS-P08)."""
+    return (profile.table == ADDRESS_TABLE and op == "update" and before is not None and after is not None
+            and before.get("subnet") != after.get("subnet") and bool(snapshot.references(ADDRESS_TABLE, key)))
+
+
+# FOS-P08 rename: an update of a firewall address whose only change is the attribute "name". Measured on FortiGate-60F
+# 7.6.8 build3744 (2026-12-02): "rename "a" to "b"" in config firewall address moves the member of an address group and
+# the srcaddr/dstaddr of a firewall policy to the new name in one step, keeps the uuid of the address, and the reverse
+# rename returns the configuration exactly; a name an address group holds fails with -163 (node_check_object fail), the
+# name of an existing address asks "this operation will overwrite the entry! (y/n)". Admin refuses both before any write.
+RENAME = "name"
+RENAME_PLACEHOLDER = "\x00address"
+# the references a rename carries over, as measured: the members of address groups and srcaddr/dstaddr of policies
+RENAME_REFERENCES = ((GROUP_TABLE, ("member",)), ("firewall policy", ADDRESS_POLICY_FIELDS))
+
+
+def rename_request(profile, op, changes) -> bool:
+    """A request that renames a firewall address (FOS-P08); a name next to other changes or on create/delete is
+    refused."""
+    if profile.platform != "fortios" or profile.table != ADDRESS_TABLE or RENAME not in (changes or {}):
+        return False
+    if op != "update":
+        raise Rejected(["a firewall address is named by its key; %s takes no name attribute" % op])
+    if set(changes) != {RENAME}:
+        raise Rejected(["a firewall address rename is a separate request: it changes only the name"])
+    return True
+
+
+def rename_plan(plan) -> bool:
+    """The stored plan renames a firewall address: both predicted states carry the name and the names differ."""
+    if not isinstance(plan, dict) or plan.get("platform") != "fortios" or plan.get("table") != ADDRESS_TABLE \
+            or plan.get("op") != "update":
+        return False
+    predicted = plan.get("predicted")
+    before, after = (predicted.get("before"), predicted.get("after")) if isinstance(predicted, dict) else (None, None)
+    return (isinstance(before, dict) and isinstance(after, dict) and RENAME in before and RENAME in after
+            and before[RENAME] != after[RENAME])
+
+
+def rename_state(state: dict, name: str, uuid) -> dict:
+    """The state of a renamed address: its profile attributes, its name and its uuid (the identity the rename keeps)."""
+    if uuid is None:
+        raise Rejected(["the firewall address has no readable uuid; a rename cannot prove it keeps the object"])
+    return {**state, RENAME: name, "uuid": uuid}
+
+
+def rename_prechecks(snapshot, key: str, new: str, protected) -> list:
+    """The refusals of a rename before any write: an invalid or equal name, a name of another object of the address
+    name space (address, address group, VIP, VIP group) or any other use of the name in the configuration, a
+    protected new name, and any reference the rename would not carry over as measured (anything but a group member
+    and srcaddr/dstaddr of a firewall policy), or one in a protected policy or group."""
+    reasons = []
+    if new == key:
+        return ["the new name equals the current name"]
+    if new.casefold() == key.casefold():
+        return ["the new name differs from the current one only in letter case; rename it in two steps"]
+    if new.casefold().startswith("netops-enroll-"):
+        return ["the enrollment object namespace is reserved"]
+    guarded = {name.casefold() for name in (protected or {}).get(ADDRESS_TABLE, ())}
+    if new.casefold() in guarded:
+        reasons.append("the new name %r is protected" % new)
+    if snapshot.in_use(new, ADDRESS_TABLE):
+        reasons.append("name %r is already used in the configuration (an address, address group, VIP or a reference);"
+                       " FortiOS would refuse it or ask to overwrite the entry" % new)
+    allowed = dict(RENAME_REFERENCES)
+    guarded_policies = {str(item) for item in (protected or {}).get(POLICY_TABLE, ())}
+    guarded_groups = {name.casefold() for name in (protected or {}).get(GROUP_TABLE, ())}
+    for reference in snapshot.references(ADDRESS_TABLE, key):
+        path, _, attribute = reference.rpartition(": ")
+        parts = path.split(" / ")
+        if len(parts) != 2 or attribute not in allowed.get(parts[0], ()):
+            reasons.append("the address is referenced by %s, which a rename does not carry over as measured"
+                           % reference)
+        elif parts[0] == POLICY_TABLE and parts[1] in guarded_policies:
+            reasons.append("the address is used by the protected firewall policy %s" % parts[1])
+        elif parts[0] == GROUP_TABLE and parts[1].casefold() in guarded_groups:
+            reasons.append("the address is a member of the protected address group %s" % parts[1])
+    return reasons
+
+
+def predict_rename(tree, old: str, new: str) -> None:
+    """The parsed configuration after a rename: the address under its new name in its place, and the references it
+    carries over (RENAME_REFERENCES) renamed in their place, as measured."""
+    section = tree.section(ADDRESS_TABLE)
+    entry = section.entries[old]
+    entry.path = (ADDRESS_TABLE, new)
+    section.entries = {new if name == old else name: node for name, node in section.entries.items()}
+    folded = old.casefold()
+    for table, attributes in RENAME_REFERENCES:
+        for node in (tree.section(table).entries.values() if tree.section(table) is not None else ()):
+            for attribute in attributes:
+                attr = node.attrs.get(attribute)
+                if attr is not None and any(item.casefold() == folded for item in attr.values):
+                    node.attrs[attribute] = replace(attr, values=tuple(new if item.casefold() == folded else item
+                                                                       for item in attr.values))
+
+
+def render_rename(old: str, new: str) -> list:
+    return ["config " + ADDRESS_TABLE, "    rename %s to %s" % (_quoted(old), _quoted(new)), "end"]
+
+
+def rename_support(profile, firmware) -> dict:
+    """A rename is measured on FortiOS 7.6.8 build3744 only; any other build is untested (never refused for it)."""
+    return firmware_support(replace(profile, versions=(G21_FIRMWARE,)), firmware)
+
+
+def rename_references(snapshot, name: str) -> list:
+    """The references a rename carries over, as "table / id: attribute" (the readback shows them under the new name)."""
+    return [reference for reference in snapshot.references(ADDRESS_TABLE, name)
+            if reference.rpartition(": ")[0].split(" / ")[0] in dict(RENAME_REFERENCES)]
+
+
+def address_policy_impact(snapshot, profile, op, key, before, after, protected, impact, undo, firmware) -> list:
+    """The policy rules of a subnet change of a referenced address: a protected policy that uses the address (directly
+    or through an address group) refuses the change, an active one needs endpoint_impact naming the address. From
+    8.0.1 the change would be returned through the REST API, which is not verified for it: refused before any write."""
+    if not referenced_subnet_change(snapshot, profile, op, key, before, after):
+        return []
+    if webhook_firmware(firmware):
+        raise Rejected(["the webhook safeguard of FortiOS %s cannot return a subnet change of a referenced address: its"
+                        " REST inverse is not verified (technical limit, not an untested version)" % firmware],
+                       reason_codes=[NO_REST_INVERSE])
+    guarded, active = group_policy_use(snapshot, key, protected)
+    if guarded:
+        return ["firewall address %s is used by the protected firewall policies %s" % (key, ", ".join(guarded))]
+    if active and impact != key and not undo:
+        raise Rejected(["firewall address %s is used by the active firewall policies %s: the subnet change alters the"
+                        " traffic they match; endpoint_impact naming the address is required"
+                        % (key, ", ".join(active))], reason_codes=["fortios_policy_impact_required"])
+    return []
+
+
+def address_support(profile, firmware, op, before, after, *, referenced_subnet=False) -> dict:
     if profile.table == ADDRESS_TABLE:
-        new_operation = any(state is not None and state.get("type", "ipmask") != "ipmask"
-                            for state in (before, after))
+        new_operation = referenced_subnet or any(state is not None and state.get("type", "ipmask") != "ipmask"
+                                                 for state in (before, after))
     else:
         new_operation = op != "update" or before.get("comment") != after.get("comment")
     measured_profile = replace(profile, versions=(G21_FIRMWARE,)) if new_operation else profile
@@ -1183,6 +1546,11 @@ ROUTE_TABLE = "router static"
 NETWORK_TABLES = (INTERFACE_TABLE, ROUTE_TABLE)
 # allowaccess beyond ping (https, ssh, http, telnet, fgfm, snmp, fabric, ...) marks a management interface
 UNMANAGED_ACCESS = ("ping",)
+# the access a VLAN interface of the profile may take (FOS-15): ping and SNMP polling. The exception holds only for a
+# VLAN the profile owns (role undefined on a parent off the management path) and only for its create, its delete and
+# a change of allowaccess alone; on every other interface, and for any other change, SNMP marks a management interface
+# Admin never changes, as it does in the management addresses of the NAT and VIP checks
+INTERFACE_PROFILE_ACCESS = ("ping", "snmp")
 SEQ_NUM_MAX = 4294967295
 
 
@@ -1194,6 +1562,27 @@ def _network(text):
         return ipaddress.IPv4Interface("%s/%s" % tuple(parts)).network
     except ValueError:
         return None
+
+
+def profile_vlan_access(interfaces, op, key, before, after, closure) -> bool:
+    """True when SNMP polling next to ping is the access of a VLAN the profile owns (FOS-15): a VLAN (parent interface
+    and vlanid) with role undefined whose parent is off the management path, and the change is its create, its delete
+    or a change of allowaccess alone. Any other interface with SNMP stays a management interface."""
+    if op == "create":
+        state = after or {}
+        parent, vlanid, role = state.get("interface"), state.get("vlanid"), "undefined"
+    else:
+        entry = interfaces.get(key)
+        if entry is None:
+            return False
+        parent, vlanid, role = entry.value("interface"), entry.value("vlanid"), entry.value("role", "undefined")
+        if op == "update":
+            changed = {name for name in set(before or {}) | set(after or {})
+                       if (before or {}).get(name) != (after or {}).get(name)}
+            if changed - {"allowaccess"}:
+                return False
+    return (bool(parent) and vlanid not in (None, "") and role == "undefined" and parent in interfaces
+            and parent.casefold() not in closure)
 
 
 def network_prechecks(snapshot, profile, op, key, before, after, protected) -> list:
@@ -1231,8 +1620,10 @@ def network_prechecks(snapshot, profile, op, key, before, after, protected) -> l
             if carried:
                 reasons.append("interface %s carries the protected interfaces %s; Admin never changes it"
                                % (key, ", ".join(carried)))
+        allowed = (INTERFACE_PROFILE_ACCESS if profile_vlan_access(interfaces, op, key, before, after, closure)
+                   else UNMANAGED_ACCESS)
         for side in (before, after):
-            access = set(str((side or {}).get("allowaccess", "")).split()) - set(UNMANAGED_ACCESS)
+            access = set(str((side or {}).get("allowaccess", "")).split()) - set(allowed)
             if access:
                 reasons.append("interface %s allows administrative access (%s); Admin never changes a management"
                                " interface" % (key, " ".join(sorted(access))))
@@ -1885,6 +2276,7 @@ ERROR_MARKERS = (
 QUERY_CLOCK = "get system status"
 QUERY_ADMINS = "show system admin"
 QUERY_STITCHES = "show system automation-stitch"
+BUILTIN_ADMIN_PROFILES = ("super_admin", "super_admin_readonly")
 
 
 def safeguard_names(change_id: str) -> dict:
@@ -1979,8 +2371,15 @@ def _answers_not_found(text: str) -> bool:
         return False
 
 
+def guard_entry_not_found(text: str) -> bool:
+    # FortiOS uses a different message for a missing object in the global CLI context.
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return bool(lines and lines[0] in (NOT_FOUND, "entry is not found in global table")
+                and lines[1:] in ([], ["Command fail. Return code -3"]))
+
+
 def _entry_absent(text: str, section: str, name: str) -> bool:
-    if _answers_not_found(text):
+    if _answers_not_found(text) or guard_entry_not_found(text):
         return True
     try:
         root = l1_fortios.parse(text)
@@ -2192,9 +2591,17 @@ def rest_inverse(profile, op: str, key: str, inverse: list, address: str) -> dic
         raise Rejected(["the webhook safeguard has no REST inverse for table %s" % profile.table],
                        reason_codes=["safeguard_no_rest_inverse"])
     assign, removed, move = {}, [], None
+    radio = None
     for line in inverse:
         tokens = l1_fortios.tokenize(line.strip())
-        if tokens[:1] == ["set"] and len(tokens) > 2:
+        if profile.table == fortios_tab_wifi.WTP_PROFILE:
+            if len(tokens) == 2 and tokens[0] == "config" and tokens[1] in fortios_tab_wifi.RADIOS:
+                radio = tokens[1]
+            elif radio and tokens[:2] in (["set", "vaps"], ["unset", "vaps"]):
+                assign[radio] = {"vaps": [{"name": name} for name in tokens[2:]]}
+            elif tokens == ["end"]:
+                radio = None
+        elif tokens[:1] == ["set"] and len(tokens) > 2:
             assign[tokens[1]] = _rest_value(profile, tokens[1], tokens[2:])
         elif tokens[:1] == ["unset"]:
             removed.append(tokens[1])
@@ -2206,6 +2613,8 @@ def rest_inverse(profile, op: str, key: str, inverse: list, address: str) -> dic
         parent, child_id = split_nested(profile.table, key)
         path = "%s/%s/%s" % (path, _percent(parent), NESTED[profile.table][1])
     item = path + "/" + _percent(child_id)
+    if profile.table == fortios_tab_wifi.WTP_PROFILE and (op != "update" or len(assign) != 1):
+        raise Rejected(["a WTP profile inverse must address one radio VAP list"])
     if op == "create":
         method, uri, body = "delete", item, None
     elif op == "move" and move is not None:
@@ -2381,8 +2790,8 @@ def visible_admins(text: str) -> list:
 
 
 def admin_fingerprint(text: str, snapshot_text=None, immutable_profiles=(), *, tag_key=None):
-    if immutable_profiles not in ((), ("super_admin",)):
-        raise Rejected(["only the documented immutable super_admin role may be omitted from a schema profile export"])
+    if immutable_profiles not in ((), ("super_admin",), BUILTIN_ADMIN_PROFILES):
+        raise Rejected(["only the built-in FortiOS administrator profiles may be omitted from a profile export"])
     table = _admin_table(text)
     from netops_admin import fortios_tab_admin
 
@@ -2410,13 +2819,17 @@ def admin_fingerprint(text: str, snapshot_text=None, immutable_profiles=(), *, t
         tree = parse_snapshot(snapshot_text)
         section = tree.section("system accprofile")
         names = {entry.value("accprofile") for entry in table.entries.values() if entry.value("accprofile")}
-        mutable = names - set(immutable_profiles)
+        omitted = names.intersection(immutable_profiles)
+        # Preserve the measured profile when a release includes it in the export.
+        if section is not None and "super_admin_readonly" in section.entries:
+            omitted.discard("super_admin_readonly")
+        mutable = names - omitted
         if mutable and (section is None or mutable - set(section.entries)):
             missing = sorted(mutable if section is None else mutable - set(section.entries))
             raise Rejected(["an administrator access profile is not visible in the snapshot: " + ", ".join(missing)])
         body = {"accounts": body, "profiles": {name: profile_state(section.entries[name]) for name in mutable}}
-        if names & set(immutable_profiles):
-            body["immutable_profiles"] = sorted(names & set(immutable_profiles))
+        if omitted:
+            body["immutable_profiles"] = sorted(omitted)
     accounts = hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
     if tag_key is None:
         return accounts
@@ -2602,6 +3015,14 @@ def shown_registered(text: str, table: str, key: str):
             raise Rejected(["the check account sees nested configuration in %s %s" % (table, key)])
     if any(attr.unset for attr in node.attrs.values()):
         raise Rejected(["the check account returned an unset attribute of %s" % table])
+    if table == "system snmp community":
+        from netops_admin.fortios_tab_snmp import community_attributes
+
+        return community_attributes(node)
+    if table == "system api-user":
+        from netops_admin.fortios_tab_admin import api_state
+
+        return api_state(node)
     return _shown_attributes(node)
 
 

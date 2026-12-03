@@ -1,0 +1,260 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "provisional": true,
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ],
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "table_scoped_key": true,
+  "table": "system sdwan/health-check",
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^-:[A-Za-z0-9_][A-Za-z0-9_ .-]{0,34}$",
+  "rollback_evidence": "The probe server of an SD-WAN health check (config system sdwan, config health-check, key -:<name>) is replaced by set server with one or two quoted host names or addresses under the cli-script safeguard; the inverse sets the servers shown before. The config sla entries of the health check stay unchanged and in the digest of the rest; the other attributes of the health check are compared unchanged. The check account reads show system sdwan. Refused before any write: a health check that probes the system DNS servers, an authentication password on the health check, and a health check that probes a member on the management path (each member it names, or every member when it names none or 0 while the SD-WAN is enabled), and the change of a health check that probes members of an enabled SD-WAN without endpoint_impact naming the key. Apply and undo ran under the cli-script safeguard on FortiOS 7.6.8; the safeguard firing (rollback) was not exercised for these tables, and from 8.0.1 they are refused before any write.",
+  "attributes": {
+    "server": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 160,
+      "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,61}[A-Za-z0-9])?|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*)( (?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,61}[A-Za-z0-9])?|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*))?$"
+    },
+    "protocol": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "interval": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "probe-timeout": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "recoverytime": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "system-dns": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "members": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "port": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "http-get": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "http-agent": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "http-match": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "failtime": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "probe-count": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "update-static-route": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "update-cascade-interface": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "detect-mode": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "addr-mode": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "ha-priority": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "source": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "dns-request-domain": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "dns-match-ip": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "probe-packets": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "sla-fail-log-period": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "sla-pass-log-period": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "vrf": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    }
+  }
+}

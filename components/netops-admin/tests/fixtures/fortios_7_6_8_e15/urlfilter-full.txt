@@ -1,0 +1,41 @@
+FortiGate-60F # show full-configuration webfilter urlfilter 915
+config webfilter urlfilter
+    edit 915
+        set name "E15-urls"
+        set comment ''
+        set one-arm-ips-urlfilter disable
+        set ip-addr-block disable
+        set ip4-mapped-ip6 disable
+        set include-subdomains enable
+        config entries
+            edit 1
+                set url "www.example.com"
+                set type simple
+                set action exempt
+                set antiphish-action block
+                set status enable
+                set exempt av web-content activex-java-cookie dlp fortiguard range-block antiphish all
+                set referrer-host ''
+                set comment ''
+            next
+            edit 2
+                set url "*.example.org"
+                set type wildcard
+                set action block
+                set antiphish-action block
+                set status enable
+                set referrer-host ''
+                set comment ''
+            next
+            edit 3
+                set url "e15.example.net"
+                set type simple
+                set action allow
+                set antiphish-action block
+                set status enable
+                set referrer-host ''
+                set comment ''
+            next
+        end
+    next
+end

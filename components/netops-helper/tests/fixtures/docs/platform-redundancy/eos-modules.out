@@ -1,0 +1,11 @@
+Module   Ports  Card Type                            Model       Serial No.
+-------  -----  -----------------------------------  ----------  -----------
+1        2      DCS-7500 Series Supervisor Module    7500-SUP    SERIAL-001
+2        1      Standby supervisor                   Unknown     Unknown
+Fabric1  0      DCS-7504 Fabric Module               7504-FM     SERIAL-002
+
+Module   MAC addresses                        Hw     Sw      Status
+-------  -----------------------------------  -----  ------  ------
+1        00:00:5e:00:53:01 - 00:00:5e:00:53:01  07.06  4.12.1  Active
+2                                                    4.12.1  Standby
+Fabric1                                       05.03          Ok

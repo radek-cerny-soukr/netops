@@ -1,0 +1,18 @@
+
+DefaultMirror   (Disabled)
+    Description:    Default Mirror Instance, created automatically
+    Mirror to port: -
+
+span1      (Enabled)
+    Description:    
+    Mirror to port: 3
+    Source filter instances used :  1
+	Port 2, all vlans, ingress only
+
+Mirrors defined:          2 
+Mirrors enabled:          1 (Maximum 4)
+HW filter instances used: 1 (Maximum 128)
+HW mirror instances used: 1 ingress, 0 egress (Maximum 4 total, 1 egress)
+Remote IP protocol type:  ERSPAN v1 (0x88be)
+
+

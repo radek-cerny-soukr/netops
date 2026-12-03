@@ -12,7 +12,12 @@ from __future__ import annotations
 import hashlib
 import json
 
-from netops_admin import fortiadc, fortiadc_certificate_import, fortiadc_plan
+from netops_admin import fortiadc, fortiadc_admin_session_scope, fortiadc_certificate_import, fortiadc_plan
+from netops_admin import fortiadc_counter_actions as counters
+from netops_admin import fortiadc_ha_action as ha, fortiadc_maintenance as maintenance
+from netops_admin import fortiadc_healthcheck as healthcheck
+from netops_admin import fortiadc_management_profiles as management
+from netops_admin import fortiadc_service_rollout as rollout
 from netops_admin.access import AccessError, AuditSessionLost
 from netops_admin.errors import Rejected, SnapshotRejected, SNAPSHOT_UNREADABLE
 
@@ -29,10 +34,6 @@ CERT_GROUP_QUERY = "show full-configuration " + fortiadc.CERT_GROUP
 CERT_NAMES_QUERY = "get " + fortiadc.CERT_TABLE
 
 
-class NotRead(Exception):
-    """A value Admin does not read on FortiADC."""
-
-
 def prompt_spec(hostname: str):
     return fortiadc.prompt_spec(hostname)
 
@@ -47,6 +48,32 @@ def snapshot(access) -> str:
     for command in SNAPSHOT_QUERIES:
         parts.append(fortiadc_plan.listing(access.query(command), command))
     return "\n".join(parts) + "\n"
+
+
+def _profile_listing(query, section):
+    command = "show " + section
+    try:
+        raw = query(command)
+        if fortiadc.cli_error(raw) or "--More--" in fortiadc.PAGER.sub("", raw):
+            raise ValueError("configuration listing refused or incomplete")
+        text = fortiadc_plan.listing(raw, command)
+        if fortiadc_plan.parse_listing(text).sections != [section]:
+            raise ValueError("configuration listing names a different section")
+        return text
+    except AuditSessionLost:
+        raise
+    except (Rejected, OSError, ValueError, AccessError) as exc:
+        code = "fortiadc_profile_read_timeout" if _timeout(exc) else "fortiadc_profile_unreadable"
+        failure = SnapshotRejected(["could not read the FortiADC configuration section " + section],
+                                   SNAPSHOT_UNREADABLE)
+        failure.reason_codes = [code]
+        raise failure from None
+
+
+def with_profiles(access, text, table):
+    for section in fortiadc_plan.profile_sections(table):
+        text += _profile_listing(access.query, section) + "\n"
+    return text
 
 
 def with_certificates(access, text: str, table: str) -> str:
@@ -177,8 +204,41 @@ def _require_clear_unprotected(protected, keys):
         raise Rejected(["clear affects a protected FortiADC target"], reason_codes=["clear_protected_target"])
 
 
+def counter_protection(device):
+    return {name.casefold() for names in device.protected.values() for name in names}
+
+
+def counter_state(access, device, spec, target, snapshot=None):
+    protected = counter_protection(device)
+
+    def run(read):
+        observed = counters.observe(read, target, protected)
+        if snapshot is not None:
+            counters.check_scope(read, access, device, target, snapshot, protected)
+        return observed
+
+    try:
+        return _with_clear_cli(access, spec, run)
+    except (AccessError, OSError, ValueError) as exc:
+        if _timeout(exc):
+            raise Rejected(["FortiADC operational read timed out"],
+                           reason_codes=["fortiadc_action_read_timeout"]) from None
+        raise _clear_readback_unreadable() from None
+
+
+def action_snapshot(access):
+    from netops_admin.access import fortiadc_audit_rejected
+
+    try:
+        return access.fortiadc_audit_read().text
+    except AuditSessionLost as exc:
+        raise fortiadc_audit_rejected(exc.failure) from None
+
+
 def clear_prechecks(access, device, spec, target, snapshot_text):
     snapshot = fortiadc_plan.load(snapshot_text, None)
+    if isinstance(target, counters.CounterAction):
+        return snapshot.firmware, counter_state(access, device, spec, target, snapshot)
     servers = snapshot.virtual_servers()
     if target.key not in servers:
         raise Rejected(["the FortiADC virtual server does not exist"], reason_codes=["clear_invalid_target"])
@@ -509,10 +569,95 @@ def _real_server_precheck(access, device, snapshot, plan, undo=False):
     plan["prechecks"].append("virtual servers using real server %s: %s" % (name, ", ".join(users) or "none"))
 
 
+def _e17_targets(access, device, snapshot, plan):
+    table, name = plan["table"], plan["key"]
+
+    def protect(kind, key, names):
+        _refuse_protected(device, kind, key, names)
+
+    def dynamic(vs, attrs):
+        return _dynamic_pools(access, vs, attrs) if _dynamic_pool(attrs) else None
+
+    if table in (healthcheck.HEALTH, healthcheck.POOL):
+        return healthcheck.runtime_targets(snapshot, plan, dynamic, protect)
+    if table != rollout.ROLLOUT:
+        return {}
+    before, after = plan["predicted"]["before"], plan["predicted"]["after"]
+    existing = snapshot.virtual_servers().get(name)
+    if existing is not None and _dynamic_pool(existing):
+        raise Rejected(["a dynamic virtual server cannot change its static pool"])
+    references = set()
+    for state in (before, after):
+        if state is None:
+            continue
+        pool = state.get("load-balance-pool")
+        interfaces = [state["interface"]] if state.get("interface") else []
+        references.update([pool, *interfaces, *(f"{pool}:{number}" for number in snapshot.pool_members(pool))])
+    protect("virtual server", name, references - {None})
+    if before is None or after is None or _status(before) != "enable":
+        return {}
+    return {name: after["load-balance-pool"]}
+
+
+def rollout_postcheck(access, device, plan, snapshot_text, sleep):
+    if plan["table"] not in (healthcheck.HEALTH, healthcheck.POOL, rollout.ROLLOUT):
+        return
+    snapshot = fortiadc_plan.load(snapshot_text, plan["firmware"])
+    targets = _e17_targets(access, device, snapshot, plan)
+    for name, pool in targets.items():
+        candidates = _enabled_members(snapshot, pool)
+        for attempt in range(7):
+            try:
+                _require_health(access, name, pool, candidates)
+            except Rejected:
+                if attempt == 6:
+                    raise
+                sleep(3)
+            else:
+                break
+
+
 def plan_prechecks(access, device, plan, snapshot_text="", undo=False) -> list:
     snapshot = fortiadc_plan.load(snapshot_text, None)
+    if plan["table"] == fortiadc_plan.fortiadc_snmp.TABLE:
+        snmp = fortiadc_plan.fortiadc_snmp
+        before, after = plan["predicted"]["before"], plan["predicted"]["after"]
+        address = snmp.require_polling_path(access, device, before or after)
+        if before is None:
+            interfaces = fortiadc_plan.parse_listing(_profile_listing(access.query, "system interface"))
+            matches = [attrs for attrs in interfaces.blocks["system interface"].values()
+                       if attrs.get("ip", "").split("/")[0] == address]
+            if len(matches) != 1 or "snmp" not in matches[0].get("allowaccess", "").split():
+                raise snmp.refusal("the enrolled IPv4 interface must explicitly allow SNMP",
+                                   "fortiadc_snmp_interface_access")
+            snmp.require_discovery(address)
+        if observe(access, plan) != before:
+            raise snmp.refusal("the check account disagrees on the SNMPv3 user")
+        if before is not None:
+            snmp.prove_credentials(access, plan)
+        return []
     if plan["table"] == fortiadc.CERT_MEMBER:
         _certificate_prechecks(access, device, plan, snapshot)
+        return []
+    if plan["table"] in (healthcheck.HEALTH, healthcheck.POOL, rollout.ROLLOUT):
+        targets = _e17_targets(access, device, snapshot, plan)
+        if targets:
+            rollout.require_impact(plan)
+        before = plan["predicted"]["before"]
+        for name, pool in targets.items():
+            current = (before.get("load-balance-pool", pool) if plan["table"] == rollout.ROLLOUT else pool)
+            _require_health(access, name, current, _enabled_members(snapshot, current))
+            attributes = snapshot.blocks[healthcheck.POOL].get(pool, {})
+            if plan["table"] == healthcheck.POOL:
+                attributes = {**attributes, **plan["predicted"]["after"]}
+            if (attributes.get("health-check-ctrl") != "enable" or not attributes.get("health-check-list")
+                    or not _enabled_members(snapshot, pool)):
+                raise _outage(name)
+        return []
+    if plan["table"] in management.FIELDS:
+        management.live_prechecks(access, device, snapshot, plan,
+                                  lambda kind, key, refs: _refuse_protected(device, kind, key, refs),
+                                  rollout.require_impact)
         return []
     if plan["table"] == fortiadc_plan.VIRTUAL_SERVERS:
         _virtual_server_precheck(access, device, snapshot, plan)
@@ -526,16 +671,19 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False) -> list:
     after = _status(after_state) if after_state is not None else None
     port_changed = fortiadc_plan._port(before_state) != fortiadc_plan._port(after_state)
     needs_health = plan["op"] == "update" and (before != after or port_changed and after == "enable")
+    last_member_undo = undo and plan["op"] == "delete" and len(snapshot.pool_members(pool)) == 1
     servers = sorted(snapshot.virtual_servers().items())
     users = [name for name, attributes in servers if attributes.get("load-balance-pool") == pool]
     _refuse_protected(device, "pool member", plan["key"], [pool] + users)
     guarded = {name.casefold() for names in (getattr(device, "protected", None) or {}).values() for name in names}
     for name, attributes in servers:
-        if not _dynamic_pool(attributes) or not (needs_health or name.casefold() in guarded):
+        if not _dynamic_pool(attributes) or not (last_member_undo or needs_health or name.casefold() in guarded):
             continue
         if pool not in _dynamic_pools(access, name, attributes):
             continue
         _refuse_protected(device, "pool member", plan["key"], [name])
+        if last_member_undo:
+            raise Rejected(["the last member of a pool used by dynamic routing cannot be removed"])
         if needs_health:
             raise Rejected(["the virtual server %s selects pools by content routing or schedule; "
                             "the pool use cannot be evaluated" % name])
@@ -603,6 +751,10 @@ def observe(access, plan):
             code = "fortiadc_certificate_read_timeout" if _timeout(exc) else "fortiadc_certificate_unreadable"
             raise Rejected(["the check account could not read the certificate reference"],
                            reason_codes=[code]) from None
+    elif table in fortiadc_plan.PROJECTED_FIELDS:
+        section = fortiadc_plan.profile_section(table)
+        entries = fortiadc_plan.parse_listing(_profile_listing(access.check_query, section)).entries(table)
+        entry = entries.get(key)
     elif table in fortiadc_plan.SERVER_TABLES:
         command = "show " + table
         text = fortiadc_plan.listing(access.check_query(command), command)
@@ -631,4 +783,145 @@ def _members(text: str, pool: str) -> dict:
 
 
 def foreign_sessions(access, device) -> int:
-    raise NotRead("FortiADC administrator sessions are not read by Admin")
+    logins = access.fortiadc_session_logins()
+    return fortiadc_admin_session_scope.count_foreign(access.query(fortiadc_admin_session_scope.QUERY), logins)
+
+
+def run_counter_action(runtime, access, record, target):
+    from netops_admin import execute
+
+    plan = record["plan"]
+    spec = prompt_spec(record["hostname"])
+    device = runtime.config.devices[plan["device"]]
+    is_arp = target.table == counters.ARP
+    started = False
+    try:
+        snapshot = action_snapshot(access)
+        if fortiadc.clear_snapshot_digest(snapshot) != plan["snapshot_sha256"]:
+            raise _clear_scope_unverified()
+        fortiadc.require_ha_write(access, plan.get("fortiadc_ha_role", "standalone"))
+        baseline = counter_state(access, device, spec, target, fortiadc_plan.load(access.snapshot(), plan["firmware"]))
+        if is_arp:
+            if baseline != plan["predicted"]["before"]:
+                raise _clear_scope_unverified()
+            required_protected = counters.arp_protected_rows(baseline)
+        else:
+            counters.require_active_counters(baseline)
+        guarded_delete = (is_arp and plan["firmware"] in counters.ARP_DELETE_FIRMWARE
+                          and any(counters.MAC.fullmatch(name) for name in counter_protection(device)))
+        if guarded_delete:
+            dispatches = [(entry, [command])
+                          for entry, command in zip(baseline["entries"], plan["commands"], strict=True)]
+        else:
+            dispatches = [(None, plan["commands"])]
+        for entry, commands in dispatches:
+            if entry is not None:
+                latest = counter_state(access, device, spec, target)
+                latest_protected = counters.arp_protected_rows(latest)
+                if (any(address == entry[0] for address, _ in latest_protected)
+                        or not required_protected <= latest_protected):
+                    raise Rejected(["a protected FortiADC neighbor changed before the delete"],
+                                   reason_codes=["clear_protected_target"])
+                if entry not in latest["entries"]:
+                    raise _clear_scope_unverified()
+                required_protected.update(latest_protected)
+            if not started:
+                execute._step(runtime, record, "change_start")
+                started = True
+            if access.apply(commands, spec) != len(commands):
+                raise AccessError("FortiADC clear was not acknowledged")
+        execute._step(runtime, record, "change_applied")
+        after = counter_state(access, device, spec, target)
+        record["readback"] = {"before": baseline, "after": after}
+        if guarded_delete:
+            record["readback"]["protected_before_delete"] = sorted(map(list, required_protected))
+        unchanged = fortiadc.clear_snapshot_digest(action_snapshot(access)) == plan["snapshot_sha256"]
+    except Rejected as exc:
+        if started:
+            execute._step(runtime, record, "postcheck_failed", exc.reason_codes[0])
+            return execute._finish(runtime, record, "unknown", "FortiADC clear dispatch or readback could not be verified")
+        execute._step(runtime, record, "change_refused", exc.reason_codes[0])
+        return execute._finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
+    except Exception as exc:
+        if started:
+            execute._step(runtime, record, "postcheck_failed", type(exc).__name__)
+            return execute._finish(runtime, record, "unknown", "FortiADC clear dispatch or readback could not be verified")
+        execute._step(runtime, record, "action_preflight_failed", type(exc).__name__)
+        return execute._finish(runtime, record, "rejected", "FortiADC clear preflight could not read the scope",
+                               reason_code="clear_readback_unreadable")
+    if not unchanged:
+        return execute._finish(runtime, record, "unknown", "foreign change")
+    matches = (counters.arp_clear_observed(baseline, after, required_protected) if is_arp
+               else counters.reset_observed(baseline, after))
+    if not matches:
+        return execute._finish(runtime, record, "unknown", "clear readback mismatch", verified_clear_config=True)
+    execute._step(runtime, record, "postcheck_passed")
+    return execute._finish(runtime, record, "confirmed")
+
+
+def action_return(table):
+    return {ha.FAILOVER: "separately approved ha-return to remove forced standby",
+            ha.RETURN: "normal role election; inspect the observed roles before approving a failover",
+            maintenance.REBOOT: "independent console and configuration backup",
+            maintenance.FIRMWARE: "manual via independent console and configuration backup"}[table]
+
+
+def action_state(access, device, target, peer):
+    if isinstance(target, ha.HAAction):
+        return ha.observe(access.fortiadc_ha_query, peer.fortiadc_ha_query)
+    return maintenance.observe(access, device, target)
+
+
+def run_device_action(runtime, access, record, target, peer):
+    from netops_admin import execute
+
+    plan = record["plan"]
+    device = runtime.config.devices[plan["device"]]
+    ha_action = isinstance(target, ha.HAAction)
+    try:
+        if fortiadc.clear_snapshot_digest(action_snapshot(access)) != plan["snapshot_sha256"]:
+            raise Rejected(["FortiADC configuration changed after preflight"], reason_codes=["plan_changed"])
+        before = action_state(access, device, target, peer)
+        if before != plan["predicted"]["before"]:
+            raise Rejected(["FortiADC operational state changed after preflight"], reason_codes=["plan_changed"])
+    except Rejected as exc:
+        execute._step(runtime, record, "action_preflight_failed", exc.reason_codes[0])
+        return execute._finish(runtime, record, "rejected", exc.reasons[0], reason_codes=exc.reason_codes)
+    except Exception as exc:
+        execute._step(runtime, record, "action_preflight_failed", type(exc).__name__)
+        return execute._finish(runtime, record, "rejected", "FortiADC operational preflight could not read state",
+                               reason_code="fortiadc_action_unreadable")
+    execute._step(runtime, record, "change_start")
+    try:
+        access.fortiadc_confirm_action(target.commands[0], prompt_spec(record["hostname"]))
+        execute._step(runtime, record, "change_applied")
+        if ha_action:
+            after = None
+            matches = False
+            for attempt in range(6):
+                if attempt:
+                    runtime.sleep(5)
+                try:
+                    after = action_state(access, device, target, peer)
+                    matches = ha.verified(before, after, plan["predicted"]["after"])
+                except Rejected as exc:
+                    after = None
+                    execute._step(runtime, record, "ha_postcheck_unready", exc.reason_codes[0])
+                    continue
+                if matches:
+                    break
+        else:
+            access.fortiadc_reboot_return(runtime.sleep)
+            after = maintenance.licensed_identity(access.query(maintenance.STATUS))
+            matches = maintenance.restarted(before, after) and fortiadc.read_ha(access)[0] == "standalone"
+        record["readback"] = {"before": before, "after": after}
+        if fortiadc.clear_snapshot_digest(action_snapshot(access)) != plan["snapshot_sha256"]:
+            return execute._finish(runtime, record, "unknown", "foreign change")
+    except Exception as exc:
+        execute._step(runtime, record, "postcheck_failed", type(exc).__name__)
+        return execute._finish(runtime, record, "unknown", "FortiADC action dispatch or readback could not be verified",
+                               block=True)
+    if not matches:
+        return execute._finish(runtime, record, "unknown", "FortiADC action transition was not observed", block=True)
+    execute._step(runtime, record, "postcheck_passed")
+    return execute._finish(runtime, record, "confirmed")

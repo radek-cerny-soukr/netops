@@ -2,11 +2,11 @@
 
 The management rules complement the original platform rules. FortiOS checks static address-group membership, cycles, visible address references and active MAC-based DHCP reservations. EXOS checks visible VLAN membership and optional operator constraints. The findings contain object identifiers, rule codes and counts, not configuration fragments, reservation addresses or MAC values.
 
-Unused addresses and VLANs without visible ports are informational. They can be legitimate staging objects. Missing descriptions are not findings. A missing native VLAN is a blocking policy finding only on explicitly managed ports; multiple native VLANs are reported as outside the supported single-native-VLAN model.
+Unused addresses and VLANs without visible ports are informational. They can be legitimate staging objects. Missing descriptions are not findings. A missing native VLAN is a blocking policy finding only on explicitly managed ports; multiple native VLANs are reported as outside the supported single-native-VLAN model. An explicitly managed port whose `port_vlans` entry has an empty `untagged` list is a tagged-only trunk: `port-native` then expects no native VLAN and reports one. Such a declared trunk must carry at least one tagged VLAN: a port without any VLAN membership is reported (`trunk-without-tagged-vlan`), never accepted as a trunk. A member of a link aggregation (`enable sharing`) carries the VLANs that the configuration lists on its master port.
 
 Both `run` and `collect` accept `--policy /absolute/operator-policy.json`. The optional file is version 1, has a platform, and is validated with unknown and duplicate keys rejected. It must be a regular file of at most 256 KiB: one byte more is refused as `policy is larger than 262144 bytes`, and a pipe or a device such as `/dev/zero` as `policy is not a regular file`, without waiting for a writer - and a refused policy is named with its path and the reason, such as the line and column of a JSON error. The report includes `rule_coverage`: evaluated, not-evaluated or not-configured, and the per-rule `rule_status`. A rule named in `required_rules` must be evaluated, otherwise the run is refused; a management rule outside `required_rules` is advisory, and its `not-evaluated` state is reported without failing the run. A management rule that is not evaluated reports no findings. A FortiOS management rule over addresses is evaluated only when the snapshot contains `config firewall address` (`address-unused`, `address-policy` and `group-dangling`); otherwise its state is `not-evaluated` (`section-missing: firewall address`). `show` leaves out a table without entries, so a snapshot without `config firewall addrgrp` or `config system dhcp server` has no address groups or DHCP servers, and `group-empty`, `group-dangling`, `group-cycle`, `dhcp-conflict` and `dhcp-subnet` are evaluated without findings. The FortiOS example below therefore needs a snapshot with `config firewall address`; without it the run ends with `mandatory policy rules not evaluated: address-policy`. A changed policy changes the audit rules-version digest. Existing suppressions remain specific to rule and object; they do not authorize changes through Admin.
 
-Inside NetOps, import the policy with the stopped instance: `docker compose run -T --rm netops auditor import-policy --name example-policy --platform fortios < operator-policy.json`. The command validates the policy before creating `/var/lib/netops/auditor/inputs/example-policy.policy.json` with mode 0600 under the Auditor UID. Use that printed path with `--policy` for `run` or `collect`. Use `--platform exos` for EXOS. For FortiOS and EXOS the import accepts the same documents as `--policy`: a management policy, a policy combined with [`audit_intent`](#audit-intent), or a document with only `audit_intent`. A document with only `audit_intent` is also accepted for `--platform cisco-ios`, `cisco-nxos`, `arista-eos` or `juniper-junos`. FortiADC is not supported by the import: `--platform fortiadc` is refused, so a FortiADC `audit_intent` can be given only through `--policy`. An invalid intent is refused like an invalid policy. Existing names are refused; a changed policy needs a new name and retains the [separate-store requirement](#policy-history). See the [input import workflow](../../../docs/quickstart-1.0.md#private-snapshot-and-policy-files).
+Inside NetOps, import the policy with the stopped instance: `docker compose run -T --rm netops auditor import-policy --name example-policy --platform fortios < operator-policy.json`. The command validates the policy before creating `/var/lib/netops/auditor/inputs/example-policy.policy.json` with mode 0600 under the Auditor UID. Use that printed path with `--policy` for `run` or `collect`. Use `--platform exos` for EXOS. For FortiOS and EXOS the import accepts the same documents as `--policy`: a management policy, a policy combined with [`audit_intent`](#audit-intent), or a document with only `audit_intent`. A document with only `audit_intent` is also accepted for `--platform cisco-ios`, `cisco-nxos`, `arista-eos` or `juniper-junos`. Use `--platform fortiadc` to import a certificate-expiry policy. An invalid intent is refused like an invalid policy. Existing names are refused; a changed policy needs a new name and retains the [separate-store requirement](#policy-history). See the [input import workflow](../../../docs/quickstart-1.0.md#private-snapshot-and-policy-files).
 
 FortiOS example:
 
@@ -56,6 +56,30 @@ Every new rule has positive and negative configuration fixtures and, where neede
 
 Sources: FortiOS 7.6 CLI reference for `config firewall addrgrp` and `config system dhcp server`; Switch Engine 33.7.1 command references for `configure vlan add ports` and `configure vlan untagged-ports auto-move`. Firmware-specific execution support is documented by Admin, independently of static audit coverage.
 
+## FortiADC certificate expiry
+
+The live certificate check defaults to a 30-day warning window. Set
+`certificate_expiry_warning_days` to an integer from 0 to 3650 in a FortiADC policy.
+A value of 0 reports only expired certificates, including those expiring at collection time.
+The rule converts `validto` to UTC. Every expiry at or before the collection time plus the
+warning window is a finding.
+
+The API dates can use numeric UTC offsets or timezone abbreviations. The parser treats UTC
+and GMT as zero, PST/PDT as UTC−08:00/−07:00, MST/MDT as UTC−07:00/−06:00, CST/CDT as
+UTC−06:00/−05:00, EST/EDT as UTC−05:00/−04:00 and CET/CEST as UTC+01:00/+02:00.
+These are fixed interpretations. An appliance using CST for China Standard Time, for
+example, would produce an incorrect UTC expiry. Unrecognized abbreviations leave the
+certificate inventory unverified.
+
+~~~json
+{"version": 1, "platform": "fortiadc", "certificate_expiry_warning_days": 14}
+~~~
+
+Import the file with the stopped instance using `auditor import-policy --name adc-expiry --platform fortiadc`
+and pass the printed path to `auditor collect --policy`. An explicit warning policy makes missing
+certificate data a required coverage gap. Changing the policy changes the policy digest and follows
+the [same history rules](#policy-history) as other policies.
+
 ## Policy history
 
 Stored history for a device is bound to its operator policy digest. Changing, adding or removing that policy requires a separate store for the new policy. A run refuses before recording instead of marking findings under the old policy as gone or reusing its accepted baseline. A run for a different platform under the same tenant and device alias refuses the same way, and needs a new alias or a separate store. In NetOps 1.0, omitting `--store` uses the configured persistent store.
@@ -66,11 +90,15 @@ For FortiADC, only the required `factory-provenance-unproven` certificate gap is
 
 `auditor run` and `auditor collect` accept `audit_intent` inside the JSON supplied with
 `--policy`; in NetOps, `auditor import-policy` stores such a document after the same validation
-for the platforms of its `--platform` option (FortiOS, EXOS, and intent-only documents for
-IOS, NX-OS, EOS and Junos). The import does not support FortiADC.
+for the platforms of its `--platform` option (FortiOS, FortiADC, EXOS, and intent-only documents
+for IOS, NX-OS, EOS and Junos). FortiADC accepts standalone intent or intent combined with
+its certificate-expiry policy. The FortiADC catalogue has no checks that use these intent fields.
 A standalone intent document contains only the `audit_intent` key. When combined with a management
 policy, the existing policy fields determine its history digest. Audits with different intents
 can share the same device history.
+
+On ExtremeXOS, `compare_saved`, `ports.<port>.poe_enabled` and `lag_members` enable the
+[configuration and port intent checks](exos.md#configuration-and-port-intent).
 
 ```json
 {

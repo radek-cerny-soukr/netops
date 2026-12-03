@@ -96,9 +96,9 @@ PYTEST_SECONDS = {
         "tests/test_fortios_a3_ipv6.py::test_ipv6_group_with_a_member_name_containing_spaces_can_be_changed_and_undone[update]": 6,
     },
 }
-# Seconds per module from the unpartitioned Admin run of 1.0.14 on the local AMD
-# host (JUnit times summed per file). Modules under 10 s use the mean of those
-# modules so the longest modules stay apart.
+# Seconds per module from the 1.0.14 Admin run and the 1.0.16 profiling run on
+# the local AMD host (JUnit times summed per file). Unmeasured modules use the
+# 1.0.14 mean for modules under 10 s.
 ADMIN_DEFAULT_WEIGHT = 3.3
 ADMIN_WEIGHTS = {
     "tests/test_af34_r2.py": 85.9,
@@ -112,30 +112,68 @@ ADMIN_WEIGHTS = {
     "tests/test_changeset.py": 97.0,
     "tests/test_changeset_m1.py": 33.7,
     "tests/test_changeset_m2.py": 86.1,
+    "tests/test_cisco_context_profiles.py": 33.8,
+    "tests/test_cisco_forwarding_profiles.py": 19.2,
+    "tests/test_cisco_identity.py": 91.6,
+    "tests/test_cisco_maintenance_profiles.py": 9.5,
+    "tests/test_cisco_port_settings.py": 28.4,
+    "tests/test_cisco_routing_profiles.py": 43.9,
     "tests/test_downstream_switch_execution.py": 10.2,
+    "tests/test_e15_fortios_snmp.py": 29.4,
+    "tests/test_e15_fortios_users.py": 64.3,
+    "tests/test_e15_fortios_webfilter.py": 60.2,
+    "tests/test_eos_boot_operation.py": 1.5,
+    "tests/test_eos_e21_guards.py": 12.3,
+    "tests/test_eos_e21_maintenance.py": 0.1,
+    "tests/test_eos_e21_profiles.py": 32.6,
     "tests/test_eos_eos_dynamic_routing.py": 10.4,
     "tests/test_eos_eos_static_routing.py": 10.9,
+    "tests/test_eos_management_identity.py": 26.2,
+    "tests/test_eos_restore_operation.py": 2.9,
     "tests/test_execute_notify_and_budget.py": 22.0,
+    "tests/test_exos_aaa.py": 39.7,
     "tests/test_exos_acl.py": 10.2,
+    "tests/test_exos_maintenance.py": 0.5,
     "tests/test_exos_port_admin_poe.py": 12.7,
+    "tests/test_exos_secret_transport.py": 0.1,
     "tests/test_exos_switch_aggregation.py": 15.7,
     "tests/test_exos_switch_ip_routing.py": 11.1,
+    "tests/test_exos_switch_port_controls.py": 21.8,
+    "tests/test_fabric_engine_backup.py": 69.2,
+    "tests/test_fabric_engine_exec.py": 0.3,
+    "tests/test_fabric_engine_mcp_workflows.py": 7.8,
+    "tests/test_fabric_engine_pair.py": 4.0,
+    "tests/test_fabric_engine_profiles.py": 0.2,
     "tests/test_firewall_policy.py": 10.8,
     "tests/test_fortiadc_admin_runtime.py": 12.1,
+    "tests/test_fortiadc_admin_session_scope.py": 16.2,
     "tests/test_fortiadc_audit_read.py": 52.9,
+    "tests/test_fortiadc_e17_profiles.py": 14.7,
+    "tests/test_fortiadc_e18_actions.py": 10.9,
+    "tests/test_fortiadc_snmp_lifecycle.py": 23.2,
     "tests/test_fortinet_ssh_operation.py": 22.0,
     "tests/test_fortios_a1_services.py": 103.8,
     "tests/test_fortios_a2_policy.py": 92.5,
     "tests/test_fortios_a3_ipv6.py": 286.6,
+    "tests/test_fortios_address_rename.py": 11.2,
     "tests/test_fortios_admin_trusthost.py": 30.8,
+    "tests/test_fortios_ap.py": 19.0,
     "tests/test_fortios_firewall_addresses.py": 16.2,
     "tests/test_fortios_firewall_commit.py": 32.1,
     "tests/test_fortios_firewall_services.py": 11.1,
     "tests/test_fortios_lab_measurement.py": 25.7,
+    "tests/test_fortios_maintenance.py": 0.2,
+    "tests/test_fortios_management_tables.py": 144.5,
     "tests/test_fortios_network.py": 25.2,
     "tests/test_fortios_ntp.py": 72.5,
     "tests/test_fortios_oneshot.py": 16.1,
+    "tests/test_fortios_referenced_subnet.py": 6.6,
+    "tests/test_fortios_scoped_actions.py": 11.4,
+    "tests/test_fortios_sdwan.py": 101.9,
+    "tests/test_fortios_service_shapes.py": 16.8,
+    "tests/test_fortios_snmp_community.py": 73.3,
     "tests/test_fortios_tables_registry.py": 47.1,
+    "tests/test_fortios_write_scope.py": 61.4,
     "tests/test_gates.py": 16.7,
     "tests/test_ios.py": 25.0,
     "tests/test_ios_ios_access_control.py": 15.1,
@@ -144,14 +182,21 @@ ADMIN_WEIGHTS = {
     "tests/test_ios_ios_static_routing.py": 13.9,
     "tests/test_ios_oneshot_endpoints.py": 12.0,
     "tests/test_ios_xe_access_control.py": 12.2,
+    "tests/test_iosxe_snmp.py": 25.9,
     "tests/test_junos.py": 11.0,
+    "tests/test_junos_aaa_maintenance.py": 24.9,
+    "tests/test_junos_admin_profiles.py": 44.5,
     "tests/test_junos_junos_dhcp.py": 10.9,
     "tests/test_junos_junos_vlan_admin.py": 14.6,
+    "tests/test_junos_ssh_connections.py": 19.7,
     "tests/test_limits_and_undo.py": 11.1,
+    "tests/test_live_mcp_operations.py": 12.3,
     "tests/test_malformed_inputs.py": 177.9,
     "tests/test_mcp_undo_unblock.py": 12.3,
     "tests/test_nxos.py": 11.1,
     "tests/test_privacy_canaries.py": 17.7,
+    "tests/test_ruckus_e23.py": 12.6,
+    "tests/test_ruckus_new_profiles.py": 29.8,
     "tests/test_ruckus_wireless_dhcp.py": 26.1,
     "tests/test_ruckus_wireless_wlans.py": 20.2,
     "tests/test_webhook_safeguard.py": 18.1,
@@ -164,10 +209,13 @@ def admin_partitions(distribution):
              for pattern in ("test_*.py", "*_test.py")
              for path in tests.rglob(pattern) if path.is_file()}
     weights = {path: ADMIN_WEIGHTS.get(path, ADMIN_DEFAULT_WEIGHT) for path in paths}
-    errors, partitions, _ = check(paths, ADMIN_SHARDS, weights,
+    # Admin 1 runs two pytest workers. Give it two shares of the module weight
+    # before its collected cases are balanced between the workers.
+    errors, partitions, _ = check(paths, ADMIN_SHARDS + 1, weights,
                                   serial=(), parallel=1)
     if errors:
         raise ShardError("; ".join(errors))
+    partitions[0].extend(partitions.pop(1))
     return [sorted(partition) for partition in partitions]
 
 class Results:

@@ -1,0 +1,69 @@
+{
+  "platform": "exos",
+  "table": "port-flood-limit",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[1-9][0-9]{0,2}$",
+  "protected_keys": [],
+  "attributes": {
+    "broadcast": {
+      "type": "integer",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false,
+      "minimum": 1,
+      "maximum": 262144
+    },
+    "multicast": {
+      "type": "integer",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false,
+      "minimum": 1,
+      "maximum": 262144
+    },
+    "unknown-destmac": {
+      "type": "integer",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false,
+      "minimum": 1,
+      "maximum": 262144
+    },
+    "qosprofile": {
+      "type": "text",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false,
+      "pattern": "^qp[1-8]$",
+      "max_length": 3
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Broadcast, multicast and unknown-destination flood limits in packets per second and the QoS profile of one port. A removed limit is written as no-limit and a removed profile as qosprofile none; both remove the saved line. A port of a management VLAN needs endpoint_impact. The check account reads show ports N information detail. Changes stay in the running configuration. Undo writes the earlier limits and profile.",
+  "measured": true,
+  "implicit_keys": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+FortiGate-60F # show system snmp sysinfo
+config system snmp sysinfo
+end
+FortiGate-60F # config system snmp sysinfo / set description "E15 lab" / set contact-info "noc@example.com" / set location "Rack 1 (lab)" / end
+FortiGate-60F # show system snmp sysinfo
+config system snmp sysinfo
+    set description "E15 lab"
+    set contact-info "noc@example.com"
+    set location "Rack 1 (lab)"
+end
+FortiGate-60F # config system snmp sysinfo / unset description / unset contact-info / unset location / end
+FortiGate-60F # show system snmp sysinfo
+config system snmp sysinfo
+end

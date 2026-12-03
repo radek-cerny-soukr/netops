@@ -29,6 +29,7 @@ TERMINATE_GRACE_SECONDS = 0.5
 SWEEP_STEP_SECONDS = 0.05
 MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 WORKSPACE_PREFIX = "netops-core-"
+CONTROL_SOCKET_NAME = "ctl"
 OWNER_NAME = ".owner"
 OWNER_PENDING_NAME = ".owner-pending"
 IDENTITY_NAME = "identity"
@@ -98,13 +99,16 @@ LEGACY_REMEDY = (
 
 
 class SshError(Exception):
-    def __init__(self, message, rc=None, said="", final="", *, response_bytes=0):
+    def __init__(self, message, rc=None, said="", final="", *, response_bytes=0, connection_refused=False,
+                 channel_refused=False):
         super().__init__(message)
         self.rc = rc
         self.said = said
         # The client's own closing message (see final_said); a device banner printed before it cannot replace it.
         self.final = final
         self.response_bytes = response_bytes
+        self.connection_refused = connection_refused
+        self.channel_refused = channel_refused
 
 
 class OutputConsumerError(SshError):
@@ -643,6 +647,7 @@ def _removed_if_abandoned(path) -> None:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
+        _control(Path(path) / CONTROL_SOCKET_NAME, "exit")
         shutil.rmtree(path, ignore_errors=True)
     finally:
         os.close(descriptor)
@@ -663,13 +668,36 @@ def _abandoned_removed() -> None:
             pass
 
 
+def _control(socket, command, *, remaining=None, cancelled=None):
+    try:
+        if not stat.S_ISSOCK(socket.lstat().st_mode):
+            return False
+        timeout = 5 if command == "check" else 1
+        if remaining is not None:
+            timeout = min(timeout, remaining())
+        if timeout <= 0:
+            return False
+        # A mux control command uses only the explicit local socket.
+        call = [SSH_BINARY, "-F", CONFIG_FILE, "-S", str(socket), "-O", command, "localhost"]
+        result = _run_capped(call, 1024, timeout=timeout, env=_env(str(socket.parent)), stdin_bytes=None,
+                             cancelled=cancelled)
+        return result.returncode == 0
+    except (OSError, SshError, subprocess.TimeoutExpired):
+        return False
+
+
 class _CommandSession:
-    def __init__(self, workspace):
+    def __init__(self, workspace, persist_seconds):
         self.workspace = workspace
-        self.socket = Path(workspace) / "ctl"
+        self.socket = Path(workspace) / CONTROL_SOCKET_NAME
         _checked_client_path("control socket", str(self.socket))
         self.target = None
         self.credential = None
+        self.persist_seconds = persist_seconds
+
+    @property
+    def connected(self):
+        return _control(self.socket, "check")
 
     def options(self, host, port, login, host_key_line, profile, credential):
         target = (host, port, login, host_key_line, profile)
@@ -678,7 +706,9 @@ class _CommandSession:
             self.target = target
             self.credential = credential
             # Allow time to open the next channel, with bounded idle cleanup if the caller exits abruptly.
-            return socket_option + ["-o", "ControlMaster=yes", "-o", "ControlPersist=10"]
+            # Keep the transport alive through Admin's 180-second Junos reads.
+            return socket_option + ["-o", "ControlMaster=yes", "-o", f"ControlPersist={self.persist_seconds}",
+                                    "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=13"]
         if target != self.target or credential is not self.credential:
             raise SshError("SSH command session target changed")
         if not self.socket.is_socket():
@@ -687,29 +717,19 @@ class _CommandSession:
         return socket_option + ["-o", "ProxyCommand=/bin/false"]
 
     def close(self, *, remaining=None, cancelled=None):
-        if self.target is None or not self.socket.is_socket():
-            return
-        host, port, login, *_ = self.target
-        call = [SSH_BINARY, "-F", CONFIG_FILE, "-S", str(self.socket), "-O", "exit", "-p", str(port),
-                "%s@%s" % (login, host)]
-        try:
-            timeout = min(1, remaining()) if remaining is not None else 1
-            if timeout <= 0:
-                return
-            _run_capped(call, 1024, timeout=timeout, env=_env(self.workspace), stdin_bytes=None,
-                        cancelled=cancelled)
-        except (OSError, SshError, subprocess.TimeoutExpired):
-            pass  # ControlPersist also expires an idle master.
+        _control(self.socket, "exit", remaining=remaining, cancelled=cancelled)
 
 
 @contextmanager
-def command_session(*, remaining=None, cancelled=None):
-    """Scope one pinned OpenSSH connection to a sequential set of exec reads."""
+def command_session(*, remaining=None, cancelled=None, persist_seconds=10):
+    """Scope one pinned OpenSSH connection to sequential exec and optional shell channels."""
+    if type(persist_seconds) is not int or persist_seconds <= 0:
+        raise SshError("SSH command session idle time must be a positive number of whole seconds")
     workspace = tempfile.mkdtemp(prefix=WORKSPACE_PREFIX)
     owner = None
     try:
         owner = _claimed(workspace)
-        session = _CommandSession(workspace)
+        session = _CommandSession(workspace, persist_seconds)
         try:
             yield session
         finally:
@@ -802,12 +822,26 @@ def run_command(
         err = getattr(result, "stderr", None)
         code = getattr(result, "returncode", None)
         failure_stderr = err
+        refused = False
+        channel_refused = False
         if client_log is not None and isinstance(code, int) and (code < 0 or code == CLIENT_FAILURE_CODE):
             try:
                 diagnostics = _client_log_tail(client_log)
                 if diagnostics:
                     askpass = [line for line in (err or b"").splitlines() if line.startswith(ASKPASS_REFUSAL)]
                     failure_stderr = b"\n".join(askpass[-1:] + [diagnostics])
+                    # The SSH client writes these to its own log during connection setup.
+                    # The closing line alone omits the exchange stage on a pre-authentication disconnect.
+                    verdict = final_said(diagnostics)
+                    refused = "ProxyCommand=/bin/false" not in call and (
+                        reason(verdict) == "the device refused the connection"
+                        or re.search(rb"(?m)^(?:kex_exchange_identification|ssh_exchange_identification): "
+                                     rb"(?:Connection closed by remote host|read: Connection reset by peer)\s*$",
+                                     diagnostics) is not None
+                    )
+                    channel_refused = verdict == (
+                        "mux_client_request_session: session request failed: Session open refused by peer"
+                    )
                 else:
                     failure_stderr = b""
             except FileNotFoundError:
@@ -839,6 +873,8 @@ def run_command(
                 said,
                 final,
                 response_bytes=len(data),
+                connection_refused=refused,
+                channel_refused=channel_refused,
             )
         return Result(
             rc=code,

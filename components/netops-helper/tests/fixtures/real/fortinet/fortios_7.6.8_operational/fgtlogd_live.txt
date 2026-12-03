@@ -1,0 +1,5 @@
+Queues in all miglogds: cur:37  total-so-far:123571
+global log dev statistics:
+faz=39408, faz_cloud=0, fds_log=39408
+faz 0: sent=39408, failed=0, cached=0, dropped=0
+Num of REST URLs: 21

@@ -2,33 +2,48 @@ from __future__ import annotations
 
 import datetime
 from contextlib import ExitStack, contextmanager
+from dataclasses import asdict, replace
 import hashlib
 import json
 import re
 import secrets
 import time
 
-from netops_core import tested
+from netops_core import fabric_engine, tested
+from netops_core.session import SessionError
 from netops_core.target_lock import target_lock, TargetBusy, TargetLockError
 
+from netops_admin import fortiadc_counter_actions as adc_counters
+from netops_admin import fortiadc_ha_action as adc_ha, fortiadc_maintenance as adc_maintenance
+from netops_admin import (
+    cisco_bgp_profiles, cisco_capture_profiles, cisco_maintenance, cisco_restore, cisco_routing, cisco_tracking_profiles, iosxe_wlc_profiles,
+)
 from netops_admin import endpoint_neighbors
 from netops_admin import (
     audit, audit_gate, engine, enrollment, eos_l2, eos_save, eos_services,
     exec_eos, exec_exos, exec_exos_acl, exec_fortiadc, exec_fortios, exec_ios, exos_save, exos_services,
-    exec_junos, exec_nxos, exec_ruckus, exec_schema_fortios, fortiadc, fortiadc_certificate_import,
-    fortios, ios, ios_save, junos_clear, prediction, schema_runtime,
+    exec_junos, exec_junos_srx, exec_nxos, exec_ruckus, exec_schema_fortios, fortiadc, fortiadc_certificate_import,
+    fortios, ios, ios_save, junos_aaa, junos_clear, junos_maintenance, prediction, schema_runtime,
 )
-from netops_admin import admin_accounts, eos_clear, fortios_lease, fortios_ntp, fortios_redact, fortios_tab_admin, fortios_tables, nxos_clear, oneshot, secret_object
+from netops_admin import exos_aaa, exos_secrets
+from netops_admin import admin_accounts, eos_clear, eos_identity, eos_maintenance, eos_snmp_user, fortios_ap, fortios_lease, fortios_ntp, fortios_redact, fortios_scoped_actions, fortios_tab_admin, fortios_tab_webfilter, fortios_tab_wifi, fortios_tables, nxos_clear, oneshot, secret_object
+from netops_admin import fortios_write_scope
+from netops_admin import exec_fabric_engine, fabric_engine_accounts, fabric_engine_enrollment
+from netops_admin import fabric_engine_execution, fabric_engine_save
 from netops_admin.slots import RESULT_REMOVED, SECRET_CREATE, SECRET_KINDS, SECRET_REMOVE
+from netops_admin import cisco_accounts
 from netops_admin.schema_request import Transaction
 from netops_admin.blocking import (BLOCKING_REASONS, BLOCKING_RESULTS, MCP_UNBLOCK_RESULTS, MCP_UNBLOCK_SIDE, blocks,
                                    unblock_digest)
-from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, operation
+from netops_admin import fortiadc_admin_session_scope, fortiadc_healthcheck, fortiadc_plan, fortiadc_snmp, fortios_secrets
+from netops_admin.access import (
+    AccessError, AuditSessionLost, SSHConnectionRefused, fortiadc_audit_rejected, fresh_ssh_readback, operation,
+)
 from netops_admin.config import SAFEGUARD_MAX_SECONDS, lab_device_enabled
-from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, BudgetExhausted, Rejected, SnapshotRejected,
-                                 StateUnreadable, shown)
-from netops_admin.profiles import find_profile, load_profiles
-from netops_admin.request import BATCH, ProfileBatch, inverse_profile_changes, parse_request, profile_undo_request
+from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, BudgetExhausted, DeviceBusy, Rejected,
+                                 SnapshotRejected, StateUnreadable, shown)
+from netops_admin.profiles import RUNTIME_TABLES, find_profile, load_profiles
+from netops_admin.request import BATCH, Request, ProfileBatch, inverse_profile_changes, parse_request, profile_undo_request
 from netops_admin.state import Store
 
 EXPIRY_GRACE_SECONDS = 20
@@ -39,7 +54,10 @@ READ_FLOOR_SECONDS = 1.0
 # IOL-L2 XE enrollment took 219.3 s with a 180 s timer. Allow a full minute for completion and polling,
 # including a five-second window for the last SSH read.
 IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS = 60
+# IOSv 15.9(3)M12 can return the probe before Admin has time for both the snapshot and final timer read.
+IOS_ENROLLMENT_RESERVE_BY_FIRMWARE = {"15.9(3)M12": 90}
 IOS_ENROLLMENT_FINAL_READ_SECONDS = 5
+IOS_ENROLLMENT_FORCED = "revert_timer_forced"
 UNDELIVERED = ("pending", "failed", "sending")
 ADAPTERS = {"fortios": exec_fortios, "exos": exec_exos, "eos": exec_eos, "ios": exec_ios, "iosxe": exec_ios, "fortiadc": exec_fortiadc, "nxos": exec_nxos,
             "junos": exec_junos, "ruckus": exec_ruckus}
@@ -68,17 +86,23 @@ CLEAR_KIND = "exos-clear"
 CLEAR_KINDS = {"exos": CLEAR_KIND, "fortiadc": "fortiadc-clear", "junos": junos_clear.KIND, "nxos": nxos_clear.KIND,
                "eos": eos_clear.KIND, "fortios": fortios_lease.KIND, **dict.fromkeys(ios.PLATFORMS, "ios-clear")}
 CLEAR_RETURN = "irreversible"
+ADC_ACTION_KIND = "fortiadc-action"
+BGP_REFRESH_SENT = "BGP refresh request sent"
 SAVE_KINDS = {"eos": eos_save.KIND, "exos": exos_save.KIND, "nxos": engine.nxos.SAVE_KIND,
               **dict.fromkeys(ios.PLATFORMS, ios_save.KIND)}
 # secret-remove is here only for undo_not_applicable; its execution and recover are secret_object's
-IRREVERSIBLE_KINDS = (*CLEAR_KINDS.values(), fortios.IPSEC_RECOVERY_KIND, *SAVE_KINDS.values(), SECRET_REMOVE)
+JUNOS_FAILOVER_KIND = "junos-cluster-failover"
+EOS_INDIVIDUAL_KINDS = {**eos_maintenance.KINDS, eos_snmp_user.TABLE: eos_snmp_user.KIND}
+IRREVERSIBLE_KINDS = (*CLEAR_KINDS.values(), ADC_ACTION_KIND, fortios.IPSEC_RECOVERY_KIND, *SAVE_KINDS.values(),
+                      SECRET_REMOVE, JUNOS_FAILOVER_KIND, cisco_restore.TABLE, junos_maintenance.KIND)
 UNBLOCK_CHANGED = ("the block, its operation or the state read on the device differs from the approved"
                    " admin_unblock_preview; run a new preview and approve its unblock_sha256")
 MAX_UNBLOCK_REASON = 500
-# the hash of an MCP undo or unblock is accepted only for the last preview of that
-# kind this server issued for the device, once, within this time and while the journal of the device is unchanged
+# A preview ticket authorizes its hash once, within this time and while the device's journal is unchanged.
 PREVIEW_TICKET_SECONDS = 600
-PREVIEW_NOT_ISSUED = ("the hash is not the one of the last admin_%s_preview this server issued for the device, or"
+ADC_ENC_PREVIEW = "fortiadc-enc"
+ADC_ENC_COVERAGE = "fortiadc.configuration-scope.enc/"
+PREVIEW_NOT_ISSUED = ("the hash is not the one of the last %s this server issued for the device, or"
                       " that preview was already presented, is older than %d seconds, or an operation or block of the"
                       " device changed since; run a new preview, show it to the person and use its hash")
 
@@ -87,7 +111,8 @@ def _generation(runtime, device_name: str) -> str:
     """The journal state of a device an issued preview is bound to: its operations with their status and result,
     and its block. Any operation, result or block (also one that ends where it began) makes another value."""
     operations = sorted([record["change_id"], record.get("status"), record.get("result")]
-                        for record in runtime.store.records() if record.get("device") == device_name)
+                        for record in runtime.store.records()
+                        if record.get("device") == device_name or device_name in record.get("pair_devices", ()))
     document = {"operations": operations, "block": runtime.store.blocked(device_name)}
     data = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
     return hashlib.sha256(data).hexdigest()
@@ -99,15 +124,32 @@ def _issue_preview(runtime, device_name: str, kind: str, subject: str, sha256: s
                                                     "issued_at": runtime.store.budget_now()})
 
 
-def _redeem_preview(runtime, device_name: str, kind: str, subject: str, sha256: str, code: str) -> None:
-    """Take the issued preview of the device; refuse unless it is the one of this subject and hash, fresh and issued
-    for the current journal state. The record is used up by every attempt, so a hash is presented once."""
-    ticket = runtime.store.take_preview(device_name, kind)
+def _redeem_preview(runtime, device_name: str, kind: str, subject: str, sha256: str, code: str, *, minimum_age=0) -> float:
+    """Take the latest matching preview unless its reconnect delay has not elapsed."""
+    now = runtime.store.budget_now()
+    early = False
+
+    def keep_early(ticket):
+        nonlocal early
+        early = (ticket["subject"] == subject and ticket["sha256"] == sha256
+                 and 0 <= now - ticket["issued_at"] < minimum_age
+                 and ticket["generation"] == _generation(runtime, device_name))
+        return early
+
+    if minimum_age:
+        ticket = runtime.store.take_preview(device_name, kind, keep=keep_early)
+        if early:
+            raise Rejected(["Retry this approved preview at least %d seconds after preview to space SSH logins"
+                            % minimum_age], reason_codes=[code])
+    else:
+        ticket = runtime.store.take_preview(device_name, kind)
     if (ticket is None or ticket["subject"] != subject or ticket["sha256"] != sha256
-            or not 0 <= runtime.store.budget_now() - ticket["issued_at"] <= PREVIEW_TICKET_SECONDS
+            or not minimum_age <= now - ticket["issued_at"] <= PREVIEW_TICKET_SECONDS
             or ticket["generation"] != _generation(runtime, device_name)):
-        raise Rejected([PREVIEW_NOT_ISSUED % (kind, PREVIEW_TICKET_SECONDS)], reason_codes=[code],
+        preview_name = "PoE cycle preview" if kind == "poe-cycle" else f"admin_{kind}_preview"
+        raise Rejected([PREVIEW_NOT_ISSUED % (preview_name, PREVIEW_TICKET_SECONDS)], reason_codes=[code],
                        reason_details=[{"code": code, "expected": sha256}])
+    return ticket["issued_at"]
 
 
 class Runtime:
@@ -128,6 +170,7 @@ class Runtime:
         # the CLI and the MCP server never pass it.
         self.simulate_trust_check_login_failure = simulate_trust_check_login_failure
         self.config = config
+        self.submitted_request_id = None
         self.access_factory = access_factory
         self.notifier = notifier
         self.sleep = sleep
@@ -139,14 +182,14 @@ class Runtime:
 
 
 def _keyed(factory, store):
-    """The key is opened for a FortiOS access only: a lost or damaged key stops FortiOS
-    operations with state_unreadable and leaves the other adapters alone."""
+    """The key is opened for a FortiOS and a Ruckus access only (Ruckus: the HMAC tag of the SNMPv2 communities, E23):
+    a lost or damaged key stops those operations with state_unreadable and leaves the other adapters alone."""
     if factory is None:
         return None
 
     def opened(device):
         access = factory(device)
-        if hasattr(type(access), "secret_tag_key") and getattr(device, "platform", None) == "fortios":
+        if hasattr(type(access), "secret_tag_key") and getattr(device, "platform", None) in ("fortios", "ruckus"):
             access.secret_tag_key = store.secret_tag_key()
         return access
     return opened
@@ -174,20 +217,37 @@ def _adapter(platform: str, schema=False, table=None):
 
 def _snapshot(access, adapter, table):
     text = access.snapshot()
-    if adapter is exec_ruckus and table == engine.ruckus.RELAY_TABLE:
-        return adapter.with_dhcp(access, text)
+    if adapter is exec_ruckus:
+        return adapter.with_table(access, text, table)
     if adapter is exec_fortiadc and table in (fortiadc.CERT_TABLE, fortiadc.CERT_GROUP, fortiadc.CERT_MEMBER):
         return adapter.with_certificates(access, text, table)
+    if adapter is exec_fortiadc:
+        return adapter.with_profiles(access, text, table)
     return text
 
 
-def _spec(record):
+def _spec(record, *, compensation=False):
     adapter = _adapter(record["plan"]["platform"], schema_runtime.is_plan(record["plan"]), record["plan"]["table"])
+    if adapter is exec_ruckus and record["plan"]["table"] == engine.ruckus.ruckus_users.TABLE:
+        operation = record["plan"]["op"]
+        create = (operation == "create" and not compensation) or (operation == "delete" and compensation)
+        return adapter.prompt_spec(record["hostname"], user_context="created" if create else "loaded",
+                                   user_key=record["plan"]["key"] if create else None,
+                                   user_tag=record["plan"].get("ruckus_user_password_tag"))
+    if adapter is exec_ruckus and record["plan"]["table"] == engine.ruckus.management.TRAP_TABLE:
+        return adapter.prompt_spec(record["hostname"], trap_tag=record["plan"].get("ruckus_community_tag"))
     others = getattr(adapter, "plan_hostnames", None)
     if others is not None:
         # a Junos host-name change shows the new name in the prompt right after its commit
         return adapter.prompt_spec(record["hostname"], others(record["plan"], record["hostname"]))
     return adapter.prompt_spec(record["hostname"])
+
+
+def _compensating_spec(record, access, *, compensation=False):
+    base = _spec(record, compensation=compensation)
+    if record["plan"].get("fortiadc_snmp"):
+        return fortios_secrets.SecretSpec(base, access.secret_bundle)
+    return base
 
 
 def _fire_at(record) -> datetime.datetime:
@@ -240,7 +300,7 @@ def _finish(runtime, record, result, reason=None, differences=None, reason_code=
         # a refusal recorded here carries the same machine fields as a refusal raised before the operation
         record["reason_codes"] = list(reason_codes) if reason_codes else [reason_code or "unspecified_refusal"]
         record["reason_details"] = list(reason_details or [])
-    elif result == "unknown" and reason_code is not None:
+    elif result in ("unknown", "reverted") and reason_code is not None:
         record["reason_codes"] = [reason_code]
         record["reason_details"] = []
     record["differences"] = differences or []
@@ -269,6 +329,8 @@ def _finish(runtime, record, result, reason=None, differences=None, reason_code=
     )
     if result == "confirmed" and admin_accounts.is_plan(record.get("plan", {})):
         admin_accounts.finalize(runtime, record)
+    if result == "confirmed" and cisco_accounts.FIELD in record.get("plan", {}):
+        cisco_accounts.finalize(runtime, runtime.config.devices[record["device"]], record["cisco_after"])
     if runtime.notifier is not None:
         _deliver_notification(runtime, record)
     return record
@@ -290,7 +352,7 @@ def _deliver_notification(runtime, record) -> None:
     try:
         # A retry can outlive the original block or use a journal written before the flag existed.
         blocked = runtime.store.blocked(record["device"]) is not None
-        result = runtime.notifier(dict(record, device_blocked=blocked))
+        result = runtime.notifier(junos_aaa.public_document(dict(record, device_blocked=blocked)))
     except Exception:
         result = "failed"
     outcome = result if result in ("sent", "failed") else "failed"
@@ -311,6 +373,31 @@ def notify_retry(runtime, change_id: str) -> dict:
         if record.get("notification") != "sent":
             _deliver_notification(runtime, record)
     return record
+
+
+def status_record(runtime, record) -> dict:
+    reboot = record.get("kind") == junos_maintenance.KIND and record.get("status") == "running"
+    if not reboot and (record.get("status") != "finished" or record.get("audit_delivery") != "pending"):
+        return record
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(runtime.store.lock(record["device"]))
+        except DeviceBusy:
+            # A writer may have marked the operation finished while it still holds the device lock.
+            return record
+        current = runtime.store.operation(record["change_id"])
+        if current is None:
+            return record
+        if current.get("status") == "running" and reboot:
+            device = runtime.config.devices.get(record["device"])
+            if device is None or runtime.access_factory is None:
+                return current
+            try:
+                stack.enter_context(_target_lock(device))
+            except Rejected:
+                return current
+            return _verify_junos_reboot(runtime, device, current)
+        return refresh_delivery(runtime, current)
 
 
 def refresh_delivery(runtime, record) -> dict:
@@ -527,7 +614,8 @@ def _wait_for_ios_enrollment_expiry(runtime, access, record, due):
     final_read = IOS_ENROLLMENT_FINAL_READ_SECONDS
     # _timer_end is shortened for write safety. Restore the allowance for the verified whole-minute timer.
     due += minutes * 60 * exec_ios.DRIFT_FRACTION
-    end = due + IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS
+    firmware = record["plan"]["firmware"]
+    end = due + IOS_ENROLLMENT_RESERVE_BY_FIRMWARE.get(firmware, IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS)
     deadline = _Deadline(runtime, end - runtime.monotonic(), "the IOS enrollment revert timer wait limit was reached")
     deadline.tighten(end, deadline.expired)
     waited = False
@@ -547,8 +635,9 @@ def _wait_for_ios_enrollment_expiry(runtime, access, record, due):
                     waited = True
                     continue
                 if waited:
-                    # With a late rollback, use the remaining time for verification before spending it on grace.
-                    grace = min(EXPIRY_GRACE_SECONDS, deadline.left() - final_read)
+                    # The final timer poll needs one SSH read. Settlement also needs a full configuration
+                    # snapshot and a cleanup check, so preserve the larger readback budget once the timer is gone.
+                    grace = min(EXPIRY_GRACE_SECONDS, deadline.left() - exec_ios.READBACK_BUDGET_SECONDS)
                     if grace > 0:
                         runtime.sleep(grace)
                         deadline.unslept -= grace
@@ -644,7 +733,8 @@ def _adc_ha_compensation_failure(runtime, access, record, plan):
     return _finish(runtime, record, "unknown", reason)
 
 
-def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=False):
+def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=False, adc_postwrite=None,
+                adc_snmp_create_checked=False):
     """Return an unverified change of a platform without an on-device timer: the inverse is written in this run.
 
     The inverse is written only when the planned object is not in its state before; the result is then judged by a
@@ -664,6 +754,8 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
         return _finish(runtime, record, "unknown", "%s. %s" % (reason, engine.ruckus.UNVERIFIED_PASSPHRASE))
     relay_update = _ruckus_relay_update(adapter, plan)
     restore_wlan = wlan_plan and plan["op"] == "delete"
+    ruckus_reference = adapter is exec_ruckus and plan["table"] in engine.ruckus.management.CREATED_WITH_REFERENCE
+    recreate_ruckus = ruckus_reference and plan["op"] == "delete"
     try:
         snapshot_text = _snapshot(access, adapter, plan["table"])
         verdict = engine.verify(plan, snapshot_text.encode("utf-8"), expect="before")
@@ -674,8 +766,101 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
         if recovering or _adc_write_session_lost(adapter, access):
             return _defer_adc_compensation(runtime, record, reason)
         verdict = None
+    if adapter is exec_fortiadc and (verdict is None or not verdict["object_matches"]):
+        try:
+            fortiadc.require_ha_write(access, plan.get("fortiadc_ha_role"))
+        except Rejected as exc:
+            _step(runtime, record, "compensation_recovery_pending", exc.reason_codes[0])
+            return _finish(runtime, record, "unknown", exc.reasons[0], reason_code=exc.reason_codes[0])
+        try:
+            snapshot_text = _snapshot(access, adapter, plan["table"])
+            verdict = engine.verify(plan, snapshot_text.encode("utf-8"), expect="before")
+            conflict = None if verdict["object_matches"] else fortiadc_admin_session_scope.compensation_conflict(
+                plan, snapshot_text, record.get("fortiadc_health_check_pools_before", ()), adc_postwrite)
+            if plan["table"] == "system status" and not verdict["object_matches"]:
+                if not engine.verify(plan, snapshot_text.encode("utf-8"), expect="after")["object_matches"]:
+                    conflict = "the hostname differs from the planned write"
+        except Exception:
+            if _adc_write_session_lost(adapter, access):
+                return _defer_adc_compensation(runtime, record, reason)
+            conflict = "the compensation target or its dependencies could not be read"
+        if (conflict is None and not verdict["object_matches"] and plan["table"] == fortiadc_plan.TABLE
+                and plan["op"] == "create"):
+            inverse_plan = {**plan, "op": "delete", "prechecks": [],
+                            "predicted": {"before": plan["predicted"]["after"], "after": None}}
+            try:
+                adapter.plan_prechecks(access, runtime.config.devices[record["device"]], inverse_plan, snapshot_text,
+                                       undo=True)
+            except Rejected as exc:
+                conflict = exc.reasons[0]
+            except Exception:
+                if _adc_write_session_lost(adapter, access):
+                    return _defer_adc_compensation(runtime, record, reason)
+                conflict = "the compensation target's pool use could not be evaluated"
+        if conflict:
+            _step(runtime, record, "compensation_conflict", conflict)
+            return _finish(runtime, record, "unknown", "compensation requires intervention: " + conflict)
     if verdict is None or not verdict["object_matches"]:
         inverse = plan["inverse"]
+        if plan.get("fortiadc_snmp"):
+            try:
+                if plan["op"] == "create" and adc_snmp_create_checked and not recovering:
+                    # The held operation already observed absence, a successful write, and both readbacks.
+                    # Recheck the full export and the independent account before deleting without a poll.
+                    audited = access.fortiadc_audit_read()
+                    digest, _ = fortiadc_admin_session_scope.fingerprint(audited, plan, side="after")
+                    if (adc_postwrite is None or digest != plan.get("fortiadc_audit_rest_sha256")
+                            or not fortiadc_admin_session_scope.target_matches(audited, plan)
+                            or adapter.observe(access, plan) != plan["predicted"]["after"]):
+                        raise fortiadc_snmp.refusal("the SNMPv3 compensation target or scope changed")
+                else:
+                    if getattr(access, "secret_bundle", None) is None:
+                        fortiadc_snmp.bind_bundle(access, plan, runtime.store.secret_tag_key())
+                    if plan["op"] == "create":
+                        fortiadc_snmp.prove_credentials(access, plan)
+                    else:
+                        fortiadc_plan.require_create_absent(access.query, plan)
+            except Exception:
+                if _adc_write_session_lost(adapter, access):
+                    return _defer_adc_compensation(runtime, record, reason)
+                _step(runtime, record, "compensation_conflict", "SNMPv3 recovery could not verify the target or vault")
+                return _finish(runtime, record, "unknown", "compensation requires intervention",
+                               reason_code="secret_readback_unverified")
+        if adapter is exec_ruckus and plan["table"] == engine.ruckus.ruckus_users.TABLE and plan["op"] == "update":
+            if verdict is None or plan["key"] not in engine.ruckus.load(snapshot_text, plan["firmware"]).management.users:
+                return _finish(runtime, record, "unknown", "compensation could not verify that the local user exists")
+        if ruckus_reference and plan["op"] == "create":
+            # A global trap disable or a local-user delete must never remove an object that appeared independently.
+            try:
+                matches = verdict is not None and engine.verify(plan, snapshot_text.encode("utf-8"),
+                                                               expect="after")["result"] == "match"
+            except Rejected:
+                matches = False
+            if not matches:
+                return _finish(runtime, record, "unknown", "compensation could not identify the approved Ruckus state")
+            if plan["table"] == engine.ruckus.management.TRAP_TABLE:
+                try:
+                    adapter.verify_trap(access, plan["commands"],
+                                        adapter.read(access.check_query, engine.ruckus.management.CONFIG_QUERY),
+                                        plan["predicted"]["after"], tag=plan.get("ruckus_community_tag"))
+                except Exception:
+                    return _finish(runtime, record, "unknown", "compensation could not identify the approved trap receiver")
+        if recreate_ruckus:
+            if verdict is None or not engine.verify(plan, snapshot_text.encode("utf-8"), expect="after")["object_matches"]:
+                return _finish(runtime, record, "unknown", "compensation could not verify that the Ruckus object is absent")
+            if plan["table"] == engine.ruckus.ruckus_users.TABLE:
+                try:
+                    password = adapter.user_password(access, inverse)
+                    adapter.require_user_password_tag(access, plan["key"], password,
+                                                      plan.get("ruckus_user_password_tag"))
+                except (AccessError, Rejected):
+                    return _finish(runtime, record, "unknown",
+                                   "compensation has no verified password from before the local user deletion")
+            try:
+                for command in inverse:
+                    adapter.resolve(command, access)
+            except AccessError:
+                return _finish(runtime, record, "unknown", "compensation could not resolve the original vault reference")
         if relay_update and _ruckus_relay_missing(plan, snapshot_text):
             inverse = engine.ruckus.render_relay_state(plan["key"], plan["predicted"]["before"], replace=False)
         if wlan_plan and plan["op"] == "create":
@@ -698,14 +883,8 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
                 engine.ruckus.restoration_security(plan["predicted"]["before"])
             except Rejected as exc:
                 return _finish(runtime, record, "revert-failed", exc.reasons[0], verdict["differences"])
-        if adapter is exec_fortiadc:
-            try:
-                fortiadc.require_ha_write(access, plan.get("fortiadc_ha_role"))
-            except Rejected as exc:
-                _step(runtime, record, "compensation_recovery_pending", exc.reason_codes[0])
-                return _finish(runtime, record, "unknown", exc.reasons[0], reason_code=exc.reason_codes[0])
         try:
-            access.apply(inverse, _spec(record))
+            access.apply(inverse, _compensating_spec(record, access, compensation=True))
             inverse_written = True
             _step(runtime, record, "compensation_applied")
         except Exception as exc:
@@ -713,11 +892,21 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
                   "%s after %d lines" % (type(exc).__name__, getattr(exc, "accepted_lines", 0)))
         if _adc_write_session_lost(adapter, access):
             return _defer_adc_compensation(runtime, record, reason)
+        fresh_ssh_readback(access)
         try:
             snapshot_text = _snapshot(access, adapter, plan["table"])
             verdict = engine.verify(plan, snapshot_text.encode("utf-8"), expect="before")
+            if recreate_ruckus and verdict["object_matches"]:
+                if plan["table"] == engine.ruckus.ruckus_users.TABLE:
+                    adapter.verify_user_password(access, inverse, plan["key"], plan["ruckus_user_password_tag"])
+                else:
+                    adapter.verify_trap(access, inverse,
+                                        adapter.read(access.check_query, engine.ruckus.management.CONFIG_QUERY),
+                                        plan["predicted"]["before"], tag=plan.get("ruckus_community_tag"))
         except Exception as exc:
             _step(runtime, record, "revert_unverified", type(exc).__name__)
+            if recreate_ruckus:
+                return _finish(runtime, record, "unknown", "compensation could not verify the recreated Ruckus object")
             if restore_wlan:
                 return _finish(runtime, record, "unknown", "WLAN recreation is unverified. If present, it has a new"
                                " passphrase to set in the Unleashed web interface.")
@@ -730,12 +919,29 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
             warning = engine.ruckus.NEW_PASSPHRASE
             _step(runtime, record, "compensation_partial", warning)
             return _finish(runtime, record, "revert-failed", warning, verdict["differences"])
+        if recreate_ruckus and not verdict["object_matches"]:
+            return _finish(runtime, record, "unknown", "compensation could not verify the recreated Ruckus object")
     else:
         _step(runtime, record, "compensation_not_needed", "the object is in its state before")
     if adapter is exec_fortiadc and plan.get("fortiadc_ha_role") == "primary":
         failure = _adc_ha_compensation_failure(runtime, access, record, plan)
         if failure is not None:
             return failure
+    if verdict is None:
+        return _finish(runtime, record, "unknown", reason)
+    if plan.get("fortiadc_snmp") and verdict["object_matches"]:
+        try:
+            before = plan["predicted"]["before"]
+            if adapter.observe(access, plan) != before:
+                raise fortiadc_snmp.refusal("the check account disagrees on the restored SNMPv3 user")
+            if before is not None:
+                if getattr(access, "secret_bundle", None) is None:
+                    fortiadc_snmp.bind_bundle(access, plan, runtime.store.secret_tag_key())
+                fortiadc_snmp.prove_credentials(access, plan)
+        except Exception:
+            _step(runtime, record, "revert_unverified", "SNMPv3 restoration could not be verified")
+            return _finish(runtime, record, "unknown", "SNMPv3 restoration is unverified",
+                           reason_code="secret_readback_unverified")
     if verdict["result"] == "match":
         _step(runtime, record, "compensation_verified")
         if inverse_written and wlan_plan and plan["op"] == "update" and engine.ruckus.writes_passphrase(plan):
@@ -752,7 +958,7 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
 
 # a failure that is returned by the expiry of the timer although the adapter can return at once: the enrollment
 # self-test is left unconfirmed on purpose, and recover decides by the state of the timer
-EXPIRY_ONLY_REASONS = ("enrollment self-test", "interrupted")
+EXPIRY_ONLY_REASONS = ("enrollment self-test", "interrupted", cisco_capture_profiles.SPAN_COMPLETE)
 UNVERIFIED_CYCLE = ("interrupted after an unverified confirmation; the port is back on its configuration before, "
                     "the cycle is not confirmed")
 UNPROVEN_IDENTITY = ("interrupted; the device shows the change under an identity it assigned (uuid_changed) and the"
@@ -779,7 +985,18 @@ def _block_exec_banner_loss(runtime, record, verdict):
     return _finish(runtime, record, "unknown", exec_ios.EXEC_BANNER_LOST_REASON, verdict["differences"])
 
 
-def _revert_now(runtime, adapter, access, record, plan, reason):
+def _snmp_notify_matches(access, plan, side):
+    vacm = engine.cisco_snmp_vacm
+    if (plan["platform"], plan["table"]) != ("iosxe", vacm.GROUP):
+        return True
+    expected = plan["predicted"][side]
+    if vacm.OPERATIONAL_NOTIFY not in plan and vacm.GENERATED_NOTIFY not in (expected or {}):
+        return True
+    # IOS XE can return running-config without returning a generated binding.
+    return exec_ios.observe(access, plan) == expected
+
+
+def _revert_now(runtime, adapter, access, record, plan, reason, *, enrollment_forced=False):
     """Return a failed change at once with the own on-device safeguard (IOS: configure revert now, NX-OS: configure
     replace of the own saved file); None when the adapter could not prove it (the safeguard is not the own one or
     is still pending, or the object is not seen in its state before while the safeguard is still armed), then the
@@ -798,7 +1015,9 @@ def _revert_now(runtime, adapter, access, record, plan, reason):
     _step(runtime, record, "revert_now_done")
     try:
         returned = access.snapshot()
-        verdict = engine.verify(plan, returned.encode("utf-8"), expect="before")
+        verdict = admin_accounts.verify(runtime, plan, returned.encode("utf-8"), "before")
+        if verdict["object_matches"] and not _snmp_notify_matches(access, plan, "before"):
+            raise engine.cisco_snmp_vacm.refuse("the original notification binding could not be verified")
         banner_lost = _exec_banner_lost(access, record, plan, returned, verdict)
     except Exception as exc:
         _step(runtime, record, "revert_unverified", type(exc).__name__)
@@ -819,6 +1038,8 @@ def _revert_now(runtime, adapter, access, record, plan, reason):
     if verdict["result"] == "match":
         if not _persist(runtime, adapter, access, record):
             return _finish(runtime, record, "reverted", "not persisted")
+        if enrollment_forced:
+            return _finish(runtime, record, "reverted", reason, reason_code=IOS_ENROLLMENT_FORCED, block=True)
         return _finish(runtime, record, "reverted", reason)
     if verdict["object_matches"]:
         if plan["table"] == ios.MEMBER_TABLE:
@@ -842,7 +1063,12 @@ def _adopt_change_head(runtime, adapter, access, record, until) -> None:
         _step(runtime, record, "change_head_adopted", record["safeguard"].get("device_expiry"))
 
 
-def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_failure="not persisted"):
+def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_failure="not persisted", failure=None):
+    if isinstance(failure, SSHConnectionRefused):
+        failure = failure.rejection()
+    if isinstance(failure, Rejected) and failure.reason_codes == [SSHConnectionRefused.default_code]:
+        record["reason_codes"] = failure.reason_codes
+        record["reason_details"] = failure.reason_details
     if fortios_ntp.applies(plan):
         return fortios_ntp.settle(runtime, access, record, plan, runtime.config.devices[record["device"]], reason=reason)
     adapter = _adapter(plan["platform"], schema_runtime.is_plan(plan), plan["table"])
@@ -870,6 +1096,12 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
         except Rejected as exc:
             code, detail = exc.reason_codes[0], exc.reasons[0]
             _step(runtime, record, code, detail)
+            if code == "revert_timer_still_active":
+                # The adapter rechecks ownership in the same interactive session before sending the return.
+                forced = _revert_now(runtime, adapter, access, record, plan,
+                                     "the IOS enrollment revert timer did not expire", enrollment_forced=True)
+                if forced is not None:
+                    return forced
             return _finish(runtime, record, "unknown", detail, reason_code=code)
 
     def settle_read(query, *args):
@@ -880,13 +1112,20 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
     try:
         if not ios_enrollment:
             _wait_for_expiry(runtime, adapter, access, record, due)
+        fresh_ssh_readback(access)
         after_expiry = settle_read(lambda reader: reader.snapshot())
         verdict = admin_accounts.verify(runtime, plan, after_expiry.encode("utf-8"), "before")
+        if verdict["object_matches"] and not _snmp_notify_matches(access, plan, "before"):
+            raise engine.cisco_snmp_vacm.refuse("the original notification binding could not be verified")
         if admin_accounts.is_plan(plan) and verdict["object_matches"]:
             device = runtime.config.devices[record["device"]]
             accounts = admin_accounts.observe(runtime, adapter, access, device, after_expiry)
             admin_accounts.validate_record(runtime, device, record, accounts, "before")
             admin_accounts.verify_fresh(access, device, plan, "before", adapter.clock, time.monotonic)
+        if adapter is exec_fortios and plan["table"] == fortios_tab_admin.API_TABLE and verdict["object_matches"]:
+            if fortios_tab_admin.api_checksum(access) != plan["api_checksum"]:
+                raise fortios_tab_admin.refuse("the timed return did not restore the API administrator checksum",
+                                              fortios_tab_admin.MANAGEMENT_READBACK)
         if verdict["object_matches"]:
             warnings = _checked_policy_return(access, plan, verdict)
             if warnings:
@@ -970,7 +1209,8 @@ def _undelivered(runtime, device_name: str, *, records=None) -> list:
     if records is None:
         records = runtime.store.records()
     return sorted(record["change_id"] for record in records
-                  if record.get("device") == device_name and record.get("status") == "finished"
+                  if (record.get("device") == device_name or device_name in record.get("pair_devices", ()))
+                  and record.get("status") == "finished"
                   and record.get("notification") in UNDELIVERED)
 
 
@@ -980,7 +1220,7 @@ def _block_accounts(runtime, device) -> None:
                         reason_characters=0, change_id=None)
 
 
-def _budgets(runtime, device, changes=1, *, records=None) -> None:
+def _budgets(runtime, device, changes=1, *, records=None, own_changes=None) -> None:
     if type(changes) is not int or not 1 <= changes <= 32:
         raise Rejected(["the transaction change count must be in 1..32"])
     limits, now = runtime.config.limits, runtime.store.budget_now()
@@ -991,13 +1231,19 @@ def _budgets(runtime, device, changes=1, *, records=None) -> None:
     if len(records) >= limits["journal_records"]:
         raise BudgetExhausted(["the journal holds its maximum number of operations; archive it before new changes"], reason_details=[{"code": "budget_exhausted", "budget": "journal_records"}])
     counted = [record for record in records if "safeguard" in record or record.get("status") == "running"
-               or ((record.get("kind") in (*IRREVERSIBLE_KINDS, fortiadc_certificate_import.KIND, *SECRET_KINDS)
+               or any(record.get("pair_transactions", ()))
+               or (record.get("fabric_engine_transaction") or {}).get("mode") == "account"
+               or ((record.get("kind") in (*IRREVERSIBLE_KINDS, fortios_scoped_actions.QUARANTINE_KIND, fortiadc_certificate_import.KIND, *SECRET_KINDS,
+                                           *EOS_INDIVIDUAL_KINDS.values())
                     or (record.get("plan") or {}).get("oneshot"))
                    and any(step["step"] == "change_start" for step in record["steps"]))]
     started = [(record.get("budget_at_epoch", record.get("created_at_epoch")) or 0, record.get("budget_changes", 1)) for record in counted]
-    mine = [(record.get("budget_at_epoch", record.get("created_at_epoch")) or 0, record.get("budget_changes", 1)) for record in counted
-            if record.get("device") == device.name]
-    if sum(weight for moment, weight in mine if moment >= now - HOUR) + changes > limits["changes_per_device_per_hour"]:
+    mine = [(record.get("budget_at_epoch", record.get("created_at_epoch")) or 0,
+             1 if record.get("pair_devices") else record.get("budget_changes", 1)) for record in counted
+            if record.get("device") == device.name or device.name in record.get("pair_devices", ())]
+    if sum(weight for moment, weight in mine if moment >= now - HOUR) + (
+        changes if own_changes is None else own_changes
+    ) > limits["changes_per_device_per_hour"]:
         raise BudgetExhausted(["the budget of changes on this device for this hour is exhausted"], reason_details=[{"code": "budget_exhausted", "budget": "device_hour"}])
     if sum(weight for moment, weight in started if moment >= now - DAY) + changes > limits["changes_per_day"]:
         raise BudgetExhausted(["the budget of changes for this day is exhausted"], reason_details=[{"code": "budget_exhausted", "budget": "global_day"}])
@@ -1010,17 +1256,46 @@ def _count_rejection(runtime) -> None:
         pass
 
 
-def _write_preflight(runtime, device, changes=1):
-    _budgets(runtime, device, changes)
+def _refuse_stale_ios_enrollment(runtime, device, previous):
+    probes = [record for record in previous if record and record.get("kind") == "enrollment"
+              and (record.get("safeguard") or {}).get("verified") is True
+              and record.get("plan", {}).get("platform") == device.platform]
+    if not probes:
+        return
+    with operation(runtime.access_factory(device)) as access:
+        for record in probes:
+            try:
+                active = exec_ios.enrollment_pending_timer(access, record)
+            except (AccessError, Rejected, TimeoutError):
+                continue
+            if active is not None:
+                raise Rejected(["a verified revert timer from an earlier IOS enrollment is still active; "
+                                "return the earlier probe before enrolling again"],
+                               reason_codes=["enrollment_stale_own_timer"])
+
+
+def _write_preflight(runtime, device, changes=1, *, ios_enrolling=False):
+    records = runtime.store.records()
+    _budgets(runtime, device, changes, records=records)
+    if device.platform == "fortios":
+        from netops_admin import fortios_maintenance
+
+        fortios_maintenance.check_pending(runtime, device, records=records)
     blocked = runtime.store.blocked(device.name)
     if blocked is not None:
+        if ios_enrolling and blocked.get("change_id"):
+            _refuse_stale_ios_enrollment(runtime, device, (runtime.store.operation(blocked["change_id"]),))
         raise Rejected(["the device is blocked (%s, operation %s); a person must investigate and unblock it"
                         % (blocked.get("reason"), blocked.get("change_id") or "none")], reason_codes=["device_blocked"])
-    undelivered = _undelivered(runtime, device.name)
+    undelivered = _undelivered(runtime, device.name, records=records)
     if undelivered:
         raise Rejected(["the notification of operation %s was not delivered; run notify-retry, or a person"
                         " unblocks the device after checking the notification channel" % undelivered[0]], reason_codes=["notification_pending"])
-    if runtime.store.running(device.name):
+    running = [record for record in records
+               if record.get("device") == device.name and record.get("status") == "running"]
+    if running:
+        if ios_enrolling:
+            _refuse_stale_ios_enrollment(runtime, device, running)
         raise Rejected(["an unfinished operation exists on this device; run recover first"], reason_codes=["operation_unfinished"])
     runtime.store.check_writable()
     runtime.audit.check_writable()
@@ -1049,12 +1324,650 @@ def _expected_plan(request, expected_plan_sha256):
     return expected_plan_sha256
 
 
+FABRIC_ENGINE_KIND = "fabric-engine-guarded"
+FABRIC_ENGINE_RESTART_KIND = "fabric-engine-restart-restore"
+FABRIC_ENGINE_PAIR_KIND = "fabric-engine-pair"
+
+
+@contextmanager
+def _fabric_engine_session(runtime, device):
+    try:
+        access = runtime.access_factory(device)
+        with access.fabric_engine_shell() as writer, access.fabric_engine_shell(check=True) as checker:
+            yield writer, checker
+    except (AccessError, SessionError) as error:
+        code = ("fabric_engine_read_timeout" if getattr(error, "code", None) in ("timeout", "idle_timeout")
+                else "fabric_engine_read_unavailable")
+        raise Rejected(["Fabric Engine ACLI session could not be verified"], reason_codes=[code]) from None
+
+
+def _fabric_engine_status(shell):
+    return exec_fabric_engine.countdown(fabric_engine_save.read(shell, fabric_engine.SOFTWARE))
+
+
+def _fabric_engine_audit_after(device, identity, before, text):
+    platform, policy = device.platform, device.audit_policy
+    context = audit_gate.fabric_engine_snapshot(text, identity)
+    coverage = audit_gate.evaluate(platform, text, policy, None, before, context=context)
+    blocking = audit_gate.new_blocking(platform, before, text, device.name, policy, context=context)
+    if blocking:
+        raise Rejected(["Fabric Engine audit findings: " + ", ".join(blocking)],
+                       reason_codes=["fabric_engine_audit_findings"])
+    return coverage
+
+
+def _fabric_engine_audit(device, identity, baseline, predicted):
+    context = audit_gate.fabric_engine_snapshot(baseline, identity)
+    before = audit_gate.baseline(device.platform, baseline, device.name, device.audit_policy, context=context)
+    return before, _fabric_engine_audit_after(device, identity, before, predicted)
+
+
+def _fabric_engine_prepared(runtime, device, request, writer, checker, *, original=None):
+    if not isinstance(request, Request) or isinstance(request, ProfileBatch):
+        raise Rejected(["Fabric Engine requires a single profile request"], reason_codes=["action_unsupported"])
+    if device.protected_device:
+        raise Rejected(["Fabric Engine target is protected"], reason_codes=["protected_device"])
+    proof = enrollment.fabric_engine_evidence(runtime, device, writer, checker)
+    if _fabric_engine_status(checker) is not None:
+        raise Rejected(["Fabric Engine already has a scheduled reset"], reason_codes=["fabric_engine_foreign_timer"])
+    configs = fabric_engine_save.snapshot(writer)
+    if request.table == fabric_engine_save.TABLE:
+        if request.op != "save" or request.key != fabric_engine_save.TABLE or request.changes or request.endpoint_impact:
+            raise Rejected(["Fabric Engine startup-config requires save with empty changes"],
+                           reason_codes=["action_unsupported"])
+        change = None
+        preview = fabric_engine_save.preview(configs, target=proof.binding)
+        audit_state = _fabric_engine_audit(device, proof.identity, configs.startup_text, configs.running_text)
+    else:
+        change = engine.fabric_engine_plan(device, request, proof, configs, writer, checker, original=original)
+        recovery_command = getattr(change.domain_plan, "recovery_command", None)
+        if len(change.commands) + bool(recovery_command) > runtime.config.limits["plan_commands"]:
+            raise Rejected(["Fabric Engine plan command limit exceeded"], reason_codes=["plan_commands"])
+        if request.table == "vlan" and request.op == "delete":
+            require_empty_fabric_engine_vlan(checker, request.key)
+        preview = change.preview()
+        if isinstance(change.domain_plan, (fabric_engine_accounts.AccountPlan, fabric_engine_accounts.SnmpUserPlan)):
+            preview.update(timer_minutes=None, safeguard="explicit-inverse")
+        preview["commands"] = list(change.commands)
+        preview["inverse"] = list(change.domain_plan.commands if change.reverse else change.domain_plan.inverse)
+        if recovery_command is not None:
+            preview["recovery_command"] = recovery_command
+        audit_state = _fabric_engine_audit(device, proof.identity, configs.running_text, change.predicted_text)
+    return proof, change, dict(preview, platform=device.platform, firmware=proof.identity.version,
+                               table=request.table, op=request.op, key=request.key,
+                               firmware_support=proof.firmware_support(), audit_coverage=audit_state[1]), audit_state
+
+
+def _fabric_engine_start(runtime, device, request, plan, *, undo_of=None, kind=FABRIC_ENGINE_KIND,
+                         paired=None, fingerprint=None, second=None):
+    fingerprint = fingerprint or request.fingerprint()
+    record = {
+        "kind": kind, "change_id": secrets.token_hex(16),
+        "request_id": request.request_id, "request_sha256": fingerprint, "device": device.name,
+        "status": "running", "result": None, "plan": plan, "steps": [], "created_at": audit.now_utc(),
+        "created_at_epoch": time.time(), "budget_at_epoch": runtime.store.budget_now(),
+        **(paired or {}),
+        **({"undo_of": undo_of} if undo_of is not None else {}),
+    }
+    with runtime.store.admission():
+        _check_submission_owner(runtime, request.request_id)
+        if paired is None:
+            known = _known(runtime, device, request)
+        else:
+            known = runtime.store.operation_for_request(request.request_id)
+            if known is not None and (known.get("kind") != kind or known["request_sha256"] != fingerprint):
+                raise Rejected([REUSED_REQUEST], reason_codes=["request_id_reused"])
+        if known is not None:
+            return known, False
+        _budgets(runtime, device)
+        if second is not None:
+            _budgets(runtime, second, changes=2, own_changes=1)
+            record["budget_changes"] = 2
+        runtime.store.save(record)
+        runtime.store.remember_request(request.request_id, record["change_id"], fingerprint, device.name)
+    _audit_start(runtime, record, platform=device.platform, firmware=plan["firmware"], table=request.table,
+                 op=request.op, key=request.key, request_sha256=fingerprint, plan_sha256=plan["plan_sha256"])
+    return record, True
+
+
+def _fabric_engine_pair_start(runtime, devices, request, fingerprint, plan, paired, *, undo_of):
+    return _fabric_engine_start(runtime, devices[0], request, plan, undo_of=undo_of, kind=FABRIC_ENGINE_PAIR_KIND,
+                                paired=paired, fingerprint=fingerprint, second=devices[1])
+
+
+def _fabric_engine_executor(runtime, device, writer, proof, record):
+    def journal(transaction):
+        record["fabric_engine_transaction"] = asdict(transaction)
+        _step(runtime, record, "fabric_engine_" + transaction.phase, getattr(transaction, "reason", None))
+
+    def load():
+        value = record.get("fabric_engine_transaction")
+        if value is None:
+            return None
+        if "boot" in value:
+            return exec_fabric_engine.Record(**dict(value, boot=tuple(value["boot"])))
+        return exec_fabric_engine.SaveRecord(**value)
+
+    # Every caller holds the journal's device lock and the host-key target lock for this scope.
+    return exec_fabric_engine.Executor(writer, proof, load=load, journal=journal, exclusive=lambda: True,
+                                       confirm_margin_seconds=device.confirm_margin_seconds)
+
+
+def _fabric_engine_outcome(runtime, record, error=None):
+    transaction = record.get("fabric_engine_transaction", {})
+    phase = transaction.get("phase")
+    if phase in ("confirmed", "saved"):
+        if transaction.get("reason"):
+            record["reason_codes"] = [transaction["reason"]]
+        else:
+            record.pop("reason_codes", None)
+        return _finish(runtime, record, "confirmed")
+    if phase == "recovered":
+        record.pop("reason_codes", None)
+        return _finish(runtime, record, "reverted", reason_code=transaction.get("reason"))
+    code = transaction.get("reason") or (error.reason_codes[0] if error is not None else None)
+    if phase == "refused" or phase is None and error is not None:
+        reason = error.reasons[0] if error is not None else (code or "Fabric Engine refused the operation")
+        return _finish(runtime, record, "rejected", reason, reason_code=code)
+    # Leave an ambiguous write in the running journal so recovery can observe it without replaying it.
+    record.update(result="unknown", reason_codes=[code or "fabric_engine_recovery_required"])
+    runtime.store.save(record)
+    return record
+
+
+def _fabric_engine_run(runtime, device, writer, checker, proof, request, plan, change, audit_state,
+                       verify=None, undo_of=None, credentials=None):
+    from . import fabric_engine_admin
+
+    record, created = _fabric_engine_start(runtime, device, request, plan, undo_of=undo_of)
+    if not created:
+        return record
+    record["audit_before"], record["audit_coverage"] = audit_state
+    if change is not None and change.domain_plan is not None:
+        record["fabric_engine_inverse"] = fabric_engine_admin.inverse_data(change)
+    runtime.store.save(record)
+    if change is not None and request.table in fabric_engine_admin.ACCOUNT_TYPES:
+        return _fabric_engine_account_run(runtime, device, writer, checker, proof, record, change, verify, credentials)
+    executor = _fabric_engine_executor(runtime, device, writer, proof, record)
+    error = None
+    try:
+        if change is None:
+            executor.save(expected_plan_sha256=plan["plan_sha256"])
+        else:
+            armed = executor.arm(change, expected_plan_sha256=change.plan_sha256)
+            if armed.phase == "armed":
+                verified = executor.apply(armed, change, credentials=credentials)
+                if verified.phase == "verified":
+                    with ExitStack() as stack:
+                        if getattr(change.domain_plan, "prompt_transition", None) is not None:
+                            checker = stack.enter_context(runtime.access_factory(device).fabric_engine_shell(check=True))
+                            checker.enable()
+                        _fabric_engine_check(runtime, device, checker, proof, record, verified, verify, executor)
+                    _step(runtime, record, "fabric_engine_audit_verified")
+                    executor.confirm(verified)
+    except audit_gate.Incomplete as exc:
+        error = Rejected(exc.reasons, reason_codes=["fabric_engine_audit_incomplete"])
+    except Rejected as exc:
+        error = exc
+    except (AccessError, SessionError):
+        error = Rejected(["Fabric Engine command completion could not be verified"],
+                         reason_codes=["fabric_engine_session_lost"])
+    result = _fabric_engine_outcome(runtime, record, error)
+    if result["status"] == "running" and "fabric_engine_recovery_failed" in result.get("reason_codes", ()):
+        record["warnings"] = ["Fabric Engine could not verify IS-IS re-enablement. Check the independent console."]
+        runtime.store.save(record)
+        if runtime.notifier is not None:
+            _note_notification(runtime, record, "pending")
+            _deliver_notification(runtime, record)
+    return result
+
+
+def _fabric_engine_account_baseline(shell, checker, transaction):
+    configs = fabric_engine_save.snapshot(shell)
+    if (configs.boot != tuple(transaction["boot"])
+            or configs.running_sha256 != transaction["baseline"]
+            or configs.startup_sha256 != transaction["baseline"]
+            or _fabric_engine_status(checker) is not None):
+        raise fabric_engine_save.reject("plan_changed", "Fabric Engine account baseline changed")
+
+
+def _fabric_engine_account_absent(runtime, device, record, reader, account, credentials):
+    from . import fabric_engine_admin
+
+    if isinstance(account, fabric_engine_accounts.SnmpUserPlan):
+        current, others = fabric_engine_accounts.snmp_user_state(reader.run(account.readback_command), account.key)
+        present = current is not None
+    else:
+        present = fabric_engine_accounts.removal_required(reader, account)
+    if present:
+        raise fabric_engine_save.reject("fabric_engine_account_still_present",
+                                        "Fabric Engine account is still present")
+    if isinstance(account, fabric_engine_accounts.SnmpUserPlan):
+        return others != account.other_sha256
+    password = (credentials or {}).get("password") or fabric_engine_admin.account_removal_password()
+    if not password:
+        _step(runtime, record, "fabric_engine_account_login_probe_skipped")
+    elif not runtime.access_factory(device).fabric_engine_account_login_refused(account.key, password):
+        raise fabric_engine_save.reject("fabric_engine_account_login_unverified",
+                                        "Fabric Engine SSH authentication refusal was not verified")
+    return False
+
+
+def _recover_fabric_engine_account(runtime, device, record, credentials=None):
+    from . import fabric_engine_admin
+
+    transaction = record["fabric_engine_transaction"]
+    if transaction["phase"] in ("confirmed", "recovered"):
+        return _fabric_engine_outcome(runtime, record)
+    account = fabric_engine_admin.stored_plan(record["plan"]["table"], record["fabric_engine_inverse"])
+    transaction.update(phase="recovery_pending", reason="fabric_engine_account_recovery_unverified")
+    runtime.store.save(record)
+    try:
+        with _fabric_engine_session(runtime, device) as (writer, checker):
+            proof = enrollment.fabric_engine_evidence(runtime, device, writer, checker)
+            if proof.binding != transaction["binding"] or _fabric_engine_status(checker) is not None:
+                raise fabric_engine_save.reject("plan_changed", "Fabric Engine account recovery target changed")
+            configs = fabric_engine_save.snapshot(writer)
+            fabric_engine_admin._protection(device, configs.running, writer, checker).require(
+                (record["plan"]["table"], account.key))
+            reader = fabric_engine_admin.account_reader(writer, checker, account)
+            if fabric_engine_accounts.removal_required(reader, account):
+                try:
+                    fabric_engine_execution.execute_plan(writer, account, undo=True)
+                except (fabric_engine_execution.Refused, AccessError, SessionError):
+                    # The inverse may have taken effect before its reply was lost.
+                    pass
+            usm_changed = _fabric_engine_account_absent(runtime, device, record, reader, account, credentials)
+            _fabric_engine_account_baseline(writer, checker, transaction)
+            running = fabric_engine_save.read(checker, fabric_engine_save.RUNNING)
+            if fabric_engine_save._parsed(running, "running")[1] != transaction["baseline"]:
+                raise fabric_engine_save.reject("plan_changed", "Fabric Engine independent account baseline changed")
+    except Rejected as exc:
+        transaction["reason"] = exc.reason_codes[0]
+        return _fabric_engine_outcome(runtime, record)
+    except fabric_engine_execution.Refused as exc:
+        transaction["reason"] = exc.code
+        return _fabric_engine_outcome(runtime, record)
+    except (AccessError, SessionError, OSError):
+        return _fabric_engine_outcome(runtime, record)
+    if usm_changed:
+        record.setdefault("warnings", []).append("Fabric Engine target USM entry is absent and other USM rows changed.")
+    transaction.update(phase="confirmed" if record.get("undo_of") else "recovered",
+                       reason="fabric_engine_account_usm_changed" if usm_changed else None)
+    _step(runtime, record, "fabric_engine_account_inverse_verified")
+    return _fabric_engine_outcome(runtime, record)
+
+
+def _fabric_engine_account_run(runtime, device, writer, checker, proof, record, change, verify, credentials):
+    from . import fabric_engine_admin
+
+    account = change.domain_plan
+    reader = fabric_engine_admin.account_reader(writer, checker, account)
+    transaction = {"mode": "account", "phase": "applying", "binding": change.binding, "boot": change.boot,
+                   "baseline": change.baseline, "predicted": change.predicted}
+    try:
+        _fabric_engine_account_baseline(writer, checker, transaction)
+        if isinstance(account, fabric_engine_accounts.SnmpUserPlan):
+            ready = fabric_engine_accounts.verify_snmp_user(reader, account, undo=not change.reverse)
+        else:
+            ready = fabric_engine_accounts.removal_required(reader, account) == change.reverse
+        if not ready:
+            raise fabric_engine_save.reject("plan_changed", "Fabric Engine account state changed before the write")
+    except (Rejected, fabric_engine_execution.Refused, AccessError, SessionError, OSError):
+        return _finish(runtime, record, "rejected", "Fabric Engine account prerequisites could not be verified",
+                       reason_code="plan_changed")
+    record["fabric_engine_transaction"] = transaction
+    try:
+        _step(runtime, record, "fabric_engine_account_write_started")
+        fabric_engine_execution.execute_plan(writer, account, undo=change.reverse, credentials=credentials)
+        if change.reverse and _fabric_engine_account_absent(runtime, device, record, reader, account, credentials):
+            raise fabric_engine_save.reject("fabric_engine_account_usm_changed",
+                                            "Fabric Engine target USM entry is absent and other USM rows changed")
+        if fabric_engine_enrollment.identity(checker) != proof.identity:
+            raise fabric_engine_save.reject("fabric_engine_check_unverified", "Independent Fabric Engine identity changed")
+        running = fabric_engine_save.read(checker, fabric_engine_save.RUNNING)
+        if not verify(checker, running):
+            raise fabric_engine_save.reject("fabric_engine_check_unverified", "Fabric Engine account readback failed")
+        _fabric_engine_account_baseline(writer, checker, transaction)
+        running = fabric_engine_save.read(checker, fabric_engine_save.RUNNING)
+        if fabric_engine_save._parsed(running, "running")[1] != change.baseline:
+            raise fabric_engine_save.reject("plan_changed", "Fabric Engine independent account baseline changed")
+        record["audit_coverage"] = _fabric_engine_audit_after(device, proof.identity, record["audit_before"], running)
+        _step(runtime, record, "fabric_engine_audit_verified")
+    except Exception:
+        # A command may have taken effect before an exception reached the caller.
+        transaction.update(phase="recovery_pending", reason="fabric_engine_account_recovery_unverified")
+        return _fabric_engine_outcome(runtime, record)
+    transaction["phase"] = "confirmed"
+    runtime.store.save(record)
+    return _fabric_engine_outcome(runtime, record)
+
+
+def _fabric_engine_check(runtime, device, checker, proof, record, verified, verify, executor):
+    if fabric_engine_enrollment.identity(checker) != proof.identity:
+        raise Rejected(["Independent Fabric Engine identity changed"], reason_codes=["fabric_engine_check_unverified"])
+    running = fabric_engine_save.read(checker, fabric_engine_save.RUNNING)
+    deadline = runtime.monotonic() + 40
+    while True:
+        remaining = _fabric_engine_status(checker)
+        if remaining is None or remaining <= executor.confirm_margin:
+            break
+        if verify(checker, running):
+            audited = fabric_engine_save.read(checker, fabric_engine_save.RUNNING)
+            record["audit_coverage"] = _fabric_engine_audit_after(device, proof.identity, record["audit_before"], audited)
+            if fabric_engine_save._parsed(audited, "running")[1] == verified.predicted:
+                return
+            break
+        if (record["plan"]["table"] not in ("isis", "spbm") or runtime.monotonic() + 1 >= deadline
+                or remaining <= executor.confirm_margin + 2):
+            break
+        runtime.sleep(1)
+    raise Rejected(["Independent Fabric Engine readback could not verify the active change"],
+                   reason_codes=["fabric_engine_check_unverified"])
+
+
+def _fabric_engine_apply(runtime, device, request, expected_plan, *, original=None):
+    from . import fabric_engine_admin
+
+    if expected_plan is None:
+        raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+    with runtime.store.lock(device.name), _target_lock(device):
+        if original is not None:
+            request = _fabric_engine_undo_attempt(runtime, original, request)
+        _check_submission_owner(runtime, request.request_id)
+        known = _known(runtime, device, request)
+        if known is not None:
+            return known
+        _fabric_engine_write_preflight(runtime, device)
+        with _fabric_engine_session(runtime, device) as (writer, checker):
+            proof, change, plan, audit_state = _fabric_engine_prepared(runtime, device, request, writer, checker,
+                                                                    original=original)
+            if expected_plan != plan["plan_sha256"]:
+                raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+            verify = None
+            credentials = None
+            if change is not None:
+                try:
+                    credentials = fabric_engine_admin.credentials(change.domain_plan, change.reverse)
+                except fabric_engine_admin.l2.Refused as exc:
+                    raise Rejected(["Fabric Engine credentials are unavailable"], reason_codes=[exc.code]) from None
+                access = runtime.access_factory(device)
+                verify = lambda shell, running: fabric_engine_admin.admin_verify(shell, running, change,
+                                                                                 access=access, secrets=credentials,
+                                                                                 writer=writer)
+            if original is not None:
+                _redeem_preview(runtime, device.name, "undo", original["change_id"], expected_plan, "plan_changed")
+            result = _fabric_engine_run(runtime, device, writer, checker, proof, request, plan, change,
+                                        audit_state, verify, undo_of=None if original is None else original["change_id"],
+                                        credentials=credentials)
+        if result["status"] == "running" and result.get("fabric_engine_transaction", {}).get("mode") == "account":
+            result = _recover_fabric_engine_account(runtime, device, result, credentials)
+            if result["status"] == "running" and runtime.notifier is not None:
+                _note_notification(runtime, result, "pending")
+                _deliver_notification(runtime, result)
+        return result
+
+
+def _fabric_engine_write_preflight(runtime, device):
+    same_target = (item.name for item in runtime.config.devices.values()
+                   if item.host_key_fingerprint == device.host_key_fingerprint)
+    if (any(record.get("kind") in (FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND)
+            for name in same_target for record in runtime.store.running(name))
+            or any(record.get("kind") == FABRIC_ENGINE_PAIR_KIND and record.get("status") == "running"
+                   and device.host_key_fingerprint in record.get("pair_targets", ())
+                   for record in runtime.store.records())):
+        raise Rejected(["Fabric Engine has an unresolved change, save or restore"],
+                       reason_codes=["fabric_engine_recovery_required"])
+    _write_preflight(runtime, device)
+
+
+def _fabric_engine_undo_request(runtime, original, reason, endpoint_impact):
+    if (original["status"] != "finished" or original["result"] != "confirmed"
+            or "fabric_engine_inverse" not in original or original.get("undo_of")):
+        raise Rejected(["Fabric Engine change has no approved inverse"], reason_codes=["undo_not_applicable"])
+    device = runtime.config.devices.get(original["device"])
+    if device is None or device.platform != "fabric_engine":
+        raise Rejected(["Fabric Engine enrollment changed"], reason_codes=["plan_changed"])
+    plan = original["plan"]
+    impact_tables = {"isis", "spbm", "bgp-neighbor", "ospf-interface", "ip-interface",
+                     "static-route", "snmp-host", "ntp-server", "syslog-host"}
+    if plan["table"] in impact_tables and endpoint_impact != plan["key"]:
+        raise Rejected(["Fabric Engine undo requires approval of the affected object"],
+                       reason_codes=["endpoint_impact_required"])
+    inverse = {"create": "delete", "delete": "create", "update": "update"}[plan["op"]]
+    request = parse_request(json.dumps(dict(device=device.name, table=plan["table"], op=inverse, key=plan["key"],
+                                           changes={}, reason=reason, user_request="Undo approved Fabric Engine change",
+                                           request_id="undo-" + original["change_id"],
+                                           endpoint_impact=endpoint_impact)).encode())
+    return device, request
+
+
+def _fabric_engine_undo_attempt(runtime, original, request):
+    """Keep the request ID for duplicates and advance it after a settled failed inverse."""
+    while True:
+        previous = runtime.store.operation_for_request(request.request_id)
+        if (previous is None or previous.get("kind") != FABRIC_ENGINE_KIND
+                or previous.get("undo_of") != original["change_id"] or previous["device"] != original["device"]
+                or previous["status"] != "finished" or previous["result"] not in ("rejected", "reverted")):
+            return request
+        request = replace(request, request_id="undo-" + previous["change_id"])
+
+
+def _fabric_engine_console(console_verified_at):
+    from . import exos_maintenance
+
+    try:
+        return exos_maintenance.console_checked(console_verified_at)
+    except Rejected:
+        raise Rejected(["Fabric Engine restore requires a recent independent console check in UTC"],
+                       reason_codes=["fabric_engine_console_unverified"]) from None
+
+
+def _fabric_engine_recovery_pending(runtime, record, code):
+    record.update(result="unknown", reason_codes=[code])
+    runtime.store.save(record)
+    return record
+
+
+def _fabric_engine_restart(runtime, device, request, plan, writer, checker, proof, audit_state):
+    from . import fabric_engine_restore as restore, backup_fabric_engine as archive
+
+    fabric_engine_enrollment.require_write_firmware(proof.identity)
+    candidate, original = plan["expected_boot"]
+    configs = fabric_engine_save.snapshot(writer)
+    running = archive.accept_configuration(configs.running_text.encode(), "running")
+    if (configs.boot != (original, original) or configs.running_sha256 != configs.startup_sha256
+            or restore._running_sha256(running) != plan["running_sha256"]):
+        raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+    access = runtime.access_factory(device)
+    if archive.read_startup(device, access.credential, candidate).metadata()["sha256"] != plan["candidate_sha256"]:
+        raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+    boot_before = exec_fabric_engine.boot_time(checker)
+    if _fabric_engine_status(writer) is not None or _fabric_engine_status(checker) is not None:
+        raise Rejected(["Fabric Engine already has a scheduled reset"], reason_codes=["fabric_engine_foreign_timer"])
+    record, created = _fabric_engine_start(runtime, device, request, plan, kind=FABRIC_ENGINE_RESTART_KIND)
+    if not created:
+        return record
+    record["audit_before"], record["audit_coverage"] = audit_state
+    record["fabric_engine_boot_before"] = boot_before
+    _step(runtime, record, "fabric_engine_selecting_startup")
+    try:
+        result = writer.select_primary_startup(candidate)
+        boot = fabric_engine_save.boot_choice(fabric_engine_save.read(checker, fabric_engine_save.BOOT_CHOICE))
+        if result.rc or not result.complete or boot != (candidate, original):
+            return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_boot_selection_unverified")
+        if _fabric_engine_status(checker) is not None:
+            return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_foreign_timer")
+        _step(runtime, record, "fabric_engine_restart_requested")
+        result = writer.boot_selected_startup()
+        if result.rc:
+            return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_restart_refused")
+    except Rejected as exc:
+        return _fabric_engine_recovery_pending(runtime, record, exc.reason_codes[0])
+    except (AccessError, SessionError):
+        pass  # The connection normally disappears during the reboot.
+    return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_restart_readback_pending")
+
+
+def _recover_fabric_engine_restart(runtime, device, record):
+    from . import fabric_engine_restore as restore, backup_fabric_engine as archive
+
+    plan = record["plan"]
+    with _fabric_engine_session(runtime, device) as (writer, checker):
+        proof = enrollment.fabric_engine_evidence(runtime, device, writer, checker)
+        if plan["binding"] != proof.binding:
+            raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+        boot = fabric_engine_save.boot_choice(fabric_engine_save.read(checker, fabric_engine_save.BOOT_CHOICE))
+        candidate, original = plan["expected_boot"]
+        if boot not in ((candidate, original), (original, original)) or _fabric_engine_status(checker) is not None:
+            return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_restart_boot_mismatch")
+        requested = any(step["step"] == "fabric_engine_restart_requested" for step in record["steps"])
+        if boot[0] == candidate and (not requested or
+                exec_fabric_engine.boot_time(checker) <= record["fabric_engine_boot_before"] + 4):
+            return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_restart_readback_pending")
+        text = fabric_engine_save.read(checker, fabric_engine_save.RUNNING)
+        running = archive.accept_configuration(text.encode(), "running")
+        access = runtime.access_factory(device)
+        startup = archive.read_startup(device, access.credential, boot[0])
+        if (not restore._matches(running, startup)
+                or fabric_engine_save.boot_choice(fabric_engine_save.read(checker, fabric_engine_save.BOOT_CHOICE)) != boot):
+            return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_restart_configuration_mismatch")
+        if boot[0] == original:
+            if restore._running_sha256(running) != plan["running_sha256"]:
+                return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_restart_configuration_mismatch")
+            record.pop("reason_codes", None)
+            _step(runtime, record, "fabric_engine_original_startup_verified")
+            return _finish(runtime, record, "reverted" if requested else "rejected")
+        if (startup.metadata()["sha256"] != plan["candidate_sha256"]
+                or restore._running_sha256(running) != plan["candidate_running_sha256"]):
+            return _fabric_engine_recovery_pending(runtime, record, "fabric_engine_restart_configuration_mismatch")
+        record["audit_coverage"] = _fabric_engine_audit_after(device, proof.identity, record["audit_before"], text)
+        _step(runtime, record, "fabric_engine_restart_verified")
+        record.pop("reason_codes", None)
+        return _finish(runtime, record, "confirmed")
+
+
+def fabric_engine_restore(runtime, device, source, request, *, expected_plan=None, console_verified_at=None,
+                          restart=False):
+    from . import fabric_engine_restore as restore
+
+    def vlan_absent(shell, vlan):
+        answer = shell.run("show vlan basic " + vlan)
+        return (answer.refusal == "device_cli_error" and answer.prompt is not None
+                and answer.prompt.mode == "privileged_exec"
+                and re.search(rb"(?im)^[\x07 \t]*Error:[ \t]+invalid vlan id " + vlan.encode("ascii")
+                              + rb"[ \t]*$", answer.stdout) is not None)
+
+    with runtime.store.lock(device.name), _target_lock(device):
+        if expected_plan is not None:
+            _check_submission_owner(runtime, request.request_id)
+            known = _known(runtime, device, request)
+            if known is not None:
+                if known["plan"]["plan_sha256"] != expected_plan:
+                    raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+                return known
+            _fabric_engine_write_preflight(runtime, device)
+        access = runtime.access_factory(device)
+        with _fabric_engine_session(runtime, device) as (writer, checker):
+            proof = enrollment.fabric_engine_evidence(runtime, device, writer, checker)
+
+            def audit_restore(vlan, current, staged):
+                if current.identity != proof.identity:
+                    raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+                policy = device.audit_policy or {}
+                if vlan in policy.get("management_vlans", ()):
+                    raise Rejected(["The Fabric Engine restore would affect a protected management VLAN"],
+                                   reason_codes=["protected_object"])
+                return _fabric_engine_audit(device, proof.identity,
+                                            current.running.data.decode("utf-8"), staged.data.decode("utf-8"))
+
+            def activate(details, approved_hash, vlan, current, staged):
+                _fabric_engine_console(console_verified_at)
+                protected = device.protected
+                if (device.protected_device or vlan in protected.get("vlan", ())
+                        or any(name.casefold() in {vlan, "vlan" + vlan, "vlan " + vlan}
+                               for name in protected.get("interface", ()))):
+                    raise Rejected(["The Fabric Engine restore would affect a protected object"],
+                                   reason_codes=["protected_object"])
+                if _fabric_engine_status(checker) is not None:
+                    raise Rejected(["Fabric Engine already has a scheduled reset"],
+                                   reason_codes=["fabric_engine_foreign_timer"])
+                configs = fabric_engine_save.snapshot(writer)
+                if (configs.boot != (current.startup_path, current.startup_path)
+                        or configs.running.comparison_key() != current.running.parsed.comparison_key()):
+                    raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+                require_empty_fabric_engine_vlan(checker, vlan)
+                change = exec_fabric_engine.plan_change(proof, configs, staged.data, ("vlan delete " + vlan,),
+                                                       timer_minutes=device.safeguard_seconds // 60)
+                public = dict(details, **change.preview(), table=request.table, key=request.key, op="restore",
+                              firmware=proof.identity.version, firmware_support=proof.firmware_support(),
+                              save_required=True, console_verified_at=console_verified_at)
+                public["plan_sha256"] = approved_hash
+                return _fabric_engine_run(runtime, device, writer, checker, proof, request, public, change,
+                                          audit_restore(vlan, current, staged),
+                                          verify=lambda shell, _running: vlan_absent(shell, vlan))
+
+            guarded = restore.GuardedVlanRestore(proof.binding, device.safeguard_seconds // 60,
+                                                 max(exec_fabric_engine._CANCEL_MARGIN, device.confirm_margin_seconds),
+                                                 activate, audit_restore)
+            maintenance = None
+            if restart:
+                def audit_restart(current, staged):
+                    if current.identity != proof.identity:
+                        raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+                    policy = device.audit_policy or {}
+                    if (device.protected_device or any(device.protected.values())
+                            or ((policy.get("protected_ports") or policy.get("management_vlans"))
+                                and not restore._matches(current.running, staged))):
+                        raise Rejected(["A full Fabric Engine restore cannot establish the impact on protected objects"],
+                                       reason_codes=["protected_object"])
+                    return _fabric_engine_audit(device, proof.identity, current.running.data.decode("utf-8"),
+                                                staged.data.decode("utf-8"))
+
+                def activate_restart(details, approved_hash, current, staged):
+                    _fabric_engine_console(console_verified_at)
+                    plan = dict(details, plan_sha256=approved_hash, table=request.table, key=request.key,
+                                op="restore", firmware=proof.identity.version, console_verified_at=console_verified_at)
+                    return _fabric_engine_restart(runtime, device, request, plan, writer, checker, proof,
+                                                  audit_restart(current, staged))
+
+                maintenance = restore.RestartRestore(proof.binding, activate_restart, audit_restart)
+            return restore.run(device, access.credential, source, request.key, expected_plan_sha256=expected_plan,
+                               guarded=guarded, restart=maintenance)
+
+
+def require_empty_fabric_engine_vlan(shell, vlan):
+    result = shell.run("show vlan members " + vlan)
+    if result.rc or not result.complete or result.prompt is None or result.prompt.mode != "privileged_exec":
+        raise Rejected(["Fabric Engine VLAN membership could not be verified"],
+                       reason_codes=["fabric_engine_vlan_members_unverified"])
+    rows = fabric_engine_save.command_output_lines(result.stdout.decode("utf-8", errors="replace"))
+    if rows and re.fullmatch(r"Command Execution Time: [A-Za-z0-9 :]+", rows[0]):
+        rows.pop(0)
+    rows = [line for line in rows if not re.fullmatch(r"={3,}|-{3,}", line)]
+    shape = (r"Vlan Port", r"VLAN +PORT +ACTIVE +STATIC +NOT_ALLOW",
+             r"ID +MEMBER +MEMBER +MEMBER +MEMBER", re.escape(vlan))
+    if len(rows) != len(shape) or not all(re.fullmatch(pattern, line) for pattern, line in zip(shape, rows)):
+        raise Rejected(["Fabric Engine restore requires a VLAN with verified empty membership"],
+                       reason_codes=["fabric_engine_vlan_members_unverified"])
+
+
 def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expected_plan_sha256=None, *,
           changeset_owner=None, allow_lab=False) -> dict:
     # expected_plan_sha256 binds the apply to an approved preview; like expected_before it stays outside
     # Request.fingerprint, so a repeated request_id returns its operation whatever hash is sent
     try:
+        if (getattr(request, "op", None) == "clear" and request.table == adc_counters.DOS
+                and (device := runtime.config.devices.get(device_name)) is not None
+                and device.platform == "fortiadc"):
+            adc_counters.target(request)
         expected_plan = _expected_plan(request, expected_plan_sha256)
+        device = runtime.config.devices.get(device_name)
+        if device is not None and device.platform == "fabric_engine":
+            _target(runtime, device_name, request)
+            if changeset_owner is not None or expected_before is not ANY_STATE:
+                raise Rejected(["Fabric Engine operations need standalone approval"], reason_codes=["action_unsupported"])
+            return _fabric_engine_apply(runtime, device, request, expected_plan)
         if not isinstance(request, Transaction) and getattr(request, "op", None) == "save" and expected_plan is None:
             device = runtime.config.devices.get(device_name)
             if device is not None and device.platform == "exos":
@@ -1062,6 +1975,14 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
                                reason_codes=["exos_save_preview_required"])
         if not isinstance(request, Transaction) and getattr(request, "op", None) == "clear" and expected_plan is None:
             raise Rejected(["clear requires the approved preview's plan_sha256"], reason_codes=["clear_preview_required"])
+        if getattr(request, "table", None) in engine.cisco_port_settings.TABLES and expected_plan is None:
+            device = runtime.config.devices.get(device_name)
+            if device is not None and device.platform in engine.cisco_port_settings.PLATFORMS:
+                raise Rejected(["a Cisco port or VLAN setting requires the approved preview's plan_sha256"],
+                               reason_codes=["cisco_port_preview_required"])
+        device = runtime.config.devices.get(device_name)
+        if device is not None and not isinstance(request, (Transaction, ProfileBatch)):
+            engine.cisco_snmp_profile.reject_user_update(device.platform, request)
         if getattr(request, "table", None) == fortiadc.CERT_MEMBER and expected_plan is None:
             raise Rejected(["certificate replacement requires the approved preview's plan_sha256"],
                            reason_codes=["fortiadc_certificate_preview_required"])
@@ -1071,6 +1992,8 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
         if getattr(request, "table", None) in fortios.NAT_TABLES and expected_plan is None:
             raise Rejected(["a NAT object change requires the approved preview's plan_sha256"],
                            reason_codes=["fortios_nat_preview_required"])
+    except BudgetExhausted:
+        raise
     except Rejected:
         # a malformed or unsupported hash is a rejected apply like any other: zero device writes and
         # zero operation records, but the hourly budget of rejected requests counts it
@@ -1096,6 +2019,7 @@ def _apply_counted(runtime, device_name: str, request, expected_before=ANY_STATE
 
 def _opt_in(device, request, undo=False) -> None:
     from netops_admin.config import OPT_IN_TABLES
+    fortios_write_scope.require_request(getattr(device, "vdom", None), request)
     if isinstance(request, ProfileBatch):
         for change in request.changes:
             _opt_in(device, change, undo)
@@ -1112,10 +2036,11 @@ def _opt_in(device, request, undo=False) -> None:
             and not getattr(device, "fortiadc_https_sha256", None)):
         raise Rejected(["configure the FortiADC HTTPS pin to enable certificate replacement"],
                        reason_codes=["fortiadc_certificate_input_invalid"])
-    if undo:
+    if undo and not (device.platform == "junos" and request.table in junos_aaa.TABLES):
         return
     if request.table in OPT_IN_TABLES and request.table not in device.opt_in:
-        raise Rejected(["table %r is not enabled for device %s (opt_in)" % (request.table, device.name)])
+        raise Rejected(["table %r is not enabled for device %s (opt_in)" % (request.table, device.name)],
+                       reason_codes=["opt_in_required"])
 
 
 def _action(device, request, action) -> None:
@@ -1123,18 +2048,57 @@ def _action(device, request, action) -> None:
     if isinstance(request, Transaction):
         if action is not None:
             raise Rejected(["operation %s takes no schema transaction" % action])
+        for operation in request.operations:
+            raw_path = operation.get("path")
+            if not isinstance(raw_path, str) or not raw_path:
+                raise Rejected(["schema transaction path is invalid"])
+            path = " ".join(raw_path.replace("/", " ").split())
+            if any(path == table or path.startswith(table + " ") for table in RUNTIME_TABLES.get(device.platform, ())):
+                raise Rejected(["FortiOS runtime actions require individual approval"], reason_codes=["action_unsupported"])
         return
     if isinstance(request, ProfileBatch):
         if device.platform not in engine.BATCH_PLATFORMS or action is not None:
             raise Rejected([engine.BATCH_UNSUPPORTED], reason_codes=["action_unsupported"])
         for change in request.changes:
+            if change.table in RUNTIME_TABLES.get(device.platform, ()):
+                raise Rejected(["FortiOS runtime actions require individual approval"], reason_codes=["action_unsupported"])
+            if change.op == "reboot" or change.table == junos_maintenance.TABLE:
+                raise Rejected(["Junos reboot requires an individual operation"], reason_codes=["action_unsupported"])
+            if device.platform == "eos" and change.table in EOS_INDIVIDUAL_KINDS:
+                raise Rejected(["EOS maintenance requires an individual operation"], reason_codes=["action_unsupported"])
             _action(device, change, None)
+        return
+    if request.op in engine.CISCO_EXEC_ACTIONS or request.table in engine.CISCO_EXEC_ACTIONS.values():
+        if (action is not None or device.platform not in cisco_routing.PLATFORMS
+                or engine.CISCO_EXEC_ACTIONS.get(request.op) != request.table):
+            raise Rejected(["the request does not match a Cisco maintenance action"],
+                           reason_codes=["action_unsupported"])
+        if request.op == cisco_restore.OP:
+            cisco_restore.target(device.platform, request)
+        else:
+            cisco_maintenance.upgrade_request(device.platform, request)
+        return
+    if device.platform == "eos" and request.table == eos_snmp_user.TABLE:
+        if request.op not in ("create", "update", "delete") or action is not None:
+            raise Rejected(["EOS SNMPv3 users accept create, update and delete"], reason_codes=["action_unsupported"])
+        return
+    if device.platform == "eos" and request.table in eos_maintenance.TABLES:
+        if request.op != "update" or action is not None:
+            raise Rejected(["EOS maintenance tables accept only an EOS update"], reason_codes=["action_unsupported"])
         return
     if getattr(request, "op", None) == "save" and device.platform == "exos":
         exos_save.validate(device.platform, request)
         return
     if device.platform == "exos" and request.table == exos_save.TABLE:
         raise Rejected(["startup-config accepts only save"], reason_codes=["action_unsupported"])
+    if device.platform == "fortios" and request.table == fortios_ap.CLIENT:
+        if request.op != "clear":
+            raise Rejected(["wireless-client accepts only clear on FortiOS"], reason_codes=["action_unsupported"])
+        fortios_ap.station_target(request.key, request.changes)
+        if request.endpoint_impact != request.key:
+            raise Rejected(["endpoint_impact must explicitly name the client MAC"],
+                           reason_codes=["endpoint_impact_required"])
+        return
     if request.table == ios.WIRELESS_CLIENT:
         if device.platform != "iosxe" or request.op != "clear":
             raise Rejected(["wireless-client accepts clear on Catalyst 9800 IOS XE"],
@@ -1144,7 +2108,46 @@ def _action(device, request, action) -> None:
             raise Rejected(["endpoint_impact must explicitly name the client MAC"],
                            reason_codes=["endpoint_impact_required"])
         return
-    if getattr(request, "op", None) == "clear":
+    if getattr(request, "op", None) == "reboot" or getattr(request, "table", None) == junos_maintenance.TABLE:
+        junos_maintenance.target(device.platform, request)
+        if junos_maintenance.TABLE in device.protected.get(junos_maintenance.TABLE, ()):
+            raise Rejected(["reboot is protected on this device"], reason_codes=["junos_reboot_scope"])
+        return
+    if getattr(request, "op", None) == "failover":
+        if device.platform != "junos" or request.table != engine.junos.srx.FAILOVER:
+            raise Rejected(["failover requires the Junos chassis-cluster-failover table"], reason_codes=["action_unsupported"])
+        if request.endpoint_impact != request.key:
+            raise Rejected(["failover requires endpoint_impact naming the redundancy group"],
+                           reason_codes=["endpoint_impact_required"])
+        return
+    if request.table in RUNTIME_TABLES.get(device.platform, ()) and action is None:
+        fortios_scoped_actions.target(request)
+        return
+    if request.op == "execute":
+        if device.platform != "fortiadc" or request.table not in engine.ADC_EXECUTE_TABLES:
+            raise Rejected(["execute is available for FortiADC maintenance and HA operations"],
+                           reason_codes=["action_unsupported"])
+        if request.table in adc_ha.TABLES:
+            adc_ha.target(request, device)
+        else:
+            adc_maintenance.target(request, device)
+        return
+    if request.op == "clear":
+        if device.platform == "fortiadc" and request.table in adc_counters.TABLES:
+            adc_counters.target(request)
+            return
+        if request.table == cisco_capture_profiles.EPC:
+            target = cisco_capture_profiles.capture_target(device.platform, request)
+            if target.key not in device.isolated_diagnostic_ports:
+                raise Rejected(["packet-capture requires a port designated as isolated in device inventory"],
+                               reason_codes=["capture_scope"])
+            return
+        if request.table == cisco_bgp_profiles.REFRESH and device.platform in cisco_routing.PLATFORMS:
+            cisco_bgp_profiles.refresh_target(device.platform, request.key, request.changes)
+            if request.endpoint_impact != request.key:
+                raise cisco_routing.refuse("soft refresh requires endpoint_impact naming the peer",
+                                           "endpoint_impact_required")
+            return
         if device.platform == "fortios" and request.table == fortios_lease.TABLE:
             # a lease release moves a client off its address: the request names the address
             if request.endpoint_impact is None:
@@ -1229,6 +2232,39 @@ def _measurement_target(text, operation) -> dict:
             "version": "%s build%s" % (match["version"], match["build"]), "operation": operation}
 
 
+def read_fortios_poe(runtime, device_name, key):
+    device = runtime.config.devices.get(device_name)
+    if device is None or device.platform != "fortios":
+        raise Rejected(["PoE status requires a configured FortiOS device"], reason_codes=["action_unsupported"])
+    profile = find_profile("fortios", fortios.SWITCH_POE_CYCLE, device.firmware)
+    if not profile.key_pattern.fullmatch(key):
+        raise Rejected(["PoE status requires the FortiSwitch serial and port key"], reason_codes=["clear_invalid_target"])
+    with runtime.store.lock(device.name), _target_lock(device):
+        runtime.audit.check_writable()
+        try:
+            scoped = runtime.store.enrollment(device.name, oneshot=True)
+            if not (runtime.store.enrollment(device.name) or scoped):
+                raise Rejected(["PoE status requires an enrolled device"], reason_codes=["enrollment_required"])
+            with operation(runtime.access_factory(device)) as access:
+                text, _ = exec_fortios.snapshot_for_audit(access)
+                firmware = fortios.load(text, device.firmware).firmware
+                accounts = _check_accounts(runtime, exec_fortios, access, device, text, preview=True)
+                enrollment.require(runtime, device, accounts, firmware, oneshot_proof=(
+                    lambda: enrollment.verify_oneshot(runtime, device, access, text, accounts, firmware)[0]
+                ) if scoped else None)
+                sample = exec_fortios.switch_poe_status(access, key)
+        except (AccessError, OSError):
+            runtime.audit.event("poe-status", device=device.name, key=key, result="rejected",
+                                reason_code="state_unreadable")
+            raise StateUnreadable(["the pinned FortiOS device could not be read"]) from None
+        except Rejected as exc:
+            runtime.audit.event("poe-status", device=device.name, key=key, result="rejected",
+                                reason_code=exc.reason_codes[0])
+            raise
+        runtime.audit.event("poe-status", device=device.name, key=key, result="ok")
+    return {"result": "ok", "device": device.name, "key": key, **sample.readback()}
+
+
 def _target(runtime, device_name: str, request):
     device = runtime.config.devices.get(device_name)
     if device is None:
@@ -1241,7 +2277,10 @@ def _target(runtime, device_name: str, request):
 def _known(runtime, device, request, action=None):
     known = runtime.store.request(request.request_id)
     if known is None:
-        record = _journaled(runtime, device, request)
+        record = runtime.store.operation_for_request(request.request_id)
+        if record is not None and (record.get("request_sha256") != request.fingerprint()
+                                   or record["device"] != device.name):
+            raise Rejected([REUSED_REQUEST], reason_codes=["request_id_reused"])
     else:
         if known["request_sha256"] != request.fingerprint() or known["device"] != device.name:
             raise Rejected([REUSED_REQUEST], reason_codes=["request_id_reused"])
@@ -1254,17 +2293,23 @@ def _known(runtime, device, request, action=None):
     return record
 
 
-def _journaled(runtime, device, request):
-    found = [record for record in runtime.store.records() if record.get("request_id") == request.request_id]
-    if any(record.get("request_sha256") != request.fingerprint() or record.get("device") != device.name
-           for record in found):
-        raise Rejected([REUSED_REQUEST], reason_codes=["request_id_reused"])
-    return found[0] if found else None
+def _check_submission_owner(runtime, request_id):
+    if runtime.submitted_request_id != request_id and runtime.store.submission(request_id) is not None:
+        raise Rejected(["This request_id belongs to admin_submit. Check admin_status."],
+                       reason_codes=["request_id_reused"])
 
 
 def preview(runtime, device_name: str, request, *, allow_lab=False) -> dict:
     ticket = (("save", request.fingerprint()) if getattr(request, "op", None) == "save" else None)
     try:
+        device = runtime.config.devices.get(device_name)
+        if device is not None and device.platform == "fabric_engine":
+            _target(runtime, device_name, request)
+            with runtime.store.lock(device.name), _target_lock(device):
+                _budgets(runtime, device)
+                with _fabric_engine_session(runtime, device) as (writer, checker):
+                    _, _, plan, _ = _fabric_engine_prepared(runtime, device, request, writer, checker)
+            return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"]}
         result, refused = _preview(runtime, device_name, request, ticket=ticket, allow_lab=allow_lab)
     except BudgetExhausted:
         raise
@@ -1285,10 +2330,14 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
     _opt_in(device, request, undo)
     measurement = _measured(runtime, device, request, allow_lab=allow_lab and not changeset)
     adapter = _adapter(device.platform, isinstance(request, Transaction), request.table)
+    if adapter is exec_fortios and action == "poe-cycle":
+        ticket = (action, request.fingerprint())
     with runtime.store.lock(device.name), _target_lock(device), ExitStack() as stack:
         if ticket is not None:
             runtime.store.withdraw_preview(device.name, ticket[0])
         missing = []
+        adc_scope = {} if adapter is exec_fortiadc else None
+        wireless_details = {} if adapter is exec_fortios and request.table == fortios_tab_wifi.WTP_PROFILE else None
         try:
             known = _known(runtime, device, request, action)
             if known is not None:
@@ -1296,7 +2345,7 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
                         "reasons": ["request_id already started an operation; apply returns it without running again"]}, False
             prepared = _prepared(runtime, device, adapter, request, expected_before, False, stack, missing,
                                  undo=undo, undo_plan=undo_plan, action=action, changeset=changeset,
-                                 measurement=measurement)
+                                 measurement=measurement, adc_scope=adc_scope, wireless_details=wireless_details)
             if measurement:
                 _measurement_target(prepared[1], "undo" if undo else "apply")
             # the current leases of a DHCP address range, read for the preview only (never bound into the plan)
@@ -1309,21 +2358,37 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
                     not isinstance(exc, BudgetExhausted))
         if ticket is not None and not missing:
             _issue_preview(runtime, device.name, ticket[0], ticket[1], prepared[4]["plan_sha256"])
+        if adc_scope and not missing:
+            try:
+                tag = fortiadc_admin_session_scope.encrypted_tag(runtime.store.secret_tag_key(), adc_scope)
+                runtime.store.issue_preview(device.name, ADC_ENC_PREVIEW, {
+                    "subject": request.fingerprint(), "sha256": prepared[4]["plan_sha256"], "encrypted_tag": tag,
+                    "issued_at": runtime.store.budget_now(),
+                })
+            except (OSError, StateUnreadable):
+                prepared[7][ADC_ENC_COVERAGE + "preview-unavailable"] = audit_gate.NOT_EVALUATED
         if plan_out is not None and not missing:
             if callable(plan_out):
                 plan_out(prepared[4], prepared[1])
             else:
                 plan_out.append(prepared[4])
     plan, audit_before, coverage = prepared[4], prepared[5], prepared[7]
-    irreversible = plan["op"] in ("clear", "save")
+    irreversible = plan["op"] in ("clear", "save", "failover", "reboot", "execute", *engine.CISCO_EXEC_ACTIONS)
+    scoped = plan["table"] in RUNTIME_TABLES.get(plan["platform"], ())
+    maintenance = plan["platform"] == "eos" and plan["table"] in EOS_INDIVIDUAL_KINDS
     action = plan.get("oneshot")
+    warnings = []
+    if plan["platform"] == "fortios" and plan["table"] == fortios_tab_webfilter.ENTRIES and plan["op"] == "create":
+        snapshot = fortios.load(prepared[1], plan["firmware"], vdom=plan.get("vdom"))
+        warnings = fortios_tab_webfilter.preview_warnings(snapshot, plan["key"], plan["predicted"]["after"])
     return {
-        "result": "rejected" if missing else "ready",
+        "result": "rejected" if missing else ("preflight-only" if plan["op"] == cisco_maintenance.OP else "ready"),
         "reasons": [reason for exc in missing for reason in exc.reasons],
         "reason_codes": [code for exc in missing for code in exc.reason_codes],
         "reason_details": [detail for exc in missing for detail in exc.reason_details],
         "device": device.name,
         "platform": plan["platform"],
+        **({"vdom": plan["vdom"]} if "vdom" in plan else {}),
         "firmware": plan["firmware"],
         "firmware_support": plan.get("firmware_support"),
         "table": plan["table"],
@@ -1334,12 +2399,19 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
         "inverse_commands": len(plan["inverse"]),
         "prechecks": list(plan["prechecks"]),
         "rollback_evidence": plan["rollback_evidence"],
+        **({"warnings": warnings} if warnings else {}),
         **({"lab_measurement": True} if measurement else {}),
         **({"oneshot": action} if action else {}),
         **({"cycle_state": plan["cycle_state"]} if "cycle_state" in plan else {}),
         **({"port_impact": plan["port_impact"]} if "port_impact" in plan else {}),
+        **({"wireless_impact": {**plan["wireless_impact"], **(wireless_details or {})}}
+           if "wireless_impact" in plan else {}),
         **({"endpoint_impact": plan["endpoint_impact"]} if "endpoint_impact" in plan
-           and (action or plan["table"] == ios.WIRELESS_CLIENT) else {}),
+           and (action or scoped or plan["table"] in (ios.WIRELESS_CLIENT, engine.junos.admin_access.DHCP,
+                                                      fortios_tab_wifi.WTP, fortios_tab_wifi.WTP_PROFILE)
+                or (plan["platform"] == "ruckus" and plan["table"] in engine.ruckus.radio.TABLES)
+                or plan["op"] in engine.CISCO_EXEC_ACTIONS or (plan["platform"] == "fortiadc"
+                    and plan["table"] in adc_counters.TABLES | engine.ADC_EXECUTE_TABLES)) else {}),
         **({"operations": [
             {field: step[field] for field in ("table", "op", "key", "predicted", "commands", "inverse",
                                             "prechecks", "firmware_support", "endpoint_impact", "port_impact")
@@ -1351,8 +2423,12 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
         "audit_findings_before": audit_gate.finding_count(audit_before),
         "audit_unevaluated": audit_gate.unevaluated(audit_before),
         "audit_coverage": coverage,
-        "safeguard_seconds": None if irreversible or action or plan.get("secret_operation") else device.safeguard_seconds,
-        **({"return_mechanism": CLEAR_RETURN} if irreversible else
+        "safeguard_seconds": None if irreversible or maintenance or action or scoped or plan.get("secret_operation") else device.safeguard_seconds,
+        **({"return_mechanism": "manual"} if plan["op"] in engine.CISCO_EXEC_ACTIONS else
+           {"return_mechanism": plan["rollback_evidence"]} if maintenance else
+           {"return_mechanism": exec_fortiadc.action_return(plan["table"])} if plan["op"] == "execute" else
+           {"return_mechanism": CLEAR_RETURN} if irreversible else
+           {"return_mechanism": "undo"} if scoped else
            {"return_mechanism": adapter.RETURN_MECHANISM} if _compensating(adapter) else {}),
         # the FortiADC virtual servers whose service the change stops (maintain or disable)
         **({"service_outage": list(plan["service_outage"])} if "service_outage" in plan else {}),
@@ -1361,6 +2437,16 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
 
 
 def _clear_target(platform, request):
+    if request.table == cisco_capture_profiles.EPC:
+        return cisco_capture_profiles.capture_target(platform, request)
+    if platform == "fortiadc" and request.table in adc_counters.TABLES:
+        return adc_counters.target(request)
+    if request.table == cisco_bgp_profiles.REFRESH and platform in cisco_routing.PLATFORMS:
+        return cisco_bgp_profiles.refresh_target(platform, request.key, request.changes)
+    if request.op == "reboot":
+        return junos_maintenance.target(platform, request)
+    if platform == "junos" and request.op == "failover":
+        return engine.junos.srx.failover_target(request.key, request.changes)
     if platform in ios.PLATFORMS:
         return ios.clear_target(request.table, request.key, request.changes)
     if platform == "nxos":
@@ -1372,13 +2458,16 @@ def _clear_target(platform, request):
             return fortios.clear_target(request.key, request.changes)
         if request.table == fortios_lease.TABLE:
             return fortios_lease.target(request.table, request.key, request.changes)
+        if request.table == fortios_ap.CLIENT:
+            return fortios_ap.station_target(request.key, request.changes)
         return fortios.ipsec_target(request)
     module = {"fortiadc": fortiadc, "junos": junos_clear, "exos": engine.exos}[platform]
     return module.clear_target(request.table, request.key, request.changes)
 
 
 def _prepared(runtime, device, adapter, request, expected_before, enrolling, stack, missing=None, undo=False,
-              expected_plan=None, undo_plan=None, ticket=None, action=None, *, changeset=False, measurement=False):
+              expected_plan=None, undo_plan=None, ticket=None, action=None, *, changeset=False, measurement=False,
+              adc_scope=None, adc_action=None, wireless_details=None):
     if undo_plan is not None:
         admin_accounts.require_device(device, undo_plan)
     config = runtime.config
@@ -1387,25 +2476,52 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     clear_target = clear_firmware = None
     ha_role = None
     saving = not transaction and request.op == "save"
+    cisco_action = not transaction and request.op in engine.CISCO_EXEC_ACTIONS
+    eos_operation = not transaction and device.platform == "eos" and request.table in EOS_INDIVIDUAL_KINDS
+    eos_restore_text = None
+    if eos_operation and changeset:
+        raise Rejected(["EOS maintenance requires an individual operation"], reason_codes=["changeset_step_not_returnable"])
     ios_service_change = adapter is exec_ios and not transaction and (saving or request.table in ios.ios_services.TABLES)
     xe_service = device.platform == "iosxe" and (
         (ios_service_change and not saving) or (batch and any(step.table in ios.ios_services.TABLES for step in request.changes)))
+    if not (transaction or batch):
+        engine.cisco_snmp_profile.reject_user_update(device.platform, request)
     guard = getattr(adapter, "request_prechecks", None)
     if guard is not None and not transaction:
         # a request the platform refuses by its target alone (Ruckus: a WLAN Admin may not write) is
         # refused before the device is contacted
         guard(device, request)
-    if not transaction and request.op == "clear":
-        clear_target = _clear_target(device.platform, request)
-    fos_clear = clear_target is not None and adapter is exec_fortios and request.table == fortios.SESSION_TABLE
+    scoped = not transaction and not batch and request.table in RUNTIME_TABLES.get(device.platform, ())
+    if scoped and (changeset or enrolling):
+        raise Rejected(["FortiOS runtime actions require a separate request on an enrolled target"],
+                       reason_codes=["action_unsupported"])
+    if not transaction and not scoped:
+        if request.op in ("clear", "failover", "reboot"):
+            clear_target = _clear_target(device.platform, request)
+        elif request.op == "execute":
+            module = adc_ha if request.table in adc_ha.TABLES else adc_maintenance
+            clear_target = module.target(request, device)
+    adc_role_action = isinstance(clear_target, adc_ha.HAAction)
+    fos_clear = scoped or (clear_target is not None and adapter is exec_fortios and request.table == fortios.SESSION_TABLE)
     ios_clear = clear_target is not None and adapter is exec_ios
+    cisco_snmp = not (transaction or batch) and device.platform in engine.cisco_port_settings.PLATFORMS \
+        and request.table == engine.cisco_snmp_profile.USER
+    cisco_identity_change = not (transaction or batch) and cisco_accounts.supports(device.platform, request.table)
+    if changeset and not transaction and device.platform == "junos" and getattr(request, "table", None) in junos_aaa.TABLES:
+        raise Rejected(["Junos AAA changes require an individual operation"],
+                       reason_codes=["changeset_step_not_returnable"])
+    if (cisco_snmp or cisco_identity_change) and changeset:
+        raise Rejected(["Cisco user and identity management requires an individual operation"],
+                       reason_codes=["changeset_step_not_returnable"])
     count = len(request.operations) if transaction else len(request.changes) if batch else 1
-    export = _write_preflight(runtime, device, count)
+    export = _write_preflight(runtime, device, count, ios_enrolling=enrolling and adapter is exec_ios)
     audit_input = None
     try:
         access = stack.enter_context(operation(runtime.access_factory(device)))
         if transaction:
             access = schema_runtime.Access(access, device)
+        else:
+            access = iosxe_wlc_profiles.channel_access(access, device, request.table, request.key)
         if adapter is exec_exos_acl:
             access = exec_exos_acl.wrap_access(access, request.key)
         if fos_clear:
@@ -1427,7 +2543,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 before_text, audit_input = exec_fortios.snapshot_for_audit(access)
             else:
                 before_text = _snapshot(access, adapter, request.table)
-            if adapter is exec_fortiadc:
+            if adapter is exec_fortiadc and not adc_role_action:
                 ha_role = fortiadc.require_ha_write(access, preview=missing is not None)
                 if ha_role == "primary" and expected_plan is None and missing is None and not enrolling and not undo:
                     raise Rejected(["FortiADC HA apply requires the approved preview's plan_sha256"],
@@ -1438,13 +2554,18 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             leftovers = ([] if ios_service_change or lease_clear or (clear_target is not None and adapter in (exec_ios, exec_nxos, exec_junos, exec_eos))
                          else adapter.leftovers(access))
             if leftovers:
-                raise Rejected(["a safeguard of an earlier operation is still installed: %s" % ", ".join(leftovers)])
+                codes = ["rollback_timer_pending"] if adapter is exec_ios else (
+                    ["eos_config_session_pending"] if adapter is exec_eos else None)
+                raise Rejected(["a safeguard of an earlier operation is still installed: %s" % ", ".join(leftovers)],
+                               reason_codes=codes)
             hostname = adapter.hostname(access, before_text)
             spec = adapter.prompt_spec(hostname)
         if not (ios_clear or fos_clear):
             if clear_target is not None and adapter in (exec_nxos, exec_eos):
                 # a clear writes no configuration: the preconditions of a timed return do not apply
                 clear_firmware, reasons = adapter.clear_device_prechecks(access, device, before_text), []
+            elif isinstance(clear_target, junos_maintenance.Target):
+                reasons = []
             elif clear_target is not None and adapter is exec_junos:
                 reasons = adapter.prechecks(access, device, before_text, spec, clearing=True)
             elif adapter is exec_exos and (saving or request.table in exec_exos.RUNNING_ONLY):
@@ -1454,7 +2575,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 reasons = adapter.prechecks(access, device, before_text, spec, port_action=True)
             elif xe_service:
                 reasons = adapter.prechecks(access, device, before_text, spec, allow_unsaved=True)
-            elif saving:
+            elif saving or cisco_action or eos_operation or cisco_snmp and adapter in (exec_ios, exec_nxos):
+                # The SNMP user inventory is changed without the running-config safeguard.
                 reasons = adapter.prechecks(access, device, before_text, spec, saving=True)
             else:
                 reasons = adapter.prechecks(access, device, before_text, spec)
@@ -1462,6 +2584,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 raise Rejected(reasons)
             ports = (adapter.ports(access, request.table, request.changes) if adapter is exec_exos
                      else adapter.ports(access, request.table))
+    except SSHConnectionRefused as exc:
+        raise exc.rejection() from None
     except AuditSessionLost as exc:
         if adapter is exec_fortiadc and clear_target is not None:
             raise Rejected(["the FortiADC configuration could not be read before the clear"],
@@ -1477,6 +2601,9 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     except Exception as exc:
         if batch and isinstance(exc, AccessError):
             raise adapter.batch_read_error(exc) from None
+        if adapter is exec_junos and request.table in engine.junos.ADMIN_PROFILES and isinstance(
+                exc, (AccessError, TimeoutError)):
+            exec_junos.admin_profile_read_failure(exc)
         if adapter is exec_exos and request.table == "vlan" and isinstance(exc, (AccessError, OSError, EOFError)):
             raise StateUnreadable(["the ExtremeXOS VLAN preflight could not read the device"]) from None
         if adapter is exec_nxos and isinstance(exc, AccessError) and (
@@ -1500,7 +2627,36 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             raise Rejected(["the FortiOS configuration could not be read before the clear"],
                            reason_codes=["clear_readback_unreadable"]) from None
         raise Rejected(["the device could not be read before any change: %s" % exc]) from None
-    if clear_target is not None and adapter is exec_fortios and request.table == fortios.IPSEC_TUNNEL:
+    cisco_prediction = None
+    if scoped:
+        prepared = exec_fortios.prepare_scoped(access, device, request, undo_plan)
+        plan = engine.build_fortios_runtime_plan(device, request, prepared, firmware=clear_firmware,
+                                                 model=model, checksum=checksum)
+    elif cisco_action:
+        firmware = device.firmware or engine.nxos.firmware_of(before_text)
+        recovery = None
+        if request.op == cisco_restore.OP:
+            selected = cisco_restore.target(device.platform, request)
+            before, after, notes, cisco_prediction = cisco_restore.prepare(access, device, selected, before_text, firmware)
+            commands = [selected.command]
+            if selected.recovery is not None:
+                recovery = selected.recovery.command
+        else:
+            before, after, notes, commands = cisco_maintenance.upgrade_plan(access, device, request, before_text, firmware)
+        plan = engine.build_cisco_action_plan(
+            device, firmware, request, before, after, notes, commands,
+            cisco_restore.configuration_digest(device.platform, firmware, before_text), recovery=recovery)
+    elif isinstance(clear_target, junos_maintenance.Target):
+        observed, _ = junos_maintenance.observe(access)
+        plan = engine.build_clear_plan(device, before_text, request, clear_target, observed)
+        plan["prechecks"].extend(junos_maintenance.prechecks(access, before_text, spec))
+    elif isinstance(clear_target, cisco_capture_profiles.CaptureTarget):
+        observed = cisco_capture_profiles.capture_prechecks(access, device, clear_target, before_text)
+        plan = engine.build_clear_plan(device, before_text, request, clear_target, observed)
+    elif isinstance(clear_target, cisco_bgp_profiles.RefreshTarget):
+        observed = _cisco_bgp_prechecks(access, device, clear_target, request, before_text)
+        plan = engine.build_clear_plan(device, before_text, request, clear_target, observed, firmware=clear_firmware)
+    elif clear_target is not None and adapter is exec_fortios and request.table == fortios.IPSEC_TUNNEL:
         observed = exec_fortios.prepare_ipsec(access, device, before_text, clear_target)
         plan = engine.build_clear_plan(device, before_text, request, clear_target, observed)
     elif saving and adapter is exec_exos:
@@ -1514,16 +2670,32 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                                                      protected=device.protected)
         plan = engine.build_clear_plan(device, before_text, request, clear_target, observed, firmware=clear_firmware,
                                        model=model, checksum=checksum)
+    elif isinstance(clear_target, (adc_ha.HAAction, adc_maintenance.MaintenanceAction)):
+        peer_access = None
+        if adc_role_action:
+            peer = config.devices.get(clear_target.peer)
+            adc_ha.require_peer(device, peer)
+            stack.enter_context(runtime.store.lock(peer.name))
+            stack.enter_context(_target_lock(peer))
+            _write_preflight(runtime, peer)
+            peer_access = stack.enter_context(operation(runtime.access_factory(peer)))
+        observed = exec_fortiadc.action_state(access, device, clear_target, peer_access)
+        plan = engine.build_clear_plan(device, exec_fortiadc.action_snapshot(access), request, clear_target, observed)
+        if adc_action is not None:
+            adc_action.update(target=clear_target, peer=peer_access)
     elif clear_target is not None and adapter is exec_fortiadc:
         firmware, observed = adapter.clear_prechecks(access, device, adapter.prompt_spec(hostname),
                                                      clear_target, before_text)
-        plan = engine.build_clear_plan(device, before_text, request, clear_target, observed, firmware=firmware)
+        config_text = (exec_fortiadc.action_snapshot(access)
+                       if isinstance(clear_target, adc_counters.CounterAction) else before_text)
+        plan = engine.build_clear_plan(device, config_text, request, clear_target, observed, firmware=firmware)
     elif ios_clear:
         observed = exec_ios.clear_prechecks(access, device, clear_target, before_text)
         plan = engine.build_clear_plan(device, before_text, request, clear_target, observed)
     elif clear_target is not None and adapter is exec_fortios:
         try:
-            observed = exec_fortios.observe_clear(access, clear_target)
+            observed = (exec_fortios.wireless_station(access, clear_target, device.protected, check=True)
+                        if request.table == fortios_ap.CLIENT else exec_fortios.observe_clear(access, clear_target))
         except Rejected:
             raise
         except Exception as exc:
@@ -1551,6 +2723,24 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 if missing is None:
                     raise
                 missing.append(exc)
+    elif eos_operation:
+        if request.table == eos_maintenance.BOOT_TABLE:
+            plan = eos_maintenance.prepare_boot(access, device, request, before_text)
+        elif request.table == eos_maintenance.RESTORE_TABLE:
+            enrolled = cisco_accounts.inventory(device, runtime.store.baseline_document(device.name))
+            plan, eos_restore_text = eos_maintenance.prepare_restore(access, device, request, before_text, enrolled)
+        else:
+            plan = eos_snmp_user.prepare(runtime, access, device, request, before_text)
+    elif cisco_snmp:
+        plan = engine.cisco_snmp_profile.user_plan(device.platform, before_text, device, access, request,
+                                                  runtime.store.secret_tag_key())
+    elif cisco_identity_change:
+        plan = cisco_accounts.plan_change(runtime, access, device, request, before_text, undo=undo_plan is not None)
+        if undo_plan and undo_plan["table"] in (cisco_accounts.USER, eos_identity.KEY):
+            original = runtime.store.operation(request.request_id.removeprefix("undo-"))
+            if (not original or (original.get("cisco_after") or {}).get("target")
+                    != cisco_accounts.target_tag(runtime, undo_plan, before_text)):
+                raise Rejected(["the original Cisco account identity changed"], reason_codes=["undo_identity_mismatch"])
     elif transaction:
         plan = schema_runtime.build(device, request, before_text, enrolling=enrolling)
     elif batch:
@@ -1571,17 +2761,46 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         policy_restore = adapter is exec_fortios and request.table == fortios.POLICY_TABLE and (
             request.op == "delete" or (undo_plan is not None and undo_plan["op"] == "delete"))
         manual_uuid = policy_restore and exec_fortios.manual_policy_uuid(access)
+        vacm = engine.cisco_snmp_vacm
+        snmp_notify = None
+        if (device.platform, request.table) == ("iosxe", vacm.GROUP):
+            rows = vacm.groups(vacm.read(access, "show snmp group", check=False))
+            snmp_notify = vacm.generated_notify(rows, request.key)
         plan = engine.build_plan(device.platform, before_text.encode("utf-8"), request,
                                  firmware=device.firmware, protected=device.protected, enrollment_probe=enrolling,
                                  ports=ports, undo=undo, device=device.name, undo_plan=undo_plan,
-                                 manual_policy_uuid=manual_uuid,
+                                 manual_policy_uuid=manual_uuid, live_fortiadc_snmp=adapter is exec_fortiadc,
+                                 vdom=getattr(device, "vdom", None), snmp_notify=snmp_notify,
                                  **({"trusthost_key": runtime.store.secret_tag_key()}
                                     if adapter is exec_fortios and request.table == fortios_tab_admin.TABLE else {}))
+        if device.platform == "junos" and request.table in junos_aaa.TARGETS:
+            junos_aaa.bind(access, runtime.store.secret_tag_key(), plan, request, before_text, undo_plan,
+                           applying=missing is None)
+            plan["plan_sha256"] = engine.plan_digest(plan)
         if plan.get("secret_operation") == SECRET_CREATE:
             # the vault values are read once for the operation; the plan binds their tags
             secret_object.bind_create(runtime, device, access, plan)
         elif adapter is exec_fortios and plan["op"] == "update" and fortios_tables.secret_attrs(plan["table"]):
             secret_object.check_update(runtime, access, plan)
+        elif plan.get("exos_secret"):
+            # the vault values and the encrypted device values of the write are read once; the plan binds their tags
+            exos_secrets.bind(runtime, access, plan, before_text, find_profile("exos", plan["table"], plan["firmware"]))
+        if adapter is exec_fortios and plan["table"] == fortios_tab_admin.API_TABLE and undo_plan is not None:
+            if undo_plan.get("api_checksum") is None:
+                raise Rejected(["the original API administrator operation has no starting checksum"],
+                               reason_codes=["undo_not_applicable"])
+            plan["api_return_checksum"] = undo_plan["api_checksum"]
+    if adapter is exec_fortiadc and clear_target is None:
+        audited = _fortiadc_audit_read(access)
+        fortiadc_healthcheck.check_audit_references(audited, plan)
+        plan["fortiadc_audit_rest_sha256"], encrypted = fortiadc_admin_session_scope.fingerprint(audited, plan)
+        if plan.get("fortiadc_snmp"):
+            if not fortiadc_admin_session_scope.target_matches(audited, plan, side="before"):
+                raise fortiadc_snmp.refusal("the FortiADC export disagrees on the SNMPv3 user")
+            fortiadc_snmp.bind_bundle(access, plan, runtime.store.secret_tag_key(), previous=undo_plan)
+        if adc_scope is not None:
+            adc_scope.update(encrypted)
+        plan["plan_sha256"] = engine.plan_digest(plan)
     if adapter is exec_fortiadc and expected_plan is not None and ticket is None and not (saving or clear_target or batch):
         # FortiADC: HA role, then the approved hash, then the prechecks that read the member health (as the direct
         # pool member commands); the hash binds nothing the prechecks add
@@ -1591,9 +2810,19 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                            reason_details=[{"code": "plan_changed", "expected": expected_plan,
                                             "actual": engine.plan_digest(early)}])
     try:
-        reasons = [] if saving or clear_target or batch else adapter.plan_prechecks(
+        reasons = [] if saving or clear_target or batch or cisco_snmp or cisco_action or eos_operation else adapter.plan_prechecks(
             access, device, plan, before_text,
+            **({"preview_details": wireless_details} if wireless_details is not None else {}),
             **({"undo": True} if undo and adapter in (exec_ios, exec_eos, exec_fortiadc, exec_exos, exec_nxos) else {}))
+        if "api_return_checksum" in plan:
+            original = runtime.store.operation(undo_plan.get("safeguard_id"))
+            checksum = (original or {}).get("api_after_checksum")
+            if checksum is None:
+                raise Rejected(["the original API administrator operation has no verified post-write checksum"],
+                               reason_codes=["undo_not_applicable"])
+            if checksum != plan["api_checksum"]:
+                raise Rejected(["the current API administrator checksum differs from the verified original result"],
+                               reason_codes=["plan_changed"])
         if plan.get("oneshot"):
             plan["oneshot"] = oneshot.with_neighbor_return(plan["oneshot"], plan)
         if endpoint_neighbors.approved_switch(plan):
@@ -1611,6 +2840,11 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         raise Rejected(["the device could not be read before any change: %s" % exc]) from None
     if reasons:
         raise Rejected(reasons)
+    if adapter is exec_ruckus and plan["table"] == engine.ruckus.management.TRAP_TABLE and undo_plan:
+        original_tag = undo_plan.get("ruckus_community_tag")
+        if original_tag != plan["ruckus_community_tag"]:
+            raise Rejected(["the sole SNMPv2 receiver community differs from its approved tag"],
+                           reason_codes=["ruckus_trap_readback_mismatch"])
     scoped_proof = None
     if adapter is exec_fortios and plan.get("oneshot"):
         def scoped_proof():
@@ -1644,7 +2878,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             # record edited by hand) cannot prove that the current object is the one it created
             raise Rejected(["the original operation has no verified object identity"],
                            reason_codes=["undo_identity_mismatch"])
-        snapshot = fortios.load(before_text, plan["firmware"])
+        snapshot = fortios.load(before_text, plan["firmware"], vdom=plan.get("vdom"))
         entry = (snapshot.entries(plan["table"]) or {}).get(plan["key"])
         if entry is None or fortios.object_uuid(entry.value("uuid")) != uuid:
             raise Rejected(["the object identity differs from the original creation"],
@@ -1672,8 +2906,11 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 and undo_plan["op"] == "create" and expected_before is not None and "uuid" not in expected_before):
             # the identity of the created policy was checked against the journaled UUID above
             observed = {name: value for name, value in observed.items() if name != "uuid"}
+        if scoped and plan["table"] == fortios_scoped_actions.QUARANTINE and observed is not None:
+            observed = {name: observed[name] for name in ("created", "expires", "cause")}
         if observed != expected_before:
-            raise Rejected(["the object differs from the state the undo was planned against"])
+            raise Rejected(["the object differs from the state the undo was planned against"],
+                           **({"reason_codes": ["undo_identity_mismatch"]} if scoped else {}))
     if undo_plan and "exos_acl_file_sha256" in plan:
         if plan["exos_acl_file_sha256"] != undo_plan.get("exos_acl_file_sha256"):
             engine.exos_acl.unsafe("ExtremeXOS policy file changed since the original attachment operation")
@@ -1685,7 +2922,9 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     if measurement:
         plan["lab_measurement_pin"] = device.host_key_fingerprint
     if {"cycle_state", "port_impact", "cycle_action", "acl_attachment_links", "link_before",
-        "exos_acl_file_sha256", "fortiadc_ha_role", "accounts_fp", "lab_measurement_pin"}.intersection(plan):
+        "exos_acl_file_sha256", "fortiadc_ha_role", "accounts_fp", "lab_measurement_pin", "api_checksum",
+        "fortiadc_audit_rest_sha256", "cisco_link_was_up", junos_aaa.AUTHORIZATION, "wireless_impact",
+        "ruckus_community_tag"}.intersection(plan):
         plan["plan_sha256"] = engine.plan_digest(plan)
     if expected_plan is not None and ticket is not None:
         # MCP undo - the hash must be the one of the issued undo preview (used up here), and the
@@ -1706,7 +2945,11 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         raw_text = (exec_fortios.audit_source(access, before_text, audit_input)
                     if device.platform == "fortios" and not saving and before_text else None)
         audit_text = raw_text or before_text
-        if clear_target is not None or saving or plan.get("oneshot"):
+        if cisco_action:
+            predicted_text = cisco_prediction or audit_text
+        elif eos_restore_text is not None:
+            predicted_text = eos_restore_text
+        elif scoped or clear_target is not None or saving or cisco_snmp or eos_operation or plan.get("oneshot"):
             predicted_text = audit_text
         elif batch:
             # the raw prediction of a FortiOS batch applies its steps to the raw text, as build_batch did to the
@@ -1720,15 +2963,17 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             predicted_text = (prediction.audited(prediction.snapshot_after(audit_text, plan), plan)
                               if transaction or _audited_rules(adapter) else None)
         if fos_clear and not policy:
-            rule, why = "fortios.session-clear", "runtime-only, configuration verified by device checksum"
+            rule = "fortios.runtime-action" if scoped else "fortios.session-clear"
+            why = "runtime-only, configuration verified by device checksum"
             audit_before = {audit_gate.UNEVALUATED + rule: (rule, audit_gate.NOT_EVALUATED, why)}
             coverage, predicted_findings = {rule: audit_gate.NOT_EVALUATED}, []
         elif adapter is exec_fortiadc and clear_target is not None:
             rule, state, why = AUDIT_CLEAR
+            if plan["table"] in (adc_counters.TABLES | engine.ADC_EXECUTE_TABLES):
+                rule, why = "fortiadc.operational-action", "full configuration export compared by SHA-256 with ENC values masked"
             audit_before = {audit_gate.UNEVALUATED + rule: (rule, state, why)}
             coverage, predicted_findings = {rule: state}, []
         elif adapter is exec_fortiadc:
-            audited = _fortiadc_audit_read(access)
             audit_before = audit_gate.baseline(device.platform, audited.text, device.name, None, context=audited.context)
             coverage = audit_gate.evaluate(device.platform, audited.text, None, audit_gate.plan_tables(plan),
                                            audit_before, context=audited.context)
@@ -1766,6 +3011,17 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 restored = audit_gate.baseline(device.platform, predicted_text, device.name, policy)
                 audit_before.update({key: item for key, item in restored.items()
                                      if item[0] == "fortios.logging.no-syslog-target"})
+            if (undo_plan and plan["platform"] == "fortios" and plan["table"] == secret_object.COMMUNITY
+                    and plan["predicted"]["after"] == undo_plan["predicted"]["before"]
+                    and plan["rest_sha256"] == undo_plan["rest_sha256"]
+                    and plan.get("secret_digest") is not None and plan["secret_digest"] == undo_plan.get("secret_digest")):
+                # Restore only the exact finding that was present before disabling this community.
+                original = runtime.store.operation(undo_plan.get("safeguard_id"))
+                historical = (original or {}).get("audit_before", {})
+                restored = audit_gate.baseline(device.platform, predicted_text, device.name, policy)
+                audit_before.update({key: item for key, item in restored.items()
+                                     if item[0] == "fortios.snmp.v1v2c-community"
+                                     and tuple(item) == tuple(historical.get(key, ()))})
             coverage = audit_gate.evaluate(device.platform, predicted_text, policy, audit_gate.plan_tables(plan),
                                            audit_before)
             audit_gate.check_policy(plan, policy, predicted_text, audit_before)
@@ -1781,27 +3037,35 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     except Exception as exc:
         raise Rejected(["the auditor could not evaluate the snapshot before the change (%s)"
                         % type(exc).__name__]) from None
-    if clear_target is not None or saving or batch:
+    if scoped or clear_target is not None or saving or batch or cisco_snmp or cisco_action or eos_operation:
         return access, before_text, accounts, hostname, plan, audit_before, policy, coverage
     secret_edit = adapter is exec_fortios and plan["op"] == "update" and fortios_tables.secret_attrs(plan["table"])
+    role = "write" if adapter is exec_fortios and plan["table"] == fortios_tab_admin.API_TABLE else "check"
     try:
         if secret_edit:
-            observed, _ = secret_object.read_target(access.check_query_status, plan)
+            observed, targeted = secret_object.read_target(access.check_query_status, plan)
+            if plan["table"] == secret_object.COMMUNITY:
+                secret_object.matching_community_tag(before_text, targeted, plan["key"])
         else:
             observed = (adapter.observe(access, plan, before=True)
                         if "acl_attachment_links" in plan or "policy_order" in plan else adapter.observe(access, plan))
         seen = engine.observed_state(plan, observed)
+    except SSHConnectionRefused as exc:
+        raise exc.rejection() from None
     except Rejected as exc:
-        raise Rejected(["the check account answer about the object before the change was refused: %s"
-                        % "; ".join(exc.reasons)], reason_codes=exc.reason_codes, reason_details=exc.reason_details) from None
+        raise Rejected(["the %s account answer about the object before the change was refused: %s"
+                        % (role, "; ".join(exc.reasons))],
+                       reason_codes=exc.reason_codes, reason_details=exc.reason_details) from None
     except Exception as exc:
-        raise Rejected(["the check account could not read the object before the change (%s)"
-                        % type(exc).__name__]) from None
+        raise Rejected(["the %s account could not read the object before the change (%s)"
+                        % (role, type(exc).__name__)]) from None
     before = engine.check_view(plan, plan["predicted"]["before"])
     if seen != before:
-        raise Rejected(["the check account sees the object in another state than the snapshot"])
+        raise Rejected(["the %s account sees the object in another state than the snapshot" % role])
     if secret_edit:
-        observed, _ = secret_object.read_target(access.query_status, plan)
+        observed, targeted = secret_object.read_target(access.query_status, plan)
+        if plan["table"] == secret_object.COMMUNITY:
+            secret_object.matching_community_tag(before_text, targeted, plan["key"])
         if engine.observed_state(plan, observed) != before:
             raise Rejected(["the write account sees the object in another state than the snapshot"],
                            reason_codes=[secret_object.CHANGED])
@@ -1825,6 +3089,8 @@ def _plan_required(device, request, expected_plan, *, undo=False, enrolling=Fals
         return
     if request.op == "save":
         reason = SAVE_PREVIEW_REQUIRED.get(device.platform, "plan_changed")
+    elif engine.cisco_snmp_profile.vacm.manages(device.platform, request.table):
+        reason = "snmp_vacm_preview_required"
     elif device.platform == "fortios" and request.table == fortios.PHASE2_TABLE:
         reason = "fortios_ipsec_preview_required"
     elif (device.platform == "fortios" and not isinstance(request, (Transaction, ProfileBatch))
@@ -1845,46 +3111,85 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
     device = _target(runtime, device_name, request)
     _action(device, request, action)
     _opt_in(device, request, undo)
+    if request.op == cisco_maintenance.OP:
+        raise Rejected(["Cisco upgrade supports preview only"], reason_codes=["cisco_upgrade_preview_only"])
+    if request.op == "execute" and request.table == adc_maintenance.FIRMWARE:
+        raise Rejected(["FortiADC firmware upgrade is a manual operation; use its live preview"],
+                       reason_codes=["action_unsupported"])
+    if changeset_owner is not None and request.op == "execute":
+        raise Rejected(["FortiADC execute operations require standalone approval"], reason_codes=["action_unsupported"])
     measurement = _measured(runtime, device, request, allow_lab=allow_lab and changeset_owner is None and not enrolling)
     adapter = _adapter(device.platform, isinstance(request, Transaction), request.table)
     fingerprint = request.fingerprint()
     with runtime.store.lock(device.name), _target_lock(device), ExitStack() as stack:
         batch = isinstance(request, ProfileBatch)
         _plan_required(device, request, expected_plan, undo=undo and not measurement, enrolling=enrolling)
+        _check_submission_owner(runtime, request.request_id)
         known = _known(runtime, device, request, action)
         if known is not None:
             if changeset_owner is not None:
                 raise Rejected([REUSED_REQUEST], reason_codes=["request_id_reused"],
                                reason_details=[{"code": "request_id_reused", "change_id": known["change_id"]}])
             return known
+        approval_issued_at = None
+        if adapter is exec_fortios and action == "poe-cycle":
+            approval_issued_at = _redeem_preview(runtime, device.name, action, fingerprint, expected_plan, "plan_changed")
+        adc_scope = {} if adapter is exec_fortiadc else None
+        adc_action = {}
         access, before_text, accounts, hostname, plan, audit_before, policy, coverage = _prepared(
             runtime, device, adapter, request, expected_before, enrolling, stack, undo=undo, expected_plan=expected_plan,
             undo_plan=undo_plan, ticket=ticket, action=action, changeset=changeset_owner is not None,
-            measurement=measurement)
-        clear = plan["op"] == "clear"
+            measurement=measurement, adc_scope=adc_scope, adc_action=adc_action)
+        if adc_scope:
+            try:
+                preview_scope = runtime.store.take_preview(device.name, ADC_ENC_PREVIEW)
+                if (preview_scope is None or preview_scope["subject"] != fingerprint
+                        or preview_scope["sha256"] != plan["plan_sha256"]
+                        or not 0 <= runtime.store.budget_now() - preview_scope["issued_at"] <= PREVIEW_TICKET_SECONDS):
+                    coverage[ADC_ENC_COVERAGE + "preview-unavailable"] = audit_gate.NOT_EVALUATED
+                elif not PLAN_SHA256.fullmatch(preview_scope["encrypted_tag"]):
+                    coverage[ADC_ENC_COVERAGE + "preview-unavailable"] = audit_gate.NOT_EVALUATED
+                elif preview_scope["encrypted_tag"] != fortiadc_admin_session_scope.encrypted_tag(
+                        runtime.store.secret_tag_key(), adc_scope):
+                    coverage[ADC_ENC_COVERAGE + "preview-changed"] = audit_gate.NOT_EVALUATED
+            except (OSError, StateUnreadable):
+                coverage[ADC_ENC_COVERAGE + "preview-unavailable"] = audit_gate.NOT_EVALUATED
+        clear = plan["op"] in ("clear", "failover", "reboot")
         saving = plan["op"] == "save"
-        irreversible = clear or saving
-        profile = (None if isinstance(request, Transaction) or irreversible or batch
+        checkpoint = plan["op"] == cisco_restore.OP
+        executing = plan["op"] == "execute"
+        irreversible = clear or saving or checkpoint or executing
+        scoped = plan["table"] in RUNTIME_TABLES.get(plan["platform"], ())
+        profile = (None if isinstance(request, Transaction) or irreversible or batch or scoped
                    else find_profile(plan["platform"], plan["table"], plan["firmware"]))
         change_id = secrets.token_hex(16)
         secret_create = plan.get("secret_operation") == SECRET_CREATE
-        safeguarded = not irreversible and not plan.get("oneshot") and not secret_create
+        cisco_snmp = plan["table"] == engine.cisco_snmp_profile.USER and device.platform in engine.cisco_port_settings.PLATFORMS
+        eos_kind = EOS_INDIVIDUAL_KINDS.get(plan["table"]) if device.platform == "eos" else None
+        safeguarded = not irreversible and not scoped and not plan.get("oneshot") and not (secret_create or cisco_snmp or eos_kind)
         if safeguarded:
             plan["safeguard_id"] = change_id
         if adapter is exec_exos_acl:
             access.bind_plan(plan)
         clear_kind = (fortios.IPSEC_RECOVERY_KIND if plan["table"] == fortios.IPSEC_TUNNEL
-                      else CLEAR_KINDS.get(device.platform))
+                      else JUNOS_FAILOVER_KIND if plan["op"] == "failover"
+                      else junos_maintenance.KIND if plan["op"] == "reboot" else CLEAR_KINDS.get(device.platform))
         record = {
             "change_id": change_id, "request_id": request.request_id, "request_sha256": fingerprint,
             "device": device.name, "status": "running", "result": None, "hostname": hostname,
             "plan": plan, "steps": [], "created_at": audit.now_utc(), "created_at_epoch": time.time(), "budget_at_epoch": runtime.store.budget_now(),
-            "kind": (clear_kind if clear else SAVE_KINDS[device.platform] if saving else SECRET_CREATE if secret_create
-                     else ("enrollment" if enrolling else (action or "change"))),
+            "kind": (clear_kind if clear else ADC_ACTION_KIND if executing else SAVE_KINDS[device.platform] if saving else cisco_restore.TABLE if checkpoint
+                     else plan["secret_operation"]
+                     if secret_create or cisco_snmp
+                     else fortios_scoped_actions.QUARANTINE_KIND if scoped
+                     else eos_kind or ("enrollment" if enrolling else (action or "change"))),
             "budget_changes": len(request.operations) if isinstance(request, Transaction) else len(request.changes) if batch else 1,
             "audit_before": audit_before, "audit_policy": policy, "audit_coverage": coverage,
             **admin_accounts.journal_fields(accounts),
         }
+        if adapter is exec_fortiadc and plan["table"] == fortiadc_healthcheck.HEALTH:
+            snapshot = fortiadc_plan.load(before_text, plan["firmware"])
+            record["fortiadc_health_check_pools_before"] = sorted(fortiadc_healthcheck.pools_using(snapshot, plan["key"]))
         if changeset_owner is not None:
             record["changeset_owner"] = changeset_owner
         if measurement:
@@ -1906,15 +3211,16 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
         elif batch:
             audit_changes = {"operation_count": len(request.changes),
                              "attribute_count": sum(len(x.changes) for x in request.changes)}
-        elif irreversible:
+        elif scoped or irreversible:
             audit_changes = {}
         else:
             if admin_accounts.is_plan(plan) and not undo:
                 attribute_changes = fortios_tab_admin.slot_changes(attribute_changes)
             restore_defaults = engine.default_restorations(profile, attribute_changes, op=plan["op"], undo=undo)
-            canonical = engine.canonical_changes(profile, attribute_changes, restore_defaults)
+            canonical = engine.canonical_changes(profile, attribute_changes, restore_defaults, undo=undo)
             audit_changes = audit.summarized_changes(profile, canonical, restore_defaults)
         with runtime.store.admission():
+            _check_submission_owner(runtime, request.request_id)
             known = _known(runtime, device, request, action)
             if known is not None:
                 if changeset_owner is not None:
@@ -1944,13 +3250,25 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
             _step(runtime, record, "foreign_sessions_unreadable", type(exc).__name__)
         else:
             _step(runtime, record, "foreign_sessions", "%d other sessions" % record["foreign_sessions"])
+        if scoped:
+            return exec_fortios.run_scoped(runtime, access, device, record, request, undo_plan)
+        if executing:
+            return exec_fortiadc.run_device_action(runtime, access, record, **adc_action)
         if clear:
             return _execute_clear(runtime, access, record, request)
+        if checkpoint:
+            return _execute_cisco_checkpoint(runtime, access, record, device, request, adapter)
         if saving:
             if adapter is exec_ios:
                 return _execute_ios_save(runtime, access, record)
             save_operation = _execute_exos_save if adapter is exec_exos else _execute_save
             return save_operation(runtime, access, record)
+        if eos_kind == eos_maintenance.BOOT_KIND:
+            return eos_maintenance.execute_boot(runtime, access, record)
+        if eos_kind == eos_maintenance.RESTORE_KIND:
+            return eos_maintenance.execute_restore(runtime, access, record, device, request)
+        if eos_kind == eos_snmp_user.KIND:
+            return eos_snmp_user.apply(runtime, access, record)
         if enrolling:
             try:
                 delivered = runtime.notifier(dict(record, result="enrollment-preflight"))
@@ -1961,13 +3279,49 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
                                reason_code="notification_unavailable")
             _step(runtime, record, "enrollment_notification_verified")
             runtime.store.clear_enrollment(device.name)
+        if cisco_snmp:
+            return engine.cisco_snmp_profile.execute_user(runtime, adapter, access, record, plan, device)
         if secret_create:
             # no safeguard, no inverse; the object is removed only by its undo (secret-remove)
             return secret_object.execute_create(runtime, adapter, access, record, plan, device)
-        result = _execute(runtime, adapter, access, record, plan, device, undo=undo)
+        result = _execute(runtime, adapter, access, record, plan, device, undo=undo, adc_scope=adc_scope,
+                          approval_issued_at=approval_issued_at)
         # A confirmed update of an object with a secret writes the new version of its identity
         secret_object.note_update(runtime, result)
         return enrollment.complete(runtime, device, access, result) if enrolling else result
+
+
+def _execute_cisco_checkpoint(runtime, access, record, device, request, adapter):
+    plan = record["plan"]
+    selected = cisco_restore.target(device.platform, request)
+    spec = _spec(record)
+    try:
+        running = _snapshot(access, adapter, request.table)
+        reasons = adapter.prechecks(access, device, running, spec, saving=True)
+        if reasons:
+            raise Rejected(reasons, reason_codes=["cisco_checkpoint_preflight"])
+        before, _, _, _ = cisco_restore.prepare(access, device, selected, running, plan["firmware"])
+        if before != plan["predicted"]["before"]:
+            raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+        if selected.operation == "restore":
+            latest = _snapshot(access, adapter, request.table)
+            if cisco_restore.configuration_digest(device.platform, plan["firmware"], latest) != before["running_sha256"]:
+                raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+    except Rejected as exc:
+        return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
+    except Exception:
+        return _finish(runtime, record, "rejected", "checkpoint recheck is unreadable", reason_code="cisco_read_unreadable")
+    _step(runtime, record, "change_start")
+    try:
+        cisco_restore.dispatch(access, selected, running, spec)
+        _step(runtime, record, "change_applied")
+        observed, _ = cisco_restore.observe(access, selected, _snapshot(access, adapter, request.table), plan["firmware"])
+        if cisco_restore.verified(plan, observed):
+            _step(runtime, record, "postcheck_passed")
+            return _finish(runtime, record, "confirmed")
+    except Exception as exc:
+        _step(runtime, record, "postcheck_failed", type(exc).__name__)
+    return _finish(runtime, record, "unknown", "checkpoint outcome could not be verified")
 
 
 def _execute_ios_save(runtime, access, record):
@@ -1987,8 +3341,10 @@ def _execute_ios_save(runtime, access, record):
         if not exec_ios.persist(access, _spec(record)):
             return _finish(runtime, record, "unknown", "save command acceptance unverified")
         _step(runtime, record, "change_applied")
+        fresh_ssh_readback(access)
         if ios_save.read(access, plan["firmware"]) != plan["predicted"]["after"]:
             return _finish(runtime, record, "unknown", "saved configuration does not match the approved running configuration")
+        engine.ios.privilege(access.check_query(exec_ios.QUERY_PRIVILEGE))
     except Exception:
         return _finish(runtime, record, "unknown", "save outcome unverified")
     _step(runtime, record, "postcheck_passed")
@@ -2011,8 +3367,7 @@ def _execute_save(runtime, access, record):
             diff = eos_save.read_diff(access)
             current = snapshot_digest(access.snapshot())
             sessions = exec_eos.sessions(access)
-            if (sessions.get("commitTimerSessionName")
-                    or any(item.get("state") == "pending" for item in sessions["sessions"].values())):
+            if any(item["state"] in ("pending", "timer_active") for item in sessions["sessions"].values()):
                 raise Rejected(["a configuration session is active"], reason_codes=["foreign_config_session"])
         if diff != approved or current != plan["snapshot_sha256"]:
             raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
@@ -2026,6 +3381,7 @@ def _execute_save(runtime, access, record):
         if access.apply(plan["commands"], _spec(record)) != 1:
             return _finish(runtime, record, "unknown", "save command acceptance unverified")
         _step(runtime, record, "change_applied")
+        fresh_ssh_readback(access)
         if nx_save:
             if exec_nxos.read_save_diff(access) != plan["predicted"]["after"]:
                 return _finish(runtime, record, "unknown", "running and startup still differ after save")
@@ -2109,15 +3465,177 @@ def _execute_fortios_clear(runtime, access, record, target) -> dict:
     return _finish(runtime, record, "confirmed")
 
 
+def _cisco_bgp_prechecks(access, device, target, request, text):
+    platform = device.platform
+    snapshot = engine.adapter_for(platform).load(text, device.firmware)
+    protected = device.protected or {}
+    interface = cisco_bgp_profiles.refresh_before(platform, snapshot, target, request.endpoint_impact, protected)
+    cisco_routing.protected_interfaces(snapshot, protected, {interface}, engine.adapter_for(platform).short_name)
+    if platform == "nxos":
+        exec_nxos.routing_management(access, snapshot)
+    else:
+        exec_ios.routing_management(access, device, snapshot, {interface})
+    observed = cisco_bgp_profiles.refresh_read(access, target)
+    if observed["state"] != "established" or not observed["refresh-capable"] or not observed["queues-empty"]:
+        raise cisco_routing.refuse("the BGP session must be established, idle and support route refresh")
+    return observed
+
+
+def _execute_cisco_bgp_refresh(runtime, access, record, target, request):
+    plan = record["plan"]
+    platform = plan["platform"]
+    device = runtime.config.devices[plan["device"]]
+    try:
+        text = access.snapshot()
+        if cisco_bgp_profiles.config_digest(platform, text) != plan["snapshot_sha256"]:
+            raise cisco_routing.refuse(PLAN_CHANGED, "plan_changed")
+        before = _cisco_bgp_prechecks(access, device, target, request, text)
+        stable = ("peer", "remote-as", "established", "dropped")
+        if any(before[name] != plan["predicted"]["before"][name] for name in stable):
+            raise cisco_routing.refuse(PLAN_CHANGED, "plan_changed")
+    except Rejected as exc:
+        return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
+    except Exception as exc:
+        _step(runtime, record, "change_refused", type(exc).__name__)
+        return _finish(runtime, record, "rejected", "BGP preflight unavailable",
+                       reason_code="clear_readback_unreadable")
+    _step(runtime, record, "change_start")
+    try:
+        if access.apply(plan["commands"], _spec(record)) != 1:
+            return _finish(runtime, record, "unknown", "BGP soft refresh acceptance unverified")
+        _step(runtime, record, "change_applied")
+        fresh_ssh_readback(access)
+        for _attempt in range(10):
+            runtime.sleep(3)
+            after = cisco_bgp_profiles.refresh_read(access, target)
+            record["readback"] = after
+            if after["state"] != "established" or any(after[name] != before[name] for name in stable):
+                break
+            if after["refresh-sent"] > before["refresh-sent"]:
+                if cisco_bgp_profiles.config_digest(platform, access.snapshot()) == plan["snapshot_sha256"]:
+                    _step(runtime, record, "bgp_refresh_sent")
+                    return _finish(runtime, record, "refresh-sent", BGP_REFRESH_SENT)
+                break
+    except Exception as exc:
+        _step(runtime, record, "postcheck_failed", type(exc).__name__)
+    return _finish(runtime, record, "unknown", "BGP refresh dispatch with an unchanged session and configuration was not verified")
+
+
+
+def _execute_junos_reboot(runtime, access, record):
+    plan = record["plan"]
+    before = plan["predicted"]["before"]
+    try:
+        snapshot = access.snapshot()
+        current, device_requested_at = junos_maintenance.observe(access)
+        if current != before or hashlib.sha256(snapshot.encode("utf-8")).hexdigest() != plan["snapshot_sha256"]:
+            raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+        junos_maintenance.prechecks(access, snapshot, _spec(record))
+    except Rejected as exc:
+        return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
+    except (AccessError, TimeoutError):
+        return _finish(runtime, record, "rejected", "Junos reboot preflight read failed",
+                       reason_code=junos_maintenance.UNVERIFIED)
+    record.update(requested_at=time.time(), device_requested_at=device_requested_at)
+    _step(runtime, record, "change_start")
+    if not junos_maintenance.send(access, _spec(record)):
+        deadline = _Deadline(runtime, junos_maintenance.STATUS_READ_SECONDS, "Junos reboot dispatch readback timed out")
+        try:
+            observed, _ = deadline.read(access, junos_maintenance.observe, floor=0)
+        except Rejected:
+            observed = None
+        if observed == before:
+            return _finish(runtime, record, "rejected", "The reboot confirmation was not sent and the boot is unchanged",
+                           reason_code="junos_reboot_not_dispatched")
+        return _finish(runtime, record, "unknown", "Junos reboot confirmation dispatch could not be verified",
+                       reason_code=junos_maintenance.UNVERIFIED)
+    record["result"] = "restarting"
+    _step(runtime, record, "change_applied")
+    return record
+
+
+def _verify_junos_reboot(runtime, device, record):
+    def unverified():
+        return _finish(runtime, record, "unknown", "Junos post-reboot version, management or configuration is unverified",
+                       reason_code=junos_maintenance.UNVERIFIED)
+
+    steps = {step["step"] for step in record["steps"]}
+    if "postcheck_passed" in steps:
+        return _finish(runtime, record, "confirmed")
+    if "change_start" not in steps:
+        return _finish(runtime, record, "rejected", "interrupted before any mutation",
+                       reason_code="interrupted_before_mutation")
+    if "change_applied" not in steps or record.get("requested_at") is None or record.get("device_requested_at") is None:
+        return unverified()
+    plan = _stored_plan(runtime, record)
+    expires = record["requested_at"] + plan.get(junos_maintenance.WINDOW, junos_maintenance.RETURN_SECONDS)
+    remaining = expires - time.time()
+    if remaining <= 0 or device.platform != plan["platform"] or device.host_key_fingerprint != plan.get("host_key_fingerprint"):
+        return unverified()
+    deadline = _Deadline(runtime, min(remaining, junos_maintenance.STATUS_READ_SECONDS), "Junos reboot readback timed out")
+    try:
+        with operation(runtime.access_factory(device)) as access:
+            observed, _ = deadline.read(access, junos_maintenance.observe, floor=0)
+            if not junos_maintenance.new_boot(observed, plan["predicted"]["before"], record["device_requested_at"]):
+                return unverified() if time.time() >= expires else record
+            record["readback"] = observed
+            if any(observed[name] != value for name, value in plan["predicted"]["after"].items()):
+                return unverified()
+            snapshot = deadline.read(access, lambda reader: reader.snapshot(), floor=0)
+    except (AccessError, TimeoutError, Rejected):
+        return unverified() if time.time() >= expires else record
+    if time.time() >= expires or hashlib.sha256(snapshot.encode("utf-8")).hexdigest() != plan["snapshot_sha256"]:
+        return unverified()
+    _step(runtime, record, "postcheck_passed")
+    return _finish(runtime, record, "confirmed")
+
+
 def _execute_clear(runtime, access, record, request) -> dict:
     plan = record["plan"]
     adc = plan["platform"] == "fortiadc"
     jun = plan["platform"] == "junos"
     ios_clear = plan["platform"] in engine.ios.PLATFORMS
+    wireless = (plan["platform"], plan["table"]) == ("fortios", fortios_ap.CLIENT)
     target = _clear_target(plan["platform"], request)
+    if isinstance(target, junos_maintenance.Target):
+        return _execute_junos_reboot(runtime, access, record)
+    if isinstance(target, cisco_capture_profiles.CaptureTarget):
+        device = runtime.config.devices[record["device"]]
+        try:
+            snapshot = access.snapshot()
+            if ios.clear_snapshot_digest(snapshot) != plan["snapshot_sha256"]:
+                raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+            cisco_capture_profiles.capture_prechecks(access, device, target, snapshot)
+        except Rejected as exc:
+            return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
+        except (AccessError, TimeoutError):
+            return _finish(runtime, record, "rejected", "capture preflight unavailable", reason_code="capture_scope")
+        _step(runtime, record, "change_start")
+        try:
+            record["readback"] = cisco_capture_profiles.run_capture(
+                access, _spec(record), target, runtime.sleep,
+                export_started=lambda: _step(runtime, record, "capture_export_started"))
+            if ios.clear_snapshot_digest(access.snapshot()) != plan["snapshot_sha256"]:
+                return _finish(runtime, record, "unknown", "running configuration changed during capture")
+        except (Rejected, AccessError, TimeoutError):
+            _step(runtime, record, "postcheck_failed", "capture export or cleanup could not be verified")
+            return _finish(runtime, record, "unknown", "capture export or cleanup could not be verified")
+        _step(runtime, record, "postcheck_passed")
+        return _finish(runtime, record, "confirmed")
+    if isinstance(target, cisco_bgp_profiles.RefreshTarget):
+        return _execute_cisco_bgp_refresh(runtime, access, record, target, request)
     if plan["platform"] == "fortios" and plan["table"] == fortios.SESSION_TABLE:
         return _execute_fortios_clear(runtime, access, record, target)
+    if isinstance(target, adc_counters.CounterAction):
+        return exec_fortiadc.run_counter_action(runtime, access, record, target)
     spec = _spec(record)
+    if wireless:
+        device = runtime.config.devices[record["device"]]
+        try:
+            if exec_fortios.wireless_station(access, target, device.protected) != plan["predicted"]["before"]:
+                return _finish(runtime, record, "rejected", "wireless association changed", reason_code="plan_changed")
+        except Rejected as exc:
+            return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
     _step(runtime, record, "change_start")
     if plan["platform"] == "fortios" and plan["table"] == fortios.IPSEC_TUNNEL:
         try:
@@ -2153,6 +3671,13 @@ def _execute_clear(runtime, access, record, request) -> dict:
             fortiadc.require_ha_write(access, plan.get("fortiadc_ha_role", "standalone"))
             exec_fortiadc.write_clear(access, spec, target, plan)
             accepted = 1
+        elif plan["op"] == "failover":
+            current = access.snapshot()
+            if hashlib.sha256(current.encode("utf-8")).hexdigest() != plan["snapshot_sha256"]:
+                raise Rejected(["Configuration changed after the approved failover plan."], reason_codes=["plan_changed"])
+            exec_junos_srx.failover_prechecks(access, runtime.config.devices[record["device"]], target,
+                                               plan["predicted"]["before"], current)
+            accepted = int(exec_junos_srx.send_failover(access, target, plan["predicted"]["before"]))
         elif ios_clear:
             accepted, before_clear = exec_ios.write_clear(access, spec, target, plan)
         else:
@@ -2162,7 +3687,8 @@ def _execute_clear(runtime, access, record, request) -> dict:
             _step(runtime, record, "change_refused", exc.reason_codes[0])
             return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
         _step(runtime, record, "change_failed", type(exc).__name__)
-        return _finish(runtime, record, "unknown", "clear command acceptance unverified")
+        return _finish(runtime, record, "unknown", "clear command acceptance unverified",
+                       **({"reason_code": exc.reason_codes[0]} if wireless else {}))
     except Exception as exc:
         _step(runtime, record, "change_failed", type(exc).__name__)
         return _finish(runtime, record, "unknown", "clear command acceptance unverified")
@@ -2174,11 +3700,22 @@ def _execute_clear(runtime, access, record, request) -> dict:
         return _finish(runtime, record, "unknown", "clear command acceptance unverified")
     _step(runtime, record, "change_applied")
     try:
+        fresh_ssh_readback(access)
         if adc:
             observed = exec_fortiadc.readback_clear(access, spec, target, plan["predicted"]["after"], runtime.sleep)
             record["readback"] = observed
             matches = observed == plan["predicted"]["after"]
             current_hash = fortiadc.clear_snapshot_digest(access.snapshot())
+        elif wireless:
+            for attempt in range(4):
+                if attempt:
+                    runtime.sleep(0.25)
+                stations = fortios_ap.stations(exec_fortios.clear_query(access, fortios_ap.STATIONS, check=True))
+                if target.key not in stations:
+                    break
+            matches = target.key not in stations
+            record["readback"] = {"mac": target.key, "associated": not matches}
+            current_hash = fortios_lease.config_digest(fortios.load(access.snapshot(), plan["firmware"]))
         elif plan["platform"] == "fortios":
             observed = exec_fortios.observe_clear(access, target)
             matches, record["readback"] = fortios_lease.readback(plan, observed)
@@ -2190,11 +3727,28 @@ def _execute_clear(runtime, access, record, request) -> dict:
                 plan, observed, time.time() - record["created_at_epoch"], since_send=since_send)
             current_hash = nxos_clear.config_digest(access.snapshot())
         elif ios_clear:
-            observed = exec_ios.observe_clear(access, target)
             before = before_clear if plan["platform"] == "iosxe" else plan["predicted"]["before"]
-            matches, record["readback"] = exec_ios.clear_readback(
-                target, before, observed, platform=plan["platform"])
+            if target.table == engine.cisco_port_auth.REAUTH:
+                seconds = runtime.config.devices[record["device"]].reauth_readback_seconds
+                deadline = _Deadline(runtime, seconds, "reauthentication readback timed out")
+                while True:
+                    try:
+                        observed = deadline.read(access, exec_ios.observe_clear, target, floor=0)
+                    except Rejected as exc:
+                        if exc.reason_codes != ["clear_readback_unreadable"] or not deadline.poll(2, reserve=1):
+                            raise
+                        continue
+                    matches, record["readback"] = exec_ios.clear_readback(target, before, observed,
+                                                                         platform=plan["platform"])
+                    if matches or not deadline.poll(2, reserve=1):
+                        break
+            else:
+                observed = exec_ios.observe_clear(access, target)
+                matches, record["readback"] = exec_ios.clear_readback(target, before, observed, platform=plan["platform"])
             current_hash = engine.ios.clear_snapshot_digest(access.snapshot())
+        elif plan["op"] == "failover":
+            matches, record["readback"] = exec_junos_srx.read_failover(access, plan, target, runtime.sleep)
+            current_hash = hashlib.sha256(access.snapshot().encode("utf-8")).hexdigest()
         elif plan["platform"] == "eos":
             for attempt in range(eos_clear.BGP_READBACK_ATTEMPTS if plan["table"] == eos_clear.BGP else 1):
                 if attempt:
@@ -2215,6 +3769,9 @@ def _execute_clear(runtime, access, record, request) -> dict:
             current_hash = hashlib.sha256(access.snapshot().encode("utf-8")).hexdigest()
     except Exception as exc:
         _step(runtime, record, "postcheck_failed", type(exc).__name__)
+        if wireless:
+            code = exc.reason_codes[0] if isinstance(exc, Rejected) else "clear_readback_unreadable"
+            return _finish(runtime, record, "unknown", "wireless readback unavailable", reason_code=code)
         return _finish(runtime, record, "unknown", "clear readback unavailable")
     if current_hash != plan["snapshot_sha256"]:
         _step(runtime, record, "postcheck_failed", "configuration differs")
@@ -2248,6 +3805,30 @@ def _require_batch_identity(undo_plan, identity, before_text):
 
 
 def _postcheck_observed(runtime, adapter, access, plan, device, due, *, created_uuid=None):
+    if adapter is exec_fortios and plan["table"] in fortios_tab_admin.MANAGEMENT_TABLES:
+        state = adapter.verify_management_readback(access, plan, due - device.confirm_margin_seconds)
+        if plan["table"] == fortios_tab_admin.API_TABLE:
+            return state
+    cisco = engine.cisco_port_settings
+    if device.platform in cisco.PLATFORMS and cisco.waits_for_link(plan):
+        remaining = due - device.confirm_margin_seconds - runtime.monotonic()
+        deadline = _Deadline(runtime, remaining, "the Cisco configuration readback deadline was reached")
+
+        def start_link_poll():
+            if deadline.left() <= 0:
+                raise Rejected([deadline.expired])
+            deadline.tighten(runtime.monotonic() + cisco.LINK_SETTLE_SECONDS,
+                             "the Cisco link readback deadline was reached")
+            return lambda: deadline.poll(1, reserve=1)
+
+        return engine.observed_state(plan, deadline.read(
+            access, lambda check_access: cisco.observe(check_access, plan, start_link_poll=start_link_poll),
+            floor=0))
+    if adapter is exec_fortios and plan["table"] == fortios_tab_wifi.WTP_PROFILE:
+        deadline = _Deadline(runtime, min(60, due - device.confirm_margin_seconds - runtime.monotonic()),
+                             "FortiAP broadcast readback deadline reached")
+        deadline.read(access, lambda check_access: exec_fortios.verify_wireless_broadcast(
+            check_access, plan, lambda: deadline.poll(2, reserve=1)), floor=0)
     if adapter is exec_fortios and plan["table"] == fortios.SWITCH_PORT:
         before, after = (plan["predicted"][side].get("status", "up") for side in ("before", "after"))
         if before != after:
@@ -2386,10 +3967,44 @@ def _checked_policy_return(access, plan, verdict):
     return warnings
 
 
-def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict:
+def _stop_api_before_write(runtime, access, record, plan, reason, reason_codes):
+    """Disarm an unused inverse without restoring over an administrator's concurrent change."""
+    access.line_guard = None
+    if not (exec_fortios.safeguard_absent(access, record)
+            or exec_fortios.remove_safeguard(access, record, _spec(record))):
+        _step(runtime, record, "safeguard_removal_unverified")
+        return _finish(runtime, record, "unknown", "safeguard cleanup unverified")
+    _step(runtime, record, "safeguard_removed")
+    # Sample after verified cleanup: the timer could fire while the removal is in progress.
+    try:
+        disarmed_in_time = exec_fortios.clock(access) < _fire_at(record)
+    except Exception:
+        disarmed_in_time = False
+    if not disarmed_in_time:
+        return _finish(runtime, record, "unknown",
+                       "the timed inverse may have run; inspect the FortiOS API administrator and event log",
+                       reason_code="fortios_api_safeguard_expiry_unverified")
+    try:
+        verdict = engine.verify(plan, access.snapshot().encode("utf-8"), expect="before")
+        unchanged = (verdict["result"] == "match" and
+                     fortios_tab_admin.api_checksum(access) == plan["api_checksum"])
+    except Exception:
+        return _finish(runtime, record, "unknown", "API administrator starting state could not be verified")
+    _step(runtime, record, "starting_state_verified" if unchanged else "starting_state_changed")
+    return _finish(runtime, record, "rejected", reason, reason_codes=reason_codes)
+
+
+def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_scope=None,
+             approval_issued_at=None) -> dict:
     if plan.get("oneshot"):
-        return oneshot.run(runtime, adapter, access, record, plan, device)
+        return oneshot.run(runtime, adapter, access, record, plan, device, approval_issued_at=approval_issued_at)
     change_id, spec = record["change_id"], _spec(record)
+    cisco_identity_change = cisco_accounts.FIELD in plan
+    if plan.get("exos_secret"):
+        try:
+            spec = exos_secrets.spec(spec, access, plan)
+        except Rejected as exc:
+            return _finish(runtime, record, "rejected", exc.reasons[0], reason_codes=exc.reason_codes)
     if adapter is exec_nxos and record.get("kind") == "port-bounce":
         try:
             oneshot.recheck(access, device, adapter, plan)
@@ -2417,7 +4032,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
         except Exception:
             return _finish(runtime, record, "rejected", PLAN_CHANGED, reason_code="plan_changed")
     if _compensating(adapter):
-        return _execute_compensating(runtime, adapter, access, record, plan, device, undo=undo)
+        return _execute_compensating(runtime, adapter, access, record, plan, device, undo=undo, adc_scope=adc_scope)
     staged = adapter is exec_eos and exec_eos.changes_in_session(plan)
     atomic_batch = adapter is exec_junos and "batch_steps" in plan
     watched = _watched(adapter)
@@ -2584,6 +4199,24 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
     completed = ntp_checkpoint("before-write")
     if completed is not None:
         return completed
+    if cisco_identity_change:
+        try:
+            current = access.snapshot()
+            cisco_accounts.plan_start(runtime, adapter, access, device, record, plan, current)
+            if admin_accounts.verify(runtime, plan, current.encode(), "before")["result"] != "match":
+                raise Rejected(["the Cisco identity starting scope changed"])
+        except Exception as exc:
+            _step(runtime, record, "identity_recheck_failed", type(exc).__name__)
+            return _settle_after_expiry(runtime, access, record, plan, "Cisco identity pre-write recheck failed", due)
+    api_admin = adapter is exec_fortios and plan["table"] == fortios_tab_admin.API_TABLE
+    if api_admin:
+        try:
+            api_events_before = fortios_tab_admin.api_events(access)
+            if fortios_tab_admin.api_checksum(access) != plan["api_checksum"]:
+                raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+        except Rejected as exc:
+            _step(runtime, record, "change_not_written", exc.reasons[0])
+            return _stop_api_before_write(runtime, access, record, plan, exc.reasons[0], exc.reason_codes)
     if not atomic_batch:
         _step(runtime, record, "change_start")
     sent = runtime.monotonic()
@@ -2596,26 +4229,46 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
                 if settled is not None:
                     return settled
             elif not staged:
-                access.apply(plan["commands"], spec)
+                if (plan["table"] == cisco_capture_profiles.SPAN
+                        or engine.cisco_snmp_profile.vacm.manages(plan["platform"], plan["table"])):
+                    fresh = access.snapshot()
+                    if engine.verify(plan, fresh.encode("utf-8"), "before")["result"] != "match":
+                        raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+                    adapter.plan_prechecks(access, device, dict(plan, prechecks=[]), fresh)
+                write_spec = cisco_accounts.spec_for_write(access, spec, plan) if cisco_identity_change else spec
+                if junos_aaa.STATE in plan:
+                    if plan["op"] == "delete":
+                        current = junos_aaa.capture(access.snapshot(), plan["table"], plan["key"])
+                        if junos_aaa.tag(runtime.store.secret_tag_key(), plan, current) != plan[junos_aaa.STATE]["tag"]:
+                            raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
+                    write_spec = junos_aaa.spec_for_secret(access, spec)
+                commands = exec_fortios.api_write_commands(plan["commands"]) if api_admin else plan["commands"]
+                accepted = access.apply(commands, write_spec)
+                if cisco_identity_change and accepted != len(plan["commands"]):
+                    raise Rejected(["the device did not acknowledge the Cisco identity change"])
         finally:
             if watched:
                 access.line_guard = None
         _step(runtime, record, "change_applied")
     except Exception as exc:
         _step(runtime, record, "change_failed", "%s after %d lines" % (type(exc).__name__, getattr(exc, "accepted_lines", 0)))
-        return _settle_after_expiry(runtime, access, record, plan, "change failed", due)
+        return _settle_after_expiry(runtime, access, record, plan, "change failed", due, failure=exc)
     answered = runtime.monotonic()
+    fresh_ssh_readback(access)
     rearmed = getattr(adapter, "safeguard_rearmed", None)
     if rearmed is not None and not atomic_batch:
         # the change commit restarted the device timer (Junos commit confirmed): its expiry moves with it
+        failure = None
         try:
             problems = rearmed(access, record)
         except Exception as exc:
+            failure = exc
             problems = ["the timer after the change is unreadable (%s)" % type(exc).__name__]
         runtime.store.save(record)
         if problems:
             _step(runtime, record, "safeguard_rearm_unverified", problems[0])
-            return _settle_after_expiry(runtime, access, record, plan, "safeguard not verified after the change", due)
+            return _settle_after_expiry(runtime, access, record, plan, "safeguard not verified after the change", due,
+                                        failure=failure)
         _step(runtime, record, "safeguard_rearmed", record["safeguard"].get("device_expiry") or record["safeguard"]["fire_at"])
         if watched:
             # the restarted timer protects the readback and the confirmation (counted on the monotonic clock)
@@ -2627,20 +4280,31 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
             after_text, audit_input = exec_fortios.snapshot_for_audit(access)
         else:
             after_text = access.snapshot()
-        accounts = admin_accounts.observe(runtime, adapter, access, device, after_text)
+        accounts = (cisco_accounts.plan_after(runtime, adapter, access, device, record, plan, after_text)
+                    if cisco_identity_change else admin_accounts.observe(runtime, adapter, access, device, after_text))
         if trusthost:
             admin_accounts.validate_record(runtime, device, record, accounts, "after")
+        elif cisco_identity_change:
+            record["cisco_after"] = accounts
         elif not admin_accounts.match(record, accounts):
             raise Rejected(["the administrator accounts changed during the operation"])
         cause = "postcheck rejected"
+        if junos_aaa.STATE in plan and plan["op"] == "create":
+            value = junos_aaa.capture(after_text, plan["table"], plan["key"])
+            committed_tag = junos_aaa.tag(runtime.store.secret_tag_key(), plan, value)
+            intended = getattr(access, "junos_aaa_secret", "")
+            if junos_aaa.SECRET.fullmatch(intended) and value != intended:
+                raise Rejected(["Junos did not restore the original AAA setting"],
+                               reason_codes=["secret_readback_unverified"])
+            plan[junos_aaa.STATE]["committed_tag"] = committed_tag
         verdict = admin_accounts.verify(runtime, plan, after_text.encode("utf-8"), "after")
     except Rejected as exc:
         cause = getattr(exc, "category", cause)
         _step(runtime, record, "postcheck_failed", cause)
-        return _settle_after_expiry(runtime, access, record, plan, cause, due)
+        return _settle_after_expiry(runtime, access, record, plan, cause, due, failure=exc)
     except Exception as exc:
         _step(runtime, record, "postcheck_failed", type(exc).__name__)
-        return _settle_after_expiry(runtime, access, record, plan, "postcheck unavailable", due)
+        return _settle_after_expiry(runtime, access, record, plan, "postcheck unavailable", due, failure=exc)
     completed = ntp_checkpoint()
     if completed is not None:
         return completed
@@ -2687,7 +4351,14 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
             snapshot = engine.junos.load(after_text, plan["firmware"])
             check_plans = [adapter.batch_step_for_read(step, snapshot, "after") for step in plan["batch_steps"]]
         for index, check_plan in enumerate(check_plans, 1):
-            seen = _postcheck_observed(runtime, adapter, access, check_plan, device, due, created_uuid=created_uuid)
+            if adapter is exec_fortios and check_plan["table"] == secret_object.COMMUNITY:
+                observed, targeted = secret_object.read_target(access.check_query_status, check_plan)
+                secret_object.matching_community_tag(after_text, targeted, check_plan["key"])
+                seen = engine.observed_state(check_plan, observed)
+            else:
+                seen = _postcheck_observed(runtime, adapter, access, check_plan, device, due, created_uuid=created_uuid)
+            if api_admin:
+                api_after_checksum = fortios_tab_admin.verify_api_change(access, plan, api_events_before)
             expected = engine.check_view(check_plan, check_plan["predicted"]["after"])
             new_identity = verdict.get("warnings", [])
             if new_identity:
@@ -2705,11 +4376,20 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
             # the readback of a registered table names its refusal code (fortios_service_readback_unreadable)
             detail += " (%s)" % ", ".join(exc.reason_codes)
         _step(runtime, record, "check_identity_failed", detail)
-        return _settle_after_expiry(runtime, access, record, plan, "check identity unavailable", due)
+        return _settle_after_expiry(runtime, access, record, plan, "check identity unavailable", due, failure=exc)
     completed = ntp_checkpoint()
     if completed is not None:
         return completed
     _step(runtime, record, "check_identity_passed")
+    if plan.get("platform") == "exos" and plan["table"] in exos_aaa.FRESH_LOGIN_TABLES:
+        # an account or AAA server change is confirmed only after new SSH logins of the write and check accounts
+        # (and of a changed account itself) succeed; otherwise the timed safeguard returns the change
+        try:
+            sessions = exec_exos.fresh_logins(access, device, plan)
+        except Exception as exc:
+            _step(runtime, record, "aaa_login_failed", type(exc).__name__)
+            return _settle_after_expiry(runtime, access, record, plan, "new login unverified", due)
+        _step(runtime, record, "aaa_fresh_logins", sessions)
     if trusthost:
         try:
             sessions = admin_accounts.verify_fresh(access, device, plan, "after", adapter.clock, time.monotonic,
@@ -2718,8 +4398,33 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
             _step(runtime, record, "trust_login_failed", type(exc).__name__)
             return _settle_after_expiry(runtime, access, record, plan, "new administrator login unverified", due)
         _step(runtime, record, "trust_fresh_logins", sessions)
+    if (cisco_identity_change or device.platform in engine.cisco_port_settings.PLATFORMS
+            and plan["table"] in engine.cisco_management_auth.TABLES):
+        try:
+            def fresh(reader):
+                remote_eos = False
+                if device.platform == "eos":
+                    remote_eos = eos_identity.verify_remote_logins(reader, plan, after_text)
+                    if not remote_eos:
+                        eos_identity.fresh_logins(reader)
+                else:
+                    engine.cisco_management_auth.fresh_logins(reader, device.platform, plan, spec)
+                if cisco_identity_change:
+                    cisco_accounts.fresh_check(reader, device.platform)
+                    if not remote_eos:
+                        cisco_accounts.fresh_subject(reader, spec, plan, after_text)
+
+            _Deadline(runtime, min(30, due - device.confirm_margin_seconds - runtime.monotonic()),
+                      "new Cisco administrator login timed out").read(access, fresh, floor=0)
+        except Exception as exc:
+            _step(runtime, record, "cisco_management_login_failed", type(exc).__name__)
+            return _settle_after_expiry(runtime, access, record, plan, "new administrator login unverified", due)
+        _step(runtime, record, "cisco_management_login_verified")
     if record.get("kind") == "enrollment":
         return _settle_after_expiry(runtime, access, record, plan, "enrollment self-test", due)
+    if plan["table"] == cisco_capture_profiles.SPAN and plan["op"] == "create":
+        _step(runtime, record, "span_session_verified", "temporary SPAN left to the device safeguard")
+        return _settle_after_expiry(runtime, access, record, plan, cisco_capture_profiles.SPAN_COMPLETE, due)
     if ntp_clock is None:
         try:
             remaining = (timer_end - runtime.monotonic() if watched
@@ -2732,17 +4437,21 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
     try:
         last = access.snapshot().encode("utf-8")
         final = admin_accounts.verify(runtime, plan, last, "after")
+        if cisco_identity_change and not cisco_accounts.matches_after(runtime, adapter, access, device, record,
+                                                                     plan, last.decode()):
+            raise Rejected(["the verified Cisco identity changed before confirmation"])
         if trusthost and (_fire_at(record) - adapter.clock(access)).total_seconds() < device.confirm_margin_seconds:
             _step(runtime, record, "confirm_skipped", "too close to the trusthost safeguard")
             return _settle_after_expiry(runtime, access, record, plan, "no time left to confirm", due)
     except Exception as exc:
         _step(runtime, record, "final_check_failed", type(exc).__name__)
-        return _settle_after_expiry(runtime, access, record, plan, "final check unavailable", due)
+        return _settle_after_expiry(runtime, access, record, plan, "final check unavailable", due, failure=exc)
     if (final["result"] != "match" or final.get("warnings", []) != new_identity
             or final.get("fortios_object_uuid") != created_uuid):
         _step(runtime, record, "final_check_failed", "%d differences" % len(final["differences"]))
         record["final_check_differences"] = final["differences"]
-        fired = (_returned_reason(adapter) if not trusthost and _returned(plan, last, access=access, record=record)
+        fired = (_returned_reason(adapter) if not (trusthost or cisco_identity_change)
+                 and _returned(plan, last, access=access, record=record)
                  else "foreign change")
         return _settle_after_expiry(runtime, access, record, plan, fired, due)
     if created_uuid is not None:
@@ -2762,6 +4471,12 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
         after_removal = access.snapshot()
         text = after_removal.encode("utf-8")
         removed = admin_accounts.verify(runtime, plan, text, "after")
+        if cisco_identity_change and not cisco_accounts.matches_after(runtime, adapter, access, device, record,
+                                                                     plan, after_removal):
+            raise Rejected(["the verified Cisco identity changed during confirmation"])
+        if api_admin and fortios_tab_admin.api_checksum(access) != api_after_checksum:
+            raise fortios_tab_admin.refuse("the API administrator checksum changed during safeguard removal",
+                                          fortios_tab_admin.MANAGEMENT_READBACK)
         if trusthost:
             accounts = admin_accounts.observe(runtime, adapter, access, device, after_removal)
             admin_accounts.validate_record(runtime, device, record, accounts, "after")
@@ -2782,12 +4497,14 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
         if ntp_clock is not None:
             return fortios_ntp.settle(runtime, access, record, plan, device,
                                       reason="NTP state differs after the safeguard was removed")
-        if not trusthost and _returned(plan, text, access=access, record=record):
+        if not (trusthost or cisco_identity_change) and _returned(plan, text, access=access, record=record):
             return _finish(runtime, record, "reverted", _returned_reason(adapter))
         return _finish(runtime, record, "unknown", "foreign change after the safeguard was removed",
                        removed["differences"])
     if new_identity:
         record["warnings"] = new_identity
+    if api_admin:
+        record["api_after_checksum"] = api_after_checksum
     if adapter is exec_exos and plan["table"] in exec_exos.SEPARATE_SAVE:
         # A whole-device EXOS save has no condition binding it to the snapshot.
         # Check the last observable running state and leave persistence to its own approved plan.
@@ -2814,7 +4531,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False) -> dict
     return _finish(runtime, record, "confirmed", verified_measurement=True)
 
 
-def _fortiadc_post_audit(runtime, adapter, access, record, plan, device):
+def _fortiadc_post_audit(runtime, access, record, plan, device, adc_scope, compensate):
     """the FortiADC export read after the write against the audit before; None when it passed.
 
     An unreadable export returns the change (audit unavailable), an incomplete evaluation too (audit incomplete), a
@@ -2822,36 +4539,53 @@ def _fortiadc_post_audit(runtime, adapter, access, record, plan, device):
     before = record["audit_before"]
     try:
         after = access.fortiadc_audit_read()
-        record["audit_coverage"] = audit_gate.evaluate(device.platform, after.text, None, audit_gate.plan_tables(plan),
-                                                       before, context=after.context)
+        record["audit_coverage"].update(audit_gate.evaluate(
+            device.platform, after.text, None, audit_gate.plan_tables(plan), before, context=after.context))
         found = audit_gate.new_blocking(device.platform, before, after.text, device.name, None, context=after.context)
+        digest, encrypted = fortiadc_admin_session_scope.fingerprint(after, plan, side="after")
+        for field in fortiadc_admin_session_scope.unverified_fields(adc_scope or {}, encrypted):
+            record["audit_coverage"][ADC_ENC_COVERAGE + field] = audit_gate.NOT_EVALUATED
+        matches = fortiadc_admin_session_scope.target_matches(after, plan)
     except AuditSessionLost as exc:
         _step(runtime, record, "audit_failed", exc.failure)
         return _defer_adc_compensation(runtime, record, "audit unavailable")
     except audit_gate.Incomplete as exc:
         _step(runtime, record, "audit_incomplete", exc.summary)
-        return _compensate(runtime, adapter, access, record, plan, "audit incomplete")
+        return compensate("audit incomplete")
     except Rejected as exc:
         failure = next((detail.get("class") for detail in exc.reason_details if isinstance(detail, dict)
                         and detail.get("code") == audit_gate.AUDIT_UNREADABLE), None)
         _step(runtime, record, "audit_failed", failure or "unreadable")
-        return _compensate(runtime, adapter, access, record, plan, "audit unavailable")
+        return compensate("audit unavailable")
     except Exception as exc:
         _step(runtime, record, "audit_failed", type(exc).__name__)
-        return _compensate(runtime, adapter, access, record, plan, "audit unavailable")
+        return compensate("audit unavailable")
     if found:
         record["audit_findings"] = found
         _step(runtime, record, "audit_failed", "%d new findings" % len(found))
-        return _compensate(runtime, adapter, access, record, plan, "audit finding")
+        return compensate("audit finding")
+    approved = plan.get("fortiadc_audit_rest_sha256")
+    if approved and digest != approved:
+        _step(runtime, record, "audit_configuration_changed")
+        return compensate("foreign change")
+    if not matches:
+        _step(runtime, record, "audit_target_mismatch")
+        return compensate("audit target mismatch")
     _step(runtime, record, "audit_passed", "%d rules, %d findings before, none new%s"
           % (audit_gate.rule_count(device.platform), audit_gate.finding_count(before),
              audit_gate.unevaluated_note(before)))
     return None
 
 
-def _execute_compensating(runtime, adapter, access, record, plan, device, undo=False) -> dict:
+def _execute_compensating(runtime, adapter, access, record, plan, device, undo=False, *, adc_scope=None) -> dict:
     """The change on a platform without an on-device timer (FortiADC): written, read back by the write and the check
     account and confirmed; any failure after the write is returned by the inverse in this run (_compensate)."""
+    adc_postwrite = None
+
+    def compensate(reason, *, adc_snmp_create_checked=False):
+        return _compensate(runtime, adapter, access, record, plan, reason, adc_postwrite=adc_postwrite,
+                           adc_snmp_create_checked=adc_snmp_create_checked)
+
     if adapter is exec_fortiadc:
         try:
             fortiadc.require_ha_write(access, plan.get("fortiadc_ha_role", "standalone"))
@@ -2862,12 +4596,32 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
     runtime.store.save(record)
     _step(runtime, record, "compensation_armed", "no on-device timer; an unverified change is returned in this run")
     _step(runtime, record, "change_start")
+    if adapter is exec_fortiadc and plan["op"] == "create":
+        try:
+            fortiadc_plan.require_create_absent(access.query, plan)
+        except Rejected as exc:
+            return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
+        except Exception:
+            return _finish(runtime, record, "rejected", "FortiADC create target could not be checked",
+                           reason_code="state_unreadable")
+    if plan.get("fortiadc_snmp") and plan["op"] == "delete":
+        try:
+            snapshot = _snapshot(access, adapter, plan["table"]).encode("utf-8")
+            if engine.verify(plan, snapshot, expect="before")["result"] != "match":
+                raise fortiadc_snmp.refusal("the SNMPv3 state changed before deletion")
+            fortiadc_snmp.prove_credentials(access, plan)
+        except Rejected as exc:
+            _step(runtime, record, "snmp_credentials_unverified", exc.reasons[0])
+            return _finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
+        except Exception:
+            return _finish(runtime, record, "rejected", "the SNMPv3 state or credentials changed before deletion",
+                           reason_code="secret_readback_unverified")
     try:
-        access.apply(plan["commands"], _spec(record))
+        access.apply(plan["commands"], _compensating_spec(record, access))
         _step(runtime, record, "change_applied")
     except Exception as exc:
         _step(runtime, record, "change_failed", "%s after %d lines" % (type(exc).__name__, getattr(exc, "accepted_lines", 0)))
-        return _compensate(runtime, adapter, access, record, plan, "change failed")
+        return compensate("change failed")
     cause = "administrator table"
     try:
         after_text = _snapshot(access, adapter, plan["table"])
@@ -2875,20 +4629,28 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
             raise Rejected(["the administrator accounts changed during the operation"])
         cause = "postcheck rejected"
         verdict = engine.verify(plan, after_text.encode("utf-8"), expect="after")
+        if adapter is exec_fortiadc and verdict["object_matches"]:
+            adc_postwrite = fortiadc_admin_session_scope.target_snapshot_digest(plan, after_text)
     except Rejected as exc:
         cause = getattr(exc, "category", cause)
         _step(runtime, record, "postcheck_failed", cause)
-        return _compensate(runtime, adapter, access, record, plan, cause)
+        return compensate(cause)
     except Exception as exc:
         _step(runtime, record, "postcheck_failed", type(exc).__name__)
-        return _compensate(runtime, adapter, access, record, plan, "postcheck unavailable")
+        return compensate("postcheck unavailable")
     if verdict["result"] != "match":
         _step(runtime, record, "postcheck_failed", "%d differences" % len(verdict["differences"]))
         record["postcheck_differences"] = verdict["differences"]
-        return _compensate(runtime, adapter, access, record, plan, "prediction mismatch")
+        return compensate("prediction mismatch")
+    if adapter is exec_fortiadc:
+        try:
+            adapter.rollout_postcheck(access, device, plan, after_text, runtime.sleep)
+        except Rejected as exc:
+            _step(runtime, record, "postcheck_failed", exc.reason_codes[0])
+            return compensate("backend health unverified")
     _step(runtime, record, "postcheck_passed")
     if adapter is exec_fortiadc:
-        returned = _fortiadc_post_audit(runtime, adapter, access, record, plan, device)
+        returned = _fortiadc_post_audit(runtime, access, record, plan, device, adc_scope, compensate)
         if returned is not None:
             return returned
     else:
@@ -2905,13 +4667,19 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
         seen = engine.observed_state(plan, attributes)
     except Exception as exc:
         _step(runtime, record, "check_identity_failed", type(exc).__name__)
-        return _compensate(runtime, adapter, access, record, plan, "check identity unavailable")
+        return compensate("check identity unavailable")
     if seen != engine.check_view(plan, plan["predicted"]["after"]):
         _step(runtime, record, "check_identity_failed", "state differs")
-        return _compensate(runtime, adapter, access, record, plan, "check identity mismatch")
+        return compensate("check identity mismatch")
+    if plan.get("fortiadc_snmp") and plan["op"] == "create":
+        try:
+            fortiadc_snmp.prove_credentials(access, plan)
+        except Rejected as exc:
+            _step(runtime, record, "check_identity_failed", exc.reasons[0])
+            return compensate("SNMPv3 credentials unverified", adc_snmp_create_checked=True)
     _step(runtime, record, "check_identity_passed")
     if record.get("kind") == "enrollment":
-        return _compensate(runtime, adapter, access, record, plan, "enrollment self-test")
+        return compensate("enrollment self-test")
     _step(runtime, record, "confirm_start")
     if not _persist(runtime, adapter, access, record):
         return _finish(runtime, record, "confirmed", "not persisted")
@@ -2923,6 +4691,9 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
         else:
             warning = engine.ruckus.CREATED_PASSPHRASE
         return _finish(runtime, record, "confirmed", warning)
+    if (adapter is exec_ruckus and plan["table"] == engine.ruckus.ruckus_users.TABLE
+            and plan["op"] == "create" and not plan["ruckus_user_login"]):
+        return _finish(runtime, record, "confirmed", engine.ruckus.ruckus_users.PASSWORD_UNVERIFIED)
     return _finish(runtime, record, "confirmed")
 
 
@@ -2977,11 +4748,25 @@ def _require_legacy_after(access, plan) -> None:
 def _stored_plan(runtime, record, *, allow_legacy_poe_reset=False) -> dict:
     try:
         return engine._read_plan(record.get("plan"), allow_legacy_poe_reset=allow_legacy_poe_reset)
-    except Rejected:
-        raise runtime.store.unreadable(runtime.store.operations / ("%s.json" % record["change_id"])) from None
+    except Rejected as exc:
+        unreadable = runtime.store.unreadable(runtime.store.operations / ("%s.json" % record["change_id"]))
+        if exc.reason_codes == ["ruckus_smart_roam_unbound"]:
+            raise StateUnreadable([*unreadable.reasons, *exc.reasons],
+                                  reason_codes=[*unreadable.reason_codes, *exc.reason_codes]) from None
+        raise unreadable from None
 
 
-def undo_request(record, reason: str):
+def undo_request(record, reason: str, *, endpoint_impact=None):
+    if record is not None and record.get("kind") in (FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND):
+        raise Rejected(["Fabric Engine operations without a registered inverse need a separate restore or save plan"],
+                       reason_codes=["undo_not_applicable"])
+    if record is not None and record.get("kind") == eos_snmp_user.KIND:
+        raise Rejected([eos_snmp_user.RETURN], reason_codes=["undo_not_applicable"])
+    if record is not None and record.get("kind") == eos_maintenance.BOOT_KIND:
+        raise Rejected([eos_maintenance.BOOT_RETURN], reason_codes=["undo_not_applicable"])
+    if record is not None and record.get("kind") == eos_maintenance.RESTORE_KIND:
+        raise Rejected(["restore the encrypted backup of the preceding configuration"],
+                       reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") in CYCLE_KINDS:
         raise Rejected([NO_UNDO if record["kind"] == "poe-cycle" else NO_UNDO_BOUNCE], reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") in (eos_save.KIND, engine.nxos.SAVE_KIND, ios_save.KIND):
@@ -2989,22 +4774,48 @@ def undo_request(record, reason: str):
     if record is not None and record.get("kind") == SECRET_REMOVE:
         raise Rejected(["the removal of an object with a secret is irreversible: the object and its secret do not"
                         " return"], reason_codes=["undo_not_applicable"])
+    if record is not None and record.get("kind") == junos_maintenance.KIND:
+        raise Rejected(["a Junos reboot has no Admin undo"], reason_codes=["undo_not_applicable"])
+    if record is not None and record.get("kind") == JUNOS_FAILOVER_KIND:
+        raise Rejected(["Review the redundancy group and reset its manual override through dedicated management."],
+                       reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") in IRREVERSIBLE_KINDS:
+        if record["kind"] == cisco_restore.TABLE:
+            raise Rejected(["checkpoint operations require a separate approved action"], reason_codes=["undo_not_applicable"])
+        if record["kind"] == ADC_ACTION_KIND:
+            raise Rejected(["FortiADC operational actions have no Admin undo"], reason_codes=["undo_not_applicable"])
         operation = "save" if record["kind"] == exos_save.KIND else "clear"
         raise Rejected(["%s is irreversible" % operation], reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") == fortiadc_certificate_import.KIND:
         raise Rejected(["certificate import has no Admin undo"], reason_codes=["undo_not_applicable"])
+    if (record is not None and record.get("status") == "finished" and record.get("result") == "reverted"
+            and record.get("reason") == cisco_capture_profiles.SPAN_COMPLETE
+            and (record.get("plan") or {}).get("platform") == "iosxe"):
+        raise Rejected(["the temporary SPAN session already returned under the device safeguard"],
+                       reason_codes=["undo_not_applicable"])
     if record is None or record.get("status") != "finished" or record.get("result") != "confirmed":
         raise Rejected(["only a confirmed operation can be undone"])
     plan = engine._read_plan(record.get("plan"))
     if (schema_runtime.legacy(plan) if schema_runtime.is_plan(plan) else
             "batch_steps" in plan and engine.legacy_fortios(plan)):
-        # a schema transaction or a FortiOS batch of 1.0.13 hashed the
-        # unredacted configuration and has no live comparison of its own; its undo is refused before any read or write
+        # A schema transaction or a FortiOS batch of 1.0.13 hashed the unredacted configuration.
+        # It has no live comparison and must be refused before using the profile plan fields.
         raise Rejected(["this operation was written by Admin 1.0.13 over the unredacted configuration; its undo cannot"
                         " be compared with the device after the upgrade"], reason_codes=[fortios_redact.LEGACY_OFFLINE])
+    if plan.get("platform") == "ruckus" and plan["op"] == "create":
+        if plan["table"] == engine.ruckus.management.TRAP_TABLE and "ruckus_community_tag" not in plan:
+            raise Rejected(["the original Ruckus trap plan has no approved community tag"],
+                           reason_codes=["undo_not_applicable"])
+        if plan["table"] == engine.ruckus.ruckus_users.TABLE and "ruckus_user_login" not in plan:
+            raise Rejected(["the original Ruckus local user plan has no password verification record"],
+                           reason_codes=["undo_not_applicable"])
+    if endpoint_impact is not None and not (
+            plan.get("platform") == "ruckus" and plan["table"] in engine.ruckus.radio.TABLES):
+        raise Rejected(["undo endpoint_impact applies to Ruckus WLAN tuning and roaming"])
     if schema_runtime.is_plan(plan):
         return schema_runtime.undo_request(record, reason)
+    if record.get("kind") == fortios_scoped_actions.QUARANTINE_KIND:
+        return fortios_scoped_actions.undo_request(record, plan, reason)
     if "batch_steps" in plan:
         changes = [_profile_undo(record, step, reason)[0] for step in reversed(plan["batch_steps"])]
         results = record.get("batch_results") or []
@@ -3017,26 +4828,36 @@ def undo_request(record, reason: str):
                     {"table": step.table, "op": step.op, "key": step.key, "changes": step.changes,
                      **({"endpoint_impact": step.endpoint_impact} if step.endpoint_impact else {})} for step in changes]}
         return parse_request(json.dumps(body).encode("utf-8")), identity or ANY_STATE
-    request, expected = _profile_undo(record, plan, reason)
+    if plan["table"] in (cisco_accounts.USER, eos_identity.KEY) and cisco_accounts.FIELD in plan and plan["op"] != "create":
+        raise Rejected(["restoring a prior local account password requires a new approved vault slot"],
+                       reason_codes=["undo_not_applicable"])
+    request, expected = _profile_undo(record, plan, reason, endpoint_impact=endpoint_impact)
+    if plan["platform"] == "eos" and plan["table"] in eos_identity.TABLES and expected is not None:
+        from dataclasses import replace
+        request = replace(request, endpoint_impact=request.key)
     if engine.tracks_registered_fortios_uuid(plan):
         expected = {**expected, "uuid": record.get("fortios_object_uuid")}
     return request, expected
 
 
-def _profile_undo(record, plan, reason):
+def _profile_undo(record, plan, reason, *, endpoint_impact=None):
     if plan["firmware"] is None:
         raise Rejected(["the plan of the operation names no firmware"])
     before, after = plan["predicted"]["before"], plan["predicted"]["after"]
     key = plan["key"]
-    impact = plan.get("endpoint_impact")
+    impact = plan.get("endpoint_impact") if endpoint_impact is None else endpoint_impact
+    if plan["platform"] == "fortios" and plan["table"] == fortios_tab_wifi.WTP:
+        # An AP that was offline during authorization can be serving clients when undo is approved.
+        impact = key
     if (plan["platform"] == "junos" and plan["table"] == "vlan-membership"
             and before.get("mode", "access") == "access" and "access-vlan" not in before
             and any(line.startswith("set ") and line.endswith(" %s %s" % (engine.junos.MEMBERS, engine.junos.DEFAULT_VLAN))
                     for line in plan["inverse"])):
         raise Rejected(["the original plan does not record whether default VLAN membership was explicit"])
     vlan_kind = engine.exos.plan_kind(before, after) if plan["platform"] == "exos" else None
-    if vlan_kind == "rename":
-        # the undo of a rename renames the VLAN back, so it is addressed by the new name
+    if vlan_kind == "rename" or fortios.rename_plan(plan):
+        # the undo of a rename renames the VLAN (or the firewall address, FOS-P08) back, so it is addressed by the new
+        # name
         key = after["name"]
     if plan["op"] == "create" and vlan_kind == "ports":
         # a VLAN created with its ports is deleted by a request that names those ports
@@ -3046,6 +4867,10 @@ def _profile_undo(record, plan, reason):
         op, changes = "move", dict([position])
     else:
         op, changes = inverse_profile_changes(plan["op"], before, after)
+    if plan.get("exos_secret"):
+        # the undo names the vault entries of the original write (an account password rotates back, a deleted
+        # account returns with the password its delete proved); a secret object of another table goes by delete
+        changes.update(exos_aaa.undo_refs(plan))
     if plan["platform"] == "ruckus":
         if op == "create" and plan["table"] == engine.ruckus.TABLE:
             engine.ruckus.restoration_security(before)
@@ -3059,6 +4884,10 @@ def _profile_undo(record, plan, reason):
             if plan["table"] == engine.ruckus.TABLE and engine.ruckus.active_impact(after, before, changes):
                 impact = key
     profile = find_profile(plan["platform"], plan["table"], plan["firmware"])
+    if plan.get("fortiadc_snmp"):
+        changes.update({field + "-ref": ref for field, ref in plan["fortiadc_snmp"]["refs"].items()})
+    if (profile.platform, profile.table) == ("iosxe", engine.cisco_snmp_vacm.GROUP):
+        changes.pop(engine.cisco_snmp_vacm.GENERATED_NOTIFY, None)
     if plan["platform"] == "junos" and profile.table == engine.junos_g140.LAG and op == "update":
         # The empty aggregate is a configuration form, reconstructed from the resulting state.
         changes.pop("empty-aggregate", None)
@@ -3075,13 +4904,39 @@ def _profile_undo(record, plan, reason):
     return request, after
 
 
-def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, changeset_owner=None, allow_lab=False) -> dict:
+def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, changeset_owner=None, allow_lab=False,
+         endpoint_impact=None) -> dict:
     # expected_plan_sha256 (MCP admin_undo) binds the undo to the plan_sha256 of the approved
     # admin_undo_preview: a fresh undo plan that differs is refused with plan_changed before any write.
     # the hash is accepted only as the one of the last undo preview issued for this change, once, fresh and
     # for the unchanged journal of the device; the operator command admin undo passes no hash and needs none
     original = runtime.store.operation(change_id)
+    if original is not None and original.get("kind") == FABRIC_ENGINE_PAIR_KIND:
+        from . import fabric_engine_pair
+
+        if changeset_owner is not None:
+            raise Rejected(["Fabric Engine pair undo requires its own approval"], reason_codes=["action_unsupported"])
+        return fabric_engine_pair.undo(runtime, original, reason, endpoint_impact,
+                                       apply=True, expected=expected_plan_sha256)
+    if original is not None and original.get("kind") == FABRIC_ENGINE_KIND:
+        try:
+            if changeset_owner is not None:
+                raise Rejected(["Fabric Engine undo requires standalone approval"], reason_codes=["action_unsupported"])
+            device, request = _fabric_engine_undo_request(runtime, original, reason, endpoint_impact)
+            return _fabric_engine_apply(runtime, device, request, _expected_plan(request, expected_plan_sha256),
+                                        original=original)
+        except BudgetExhausted:
+            raise
+        except Rejected as exc:
+            _count_rejection(runtime)
+            if exc.reasons == [REUSED_REQUEST]:
+                raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
+            raise
     if original is not None and original.get("kind") == SECRET_CREATE:
+        if original["plan"]["table"] == engine.cisco_snmp_profile.USER:
+            _count_rejection(runtime)
+            raise Rejected(["the SNMP user has no independent credential identity for automatic undo"],
+                           reason_codes=["undo_not_applicable"])
         # the undo of a create with a secret is secret-remove, with the hash in the CLI too
         try:
             return secret_object.undo(runtime, original, reason, expected_plan_sha256,
@@ -3092,11 +4947,19 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
             _count_rejection(runtime)
             raise
     stored = (_stored_plan(runtime, original)
-              if original is not None and original.get("kind") not in (*CYCLE_KINDS, fortiadc_certificate_import.KIND)
+              if original is not None and original.get("kind") not in (
+                  *CYCLE_KINDS, fortiadc_certificate_import.KIND, FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND)
               and original.get("status") == "finished" and original.get("result") == "confirmed"
               else None)
-    request, expected = undo_request(original, reason)
+    if stored is not None and stored.get("fortiadc_snmp") and expected_plan_sha256 is None:
+        _count_rejection(runtime)
+        raise Rejected(["FortiADC SNMPv3 undo requires the approved undo preview hash"],
+                       reason_codes=["secret_undo_hash_required"])
+    request, expected = undo_request(original, reason, endpoint_impact=endpoint_impact)
     try:
+        if original.get("kind") == fortios_scoped_actions.QUARANTINE_KIND and expected_plan_sha256 is None:
+            raise Rejected(["FortiOS banned-IP undo requires the approved undo preview's plan_sha256"],
+                           reason_codes=["plan_changed"])
         expected_plan = _expected_plan(request, expected_plan_sha256)
     except Rejected:
         _count_rejection(runtime)
@@ -3112,13 +4975,39 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
         raise
 
 
-def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab=False) -> dict:
+def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab=False, endpoint_impact=None) -> dict:
     """Every check of undo without a change: nothing is written to the device, the journal or a notification.
 
     issue (MCP admin_undo_preview with mcp_undo enabled): a ready preview is recorded as the one whose plan_sha256
     admin_undo accepts."""
     original = runtime.store.operation(change_id)
+    if original is not None and original.get("kind") == FABRIC_ENGINE_PAIR_KIND:
+        from . import fabric_engine_pair
+
+        return fabric_engine_pair.undo(runtime, original, reason, endpoint_impact, issue=issue)
+    if original is not None and original.get("kind") == FABRIC_ENGINE_KIND:
+        try:
+            device, request = _fabric_engine_undo_request(runtime, original, reason, endpoint_impact)
+            with runtime.store.lock(device.name), _target_lock(device):
+                request = _fabric_engine_undo_attempt(runtime, original, request)
+                if _known(runtime, device, request) is not None:
+                    raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"])
+                _budgets(runtime, device)
+                with _fabric_engine_session(runtime, device) as (writer, checker):
+                    _, _, plan, _ = _fabric_engine_prepared(runtime, device, request, writer, checker, original=original)
+                if issue:
+                    _issue_preview(runtime, device.name, "undo", change_id, plan["plan_sha256"])
+            return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"]}
+        except BudgetExhausted:
+            raise
+        except Rejected:
+            _count_rejection(runtime)
+            raise
     if original is not None and original.get("kind") == SECRET_CREATE:
+        if original["plan"]["table"] == engine.cisco_snmp_profile.USER:
+            _count_rejection(runtime)
+            raise Rejected(["the SNMP user has no independent credential identity for automatic undo"],
+                           reason_codes=["undo_not_applicable"])
         try:
             result = secret_object.preview_undo(runtime, original, reason, issue=issue, allow_lab=allow_lab)
         except BudgetExhausted:
@@ -3130,11 +5019,11 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
             _count_rejection(runtime)
         return result
     try:
+        request, expected = undo_request(original, reason, endpoint_impact=endpoint_impact)
         stored = (_stored_plan(runtime, original)
                   if original is not None and original.get("kind") not in (*CYCLE_KINDS, fortiadc_certificate_import.KIND)
                   and original.get("status") == "finished" and original.get("result") == "confirmed"
                   else None)
-        request, expected = undo_request(original, reason)
         result, refused = _preview(runtime, original["device"], request, expected_before=expected, undo=True,
                                    undo_plan=stored, ticket=("undo", change_id) if issue else None, allow_lab=allow_lab)
     except BudgetExhausted:
@@ -3156,27 +5045,139 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
     return dict(result, undo_of=change_id, request_id=request.request_id)
 
 
+def _recover_capture(runtime, device, record, steps):
+    try:
+        plan = _stored_plan(runtime, record)
+        target = cisco_capture_profiles.capture_from_plan(plan)
+        if device.protected_device or target.key not in device.isolated_diagnostic_ports:
+            raise Rejected(["the isolated capture port is no longer designated"])
+        with operation(runtime.access_factory(device)) as access:
+            # The interrupted capture can itself appear in running-config. Verify its scoped ownership during cleanup.
+            runtime.sleep(cisco_capture_profiles.CAPTURE_SECONDS + 1)
+            cisco_capture_profiles.cleanup_capture(access, _spec(record), target, verify_owner=True,
+                                                   file_attempted="capture_export_started" in steps)
+    except (Rejected, AccessError, TimeoutError):
+        return _finish(runtime, record, "unknown", "interrupted capture cleanup could not be verified")
+    _step(runtime, record, "capture_cleanup_verified")
+    return _finish(runtime, record, "reverted", "interrupted capture artifacts removed")
+
+
+def _recover_fabric_engine(runtime, device, record):
+    from . import fabric_engine_admin
+
+    if record.get("fabric_engine_transaction", {}).get("mode") == "account":
+        return _recover_fabric_engine_account(runtime, device, record)
+    try:
+        with _fabric_engine_session(runtime, device) as (writer, checker):
+            proof = enrollment.fabric_engine_evidence(runtime, device, writer, checker)
+            executor = _fabric_engine_executor(runtime, device, writer, proof, record)
+            transaction = executor.load()
+            if transaction is None:
+                return _finish(runtime, record, "rejected", "No Fabric Engine write was started",
+                               reason_code="fabric_engine_interrupted_before_write")
+            if transaction.binding != proof.binding:
+                raise Rejected(["The Fabric Engine recovery target changed"], reason_codes=["plan_changed"])
+            if transaction.phase in ("confirmed", "saved", "recovered", "refused"):
+                return _fabric_engine_outcome(runtime, record)
+            if isinstance(transaction, exec_fabric_engine.SaveRecord):
+                if (_fabric_engine_status(writer) is not None or _fabric_engine_status(checker) is not None):
+                    raise Rejected(["Fabric Engine recovery awaits the reset deadline"],
+                                   reason_codes=["fabric_engine_recovery_required"])
+                fabric_engine_save.verify_saved(fabric_engine_save.snapshot(writer), record["plan"])
+                executor.journal(exec_fabric_engine.SaveRecord(transaction.binding, transaction.plan_sha256, "saved"))
+                return _fabric_engine_outcome(runtime, record)
+            table = record["plan"]["table"]
+            inverse = record.get("fabric_engine_inverse")
+            verify = None
+            if table in fabric_engine_admin.ACCOUNT_TYPES and inverse is not None:
+                verify = lambda: fabric_engine_admin.verify_account_recovery(
+                    checker, table, inverse, reverse=bool(record.get("undo_of")))
+            executor.observe_recovery(transaction, verify=verify)
+    except Rejected as exc:
+        return _fabric_engine_outcome(runtime, record, exc)
+    return _fabric_engine_outcome(runtime, record)
+
+
 def recover(runtime, device_name: str) -> list:
+    from netops_admin import fortios_maintenance
+    from . import fabric_engine_pair
+
     device = runtime.config.devices.get(device_name)
     if device is None:
+        with runtime.store.lock(device_name):
+            boot_records = [record for record in runtime.store.running(device_name)
+                            if record.get("kind") == eos_maintenance.BOOT_KIND]
+            if boot_records:
+                for record in boot_records:
+                    _stored_plan(runtime, record)
+                return [_finish(runtime, record, "unknown", eos_maintenance.BOOT_RETURN,
+                                reason_code=eos_maintenance.BOOT_READ_CODE, block=True) for record in boot_records]
         raise Rejected(["device %s is not configured" % shown(device_name)])
-    settled = []
+    settled = [fabric_engine_pair.recover(runtime, record["change_id"], record["pair_devices"])
+               for record in runtime.store.records()
+               if record.get("kind") == FABRIC_ENGINE_PAIR_KIND and record.get("status") == "running"
+               and device_name in record.get("pair_devices", ())]
     locally_restored_adc = set()
     with runtime.store.lock(device.name), _target_lock(device):
         for record in runtime.store.running(device.name):
+            if record.get("kind") == FABRIC_ENGINE_PAIR_KIND:
+                continue
+            if record.get("kind") in (FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND):
+                if device.platform != "fabric_engine":
+                    settled.append(_fabric_engine_recovery_pending(runtime, record, "plan_changed"))
+                    continue
+                if record["kind"] == FABRIC_ENGINE_RESTART_KIND:
+                    try:
+                        settled.append(_recover_fabric_engine_restart(runtime, device, record))
+                    except Rejected as exc:
+                        settled.append(_fabric_engine_recovery_pending(runtime, record, exc.reason_codes[0]))
+                else:
+                    settled.append(_recover_fabric_engine(runtime, device, record))
+                continue
+            if record.get("kind") == junos_maintenance.KIND:
+                settled.append(_verify_junos_reboot(runtime, device, record))
+                continue
+            if record.get("kind") == fortios_maintenance.KIND:
+                settled.append(fortios_maintenance.recover(runtime, record))
+                continue
+            if record.get("kind") in EOS_INDIVIDUAL_KINDS.values():
+                _stored_plan(runtime, record)
+                recover_operation = {
+                    eos_maintenance.BOOT_KIND: eos_maintenance.recover_boot,
+                    eos_maintenance.RESTORE_KIND: eos_maintenance.recover_restore,
+                    eos_snmp_user.KIND: eos_snmp_user.recover,
+                }[record["kind"]]
+                try:
+                    with operation(runtime.access_factory(device)) as access:
+                        settled.append(recover_operation(runtime, access, record))
+                except AccessError:
+                    settled.append(_finish(runtime, record, "unknown", record["plan"]["rollback_evidence"], block=True))
+                continue
             if record.get("kind") == fortiadc_certificate_import.KIND:
                 settled.append(fortiadc_certificate_import.recover(runtime, device, record))
                 continue
             if record.get("kind") in SECRET_KINDS:
                 # recover of a create or a removal with a secret only reads
-                settled.append(secret_object.recover(runtime, device, record))
+                if record["plan"]["table"] == engine.cisco_snmp_profile.USER:
+                    settled.append(engine.cisco_snmp_profile.recover_user(runtime, device, record))
+                else:
+                    settled.append(secret_object.recover(runtime, device, record))
                 continue
-            if record.get("kind") in IRREVERSIBLE_KINDS:
+            if record.get("kind") in (*IRREVERSIBLE_KINDS, fortios_scoped_actions.QUARANTINE_KIND):
                 steps = {step["step"] for step in record["steps"]}
                 if "change_start" in steps:
                     _step(runtime, record, "recovery_start")
-                    settled.append(_finish(runtime, record, "confirmed") if "postcheck_passed" in steps else
-                                   _finish(runtime, record, "unknown", "interrupted; %s outcome unverified" % record["plan"]["op"]))
+                    plan = record["plan"]
+                    if plan["table"] == cisco_capture_profiles.EPC and "postcheck_passed" not in steps:
+                        settled.append(_recover_capture(runtime, device, record, steps))
+                        continue
+                    cisco_refresh = plan["table"] == cisco_bgp_profiles.REFRESH and plan["platform"] in cisco_routing.PLATFORMS
+                    if cisco_refresh and steps.intersection(("bgp_refresh_sent", "postcheck_passed")):
+                        settled.append(_finish(runtime, record, "refresh-sent", BGP_REFRESH_SENT))
+                    elif "postcheck_passed" in steps:
+                        settled.append(_finish(runtime, record, "confirmed"))
+                    else:
+                        settled.append(_finish(runtime, record, "unknown", "interrupted; %s outcome unverified" % plan["op"]))
                     continue
             if "safeguard" not in record:
                 if (record.get("plan") or {}).get("oneshot"):
@@ -3203,6 +5204,8 @@ def recover(runtime, device_name: str) -> list:
                     access = stack.enter_context(operation(runtime.access_factory(device)))
                     if schema_runtime.is_plan(plan):
                         access = schema_runtime.Access(access, device)
+                    else:
+                        access = iosxe_wlc_profiles.channel_access(access, device, plan["table"], plan["key"])
                     if adapter is exec_exos_acl:
                         access = exec_exos_acl.wrap_access(access, plan["key"])
                         access.bind_plan(plan)
@@ -3226,6 +5229,12 @@ def recover(runtime, device_name: str) -> list:
                 if admin_accounts.is_plan(plan):
                     settled.append(admin_accounts.recover(runtime, device, adapter, access, record, plan,
                                                           monotonic=time.monotonic))
+                    continue
+                if (adapter is exec_fortios and plan["table"] == fortios_tab_admin.API_TABLE
+                        and "change_start" not in steps):
+                    settled.append(_stop_api_before_write(
+                        runtime, access, record, plan, "interrupted before any mutation",
+                        ["interrupted_before_mutation"]))
                     continue
                 if (getattr(adapter, "discard_installation", None) is not None
                         and "change_start" not in {step.get("step") for step in record.get("steps", [])}):
@@ -3271,7 +5280,7 @@ def recover(runtime, device_name: str) -> list:
                     continue
                 try:
                     text = _snapshot(access, adapter, plan["table"]).encode("utf-8")
-                    after = engine.verify(plan, text, expect="after")
+                    after = admin_accounts.verify(runtime, plan, text, "after")
                     is_after = after["result"] == "match"
                     # Check the legacy journal independently of the registered object UUID comparison.
                     warnings = after.get("warnings", [])
@@ -3281,7 +5290,19 @@ def recover(runtime, device_name: str) -> list:
                     if adapter is exec_fortios:
                         is_before = _returned(plan, text, access=access, record=record)
                     else:
-                        is_before = engine.verify(plan, text, expect="before")["result"] == "match"
+                        is_before = admin_accounts.verify(runtime, plan, text, "before")["result"] == "match"
+                    is_before = is_before and _snmp_notify_matches(access, plan, "before")
+                    is_after = is_after and _snmp_notify_matches(access, plan, "after")
+                    if is_after and cisco_accounts.FIELD in plan:
+                        is_after = (cisco_accounts.matches_after(runtime, adapter, access, device, record, plan, text.decode())
+                                    and "cisco_management_login_verified" in steps)
+                        if is_after and "confirm_start" in steps and not unverified:
+                            if device.platform == "eos":
+                                if not eos_identity.verify_remote_logins(access, plan, text.decode()):
+                                    eos_identity.fresh_logins(access)
+                            else:
+                                engine.cisco_management_auth.fresh_logins(access, device.platform, plan, _spec(record))
+                            cisco_accounts.fresh_check(access, device.platform)
                     if is_after and "confirm_identity" in record and warnings != record["confirm_identity"]:
                         # another identity than the one the run checked before its confirmation: not this change
                         is_after = False
@@ -3525,7 +5546,11 @@ def _unblock_check(runtime, device):
                        reason_codes=["operation_unfinished"])
     if record.get("kind") == fortiadc_certificate_import.KIND:
         raise Rejected(["run admin recover to verify the certificate import"], reason_codes=["unblock_operator_only"])
+    if record.get("kind") == "fortios-maintenance":
+        raise Rejected(["Inspect the FortiOS maintenance result before running the operator command admin unblock"],
+                       reason_codes=["unblock_operator_only"])
     plan = _stored_plan(runtime, record)
+    fortios_write_scope.require_plan(device, plan)
     if schema_runtime.is_plan(plan):
         raise Rejected(["the block of device %s belongs to schema transaction %s; MCP admin_unblock does not lift it:"
                         " a person checks the device, runs admin recover if needed and lifts the block with the"
@@ -3542,6 +5567,7 @@ def _unblock_check(runtime, device):
     adapter = _adapter(plan["platform"], schema_runtime.is_plan(plan), plan["table"])
     try:
         with operation(runtime.access_factory(device)) as access:
+            access = iosxe_wlc_profiles.channel_access(access, device, plan["table"], plan["key"])
             if schema_runtime.is_plan(plan):
                 access = schema_runtime.Access(access, device)
             if adapter is exec_exos_acl:
@@ -3584,7 +5610,8 @@ def _unblock_check(runtime, device):
                         " investigates, runs admin recover if needed and lifts the block with the operator command"
                         " admin unblock" % record["change_id"]], reason_codes=["unblock_operator_only"])
     expected = plan["predicted"][side]
-    if plan.get("oneshot") or (device.platform == "eos" and plan["table"] in (eos_l2.STP_PORT, eos_l2.STP_VLAN)):
+    if (plan.get("oneshot") or cisco_tracking_profiles.ios_vrrp(device.platform, plan["table"])
+            or (device.platform == "eos" and plan["table"] in (eos_l2.STP_PORT, eos_l2.STP_VLAN))):
         expected = engine.check_view(plan, expected)
     if seen != expected:
         raise Rejected(["the check account sees the object in another state than the write account (%s side of"

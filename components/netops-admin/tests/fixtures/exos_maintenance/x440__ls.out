@@ -1,0 +1,12 @@
+-rw-rw-rw-    1 admin    admin       296658 Dec  2 04:45 site-a.cfg
+-rw-r--r--    1 admin    admin         7336 Jun 29  2023 nms.xsf
+-rw-r--r--    1 admin    admin       283212 Oct  8 09:12 before-reset.cfg
+-rw-r--r--    1 admin    admin       297144 Nov 27 20:09 primary.cfg
+drw-r--r--    4 root     root          1024 Oct  8 10:08 ssl
+-rw-r--r--    1 admin    admin        35778 Jun  8  2023 telemetry.pol
+-rw-r--r--    1 admin    admin        35778 Jun  8  2023 telemetry.pol.prev
+-rw-r--r--    1 admin    admin          124 Jun  8  2023 telemetryegress.pol
+drwxr-xr-x    2 root     root          1024 Dec  1 21:39 vmt
+
+ 1K-blocks      Used Available Use%
+    177480      2516    174964   1%

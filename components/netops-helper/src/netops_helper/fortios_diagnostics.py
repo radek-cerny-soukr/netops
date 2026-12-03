@@ -7,7 +7,11 @@ import threading
 
 from .read_policy import _canonical_fortios_interface
 
-RECIPES = frozenset({"ping", "traceroute", "sniffer", "sessions", "flow", "logs"})
+SPEEDTEST = "speedtest"
+SPEEDTEST_SECONDS = 3
+SPEEDTEST_KBPS = 1000
+SPEEDTEST_SHOW = "diagnose traffictest show"
+RECIPES = frozenset({"ping", "traceroute", "sniffer", "sessions", "flow", "logs", SPEEDTEST})
 # Tested identities: these lists name the (model, version, build) each part of the
 # recipes was tested on. They are not gates: on another identity the recipe runs and firmware_support() reports it
 # as untested with a warning. Only the range syntax of a filter differs by version (filter_range_repeats).
@@ -38,7 +42,7 @@ G09_IDENTITIES = frozenset({("FortiGate-60F", "7.6.8", "3744")})
 # advances the session's log filter (start-line, an empty Filter line); a new session shows the filter as before,
 # so the logs recipe verifies it through its reconnect, as built.
 RECIPE_IDENTITIES = {"ping": G09_IDENTITIES, "traceroute": G09_IDENTITIES, "logs": G09_IDENTITIES,
-                     "sessions": G09_IDENTITIES}
+                     "sessions": G09_IDENTITIES, SPEEDTEST: G09_IDENTITIES}
 # ping and traceroute: an IPv6 target (ping6 / tracert6), a DNS name target and an explicit IPv4 source address.
 PROBE_RECIPES = frozenset({"ping", "traceroute"})
 IPV6_TARGET_IDENTITIES = G09_IDENTITIES
@@ -79,6 +83,7 @@ ADC_RECIPES = {"ping": "execute ping ", "traceroute": "execute traceroute ", "ns
 ADC_TARGETS = {"nslookup": "diagnostic_names", "http_probe": "diagnostic_http_endpoints"}
 ADC_HOST_EGRESS = {"ping": "require_icmp", "nslookup": "require_dns"}
 ADC_PING_PACKETS = 5
+ADC_PING_OPTIONS = "execute ping-option "
 LOG_FILTER_FIELDS = frozenset({
     "category", "device", "start-line", "view-lines", "max-checklines", "HA member",
     "log search mode", "pre-fetch-pages", "Oftp search string",
@@ -110,7 +115,9 @@ REFUSABLE_OPTIONS = {
 
 
 class RestoreUnverified(ValueError):
-    pass
+    def __init__(self, message, *, speedtest_previous=None):
+        super().__init__(message)
+        self.speedtest_previous = speedtest_previous
 
 
 class PermissionRefused(ValueError):
@@ -175,7 +182,9 @@ def firmware_support(identity, recipe, *, tuple_given=False, prefix_given=False,
     """firmware_support (netops_core.tested) of one recipe run: tested only when every part it uses was tested on
     this identity (the tuple, a prefix operand, timestamped flow trace lines, an IPv6 or DNS name target, an explicit
     source address, a firewall resources filter named by filter_part); never a refusal."""
-    if filter_part is not None:
+    if recipe == SPEEDTEST:
+        tested = RECIPE_IDENTITIES[SPEEDTEST]
+    elif filter_part is not None:
         tested = G10_IDENTITIES
     else:
         tested = TUPLE_IDENTITIES if tuple_given else IDENTITIES | RECIPE_IDENTITIES.get(recipe, frozenset())
@@ -372,6 +381,18 @@ def _port(value):
         raise ValueError("destination_port is a whole number 1-65535")
 
 
+def validate_speedtest(address, interface, source, port, count, timeout, max_bytes):
+    _unicast_ipv4(address)
+    _unicast_ipv4(source, "speedtest requires a local IPv4 source address")
+    if (address == source or any(ipaddress.IPv4Address(value).is_loopback for value in (address, source))
+            or not isinstance(interface, str) or _canonical_fortios_interface(interface) is None):
+        raise ValueError("speedtest requires distinct non-loopback IPv4 addresses and one concrete interface")
+    _port(port)
+    if (type(count) is not int or count != SPEEDTEST_SECONDS or type(timeout) is not int or not 5 <= timeout <= 10
+            or type(max_bytes) is not int or not 1000 <= max_bytes <= 16000):
+        raise ValueError("speedtest requires count 3, timeout from 5 to 10 seconds, and max_bytes from 1000 to 16000")
+
+
 def validate(recipe, address, interface, count, timeout, max_bytes, vdom=None, *,
              source_address=None, source_port=None, destination_port=None, protocol=None,
              any_source_port=False, log_category=None, log_subtype=None, log_action=None, policy_id=None,
@@ -380,6 +401,10 @@ def validate(recipe, address, interface, count, timeout, max_bytes, vdom=None, *
         raise ValueError("unknown diagnostic recipe")
     validate_filters(recipe, log_category=log_category, log_subtype=log_subtype, log_action=log_action,
                      policy_id=policy_id, sniffer_filter=sniffer_filter)
+    if recipe == SPEEDTEST:
+        if any(value is not None for value in (vdom, source_port, protocol)) or any_source_port:
+            raise ValueError("speedtest accepts a source address and destination port in single-VDOM mode")
+        return validate_speedtest(address, interface, source_address, destination_port, count, timeout, max_bytes)
     partial = session_partial(recipe, source_address, source_port, destination_port, protocol, policy_id,
                               any_source_port)
     # firewall resources: an empty address means no address filter: logs of a category, sessions of a source, a sniffer port or ARP.
@@ -461,7 +486,7 @@ def validate(recipe, address, interface, count, timeout, max_bytes, vdom=None, *
             raise ValueError("diagnostic limits are invalid")
 
 
-def authorize(auth, recipe, address, interface, vdom=None, *, source_address=None):
+def authorize(auth, recipe, address, interface, vdom=None, *, source_address=None, destination_port=None):
     auth.require_ssh_query("fortinet", "system_status")
     if not auth.fortios_output_standard_verified:
         raise ValueError("FortiOS output standard must be independently verified")
@@ -476,6 +501,8 @@ def authorize(auth, recipe, address, interface, vdom=None, *, source_address=Non
             raise ValueError("diagnostic scope is not enrolled for this target")
     if interface == SNIFFER_ANY and recipe != "sniffer":
         raise ValueError("diagnostic scope is not enrolled for this target")
+    if recipe == SPEEDTEST and str(destination_port) not in auth.read_inventory.get("flow_ports", ()):
+        raise ValueError("speedtest destination port is not enrolled for this target")
     for value in (address, source_address):
         if value is None or value == "":  # "" = no address filter (firewall resources, validate)
             continue
@@ -755,6 +782,66 @@ def applied_session_filter(text, expected):
         raise ValueError("the device did not show the requested session filter")
 
 
+def _speedtest_preflight(shell, address, interface, source):
+    from .triage_routing import Unparsed, route_lookup
+
+    addresses = shell.command("diagnose ip address list")
+    binding = (rf"IP={re.escape(source)}->{re.escape(source)}/[0-9.]+ "
+               rf"index=[0-9]+ devname={re.escape(interface)}")
+    if sum(re.fullmatch(binding, line.strip()) is not None for line in addresses.splitlines()) != 1:
+        raise SourceNotLocal("the speedtest source address is not on the enrolled WAN interface")
+    try:
+        route = route_lookup(shell.command("get router info routing-table details " + address))
+    except Unparsed:
+        route = None
+    if (route is None or ipaddress.IPv4Address(address) not in ipaddress.IPv4Network(route["prefix"])
+            or {hop["interface"] for hop in route["next_hops"] if hop["fib"]} != {interface}):
+        raise ScopeRefused("the speedtest server must have a verified route through the enrolled WAN interface")
+
+
+def _speedtest_options(text):
+    try:
+        options = fields(text)
+    except ValueError:
+        raise ScopeRefused("the TCP speedtest settings are ambiguous") from None
+    if any(not options.get(key) for key in ("server-intf", "client-intf")):
+        raise ScopeRefused("speedtest requires non-empty server-intf and client-intf settings for safe restoration")
+    port = options.get("port", "")
+    if (options.get("proto") != "TCP"
+            or any(_canonical_fortios_interface(options[key]) is None for key in ("server-intf", "client-intf"))
+            or not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535):
+        raise ScopeRefused("the TCP speedtest settings could not be verified and restored safely")
+    # Verify the full baseline text on cleanup, including any fields we do not change.
+    return {key: options[key] for key in ("server-intf", "client-intf", "port")}
+
+
+_IPERF_SUMMARY = re.compile(
+    r"\[\s*([0-9]{1,3})\]\s+0\.00-([0-9]{1,2}\.[0-9]{2})\s+sec\s+"
+    r"[0-9]{1,8}(?:\.[0-9]{1,4})? [KMG]?Bytes\s+([0-9]{1,8}(?:\.[0-9]{1,4})?) ([KMG]?)bits/sec"
+    r"(?:\s+[0-9]{1,9})?\s+(sender|receiver)"
+)
+_IPERF_BIT_MULTIPLIERS = {"": 1, "K": 1000, "M": 1000000, "G": 1000000000}
+
+
+def speedtest_result(text, address, source, port):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    connected = (rf"\[\s*([0-9]{{1,3}})\] local {re.escape(source)} port [0-9]{{1,5}} "
+                 rf"connected to {re.escape(address)} port {port}")
+    streams = [match[1] for line in lines if (match := re.fullmatch(connected, " ".join(line.split())))]
+    if len(streams) != 1 or lines[-1] != "iperf Done.":
+        return None
+    summary = {}
+    for line in lines:
+        match = _IPERF_SUMMARY.fullmatch(line)
+        if match is None:
+            continue
+        stream, seconds, rate, unit, role = match.groups()
+        if stream != streams[0] or role in summary or not 2.9 <= float(seconds) < 4:
+            return None
+        summary[role] = {"seconds": float(seconds), "bits_per_second": round(float(rate) * _IPERF_BIT_MULTIPLIERS[unit])}
+    return summary if set(summary) == {"sender", "receiver"} else None
+
+
 def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconnect=None,
         source_address=None, source_port=None, destination_port=None, protocol=None, window=None,
         any_source_port=False, support=None, log_category=None, log_subtype=None, log_action=None,
@@ -773,7 +860,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
     probe = recipe in PROBE_RECIPES
     if support is not None:
         support[:] = [firmware_support(identity, recipe,
-                                       tuple_given=source_address is not None and not probe and not partial,
+                                       tuple_given=source_address is not None and not probe and not partial and recipe != SPEEDTEST,
                                        prefix_given=prefix_given, address=address,
                                        source_given=probe and source_address is not None, filter_part=part)]
     if vdom is None and mode != "disable":
@@ -798,6 +885,8 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
             raise ValueError("the interface owner cannot be verified")
         if owner!=domain:
             raise ScopeRefused("the enrolled interface belongs to another VDOM")
+        if recipe == SPEEDTEST and interfaces.entries[interface].value("role") != "wan":
+            raise ScopeRefused("speedtest requires an interface with the WAN role")
         info = _diagnose(shell, "diagnose netlink interface list " + interface, context)
         if not re.search(r"(?m)^if=" + re.escape(interface) + r"(?:\s|$)", info):
             raise ValueError("the enrolled interface is not visible in this session")
@@ -806,6 +895,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
     cleanup = []
     baseline = None
     display = None
+    speedtest_previous = None
     try:
         if recipe == "traceroute" and ":" in address:
             # FP-04: IPv6 traceroute is `execute tracert6` (FortiOS 7.6.8 has no traceroute6); it takes its
@@ -865,6 +955,23 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
             # FP-04: ping6 also takes the interface as -I: measured on the 60F 7.6.8, a link-local target answers
             # only then ("connect: Invalid argument" with the interface option alone).
             command = ("execute ping6 -I " + interface + " " if six else "execute " + recipe + " ") + address
+        elif recipe == SPEEDTEST:
+            _speedtest_preflight(shell, address, interface, source_address)
+            display = SPEEDTEST_SHOW
+            previous_text = shell.command(display)
+            speedtest_previous = _speedtest_options(previous_text)
+            baseline = previous_text
+            desired = {"server-intf": interface, "client-intf": interface, "port": str(destination_port)}
+            for name, value in desired.items():
+                if speedtest_previous[name] != value:
+                    cleanup.insert(0, f"diagnose traffictest {name} {speedtest_previous[name]}")
+                    shell.command(f"diagnose traffictest {name} {value}")
+            if _speedtest_options(shell.command(display)) != desired:
+                raise ScopeRefused("the device did not apply the requested TCP speedtest settings")
+            command = (
+                f"diagnose traffictest run -c {address} -B {source_address} -p {destination_port} "
+                f"-t {SPEEDTEST_SECONDS} -b {SPEEDTEST_KBPS * 1000}"
+            )
         elif recipe == "sniffer":
             verbosity = " 1 "
             if sniffer_filter not in (None, "icmp"):
@@ -988,11 +1095,13 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
                 except Exception:
                     recovered = False
             if not recovered:
-                raise RestoreUnverified("diagnostic state restoration could not be verified")
+                raise RestoreUnverified("diagnostic state restoration could not be verified",
+                                        speedtest_previous=speedtest_previous)
 
 
-def adc_validate(recipe, address, interface, count, timeout, max_bytes, vdom=None, health_check=None):
-    from .read_policy import validate_inventory_item
+def adc_validate(recipe, address, interface, count, timeout, max_bytes, vdom=None, health_check=None,
+                 *, source_address=None):
+    from .read_policy import _validate_slot, validate_inventory_item
     if not isinstance(recipe, str) or recipe not in ADC_RECIPES:
         raise ValueError("unknown FortiADC diagnostic recipe")
     if recipe in ADC_TARGETS:
@@ -1005,6 +1114,13 @@ def adc_validate(recipe, address, interface, count, timeout, max_bytes, vdom=Non
         _unicast_ipv4(address)
     if vdom is not None:
         raise UnsupportedPlatform("config_platform_not_supported: VDOM selection is deferred")
+    if recipe in PROBE_RECIPES:
+        if interface != "":
+            _validate_slot(interface, "fortiadc_interface")
+        if source_address is not None:
+            _unicast_ipv4(source_address, "a canonical unicast IPv4 source address is required")
+    elif interface != "" or source_address is not None:
+        raise ValueError("FortiADC source selectors apply only to ping and traceroute")
     if recipe == "health_check_verify":
         try:
             if not isinstance(health_check, str) or validate_inventory_item("adc_health_checks", health_check) != health_check:
@@ -1013,18 +1129,22 @@ def adc_validate(recipe, address, interface, count, timeout, max_bytes, vdom=Non
             raise ValueError("an enrolled FortiADC health check name is required") from None
         if interface != "" or type(count) is not int or not 1 <= count <= 5:
             raise ValueError("health_check_verify takes interface \"\" and count 1-5")
-    elif interface != "" or type(count) is not int or count != 3 or health_check is not None:
-        raise ValueError("FortiADC diagnostics take interface \"\" and count 3; ping always sends 5 packets")
+    elif type(count) is not int or count != 3 or health_check is not None:
+        raise ValueError("FortiADC diagnostics take count 3; the appliance controls the ping repeat count")
     for value, low, high in ((timeout, 1, 60 if recipe in ("traceroute", "health_check_verify") else 10), (max_bytes, 1000, 16000)):
         if type(value) is not int or not low <= value <= high:
             raise ValueError("diagnostic limits are invalid")
 
 
-def adc_authorize(auth, recipe, address, health_check=None):
+def adc_authorize(auth, recipe, address, health_check=None, *, interface="", source_address=None):
     auth.require_ssh_query("fortiadc", "system_status")
     grants = [("diagnostic_recipes", recipe), (ADC_TARGETS.get(recipe, "addresses"), address)]
     if recipe == "health_check_verify":
         grants.append(("adc_health_checks", health_check))
+    if interface:
+        grants.append(("interfaces", interface))
+    if source_address is not None:
+        grants.append(("addresses", source_address))
     for name, value in grants:
         if value not in auth.read_inventory.get(name, ()):
             raise ValueError("diagnostic scope is not enrolled for this target")
@@ -1032,7 +1152,49 @@ def adc_authorize(auth, recipe, address, health_check=None):
         getattr(auth, ADC_HOST_EGRESS[recipe])()
 
 
-def adc_run(shell, recipe, address, timeout, count=3, health_check=None):
+def _adc_probe_source(shell, interface, source_address):
+    from .fortiadc_diagnostics import CLI_REFUSAL, interface_ipv4_addresses
+
+    text = shell.exec_text("get system interface", 10)
+    if CLI_REFUSAL.search(text):
+        raise PermissionRefused("the account cannot read FortiADC interface addresses")
+    try:
+        addresses = interface_ipv4_addresses(text)
+    except ValueError:
+        raise SourceNotLocal("the FortiADC interface addresses could not be verified") from None
+    selected = addresses.get(interface) if interface else None
+    if ((interface and (selected is None or selected.is_unspecified))
+            or (source_address is not None and ipaddress.IPv4Address(source_address) not in
+                ([selected] if interface else addresses.values()))):
+        raise SourceNotLocal("the requested source is not configured on a matching FortiADC interface")
+    return source_address if source_address is not None else str(selected)
+
+
+def _adc_source_ping(shell, command, source, timeout):
+    display = ADC_PING_OPTIONS + "view-settings"
+    baseline = shell.command(display)
+    previous = fields(baseline).get("Source Address")
+    if not baseline.lstrip().startswith("Ping Options:") or previous is None:
+        raise OptionRefused("the FortiADC ping source could not be verified")
+    if previous != "auto":
+        _unicast_ipv4(previous, "the FortiADC ping source could not be verified")
+    if previous == source:
+        return _bounded(shell, command, timeout, 5)
+    try:
+        shell.command(ADC_PING_OPTIONS + "source " + source)
+        if fields(shell.command(display)).get("Source Address") != source:
+            raise OptionRefused("the appliance did not apply the requested ping source")
+        return _bounded(shell, command, timeout, 5)
+    finally:
+        try:
+            verified = shell.command(display) == baseline
+        except Exception:
+            verified = False
+        if not verified and not _restore(shell, (ADC_PING_OPTIONS + "source " + previous,), display, baseline, "ping"):
+            raise RestoreUnverified("FortiADC ping options could not be verified before closing the session")
+
+
+def adc_run(shell, recipe, address, timeout, count=3, health_check=None, *, interface="", source_address=None):
     from .config_fortiadc import verify_identity
     identity = verify_identity(shell.command("get system status"))[0]
     if recipe == "http_probe":
@@ -1043,7 +1205,22 @@ def adc_run(shell, recipe, address, timeout, count=3, health_check=None):
         command = ADC_RECIPES[recipe] + health_check + " dest-address " + address + " count " + str(count)
     else:
         command = ADC_RECIPES[recipe] + address
-    output, timed_out = _bounded(shell, command, timeout, 5)
+    if recipe in PROBE_RECIPES and (interface or source_address is not None):
+        source = _adc_probe_source(shell, interface, source_address)
+        if recipe == "ping":
+            output, timed_out = _adc_source_ping(shell, command, source, timeout)
+        else:
+            options = (["-i", interface] if interface else []) + (["-s", source] if source_address is not None else [])
+            command = " ".join(("diagnose system traceroute", *options, address))
+            try:
+                output, timed_out = _bounded(shell, command, timeout, 5)
+            except StepRefused as error:
+                from .fortiadc_diagnostics import diagnose_refused
+                if diagnose_refused(command, error.output):
+                    raise PermissionRefused("the account cannot run FortiADC traceroute with a source selector") from None
+                raise
+    else:
+        output, timed_out = _bounded(shell, command, timeout, 5)
     if timed_out:
         # The final interrupt echo belongs to Helper, not to the diagnostic answer.
         output = re.sub(r"\^C[ \t]*(?:\r?\n)*\Z", "", output)

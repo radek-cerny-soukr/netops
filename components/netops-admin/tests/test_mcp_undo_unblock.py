@@ -127,7 +127,9 @@ def unknown_after_confirmation(device, request_id="req-execution-access-0002"):
 
 def test_the_bound_tools_require_the_hash_of_their_preview():
     found = schemas()
-    assert set(found["admin_undo"]["properties"]) == {"change_id", "reason", "expected_plan_sha256"}
+    assert set(found["admin_undo_preview"]["properties"]) == {"change_id", "reason", "endpoint_impact"}
+    assert set(found["admin_undo_preview"]["required"]) == {"change_id", "reason"}
+    assert set(found["admin_undo"]["properties"]) == {"change_id", "reason", "expected_plan_sha256", "endpoint_impact"}
     assert set(found["admin_undo"]["required"]) == {"change_id", "reason", "expected_plan_sha256"}
     assert set(found["admin_unblock_preview"]["properties"]) == {"device"}
     assert set(found["admin_unblock"]["properties"]) == {"device", "reason", "expected_unblock_sha256"}

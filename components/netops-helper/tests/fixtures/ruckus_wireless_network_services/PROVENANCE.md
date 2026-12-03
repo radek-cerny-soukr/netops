@@ -17,12 +17,13 @@ removed, first line is the device echo of the command (as the Helper `_pty_body`
 - wireless network services r2 further anonymized AP `Device Name`, `Description`, `Location` and WLAN names/descriptions/group member
   references with `ap01`, `ap-description01`, `site-location01` and the existing `ssidNN` placeholders. The regression
   scans these labels, the AP block and WLAN group references. Empty optional geographic fields remain empty.
-- `vendor_aaa.out`, `vendor_dhcp.out`, `vendor_wlan.out`: derived from the
-  [RUCKUS Unleashed 200.15 CLI Reference Guide](https://support.alcadis.nl/Support_files/Ruckus/Unleashed/Manuals/Ruckus%20Unleashed%20200.15/Unleashed-200.15-Command-Line-Interface-Reference-Guide-RevA-20240115.pdf),
-  pp. 49–51, 73–75. Example names and addresses are placeholders and secret values are synthetic. The WLAN fixture
+- `vendor_aaa.out`, `vendor_dhcp.out`, `vendor_wlan.out`: derived from the RUCKUS Unleashed 200.15 CLI Reference Guide,
+  [show aaa all](https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/showaaaallGUID-3FA31A9E-186C-4259-AACE-B7E4822D9A371en-US),
+  [show dhcp all](https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/showdhcpallGUID-F9790167-DDA0-43E0-9388-04AE179B4B1F1en-US) and
+  [Show WLAN Commands](https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/ShowWLANCommandsGUID-5D759EE9-12C7-4AA0-B44A-86F4C866C9201en-US). Example names and addresses are placeholders and secret values are synthetic. The WLAN fixture
   keeps only the fields needed for the regression. Tests derive enabled relay, assigned ACL and a second DHCP address
   by editing the applicable field.
-- `vendor_l3_acl.out`: derived from the [RUCKUS Unleashed 200.15 CLI Reference Guide, p. 226](https://manuals.plus/m/828b9c31161b5ebb4c6f8e8274b818ad40c3290e2861c5ae1def74e19f54f3f3),
+- `vendor_l3_acl.out`: derived from the RUCKUS Unleashed 200.15 CLI Reference Guide, [show l3acl all](https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/showl3aclallGUID-17A619D7-393E-471E-BF99-E90FEA868E181en-US),
   using the same tree and ordered rule fields, with placeholder names and the privileged `show l3acl all` echo.
   The guide illustrates the tree with `show` from an L3 ACL context.
 - `vendor_mgmt_acl.out`, `vendor_static_route.out`: derived from the

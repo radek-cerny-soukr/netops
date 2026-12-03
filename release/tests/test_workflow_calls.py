@@ -52,6 +52,18 @@ class WorkflowCalls(unittest.TestCase):
                     self.assertIsNotNone(match)
                     self.assertIn(match[1], allowed)
 
+    def test_engine_jobs_select_the_timeout_for_the_workflow_event(self):
+        manual_timeout = "${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}"
+        for workflow, expression in (("candidate.yml", "${{ matrix.timeout }}"),
+                                     ("ci.yml", manual_timeout)):
+            with self.subTest(workflow=workflow):
+                path = os.path.join(ROOT, ".github", "workflows", workflow)
+                with open(path, encoding="utf-8") as stream:
+                    engine = stream.read().split("\n  engine:\n", 1)[1]
+                engine = re.split(r"\n  [a-z][a-z0-9_-]*:", engine, maxsplit=1)[0]
+                limits = re.findall(r"(?m)^    timeout-minutes: (.+)$", engine)
+                self.assertEqual(limits, [expression])
+
     def test_engine_jobs_share_the_container_memory_and_tmpfs_limits(self):
         for workflow in ("ci.yml", "candidate.yml"):
             with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
@@ -62,16 +74,23 @@ class WorkflowCalls(unittest.TestCase):
             with open(docker, "w", encoding="utf-8") as stream:
                 stream.write("#!/bin/bash\nprintf '%s\\n' \"$@\"\n")
             os.chmod(docker, 0o700)
-            result = subprocess.run(["bash", os.path.join(ROOT, "release/run_engine_container.sh"), "image", "--role", "admin-1"],
-                                    env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"]),
-                                    capture_output=True, text=True, check=True)
-            command = result.stdout.splitlines()
+            def runner_command(role):
+                result = subprocess.run(
+                    ["bash", os.path.join(ROOT, "release/run_engine_container.sh"), "image", "--role", role],
+                    env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"]),
+                    capture_output=True, text=True, check=True,
+                )
+                return result.stdout.splitlines()
+
+            command = runner_command("admin-1")
             self.assertEqual(command[command.index("--memory") + 1], "2g")
             self.assertEqual(command[command.index("--cpus") + 1], "2")
             self.assertEqual([command[index + 1] for index, token in enumerate(command) if token == "--tmpfs"],
                              ["/tmp:rw,nosuid,nodev,exec,size=512m,mode=1777",
                               "/pytmp:rw,nosuid,nodev,exec,size=2g,mode=1777"])
             self.assertEqual(command[-3:], ["image", "--role", "admin-1"])
+            self.assertEqual(command[command.index("--user") + 1], "51000:51000")
+            self.assertNotIn("--user", runner_command("core"))
 
     def test_every_ci_and_candidate_job_calls_the_shared_runner_description(self):
         for workflow in ("ci.yml", "candidate.yml"):

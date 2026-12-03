@@ -5,6 +5,78 @@ import re
 import threading
 import time
 
+
+def traffic_group_detail(text, *, complete):
+    """Project complete records from the documented FortiADC detail display."""
+    records, names = [], set()
+    current = {}
+    fields = {
+        "Traffic group": "name",
+        "Current device node": "current_node",
+        "Next device node": "next_node",
+        "Preempt": "preempt",
+        "Floating IP addresses": "floating_ips",
+    }
+
+    def finish():
+        if set(current) != set(fields.values()):
+            return False
+        if current["name"] in names:
+            return False
+        names.add(current["name"])
+        records.append(current)
+        return True
+
+    if not complete:
+        return {"status": "incomplete", "complete": False, "records": records}
+    previous_field = None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        label, separator, value = line.strip().partition(":")
+        field = fields.get(label)
+        value = value.strip()
+        continuation = (field is None and previous_field == "floating_ips" and "floating_ips" in current
+                        and line[0].isspace() and not line.split()[0].endswith(":"))
+        if continuation:
+            field, value = "floating_ips", line.strip()
+        previous_field = field
+        if field == "name":
+            if current:
+                complete = finish() and complete
+            current = {}
+        if not continuation and (
+                not separator or field is None or field in current or (field != "name" and "name" not in current)):
+            complete = False
+            continue
+        if field in ("current_node", "next_node") and re.fullmatch(r"[0-9]{1,10}", value):
+            current[field] = int(value)
+        elif field == "name" and value:
+            current[field] = value
+        elif field == "preempt" and value in ("yes", "no"):
+            current[field] = value == "yes"
+        elif field == "floating_ips":
+            words = value.split()
+            if len(words) % 2:
+                current.pop(field, None)
+                complete = False
+                continue
+            try:
+                addresses = [{"interface": interface, "address": str(ipaddress.ip_address(address))}
+                             for interface, address in zip(words[::2], words[1::2])]
+            except ValueError:
+                current.pop(field, None)
+                complete = False
+            else:
+                current.setdefault(field, []).extend(addresses)
+        else:
+            complete = False
+    if current:
+        complete = finish() and complete
+    return {"status": ("ok" if records else "empty") if complete else "unparsed",
+            "complete": complete, "records": records}
+
+
 RECIPE = "system_event_logs"
 RECIPES = {
     "system_event_logs": ("event", "system"),
@@ -154,6 +226,20 @@ def _interface_ip(value, address_type):
     except ValueError:
         return None
     return value
+
+
+def interface_ipv4_addresses(text):
+    """Configured primary IPv4 addresses from complete FortiADC interface blocks."""
+    parts = _CONFIG_INTERFACE.split(text.replace("\r\n", "\n"))
+    entries = {}
+    for name, block in zip(parts[1::2], parts[2::2]):
+        values = re.findall(r"(?m)^[ \t]*ip:[ \t]*(\S+)[ \t]*$", block)
+        if name in entries or len(values) != 1:
+            raise ValueError("the appliance interface addresses could not be verified")
+        entries[name] = ipaddress.IPv4Interface(values[0]).ip
+    if not entries or parts[0].strip() or re.search(r"--\s*more\s*--|[\x00\ufffd]", text, re.I):
+        raise ValueError("the appliance interface addresses could not be verified")
+    return entries
 
 
 def interface_summary(configuration, nic_detail):

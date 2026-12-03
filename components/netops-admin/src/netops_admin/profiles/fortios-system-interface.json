@@ -78,18 +78,36 @@
     },
     "allowaccess": {
       "type": "text",
-      "max_length": 4,
-      "pattern": "^ping$",
+      "max_length": 9,
+      "pattern": "^(ping|snmp|ping snmp)$",
       "required_on_create": false,
       "update": true,
       "unset": true,
       "referenced_update": true
+    },
+    "role": {
+      "type": "text",
+      "default": "undefined",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "undo_to_default": true,
+      "pattern": "^(undefined|dmz|wan|lan)$",
+      "max_length": 9
+    },
+    "device-identification": {
+      "type": "text",
+      "default": "disable",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(enable|disable)$",
+      "max_length": 7
     }
   },
-  "fixed": {
-    "role": "undefined",
-    "device-identification": "enable"
-  },
+  "fixed": {},
   "volatile": [
     "snmp-index"
   ],
@@ -104,9 +122,26 @@
     "description",
     "status"
   ],
-  "rollback_evidence": "Create, update of alias, description and status, and delete of a VLAN interface run under the cli-script safeguard (write account with netgrp read-write, check account with netgrp read); undo returns each change, a deleted VLAN is recreated with role undefined, and the check account reads the predicted interface. A created VLAN is shown with device-identification enable and a new snmp-index and without a role. Without role undefined a VLAN inherits role lan from its parent, FortiOS creates the firewall address \"<name> address\" (type interface-subnet) and refuses the delete (-23); Admin therefore always creates a VLAN with role undefined and refuses any change outside alias, description and status of an interface that shows another role (an alias change keeps role lan in the prediction). Refused before any write: the protected interfaces, an interface that carries a protected one, an interface with administrative access, a VLAN on a protected parent and the delete of a VLAN a route names.",
+  "rollback_evidence": "Create, update of alias, description and status, and delete of a VLAN interface run under the cli-script safeguard (write account with netgrp read-write, check account with netgrp read); undo returns each change, a deleted VLAN is recreated with role undefined, and the check account reads the predicted interface. A created VLAN is shown with device-identification enable and a new snmp-index and without a role. Without role undefined a VLAN inherits role lan from its parent, FortiOS creates the firewall address \"<name> address\" (type interface-subnet) and refuses the delete (-23); Admin therefore always creates a VLAN with role undefined and refuses any change outside alias, description and status of an interface that shows another role (an alias change keeps role lan in the prediction). Refused before any write: the protected interfaces, an interface that carries a protected one, an interface with administrative access, a VLAN on a protected parent and the delete of a VLAN a route names. SNMP polling access (allowaccess snmp or ping snmp, each access type quoted on its own) was applied and undone on a VLAN of the profile on FortiOS 7.6.8; SNMP is accepted only on a VLAN the profile owns (role undefined, parent off the management path) for its create, its delete and an allowaccess change alone, and any other interface with SNMP access stays a management interface. The safeguard firing (rollback) was not exercised for SNMP access.",
   "measured": true,
   "measured_evidence": [
-    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-17", "operations": ["apply", "undo"]}
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-11-17",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    },
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
   ]
 }

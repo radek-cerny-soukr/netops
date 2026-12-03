@@ -4,8 +4,10 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 if not __debug__:
     raise RuntimeError("Assertions must be enabled")
@@ -77,17 +79,39 @@ def test_except_branch_coverage_gate_refuses_a_lower_coverage() -> None:
             "from pathlib import Path\n"
             "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
             "from demo_pkg.state import load\n"
-            "def test_load():\n"
+            "def test_load_valid():\n"
             "    assert load('1') == 1\n"
+            "def test_load_invalid():\n"
             "    assert load('x') is None\n",
             encoding="utf-8",
         )
         baseline = root / "baseline.json"
         gate.ROOT = root
         gate.MODULES = {"demo": ("demo_pkg/state.py",)}
-        assert gate.main(["demo", "--baseline", str(baseline), "--write-baseline"]) == 0
+        unrelated_data = root / "unrelated"
+        with patch.dict(os.environ, {"COVERAGE_FILE": str(unrelated_data)}):
+            assert gate.main(["demo", "--baseline", str(baseline), "--write-baseline"]) == 0
+        assert not list(root.glob("unrelated*"))
         recorded = json.loads(baseline.read_text(encoding="utf-8"))["components"]["demo"]
         assert (recorded["branches"], recorded["covered"], recorded["min_percent"]) == (3, 2, 66)
+
+        data_dir = root / "shards"
+        data_dir.mkdir()
+        shard_args = ["demo", "--baseline", str(baseline), "--coverage-data-dir", str(data_dir)]
+        original = baseline.read_bytes()
+        assert gate.main([*shard_args, "--write-baseline"]) == 1
+        assert baseline.read_bytes() == original
+        for shard in ("valid", "invalid"):
+            subprocess.run(
+                [sys.executable, "-B", "-m", "coverage", "run", "--rcfile", os.devnull, "--branch",
+                 "--parallel-mode", "--source", "src/demo_pkg", "-m", "pytest", "-q",
+                 "-p", "no:cacheprovider", "tests/test_state.py::test_load_" + shard],
+                cwd=component, env=dict(os.environ, COVERAGE_FILE=str(data_dir / ".coverage")),
+                check=True,
+            )
+        assert gate.main([*shard_args, "--write-baseline"]) == 0
+        assert baseline.read_bytes() == original
+        assert len(list(data_dir.glob(".coverage.*"))) == 2
         assert gate.main(["demo", "--baseline", str(baseline)]) == 0
         assert gate.main(["demo", "--baseline", str(baseline), "--min", "67"]) == 1
         recorded["modules"]["demo_pkg/state.py"]["min_percent"] = 67

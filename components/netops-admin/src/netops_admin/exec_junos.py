@@ -79,7 +79,7 @@ from netops_core.port_protection import vlan_identifier as _vlan_identifier
 
 from netops_admin import (endpoint_neighbors, exec_junos_dhcp, exec_junos_filter, exec_junos_g140, exec_junos_routing, exec_junos_srx, junos,
                           junos_clear, junos_dhcp, junos_g140, oneshot)
-from netops_admin.access import AccessError
+from netops_admin.access import AccessError, SSHConnectionRefused, fresh_ssh_readback
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
 
@@ -213,12 +213,22 @@ def accounts_check(access, device, snapshot_text) -> str:
     snapshot = junos.load(snapshot_text, None)
     present = sorted({line.split()[4] for line in snapshot.lines
                       if line.startswith("set system login user ") and len(line.split()) >= 5})
+    managed = set(device.junos_managed_login_users)
+    if managed:
+        profile = junos.admin_management.OBJECTS[junos.admin_management.LOGIN]
+        entries = profile.entries(snapshot.lines)
+        for key in managed:
+            profile.guard_scope(snapshot, key)
+            if key in entries and not junos.admin_management.readonly_user(entries[key]):
+                raise Rejected(["a managed Junos login user differs from its read-only scope"])
+        present = [account for account in present if account not in managed]
     if present != sorted(device.accounts):
         raise Rejected(["the switch accounts differ from the expected list (%d present, %d expected)"
                         % (len(present), len(device.accounts))])
     # names, classes and login classes; the authentication lines (password hashes, keys) are left out
     lines = sorted(line for line in snapshot.lines
-                   if line.startswith("set system login ") and " authentication " not in line)
+                   if line.startswith("set system login ") and " authentication " not in line
+                   and not (line.startswith("set system login user ") and line.split()[4] in managed))
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
@@ -277,6 +287,8 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, batch_baseline=Non
         return exec_junos_routing.prechecks(access, device, plan, snapshot_text)
     if table in junos.fltr.TABLES:
         return exec_junos_filter.prechecks(access, device, plan, snapshot_text)
+    if table in junos.ADMIN_PROFILES:
+        return _admin_profile_preflight(access, device, plan, snapshot_text)
     if table in junos.srx.TABLES:
         return exec_junos_srx.prechecks(access, device, plan, snapshot_text)
     if table == "vlan":
@@ -431,11 +443,14 @@ def _g140_prechecks(access, device, plan, snapshot_text):
     return []
 
 
-def _poe_capability(access, plan, key):
+def _poe_capability(access, plan, key) -> dict:
     """junos port maintenance (J09, J10): the port has a PoE controller (show poe interface answers its block; vJunos answers only
     a warning) and, for the cycle, the power is on before; a port with PoE disabled in the configuration cannot be
     cycled (the engine refuses it before)."""
-    state = junos.poe_state(_read(access, "show poe interface %s" % key), key)
+    text = _read(access, "show poe interface %s" % key)
+    if "(more" in text.lower():
+        raise Rejected(["the PoE controller response was incomplete"], reason_codes=["port_usage_unreadable"])
+    state = junos.poe_state(text, key)
     if state is None:
         raise Rejected(["port %s has no PoE controller (show poe interface %s names no PoE port)" % (key, key)],
                        reason_codes=["poe_not_capable"])
@@ -445,6 +460,7 @@ def _poe_capability(access, plan, key):
             raise Rejected(["port %s does not power a device now (%s); a PoE cycle needs a powered port"
                             % (key, state["state"])], reason_codes=["poe_device_not_powered"])
         plan.setdefault("cycle_state", {})["poe"] = state["state"]
+    return state
 
 
 def _lldp_endpoint_detail(text, key, count):
@@ -1071,7 +1087,7 @@ def _settled(commits, label, login) -> bool:
             or any((commit.user, commit.via) == ("root", "other") for commit in above))
 
 
-def remove_safeguard(access, record, spec) -> bool:
+def remove_safeguard(access, record, spec, *, rollback=False) -> bool:
     """Confirm the own pending timer. A pending timer that is not proven the own one is never confirmed (False); the
     confirmation is sent only while the empty candidate still shows the banner of the pending timer (a plain commit
     during the automatic rollback would make it fail, measured). True only when the end of the own timer is proven
@@ -1094,6 +1110,8 @@ def remove_safeguard(access, record, spec) -> bool:
             return False
     except Exception:
         pass
+    if rollback:
+        fresh_ssh_readback(access)
     try:
         return _settled(history(access), label, login)
     except Exception:
@@ -1148,7 +1166,7 @@ def revert_now(access, record, spec) -> bool:
         if not batch and _same(commits[0], item.get("commit")):
             # no own change commit exists: the configuration is the one of the empty safeguard (the state before),
             # so the return is its confirmation; when that cannot be proven the timer returns it
-            return remove_safeguard(access, record, spec)
+            return remove_safeguard(access, record, spec, rollback=True)
         change = 'commit comment "%s"' % _reverting(label)
         lines = [change if _commit_line(line) else line for line in record["plan"]["inverse"]]
         if batch:
@@ -1156,9 +1174,13 @@ def revert_now(access, record, spec) -> bool:
         if lines.count(change) != 1 or lines[:3] != [junos.SCREEN, junos.ENTER, junos.COMPARE_EMPTY]:
             return False
         try:
+            aaa = junos.admin_management.junos_aaa
+            if record["plan"]["table"] in aaa.TARGETS and any(line.endswith(" secret " + aaa.TOKEN) for line in lines):
+                spec = aaa.spec_for_secret(access, spec)
             _session(access, lines, spec, True)
         except Exception:
             pass
+        fresh_ssh_readback(access)
         commits = history(access)
     except Exception:
         return False
@@ -1233,6 +1255,8 @@ def observe(access, plan, *, operational=False, side=None):
         return exec_junos_routing.observe(access, plan, operational)
     if plan["table"] in junos.fltr.TABLES:
         return exec_junos_filter.observe(access, plan, operational)
+    if plan["table"] in junos.ADMIN_PROFILES:
+        return _observe_admin_profile(access, plan)
     if plan["table"] in junos.srx.TABLES:
         return exec_junos_srx.observe(access, plan, operational)
     if plan["table"] in junos_dhcp.TABLES:
@@ -1623,6 +1647,17 @@ def _management_endpoints(access, device, snapshot):
     return addresses, sockets, local, terse
 
 
+def _require_dedicated_management(endpoints):
+    _addresses, sockets, local, terse = endpoints
+    for address, _peer in sockets:
+        names = local.get(address)
+        if not names or not all(junos.interface_kind(name.split(".")[0]) == "management"
+                                or DEDICATED_MANAGEMENT.fullmatch(name) for name in names):
+            raise Rejected(["The management connections must resolve to dedicated management interfaces."],
+                           reason_codes=["port_management_interface"])
+    return terse
+
+
 def _default_preserves_management(access, network, sockets, local):
     for address, peer in sockets:
         if address.version != network.version:
@@ -1694,6 +1729,8 @@ def _l3_plan_prechecks(access, device, plan, snapshot_text):
 # ---- 1.0.12 junos targeted clear: targeted operational clear (junos_clear.py) ----
 
 def observe_clear(access, table, target):
+    if table == junos.srx.FAILOVER:
+        return exec_junos_srx.observe_failover(access, target)
     try:
         text = access.check_query(target.read)
     except AccessError:
@@ -1724,6 +1761,8 @@ def clear_prechecks(access, device, table, target, before, snapshot_text="") -> 
     touches: protected interfaces and VLANs, dedicated management interfaces, ports with an LLDP neighbor (uplink),
     trunk ports, the only port with a link, ports and VLANs whose IRB carries or may carry the management path.
     Anything that cannot be read leaves the clear refused (clear_readback_unreadable)."""
+    if table == junos.srx.FAILOVER:
+        return exec_junos_srx.failover_prechecks(access, device, target, before, snapshot_text)
     if table == junos_clear.BGP:
         return ["the session of peer %s is not reset" % target.key]
     policy = device.audit_policy or {}
@@ -1802,3 +1841,111 @@ def read_back_clear(access, plan, target, sleep):
         if matches or attempt + 1 == CLEAR_READBACK_ATTEMPTS:
             return matches, shown
         sleep(CLEAR_READBACK_PAUSE_SECONDS)
+
+
+def admin_profile_read_failure(exc):
+    if isinstance(exc, SSHConnectionRefused):
+        raise exc.rejection() from None
+    if isinstance(exc, TimeoutError) or re.search(r"timeout|timed out|did not finish within", str(exc), re.I):
+        raise Rejected(["The Junos profile read timed out."], reason_codes=["junos_profile_read_timeout"]) from None
+    raise Rejected(["The Junos profile or management path could not be verified."],
+                   reason_codes=["junos_profile_readback_unreadable"]) from None
+
+
+def _admin_profile_preflight(access, device, plan, snapshot_text):
+    table, key = plan["table"], plan["key"]
+    snapshot = junos.load(snapshot_text, plan["firmware"])
+    try:
+        if table in junos.admin_access.OBJECTS:
+            plan["prechecks"].extend(junos.admin_access.preflight(access, device, plan, snapshot))
+        if table in junos.admin_platform.OBJECTS:
+            plan["prechecks"].extend(junos.admin_platform.preflight(access, device, plan, snapshot))
+        if table in junos.admin_management.junos_aaa.TABLES:
+            _require_dedicated_management(_management_endpoints(access, device, snapshot))
+            plan[junos.admin_management.junos_aaa.AUTHORIZATION] = _aaa_authorization(access)
+            plan["prechecks"].append("AAA changes require dedicated management and unchanged login, class and "
+                                     "permissions after fresh logins with both accounts.")
+        if table == junos.admin_management.LOGIN:
+            active_accounts = {getattr(getattr(access, attr, None), "login", None)
+                               for attr in ("credential", "check_credential")}
+            if key not in device.junos_managed_login_users or key in active_accounts:
+                from .junos_profile_leaves import refuse
+
+                refuse("The login user is outside the configured Junos read-only allowlist.", "port_protected")
+        return []
+    except Rejected as exc:
+        if exc.reason_codes == ["unspecified_refusal"]:
+            admin_profile_read_failure(exc)
+        raise
+    except (AccessError, TimeoutError, ValueError, KeyError) as exc:
+        admin_profile_read_failure(exc)
+
+
+def _admin_profile_config(access, command):
+    answer = access.check_query(command)
+    rows = junos.answer_rows(answer)
+    denied = bool(rows) and all(
+        re.search(r"/\* ACCESS-DENIED \*/;?$", row)
+        or re.fullmatch(r"error:\s*permission denied(?::\s*[\w-]+(?: [\w-]+)*)?\.?", row, re.I)
+        for row in rows
+    )
+    if denied or not rows:
+        # The built-in read-only class may hide a hierarchy entirely. Verify absence with the write login.
+        return access.query(command)
+    return answer
+
+
+def _aaa_authorization(access):
+    from . import junos_aaa
+
+    identities = {}
+    for role, query, credential in (("write", access.query, access.credential),
+                                    ("check", access.check_query, access.check_credential)):
+        text = query(QUERY_AUTHORIZATION)
+        login, klass, permissions = junos.authorization(text)
+        identity = {"login": login.rstrip(), "class": klass.rstrip(), "permissions": sorted(permissions)}
+        if (identity["login"] != credential.login or not junos_aaa.valid_authorization(identity)
+                or not text.endswith("\n") or "(more" in text.lower() or junos.refused_answer(text)):
+            raise ValueError("the Junos AAA authorization could not be verified")
+        identities[role] = identity
+    return identities
+
+
+def _observe_admin_profile(access, plan):
+    table, key = plan["table"], plan["key"]
+    obj = junos.ADMIN_PROFILES[table]
+    path = obj.path(key)
+    try:
+        command = "show configuration %s | display set | no-more" % path
+        aaa = junos.admin_management.junos_aaa
+        answer = access.query(command) if table in aaa.TARGETS else _admin_profile_config(access, command)
+        rows = junos.answer_rows(answer)
+        if table in aaa.TARGETS and rows and not any(
+                row.startswith("set " + path + " secret ") for row in rows):
+            raise ValueError("the scoped AAA target has no secret")
+        if table in aaa.TABLES:
+            if _aaa_authorization(access) != plan.get(aaa.AUTHORIZATION):
+                raise ValueError("the Junos AAA authorization changed")
+        if ((answer.strip() and not answer.endswith("\n")) or "(more" in answer.lower() or junos.refused_answer(answer)
+                or any(not row.startswith("set " + path + " ") for row in rows)):
+            raise ValueError("unrecognised scoped configuration")
+        identity = _admin_profile_config(access, G145_HOST_NAME_READ)
+        _check_identity(access, junos.answer_rows(identity))
+        entry = obj.entries(rows).get(key)
+        if entry is not None and entry.unsupported:
+            raise ValueError("unmanaged statement in scoped configuration")
+        if table == junos.admin_access.UPLINK:
+            status = junos.interface_row(access.check_query("show interfaces %s terse" % key), key)
+            if status is None or status["admin"] not in ("up", "down"):
+                raise ValueError("missing interface administrative state")
+            observed = {"admin-state": "disabled"} if status["admin"] == "down" else {}
+            if observed != (entry.attributes if entry is not None else {}):
+                raise ValueError("administrative state disagrees with configuration")
+        if table == junos.admin_access.POE:
+            junos.admin_access.check_poe(access.check_query("show poe interface %s" % key), key,
+                                        entry.attributes if entry is not None else {})
+        if entry is None:
+            return {} if obj.implicit else None
+        return dict(entry.attributes)
+    except (AccessError, TimeoutError, ValueError, KeyError) as exc:
+        admin_profile_read_failure(exc)

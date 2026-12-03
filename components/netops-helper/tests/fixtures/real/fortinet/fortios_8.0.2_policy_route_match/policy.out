@@ -1,0 +1,7 @@
+No authentication.
+firewall policy id: 3
+firewall proxy-policy id: 0
+matched policy_type: policy
+policy_action: accept
+webf_profile: default
+webf_action: allow

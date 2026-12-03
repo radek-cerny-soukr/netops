@@ -1,0 +1,8 @@
+set protocol TCP/UDP/UDP-Lite/SCTP
+
+
+next
+
+TCP/UDP/UDP-Lite/SCTP portrange cannot all be empty.
+object check operator error, -651, discard the setting
+Command fail. Return code -651

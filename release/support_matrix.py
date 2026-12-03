@@ -38,7 +38,7 @@ README = "README.md"
 VERIFIED = "docs/verified-support.md"
 KINDS = ("live", "replay", "unit")
 # These Helper tools have evidence rows but no column in the normalized read matrix.
-TOOLS_WITHOUT_MATRIX_COLUMNS = {"history_capture", "config_backup", "topology", "client_inventory"}
+TOOLS_WITHOUT_MATRIX_COLUMNS = {"admin_doctor", "history_capture", "config_backup", "topology", "client_inventory"}
 NUMBERED = "¹²³⁴⁵⁶⁷⁸⁹"
 LETTERED = "ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ"
 MARKERS = NUMBERED + LETTERED
@@ -70,11 +70,16 @@ for table, family in tables.EXOS_ROUTING_QUERIES:
 for profile, bound in tables.ROUTER_BINDINGS.items():
     for table, query in bound.items():
         table_queries[profile].setdefault(table, []).append(query)
+for (profile, table), queries in tables.PRIVATE_BINDINGS.items():
+    table_queries[profile].setdefault(table, []).extend(sorted(queries))
+catalogue = {profile: set(queries) for profile, queries in READ_QUERIES.items()}
+for profile, query in tables.PRIVATE_QUERIES:
+    catalogue[profile].add(query)
 for bound in table_queries.values():
     if "route_all" in bound:
         bound["route"].extend(bound["route_all"])
 print(json.dumps({"tables": table_queries,
-                  "queries": {profile: sorted(queries) for profile, queries in READ_QUERIES.items()}}))
+                  "queries": {profile: sorted(queries) for profile, queries in catalogue.items()}}))
 """
 
 
@@ -271,7 +276,7 @@ def _splice(text, span, new):
 def render_documents(root, data):
     """README and verified-support with the generated parts; the files of `root` stay unchanged."""
     root = Path(root)
-    current = qualification_release(root, data)
+    current = current_release(root)
     readme = (root / README).read_text(encoding="utf-8")
     verified = (root / VERIFIED).read_text(encoding="utf-8")
     block = render_matrix(data)
@@ -422,7 +427,7 @@ def check_evidence(data, findings, evidence_text=None):
         if commit is None and RELEASE.match(release) and _release_key(release) >= (1, 0, 14):
             findings.add("evidence", f"{where}: evidence from 1.0.14 on needs its commit")
         function = row.get("function") or {}
-        if not ({"tool", "profile"} & set(function)):
+        if not ({"tool", "profile", "admin_profile"} & set(function)):
             findings.add("evidence", f"{where}: function needs a tool or an Admin profile")
     referenced = set()
     for row in data["matrix"]["rows"]:
@@ -581,8 +586,8 @@ def check_copies(root, data, findings):
     hosts = section(verified, data["hosts"]["heading"])
     if not hosts:
         findings.add("hosts", f"{VERIFIED}: section '{data['hosts']['heading']}' (hosts and clients by release) not found")
-    elif hosts[0].rstrip("\n") != render_hosts(data, current):
-        findings.add("hosts", f"{VERIFIED}: host and client tables differ from the evidence overview ({_first_difference(hosts[0].rstrip(chr(10)), render_hosts(data, current))})")
+    elif hosts[0].rstrip("\n") != render_hosts(data, current_release(root)):
+        findings.add("hosts", f"{VERIFIED}: host and client tables differ from the evidence overview ({_first_difference(hosts[0].rstrip(chr(10)), render_hosts(data, current_release(root)))})")
     if not any(row["release"] == current for row in data["hosts"]["rows"]):
         findings.add("hosts", f"the overview has no host qualification for {current}")
     check_clients(readme, data["clients"], current, findings)
@@ -690,7 +695,7 @@ def check_admin(root, data, findings):
             findings.add("admin", f"{VERIFIED}: unknown platform in the list of profiles awaiting verification: {line[2:40]!r}")
             continue
         listed = line.split("):", 1)[-1] if "):" in line else line
-        for table in re.findall(r"`([a-z0-9-]+(?:[ /][a-z0-9-]+)*)`", listed):
+        for table in re.findall(r"`([a-z0-9_-]+(?:[ /][a-z0-9_-]+)*)`", listed):
             documented |= {(platform, table) for platform in group["platforms"]}
     for platform, table in sorted(registry - documented):
         findings.add("admin", f"profile {platform}-{table} has measured false, but {VERIFIED} does not list it")
@@ -758,7 +763,7 @@ def main(argv=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text, encoding="utf-8")
             return 0
-        current = qualification_release(args.root, data)
+        current = current_release(args.root)
         parts = {"matrix": render_matrix(data), "devices": render_devices(data),
                  "hosts": render_hosts(data, current), "verified-intro": render_verified_intro(data)}
         text = "\n\n".join(parts.values()) if args.generate == "all" else parts[args.generate]

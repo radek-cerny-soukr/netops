@@ -1,0 +1,32 @@
+{
+  "platform": "iosxe",
+  "table": "wlc-policy-wlan",
+  "versions": [
+    "17.12.4"
+  ],
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}:[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "policy": {
+      "type": "text",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "max_length": 32
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco Admin safeguard and scoped inverse return prior configuration. The write-account snapshot verifies the changed state.",
+  "measured": false
+}

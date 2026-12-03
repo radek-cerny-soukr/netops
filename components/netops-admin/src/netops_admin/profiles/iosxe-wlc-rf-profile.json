@@ -1,0 +1,63 @@
+{
+  "platform": "iosxe",
+  "table": "wlc-rf-profile",
+  "versions": [
+    "17.12.4"
+  ],
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^(?:24ghz|5ghz):[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "protected_keys": [
+    "24ghz:default-rf-profile-24ghz",
+    "5ghz:default-rf-profile-5ghz"
+  ],
+  "table_scoped_key": true,
+  "attributes": {
+    "width": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "pattern": "^(?:20|40|80|160|best)$",
+      "max_length": 32
+    },
+    "min-power": {
+      "type": "integer",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "minimum": -10,
+      "maximum": 30
+    },
+    "max-power": {
+      "type": "integer",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "minimum": -10,
+      "maximum": 30
+    },
+    "enabled": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "pattern": "^(?:enabled|disabled)$",
+      "default": "disabled",
+      "max_length": 32
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco Admin safeguard and scoped inverse return prior configuration. The write-account snapshot verifies the changed state.",
+  "measured": false
+}

@@ -23,6 +23,27 @@ The nat_pool_assignments CLI reference documents a pool-name argument but does n
 
 | Query name | Exact command template | Inventory slot | Volume | Primary references |
 | --- | --- | --- | --- | --- |
+| `admin_sessions` | `get system admin list` | none | high-volume | F-CLI-768, F-CLI-802 |
+| `banned_ip_list` | `diagnose user banned-ip list` | none | high-volume | F-IP-BAN-766, F-CLI-768 |
+| `bgp_prefix_paths` | `get router info bgp network {prefix}` | `addresses.ipv4_lookup` | high-volume | F-BGP-76, F-CLI-768 |
+| `certificate_inventory` | `get vpn certificate local details` | none | high-volume | F-CERT-LOCAL, F-CLI-768 |
+| `configuration_revisions` | `execute revision list config` | none | high-volume | F-PROJECT-REVISION-LIST |
+| `dns_proxy_status` | `diagnose test application dnsproxy 3` | none | high-volume | F-ADMIN-DNS-768, F-CLI-768 |
+| `firmware_partitions` | `diagnose sys flash list` | none | normal | F-CLI-768, F-CLI-802 |
+| `firmware_image_list` | `diagnose fdsm image-list` | none | high-volume | F-CLI-768 |
+| `firmware_upgrade_matrix` | `diagnose fdsm image-upgrade-matrix` | none | high-volume | F-CLI-768 |
+| `fortianalyzer_delivery_stats` | `diagnose test application fgtlogd 4` | none | high-volume | F-LOGGING-DAEMONS |
+| `forticare_contract_expiries` | `diagnose test update info contract` | none | high-volume | F-FORTICARE-CONTRACT |
+| `fortiguard_service_expiries` | `get system fortiguard-service status` | none | high-volume | F-FORTIGUARD-EXPIRY |
+| `ipv6_bgp_prefix_paths` | `get router info6 bgp network {prefix}` | `addresses.ipv6_lookup` | high-volume | F-BGP-80, F-CLI-802 |
+| `ipv6_interface_addresses` | `diagnose ipv6 address list` | none | high-volume | F-CLI-768, F-CLI-802 |
+| `lldp_details` | `diagnose lldp rx neighbor details` | none | high-volume | F-LLDP-80, F-CLI-768 |
+| `local_transceivers` | `get system interface transceiver` | none | high-volume | F-PHYSICAL-744, F-CHEAT-76 |
+| `log_pipeline_stats` | `diagnose test application miglogd 6` | none | normal | F-LOGGING-PIPELINE |
+| `switch_module_dom` | `diagnose switch-controller switch-info modules status {managed_switch} {port}` | `managed_switch -> managed_switches.managed_switch_serial, port -> managed_switch_ports.managed_switch_port` | normal | F-FORTILINK-MODULE-STATUS |
+| `switch_poe_unit_temperature` | `diagnose switch-controller switch-info poe summary {managed_switch}` | `managed_switches.managed_switch_serial` | normal | F-FORTILINK-POE-TEMPERATURE |
+| `syslog_delivery_stats` | `diagnose test application syslogd 4` | none | high-volume | F-LOGGING-SYSLOG-STATS |
+| `wifi_client_signal` | `diagnose wireless-controller wlac -d sta {mac}` | `wireless_clients.fortios_station_mac` | normal | F-WIFI-STA-SIGNAL, F-WIFI-WLAC-76 |
 | `extender_modem_status` | `get extender modem-status {serial}` | `literal.fortios_extender_serial` | normal | F-FEX-MODEM-80 |
 | `route_cache` | `diagnose ip rtcache list` | none | high-volume | F-CLI-768, F-CLI-802 |
 | `ospf_database_brief_ipv4` | `get router info ospf database brief` | none | high-volume | F-ADMIN-CHEAT-768, F-CHEAT-76, F-CHEAT-802 |
@@ -65,6 +86,7 @@ The nat_pool_assignments CLI reference documents a pool-name argument but does n
 | `ipv6_neighbors` | `diagnose ipv6 neighbor-cache list` | none | high-volume | F-IPV6-ND-80, F-CLI-76 |
 | `lldp_summary` | `diagnose lldp rx neighbor summary` | none | high-volume | F-LLDP-80, F-CLI-76 |
 | `bridge_mac_table` | `diagnose netlink brctl name host {switch}` | `switches.switch` | high-volume | F-BRCTL-80, F-CLI-76 |
+| `policy_route_match_ipv4` | `diagnose ip proute match {dst_ip} {src_ip} {device} {protocol} {dst_port} {src_port}` | `device -> interfaces.fortios_interface, dst_ip -> addresses.ipv4_address, dst_port -> flow_ports.flow_port, protocol -> ip_protocols.ip_protocol, src_ip -> addresses.ipv4_address, src_port -> flow_ports.flow_port` | normal | F-CLI-768, F-CLI-802 |
 | `sdwan_health` | `diagnose sys sdwan health-check` | none | high-volume | F-DIAG-SYS-76, F-DIAG-SYS-80, F-SDWAN-80 |
 | `sdwan_interface_quality` | `diagnose sys sdwan intf-sla-log {interface}` | `interfaces.fortios_interface` | high-volume | F-CLI-768, F-CLI-802 |
 | `sdwan_sla_history` | `diagnose sys sdwan sla-log {health_check} {member}` | `health_check -> sdwan_health_checks.fortios_sdwan_health_check, member -> sdwan_members.fortios_sdwan_member` | high-volume | F-CLI-768, F-CLI-802 |
@@ -165,10 +187,10 @@ These exclusions are capability boundaries, not merely undocumented omissions.
 | Full or partial configuration | top-level `show`, `show full-configuration`, startup/running/full configuration, configuration backup/export | Configuration can contain credentials, key material, topology, and policy details. The ssh_read catalog provides no configuration-reading capability. The separate schema_read tool requires its measured schema binding and explicit path/context grants. |
 | Support and bulk collection | TAC/support reports, support bundles, bulk diagnostic reports, full routing databases beyond the accepted explicit routing table | They aggregate excessive and potentially secret-bearing data and can impose material CPU, storage, or output load. |
 | Debug activation and capture | Debug enable/filter/application controls, packet sniffers/capture, monitor or unbounded log dump | Debug state can persist or alter runtime behavior; packet and log output is highly sensitive and potentially unbounded. |
-| Mutation or lifecycle control | `config`, `edit`, `set`, `unset`, `delete`, backup, test, restart, reset, clear, kill, reboot, or shutdown operations | These can change persistent configuration or live state. |
+| Mutation or lifecycle control | `config`, `edit`, `set`, `unset`, `delete`, backup, active tests, restart, reset, clear, kill, reboot, or shutdown operations | These can change persistent configuration or live state. The six fixed `diagnose test application` selectors and the fixed `diagnose test update info contract` read return status or counters. |
 | Unscoped IKE or tunnel listings | `diagnose vpn ike gateway list` and `diagnose vpn tunnel list` without `name`, `get vpn ipsec tunnel details`, and similarly detailed keying-state dumps of every tunnel | Detailed output exposes IKE/IPsec key material and peer state (measured on FortiOS 7.6.8 even for a read-only account). Only the name-scoped `ike_gateway_detail` and `ipsec_tunnel_detail` of one enrolled tunnel are accepted; the Helper withholds the key values (`SK_*`, `key=`, `enc`/`auth` hex) right after the read, before hashing, paging or parsing. |
 | VDOM enumeration | former `vd_list` candidate | It expands administrative topology exposure and is not needed for the current target-scoped troubleshooting contract. |
-| `execute` branch | `execute ping` and every other action | Only the exact catalogue reads `ping_options`, `traceroute_options` and `dhcp_leases` (one enrolled interface) use `execute`; Helper ping and traceroute run only as bounded `fortios_diagnostics` recipes. An account with `cli-exec disable` refuses `execute` commands with `Unknown action 0`; the account requirements are in [Accounts and least privilege](../read-only-accounts.md#fortios). |
+| `execute` branch | Actions outside the exact catalogue templates | `ssh_read` allows `ping_options`, `traceroute_options`, `dhcp_leases`, `dhcp_leases_all`, `configuration_revisions`, `hardware_sensors` and the fixed `wifi_events` log-filter and display sequence. Helper ping and traceroute run through their bounded `fortios_diagnostics` recipes. An account with `cli-exec disable` refuses `execute` commands with `Unknown action 0`. See [Accounts and least privilege](../read-only-accounts.md#fortios). |
 | Unbounded refresh loops | `diagnose sys top` without the pinned `1 5 1` arguments | The documented default iteration count is unlimited, so the bare command never ends. Only the fixed single-iteration snapshot `system_top` is accepted, and the read policy rejects every other `diagnose sys top` form. |
 | Device log retrieval | arbitrary event, traffic, security, or system log commands | No arbitrary device log scope, filter, time bound, or safe output contract exists in Phase 1. |
 
@@ -176,12 +198,10 @@ These exclusions are capability boundaries, not merely undocumented omissions.
 
 No additional command in this review is approved merely because it appears in vendor documentation. These gaps remain outside the whitelist until exact cross-version syntax, bounded output, read-only AAA behavior, and actual SSH wire behavior are tested:
 
-- an IPv6 equivalent of the typed single-address route lookup;
 - model-portable optics and environmental sensor detail beyond the accepted NIC, disk, and memory queries;
 - scoped ARP, IPv6-neighbor, and bridge/FDB variants whose interface, VDOM, or software-switch semantics differ across releases;
 - any command that requires an output modifier, interactive paging response, or feature-specific prompt;
 - FortiSwitch-controller operations beyond the five exact, enrolled `managed_switches` templates documented below;
-- a DHCP lease view: this `execute` action is excluded and no `diagnose` chapter of the 8.0.0 reference prints leases without also printing server configuration;
 - certificate operations beyond the enrolled `certificate_details` metadata query below, including all private-key export.
 
 These are research candidates, not callable query names. The accepted table must not be expanded from this section without a separate source and live-test review.
@@ -196,6 +216,9 @@ Normalization is bounded: the CLI looks up the raw enrolled IPv6 address or netw
 ## Primary source manifest
 
 Only first-party Fortinet pages are retained. General CLI references establish the reviewed baselines; focused pages support the mapped query groups and operational interpretation. No long vendor passages are copied.
+
+The [FortiOS 7.6.6 banned IP persistence examples](https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/254736/configuring-the-persistency-for-a-banned-ip-list) show timed and indefinite expiry for `banned_ip_list`.
+The [FortiOS 7.4.4 physical interface guide](https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/620045) describes the module and telemetry columns read by `local_transceivers`.
 
 | ID | Official document title and version | Query-name mapping | URL |
 | --- | --- | --- | --- |
@@ -447,3 +470,22 @@ Session and flow recipes first refuse non-empty filters, then clear their own te
 ## Prefix range probe (2026-11-09)
 
 On a FortiGate-80F test unit, a read-only account accepted `diagnose sys session filter src 192.0.2.1 192.0.2.2` and `diagnose debug flow filter addr 192.0.2.1 192.0.2.2` without a refusal. Both were followed by their `filter clear`. Only those commands ran; no debug enable or configuration command. The identity was not read in that transcript; `get system status` of the same unit (fixture `tests/fixtures/fortios_80f_802_flow_status.txt`) reports FortiGate-80F v8.0.2,build0251, the identity this probe qualifies. The anonymised transcript is in `tests/fixtures/fortios_80f_range_probe.txt`. This qualifies IP range syntax on this identity, not port range syntax, filter readback or live traffic matching. Existing scalar single-address commands remain unchanged. On another identity the Helper uses the 7.6.8 form for FortiOS 7.x and older and the 8.0.2 form for 8.x and newer and reports the run as `untested`; a refused form ends the call after the filter is cleared and read back.
+
+
+### Fixed operational status sources
+
+The tested FortiOS 7.6.8 read-only profile returned `-61` for the
+revision list, DNS proxy and log daemon reads. The same commands succeeded
+with `super_admin`. The registered daemon selectors are the exact counter
+reads `miglogd 6`, `fgtlogd 4`, `syslogd 4` and `dnsproxy 3`.
+
+- [FortiOS configuration revision listing](https://docs.fortinet.com/document/fortigate/7.6.0/administration-guide/702257)
+- [FortiOS logging pipeline counters](https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/668197/log-related-diagnostic-commands)
+- [FortiOS CLI statistics for logs that failed to send](https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/668490/snmp-oid-for-logs-that-failed-to-send)
+- [FortiOS FortiGuard service status, known issue 1112582](https://docs.fortinet.com/document/fortigate/7.6.3/fortios-release-notes/236526/known-issues)
+- [FortiOS Firmware & General Updates contract expiry](https://docs.fortinet.com/document/fortigate/7.4.5/administration-guide/299518/how-the-fortigate-firmware-license-works)
+- [FortiOS managed FortiSwitch module status](https://docs.fortinet.com/document/fortigate/7.6.6/cli-reference/218433386/diagnose-switch-controller)
+- [FortiOS wireless controller CLI reference](https://docs.fortinet.com/document/fortigate/7.6.6/cli-reference/312713507/diagnose-wireless-controller)
+- [FortiAP station detail and signal example](https://docs.fortinet.com/document/fortiap/8.0.0/fortiwifi-and-fortiap-configuration-guide/34671/monitoring-application-usage-for-clients-connected-to-bridge-mode-ssids)
+- [FortiAnalyzer counters, Fortinet Community KB](https://community.fortinet.com/fortigate-3/troubleshooting-guide-connection-failures-between-fortigate-and-fortianalyzer-syslog-108740)
+- [FortiLink PoE unit temperature, Fortinet Community KB](https://community.fortinet.com/fortigate-3/technical-tip-how-to-collect-status-of-poe-ports-on-a-managed-fortiswitch-from-fortigate-cli-227377)

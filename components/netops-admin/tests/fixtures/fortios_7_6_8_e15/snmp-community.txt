@@ -1,0 +1,14 @@
+config system snmp community
+    edit 37
+        set name "<redacted>"
+        set status disable
+        config hosts
+            edit 1
+                set ip 203.0.113.1 255.255.255.255
+                set host-type query
+            next
+        end
+        set query-v1-status disable
+        set trap-v1-status disable
+    next
+end

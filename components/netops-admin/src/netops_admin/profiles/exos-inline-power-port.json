@@ -1,0 +1,53 @@
+{
+  "platform": "exos",
+  "table": "inline-power-port",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[1-9][0-9]{0,2}$",
+  "protected_keys": [],
+  "attributes": {
+    "priority": {
+      "type": "text",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false,
+      "pattern": "^(low|high|critical)$",
+      "max_length": 8,
+      "default": "low"
+    },
+    "operator-limit": {
+      "type": "integer",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false,
+      "minimum": 3000,
+      "maximum": 30000,
+      "default": "30000"
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "PoE priority and operator limit of one PoE+ port. The switch saves a value only while it differs from the default (priority low, 30000 mW); unconfigure inline-power priority|operator-limit ports N returns the default. Every change needs endpoint_impact naming the port. The check account reads show inline-power configuration ports N. Changes stay in the running configuration.",
+  "measured": true,
+  "implicit_keys": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

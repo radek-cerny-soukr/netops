@@ -1,0 +1,33 @@
+{
+  "platform": "nxos",
+  "versions": [
+    "9.3(12)"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "table": "management-role",
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "attributes": {
+    "permit-command": {
+      "type": "text",
+      "max_length": 128,
+      "pattern": "^show(?: [A-Za-z0-9_-]+){1,12}$",
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "required_on_create": true
+    }
+  },
+  "rollback_evidence": "The device returns the original configuration if a fresh management login or scoped readback fails. Restoring a deleted or rotated password after confirmation requires an approved vault slot.",
+  "measured": false
+}

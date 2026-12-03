@@ -60,6 +60,8 @@ class ManagedSwitch(FortiSwitchLab):
         return len(lines)
 
     def check_query(self, command):
+        if command == "get wireless-controller wtp-status":
+            return (FIXTURES.parent / "fortios_ap_8_0_2" / "wtp-status.txt").read_text()
         if command == f"{exec_fortios.SWITCH_INFO} poe detail {SERIAL} port5":
             if len(self.poe_answers) > 1:
                 return self.poe_answers.pop(0)
@@ -250,3 +252,33 @@ def test_repeated_current_value_does_not_make_verified_vlan_change_untested(tmp_
     set_lines = [[line.strip() for line in p["commands"] if line.strip().startswith(("set ", "unset "))]
                  for p in previews]
     assert set_lines[0] == set_lines[1] == ['set vlan "host02"']
+
+
+@pytest.mark.parametrize("capabilities, med_type, safe", [
+    ("BR", "Network", False),
+    ("R", "-", False),
+    ("T", "Network", False),
+    ("B", "Endpoint", False),
+    ("BW", "-", False),
+    ("BT", "Endpoint", True),
+    ("BT", "Comms", True),
+    ("BT", "Communication Device Endpoint (Class III)", True),
+])
+def test_poe_cycle_uses_lldp_capabilities(tmp_path, monkeypatch, capabilities, med_type, safe):
+    lab = ManagedSwitch([POWERED])
+    lab.stats_override = (FIXTURES / "port5.txt").read_text().replace("line protocol is down", "line protocol is up")
+    lldp = lab.check_query(f"{exec_fortios.SWITCH_INFO} lldp neighbors-summary {SERIAL}")
+    lab.lldp_override = re.sub(r"(?m)^  port5 +Down.*$",
+                               f"  port5       Up     neighbor     120     {capabilities}     {med_type}     eth0", lldp)
+    runtime = make_runtime(tmp_path, lab)
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    args = arguments(table=fortios.SWITCH_POE_CYCLE, key=KEY, op="update",
+                     changes={"poe-status": "disable"}, endpoint_impact=KEY)
+    result = call("admin_preview", args)
+    if safe:
+        assert result["result"] == "ready", result
+        assert call("admin_preview", {key: value for key, value in args.items() if key != "endpoint_impact"})[
+            "reason_codes"] == ["endpoint_impact_required"]
+    else:
+        assert result["reason_codes"] == ["port_protected"], result
+    assert lab.resets == 0

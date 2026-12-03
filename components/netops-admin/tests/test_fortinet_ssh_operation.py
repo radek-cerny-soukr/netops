@@ -201,7 +201,8 @@ def test_interrupted_apply_recovers_when_the_compensation_read_disconnects(wired
         "pool_member_service_port": members[f"{pool}:{number}"].attributes["pool-member-service-port"],
         "status": "enable",
     } for number in (1, 2)}}
-    fake.real_servers = sorted(live.real_servers())
+    # The export already contains the unrelated real servers from the measured base.
+    fake.real_servers = sorted({member["real-server"] for member in fake.pools[pool].values()})
     fake.virtual_servers = {"LAP_VS_CHAR": {"load-balance-pool": pool}}
     fake.health = {"LAP_VS_CHAR": {1: "UP", 2: "UP"}}
     state.write_bytes(pickle.dumps(fake))

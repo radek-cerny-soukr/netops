@@ -1,0 +1,8 @@
+                       User Name  Access LoginOK  Failed  Consec. Fail  State
+--------------------------------  ------ -------  ------  ------------  --------
+                           admin     R/W       0       0             0   Enabled
+                            user     RO        0       0             0   Enabled
+                        ai-login     R/W       0       0             0   Enabled
+                       netops-ro     RO      338       0             0   Enabled
+                    netops-admin     R/W    2565       0             0   Enabled
+                        e19-acct     RO        0       0             0   Enabled

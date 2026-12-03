@@ -1,0 +1,3 @@
+dst=192.0.2.123   src=198.51.100.200 smac=00:00:00:00:00:00 iif=14 protocol=6 sport=34567 dport=443 vrf=-1
+id=7f000f8d type=SDWAN
+seq-num=3981 oif=6(port3)flags=0x0

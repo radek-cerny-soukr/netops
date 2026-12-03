@@ -1,0 +1,6 @@
+IP Multicast Routing Table
+
+(*, 239.1.2.3), 00:05:14/00:03:04, RP 172.16.0.1, flags: SJC
+  Incoming interface: Ethernet0/0, RPF nbr 172.31.100.1
+  Outgoing interface list:
+    Ethernet1/0, Forward/Sparse-Dense, 00:05:10/00:03:04

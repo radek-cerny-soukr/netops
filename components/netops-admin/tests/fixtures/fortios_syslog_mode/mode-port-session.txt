@@ -1,0 +1,205 @@
+FortiGate-60F # config system automation-stitch
+
+
+FortiGate-60F (automation-stitch) # delete "e14r2-m-s"
+
+
+FortiGate-60F (automation-stitch) # end
+
+
+FortiGate-60F # config system automation-trigger
+
+
+FortiGate-60F (automation-trigger) # delete "e14r2-m-t"
+
+
+FortiGate-60F (automation-trigger) # end
+
+
+FortiGate-60F # config system automation-action
+
+
+FortiGate-60F (automation-action) # delete "e14r2-m-a"
+
+
+FortiGate-60F (automation-action) # end
+
+
+FortiGate-60F # show system automation-stitch | grep -c edit
+
+32
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode legacy-reliable
+
+Format changed to default
+
+FortiGate-60F (setting) # set port 601
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set mode legacy-reliable
+    set port 601
+end
+
+FortiGate-60F # show full-configuration log syslogd setting | grep -e mode -e port -e format
+
+grep: invalid option -- 'e'
+Usage: grep [-invfcABC] PATTERN
+Options:
+	-i	Ignore case distinctions
+	-n	Print line number with output lines
+	-v	Select non-matching lines
+	-f	Print fortinet config context
+	-c	Only print count of matching lines
+	-A	Print NUM lines of trailing context
+	-B	Print NUM lines of leading context
+	-C	Print NUM lines of output context
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode udp
+
+
+FortiGate-60F (setting) # end
+
+Port 601 is different from default port 514.
+Confirm to use port 601 instead?
+Do you want to continue? (y/n)n^J
+
+Port set to 514
+
+FortiGate-60F # 
+
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode legacy-reliable
+
+Format changed to default
+
+FortiGate-60F (setting) # set port 601
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode udp
+
+
+FortiGate-60F (setting) # set port 514
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set port 5515
+
+
+FortiGate-60F (setting) # unset port
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set format csv
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode udp
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set format csv
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # unset format
+
+
+FortiGate-60F (setting) # unset server
+
+
+FortiGate-60F (setting) # set status disable
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+show log syslogd setting
+
+config log syslogd setting
+end
+
+FortiGate-60F # show full-configuration log syslogd setting
+
+config log syslogd setting
+    set status disable
+    set vrf-select 0
+end
+
+FortiGate-60F # 

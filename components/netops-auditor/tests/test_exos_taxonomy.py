@@ -404,7 +404,7 @@ def test_the_module_order_is_the_one_of_the_archived_dumps(path):
     headers = _headers(path.read_text())
     ranks = [checks_exos._MODULE_RANK[name] for name in headers]
     assert ranks == sorted(set(ranks))
-    assert headers[headers.index("thttpd") + 1] == checks_exos._NEXT_MODULE["thttpd"] == "twamp"
+    assert headers[headers.index("thttpd") + 1] == "twamp"
 
 
 @pytest.mark.parametrize("device", MEASURED)
@@ -416,6 +416,7 @@ def test_the_module_order_is_the_one_of_the_measured_switches(device):
     ranks = [checks_exos._MODULE_RANK[name] for name in whole]
     assert ranks == sorted(set(ranks)) and whole[0] == "devmgr"
     assert whole[whole.index("thttpd") - 1:whole.index("thttpd") + 2] == headers
+    assert whole[whole.index("vlan") + 1] == "mcmgr"
 
 
 def test_every_module_of_the_order_is_printed_by_a_measured_or_archived_dump():

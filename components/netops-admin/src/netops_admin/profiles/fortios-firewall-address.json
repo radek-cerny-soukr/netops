@@ -84,6 +84,15 @@
       "max_length": 2,
       "pattern": "^[A-Z]{2}$"
     },
+    "name": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 79,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,78}$"
+    },
     "interface": {
       "type": "text",
       "required_on_create": false,
@@ -104,12 +113,13 @@
       "uuid"
     ]
   },
-  "rollback_evidence": "The timed safeguard runs the inverse commands: on FortiOS 7.6.x and 8.0.0 a one-shot automation stitch with a cli-script action and a trigger scheduled once, from FortiOS 8.0.1 a one-shot stitch whose webhook action calls the REST API of the same FortiGate. Deleting the stitch before its time keeps the change. Create, update and delete of a firewall address are returned in one transaction; the cli-script safeguard does not run config commands from FortiOS 8.0.1, so the webhook safeguard is used there. The object recreated by the delete inverse receives a new uuid. Execution always requires enrollment bound to the actual build; admin enroll --probe creates a test address and lets the safeguard remove it.",
+  "rollback_evidence": "The timed safeguard runs the inverse commands: on FortiOS 7.6.x and 8.0.0 a one-shot automation stitch with a cli-script action and a trigger scheduled once, from FortiOS 8.0.1 a one-shot stitch whose webhook action calls the REST API of the same FortiGate. Deleting the stitch before its time keeps the change. Create, update and delete of a firewall address are returned in one transaction; the cli-script safeguard does not run config commands from FortiOS 8.0.1, so the webhook safeguard is used there. The object recreated by the delete inverse receives a new uuid. Execution always requires enrollment bound to the actual build; admin enroll --probe creates a test address and lets the safeguard remove it. The subnet change of an address that only firewall policies (srcaddr, dstaddr) and address groups (member) reference was applied and undone on FortiOS 7.6.8 under the cli-script safeguard, with a disabled and with an enabled policy (endpoint_impact naming the address); the safeguard firing (rollback) was not exercised for it, and from 8.0.1 it is refused before any write. The rename of an address (rename \"a\" to \"b\", references of address groups and firewall policies carried over, uuid kept) was applied and undone on FortiOS 7.6.8 under the cli-script safeguard; the safeguard firing (rollback) was not exercised for it, and from 8.0.1 it is refused before any write.",
   "measured": true,
   "measured_evidence": [
     {"platform": "FortiOS", "version": "8.0.0 build0167", "date": "2026-09-23", "operations": ["apply", "rollback"]},
     {"platform": "FortiOS", "version": "7.6.7 build3704", "date": "2026-09-23", "operations": ["apply", "rollback"]},
     {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-10-31", "operations": ["rollback"]},
-    {"platform": "FortiGate-80F", "version": "8.0.2 build0251", "date": "2026-11-01", "operations": ["rollback"]}
+    {"platform": "FortiGate-80F", "version": "8.0.2 build0251", "date": "2026-11-01", "operations": ["rollback"]},
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-12-02", "operations": ["apply", "undo"]}
   ]
 }

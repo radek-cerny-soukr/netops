@@ -1,0 +1,12 @@
+Send AP cmd "fap-get-status" to ws (0-192.0.2.10:5246)
+Collecting data from AP 192.0.2.10:5246...
+
+ws (0-192.0.2.10:5246) output is displayed
+
+Version: FortiAP-23JK v8.0.1,build0085,261102 (GA)
+Serial-Number: FAPEXAMPLE0000001
+BIOS version: 04000004
+BIOS data version: 4
+Base MAC: 00:00:5e:00:53:01
+Release Version Information: GA
+ ***AP cmd "fap-get-status" is done***

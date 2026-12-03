@@ -13,10 +13,10 @@ from test_config_full_engine import STATUS
 FIXTURE = Path(__file__).parent / 'fixtures/fortios_60f_7_6_8_show.conf'
 
 
-def wire(raw):
+def wire(raw, expected_command='show'):
     def read(auth, platform, command, **kwargs):
         if command == 'get system status': return 0, STATUS
-        assert command == 'show'
+        assert command == expected_command
         data = raw.encode()
         for start in range(0, len(data), 37):
             kwargs['stdout_consumer'](data[start:start + 37])
@@ -49,6 +49,49 @@ class MinimalRealFortiOS(TestCase):
                 self.assertIn('config system replacemsg admin pre_admin-disclaimer-text', output)
                 self.assertIn('set append_padding <REDACTED>', output)
                 self.assertEqual([call.args[2] for call in transport.call_args_list], ['get system status','show'])
+
+    def test_scoped_dns_configuration_through_engine(self):
+        raw = FIXTURE.read_text().split('\nconfig system dns\n', 1)[1].split('\nend\n', 1)[0]
+        command = 'show system dns'
+        capture = 'config system dns\n' + raw + '\nend\n'
+        with mock.patch.object(engine, 'read_from_device', side_effect=wire(capture, command)) as transport:
+            answer = engine.config_read(enrolled(), 'fortios', 'system dns')
+        self.assertTrue(answer['ok'])
+        self.assertEqual([call.args[2] for call in transport.call_args_list], ['get system status', command])
+        output = answer['untrusted_device_output']
+        self.assertIn('config system dns\n', output)
+        self.assertIn('set primary <REDACTED>', output)
+        self.assertNotIn('fixture-value-', output)
+
+    def test_scoped_snmp_credentials_are_redacted_through_engine(self):
+        sections = {
+            'system snmp community': ('edit 1\n set name "CANARY-COMMUNITY"\n',
+                                      ('CANARY-COMMUNITY',)),
+            'system snmp user': ('edit snmp-monitor\n set auth-pwd "CANARY-AUTH"\n'
+                                 ' set priv-pwd "CANARY-PRIV"\n', ('CANARY-AUTH', 'CANARY-PRIV')),
+        }
+        for section, (fields, secrets) in sections.items():
+            raw = f'config {section}\n {fields} next\nend\n'
+            for mode, defaults in (('minimal', False), ('full', False), ('full', True)):
+                with self.subTest(section=section, mode=mode, defaults=defaults):
+                    command = ('show full-configuration ' if defaults else 'show ') + section
+                    with mock.patch.object(engine, 'read_from_device', side_effect=wire(raw, command)):
+                        answer = engine.config_read(enrolled(), 'fortios', section,
+                                                    redaction=mode, include_defaults=defaults)
+                    self.assertTrue(answer['ok'])
+                    self.assertIn(f'config {section}', answer['untrusted_device_output'])
+                    for secret in secrets:
+                        self.assertNotIn(secret, json.dumps(answer))
+                    def denied(auth, platform, actual, **kwargs):
+                        if actual == command:
+                            return 1, ' '.join(secrets)
+                        return wire(raw, command)(auth, platform, actual, **kwargs)
+                    with mock.patch.object(engine, 'read_from_device', side_effect=denied):
+                        with self.assertRaises(ValueError) as error:
+                            engine.config_read(enrolled(), 'fortios', section,
+                                               redaction=mode, include_defaults=defaults)
+                    for secret in secrets:
+                        self.assertNotIn(secret, str(error.exception))
 
     def test_new_grammar_retains_fail_closed_behavior(self):
         for raw in ('config system interface\n set bad/field CANARY-value\nend\n',

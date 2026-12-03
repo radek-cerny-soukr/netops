@@ -1,0 +1,183 @@
+{
+    "route-engine-information" : [
+    {
+        "attributes" : {"xmlns" : "http://xml.juniper.net/junos/26.2R0/junos-chassis"},
+        "route-engine" : [
+        {
+            "slot" : [
+            {
+                "data" : "0"
+            }
+            ],
+            "mastership-state" : [
+            {
+                "data" : "master"
+            }
+            ],
+            "mastership-priority" : [
+            {
+                "data" : "master (default)"
+            }
+            ],
+            "status" : [
+            {
+                "data" : "OK"
+            }
+            ],
+            "memory-dram-size" : [
+            {
+                "data" : "1832 MB"
+            }
+            ],
+            "memory-installed-size" : [
+            {
+                "data" : "(2048 MB installed)"
+            }
+            ],
+            "memory-buffer-utilization" : [
+            {
+                "data" : "72"
+            }
+            ],
+            "cpu-user" : [
+            {
+                "data" : "29"
+            }
+            ],
+            "cpu-background" : [
+            {
+                "data" : "0"
+            }
+            ],
+            "cpu-system" : [
+            {
+                "data" : "17"
+            }
+            ],
+            "cpu-interrupt" : [
+            {
+                "data" : "3"
+            }
+            ],
+            "cpu-idle" : [
+            {
+                "data" : "51"
+            }
+            ],
+            "cpu-user1" : [
+            {
+                "data" : "6"
+            }
+            ],
+            "cpu-background1" : [
+            {
+                "data" : "0"
+            }
+            ],
+            "cpu-system1" : [
+            {
+                "data" : "4"
+            }
+            ],
+            "cpu-interrupt1" : [
+            {
+                "data" : "1"
+            }
+            ],
+            "cpu-idle1" : [
+            {
+                "data" : "89"
+            }
+            ],
+            "cpu-user2" : [
+            {
+                "data" : "2"
+            }
+            ],
+            "cpu-background2" : [
+            {
+                "data" : "0"
+            }
+            ],
+            "cpu-system2" : [
+            {
+                "data" : "2"
+            }
+            ],
+            "cpu-interrupt2" : [
+            {
+                "data" : "0"
+            }
+            ],
+            "cpu-idle2" : [
+            {
+                "data" : "95"
+            }
+            ],
+            "cpu-user3" : [
+            {
+                "data" : "2"
+            }
+            ],
+            "cpu-background3" : [
+            {
+                "data" : "0"
+            }
+            ],
+            "cpu-system3" : [
+            {
+                "data" : "2"
+            }
+            ],
+            "cpu-interrupt3" : [
+            {
+                "data" : "0"
+            }
+            ],
+            "cpu-idle3" : [
+            {
+                "data" : "96"
+            }
+            ],
+            "model" : [
+            {
+                "data" : "RE-VMX"
+            }
+            ],
+            "start-time" : [
+            {
+                "data" : "2026-12-02 10:37:40 UTC",
+                "attributes" : {"junos:seconds" : "1796207860"}
+            }
+            ],
+            "up-time" : [
+            {
+                "data" : "17 minutes, 51 seconds",
+                "attributes" : {"junos:seconds" : "1071"}
+            }
+            ],
+            "last-reboot-reason" : [
+            {
+                "data" : "Router rebooted after a normal shutdown."
+            }
+            ],
+            "load-average-one" : [
+            {
+                "data" : "0.60"
+            }
+            ],
+            "load-average-five" : [
+            {
+                "data" : "0.80"
+            }
+            ],
+            "load-average-fifteen" : [
+            {
+                "data" : "0.67"
+            }
+            ]
+        }
+        ]
+    }
+    ]
+}

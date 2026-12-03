@@ -1,0 +1,7 @@
+# Startup config
+configure terminal
+# VLAN CONFIGURATION
+interface gigabitethernet 1/1
+ no shutdown
+exit
+end

@@ -1,0 +1,30 @@
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+new entry 'e14r3-s' added
+FortiGate-60F # set vdom "root"
+FortiGate-60F # set interface "b"
+entry not found in datasource
+value parse error before 'b'
+Command fail. Return code -3
+FortiGate-60F # set vlanid 3903
+FortiGate-60F # set role undefined
+FortiGate-60F # set ip 192.0.2.17    255.255.255.248
+FortiGate-60F # set allowaccess ping
+FortiGate-60F # next
+Attribute 'interface' MUST be set.
+Command fail. Return code -56
+FortiGate-60F # end
+FortiGate-60F # show system interface e14r3-s
+entry is not found in table
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # edit 1
+new entry '1' added
+FortiGate-60F # set interface "e14r3-s"
+entry not found in datasource
+value parse error before 'e14r3-s'
+Command fail. Return code -3
+FortiGate-60F # set gateway 192.0.2.22
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # end

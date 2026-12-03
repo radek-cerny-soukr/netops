@@ -1,0 +1,38 @@
+
+SysName:          sw-lab
+SysLocation:      rack-1
+SysContact:       https://www.extremenetworks.com/support/
+System MAC:       00:00:5E:00:53:67
+System MAC Used:  Factory MAC
+System Type:      X440G2-12p-10G4
+
+SysHealth check:  Enabled (Normal)
+Recovery Mode:    All
+System Watchdog:  Enabled
+
+Current Time:     Wed Dec  2 05:43:18 2026
+Timezone:         [Auto DST Disabled] GMT Offset: 0 minutes, name is UTC.
+Boot Time:        Tue Dec  1 21:38:49 2026
+Boot Count:       53
+Next Reboot:      None scheduled
+System UpTime:    8 hours 4 minutes 29 seconds
+
+Current State:    OPERATIONAL             
+Image Selected:   primary                 
+Image Booted:     primary                 
+Primary ver:      33.7.1.6                
+                  patch1-11
+Secondary ver:    32.6.2.68   
+
+Config Selected:  site-a.cfg                               
+Config Booted:    primary.cfg                                          
+Config Automatic: NONE (Disabled)
+
+site-a.cfg Created by ExtremeXOS version 33.7.1.6
+                  296658 bytes saved on Wed Dec  2 04:45:48 2026
+
+primary.cfg       Created by ExtremeXOS version 33.7.1.6
+                  297144 bytes saved on Fri Nov 27 20:09:43 2026
+
+
+LAA MAC:          Locally Administered MAC Address Disabled

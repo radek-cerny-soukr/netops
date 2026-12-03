@@ -614,7 +614,7 @@ class Bench:
             device.addresses = copy.deepcopy(self.addresses)
         return device
 
-    def runtime(self, config):
+    def runtime(self, config, *, require_export=True):
         fakes = self.fakes
         notifier = None
         if config.notify is not None:
@@ -623,7 +623,7 @@ class Bench:
         factory = lambda device: fakes[device.name]  # noqa: E731
         if self.real_access:
             from netops_admin.access import DeviceAccess as factory
-        built = execute.Runtime(config, factory, notifier=notifier,
+        built = execute.Runtime(config, factory, notifier=notifier, require_export=require_export,
                                 sleep=lambda seconds: [fake.advance(seconds) for fake in fakes.values()])
         if self.certified:
             for name in config.devices:
@@ -1165,6 +1165,9 @@ def _state_result(name, command, label, *, fingerprint_version=None):
     if label in ("missing", "root=null"):
         if name == "enrollment":
             return "enrollment_required"
+        if name == "request" and command == "status by request":
+            # The journal is durable before the request index; status can find it directly.
+            return 0
         if command in ("status", "status by request", "notify-retry", "undo"):
             return UNSPECIFIED_REFUSAL
         return 0

@@ -35,6 +35,7 @@ FIELDS = {
     'port_vlan': port_vlan.FIELDS,
     'ip_interface': ('interface', 'ip', 'prefix_length', 'vlan_id', 'admin_status', 'oper_status', 'vrf', 'mac', 'gateway'),
     'ip_interface_v6': ('interface', 'ip', 'prefix_length', 'admin_status', 'oper_status', 'address_family'),
+    'nd_neighbor': ('vrf', 'ip', 'mac', 'interface', 'state', 'age', 'flags'),
 }
 # Parser bindings reference catalogue names, never CLI strings or permissions.
 BINDINGS = {}
@@ -114,6 +115,11 @@ def literal(value):
 
 def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, interface=None, managed_switch=None, vr=None,
             vrf=None, address_family=None, *, enabled_queries=None):
+    if profile == "fabric_engine":
+        from . import fabric_engine_tables
+
+        return fabric_engine_tables.request(table, vlan_id, mac, ip, interface, managed_switch, vr, vrf, address_family,
+                                            enabled_queries=enabled_queries)
     if vr is not None:
         if profile != 'extreme_exos' or table not in ('route', 'neighbor_l3'):
             raise ValueError('vr only selects EXOS route and neighbor_l3 tables')
@@ -124,6 +130,27 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
         if vr is not None or vrf is not None:
             raise ValueError('vr and vrf do not apply to FortiGate tables')
         return fortigate_tables.request(table, vlan_id, mac, ip, interface, address_family)
+    if profile == 'cisco_nxos' and table in NXOS_VRF_TABLE_QUERIES:
+        if any(value is not None for value in (vlan_id, mac, ip, managed_switch, address_family)):
+            raise ValueError('filter does not apply to this table')
+        if vrf is not None and _validate_slot(vrf, 'vrf').casefold() == 'all':
+            raise ValueError('vrf must name one enrolled routing instance')
+        query = BINDINGS[profile][table]
+        filters = {'interface': ip_interfaces.name(_validate_slot(interface, 'interface'))} if interface is not None else {}
+        return (query + '_vrf', {'vrf': vrf}, filters) if vrf is not None else (query, {}, filters)
+    if profile == 'cisco_nxos' and table == 'ip_interface_v6':
+        if vrf is not None or managed_switch is not None or address_family not in (None, 'ipv6'):
+            raise ValueError('ip_interface_v6 reads IPv6 in the default VRF')
+        filters = {}
+        if interface is not None:
+            filters['interface'] = ip_interfaces.name(_validate_slot(interface, 'interface'))
+        if ip is not None:
+            filters['ip'] = str(ipaddress.IPv6Address(_validate_slot(ip, 'ip_literal')))
+        if mac is not None:
+            filters['mac'] = _validate_slot(mac, 'mac_literal')
+        if vlan_id is not None:
+            filters['vlan_id'] = int(_validate_slot(vlan_id, 'vlan_id'))
+        return 'ipv6_interfaces', {}, filters
     if address_family is not None:
         if profile.startswith('juniper_junos') and table in ('ospf_neighbor', 'bgp_peer') and address_family in ('ipv4', 'ipv6'):
             pass
@@ -136,6 +163,8 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
         elif profile == 'extreme_exos' and table == 'neighbor_l3' and address_family in ('ipv4', 'ipv6'):
             pass
         elif profile == 'extreme_exos' and exos_routing_query(table, address_family) is not None:
+            pass
+        elif profile == 'fortiadc' and table == 'neighbor_l3' and address_family == 'ipv6':
             pass
         elif profile != 'cisco_nxos' or table not in ('route', 'bgp_peer', 'ospf_neighbor', 'neighbor_l3') or address_family not in ('ipv4', 'ipv6'):
             raise ValueError('address_family must be ipv4 or ipv6 on a supported routing or neighbor table')
@@ -450,6 +479,19 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
     if command is None and entry is not None and not entry.slots:
         command = entry.command
     state = status or output_status(text, rc=rc, profile=profile, command=command)
+    if (profile, table, query) == ('fortiadc', 'neighbor_l3', 'ipv6_neighbors') and state == 'empty':
+        # A complete empty table still prints its column heading.
+        state = 'unparsed'
+    bridge_source_missing = False
+    if (profile, table, query) == ('fortinet', 'mac_entry', 'bridge_mac_table'):
+        if state == 'empty':
+            state = 'unparsed'
+        if state == 'ok' and rc in (0, None) and not refused:
+            bridge_source_missing = fortigate_tables.bridge_fdb_unavailable(text, command)
+            if bridge_source_missing:
+                state = 'unsupported'
+    if (profile, table, query) in CISCO_OPERATIONAL_TABLES and state == 'empty' and not entry.empty_allowed:
+        state = 'unparsed'
     exos_dhcp = (profile, table, query) == ('extreme_exos', 'dhcp_binding', 'dhcp_server')
     if exos_dhcp and state == 'empty':
         state = 'unparsed'
@@ -549,6 +591,8 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
             rows, unknown = [], []
         elif cisco_optics and rows and rows[0]['state'] in ('partial', 'incomplete'):
             state = 'incomplete'
+        elif rows and unknown and profile in ('cisco_ios', 'cisco_xe') and table == 'flash_capacity':
+            state = 'incomplete'
         elif unknown:
             state = 'unparsed'
         elif not rows:
@@ -578,6 +622,20 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
             unknown.append({'line': 1, 'text': 'NX-OS response does not match the lookup selector'})
         if unknown:
             state = 'unparsed'
+    if (profile == 'cisco_nxos' and (table in NXOS_VRF_TABLE_QUERIES or table == 'ip_interface_v6')
+            and (rows or state in ('ok', 'empty'))):
+        pattern = (_cisco_multicast.NXOS_ND_HEADING if table == 'nd_neighbor'
+                   else ip_interfaces.NXOS_ADDRESS_HEADING)
+        vrfs = set()
+        for line in text.splitlines():
+            match = re.fullmatch(pattern, line.strip())
+            if match:
+                vrfs.add(match[1] if table == 'nd_neighbor' else match[2])
+        selected_vrf = command.rsplit(' vrf ', 1)[-1] if command and ' vrf ' in command else 'default'
+        if vrfs != {selected_vrf}:
+            state = 'unparsed'
+            rows = []
+            unknown = [{'line': 1, 'text': 'NX-OS response VRF does not match the query scope'}]
     if ios_scoped and rows and command:
         unknown.extend(_ios_forwarding_scope(query, command, rows))
         if unknown:
@@ -589,7 +647,7 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
                 row['vrf'] = selected_vr[1]
     scoped_cisco = profile == 'cisco_nxos' or (
         profile == 'cisco_xe' and _ios_ports.INTERFACE_QUERIES.get(table) == query and query is not None)
-    if scoped_cisco and filters and state in ('ok', 'incomplete') and any(
+    if scoped_cisco and table not in NXOS_VRF_TABLE_QUERIES and filters and state in ('ok', 'incomplete') and any(
             row.get(key) != value for row in rows for key, value in filters.items()):
         state = 'unparsed'
         platform_name = 'NX-OS' if profile == 'cisco_nxos' else 'IOS XE'
@@ -631,6 +689,8 @@ def parse(profile, table, query, text, *, rc=0, status=None, filters=None, comma
                   unparsed=unknown)
     result['coverage'] = {'complete': state in ('ok', 'empty') and not missing and not unknown and not protected,
                           'parsed_records': len(rows), 'unparsed_lines': len(unknown), 'missing_fields': missing}
+    if bridge_source_missing:
+        result['reason'] = 'source_limit'
     if exos_routing and query == 'bgp_summary':
         result['coverage']['address_family'] = 'ipv4'
         if excluded_ipv6_peers:
@@ -1021,7 +1081,9 @@ OPTIONAL_FIELDS = {'mac_entry': {'vlan_name'}, 'neighbor_l3': {'vrf', 'type'}, '
 
 
 # Only catalogue fields unavailable on this profile; other platforms keep their coverage.
-PROFILE_OPTIONAL_FIELDS = {'linux': {'interface': {'vlan_id', 'trunk'},
+PROFILE_OPTIONAL_FIELDS = {'fortinet': {'ip_interface_v6': {'admin_status', 'oper_status'}},
+                           'fortiadc': {'neighbor_l3': {'vlan_id'}},
+                           'linux': {'interface': {'vlan_id', 'trunk'},
                                     'ip_interface': {'admin_status'},
                                     'neighbor_l3': {'vlan_id'}}}
 
@@ -1030,8 +1092,11 @@ def optional_fields(profile, table):
     return set(OPTIONAL_FIELDS.get(table, ())) | PROFILE_OPTIONAL_FIELDS.get(profile, {}).get(table, set())
 
 
-def scan(text, handle):
-    """handle(raw, value) -> list of records, [] for a recognized line, None for an unknown one."""
+def scan(text, handle, *, record_lines=None):
+    """Scan lines with handle(raw, value), optionally collecting each returned record's line number.
+
+    The handler returns a record or list of records, [] for a recognized line, or None for an unknown line.
+    """
     rows, unknown = [], []
     for number, raw in enumerate(text.splitlines(), 1):
         value = raw.strip()
@@ -1044,7 +1109,10 @@ def scan(text, handle):
         if parsed is None:
             unknown.append({'line': number, 'text': raw})
         else:
-            rows.extend(parsed if isinstance(parsed, list) else [parsed])
+            records = parsed if isinstance(parsed, list) else [parsed]
+            rows.extend(records)
+            if record_lines is not None:
+                record_lines.extend([number] * len(records))
     return rows, unknown
 
 
@@ -2319,6 +2387,11 @@ def junos_stp(text):
     return scan(text, handle)
 
 
+from . import junos_non_els as _junos_non_els
+
+_junos_non_els.register(register_private_table, junos_stp)
+
+
 # --- per-OS entry points --------------------------------------------------------------------
 
 def cisco(table, text, style='ios'):
@@ -2487,8 +2560,38 @@ QUERY_PARSERS[('fortinet', 'route', 'ipv6_route_lookup')] = _route_ipv6.routes
 QUERY_PARSERS[('fortinet', 'route', 'ipv6_routing_table')] = _route_ipv6.fortios_table
 # firewall routing (FP-07): FortiGate-local routing and aggregate tables (requests are built by fortigate_tables.request).
 BINDINGS['fortinet'].update(ospf_neighbor='ospf_neighbors', bgp_peer='bgp_summary', lag='lacp_detail',
-                           stp_port='local_stp_ports', port_vlan='local_switch_vlans')
+                           stp_port='local_stp_ports', port_vlan='local_switch_vlans',
+                           ip_interface_v6='ipv6_interface_addresses')
 PARSERS['fortinet'] = switch_managed.parse
+
+def _fortiadc_ipv6_neighbors(table, text):
+    header = r'Address\s+Age\(min\)\s+Hardware Addr\s+Interface'
+    row_pattern = re.compile(r'(\S+)\s+(\d{1,9}|-)\s+(' + MAC + r')\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,62})')
+
+    def row(value):
+        match = row_pattern.fullmatch(value)
+        if match is None:
+            return None
+        try:
+            address = ipaddress.IPv6Address(match[1])
+        except ValueError:
+            return None
+        if address.scope_id is not None and not address.is_link_local:
+            return None
+        return {
+            **record(table, ip=str(address).partition('%')[0], mac=normalize_mac(match[3]), interface=match[4]),
+            'age_minutes': None if match[2] == '-' else int(match[2]),
+        }
+
+    first = next((line.strip() for line in text.splitlines() if line.strip()), '')
+    if re.fullmatch(header, first) is None:
+        return [], [{'line': 1, 'text': 'missing IPv6 Neighbor Discovery table header'}]
+    return lines(text, row, (header,))
+
+
+BINDINGS.setdefault('fortiadc', {}).update(neighbor_l3_v6='ipv6_neighbors')
+QUERY_PARSERS[('fortiadc', 'neighbor_l3', 'ipv6_neighbors')] = _fortiadc_ipv6_neighbors
+
 
 for _profile, _query in port_vlan.BINDINGS.items():
     BINDINGS[_profile]['port_vlan'] = _query
@@ -4188,3 +4291,103 @@ def ios_xe_qfp_diagnostic(query, text, status, *, full_page):
     result = response_envelope("cisco_xe", verdict, [source_record(query, text, status)], identity_coverage=False)
     result.update(summary=summary, records=records, coverage={"complete": complete})
     return result
+
+
+# Cisco operational tables keep one catalogue source per request.
+from . import cisco_monitoring as _cisco_monitoring
+from . import cisco_multicast as _cisco_multicast
+from . import cisco_system_state as _cisco_system
+
+_CISCO_PROFILES = ('cisco_ios', 'cisco_xe', 'cisco_nxos')
+_CISCO_IOS_PROFILES = ('cisco_ios', 'cisco_xe')
+_CISCO_NXOS = ('cisco_nxos',)
+_CISCO_FIELDS = {
+    'boot_variables': ('phase', 'supervisor', 'variable', 'value'),
+    'boot_switch': ('phase', 'supervisor', 'variable', 'value'),
+    'flash_capacity': ('filesystem', 'aliases', 'total_bytes', 'free_bytes', 'used_bytes'),
+    'license_detail': ('feature', 'index', 'state', 'license_type', 'remaining', 'expires'),
+    'license_usage': ('feature', 'installed', 'state', 'expires', 'comment'),
+    'license_summary': ('feature', 'entitlement', 'count', 'state'),
+    'redundancy_states': ('configured_mode', 'operational_mode', 'hardware_mode', 'local_state', 'peer_state', 'communications'),
+    'redundancy_status': ('configured_mode', 'operational_mode', 'local_supervisor', 'peer_supervisor', 'local_state',
+                          'peer_state', 'local_supervisor_state', 'peer_supervisor_state', 'local_internal_state', 'peer_internal_state'),
+    'stack_power_detail': ('name', 'mode', 'topology', 'total_watts', 'reserved_watts', 'allocated_watts',
+                           'available_watts', 'power_supplies', 'members'),
+    'eigrp_neighbors': ('process', 'instance', 'vrf', 'neighbor', 'interface', 'hold_seconds', 'uptime', 'srtt_ms', 'rto_ms',
+                        'queue', 'sequence'),
+    'eigrp_topology': ('process', 'instance', 'vrf', 'prefix', 'state', 'successors', 'feasible_distance', 'paths'),
+    'multicast_routes': ('vrf', 'source', 'group', 'group_prefix_length', 'timers', 'flags', 'incoming_interface',
+                         'rpf_neighbor', 'outgoing_interfaces'),
+    'igmp_groups': ('vrf', 'group', 'type', 'interface', 'uptime', 'expires', 'last_reporter'),
+    'igmp_snooping_groups': ('vlan_id', 'group', 'type', 'version', 'ports'),
+    'igmp_snooping_querier': ('vlan_id', 'ip', 'version', 'expires', 'port'),
+    'span_sessions': ('session', 'type', 'state', 'source_ports', 'source_vlans', 'source_vsans', 'destination_ports',
+                      'destination_vlan', 'description', 'encapsulation', 'ingress', 'ingress_encapsulation',
+                      'source_rspan_vlan', 'filter_vlans'),
+    'dot11_associations': ('radio', 'ssid', 'mac', 'ip', 'ipv6', 'device', 'name', 'parent', 'state'),
+    'ip_interface_addresses': (*FIELDS['ip_interface_v6'], 'vrf'),
+    'ip_interface_v6_addresses': (*FIELDS['ip_interface_v6'], 'vrf'),
+    'stackwise_virtual_links': ('switch', 'link', 'interface', 'link_state', 'protocol_status'),
+    'supervisor_reset_history': ('module', 'supervisor', 'resets'),
+}
+FIELDS.update(_CISCO_FIELDS)
+OPTIONAL_FIELDS.update({
+    'boot_variables': {'supervisor'}, 'boot_switch': {'supervisor'}, 'flash_capacity': {'aliases'},
+    'license_detail': {'remaining', 'expires'}, 'license_usage': {'expires', 'comment'},
+    'eigrp_neighbors': {'vrf', 'process', 'instance'}, 'eigrp_topology': {'vrf', 'instance'},
+    'multicast_routes': {'vrf', 'source', 'group_prefix_length', 'flags'}, 'igmp_groups': {'vrf', 'type'},
+    'igmp_snooping_groups': {'group', 'type', 'version'}, 'igmp_snooping_querier': {'expires'},
+    # The parser requires both modes unless a simplex IOSv prints neither.
+    'redundancy_states': {'configured_mode', 'operational_mode'},
+    'span_sessions': set(_CISCO_FIELDS['span_sessions']) - {'session', 'type'},
+    'dot11_associations': {'ssid', 'ip', 'ipv6', 'name'},
+    'ip_interface_addresses': {'prefix_length'}, 'ip_interface_v6_addresses': {'prefix_length'},
+})
+PROFILE_OPTIONAL_FIELDS['cisco_nxos']['ip_interface_v6'] = {'prefix_length'}
+PROFILE_OPTIONAL_FIELDS['cisco_nxos']['nd_neighbor'] = {'age', 'mac'}
+CISCO_OPERATIONAL_TABLES = set()
+for _profiles, _table, _parser in (
+    (_CISCO_PROFILES, 'boot_variables', _cisco_system.boot),
+    (_CISCO_IOS_PROFILES, 'boot_switch', _cisco_system.boot),
+    (_CISCO_IOS_PROFILES, 'flash_capacity', _cisco_system.ios_flash),
+    (_CISCO_NXOS, 'flash_capacity', _cisco_system.nxos_flash),
+    (_CISCO_IOS_PROFILES, 'license_detail', _cisco_system.ios_license),
+    (_CISCO_NXOS, 'license_usage', _cisco_system.nxos_license),
+    (('cisco_xe',), 'license_summary', _cisco_system.xe_license_summary),
+    (_CISCO_IOS_PROFILES, 'redundancy_states', _cisco_system.ios_redundancy),
+    (_CISCO_NXOS, 'redundancy_status', _cisco_system.nxos_redundancy),
+    (_CISCO_IOS_PROFILES, 'stack_power_detail', _cisco_system.stack_power),
+    (('cisco_xe',), 'stackwise_virtual_links', _cisco_system.stackwise_virtual_links),
+    (_CISCO_PROFILES, 'eigrp_neighbors', _cisco_multicast.eigrp_neighbors),
+    (_CISCO_PROFILES, 'eigrp_topology', _cisco_multicast.eigrp_topology),
+    (_CISCO_PROFILES, 'multicast_routes', _cisco_multicast.multicast_routes),
+    (_CISCO_PROFILES, 'igmp_groups', _cisco_multicast.igmp_groups),
+    (_CISCO_PROFILES, 'igmp_snooping_groups', _cisco_multicast.snooping_groups),
+    (_CISCO_PROFILES, 'igmp_snooping_querier', _cisco_multicast.snooping_querier),
+    (_CISCO_PROFILES, 'span_sessions', _cisco_monitoring.span_sessions),
+    (('cisco_ios',), 'dot11_associations', _cisco_monitoring.dot11_associations),
+):
+    for _profile in _profiles:
+        BINDINGS[_profile][_table] = _table
+        _binding = (_profile, _table, _table)
+        QUERY_PARSERS[_binding] = _parser
+        CISCO_OPERATIONAL_TABLES.add(_binding)
+
+NXOS_VRF_TABLE_QUERIES = {**ip_interfaces.NXOS_ADDRESS_TABLES, 'nd_neighbor': 'ipv6_nd_state'}
+BINDINGS['cisco_nxos']['ip_interface_v6'] = 'ipv6_interfaces'
+QUERY_PARSERS['cisco_nxos', 'ip_interface_v6', 'ipv6_interfaces'] = ip_interfaces.nxos_address_inventory
+for _table, _query in NXOS_VRF_TABLE_QUERIES.items():
+    BINDINGS['cisco_nxos'][_table] = _query
+    for _name in (_query, _query + '_vrf'):
+        _binding = ('cisco_nxos', _table, _name)
+        QUERY_PARSERS[_binding] = _cisco_multicast.nxos_nd if _table == 'nd_neighbor' else ip_interfaces.nxos_address_inventory
+        CISCO_OPERATIONAL_TABLES.add(_binding)
+
+BINDINGS['cisco_nxos']['supervisor_reset_history'] = 'reset_reason'
+QUERY_PARSERS['cisco_nxos', 'supervisor_reset_history', 'reset_reason'] = _cisco_system.nxos_reset_history
+CISCO_OPERATIONAL_TABLES.add(('cisco_nxos', 'supervisor_reset_history', 'reset_reason'))
+
+
+from . import fabric_engine_tables as _fabric_engine_tables
+
+BINDINGS["fabric_engine"] = dict(_fabric_engine_tables.BINDINGS)

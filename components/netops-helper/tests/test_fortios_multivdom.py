@@ -538,7 +538,11 @@ def test_lldp_rows_are_assigned_to_the_vdom_of_their_local_port(device):
 
 
 def test_every_read_that_lists_interfaces_of_any_vdom_is_joined_or_labelled():
-    assert vdom.MEMBERSHIP_READS == {"physical_interfaces", "system_interfaces", "lldp_summary"}
+    assert vdom.MEMBERSHIP_READS == {
+        "physical_interfaces", "system_interfaces", "ipv6_interface_addresses", "lldp_summary", "lldp_details",
+    }
+    assert {vdom.DATA_SCOPES[query] for query in vdom.OWNER_UNVERIFIED_READS} == {"unverified"}
+    assert vdom.OWNER_UNVERIFIED_READS.isdisjoint(vdom.MEMBERSHIP_READS)
     assert vdom.DATA_SCOPES["interface_vlan_ids"] == "all_vdoms"
     assert {vdom.DATA_SCOPES[query] for query in ("performance", "ha_status", "ntp_status", "conserve_state",
                                                     "autoupdate_versions", "session_stats")} == {"device"}

@@ -1,0 +1,67 @@
+{
+  "vlan": [
+    "vlan create 3993 name \"Example\" type port-mstprstp 0"
+  ],
+  "vlan-renamed": [
+    "vlan create 3993 name \"Example Two\" type port-mstprstp 0"
+  ],
+  "vlan-binding": [
+    "vlan i-sid 3993 399333"
+  ],
+  "mlt-create": [
+    "mlt 63 enable"
+  ],
+  "mlt-interface": [
+    "interface mlt 63",
+    "exit"
+  ],
+  "vrf": [
+    "ip vrf example vrfid 63"
+  ],
+  "ip-interface": [
+    "interface Vlan 3993",
+    "ip address 198.51.100.1 255.255.255.0 1",
+    "exit"
+  ],
+  "ntp": [
+    "ntp server 192.0.2.10"
+  ],
+  "unknown-management": [
+    "mgmt vlan unknown-selector",
+    "exit"
+  ],
+  "port": [
+    "interface GigabitEthernet 1/3",
+    "no shutdown",
+    "exit"
+  ],
+  "port-description": [
+    "interface GigabitEthernet 1/3",
+    "name \"G4 example\"",
+    "no shutdown",
+    "exit"
+  ],
+  "port-lacp": [
+    "interface GigabitEthernet 1/3",
+    "lacp key 63",
+    "lacp enable",
+    "no shutdown",
+    "exit"
+  ],
+  "vlan-member": [
+    "vlan members 3993 1/3 portmember"
+  ],
+  "mlt-member": [
+    "mlt 63 member 1/3"
+  ],
+  "static-route": [
+    "ip route 203.0.113.0 255.255.255.0 198.51.100.2 weight 23"
+  ],
+  "ntp-disabled": [
+    "no ntp server 192.0.2.10 enable"
+  ],
+  "syslog": [
+    "syslog host 5",
+    "syslog host 5 address 192.0.2.12"
+  ]
+}

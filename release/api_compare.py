@@ -112,15 +112,20 @@ def _resolve(expressions, assignments):
     return dict(sorted(types.items()))
 
 
-def _text(node, assignments):
+def _text(node, assignments, *, fallback=True):
     if node is None:
         return None
     try:
         return ast.literal_eval(node)
     except ValueError:
         if isinstance(node, ast.Name) and node.id in assignments and getattr(assignments[node.id], "value", None):
-            return _text(assignments[node.id].value, assignments)
-        return ast.unparse(node)
+            return _text(assignments[node.id].value, assignments, fallback=fallback)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left = _text(node.left, assignments, fallback=False)
+            right = _text(node.right, assignments, fallback=False)
+            if isinstance(left, str) and isinstance(right, str):
+                return left + right
+        return ast.unparse(node) if fallback else None
 
 
 def _tool_decorator(decorator):
@@ -462,7 +467,7 @@ def mentions(name, docs, notes):
     return found
 
 
-def declaration(tree, path, old_version, new_version):
+def declaration(tree, path, old_version, new_version, *, source=True):
     path = path or "release/acceptance/api-changes-%s-%s.json" % (old_version, new_version)
     text = tree.text(path) if not Path(path).is_absolute() else Path(path).read_text(encoding="utf-8")
     if text is None:
@@ -475,6 +480,15 @@ def declaration(tree, path, old_version, new_version):
         if isinstance(item, dict):
             key = item.get("tool"), item.get("kind")
             entries.setdefault(key, []).append(item)
+    registrations = document.get("source_registrations", {})
+    roles = {role for role, _ in REGISTRATION_SOURCES}
+    if not isinstance(registrations, dict) or registrations.keys() - roles or any(
+            not isinstance(reason, str) or not reason.strip() for reason in registrations.values()):
+        raise ValueError("%s has invalid source_registrations" % path)
+    if source:
+        for role, reason in registrations.items():
+            name = REGISTRATION_PREFIX + role
+            entries[name, "definition"] = [{"tool": name, "kind": "definition", "reason": reason}]
     return path, entries
 
 
@@ -586,7 +600,7 @@ def main(argv=None):
         notes = {notes_path: (tree.text(notes_path) or "").splitlines()} if tree.text(notes_path) else {}
         for change in changes:
             change["documentation"] = mentions(change["object"], docs, notes)
-        path, declared = declaration(tree, args.declaration, from_version, to_version)
+        path, declared = declaration(tree, args.declaration, from_version, to_version, source=not args.captures)
         rows = check_declaration(changes, declared, path, captures=bool(args.captures))
     except (OSError, ValueError, SyntaxError, KeyError) as error:
         print("api_compare=ERROR %s: %s" % (type(error).__name__, error))

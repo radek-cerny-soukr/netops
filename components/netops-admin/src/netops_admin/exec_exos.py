@@ -4,7 +4,8 @@ import datetime
 import ipaddress
 import re
 
-from netops_admin import endpoint_neighbors, exos, exos_acl, exos_g44, exos_g46, exos_services, membership, oneshot
+from netops_admin import (endpoint_neighbors, exos, exos_aaa, exos_acl, exos_g44, exos_g46, exos_secrets, exos_services,
+                          membership, oneshot)
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
@@ -12,7 +13,12 @@ from netops_admin.exec_fortios import PromptSpec
 TIMER_TOLERANCE_SECONDS = 10
 UNSAVED_MARKER = b"*"
 SEPARATE_SAVE = frozenset((exos_g44.JUMBO, exos_g44.PEER))
-RUNNING_ONLY = SEPARATE_SAVE.union(exos_services.TABLES)
+RUNNING_ONLY = SEPARATE_SAVE.union(exos.SCOPED_TABLES)
+# Maintenance runs only through its own commands (admin exos-restore, admin exos-maintenance) with a console proof for
+# a restart; no profile plan, undo or safeguard may carry a boot choice, an image, a restart or a file removal.
+MAINTENANCE_KINDS = ("exos-restore", "exos-maintenance")
+MAINTENANCE_COMMAND = re.compile(r"^\s*(?:reboot|use\s+(?:configuration|config|image)|download\s+(?:image|url)"
+                                 r"|install\s+image|rm|unconfigure\s+switch|run\s+failover)\b", re.IGNORECASE)
 
 
 def prompt_spec(hostname: str, others=()) -> PromptSpec:
@@ -41,11 +47,12 @@ def clock(access) -> datetime.datetime:
 
 def accounts_check(access, device, snapshot_text) -> str:
     snapshot = exos.Snapshot(snapshot_text, device.firmware)
-    present = exos.accounts(snapshot)
+    managed = tuple(getattr(device, "managed_accounts", ()) or ())
+    present = exos.accounts(snapshot, managed)
     if present != sorted(device.accounts):
         raise Rejected(["the switch accounts differ from the expected list (%d present, %d expected)"
                         % (len(present), len(device.accounts))])
-    return exos.account_fingerprint(snapshot)
+    return exos.account_fingerprint(snapshot, managed)
 
 
 def prechecks(access, device, snapshot_text, spec, *, allow_unsaved=False) -> list:
@@ -59,7 +66,16 @@ def prechecks(access, device, snapshot_text, spec, *, allow_unsaved=False) -> li
     return reasons
 
 
+def maintenance_commands(plan) -> list:
+    """Commands of a plan that belong to the maintenance operations (never sent by a profile change)."""
+    lines = [*plan.get("commands", ()), *plan.get("inverse", ())]
+    return [line for line in lines if isinstance(line, str) and MAINTENANCE_COMMAND.match(line)]
+
+
 def plan_prechecks(access, device, plan, snapshot_text="", *, undo=False) -> list:
+    if maintenance_commands(plan):
+        raise Rejected(["a boot choice, image, restart or file removal runs only through admin exos-restore or "
+                        "admin exos-maintenance"], reason_codes=["exos_maintenance_command"])
     if plan["table"] == exos_acl.BINDING:
         from netops_admin.exec_exos_acl import binding_prechecks
         binding_prechecks(access, device, plan, snapshot_text)
@@ -73,6 +89,10 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, undo=False) -> lis
         _routing_prechecks(access, device, plan, snapshot_text)
     if plan["table"] in exos_services.TABLES:
         _service_vr_precheck(access, plan, before, after, snapshot_text)
+    if plan["table"] == exos_aaa.ACCOUNT:
+        _account_prechecks(access, device, plan, plan["predicted"]["before"], plan["predicted"]["after"])
+    if exos_aaa.management_login(plan["table"], plan["key"]):
+        _protected_prechecks(access, device, plan)
     if plan.get("oneshot"):
         if plan["table"] == exos.POE_CYCLE_TABLE:
             _poe_prechecks(access, device, plan, snapshot_text)
@@ -89,6 +109,84 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, undo=False) -> lis
     if plan["table"] in SEPARATE_SAVE:
         plan["prechecks"].append("This change affects running configuration only. Saving requires a separate approved plan.")
     return []
+
+
+def _login_names(access):
+    names = set()
+    for credential in (getattr(access, "credential", None), getattr(access, "check_credential", None)):
+        login = getattr(credential, "login", None)
+        if login:
+            names.add(login)
+    return names
+
+
+def _account_prechecks(access, device, plan, before, after):
+    """An account Admin changes is one the device configuration names in managed_accounts, never an account the
+    enrollment binds (device accounts) and never a login of Admin; a rotation and a delete first prove the vault
+    entry of the current password by a fresh login of the account (nothing is written when it fails)."""
+    key = plan["key"]
+    folded = key.casefold()
+    # account names are compared without case: a name that differs only in case is the same account
+    if folded not in {str(name).casefold() for name in getattr(device, "managed_accounts", ()) or ()}:
+        raise Rejected(["account %s is not in managed_accounts of the device configuration" % key],
+                       reason_codes=[exos_aaa.PROTECTED])
+    if folded in {str(name).casefold() for name in tuple(device.accounts) + tuple(_login_names(access))}:
+        raise Rejected(["account %s is an account of the enrollment or a login of Admin" % key],
+                       reason_codes=[exos_aaa.PROTECTED])
+    if before is None:
+        return
+    bundle = getattr(access, "exos_secret_bundle", None)
+    attribute = "previous-password" if after is not None else "password"
+    if bundle is None or not exos_aaa.fresh_login(access, key, bundle.value(attribute)):
+        raise Rejected(["a fresh login of account %s with the vault entry of its current password failed" % key],
+                       reason_codes=[exos_aaa.LOGIN])
+    plan["prechecks"].append("a fresh login of account %s proved the vault entry of its current password" % key)
+
+
+# the State of the protected accounts in show accounts before a management login change, read by plan_prechecks and
+# kept on the access of the same operation (as exos_secret_bundle; the plan document has a fixed set of fields);
+# fresh_logins takes it (once) and requires listed and enabled only of the accounts enabled here; without it the
+# confirmation is refused
+PROTECTED_BEFORE = "exos_protected_accounts_before"
+
+
+def _protected_prechecks(access, device, plan):
+    states = exos_aaa.protected_accounts_before(access, exos_aaa.protected_accounts(device))
+    setattr(access, PROTECTED_BEFORE, states)
+    plan["prechecks"].append("protected accounts before the change: %s" % ", ".join(
+        "%s %s" % (name, {"absent": "not on the switch"}.get(state, state)) for name, state in states.items()))
+
+
+def fresh_logins(access, device, plan) -> str:
+    """New SSH sessions of the write and check accounts (and of a created or rotated account) after an AAA change;
+    after a change of the management login path (TACACS+, RADIUS mgmt-access) also the protected accounts (the
+    device accounts of the enrollment and the default accounts admin and user) that were listed and enabled before
+    the change (plan_prechecks of the same operation, kept on its access): still listed and enabled in show accounts of the write account
+    (Admin has no credential of most of them); one disabled or not listed already before the change is reported
+    only. An exception, a
+    missing switch answer or a missing or incomplete baseline of the precheck refuses the confirmation."""
+    checked = []
+    for name, read in (("write", access.query), ("check", access.check_query)):
+        if "SysName:" not in read(exos.QUERY_SWITCH):
+            raise Rejected(["the %s account could not log in again" % name], reason_codes=[exos_aaa.LOGIN])
+        checked.append(name)
+    if plan["table"] == exos_aaa.ACCOUNT and plan["predicted"]["after"] is not None:
+        bundle = getattr(access, "exos_secret_bundle", None)
+        if bundle is None or not exos_aaa.fresh_login(access, plan["key"], bundle.value("password")):
+            raise Rejected(["the account %s could not log in with its new password" % plan["key"]],
+                           reason_codes=[exos_aaa.LOGIN])
+        checked.append(plan["key"])
+    if exos_aaa.management_login(plan["table"], plan["key"]):
+        # the baseline of this operation's precheck is used once: a later confirmation needs its own precheck
+        before = getattr(access, PROTECTED_BEFORE, None)
+        if before is not None:
+            delattr(access, PROTECTED_BEFORE)
+        usable, absent, disabled = exos_aaa.protected_accounts_usable(access, exos_aaa.protected_accounts(device),
+                                                                      before)
+        checked += ["%s (listed, enabled)" % name for name in usable]
+        checked += ["%s (disabled before the change)" % name for name in disabled]
+        checked += ["%s (not listed before the change)" % name for name in absent]
+    return ", ".join(checked)
 
 
 def observe_clear(access, table, target):
@@ -522,7 +620,9 @@ def _poe_prechecks(access, device, plan, snapshot_text) -> None:
 
 def ports(access, table: str, changes=None):
     grouped = table == "vlan" and changes is not None and exos.names_vlan_ports(changes)
-    if not grouped and table not in (*exos.PORT_TABLES, *exos_g44.TABLES, *exos.DHCP_TABLES, exos_acl.BINDING, "vlan-membership"):
+    if not grouped and table not in (*exos.PORT_TABLES, *exos_g44.TABLES, *exos.DHCP_TABLES, exos_acl.BINDING, "vlan-membership",
+                                     *exos.exos_port_controls.TABLES, *exos.exos_access_profiles.TABLES,
+                                     exos.exos_vlan_vr.TAG):
         return None
     return exos.switch_ports(access.query(exos.QUERY_PORTS))
 
@@ -537,6 +637,10 @@ def install_safeguard(access, record, plan, device, spec) -> list:
     access.apply(exos.render_safeguard(record["change_id"], plan["inverse"], device.safeguard_seconds), spec)
     problems = []
     contents = exos.profile_contents(access.query("%s %s" % (exos.QUERY_PROFILES, names["profile"])))
+    bundle = getattr(spec, "secret_bundle", None)
+    if bundle is not None and contents is not None:
+        # an encrypted device value the safeguard restores is compared as its placeholder (never kept)
+        contents = [bundle.mask(line) for line in contents]
     if contents != exos.safeguard_script(plan["inverse"]):
         problems.append("safeguard profile differs from the planned inverse")
     row = exos.timer_row(access.query(exos.QUERY_TIMERS), names["timer"])
@@ -613,6 +717,15 @@ def persist(access, spec) -> bool:
     return True
 
 
+def _shown_membership(access, key):
+    text = access.check_query("show ports %s vlan" % key)
+    alias = None
+    if membership.label(text) is not None:
+        port = exos.shown_port(access.check_query("show ports %s information detail" % key), key)
+        alias = (port or {}).get("display-string")
+    return membership.shown(text, key, alias)
+
+
 def observe(access, plan):
     if plan["table"] == exos_acl.BINDING:
         from netops_admin.exec_exos_acl import observe_binding
@@ -620,19 +733,22 @@ def observe(access, plan):
     if plan["table"] in exos.DHCP_TABLES:
         _dhcp_vlan(access, plan["key"])
         return _read_exos_dhcp(access, plan["table"], plan["key"])
-    if plan["table"] in exos_services.TABLES:
-        return exos_services.observe(access, plan["table"], plan["key"])
+    if plan["table"] in exos_aaa.TABLES:
+        return exos_aaa.observe(access, plan["table"], plan["key"], plan)
+    if plan["table"] in exos.SCOPED_TABLES:
+        return exos.scoped_module(plan["table"]).observe(access, plan["table"], plan["key"])
     if plan["table"] in exos_g46.TABLES:
         return _observe_routing(access, plan)
     if plan["table"] in exos_g44.TABLES:
         return _observe_link(access, plan)
     if plan["table"] == "vlan-membership":
-        text = access.check_query("show ports %s vlan" % plan["key"])
-        alias = None
-        if membership.label(text) is not None:
-            port = exos.shown_port(access.check_query("show ports %s information detail" % plan["key"]), plan["key"])
-            alias = (port or {}).get("display-string")
-        return membership.shown(text, plan["key"], alias)
+        state = _shown_membership(access, plan["key"])
+        # a LAG master: every member port must report the VLANs of the master (the members follow the master)
+        for member in plan.get("lag_members", ()):
+            if _shown_membership(access, member) != state:
+                raise Rejected(["link aggregation port %s reports other VLANs than its master %s"
+                                % (member, plan["key"])], reason_codes=["port_usage_unreadable"])
+        return state
     if plan["table"] == exos.BOUNCE_TABLE:
         return {"admin-state": "disabled"} if data_admin_state(access, plan["key"]) == "disabled" else {}
     if plan["table"] == "ports":

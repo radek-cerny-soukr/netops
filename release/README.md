@@ -1,3 +1,14 @@
+# Pre-publication testing kits
+
+Use the candidate artifact directory as input. Place any acceptance reports intended for the kit and their acceptance manifest, if available, alongside the candidate files before assembly. Keep the candidate checksum list there to validate the listed inputs. Use acceptance files from the trusted acceptance run. The assembler calculates their checksums for the TEST signature even when the candidate list has no checksum for them. Set `VERSION` to the candidate version and `TEST_PUBLIC_KEY` to the file containing the TEST public key.
+
+```sh
+python3 release/testing_kit.py --version "$VERSION" --candidate candidate/release \
+  --test-public-key "$TEST_PUBLIC_KEY" --output testing-kit
+```
+
+Sign the assembled `testing-kit/netops-$VERSION-SHA256SUMS` with the TEST key and save its bundle as `testing-kit/netops-$VERSION-SHA256SUMS.test-sigstore.json`. Verify the complete signed kit as described in [TESTING-KIT.md](TESTING-KIT.md) before handing it to testers. The output directory has mode 0700. To hand it to testers using another account, transfer the complete kit to a directory they can read, or transfer an archive and have them extract it as their own account. Reassemble and sign again if the set of reports changes.
+
 # Vulnerability assessments
 
 `vulnerability-assessments.json` supplies the written assessments shipped with a release. Each record identifies a finding by `id`, `package`, `version` and `type`; coverage requires `exploitable: false` and nonempty `reasoning` and `evidence` strings. These are application applicability assessments, not claims that a vulnerable upstream package was repaired.

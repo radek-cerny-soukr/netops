@@ -1,0 +1,18 @@
+************************************************************************************
+Command Execution Time: 0.1 seconds
+************************************************************************************
+AccessPolicyEnable: off
+
+Id: 1
+Name: default
+PolicyEnable: true
+Mode: allow
+Service: ftp|http|telnet|ssh
+Precedence: 128
+NetAddrType: any
+NetAddr: N/A
+NetMask: N/A
+TrustedHostAddr: N/A
+AccessLevel: readOnly
+AccessStrict: false
+Usage: 0

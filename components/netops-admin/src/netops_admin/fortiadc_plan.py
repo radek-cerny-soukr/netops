@@ -6,10 +6,11 @@ administrators (see ``exec_fortiadc.snapshot``). The rest digest covers these se
 """
 from __future__ import annotations
 
-import hashlib
 import re
 
-from netops_admin import fortiadc
+from netops_admin import fortiadc, fortiadc_healthcheck as healthcheck, fortiadc_snmp
+from netops_admin import fortiadc_management_profiles as management
+from netops_admin import fortiadc_service_rollout as rollout
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
 
 TABLE = "load-balance pool/pool_member"
@@ -20,7 +21,29 @@ REAL_SERVERS = "load-balance real-server"
 ADMINS = "system admin"
 SECTIONS = (POOLS, VIRTUAL_SERVERS, REAL_SERVERS, ADMINS)
 CERT_GROUP, CERT_MEMBER, CERT_TABLE = fortiadc.CERT_GROUP, fortiadc.CERT_MEMBER, fortiadc.CERT_TABLE
-OPTIONAL_SECTIONS = (CERT_GROUP, CERT_TABLE)
+PROFILE_SECTIONS = (healthcheck.HEALTH, *management.FIELDS)
+OPTIONAL_SECTIONS = (CERT_GROUP, CERT_TABLE, *PROFILE_SECTIONS)
+PROJECTED_FIELDS = {healthcheck.HEALTH: healthcheck.FIELDS, POOLS: healthcheck.BINDING,
+                    rollout.ROLLOUT: rollout.FIELDS, fortiadc_snmp.TABLE: ("manager",), **management.FIELDS}
+
+
+def profile_section(table):
+    if table == fortiadc_snmp.TABLE:
+        return fortiadc_snmp.SECTION
+    return VIRTUAL_SERVERS if table == rollout.ROLLOUT else table
+
+
+def profile_sections(table):
+    if table in (POOLS, healthcheck.HEALTH):
+        return (healthcheck.HEALTH,)
+    if table == rollout.ROLLOUT:
+        return (management.INTERFACE,)
+    if table == management.ROUTE:
+        return (management.ROUTE, management.INTERFACE)
+    if table == fortiadc_snmp.TABLE:
+        return (fortiadc_snmp.SECTION,)
+    return (table,) if table in management.FIELDS else ()
+
 HEADER = "#netops-fortiadc-snapshot firmware="
 VERSION = re.compile(r"(?m)^Version:[ \t]+FortiADC-\S+ v([0-9]+\.[0-9]+\.[0-9]+),build([0-9]{4})\b")
 FIRMWARE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+ build[0-9]{4}")
@@ -30,9 +53,10 @@ PROMPTS = re.compile(r"^(?:[^\s#$]+ [#$] ?)+")
 DEVICE_NAMES = {"pool-member-service-port": "pool_member_service_port", "pool-member-weight": "pool_member_weight",
                 "pool-member-cookie": "pool_member_cookie"}
 PROFILE_NAMES = {value: key for key, value in DEVICE_NAMES.items()}
-QUOTED = ("real-server", "pool-member-cookie", "fqdn")
-ORDER = ("real-server", "pool-member-service-port", "pool-member-cookie", "pool-member-weight",
-         "type", "ip", "fqdn", "status")
+QUOTED = ("real-server", "pool-member-cookie", "fqdn", "send-string", "ntpserver")
+ORDER = ("type", "interface", "ip", "load-balance-profile", "load-balance-method",
+         "health-check-ctrl", "method-type", "match-type", "real-server", "pool-member-service-port", "pool-member-cookie", "pool-member-weight",
+         "fqdn", "status")
 SERVER_TABLES = (VIRTUAL_SERVERS, REAL_SERVERS)
 INACTIVE = ("disable", "maintain")
 DEFAULT_PORT = "80"
@@ -110,10 +134,13 @@ class Snapshot:
                 continue
             head = words[0]
             if head == "config" and len(words) > 1:
-                if stack and stack[-1][0] != "edit":
+                ntp_servers = stack == [("config", management.NTP)] and words[1:] == [management.NTP_SERVERS]
+                if stack and stack[-1][0] != "edit" and not ntp_servers:
                     raise SnapshotRejected(["snapshot does not parse: misplaced config"], SNAPSHOT_UNREADABLE)
                 stack.append(("config", " ".join(words[1:])))
                 if len(stack) == 1:
+                    if stack[0][1] in management.SINGLETONS:
+                        self.blocks[stack[0][1]][management.SINGLETONS[stack[0][1]]] = {}
                     if stack[0][1] in self.sections:
                         raise SnapshotRejected(["snapshot repeats section %s" % stack[0][1]], SNAPSHOT_UNREADABLE)
                     self.sections.append(stack[0][1])
@@ -133,7 +160,8 @@ class Snapshot:
                 self.rows.append((tuple(stack), head))
                 stack.pop()
                 continue
-            if head in ("set", "unset") and len(words) >= 2 and stack and stack[-1][0] == "edit":
+            if head in ("set", "unset") and len(words) >= 2 and stack and (
+                    stack[-1][0] == "edit" or len(stack) == 1 and stack[0][1] in management.SINGLETONS):
                 self._attribute(stack, head, words)
                 self.rows.append((tuple(stack), " ".join(words)))
                 continue
@@ -162,10 +190,25 @@ class Snapshot:
             self.cert_members[key] = Entry(key)
 
     def _attribute(self, stack, head, words) -> None:
+        if len(stack) == 1:
+            section = stack[0][1]
+            attributes = self.blocks[section][management.SINGLETONS[section]]
+            if words[1] in attributes:
+                raise SnapshotRejected(["snapshot repeats a FortiADC singleton attribute"], SNAPSHOT_UNREADABLE)
+            if head == "set" and len(words) > 2:
+                attributes[words[1]] = " ".join(words[2:])
+            return
+        if stack == [("config", management.NTP), ("config", management.NTP_SERVERS), ("edit", management.NTP_SLOT)]:
+            if head == "set" and len(words) > 2:
+                attributes = self.blocks[management.NTP]["ntp"]
+                field = "ntpserver" if words[1] == "server" else "slot-" + words[1]
+                if field in attributes:
+                    raise SnapshotRejected(["snapshot repeats an NTP server attribute"], SNAPSHOT_UNREADABLE)
+                attributes[field] = " ".join(words[2:])
         if len(stack) == 2 and stack[0][1] in self.blocks and head == "set" and len(words) > 2:
             section, name = stack[0][1], stack[1][1]
             attributes = self.blocks[section][name]
-            if section in SERVER_TABLES and words[1] in attributes:
+            if section in (*SERVER_TABLES, POOLS, *PROFILE_SECTIONS) and words[1] in attributes:
                 raise SnapshotRejected(["snapshot lists an attribute of %s %s twice" % (section, name)],
                                        SNAPSHOT_UNREADABLE)
             attributes[words[1]] = " ".join(words[2:])
@@ -203,6 +246,12 @@ class Snapshot:
                 if "local-cert" not in entry.attributes and not entry.unsupported:
                     entry.unsupported.append("missing local-cert")
             return dict(self.cert_members)
+        if table in PROJECTED_FIELDS:
+            section = profile_section(table)
+            if section not in self.sections:
+                return None
+            return {key: self._profile_entry(table, key, attrs)
+                    for key, attrs in self.blocks[section].items()}
         if table not in SERVER_TABLES or table not in self.sections:
             return None
         complex_servers = {path[1][1] for path, line in self.rows if path[0] == ("config", REAL_SERVERS)
@@ -221,6 +270,56 @@ class Snapshot:
                 entry.unsupported.append("unknown status")
             entries[name] = entry
         return entries
+
+    def _profile_entry(self, table, key, attributes):
+        entry = Entry(key)
+        if table == fortiadc_snmp.TABLE:
+            state = fortiadc_snmp.scoped_state(key, attributes, self.rows)
+            if state is None:
+                entry.unsupported.append("SNMPv3 user outside the lifecycle profile")
+            else:
+                entry.attributes = state
+            return entry
+        entry.attributes = {name: attributes[name] for name in PROJECTED_FIELDS[table] if name in attributes}
+        if table == management.INTERFACE and "allowaccess" in entry.attributes:
+            try:
+                entry.attributes["allowaccess"] = management.canonical_access(entry.attributes["allowaccess"])
+            except Rejected:
+                entry.unsupported.append("unverified allowaccess settings")
+        if table == rollout.ROLLOUT and ("content-routing-list" in attributes or "schedule-list" in attributes):
+            entry.unsupported.append("non-static virtual server")
+        if table == healthcheck.HEALTH:
+            if attributes.get("type") not in ("http", "https", "tcp"):
+                entry.unsupported.append("unsupported health-check type")
+            if "send-string" in entry.attributes and not re.fullmatch(r"/[A-Za-z0-9._~/%-]*",
+                                                                       entry.attributes["send-string"]):
+                entry.unsupported.append("health-check URL outside the profile")
+        if table == management.NTP:
+            if attributes.get("slot-authentication", "disable") != "disable":
+                entry.unsupported.append("NTP server slot uses authentication")
+            if "ntpserver" in attributes and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", attributes["ntpserver"]):
+                entry.unsupported.append("NTP server slot contains multiple or unsupported server names")
+        if table == management.SYSLOG and attributes.get("address_type", "ip") != "ip":
+            entry.unsupported.append("non-IPv4 syslog target")
+        if table == management.ROUTE and set(attributes) - set(PROJECTED_FIELDS[table]):
+            entry.unsupported.append("static route contains settings outside the profile")
+        return entry
+
+    def projected_delete_is_safe(self, table, key):
+        if table == fortiadc_snmp.TABLE:
+            return fortiadc_snmp.scoped_state(key, self.blocks[fortiadc_snmp.SECTION][key], self.rows) is not None
+        if table not in PROJECTED_FIELDS:
+            return True
+        section = profile_section(table)
+        attributes = self.blocks[section].get(key)
+        if attributes is None:
+            return True
+        extra = set(attributes) - set(PROJECTED_FIELDS[table])
+        if table == POOLS and attributes.get("real-server-ssl-profile") == "NONE":
+            extra.discard("real-server-ssl-profile")
+        target = (("config", section), ("edit", key))
+        nested = [path for path, _ in self.rows if path[:2] == target and len(path) > 2]
+        return not extra and all(table == POOLS and path[2:] == (("config", MEMBERS),) for path in nested)
 
     def entry_state(self, entry, lists=()):
         return dict(entry.attributes), list(entry.unsupported)
@@ -250,8 +349,10 @@ class Snapshot:
         if table == TABLE:
             pool, member = split_key(key)
             target = (("config", POOLS), ("edit", pool), ("config", MEMBERS), ("edit", member))
+        elif table in management.SINGLETONS:
+            target = (("config", table),)
         else:
-            target = (("config", table), ("edit", key))
+            target = (("config", profile_section(table)), ("edit", key))
         if table == CERT_MEMBER:
             group, member = split_key(key)
             target = (("config", CERT_GROUP), ("edit", group), ("config", "group_member"), ("edit", member))
@@ -259,9 +360,15 @@ class Snapshot:
             field = "status" if table == VIRTUAL_SERVERS else "local-cert"
             kept = ["%d %s" % (len(path), line) for path, line in self.rows
                     if path != target or not (line.startswith("set " + field + " ") or line == "unset " + field)]
+        elif table in PROJECTED_FIELDS and table not in (POOLS, rollout.ROLLOUT, healthcheck.HEALTH, fortiadc_snmp.TABLE,
+                                                         management.ROUTE, management.SYSLOG, management.NTP):
+            fields = PROJECTED_FIELDS[table]
+            kept = ["%d %s" % (len(path), line) for path, line in self.rows if path != target or not (
+                line.startswith(("set ", "unset ")) and line.split()[1] in fields)]
         else:
             kept = ["%d %s" % (len(path), line) for path, line in self.rows if path[:len(target)] != target]
-        return hashlib.sha256(("%s\n" % self.firmware + "\n".join(kept)).encode("utf-8")).hexdigest()
+        # A scoped show can also re-encrypt credentials, for example on an SNMP user.
+        return fortiadc.clear_snapshot_digest("%s\n" % self.firmware + "\n".join(kept))
 
 
 def _member_path(stack) -> bool:
@@ -319,11 +426,38 @@ def _ordered(names) -> list:
     return sorted(names, key=lambda name: (ORDER.index(name) if name in ORDER else len(ORDER), name))
 
 
+def _edit_key(table, key):
+    return key if table in (management.ROUTE, management.SYSLOG) else '"%s"' % key
+
+
 def render_create(profile, key: str, attributes: dict) -> list:
+    if profile.table == fortiadc_snmp.TABLE:
+        refs = {field: attributes[field + "-ref"] for field in fortiadc_snmp.SLOTS}
+        return fortiadc_snmp.render_create(key, attributes["manager"], refs)
     sets = [_set(name, attributes[name]) for name in _ordered(attributes) if attributes[name] is not None]
-    if profile.table == REAL_SERVERS:
-        return ["config " + REAL_SERVERS, 'edit "%s"' % key] + sets + ["next", "end"]
+    if profile.table in (REAL_SERVERS, *PROJECTED_FIELDS):
+        return ["config " + profile_section(profile.table), "edit " + _edit_key(profile.table, key)] + sets + ["next", "end"]
     return _prefix(key) + sets + ["next", "end", "next", "end"]
+
+
+def require_create_absent(query, plan):
+    """Check the key without entering the CLI edit context that can create it."""
+    table, key = plan["table"], plan["key"]
+    section = profile_section(table)
+    if table == TABLE:
+        pool, _ = split_key(key)
+        section = POOLS
+        command = fortiadc.show_command(pool)
+    else:
+        command = "show " + section
+    raw = query(command)
+    if fortiadc.cli_error(raw) or "--More--" in fortiadc.PAGER.sub("", raw):
+        raise Rejected(["FortiADC create target could not be checked"], reason_codes=["state_unreadable"])
+    snapshot = parse_listing(listing(raw, command))
+    if snapshot.sections != [section] or (table == TABLE and snapshot.pools != [pool]):
+        raise Rejected(["FortiADC create target could not be checked"], reason_codes=["state_unreadable"])
+    if any(name.casefold() == key.casefold() for name in snapshot.entries(table)):
+        raise Rejected(["FortiADC create target already exists"], reason_codes=["plan_changed"])
 
 
 def render_update(profile, key: str, assign: dict, remove: list) -> list:
@@ -338,14 +472,21 @@ def render_update(profile, key: str, assign: dict, remove: list) -> list:
         if name == "pool-member-cookie":
             default = default_cookie(split_key(key)[1])
         lines.append(_set(name, default) if default is not None else "unset %s" % DEVICE_NAMES.get(name, name))
-    if profile.table in SERVER_TABLES:
-        return ["config " + profile.table, 'edit "%s"' % key] + lines + ["next", "end"]
+    if profile.table == POOLS and "unset health-check-list" in lines and "set health-check-ctrl disable" in lines:
+        lines.remove("unset health-check-list")
+        lines.insert(0, "unset health-check-list")
+    if profile.table == management.NTP:
+        lines = management.render_ntp(assign)
+    if profile.table in management.SINGLETONS:
+        return ["config " + profile.table] + lines + ["end"]
+    if profile.table in (*SERVER_TABLES, *PROJECTED_FIELDS):
+        return ["config " + profile_section(profile.table), "edit " + _edit_key(profile.table, key)] + lines + ["next", "end"]
     return _prefix(key) + lines + ["next", "end", "next", "end"]
 
 
 def render_delete(profile, key: str) -> list:
-    if profile.table == REAL_SERVERS:
-        return ["config " + REAL_SERVERS, 'delete "%s"' % key, "end"]
+    if profile.table in (REAL_SERVERS, *PROJECTED_FIELDS):
+        return ["config " + profile_section(profile.table), "delete " + _edit_key(profile.table, key), "end"]
     pool, member = split_key(key)
     return ["config load-balance pool", 'edit "%s"' % pool, "config pool_member", "delete %s" % member,
             "end", "next", "end"]
@@ -355,7 +496,11 @@ def _port(state) -> str:
     return (state or {}).get("pool-member-service-port", DEFAULT_PORT)
 
 
-def prechecks(snapshot, profile, op: str, key: str, after) -> list:
+def prechecks(snapshot, profile, op: str, key: str, after, *, undo=False) -> list:
+    if op == "delete" and not snapshot.projected_delete_is_safe(profile.table, key):
+        return ["the object contains settings outside the removable profile"]
+    if profile.table == fortiadc_snmp.TABLE:
+        return []
     if profile.table == CERT_MEMBER:
         before = snapshot.cert_members[key].attributes["local-cert"]
         certificates = snapshot.blocks[CERT_TABLE]
@@ -363,6 +508,13 @@ def prechecks(snapshot, profile, op: str, key: str, after) -> list:
             raise Rejected(["both the current and replacement certificates must be installed"],
                            reason_codes=["fortiadc_certificate_missing"])
         return []
+    if profile.table in (healthcheck.HEALTH, POOLS):
+        return healthcheck.prechecks(snapshot, profile.table, key, after)
+    if profile.table == rollout.ROLLOUT:
+        return rollout.prechecks(snapshot, op, key, after)
+    if profile.table in management.FIELDS:
+        before = snapshot.blocks[profile.table].get(key)
+        return management.prechecks(snapshot, profile.table, key, before, after)
     if profile.table == VIRTUAL_SERVERS:
         return []
     if profile.table == REAL_SERVERS:
@@ -398,8 +550,9 @@ def prechecks(snapshot, profile, op: str, key: str, after) -> list:
         status = None if entry is None else entry.attributes.get("status", "enable")
         if status not in INACTIVE:
             reasons.append("only a pool member with status disable or maintain is removed; disable it first")
-        if len(members) <= 1:
-            reasons.append("the last member of a pool is never removed")
+        if len(members) <= 1 and (not undo or any(
+                attrs.get("load-balance-pool") == pool for attrs in snapshot.virtual_servers().values())):
+            reasons.append("the last member of a pool can only be removed by undo while the pool is unused")
     elif op == "update":
         before = members.get(member)
         if before is not None and _port(before.attributes) != _port(after):

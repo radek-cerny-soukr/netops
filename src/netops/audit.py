@@ -47,8 +47,9 @@ def directory_lock(directory):
 
     The running gateway and a second process of the same container (operator
     preflight/result records of ``docker compose exec netops netops auditor
-    collect|run``) append to the same directory. Every change of the directory
-    set (local: retention, segment rotation, budget deletion and the segment
+    collect|run``, or preflight of a live Admin enrollment or status) append to
+    the same directory. Every change of the directory set (local: retention,
+    segment rotation, budget deletion and the segment
     append; syslog: queue append and removal after delivery; recovery) runs
     under an exclusive ``flock`` of the directory itself, so two processes
     cannot interleave changes of the stored files: a record is appended or a

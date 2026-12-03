@@ -1,0 +1,13 @@
+worker idx: 0
+VDOM: root, index=0, is primary, vdom dns is enabled, pip-0.0.0.0 dns_log=1
+dns64 is disabled
+DNS servers:
+192.0.2.34:53 vrf=0 tz=0 encrypt=none req=10602 to=0 res=10604 rt=1 ready=1 timer=0 probe=0 failure=0 last_failed=0
+192.0.2.66:53 vrf=0 tz=0 encrypt=none req=10540 to=0 res=10541 rt=24 ready=1 timer=0 probe=0 failure=0 last_failed=0
+198.51.100.45:853 vrf=0 tz=0 encrypt=dot req=12648 to=139 res=12518 rt=1 ready=1 timer=0 probe=0 failure=0 last_failed=0
+203.0.113.46:853 vrf=0 tz=0 encrypt=dot req=10907 to=10 res=10901 rt=5 ready=1 timer=0 probe=0 failure=0 last_failed=0
+SDNS servers:
+192.0.2.53:853 vrf=0 tz=60 encrypt=dot req=0 to=0 res=0 rt=3 ready=1 timer=0 probe=0 failure=0 last_failed=0
+198.51.100.53:853 vrf=0 tz=60 encrypt=dot req=0 to=0 res=0 rt=7 ready=1 timer=0 probe=0 failure=0 last_failed=0
+ALT servers:
+VRF selected: 0

@@ -1,7 +1,7 @@
 import types
 import unittest
 
-from netops_helper import proxy
+from netops_helper import fortios_diagnostics, proxy
 
 EGRESS = {"allow_dns": True, "allow_icmp": True, "tcp_ports": [22], "tcp_port_ranges": [], "udp_ports": [], "udp_port_ranges": [],
           "tls_server_names": []}
@@ -71,7 +71,14 @@ class ScopeFieldsTest(unittest.TestCase):
         inventory = {"diagnostic_recipes": ["ping"], "addresses": ["192.0.2.2"], "interfaces": ["wan1"]}
         self.assertEqual(refusal("fortios_diagnostics", diag, section(**dict(inventory, interfaces=[]))),
                          {"field": "interfaces"})
-        self.assertEqual(refusal("fortios_diagnostics", diag, section(platform="fortiadc", **inventory)),
+        flow = dict(diag, recipe="flow")
+        for platform in ("fortiadc", "linux"):
+            with self.subTest(platform=platform):
+                self.assertEqual(refusal("fortios_diagnostics", flow,
+                                         section(platform=platform, queries=(),
+                                                 **dict(inventory, diagnostic_recipes=["flow"]))),
+                                 {"field": "platform"})
+        self.assertEqual(refusal("fortios_diagnostics", diag, section(platform="linux", **inventory)),
                          {"field": "platform"})
         self.assertEqual(refusal("fortios_diagnostics", diag, section(queries=(), **inventory)),
                          {"field": "enabled_queries"})
@@ -131,6 +138,36 @@ class ScopeFieldsTest(unittest.TestCase):
         proxy.Proxy._authorize_tool(
             "ssh_read", {"platform": "fortinet", "query": "policy_lookup_ipv4", "parameters": POLICY}, None,
             section(**POLICY_INVENTORY))
+
+    def test_all_fortiadc_diagnostic_recipes_are_authorized(self):
+        addresses = {"nslookup": "example.test", "http_probe": "http://192.0.2.2/"}
+        for recipe in sorted(fortios_diagnostics.ADC_RECIPES):
+            with self.subTest(recipe=recipe):
+                args = {"recipe": recipe, "address": addresses.get(recipe, "192.0.2.2"),
+                        "interface": "wan1" if recipe in fortios_diagnostics.PROBE_RECIPES else ""}
+                if recipe == "health_check_verify":
+                    args["health_check"] = "HC1"
+                sect = section(platform="fortiadc", diagnostic_recipes=[recipe], addresses=["192.0.2.2"],
+                               interfaces=["wan1"], diagnostic_names=[addresses["nslookup"]],
+                               diagnostic_http_endpoints=[addresses["http_probe"]], adc_health_checks=["HC1"])
+                proxy.Proxy._authorize_tool("fortios_diagnostics", args, None, sect)
+
+    def test_fortios_recipes_are_authorized_only_on_fortios_when_adc_has_no_recipe(self):
+        # PROBE_RECIPES currently contains only ping and traceroute, both shared with FortiADC.
+        recipes = fortios_diagnostics.RECIPES | fortios_diagnostics.PROBE_RECIPES
+        adc_recipes = fortios_diagnostics.ADC_RECIPES
+        for recipe in sorted(recipes):
+            args = {"recipe": recipe, "address": "192.0.2.2", "interface": "wan1"}
+            if recipe == fortios_diagnostics.SPEEDTEST:
+                args.update(source_address="192.0.2.3", destination_port=5201)
+            inventory = dict(diagnostic_recipes=[recipe], addresses=["192.0.2.2", "192.0.2.3"],
+                             interfaces=["wan1"], flow_ports=["5201"])
+            with self.subTest(platform="fortinet", recipe=recipe):
+                proxy.Proxy._authorize_tool("fortios_diagnostics", args, None, section(**inventory))
+            if recipe not in adc_recipes:
+                with self.subTest(platform="fortiadc", recipe=recipe):
+                    self.assertEqual(refusal("fortios_diagnostics", args, section(platform="fortiadc", **inventory)),
+                                     {"field": "platform"})
 
 
 class FortiADCRequestTest(unittest.TestCase):

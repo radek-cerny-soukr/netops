@@ -3,6 +3,7 @@ import os
 import stat
 import subprocess
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -342,6 +343,7 @@ if "-O" in args:
     event = "close"
 elif "ControlMaster=yes" in args:
     assert "StrictHostKeyChecking=yes" in args and "ControlPersist=10" in args
+    assert "ServerAliveInterval=15" in args and "ServerAliveCountMax=13" in args
     pin = next(entry.split("=", 1)[1] for entry in args if entry.startswith("UserKnownHostsFile="))
     assert Path(pin).read_text().strip() == {HOST_KEY_LINE!r}
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as master:
@@ -703,6 +705,7 @@ def test_command_session_exit_uses_remaining_read_budget(monkeypatch):
     def capture(args, _limit, *, timeout, cancelled, **_):
         assert "-O" in args
         timeouts.append((timeout, cancelled))
+        return subprocess.CompletedProcess(args, 0)
 
     monkeypatch.setattr(ssh, "_run_capped", capture)
     with ssh.command_session(remaining=lambda: 0.05, cancelled=cancelled) as session:
@@ -711,6 +714,59 @@ def test_command_session_exit_uses_remaining_read_budget(monkeypatch):
             control.bind(str(session.socket))
     assert timeouts == [(0.05, cancelled)]
     assert not session.socket.parent.exists()
+
+
+def test_command_session_checks_only_a_socket_with_time_for_a_slow_master(monkeypatch):
+    import socket
+    from netops_core import ssh
+
+    checks = []
+
+    def control(args, _limit, *, timeout, **_kwargs):
+        command = args[args.index("-O") + 1]
+        if command == "check":
+            checks.append(timeout)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(ssh, "_run_capped", control)
+    with ssh.command_session() as session:
+        assert not session.connected
+        session.socket.touch()
+        assert not session.connected and not checks
+        session.socket.unlink()
+        with socket.socket(socket.AF_UNIX) as master:
+            master.bind(str(session.socket))
+            assert session.connected
+        assert checks == [5]
+
+
+def test_abandoned_cleanup_exits_only_the_unlocked_workspace(tmp_path, monkeypatch):
+    import os
+    import socket
+    from netops_core import ssh
+
+    calls = []
+
+    def control(args, *_args, **_kwargs):
+        assert args[args.index("-O") + 1] == "exit"
+        path = Path(args[args.index("-S") + 1])
+        assert path.is_socket()
+        calls.append(path)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(ssh.tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(ssh, "_run_capped", control)
+    with ssh.command_session() as active, socket.socket(socket.AF_UNIX) as active_socket:
+        active_socket.bind(str(active.socket))
+        abandoned = tmp_path / (ssh.WORKSPACE_PREFIX + "abandoned")
+        abandoned.mkdir(mode=0o700)
+        os.close(ssh._claimed(abandoned))
+        abandoned_path = abandoned / active.socket.name
+        with socket.socket(socket.AF_UNIX) as lost_socket:
+            lost_socket.bind(str(abandoned_path))
+            ssh._abandoned_removed()
+        assert calls == [abandoned_path]
+        assert active.socket.is_socket() and not abandoned.exists()
 
 
 def test_open_ssh_does_not_contact_target_if_control_socket_disappears(monkeypatch):

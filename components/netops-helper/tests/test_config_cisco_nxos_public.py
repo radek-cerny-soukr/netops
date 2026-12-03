@@ -34,7 +34,8 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, config_cisco_ios, configuration, engine, server
+from netops_helper import audit as helper_audit, config_cisco_ios, config_cisco_projection, configuration, engine, server
+from netops_helper.config_buffers import ContentBuilder
 from netops_helper import config_cisco_nxos_adapter as adapter, config_cisco_ios_adapter, config_exos_adapter
 from netops_helper import config_arista_eos_adapter, config_cisco_xe_adapter
 from netops_helper import proxy as proxy_module
@@ -208,9 +209,11 @@ def sha(text):
 class Wire:
     """Stands in for core_ssh.run_command, the physical SSH exec backend; records every call."""
 
-    def __init__(self, version=VERSION, config=CONFIG.encode(), *, chunk=7, identity_rc=0, rc=0, stdout=b''):
+    def __init__(self, version=VERSION, config=CONFIG.encode(), *, chunk=7, identity_rc=0, rc=0, stdout=b'',
+                 command='show running-config'):
         self.version, self.config, self.chunk = version, config, chunk
         self.identity_rc, self.rc, self.stdout = identity_rc, rc, stdout
+        self.command = command
         self.calls = []
 
     def __call__(self, host, port, login, credential, host_key_line, command, *, legacy_ssh=None,
@@ -222,7 +225,7 @@ class Wire:
         if stdout_consumer is None:
             data = self.version if type(self.version) is bytes else self.version.encode()
             return core_ssh.Result(rc=self.identity_rc, stdout=data, said='', started_at='t0', finished_at='t1')
-        assert command == 'show running-config'
+        assert command == self.command
         for start in range(0, len(self.config), self.chunk):
             try:
                 stdout_consumer(self.config[start:start + self.chunk])
@@ -552,12 +555,100 @@ def test_proxy_refuses_platform_mismatch_before_ssh(env, target, platform):
     ({'include_defaults': True}, 'include_defaults'),
     ({'redaction': 'minimal'}, 'redaction'),
     ({'include_all': False}, 'include_all'),
-    ({'section': 'interface'}, 'section'),
+    ({'section': 'interface'}, 'include_all'),
+    ({'section': 'interface Ethernet1/3;show', 'include_all': False, 'include_defaults': True}, 'section'),
 ])
 def test_proxy_refuses_unsupported_options_before_ssh(env, options, field):
     error = _refused(_call(env, 'config_read', _b(**options)))
     assert error['data']['field'] == field
     assert env['wire'].calls == [] and env['paged'] == []
+
+
+def test_nxos_vlan_selection_includes_range_membership(env):
+    capture = (REAL / 'cisco_nxos' / 'nxos_config_9.3.12' / 'nexus9300v-running.out').read_bytes()
+    wire = _rewire(env, Wire(config=capture))
+    data = _page(_call(env, 'config_read', _b(section='vlan 10', include_all=False)))
+    assert data['section_matches'] == 2
+    assert data['untrusted_device_output'].splitlines() == ['vlan 1,10,20', 'vlan 10', '  name D10']
+    assert data['capture_complete'] is False
+    assert wire.commands() == ['show version', 'show running-config']
+
+
+def test_nxos_projection_retains_opaque_children_and_stops_at_hidden_header(env):
+    # Derived from the synthetic NX-OS capture above: there is no separator between these stanzas.
+    stanza = ('interface Vlan10\n'
+              '  description Připojení\n'
+              '  ip router ospf 1 area 0.0.0.0\n'
+              '  no shutdown\n'
+              'key chain OSPF-KEYS\n'
+              '  key 1\n'
+              '  description unrelated\n')
+    wire = _rewire(env, Wire(config=('!Command: show running-config\n' + stanza).encode()))
+    args = _b(section='interface Vlan10', include_all=False, limit=44)
+    first = _page(_call(env, 'config_read', args))
+    pages, text = _pages(env, first, args, 44)
+    assert len(pages) > 1
+    assert first['configuration_complete'] is False
+    assert first['unverified_count'] == 5
+    assert text.splitlines() == ['interface Vlan10', ' ' + M, ' ' + M, '  no shutdown']
+    assert wire.commands() == ['show version', 'show running-config']
+
+
+def test_projection_does_not_attach_lines_after_a_top_level_marker():
+    # Synthetic redacted stream. Exercise the boundary independently of the transport's redactor.
+    data = f'interface Ethernet1/1\n  no shutdown\n{M}\n  description unrelated\n'.encode()
+    builder = ContentBuilder(len(data))
+    builder.add(data)
+    selected, matches = config_cisco_projection.select(builder.finish(), 'cisco_nxos', 'interface', ())
+    assert matches == 1
+    assert b''.join(selected.chunks) == b'interface Ethernet1/1\n  no shutdown\n'
+
+
+def test_nxos_projection_cannot_be_compared_or_approved(env):
+    _inventory(env['helper'], b_access=('read', 'compare'))
+    args = _b(section='interface Vlan10', include_all=False)
+    auth = _engine_auth(env, section=args['section'], include_all=False)
+    data = _page(_call(env, 'config_read', args))
+    snapshot = data['snapshot_id']
+    with pytest.raises(engine.SnapshotIncomparable, match=configuration.INCOMPARABLE):
+        engine.config_diff(auth, 'cisco_nxos', snapshot, snapshot)
+    with pytest.raises(configuration.ConfigurationBaselineError, match='projections cannot be approved'):
+        configuration.approve_baseline(auth, snapshot, args['section'], data['content_sha256'], platform='cisco_nxos')
+    with pytest.raises(ValueError, match=configuration.INCOMPARABLE):
+        engine._ios_capture(auth, args['section'], False, '', 0, 100, 'full', False,
+                            (None, 0, None, None), 'cisco_nxos', comparison_view='startup')
+    assert env['wire'].commands() == ['show version', 'show running-config']
+
+
+@pytest.mark.parametrize('bad_frame', [False, True])
+def test_nxos_named_ethernet_defaults_from_real_capture(env, bad_frame):
+    # Extract the recorded command response verbatim from the multi-command capture.
+    fixtures = Path(__file__).resolve().parents[2] / 'netops-auditor/tests/fixtures/cisco-nxos-taxonomy'
+    excerpt = (fixtures / 'nexus9000v-9.3.12/show-running-config-all-excerpts.txt').read_bytes()
+    command = 'show running-config interface Ethernet1/3 all'
+    start = b'!Command: ' + command.encode()
+    capture = start + excerpt.split(start, 1)[1].split(b'\n# show interface', 1)[0] + b'\n'
+    if bad_frame:
+        capture = capture.replace(start, b'!Command: show running-config', 1)
+    wire = _rewire(env, Wire(config=capture, command=command))
+    args = _b(section='interface Ethernet1/3', include_all=False, include_defaults=True, limit=44)
+    result = _call(env, 'config_read', args)
+    if bad_frame:
+        assert 'stream-incomplete' in json.dumps(result)
+        assert not configuration._SNAPSHOTS
+    else:
+        data = _page(result)
+        assert data['include_defaults'] is True
+        assert data['capture_complete'] is False
+        assert data['section_matches'] == 1
+        pages, text = _pages(env, data, args, 44)
+        assert len(pages) > 1
+        assert all(page['snapshot_id'] == data['snapshot_id'] and page['include_defaults'] for page in pages)
+        assert '  switchport mode access\n' in text
+        assert '  switchport access vlan 1\n' in text
+        assert '  no shutdown\n' in text
+        assert '!Time' not in text
+    assert wire.commands() == ['show version', command]
 
 
 def test_proxy_refuses_config_diff_without_compare_and_forwards_it_with_compare(env):
@@ -578,7 +669,7 @@ def test_proxy_refuses_config_diff_without_compare_and_forwards_it_with_compare(
 def test_engine_refuses_options_access_and_platform_before_ssh(env):
     auth = _engine_auth(env)
     for options in ({'include_defaults': True}, {'redaction': 'minimal'}, {'include_all': False},
-                    {'section': 'interface', 'include_all': False}):
+                    {'section': 'interfaces', 'include_all': False}):
         with pytest.raises(ValueError, match='config_platform_not_supported'):
             _read(auth, **options)
     for platform in ('fortinet', 'cisco_ios', 'cisco_xe', 'arista_eos', 'extreme_exos'):

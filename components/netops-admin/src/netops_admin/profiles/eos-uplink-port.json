@@ -1,0 +1,45 @@
+{
+  "platform": "eos",
+  "table": "uplink-port",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "cEOSLab", "version": "4.36.1F", "date": "2026-12-02", "operations": ["apply", "undo"]}
+  ],
+  "versions": [
+    "4.36.1F"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^(?:Ethernet[1-9][0-9]{0,2}(?:/[1-9][0-9]{0,2}){0,2}|Port-Channel[1-9][0-9]{0,5})$",
+  "protected_keys": [],
+  "attributes": {
+    "description": {
+      "type": "text",
+      "max_length": 240,
+      "pattern": "^[^\\s?](?:[^?\\x00-\\x1f\\x7f-\\x9f]{0,238}[^\\s?])?$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "admin-state": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^(enabled|disabled)$",
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "required_on_create": false,
+      "default": "enabled",
+      "undo_to_default": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "EOS timed configuration safeguard and a scoped inverse from running-config. shutdown / no shutdown and description of a trunk, port-channel member or Port-Channel with endpoint_impact naming the port; refused when the port carries the SSH management path (a VLAN of it, or for a routed Port-Channel the live route to an SSH peer). The check account reads show interfaces N status and description."
+}

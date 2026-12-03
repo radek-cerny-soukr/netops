@@ -1,0 +1,4 @@
+                 NTP Client
+Version   Enabled        Interval    Last Update Time                   Synchronized To
+-----------------------------------------------------------------------------------------------------------
+4         True           10          Thu Jul 18 08:32:59 2019 EDT       192.0.2.1 (Stratum:2)

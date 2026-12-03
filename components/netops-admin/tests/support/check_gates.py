@@ -24,6 +24,8 @@ PLANNING_FROM = {"netops_auditor": frozenset(("l1_fortios", "l1_exos")), "import
 EXECUTION_MODULES = PLANNING_MODULES | frozenset(("datetime", "fcntl", "os", "secrets", "stat", "time"))
 INPUTS = {"netops_core.inputs": frozenset(("InputError", "read_regular"))}
 VALIDATION = {"netops_core.validation": frozenset(("unprintable_character",))}
+ACLI_ERROR = {"netops_core.session": frozenset(("SessionError",))}
+FABRIC_CONFIG = {"netops_core.fabric_engine_config": frozenset(("Context", "Snapshot"))}
 FILE_RULES = {
     # The FortiOS input boundary accepts text only. Decode URL parameter names without URL access
     # and use the existing local logging configuration for safe unknown table names.
@@ -37,17 +39,22 @@ FILE_RULES = {
     "fortios_secrets.py": (PLANNING_MODULES | {"hmac"}, {}),
     # the create and the removal of an object with a secret are operations of their own
     # (change id, journal times) on the held access of execute
-    "secret_object.py": (EXECUTION_MODULES, {}),
+    "secret_object.py": (EXECUTION_MODULES | {"hmac"}, {}),
     "__init__.py": (PLANNING_MODULES, {"netops": frozenset(("__version__",))}),
     "access.py": (
         EXECUTION_MODULES | {"errno"},
         {
             **VALIDATION,
             "contextlib": frozenset(("ExitStack", "contextmanager", "nullcontext")),
-            "netops_core": frozenset(("hostkey", "platforms", "prompt", "session", "ssh", "vault", "schema", "fortios")),
+            "logging": frozenset(("getLogger",)),
+            "netops_core": frozenset(("fabric_engine_ssh", "hostkey", "platforms", "prompt", "session", "ssh", "vault",
+                                      "schema", "fortios")),
+            "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH",)),
+            "netops_core.vault": frozenset(("Credential",)),
             # the validated FortiADC audit read of the Auditor's live collector
             "netops_auditor": frozenset(("collect", "fortiadc_audit")),
-            "socket": frozenset(("SOCK_STREAM", "getaddrinfo")),
+            # A FortiADC reboot polls the configured SSH port before a pinned login.
+            "socket": frozenset(("SOCK_STREAM", "create_connection", "getaddrinfo")),
         },
     ),
     # The Admin audit projection reads its private configuration and audit file under a shared lock.
@@ -83,7 +90,9 @@ FILE_RULES = {
         "netops_core": frozenset(("hostkey", "session", "ssh", "tested", "vault")),
     }),
     "notify.py": (EXECUTION_MODULES | {"ssl", "urllib.error", "urllib.request", "subprocess"}, {**INPUTS, **VALIDATION}),
-    "execute.py": (EXECUTION_MODULES, {"contextlib": frozenset(("ExitStack", "contextmanager")),
+    "execute.py": (EXECUTION_MODULES, {**ACLI_ERROR,
+                                    "contextlib": frozenset(("ExitStack", "contextmanager")),
+                                    "netops_core": frozenset(("fabric_engine",)),
                                     "netops_core.target_lock": frozenset(("target_lock", "TargetBusy", "TargetLockError"))}),
     "enrollment.py": (EXECUTION_MODULES, {}),
     "exec_fortios.py": (EXECUTION_MODULES, {}),
@@ -93,6 +102,12 @@ FILE_RULES = {
     "exec_junos.py": (EXECUTION_MODULES, {"netops_core.port_protection": frozenset(("vlan_identifier",))}),
     "exec_fortiadc.py": (EXECUTION_MODULES, {"netops_core": frozenset(("prompt",))}),
     "exec_ruckus.py": (EXECUTION_MODULES, {}),
+    # Operator-only Ruckus restore and upgrade preflight: reads the local backup and image files it names and waits
+    # for the return of every AP on the held access
+    # and writes the start and the outcome of a restore to the Admin audit under its own change ID
+    "ruckus_maintenance.py": (EXECUTION_MODULES, {"uuid": frozenset(("uuid4",))}),
+    # E23: the SNMPv2 communities are bound to a plan by their HMAC tag (key of the Admin state directory)
+    "ruckus_management_profiles.py": (PLANNING_MODULES | {"hmac"}, {}),
     "exec_nxos.py": (EXECUTION_MODULES, {}),
     # Direct pool-member operations poll HA synchronization with a bounded delay.
     "fortiadc.py": (PLANNING_MODULES, {"netops_core": frozenset(("prompt",)),
@@ -117,12 +132,24 @@ FILE_RULES = {
     }),
     # the FortiADC rules and their snapshot context
     "audit_gate.py": (PLANNING_MODULES, {"netops_auditor": frozenset(("checks_exos", "checks_fortiadc", "checks_fortios",
+                                                                      "checks_fabric_engine", "l1_fabric_engine",
                                                                       "management")),
+                                         "netops_auditor.platforms": frozenset(("AuditContext",)),
                                          "netops_auditor.engine": frozenset(("EVALUATED", "NOT_EVALUATED", "SECTION_MISSING", "evaluate", "load_catalog")),
                                          "netops_auditor.state": frozenset(("evaluation_complete",))}),
-    "mcp_server.py": (EXECUTION_MODULES | frozenset(("functools", "threading", "typing")),
-                      {"fastmcp": frozenset(("FastMCP",)), "fastmcp.exceptions": frozenset(("ToolError",))}),
-    "state.py": (EXECUTION_MODULES | {"math", "subprocess"}, dict(INPUTS, **{"contextlib": frozenset(("contextmanager",))})),
+    # Submission validation and request fingerprints stay on the MCP boundary.
+    "mcp_server.py": (EXECUTION_MODULES | {"functools", "threading", "typing"}, {
+        "fastmcp": frozenset(("FastMCP",)),
+        "fastmcp.exceptions": frozenset(("ToolError",)),
+        "hmac": frozenset(("compare_digest", "digest")),
+        "inspect": frozenset(("signature",)),
+        "jsonschema": frozenset(("ValidationError", "validate")),
+    }),
+    "state.py": (EXECUTION_MODULES | {"math", "subprocess"}, {
+        **INPUTS,
+        "contextlib": frozenset(("contextmanager",)),
+        "logging": frozenset(("getLogger",)),
+    }),
     "audit.py": (EXECUTION_MODULES | {"math"}, INPUTS),
     "config.py": (EXECUTION_MODULES, dict(INPUTS, **{
         **VALIDATION,
@@ -148,6 +175,122 @@ FILE_RULES = {
     }),
 }
 PATH_RULES = {
+    # Fabric Engine backup opens pinned read channels. Restore planning only validates a local configuration path.
+    "src/netops_admin/backup_fabric_engine.py": (PLANNING_MODULES, {
+        "datetime": frozenset(("datetime", "timezone")),
+        "netops.redaction": frozenset(("redact",)),
+        "netops_core": frozenset(("fabric_engine", "fabric_engine_config", "fabric_engine_ssh", "hostkey", "session", "ssh")),
+        "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH", "SftpError", "read_fabric_engine_configuration")),
+    }),
+    "src/netops_admin/fabric_engine_restore.py": (PLANNING_MODULES | {"difflib"}, {
+        "collections.abc": frozenset(("Callable",)),
+        "hmac": frozenset(("compare_digest",)),
+        "netops.files": frozenset(("write_private",)),
+        "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH",)),
+    }),
+    # Execution uses the injected ACLI session. Planners admit parser types and constants only.
+    "src/netops_admin/exec_fabric_engine.py": (PLANNING_MODULES | {"time"}, {
+        **ACLI_ERROR,
+        "netops_core": frozenset(("fabric_engine",)),
+        "netops_core.fabric_engine_ssh": frozenset(("Prompt", "Result")),
+        "typing": frozenset(("Protocol",)),
+    }),
+    "src/netops_admin/fabric_engine_admin.py": (PLANNING_MODULES, {
+        **ACLI_ERROR,
+        "collections": frozenset(("Counter",)),
+        "netops_core": frozenset(("fabric_engine_config",)),
+        "os": frozenset(("environ",)),
+        "secrets": frozenset(("token_hex",)),
+    }),
+    "src/netops_admin/fabric_engine_enrollment.py": (PLANNING_MODULES, {
+        **ACLI_ERROR,
+        "netops_core": frozenset(("fabric_engine",)),
+    }),
+    "src/netops_admin/fabric_engine_execution.py": (PLANNING_MODULES, {
+        **ACLI_ERROR,
+        "netops_core.fabric_engine_ssh": frozenset(("Result",)),
+        "typing": frozenset(("Protocol",)),
+    }),
+    "src/netops_admin/fabric_engine_accounts.py": (PLANNING_MODULES, {
+        "netops_core": frozenset(("fabric_engine",)),
+        "netops_core.fabric_engine_ssh": frozenset(("Result",)),
+        "typing": frozenset(("ClassVar", "Protocol")),
+    }),
+    "src/netops_admin/fabric_engine_fabric.py": (PLANNING_MODULES, {
+        **FABRIC_CONFIG,
+        "collections": frozenset(("Counter",)),
+        "typing": frozenset(("Literal",)),
+    }),
+    "src/netops_admin/fabric_engine_l2.py": (PLANNING_MODULES, {
+        **FABRIC_CONFIG,
+        "netops_core.port_protection": frozenset(("FABRIC_ENGINE_PORT",)),
+    }),
+    "src/netops_admin/fabric_engine_l3.py": (PLANNING_MODULES, FABRIC_CONFIG),
+    "src/netops_admin/fabric_engine_pair.py": (PLANNING_MODULES, {
+        **ACLI_ERROR,
+        "collections": frozenset(("Counter",)),
+        "contextlib": frozenset(("ExitStack", "contextmanager")),
+        "netops_core.fabric_engine_config": frozenset(("Context",)),
+    }),
+    "src/netops_admin/fabric_engine_save.py": (PLANNING_MODULES, {
+        **ACLI_ERROR,
+        "difflib": frozenset(("SequenceMatcher",)),
+        "netops_core": frozenset(("fabric_engine_config",)),
+    }),
+    "src/netops_admin/fabric_engine_services.py": (PLANNING_MODULES, {
+        "netops_core.fabric_engine_config": frozenset(("Snapshot",)),
+    }),
+    # Cisco planners parse exact thresholds, cache profile dispatch and check protected selectors.
+    "src/netops_admin/cisco_l2_guard.py": (PLANNING_MODULES, {"decimal": frozenset(("Decimal",))}),
+    "src/netops_admin/cisco_routing.py": (PLANNING_MODULES, {"functools": frozenset(("lru_cache",))}),
+    "src/netops_admin/cisco_snmp_vacm.py": (PLANNING_MODULES, {"collections": frozenset(("Counter",))}),
+    "src/netops_admin/cisco_port_settings.py": (PLANNING_MODULES, {
+        "netops_core.port_protection": frozenset(("port_protected",)),
+    }),
+    "src/netops_admin/cisco_forwarding_guard.py": (PLANNING_MODULES, {
+        "netops_core.port_protection": frozenset(("port_protected",)),
+    }),
+    "src/netops_admin/eos_identity.py": (PLANNING_MODULES, {
+        "base64": frozenset(("b64decode",)), "hmac": frozenset(("compare_digest",)),
+    }),
+    "src/netops_admin/eos_maintenance.py": (PLANNING_MODULES, {"math": frozenset(("isfinite",))}),
+    "src/netops_admin/eos_snmp_user.py": (PLANNING_MODULES, {"hmac": frozenset(("compare_digest",))}),
+    "src/netops_admin/ruckus_users.py": (PLANNING_MODULES, {"hmac": frozenset(("new",))}),
+    # Junos checks public-key encoding and VLAN selectors without opening a transport.
+    "src/netops_admin/junos_management_profiles.py": (PLANNING_MODULES | {"base64", "binascii"}, {}),
+    "src/netops_admin/junos_platform_profiles.py": (PLANNING_MODULES, {
+        "netops_core.port_protection": frozenset(("vlan_identifier",)),
+    }),
+    # Junos AAA seals the encrypted state for undo and binds its identity to the journal.
+    "src/netops_admin/junos_aaa.py": (PLANNING_MODULES | {"hmac"}, {
+        "cryptography.exceptions": frozenset(("InvalidTag",)),
+        "cryptography.hazmat.primitives.ciphers.aead": frozenset(("AESGCM",)),
+        "os": frozenset(("urandom",)),
+        "types": frozenset(("SimpleNamespace",)),
+    }),
+    # The FortiADC scope binds the preview evidence without adding a device transport.
+    "src/netops_admin/fortiadc_admin_session_scope.py": (PLANNING_MODULES, {
+        "collections": frozenset(("Counter",)),
+        "hmac": frozenset(("digest",)),
+    }),
+    # Maintenance reads local backup proof and parses disk usage and UTC timestamps.
+    "src/netops_admin/fortiadc_maintenance.py": (PLANNING_MODULES | {"time"}, {
+        **INPUTS,
+        "datetime": frozenset(("datetime",)),
+        "decimal": frozenset(("Decimal",)),
+    }),
+    # Only the FortiADC account lifecycle uses the bounded SNMPv3 discovery and GET probes.
+    "src/netops_admin/fortiadc_snmp.py": (PLANNING_MODULES | {"asyncio"}, {
+        "concurrent.futures": frozenset(("ThreadPoolExecutor",)),
+        "pysnmp.entity.rfc3413.cmdgen": frozenset(("GetCommandGenerator",)),
+        "pysnmp.hlapi.v3arch.asyncio": frozenset((
+            "ContextData", "ObjectIdentity", "ObjectType", "SnmpEngine", "UdpTransportTarget", "UsmUserData",
+            "USM_AUTH_HMAC192_SHA256", "USM_PRIV_CFB128_AES", "get_cmd",
+        )),
+        "pysnmp.hlapi.v3arch.asyncio.lcd": frozenset(("CommandGeneratorLcdConfigurator",)),
+        "pysnmp.proto": frozenset(("errind",)),
+        "pysnmp.proto.rfc1902": frozenset(("TimeTicks",)),
+    }),
     # The changeset CLI reads a bounded local document. The coordinator copies status and assigns run IDs.
     # Only the journal uses filesystem primitives, for durable aggregate records and the ID lock.
     "src/netops_admin/changeset/cli.py": (PLANNING_MODULES, INPUTS),
@@ -158,10 +301,47 @@ PATH_RULES = {
     "src/netops_admin/fortios_ntp.py": (PLANNING_MODULES | {"datetime"}, {
         "zoneinfo": frozenset(("ZoneInfo",)),
     }),
+    "src/netops_admin/fortios_path_profiles.py": (PLANNING_MODULES | {"copy"}, {}),
+    # Runtime verification interprets device timestamps and rebuilds the request from a stored plan.
+    "src/netops_admin/fortios_scoped_actions.py": (PLANNING_MODULES, {
+        "datetime": frozenset(("datetime",)),
+        "types": frozenset(("SimpleNamespace",)),
+        "zoneinfo": frozenset(("ZoneInfo", "ZoneInfoNotFoundError")),
+    }),
     "src/netops_admin/fortios.py": (PLANNING_MODULES, {"hmac": frozenset(("digest",))}),
     "src/netops_admin/fortios_tab_admin.py": (PLANNING_MODULES, {"datetime": frozenset(("datetime",))}),
+    "src/netops_admin/fortios_tab_snmp.py": (PLANNING_MODULES, {
+        "netops_auditor.l1_fortios": frozenset(("Attr", "Node")),
+    }),
+    "src/netops_admin/fortios_tab_webfilter.py": (PLANNING_MODULES, {
+        "fnmatch": frozenset(("fnmatchcase",)),
+    }),
+    "src/netops_admin/fortios_write_scope.py": (PLANNING_MODULES, {
+        "netops_core": frozenset(("fortios",)),
+    }),
+    # FortiOS maintenance validates local backup proof and uses the existing device access.
+    "src/netops_admin/fortios_maintenance.py": (PLANNING_MODULES | {"os", "stat", "time"}, {
+        **VALIDATION,
+        "contextlib": frozenset(("ExitStack", "contextmanager")),
+        "datetime": frozenset(("datetime", "timezone")),
+        "netops_core.session": frozenset(("SessionError",)),
+        "uuid": frozenset(("uuid4",)),
+    }),
     # Profile evidence validates calendar dates without reading external state.
     "src/netops_admin/profiles.py": (PLANNING_MODULES | {"datetime"}, {}),
+    # EXOS tags use HMAC. Restore and maintenance compare approved hashes; only maintenance checks console proof
+    # against UTC. Restore shares the saved-file name validator with backup, without gaining SFTP access.
+    "src/netops_admin/exos_secrets.py": (PLANNING_MODULES, {"hmac": frozenset(("new",))}),
+    "src/netops_admin/exos_save.py": (PLANNING_MODULES, {
+        "netops_core.exos_config": frozenset(("comparison_command", "difference_lines")),
+    }),
+    "src/netops_admin/exos_restore.py": (PLANNING_MODULES, {
+        "hmac": frozenset(("compare_digest",)),
+        "netops_core.sftp": frozenset(("EXOS_CONFIG_FILE",)),
+    }),
+    "src/netops_admin/exos_maintenance.py": (PLANNING_MODULES | {"datetime"}, {
+        "hmac": frozenset(("compare_digest",)),
+    }),
     # ACL planning shares the policy limits. Only the execution adapter can transfer policy files.
     "src/netops_admin/exos_acl.py": (PLANNING_MODULES | {"base64", "binascii"}, {
         "netops_core.sftp": frozenset(("EXOS_POLICY_MAX_BYTES", "EXOS_POLICY_NAME")),
@@ -183,7 +363,7 @@ PATH_RULES = {
     # The Fortinet dialog frames commands on the Core PTY supplied by access.py.
     "src/netops_admin/fortinet_cli.py": (PLANNING_MODULES, {
         "time": frozenset(("monotonic",)),
-        "netops_core.session": frozenset(("FORTINET_COMMAND_MAX_BYTES", "SessionError", "_FORTINET_REFUSAL",
+        "netops_core.session": frozenset(("FORTINET_COMMAND_MAX_BYTES", "SessionError", "_FORTINET_CONTEXT", "_FORTINET_REFUSAL",
                                          "_FortinetOutput", "_fortinet_prompt")),
     }),
     # Operator-only EOS export uses the pinned SSH client and the shared private archive helpers.
@@ -210,7 +390,7 @@ PATH_RULES = {
 }
 FORBIDDEN_NAMES = frozenset(("eval", "exec", "compile", "__import__", "breakpoint"))
 FORBIDDEN_ATTRIBUTES = frozenset(("system", "popen", "spawnv", "spawnve", "execv", "execve", "fork"))
-PLATFORMS = frozenset(("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus"))
+PLATFORMS = frozenset(("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine"))
 
 
 DOCUMENTATION_NETWORKS = (

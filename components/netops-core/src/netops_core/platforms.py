@@ -5,6 +5,7 @@ import re
 PLATFORMS = (
     "fortios",
     "exos",
+    "fabric_engine",
     "linux",
     "cisco_ios",
     "cisco_xe",
@@ -19,6 +20,10 @@ ALIASES = {
     "fortinet": "fortios",
     "extreme_exos": "exos",
     "extreme_switch_engine": "exos",
+    "extreme_fabric_engine": "fabric_engine",
+    "fabric engine": "fabric_engine",
+    "voss": "fabric_engine",
+    "vsp": "fabric_engine",
 }
 
 
@@ -66,9 +71,16 @@ def version_record(status_output):
 
 def require_identity(platform, status_output) -> str:
     selected = normalize(platform)
+    if selected == "fabric_engine":
+        from .fabric_engine import identity
+
+        if identity(status_output) is None:
+            raise PlatformError("the device did not return one Fabric Engine SysDescr record")
+        return selected
     if selected not in PRODUCT_HARDWARE:
         raise PlatformError(
-            "product identity can be checked only for %s, got %r" % (", ".join(PRODUCT_HARDWARE), selected)
+            "product identity can be checked only for %s, got %r"
+            % (", ".join((*PRODUCT_HARDWARE, "fabric_engine")), selected)
         )
     try:
         hardware = version_record(status_output)[0]

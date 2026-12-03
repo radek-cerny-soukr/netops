@@ -12,6 +12,7 @@ import ipaddress
 import re
 
 from .errors import Rejected
+from .junos_profile_leaves import Leaf, Object, require_impact
 
 ZONE = "security-zone"
 ADDRESS = "address-book-address"
@@ -20,7 +21,15 @@ POLICY = "security-policy"
 NAT_SOURCE = "nat-source-rule"
 NAT_POOL = "nat-destination-pool"
 NAT_DESTINATION = "nat-destination-rule"
-TABLES = (ZONE, ADDRESS, ADDRESS_SET, POLICY, NAT_SOURCE, NAT_POOL, NAT_DESTINATION)
+VPN = "ipsec-vpn"
+FAILOVER = "chassis-cluster-failover"
+TABLES = (ZONE, ADDRESS, ADDRESS_SET, POLICY, NAT_SOURCE, NAT_POOL, NAT_DESTINATION, VPN)
+VPN_OBJECT = Object("security ipsec vpn %s", {
+    "establish-tunnels": Leaf("establish-tunnels", r"(?:immediately|on-traffic)"),
+    "df-bit": Leaf("df-bit", r"(?:clear|copy|set)"),
+}, preserve=("bind-interface", "ike gateway", "ike ipsec-policy", "traffic-selector",
+             "description", "tunnel-mtu", "vpn-monitor", "ike proxy-identity", "apply-groups",
+             "apply-groups-except"))
 LIST_ATTRIBUTES = {"interfaces", "host-inbound-services", "addresses", "source-addresses",
                    "destination-addresses", "applications"}
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}"
@@ -86,7 +95,7 @@ def split_key(table, key):
         return parts
     if table in (NAT_SOURCE, NAT_DESTINATION) and len(parts) == 2 and all(re.fullmatch(NAME, part) for part in parts):
         return parts
-    if table in (ZONE, ADDRESS, ADDRESS_SET, NAT_POOL) and len(parts) == 1 and re.fullmatch(NAME, key):
+    if table in (ZONE, ADDRESS, ADDRESS_SET, NAT_POOL, VPN) and len(parts) == 1 and re.fullmatch(NAME, key):
         return parts
     raise Rejected(["the key does not name a %s (policy FROM@TO@POLICY, NAT RULESET@RULE)" % table])
 
@@ -288,6 +297,8 @@ def _pool_entries(snapshot, found):
 
 
 def entries(snapshot, table):
+    if table == VPN:
+        return VPN_OBJECT.entries(snapshot.lines)
     if table == ZONE:
         return _zone_entries(snapshot, {})
     if table in (ADDRESS, ADDRESS_SET):
@@ -332,6 +343,8 @@ def nat_order_matches(snapshot, plan, expect):
 
 
 def own_lines(snapshot, table, key):
+    if table == VPN:
+        return VPN_OBJECT.own(snapshot.lines, key)
     result = set()
     parts = key.split("@")
     if table == ZONE:
@@ -375,6 +388,8 @@ def _delta(path, old, new, lines):
 
 
 def render(snapshot, table, key, before, after, restore=None):
+    if table == VPN:
+        return VPN_OBJECT.edits(key, before, after)
     before_state = before or {}
     parts = key.split("@")
     lines = []
@@ -484,14 +499,16 @@ def _references(snapshot, name, skip):
                 ("security policies", "security address-book", "security nat")) and word.search(line)]
 
 
-def _foreign(snapshot):
+def _foreign(snapshot, *, verified_group_rows=()):
     for line in snapshot.lines:
+        if line in verified_group_rows:
+            continue
         words = line.split()
         if words[0] == "set" and words[1:2] == ["groups"] and len(words) > 4 and words[3] == "security":
             return True
         if words[0] != "set" and words[1:2] == ["security"] and len(words) == 2:
             return True
-        if words[1:2] == ["security"] and "apply-groups" in words:
+        if words[1:2] == ["security"] and ({"apply-groups", "apply-groups-except"} & set(words)):
             return True
     return False
 
@@ -504,12 +521,14 @@ def _supported(found, name, what):
 
 def prechecks(snapshot, table, key, before, after, protected, impact, undo):
     split_key(table, key)
-    if _foreign(snapshot):
-        reject("inherited, inactive or protected security configuration needs a separate change")
     protected = protected or {}
+    if table != VPN and _foreign(snapshot):
+        reject("inherited, inactive or protected security configuration needs a separate change")
     guarded = {name.casefold() for name in protected.get(table, ())}
     if key.casefold() in guarded or key.split("@")[-1].casefold() in guarded:
         raise Rejected(["the SRX object %s is protected" % key], reason_codes=["port_protected"])
+    if table == VPN:
+        return vpn_prechecks(snapshot, key, before, after, protected, impact, undo)
     own = own_lines(snapshot, table, key)
     if table == ZONE:
         _zone_checks(snapshot, key, before, after, protected)
@@ -641,3 +660,77 @@ def _nat_checks(snapshot, table, key, before, after):
                 reject("the NAT rule-set %s is shared with rule %s; its zones cannot differ" % (ruleset, other))
     if table == NAT_DESTINATION:
         _supported(entries(snapshot, NAT_POOL), after["pool"], "destination pool")
+
+
+def tunnel_binding(snapshot, key):
+    """Resolve an explicit binding or one exact binding from a single applied group."""
+    path = VPN_OBJECT.path(key)
+    prefix = "set " + path + " bind-interface "
+    interfaces = [row[len(prefix):] for row in snapshot.lines if row.startswith(prefix)]
+    group_binding = re.compile(r"set groups (" + NAME + r") " + re.escape(path) + r" bind-interface (st0\.[0-9]+)")
+    parts = path.split()
+    parents = {"set", *("set " + " ".join(parts[:end]) for end in range(1, len(parts) + 1))}
+    verified_rows = ()
+    for row in snapshot.lines:
+        match = group_binding.fullmatch(row)
+        if match is None:
+            continue
+        group, interface = match.groups()
+        applied = [line for line in snapshot.lines if line.removesuffix(f" apply-groups {group}") in parents
+                   and line.endswith(f" apply-groups {group}")]
+        declarations = [line for line in snapshot.lines if line.split()[1:3] == ["groups", group]]
+        if not applied:
+            continue
+        if group in ("re0", "re1") or len(applied) != 1 or declarations != [row]:
+            reject("the VPN binding group must define one unconditional binding", "junos_srx_scope")
+        interfaces.append(interface)
+        verified_rows = (row, applied[0])
+    if len(interfaces) != 1 or not re.fullmatch(r"st0\.[0-9]+", interfaces[0]):
+        reject("the VPN must already have exactly one st0 binding", "junos_srx_dependency")
+    return interfaces[0], verified_rows
+
+
+def tunnel_interface(snapshot, key):
+    return tunnel_binding(snapshot, key)[0]
+
+
+def vpn_prechecks(snapshot, key, before, after, protected, impact, undo):
+    from . import oneshot
+
+    interface, group_rows = tunnel_binding(snapshot, key)
+    if _foreign(snapshot, verified_group_rows=group_rows):
+        reject("inherited, inactive or protected security configuration needs a separate change")
+    VPN_OBJECT.guard_scope(snapshot, key, verified_group_application=group_rows[-1] if group_rows else None)
+    require_impact(key, impact, undo, required=True)
+    if oneshot.port_protected("junos", interface, (protected or {}).get("interface", ())):
+        reject("the tunnel interface is protected", "port_protected")
+    prefix = "set " + VPN_OBJECT.path(key) + " "
+    own = [row[len(prefix):] for row in snapshot.lines if row.startswith(prefix)]
+    for leaf in ("ike gateway", "ike ipsec-policy"):
+        values = [row[len(leaf) + 1:] for row in own if row.startswith(leaf + " ")]
+        if len(values) != 1 or not re.fullmatch(NAME, values[0]):
+            reject("the VPN must already have an st0 binding, IKE gateway and IPsec policy",
+                   "junos_srx_dependency")
+    if any(row.startswith("vpn-monitor ") for row in own) and (after or {}).get("establish-tunnels") != "immediately":
+        reject("a monitored VPN requires immediately established tunnels", "junos_srx_dependency")
+    return []
+
+
+def failover_target(key, changes):
+    from .junos_clear import ClearTarget
+
+    if not re.fullmatch(r"[1-9][0-9]{0,2}", key) or int(key) > 128:
+        reject("failover requires a data redundancy group from 1 through 128", "junos_srx_failover_scope")
+    if set(changes) != {"node"} or type(changes["node"]) is not int or changes["node"] not in (0, 1):
+        reject("failover requires node 0 or 1", "junos_srx_failover_scope")
+    node = changes["node"]
+    return ClearTarget(FAILOVER, key, f"show chassis cluster status redundancy-group {key} | no-more",
+                       f"request chassis cluster failover redundancy-group {key} node {node}", str(node))
+
+
+def predict_failover(target, baseline):
+    target_node = "node" + target.mode
+    if baseline["primary"] == target_node or baseline["manual"]:
+        reject("the target must be secondary and the group must have no manual failover override",
+               "junos_srx_failover_scope")
+    return dict(baseline, primary=target_node, failover_count=baseline["failover_count"] + 1, manual=True)

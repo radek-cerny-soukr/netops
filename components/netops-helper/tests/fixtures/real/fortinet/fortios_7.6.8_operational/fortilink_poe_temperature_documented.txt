@@ -1,0 +1,4 @@
+Managed Switch : S108EPTF00000000 0
+Unit Power Budget: 65.00W
+Unit Temperature: 50.00 Centigrade
+Interface   Status    State

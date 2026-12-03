@@ -24,7 +24,8 @@ from fake_fortios_tables import FakeFortiOSTables, FakeFortiOSTablesWebhook, Tab
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, Counter, install_clients
 from test_execute import make_runtime, request
 
-from netops_admin import (fortios_redact, access, engine, execute, fortios, fortios_tab_ipv6, fortios_tab_policy, fortios_tab_services,
+from netops_admin import fortios_tab_webfilter
+from netops_admin import (fortios_path_profiles, fortios_redact, access, engine, execute, fortios, fortios_tab_ipv6, fortios_tab_policy, fortios_tab_services,
                           fortios_tab_snmp, fortios_tab_users, fortios_tab_vpn, fortios_tab_wifi,
                           fortios_tables, profiles, readiness)
 from netops_admin.errors import Rejected, SnapshotRejected
@@ -123,8 +124,10 @@ def registered(monkeypatch):
         for name, module in (("fortios_tab_services", fortios_tab_services), ("fortios_tab_policy", fortios_tab_policy),
                              ("fortios_tab_ipv6", fortios_tab_ipv6)):
             monkeypatch.setattr(module, "TABLES", (tables or hooks())[name])
-        # the AF3/AF4 modules (1.0.14) stay out of the test registry
-        for module in (fortios_tab_vpn, fortios_tab_wifi, fortios_tab_users, fortios_tab_snmp):
+        # the AF3/AF4 modules (1.0.14), the SD-WAN tables and the URL filter entries (1.0.16) stay out of the test
+        # registry
+        for module in (fortios_tab_vpn, fortios_tab_wifi, fortios_tab_users, fortios_tab_snmp, fortios_path_profiles,
+                       fortios_tab_webfilter):
             monkeypatch.setattr(module, "TABLES", {})
         fortios_tables.reset()
 
@@ -266,7 +269,8 @@ def test_the_shipped_registry_lists_the_group_modules_and_tables():
     try:
         assert fortios_tables.MODULES == ("fortios_tab_services", "fortios_tab_policy", "fortios_tab_ipv6",
                                           "fortios_tab_vpn", "fortios_tab_wifi", "fortios_tab_users",
-                                          "fortios_tab_snmp", "fortios_tab_ntp", "fortios_tab_admin")
+                                          "fortios_tab_snmp", "fortios_tab_ntp", "fortios_tab_admin",
+                                          "fortios_path_profiles", "fortios_tab_webfilter")
         services = {DNS, SYSLOG, SERVER, RANGE}
         policy = {GROUP, "firewall schedule recurring", "firewall schedule onetime"}
         ipv6 = {"firewall address6", "firewall addrgrp6", ROUTE6}
@@ -277,9 +281,15 @@ def test_the_shipped_registry_lists_the_group_modules_and_tables():
         af34 = {"vpn ipsec phase1-interface", "wireless-controller vap", "user local", "user group",
                 "system snmp user"}
         ntp = {"system ntp", "system ntp/ntpserver"}
-        expected = services | policy | ipv6 | af34 | ntp
+        sdwan = {"system sdwan/members", "system sdwan/health-check", "system sdwan/service"}
+        # E15 (1.0.16): the SNMP agent; a local user in use and the agent take endpoint_impact
+        e15 = {"system snmp sysinfo", "system snmp community", "webfilter urlfilter/entries",
+               "system accprofile", "system api-user"}
+        wireless = {"wireless-controller wtp", "wireless-controller wtp-profile"}
+        expected = services | policy | ipv6 | af34 | ntp | sdwan | {"system sdwan"} | e15 | wireless
         assert fortios_tables.all_tables() == tuple(sorted(expected | {"system admin"}))
-        assert fortios_tables.impact_tables() == tuple(sorted((services | policy | ipv6 | {"user group"} | ntp) - {ROUTE6}))
+        assert fortios_tables.impact_tables() == tuple(sorted(
+            (services | policy | ipv6 | {"user group", "user local"} | ntp | sdwan | e15 | wireless) - {ROUTE6}))
         assert fortios_tables.PLANNED_TABLES == expected
         assert fortios_tables.hooks("firewall address") is None
     finally:
@@ -302,8 +312,9 @@ def test_the_registry_refuses_a_double_and_a_fortios_table():
 
 def test_registered_tables_are_known_to_the_shared_code(registered):
     ntp = {"system ntp", "system ntp/ntpserver"}
-    assert set(fortios_tables.all_tables()) == {DNS, SYSLOG, SERVER, RANGE, GROUP, ROUTE6, "system admin"} | ntp
-    assert set(fortios_tables.impact_tables()) == {DNS, SYSLOG, SERVER, RANGE} | ntp
+    management = {"system accprofile", "system api-user"}
+    assert set(fortios_tables.all_tables()) == {DNS, SYSLOG, SERVER, RANGE, GROUP, ROUTE6, "system admin"} | ntp | management
+    assert set(fortios_tables.impact_tables()) == {DNS, SYSLOG, SERVER, RANGE} | ntp | management
     assert fortios.NESTED[RANGE] == (SERVER, "ip-range") and fortios.IP_RANGE_TABLE == RANGE
     assert fortios.rest_path(GROUP) == "firewall.service/group" and fortios.rest_key(RANGE) == "id"
     assert fortios.webhook_permissions(SERVER)["netgrp"] == "read-write"

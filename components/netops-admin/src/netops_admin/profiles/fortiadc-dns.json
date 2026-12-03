@@ -1,0 +1,37 @@
+{
+  "platform": "fortiadc",
+  "table": "system dns",
+  "versions": [
+    "7.6.7 build0676"
+  ],
+  "exact_versions": true,
+  "table_scoped_key": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^dns$",
+  "protected_keys": [],
+  "attributes": {
+    "primary": {
+      "type": "ipv4-address",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "secondary": {
+      "type": "ipv4-address",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin verifies the result with a separate check account and uses a compensating inverse on failure.",
+  "measured": false,
+  "implicit_keys": true
+}

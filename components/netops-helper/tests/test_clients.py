@@ -528,16 +528,16 @@ def test_expected_sources_without_captures(history, profile):
         assert entries["mac"]["reason"] == "unsupported_platform"
 
 
-def test_fortigate_software_switch_source_has_no_physical_port_coverage(history):
+def test_fortigate_asic_bridge_is_unavailable_for_client_coverage(history):
     entry = fortigate("gateway", 10, serials=(), enabled=("system_status", "bridge_mac_table"))
     entry["helper"]["read_inventory"]["switches"] = ["internal"]
     history.configure(entry)
-    history.fortinet["diagnose netlink brctl name host internal"] = (
-        "Bridge internal host table\n"
-        "fdb: hash size=0, used=0, num=0, depth=0, gc_time=0, ageing_time=0, version_count=0\n"
-    )
-    capture(history, "mac")
+    body = FIXTURES / "real/fortinet/fortios_local_bridge_source/bridge_80f.out"
+    history.fortinet["diagnose netlink brctl name host internal"] = body.read_text()
+    unit, = capture(history, "mac")["devices"][0]["units"]
+    assert (unit["status"], unit["reason"], unit["row_count"]) == ("failed", "unsupported", 0)
+    assert unit["snapshot_id"]
     report = inventory(history)
-    assert report["status"] == "partial"
-    source = wiring(report)["mac"]
-    assert source["state"] == "missing" and "snapshot_id" in source
+    assert report["status"] == "partial" and report["clients"] == []
+    assert wiring(report)["mac"] == {"target": "gateway", "kind": "mac",
+                                       "state": "missing", "reason": "unsupported"}

@@ -1,6 +1,6 @@
 # NetOps release candidate testing kit
 
-Every pre-publication testing kit carries these instructions as `TESTING-KIT.md`. Their source is `release/TESTING-KIT.md` in the source tree, written with placeholders for the version and the checksums; the kit assembler copies that file into the kit and fills in the candidate version and the SHA-256 values of the kit. The `TESTING-KIT.md` of a kit is that filled-in copy and needs no editing. A kit without this file is not a testing kit.
+Every pre-publication testing kit carries these instructions as `TESTING-KIT.md`. The kit assembler fills in the candidate version from the source template in `release/TESTING-KIT.md`. The signed checksum list records the SHA-256 of the resulting file.
 
 The kit tests a release candidate prior to the maintainer's release signature. It is separate from the public release: it is signed with a TEST key, and its files must not be published or given to users as the release. Testers follow the quickstart of the candidate (`docs/quickstart-1.0.md`) and use these instructions only where the quickstart refers to the public GitHub release.
 
@@ -13,17 +13,45 @@ The kit tests a release candidate prior to the maintainer's release signature. I
 | `env.example` | Template of `.env`; `NETOPS_IMAGE` pins the candidate image index digest. |
 | `netops-<VERSION>-manifest.json` | Release manifest of the candidate: version, source commit, image index digest and the digest of each platform. |
 | `netops-<VERSION>-linux-amd64.cdx.json`, `netops-<VERSION>-linux-arm64.cdx.json`, `netops-<VERSION>-linux-amd64-grype.json`, `netops-<VERSION>-linux-arm64-grype.json`, `netops-<VERSION>-linux-amd64-gate.json`, `netops-<VERSION>-linux-arm64-gate.json`, `netops-<VERSION>-vulnerability-assessments.json` | SBOMs, scan reports, gate reports and vulnerability assessments of the candidate, as on the release page. Not needed for the installation. |
-| `netops-<VERSION>-SHA256SUMS` | Checksum list of the kit. It lists the 10 release files of the candidate above, not itself, `TESTING-KIT.md`, the TEST bundle or the TEST key; in the kit directory `sha256sum -c netops-<VERSION>-SHA256SUMS` prints 10 `OK` lines. The acceptance manifest and reports are added after the acceptance, so the published list is longer. |
+| `acceptance-*.json`, `netops-<VERSION>-acceptance-manifest.json` | Acceptance reports and manifest, included when available during assembly. A kit issued before acceptance can contain no reports. |
+| `netops-<VERSION>-SHA256SUMS` | Kit-specific checksum list covering the candidate assets, `TESTING-KIT.md` and every acceptance file included in the kit. Use the list and TEST bundle from the same kit. |
 | `netops-<VERSION>-SHA256SUMS.test-sigstore.json` | TEST signature bundle of the checksum list. Its name differs from the release bundle `netops-<VERSION>-SHA256SUMS.sigstore.json`, which is created only when the maintainer signs the release. |
 | `netops-test-signing.pub` | Public key of the TEST signature. It is not the maintainer's identity. |
 
-The kit holds these 14 files: the 11 release files of the candidate (the 10 listed files and the checksum list), `TESTING-KIT.md`, the TEST bundle and the TEST key.
+## Confirm the TEST public key
 
-SHA-256 of the kit files, for the record of the tester: `<SHA256>`.
+Use the copy of `netops-test-signing.pub` that you obtained directly from the release maintainer through a trusted channel. If you received the key with the kit, ask the maintainer for the SHA-256 of that file through a separate trusted channel. Run this command in the kit directory before checking the TEST signature:
+
+```sh
+sha256sum netops-test-signing.pub
+```
+
+Compare all 64 hexadecimal digits in the first field with the digest received through the separate channel. Stop if the values differ or if you cannot establish trust in the key. A digest sent with the kit travels through the same channel as the key.
 
 ## Step 5 of the quickstart with the kit
 
-Copy the seven files that the quickstart names under **Pre-publication test kits** (`TESTING-KIT.md`, `compose.yaml`, `env.example`, the manifest, the checksum list, the TEST bundle and the TEST key) into `~/netops` (mode 700) as the quickstart describes under **Files handed to you**, without the download loop. Then run two verifications and record both results.
+Set `SOURCE` to the directory that holds the handed kit. Run this block to copy the files for this candidate into `~/netops`. If that directory already holds `.env`, the block stops before copying. The kit block in step 5 of the quickstart (with `prepare_netops`) is equivalent to this copy followed by verification 1; use either, and record as `step5.rc` the exit code of verification 1 below, or of the quickstart kit block if you used that one.
+
+```sh
+SOURCE="$HOME/netops-files"
+mkdir -p -m 700 "$HOME/netops" &&
+(
+  cd "$HOME/netops" || exit 1
+  if test -e .env; then
+    echo 'netops: ~/netops already holds .env; nothing copied' >&2
+    exit 1
+  fi
+  chmod 700 . || exit 1
+  for f in TESTING-KIT.md compose.yaml env.example netops-<VERSION>-manifest.json netops-<VERSION>-SHA256SUMS netops-<VERSION>-SHA256SUMS.test-sigstore.json netops-test-signing.pub; do
+    test -f "$SOURCE/$f" || exit 1
+  done
+  for f in TESTING-KIT.md compose.yaml env.example netops-<VERSION>-manifest.json netops-<VERSION>-SHA256SUMS netops-<VERSION>-SHA256SUMS.test-sigstore.json netops-test-signing.pub; do
+    cp "$SOURCE/$f" . || exit 1
+  done
+)
+```
+
+After the copy succeeds, run both verifications and record the results.
 
 **1. Test signature (must pass).** Verify the TEST signature and the files of the kit:
 
@@ -34,9 +62,20 @@ cosign verify-blob --key netops-test-signing.pub --insecure-ignore-tlog=true \
 sha256sum -c --ignore-missing netops-<VERSION>-SHA256SUMS
 ```
 
-Expected: cosign prints `Verified OK` (and a warning that the transparency log is not checked), `sha256sum` prints `OK` for `compose.yaml`, `env.example` and `netops-<VERSION>-manifest.json`, and the block exits with 0. These are the three installation files of the 10 listed files; `--ignore-missing` skips the other seven, which are not copied into `~/netops`. Any other result stops the test: do not continue with step 6 and report the output.
+Require `Verified OK` from cosign and an `OK` line from `sha256sum` for each of `compose.yaml`, `env.example`, `netops-<VERSION>-manifest.json` and `TESTING-KIT.md`. The block must exit with 0. The `--ignore-missing` option skips the files left in the kit directory. If a required line is missing or a command fails, stop before step 6 and report the output. cosign also prints `WARNING: Skipping tlog verification is an insecure practice…`; this warning is expected for the TEST signature of the kit, which has no transparency-log entry, and `Verified OK` decides the result.
 
-**2. Release signature (cannot pass before the release).** Run the `cosign verify-blob` command of quickstart step 5 unchanged, with the maintainer's certificate identity and issuer. Expected before publication: it fails, because the kit holds no release bundle (`netops-<VERSION>-SHA256SUMS.sigstore.json`), and a TEST signature never satisfies the maintainer's certificate identity. Record its exit code in the report (`step5.release_rc`) and the first line of the error in the private protocol. Do not rename the TEST bundle to the release name. After the release is published, the same command on the files of the GitHub release prints `Verified OK`; this check belongs to the verification of the published release, not to the kit.
+To check the complete kit, use the same cosign command in the kit directory and then run `sha256sum -c netops-<VERSION>-SHA256SUMS` there. Require an `OK` line for every listed file and for every acceptance report handed over with the kit.
+
+**2. Release signature (cannot pass before the release).** Run the release-signature command with the candidate filenames and the maintainer's certificate identity and issuer.
+
+```sh
+cd ~/netops &&
+cosign verify-blob --bundle netops-<VERSION>-SHA256SUMS.sigstore.json \
+  --certificate-identity 325383355+radek-cerny-soukr@users.noreply.github.com \
+  --certificate-oidc-issuer https://github.com/login/oauth netops-<VERSION>-SHA256SUMS
+```
+
+Expected before publication: it fails, because the kit holds no release bundle (`netops-<VERSION>-SHA256SUMS.sigstore.json`), and a TEST signature never satisfies the maintainer's certificate identity. Record its exit code in the report (`step5.release_rc`) and the first line of the error in the private protocol. Do not rename the TEST bundle to the release name. After the release is published, the same command on the files of the GitHub release prints `Verified OK`; this check belongs to the verification of the published release, not to the kit.
 
 ## The report of a blind installation
 
@@ -96,7 +135,7 @@ Report every step as it happened, including failures. The report is a JSON file 
 | `compose.state`, `compose.health` | `State` and `Health` of the `netops` service from `docker compose ps --format json`, recorded separately from the other checks. |
 | `healthz.http_code`, `healthz.body` | The HTTP code and the JSON body printed by the `/healthz` command of quickstart step 9. `ok` and `degraded` are HTTP 200, `failed` is HTTP 503. |
 | `digest_check` | The block **Check the image that runs** of step 9: `manifest-descriptor` with the platform digest of the signed manifest and the running platform manifest, or `repo-digests` (the documented fallback) with the image index digest. `result` is `MATCH` only if both digests are equal. |
-| `selftest` | Optional: the comparison of the optional `netops selftest` command of quickstart step 9 with that step. `netops selftest` prints no passed or failed counts, only the version and the number and names of the MCP tools of each role; the tester counts the comparisons. `passed` and `failed` are the numbers of the four comparisons that matched or differed: `version` equals the candidate version, and the tool counts of `helper`, `auditor` and `admin` equal the numbers of the image that step 9 states (`selftest` reports every role of the image, also with `init --disable-admin`). `tools_listed` is the number that the `tools/list` request of step 9 printed (`jq '.result.tools \| length'`), and `tools_expected` the number that step 9 states for the candidate, counting only the enabled roles (with all roles the sum of the three role counts). `PASS` if and only if no comparison failed, at least one passed and `tools_listed` equals `tools_expected`, for example `{"status": "PASS", "passed": 4, "failed": 0, "tools_listed": 60, "tools_expected": 60}` for 1.0.15 with all roles; otherwise `FAIL`. `NOT RUN` with zero counts when `netops selftest` was not run. |
+| `selftest` | Optional: the comparison of the optional `netops selftest` command of quickstart step 9 with that step. `netops selftest` prints no passed or failed counts, only the version and the number and names of the MCP tools of each role; the tester counts the comparisons. `passed` and `failed` are the numbers of the four comparisons that matched or differed: `version` equals the candidate version, and the tool counts of `helper`, `auditor` and `admin` equal the numbers of the image that step 9 states (`selftest` reports every role of the image, also with `init --disable-admin`). `tools_listed` is the number that the `tools/list` request of step 9 printed (`jq '.result.tools \| length'`), and `tools_expected` the number that step 9 states for the candidate, counting only the enabled roles (with all roles the sum of the three role counts). `PASS` if and only if no comparison failed, at least one passed and `tools_listed` equals `tools_expected`, for example `{"status": "PASS", "passed": 4, "failed": 0, "tools_listed": 66, "tools_expected": 66}` for 1.0.16 with all roles; otherwise `FAIL`. `NOT RUN` with zero counts when `netops selftest` was not run. |
 | `checks` | Exactly the eight checks of the example, each once, as the release signing tool requires them. |
 | `audit-without-token` | The check of the audit for the request without the token of quickstart step 9: that request printed `401`; afterwards `audit stats` reports `unauthenticated_rejections` as an object whose `counts.authentication_required` is at least 1 (the refused request is counted, never stored); and `audit export` does not contain the value of the token, checked without putting the token on a command line, for example in bash `docker compose run --rm -T netops audit export < /dev/null > audit-export.jsonl` exits with 0 and then `grep -cF -f <(printf '%s\n' "$NETOPS_TOKEN") audit-export.jsonl` prints `0` (a failed or empty export is not a pass: the export must exit with 0 and the file must contain the audit records). With no match, grep exits with 1: the expected `0` comes with exit code 1, which is not a failure of the check. In a script with `set -e` or `&&`, use `test "$(grep -cF -f <(printf '%s\n' "$NETOPS_TOKEN") audit-export.jsonl)" = 0`, which exits with 0 if and only if grep printed `0`. `PASS` with `rc` 0 if all three hold; record the exit code of `audit stats` as `rc`. |
 | `overall` | `PASS` if and only if step 3 (`step3.rc`), the step 5 verification block (`step5.rc`) and step 6 exited with 0, both new sessions exited with 0 and printed the Docker version, `docker_group` is not `false` in either session, `/healthz` returned `ok` with HTTP 200 and the candidate version, Compose reported `running` and `healthy`, the digests match, every check passed and the self-test, if run, did not fail. `step5.release_rc` is not part of this rule; with a testing kit it is never 0. Otherwise `FAIL`. The release addendum shows this result; the number of passed checks is a separate column. |
@@ -105,7 +144,7 @@ Report every step as it happened, including failures. The report is a JSON file 
 
 | Check | Expected result with the kit |
 |---|---|
-| Test signature and checksums (step 5, verification 1) | `Verified OK`, `OK` for the three installation files in `~/netops`, exit code 0. In the kit directory, `sha256sum -c netops-<VERSION>-SHA256SUMS` prints 10 `OK` lines. |
+| Test signature and checksums (step 5, verification 1) | `Verified OK`, exit code 0 and an `OK` line for each of `compose.yaml`, `env.example`, `netops-<VERSION>-manifest.json` and `TESTING-KIT.md` in `~/netops`. In the kit directory, the full checksum check also covers any included acceptance reports. |
 | Release signature (step 5, verification 2) | Fails before publication: no release bundle in the kit. Recorded with its exit code; not a defect of the candidate. |
 | Step 3 in new sessions | `docker info` prints the Engine version, with and without a terminal. For the `docker-group` branch, `id -nG` also lists `docker` in both sessions. |
 | Compose | `running`, `healthy`. |

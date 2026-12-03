@@ -1,0 +1,5 @@
+User name: probe
+storage-type: nonvolatile        active
+Authentication Protocol: SHA
+Privacy Protocol: AES128
+Group-name: ProbeReaders

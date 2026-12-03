@@ -1,0 +1,6 @@
+{
+  "table": "local-account",
+  "op": "create",
+  "key": "operator-example",
+  "changes": {"password-ref": "invalid-vault-ref"}
+}

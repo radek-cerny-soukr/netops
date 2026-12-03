@@ -1,0 +1,5 @@
+snmp-server group ExampleReaders v3 priv read example-read
+snmp-server group examplereaders v3 priv read Example-read
+snmp-server view example-read sysUpTime included
+snmp-server view Example-read mib-2 included
+snmp-server host 192.0.2.146 version 3 priv example-monitor

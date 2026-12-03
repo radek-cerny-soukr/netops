@@ -1,0 +1,1 @@
+verify /sha512 (flash:EOS-4.34.2F.swi) = 7ff702d3ac2986b3d27c548c8c3fd0ca30564ed80fceef705f3681df0cb7dc289bafeb3ba992543ece2b334f89575e14f1f2f9a2e80cd834d76ba8ce99cc32cc

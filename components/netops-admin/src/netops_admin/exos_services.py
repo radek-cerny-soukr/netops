@@ -189,7 +189,7 @@ def rest_digest(table, key, commands):
     return hashlib.sha256(kept.encode()).hexdigest()
 
 
-def validate(snapshot, table, key, before, after, *, impact, undo):
+def validate(snapshot, table, key, before, after, *, impact, undo, protected=None):
     entries_by_key = snapshot.entries(table)
     vr = None
     if table in (NTP_SERVER, DNS, SYSLOG):

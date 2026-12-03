@@ -1,0 +1,11 @@
+VDOM: root
+Managed Switch : S000SSSS00000003     0
+
+Port(3) Power:0.00W,	Power-Status: Requesting Power
+Power-Up Mode: Normal Mode
+Remote Power Device Type: IEEE802.3AT PD
+Power Class: 4
+Defined Max Power: 30.0W, Priority: Low.
+Voltage: 0.00V
+Current: 0mA
+Temperature: 42.50 Centigrade

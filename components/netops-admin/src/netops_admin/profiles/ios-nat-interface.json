@@ -1,0 +1,29 @@
+{
+  "platform": "ios",
+  "table": "nat-interface",
+  "versions": ["15.9(3)M12"],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z][A-Za-z-]*[0-9]+(?:/[0-9]+){0,3}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "role": {
+      "type": "text",
+      "max_length": 63,
+      "pattern": "^inside|outside$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": false,
+  "rollback_evidence": "Scoped Cisco configuration inverse and guarded readback of running and operational state."
+}

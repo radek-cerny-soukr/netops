@@ -745,6 +745,8 @@ def check_query_authority_and_typed_pre_auth(
         "fortios": "fortinet",
         "extreme_exos": "extreme_exos",
         "extreme_switch_engine": "extreme_exos",
+        "fabric_engine": "fabric_engine",
+        "voss": "fabric_engine",
         "cisco_ios": "cisco_ios",
         "cisco_xe": "cisco_xe",
         "cisco_nxos": "cisco_nxos",
@@ -756,16 +758,17 @@ def check_query_authority_and_typed_pre_auth(
     }
     expected_counts = {
         "linux": 16,
-        "fortinet": 136,
-        "extreme_exos": 116,
-        "cisco_ios": 137,
-        "cisco_xe": 163,
-        "cisco_nxos": 156,
-        "arista_eos": 135,
-        "juniper_junos": 88,
-        "juniper_junos_els": 96,
+        "fortinet": 158,
+        "extreme_exos": 119,
+        "fabric_engine": 97,
+        "cisco_ios": 151,
+        "cisco_xe": 178,
+        "cisco_nxos": 172,
+        "arista_eos": 138,
+        "juniper_junos": 93,
+        "juniper_junos_els": 99,
         "ruckus_unleashed": 24,
-        "fortiadc": 41,
+        "fortiadc": 43,
     }
     assert module.PLATFORM_MAP == expected_aliases
     assert {
@@ -778,9 +781,8 @@ def check_query_authority_and_typed_pre_auth(
         for name in sorted(names)
     )
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "3b83c5b276d65eb2f02a93ccb695a41b1d903adaf34c7855abbf9b6d61cd0249"
+        "249c0d29c10a7211d56cce4af93558c555e71a6c4ddc01d04dc49fbe6830469a"
     )
-    assert sum(expected_counts.values()) == 1108
 
     expected_kind_inventory = {
         "vr": "virtual_routers",
@@ -840,6 +842,12 @@ def check_query_authority_and_typed_pre_auth(
         "cisco_nxos_ethernet": "interfaces",
         "cisco_nxos_port_channel": "interfaces",
         "extreme_physical_port": "interfaces",
+        "fabric_engine_account": None,
+        "fabric_engine_mlt": None,
+        "fabric_engine_port": "interfaces",
+        "fabric_engine_syslog_host": None,
+        "fabric_engine_vlan": None,
+        "fabric_engine_vrf": "vrfs",
         "eos_interface": "interfaces",
         "eos_physical_interface": "interfaces",
         "eos_lldp_interface": "interfaces",
@@ -849,6 +857,7 @@ def check_query_authority_and_typed_pre_auth(
         "eos_ospf_interface": "interfaces",
         "acl_policy": None,
         "nxos_acl_name": None,
+        "nxos_image_name": None,
         "ipv4_neighbor": None,
         "ipv6_neighbor": None,
         "diagnostic_dns_name": None,
@@ -911,6 +920,7 @@ def check_query_authority_and_typed_pre_auth(
         "linux": "hostname",
         "fortinet": "system_status",
         "extreme_exos": "version",
+        "fabric_engine": "version",
         "cisco_ios": "version",
         "cisco_xe": "version",
         "cisco_nxos": "version",
@@ -926,7 +936,13 @@ def check_query_authority_and_typed_pre_auth(
         candidate["ssh_platform"] = canonical_name
         candidate["enabled_queries"] = [query_by_platform[canonical]]
         candidate["read_inventory"] = {}
-        _write(inventory, _inventory(_device(candidate, canonical_name)))
+        device = _device(candidate, canonical_name)
+        if canonical_name == "fabric_engine":
+            from netops_core.hostkey import fingerprint_of
+
+            key = b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + b"a" * 32).decode()
+            device.update(host_key="ssh-ed25519 " + key, host_key_fingerprint=fingerprint_of(key))
+        _write(inventory, _inventory(device))
         _, section, _ = module.Proxy()._target("device-a")
         assert section.ssh_platform == canonical_name
         assert section.catalog_platform() == canonical
@@ -2947,7 +2963,7 @@ def main(base: Path | None = None) -> int:
     expected_device = {
         "network_overview", "switch_read", "locate_endpoint", "vpc_compare", "triage_port", "triage_nxos_path",
         "dns_probe", "tcp_probe", "icmp_probe", "tls_probe", "ssh_read",
-        "snmp_get", "sftp_stat", "ftp_list", "schema_read", "fortios_diagnostics",
+        "snmp_get", "snmp_walk", "sftp_stat", "ftp_list", "schema_read", "fortios_diagnostics",
         "config_read", "config_diff", "triage_slb", "triage_health", "triage_routing", "triage_vpn", "wifi_triage", "wifi_clients", "wifi_aps_live", "wifi_rogue", "triage_flow",
         "fortiswitch_overview", "firewall_policy_hits",
     }
@@ -2966,7 +2982,7 @@ def main(base: Path | None = None) -> int:
         "triage_slb", "triage_health", "triage_routing", "triage_vpn", "wifi_triage", "triage_flow",
         "history_capture", "topology", "config_backup",
     }
-    assert len(module.TOOL_ARGUMENT_SCHEMAS) == 32 + len(expected_registered)
+    assert len(module.TOOL_ARGUMENT_SCHEMAS) == 33 + len(expected_registered)
     assert module.SSH_TRANSPORT_FAILURE_MESSAGE == (
         "The remote MCP SSH transport failed."
     )
@@ -3210,3 +3226,120 @@ def test_nxos_server_scope_through_proxy(tmp_path, monkeypatch, query, parameter
         "parameters": parameters,
     }))
     assert calls == []
+
+
+@pytest.mark.parametrize("image", ["../test.bin", "bootflash:test.bin", "https://example.invalid/test.bin",
+                                  "test.bin;reload", "test.bin extra", "test.cfg", ".hidden.bin"])
+def test_nxos_upgrade_impact_rejects_non_local_image_names(tmp_path, image):
+    from netops_helper import proxy
+
+    inventory, _, _, _ = _configure(proxy, tmp_path)
+    section = dict(_section(), ssh_platform="cisco_nxos", enabled_queries=["upgrade_impact"])
+    _write(inventory, _inventory(_device(section, "cisco_nxos")))
+    instance = proxy.Proxy()
+    _assert_policy_error(instance, _request(910, "ssh_read", {
+        "target": "device-a", "platform": "cisco_nxos", "query": "upgrade_impact",
+        "parameters": {"image": image},
+    }))
+    assert not instance.rate_history
+
+
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_nxos_upgrade_impact_requires_explicit_target_opt_in(tmp_path, monkeypatch, timed_out):
+    from netops_helper import engine, proxy, server
+
+    inventory, _, _, _ = _configure(proxy, tmp_path)
+    section = dict(_section(), ssh_platform="cisco_nxos", enabled_queries=["version"])
+    _write(inventory, _inventory(_device(section, "cisco_nxos")))
+    fixtures = ROOT / "tests/fixtures"
+    identity = (fixtures / "identity/cisco_nxos.txt").read_text()
+    output = (fixtures / "docs/cisco/operational/nxos-upgrade-impact.out").read_text()
+    image = "n9000-dk9.7.0.3.I1.1.bin"
+    impact_command = "show install all impact nxos bootflash:" + image
+    calls = []
+
+    def read(_auth, profile, command):
+        assert profile == "cisco_nxos"
+        calls.append(command)
+        if command == "show version":
+            return 0, identity
+        assert command == impact_command
+        if timed_out:
+            raise TimeoutError("SSH command timed out")
+        return 0, output
+
+    monkeypatch.setattr(engine, "read_from_device", read)
+    monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
+    request = _request(911, "ssh_read", {"target": "device-a", "platform": "cisco_nxos",
+                                         "query": "upgrade_impact", "parameters": {"image": image}})
+    instance = proxy.Proxy()
+    _assert_policy_error(instance, request)
+    assert not instance.rate_history and not calls
+
+    section["enabled_queries"].append("upgrade_impact")
+    _write(inventory, _inventory(_device(section, "cisco_nxos")))
+    forwarded = proxy.Proxy().request(request)
+    args = json.loads(forwarded)["params"]["arguments"]
+    result = server.ssh_read(**args)
+    assert calls == ["show version", impact_command]
+    if timed_out:
+        assert not result["ok"] and result["normalized"]["status"] == "timeout"
+        assert not result.get("complete", False)
+    else:
+        assert result["ok"] and result["complete"]
+        assert result["untrusted_device_output"].strip() == output.strip()
+
+
+def test_nxos_original_ipv6_table_uses_the_brief_query_scope(tmp_path):
+    from netops_helper import proxy
+
+    inventory, _, _, _ = _configure(proxy, tmp_path)
+    section = dict(_section(), ssh_platform="cisco_nxos", enabled_queries=["ipv6_interfaces"])
+    _write(inventory, _inventory(_device(section, "cisco_nxos")))
+    args = {"target": "device-a", "table": "ip_interface_v6", "interface": "Vlan1502",
+            "ip": "2001:db8:2::2", "address_family": "ipv6", "vlan_id": "1502"}
+    instance = proxy.Proxy()
+    assert instance.request(_request(913, "switch_read", args)) is not None
+    _assert_policy_error(instance, _request(914, "switch_read", {"target": "device-a",
+                                                                 "table": "ip_interface_v6_addresses"}))
+
+
+@pytest.mark.parametrize("vrf,interface,source", [
+    ("management", "mgmt0", "nxos_routing_9.3.12/raw/ip_interfaces_vrf.out"),
+    (None, "Vlan20", "nexus9300v_9.3.12/ip_interfaces.txt"),
+])
+def test_nxos_address_inventory_through_proxy(tmp_path, monkeypatch, vrf, interface, source):
+    from netops_helper import engine, proxy, server
+
+    inventory, _, _, _ = _configure(proxy, tmp_path)
+    platform = "cisco_nxos"
+    query = "ip_address_inventory_vrf" if vrf else "ip_address_inventory"
+    section = dict(_section(), ssh_platform=platform, enabled_queries=[query],
+                   read_inventory={"vrfs": ["management"]})
+    _write(inventory, _inventory(_device(section, platform)))
+    fixtures = ROOT / "tests/fixtures"
+    identity = (fixtures / "identity/cisco_nxos.txt").read_text()
+    address_output = (fixtures / "real/cisco_nxos" / source).read_text()
+    calls = []
+
+    def read(_auth, profile, command):
+        assert profile == platform
+        calls.append(command)
+        return 0, identity if command == "show version" else address_output
+
+    monkeypatch.setattr(engine, "read_from_device", read)
+    monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
+    instance = proxy.Proxy()
+    args = {"target": "device-a", "table": "ip_interface_addresses", "interface": interface}
+    if vrf:
+        args["vrf"] = vrf
+    _assert_policy_error(instance, _request(911, "switch_read", {**args, "vrf": "other"}))
+    assert not calls and not instance.rate_history
+    forwarded = instance.request(_request(912, "switch_read", args))
+    result = server.switch_read(**json.loads(forwarded)["params"]["arguments"])
+    assert result["coverage"]["complete"]
+    assert [(row["interface"], row["vrf"]) for row in result["records"]] == [(interface, vrf or "default")]
+    command = "show ip interface brief include-secondary"
+    if vrf:
+        command += " vrf " + vrf
+    assert calls == ["show version", command]

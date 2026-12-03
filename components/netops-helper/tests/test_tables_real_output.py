@@ -393,7 +393,7 @@ def lab_records(profile, directory, table, query):
 
 @pytest.mark.parametrize('profile,directory,key,query', LAB_CASES, ids=lambda v: v.name if isinstance(v, Path) else str(v))
 def test_every_lab_output_is_fully_recognized(profile, directory, key, query):
-    table = 'route' if key.startswith('route') else key.removesuffix('_v6')
+    table = 'route' if key.startswith('route') else key
     text = lab(directory, query)
     rc = json.loads((directory / 'index.json').read_text())[query]['rc']
     status = normalization.output_status(text, rc=rc, profile=profile)

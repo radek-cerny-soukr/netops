@@ -16,7 +16,7 @@ Source review plus one device run establish syntax. They are not proof that anot
 
 ## Accepted Phase-1 queries
 
-The table is the conservative Phase-1 whitelist. The first four queries take no parameter. Selected client, radio, AP and WLAN reads were run read-only on an R610 access point with Ruckus Unleashed 200.15.6.212.27 on 17 November 2026. Rows with the inventory slot `none`, such as `clients`, take no parameter. The parameterised variants take the values named in the table: a lower-case MAC literal, or an AP device name (`wtp_ids`) or WLAN name (`wlan_names`) that is enrolled or was listed by `access_points` / `wlans` on the same target. An absent object answers `The entry '...' could not be found.`, which the Helper reports as a refusal. `high-volume` follows the generated catalogue definition: a scheduling advisory for collections that grow with the network and can require continuation. `normal` is not a bounded-output promise.
+The table is the conservative Phase-1 whitelist. The first four queries take no parameter. Selected client, radio, AP and WLAN reads were run read-only on an access point with Ruckus Unleashed 200.15.6.212.27 on 17 November 2026. Rows with the inventory slot `none`, such as `clients`, take no parameter. The parameterised variants take the values named in the table: a lower-case MAC literal, or an AP device name (`wtp_ids`) or WLAN name (`wlan_names`) that is enrolled or was listed by `access_points` / `wlans` on the same target. An absent object answers `The entry '...' could not be found.`, which the Helper reports as a refusal. `high-volume` follows the generated catalogue definition: a scheduling advisory for collections that grow with the network and can require continuation. `normal` is not a bounded-output promise.
 
 | Query name | Exact command template | Inventory slot | Volume | Primary reference |
 | --- | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ The table is the conservative Phase-1 whitelist. The first four queries take no 
 | `static_routes` | `show static-route all` | none | normal | R-CLI-UNLEASHED-200-13 |
 | `config_settings` | `show config` | none | high-volume | R-CLI-UNLEASHED-200-13 |
 
-The Ruckus Unleashed 200.15 CLI Reference Guide documents the event and mesh topology queries. The R610 on Ruckus Unleashed 200.15.6.212.27 answered both on 18 November 2026. The event query matched the existing `events` alias on that device.
+The Ruckus Unleashed 200.15 CLI Reference Guide documents the event and mesh topology queries. The access point on Ruckus Unleashed 200.15.6.212.27 answered both on 18 November 2026. The event query matched the existing `events` alias on that device.
 
 `ping` (18 November 2026, Ruckus Unleashed 200.15.6.212.27): the device `help` lists only `ping <IP-ADDR/DOMAIN-NAME>` and `ping <IP-ADDR/DOMAIN-NAME> -s <NUMBER>` (packet size). There is no count or time option; the device always sends three echo requests and, when nothing answers, ends after about 12 seconds. The catalogue renders only an enrolled IPv4 literal (no host name, no `-s`). It is a probe from the master AP management plane, not from a client data path.
 
@@ -58,7 +58,7 @@ The Ruckus Unleashed 200.15 CLI Reference Guide documents the event and mesh top
 
 ## Deferred findings
 
-- A second Unleashed release: the default reference is the 200.13 guide. Selected commands were verified live on an R610 with Ruckus Unleashed 200.15.6.212.27 in the scope described above. Other releases and models have not been verified.
+- A second Unleashed release: the default reference is the 200.13 guide. Selected commands were verified live on an access point with Ruckus Unleashed 200.15.6.212.27 in the scope described above. Other releases and models have not been verified.
 
 ## Limitations
 

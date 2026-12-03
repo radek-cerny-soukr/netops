@@ -16,7 +16,127 @@ from .model import (
 )
 
 
+_PROFILE_ACCEPTED = "The tested FortiOS 7.6.8 read-only profile accepted this command."
+_SUPER_ADMIN_VERIFIED = "Verified with super_admin on FortiOS 7.6.8. The tested read-only profile returned -61."
+
+
 QUERIES: dict[str, Query] = {
+    "configuration_revisions": Query(
+        "execute revision list config", NO_SLOTS,
+        "List local configuration revision IDs and timestamps. " + _SUPER_ADMIN_VERIFIED
+        + " FortiOS 8.0.2 build0251 has no CLI list of configuration revisions; the read returns unsupported on that build.",
+        high_volume=True, pty=True,
+    ),
+    "log_pipeline_stats": Query(
+        "diagnose test application miglogd 6", NO_SLOTS,
+        "Read logging pipeline counters. " + _SUPER_ADMIN_VERIFIED,
+        pty=True,
+    ),
+    "fortianalyzer_delivery_stats": Query(
+        "diagnose test application fgtlogd 4", NO_SLOTS,
+        "Read FortiAnalyzer send, failure, cache, drop and queue counters. " + _SUPER_ADMIN_VERIFIED,
+        high_volume=True, pty=True,
+    ),
+    "syslog_delivery_stats": Query(
+        "diagnose test application syslogd 4", NO_SLOTS,
+        "Read syslog delivery counters. " + _SUPER_ADMIN_VERIFIED,
+        high_volume=True, pty=True,
+    ),
+    "fortiguard_service_expiries": Query(
+        "get system fortiguard-service status", NO_SLOTS,
+        "Show installed FortiGuard services and their reported expiration times. " + _PROFILE_ACCEPTED,
+        high_volume=True, pty=True,
+    ),
+    "forticare_contract_expiries": Query(
+        "diagnose test update info contract", NO_SLOTS,
+        "Show the reported Firmware & General Updates (FMWR) expiry date, with account metadata withheld. "
+        + _PROFILE_ACCEPTED,
+        high_volume=True, pty=True,
+    ),
+    "switch_module_dom": Query(
+        "diagnose switch-controller switch-info modules status {managed_switch} {port}",
+        {"managed_switch": Slot("managed_switches", "managed_switch_serial"),
+         "port": Slot("managed_switch_ports", "managed_switch_port")},
+        "Show module temperature and optical transmit and receive power for one enrolled managed switch port. "
+        "A slot without a module returns present false. " + _PROFILE_ACCEPTED,
+        pty=True,
+    ),
+    "switch_poe_unit_temperature": Query(
+        "diagnose switch-controller switch-info poe summary {managed_switch}",
+        {"managed_switch": Slot("managed_switches", "managed_switch_serial")},
+        "Show the PoE unit temperature reported by one enrolled managed switch. A switch that does not print it "
+        "returns temperature_reported false; fortiswitch_overview lists the board temperature sensors. "
+        + _PROFILE_ACCEPTED,
+        pty=True,
+    ),
+    "dns_proxy_status": Query(
+        "diagnose test application dnsproxy 3", NO_SLOTS,
+        "Show DNS proxy upstream addresses, counters, reported round-trip time and readiness by worker. "
+        "In the output format observed on FortiOS 8.0.2 build0251 the server group and encryption are not printed; "
+        "those fields are null there. "
+        + _SUPER_ADMIN_VERIFIED,
+        high_volume=True, pty=True,
+    ),
+    "local_transceivers": Query(
+        "get system interface transceiver", NO_SLOTS,
+        "Show local SFP module presence, temperature, voltage and optical power where the module reports it.",
+        high_volume=True, pty=True,
+    ),
+    "lldp_details": Query(
+        "diagnose lldp rx neighbor details", NO_SLOTS,
+        "Show received LLDP neighbor details with system and port descriptions and advertised management addresses. An empty output means no LLDP neighbors were reported.",
+        high_volume=True, empty_allowed=True, pty=True,
+    ),
+    "bgp_prefix_paths": Query(
+        "get router info bgp network {prefix}", {"prefix": Slot("addresses", "ipv4_lookup")},
+        "Show IPv4 BGP paths for one enrolled address or network. A complete reply reports the selected BGP path. An empty output means no IPv4 BGP paths were reported.",
+        high_volume=True, empty_allowed=True, pty=True,
+    ),
+    "ipv6_bgp_prefix_paths": Query(
+        "get router info6 bgp network {prefix}", {"prefix": Slot("addresses", "ipv6_lookup")},
+        "Show IPv6 BGP paths for one enrolled address or network. A complete reply reports the selected BGP path. An empty output means no IPv6 BGP paths were reported.",
+        high_volume=True, empty_allowed=True, pty=True,
+    ),
+    "admin_sessions": Query(
+        "get system admin list", NO_SLOTS,
+        "Show account-visible active administrator sessions as JSON lines with username, transport, VDOM and start time. "
+        "The reply does not establish device-wide visibility.",
+        high_volume=True, pty=True,
+    ),
+    "banned_ip_list": Query(
+        "diagnose user banned-ip list", NO_SLOTS,
+        "List banned addresses with creation time, expiry and cause. A heading without rows means the list is empty.",
+        high_volume=True, pty=True,
+    ),
+    "firmware_partitions": Query(
+        "diagnose sys flash list", NO_SLOTS,
+        "List installed flash images, partition usage and the active partition as JSON lines.",
+        pty=True,
+    ),
+    "firmware_image_list": Query(
+        "diagnose fdsm image-list", NO_SLOTS,
+        "List FortiGuard's firmware image offers, including version, build and upgrade or downgrade classification. "
+        "Accepted by the tested 8.0.2 VM read-only profile and refused by 7.6.8 super_admin_readonly.",
+        high_volume=True, pty=True,
+    ),
+    "firmware_upgrade_matrix": Query(
+        "diagnose fdsm image-upgrade-matrix", NO_SLOTS,
+        "Show the FortiGuard upgrade transitions and paths reachable from the running build through listed image IDs. "
+        "The tested read-only profiles refused this command on 7.6.8 and on the 8.0.2 VM.",
+        high_volume=True, pty=True,
+    ),
+    "certificate_inventory": Query(
+        "get vpn certificate local details", NO_SLOTS,
+        "List visible local certificate names and UTC validity times as JSON lines.",
+        high_volume=True, pty=True,
+    ),
+    "ipv6_interface_addresses": Query(
+        "diagnose ipv6 address list",
+        NO_SLOTS,
+        "List kernel IPv6 address assignments and prefix lengths. switch_read ip_interface_v6 "
+        "normalizes the addresses; this listing does not establish interface link state.",
+        high_volume=True, pty=True,
+    ),
     "extender_modem_status": Query(
         "get extender modem-status {serial}",
         {"serial": Slot(LITERAL, "fortios_extender_serial")},
@@ -372,6 +492,19 @@ QUERIES: dict[str, Query] = {
         "Show SD-WAN rule and policy routes in the data plane for route-selection investigation.",
         high_volume=True,
     ),
+    "policy_route_match_ipv4": Query(
+        "diagnose ip proute match {dst_ip} {src_ip} {device} {protocol} {dst_port} {src_port}",
+        {
+            "dst_ip": Slot("addresses", "ipv4_address"),
+            "src_ip": Slot("addresses", "ipv4_address"),
+            "device": Slot("interfaces", "fortios_interface"),
+            "protocol": Slot("ip_protocols", "ip_protocol"),
+            "dst_port": Slot("flow_ports", "flow_port"),
+            "src_port": Slot("flow_ports", "flow_port"),
+        },
+        "Match an IPv4 tuple against kernel policy routes and report the device-selected SD-WAN interface when present. "
+        "The tested read-only profiles refused this command on 7.6.8 and on the 8.0.2 VM.",
+    ),
     "policy_routes_ipv6": Query(
         "diagnose firewall proute6 list",
         NO_SLOTS,
@@ -415,7 +548,7 @@ QUERIES: dict[str, Query] = {
     "sdwan_health": Query(
         "diagnose sys sdwan health-check",
         NO_SLOTS,
-        "Show SD-WAN health-check status.",
+        "Show existing SD-WAN health-check status without generating traffic. " + _PROFILE_ACCEPTED,
         high_volume=True,
     ),
     "sdwan_member_detail": Query(
@@ -747,6 +880,13 @@ QUERIES: dict[str, Query] = {
         "Show the wireless-controller station list for clients connected to managed FortiAPs.",
         requires_device_permission="wifi read-write", read_only_account="refused",
         high_volume=True,
+    ),
+    "wifi_client_signal": Query(
+        "diagnose wireless-controller wlac -d sta {mac}",
+        {"mac": Slot("wireless_clients", "fortios_station_mac")},
+        "Show association, signal, reported RSSI and noise for one enrolled station on a managed FortiAP.",
+        requires_device_permission="wifi read-write", read_only_account="refused",
+        pty=True,
     ),
     "wifi_client_detail": Query(
         "diagnose wireless-controller wlac -d sta {mac}",

@@ -1,0 +1,30 @@
+{
+  "platform": "iosxe",
+  "table": "wlc-rf-channel",
+  "versions": [
+    "17.12.4"
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^(?:24ghz|5ghz):[A-Za-z][A-Za-z0-9_-]{0,31}:[1-9][0-9]{0,2}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "state": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(?:allowed|excluded)$",
+      "max_length": 32
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco Admin safeguard and scoped inverse return prior configuration. The write-account snapshot verifies the changed state.",
+  "measured": false
+}

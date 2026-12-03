@@ -134,7 +134,8 @@ class SourceTrees(unittest.TestCase):
         self.assertEqual(result["reasons"], ["Device fields added: site"])
 
     def test_comment_or_docstring_in_binding_changes_nothing(self):
-        signature = "def binding(device, accounts, firmware, config, *, legacy_fortios=False):\n"
+        source = (self.repo / enrollment_diff.ENROLLMENT).read_text()
+        signature = next(line for line in source.splitlines(keepends=True) if line.startswith("def binding("))
         self.edit(enrollment_diff.ENROLLMENT, signature,
                   signature + "    \"\"\"Hash of the enrollment inputs.\"\"\"\n"
                   "    # explained\n")

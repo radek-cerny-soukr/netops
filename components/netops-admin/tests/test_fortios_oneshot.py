@@ -1,3 +1,4 @@
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from copy import deepcopy
@@ -30,6 +31,8 @@ from netops_core.session import SessionError, _FortinetSession, _fortinet_prompt
 
 
 CAPTURES = Path(__file__).parent / "fixtures" / "fortios_oneshot"
+AP_SERIAL = "FAPEXAMPLE0000001"
+AP_MAC = "00:00:5e:00:53:01"
 
 
 def _unqualified(preview):
@@ -56,8 +59,11 @@ class Switch(FakeFortiOS):
         self.write_fault = None
         self.diagnostic_lost = False
         self.ap_is_bridge = True
+        self.ap_capabilities = "BRWS"
         self.ap_neighbor = None
+        self.ap_med_type = "-"
         self.managed_aps = ""
+        self.ap_binding_reads = {}
         self.power = []
         self.reset_dialog = False
         self.reset_effect = "power"
@@ -84,7 +90,12 @@ class Switch(FakeFortiOS):
         assert "api-user" not in command and "show system global" != command
         return super().query(command)
 
+    def query_status(self, command):
+        return 0, self.check_query(command)
+
     def check_query(self, command):
+        if command in self.ap_binding_reads:
+            return self.ap_binding_reads[command]
         if command == f"show {fortios.MANAGED_SWITCH} {self.serial}":
             return self.port_config()
         prefix = exec_fortios.SWITCH_INFO
@@ -112,8 +123,9 @@ class Switch(FakeFortiOS):
             if self.ap_neighbor is not None:
                 name, port_id = self.ap_neighbor
                 text = text.replace("port3     Up     endpoint  120   BRWS    -         peer-port",
-                                    f"port3     Up     {name}  120   BRWS    -         {port_id}")
-            return text if self.ap_is_bridge else text.replace("BRWS", "WS  ")
+                                    f"port3     Up     {name}  120   BRWS    {self.ap_med_type}    {port_id}")
+            capabilities = self.ap_capabilities if self.ap_is_bridge else "WS"
+            return text.replace("BRWS", capabilities.ljust(4))
         if command == "get wireless-controller wtp-status":
             return self.managed_aps
         if command == f"{prefix} poe detail {self.serial} {self.port}":
@@ -164,11 +176,11 @@ def test_loaded_fortios_policy_protects_the_qualified_switch_port(tmp_path, acti
     path.write_text(json.dumps({"version": 1, "platform": "fortios", "protected_ports": [switch.key.swapcase()]}))
     runtime.config.devices["lab"] = replace(runtime.config.devices["lab"], audit_policy=load_policy(path, "fortios"))
 
-    preview = exec_fortios.preview(runtime, "lab", action, request)
-    assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_protected"]
     with pytest.raises(Rejected) as refused:
         apply(runtime, action, request, approved)
     assert refused.value.reason_codes == ["port_protected"]
+    preview = exec_fortios.preview(runtime, "lab", action, request)
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_protected"]
     assert not switch.applied_blocks and not runtime.store.records()
 
 
@@ -390,17 +402,14 @@ def test_real_non_poe_switch_refused_before_write(tmp_path):
     assert not switch.applied_blocks
 
 
-def test_real_powered_bridge_is_a_downstream_switch_with_endpoint_impact(tmp_path):
-    # Admin 1.0.14: a bridge neighbor on FortiLink is a downstream switch; endpoint_impact naming the port admits it.
+def test_real_powered_bridge_advertising_router_is_protected_for_poe(tmp_path):
     switch = Switch("fg80-poe")
     runtime = runtime_for(tmp_path, switch)
     missing = exec_fortios.request("poe-cycle", "lab", switch.key, "test", "cycle", "oneshot-test-0")
     assert exec_fortios.preview(runtime, "lab", "poe-cycle", missing)["reason_codes"] == ["endpoint_impact_required"]
     req = exec_fortios.request("poe-cycle", "lab", switch.key, "test", "cycle", "oneshot-test-1", switch.key)
     preview = exec_fortios.preview(runtime, "lab", "poe-cycle", req)
-    assert preview["result"] == "ready", preview
-    assert preview["cycle_state"]["downstream_switch"] and "managed_ap" not in preview["cycle_state"]
-    assert any("downstream switch" in check for check in preview["prechecks"])
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_protected"], preview
     assert not switch.applied_blocks
 
 
@@ -470,15 +479,34 @@ def test_clearing_enrollment_keeps_the_regular_certificate_of_a_different_alias(
     assert runtime.store.enrollment("lab.oneshot") == certificate
 
 
-@pytest.mark.parametrize("match", ["serial", "mac", "alias", "disconnected", "other-port"])
-def test_a_bridge_neighbor_other_than_the_managed_fortiap_is_a_downstream_switch(tmp_path, match):
+@pytest.mark.parametrize(("capabilities", "med_type", "match", "eligible"), [
+    ("BRWS", "-", "serial", True),
+    ("BRWS", "-", "mac", True),
+    ("BRWS", "-", "alias", False),
+    ("BRWS", "-", "disconnected", False),
+    ("BRWS", "-", "other-port", False),
+    ("BRWS", "-", "other-switch", False),
+    ("BWS", "-", "serial", True),
+    ("BWS", "-", "alias", False),
+    ("R", "-", "serial", True),
+    ("R", "-", "alias", False),
+    ("BWS", "Network", "serial", True),
+    ("T", "Network", "alias", False),
+    ("BT", "Comms", "alias", True),
+])
+def test_poe_cycle_lldp_requires_reciprocal_managed_ap_identity(
+        tmp_path, monkeypatch, capabilities, med_type, match, eligible):
     switch = Switch("fg80-poe")
+    # BRWS is the unmodified capability field from the FortiSwitch AP-port capture.
+    switch.ap_capabilities = capabilities
+    switch.ap_med_type = med_type
     # Identity and reciprocal LLDP fields from the anonymized FortiOS 8.0.2 WTP status capture.
-    serial, mac = "FAPEXAMPLE0000001", "00:00:5e:00:53:01"
-    switch.ap_neighbor = (serial if match in {"serial", "disconnected", "other-port"} else "lab-ap",
+    serial, mac = AP_SERIAL, AP_MAC
+    switch.ap_neighbor = ("lab-ap" if match in {"mac", "alias"} else serial,
                           mac if match == "mac" else "lan1")
     state = "Disconnected" if match == "disconnected" else "Connected"
     port = "port16" if match == "other-port" else switch.port
+    peer_switch = "S224EPTF00000001" if match == "other-switch" else switch.serial
     switch.managed_aps = (
         f"WTP: {serial}  0-192.0.2.10:5246\n"
         f"    vdom             : root\n"
@@ -488,24 +516,35 @@ def test_a_bridge_neighbor_other_than_the_managed_fortiap_is_a_downstream_switch
         f"    connection-state : {state}\n"
         f"  LLDP               : enabled (total 1)\n"
         f"    local port       : lan1\n"
-        f"    sys name         : {switch.serial}\n"
+        f"    sys name         : {peer_switch}\n"
         f"    port id          : {port}\n")
+    ap_binding_captures(switch)
     runtime = runtime_for(tmp_path, switch)
-    req = exec_fortios.request("poe-cycle", "lab", switch.key, "test", "cycle", "oneshot-test-ap", switch.key)
-    preview = exec_fortios.preview(runtime, "lab", "poe-cycle", req)
-    if match in {"serial", "mac"}:
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    args = arguments(table=fortios.SWITCH_POE_CYCLE, key=switch.key, op="update", changes={"poe-status": "disable"})
+    assert call("admin_preview", args)["reason_codes"] == ["endpoint_impact_required"]
+    args["endpoint_impact"] = switch.key
+    preview = call("admin_preview", args)
+    if eligible:
         assert preview["result"] == "ready", preview
-        assert preview["cycle_state"]["managed_ap"] == serial
-        assert apply(runtime, "poe-cycle", req, preview)["result"] == "confirmed"
+        assert preview["cycle_state"].get("managed_ap") == (None if match == "alias" else serial)
+        assert call("admin_apply", args)["reason_codes"] == ["plan_changed"]
+        result = call("admin_apply", {**args, "expected_plan_sha256": preview["plan_sha256"]})
+        assert result["result"] == "confirmed", result
         assert switch.applied_blocks == [[fortios.switch_poe_reset(switch.key)]]
     else:
-        # Admin 1.0.14: another bridge neighbor is a downstream switch, admitted by endpoint_impact
-        assert preview["result"] == "ready", preview
-        assert "managed_ap" not in preview["cycle_state"] and preview["cycle_state"]["downstream_switch"]
-        with pytest.raises(Rejected) as refused:
-            apply(runtime, "poe-cycle", req, {"plan_sha256": "0" * 64})
-        assert refused.value.reason_codes == ["plan_changed"]
+        assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_protected"], preview
         assert not switch.applied_blocks
+
+
+def ap_binding_captures(switch):
+    switch.ap_binding_reads = {
+        f"diagnose wireless-controller wlac -c wtp {AP_SERIAL}": capture("managed-ap/controller"),
+        "diagnose wireless-controller wlac wtpcmd 192.0.2.10 5246 r&s fap-get-status": capture("managed-ap/ap"),
+        f"{exec_fortios.SWITCH_INFO} lldp neighbors-detail {switch.serial} {switch.port}":
+            capture("managed-ap/lldp"),
+        f"{exec_fortios.SWITCH_INFO} mac-table {switch.serial}": capture("managed-ap/fdb"),
+    }
 
 
 def test_real_power_samples_replay_a_single_reset_on_802(tmp_path):
@@ -642,8 +681,6 @@ def test_hash_changes_with_plan_bound_fields(tmp_path):
 
 @pytest.mark.parametrize("unmarked", [False, True], ids=["public", "legacy-raw"])
 def test_former_poe_reset_plan_is_only_read_for_status_and_recovery(tmp_path, monkeypatch, unmarked):
-    from netops_admin.mcp_server import _operation_status
-
     switch = Switch("fg80-poe")
     switch.ap_is_bridge = False
     runtime = runtime_for(tmp_path, switch)
@@ -678,7 +715,11 @@ def test_former_poe_reset_plan_is_only_read_for_status_and_recovery(tmp_path, mo
         engine._read_plan(plan)
     with pytest.raises(Rejected, match="invalid one-shot"):
         engine.verify(plan, switch.snapshot().encode(), expect="before", offline=True)
-    assert _operation_status(runtime, record["change_id"], None)["change_id"] == record["change_id"]
+    writes = switch.applied_blocks[:]
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    status = call("admin_status", {"change_id": record["change_id"]})
+    assert status["change_id"] == record["change_id"]
+    assert switch.applied_blocks == writes
     if unmarked:
         assert engine.legacy_fortios(plan)
         monkeypatch.setattr(switch, "raw_snapshot", switch.snapshot, raising=False)
@@ -690,7 +731,6 @@ def test_former_poe_reset_plan_is_only_read_for_status_and_recovery(tmp_path, mo
             return public, None
 
         monkeypatch.setattr(switch, "snapshot_for_audit", audit_snapshot, raising=False)
-    writes = switch.applied_blocks[:]
     recovered, = execute.recover(runtime, "lab")
     assert recovered["result"] == "confirmed"
     assert switch.applied_blocks == writes
@@ -1000,8 +1040,13 @@ def wired_802(tmp_path, monkeypatch):
             return "output: standard\n"
         if command == "show":
             return switch.snapshot()
+        if command in switch.ap_binding_reads:
+            assert not read_only
+            return switch.check_query(command)
         if command.startswith(("show " + fortios.MANAGED_SWITCH, exec_fortios.SWITCH_INFO)):
-            assert read_only
+            assert read_only or "lldp neighbors-summary" in command
+            return switch.check_query(command)
+        if command == "get wireless-controller wtp-status":
             return switch.check_query(command)
         if command.startswith(("show ", "get ")):
             return switch.query(command)
@@ -1040,6 +1085,107 @@ def wired_802(tmp_path, monkeypatch):
     monkeypatch.setattr(transport.session, "fortinet_session", open_shell)
     runtime.access_factory = DeviceAccess
     return runtime, switch, mutations, network, entered, release
+
+
+@pytest.mark.parametrize("event", ["same-lldp", "moved", "last-read", "stale-lldp", "duplicate-fdb", "expired",
+                                   "expires-during-proof"])
+def test_managed_ap_requires_fresh_physical_binding(wired_802, monkeypatch, event):
+    from fastmcp import Client
+    from netops import gateway
+
+    runtime, switch, mutations, network, _entered, release = wired_802
+    release.set()
+    switch.ap_is_bridge = True
+    switch.ap_neighbor = ("FortiAP-23JK", AP_MAC)
+    switch.managed_aps = (
+        f"WTP: FortiAP-23JK  0-192.0.2.10:5246\n"
+        f"    vdom             : root\n"
+        f"    wtp-id           : {AP_SERIAL}\n"
+        f"    board-mac        : {AP_MAC}\n"
+        f"    connection-state : Connected\n"
+        f"  LLDP               : enabled (total 1)\n"
+        f"    local port       : wan\n"
+        f"    sys name         : {switch.serial}\n"
+        f"    port id          : {switch.port}\n")
+    ap_binding_captures(switch)
+    fdb = f"{exec_fortios.SWITCH_INFO} mac-table {switch.serial}"
+    lldp = f"{exec_fortios.SWITCH_INFO} lldp neighbors-detail {switch.serial} {switch.port}"
+    rows = switch.ap_binding_reads[fdb]
+
+    def moved():
+        switch.ap_binding_reads[fdb] = rows.replace("port3(port-id 3)", "port5(port-id 5)")
+
+    if event == "same-lldp":
+        # The switch still advertises the same chassis/port IDs and the controller reports the old peer.
+        # Traffic sourced by the real AP now enters a different port.
+        moved()
+    elif event == "stale-lldp":
+        switch.ap_binding_reads[lldp] = switch.ap_binding_reads[lldp].replace(
+            "Last packet received 3", "Last packet received 119")
+    elif event == "duplicate-fdb":
+        row = rows[rows.index("MAC:"):rows.index("Total Displayed:")]
+        switch.ap_binding_reads[fdb] = rows.replace("Total Displayed: 1", row.replace(
+            "port3(port-id 3)", "port5(port-id 5)") + "Total Displayed: 2")
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+
+    def proxy_call(name, arguments):
+        async def invoke():
+            async with Client(mcp_server.mcp) as client:
+                descriptor = next(tool for tool in await client.list_tools() if tool.name == name)
+
+                async def worker_rpc(role, message):
+                    assert role == "admin" and message["action"] == "call"
+                    response = await client.call_tool(message["name"], message["arguments"], raise_on_error=False)
+                    return {"result": {
+                        "content": [item.model_dump(by_alias=True, exclude_none=True) for item in response.content],
+                        "structuredContent": response.structured_content,
+                        "isError": response.is_error,
+                    }}
+
+                monkeypatch.setattr(gateway, "rpc", worker_rpc)
+                schema = descriptor.model_dump(by_alias=True)["inputSchema"]
+                tool = gateway.RemoteTool(name=name, role="admin", parameters=schema)
+                result = await tool.run(arguments)
+                assert result.is_error == (result.structured_content["result"] == "rejected")
+                return result.structured_content
+
+        return asyncio.run(invoke())
+
+    args = arguments(table=fortios.SWITCH_POE_CYCLE, key=switch.key, op="update",
+                     changes={"poe-status": "disable"}, endpoint_impact=switch.key)
+    preview = proxy_call("admin_preview", args)
+    if event in {"same-lldp", "stale-lldp", "duplicate-fdb"}:
+        assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_protected"], preview
+    else:
+        assert preview["result"] == "ready" and preview["cycle_state"]["managed_ap"] == AP_SERIAL, preview
+        now = runtime.store.budget_now
+        if event == "moved":
+            moved()
+        elif event == "expired":
+            monkeypatch.setattr(runtime.store, "budget_now", lambda: now() + execute.PREVIEW_TICKET_SECONDS + 1)
+        else:
+            step = execute._step
+
+            def at_send(runtime, record, name, detail=None):
+                step(runtime, record, name, detail)
+                if name == "reset_sending" and event == "last-read":
+                    moved()
+                elif name == "reset_sending":
+                    check = switch.check_query
+
+                    def expire_after_read(command):
+                        answer = check(command)
+                        if command == fdb:
+                            monkeypatch.setattr(runtime.store, "budget_now", lambda: now() + execute.PREVIEW_TICKET_SECONDS + 1)
+                        return answer
+
+                    monkeypatch.setattr(switch, "check_query", expire_after_read)
+
+            monkeypatch.setattr(execute, "_step", at_send)
+        result = proxy_call("admin_apply", {**args, "expected_plan_sha256": preview["plan_sha256"]})
+        code = "plan_changed" if event.startswith("expire") else "port_protected"
+        assert result["result"] == "rejected" and result["reason_codes"] == [code], result
+    assert not mutations and not network
 
 
 @pytest.mark.parametrize("action", ("port-bounce", "poe-cycle"))

@@ -127,6 +127,46 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
+  "docs/cisco_nxos/interfaces.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "docs/cisco_nxos/ipv6_neighbors.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "docs/cisco_nxos/lag_summary.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "docs/cisco_nxos/lldp_neighbors.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "docs/cisco_nxos/mac_table.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
   "docs/cisco_nxos/nxos-health/environment.txt": {
     "profile": "cisco_nxos",
     "rc": 0,
@@ -176,46 +216,6 @@
     ]
   },
   "docs/cisco_nxos/nxos-health/vrrpv3_detail.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "docs/cisco_nxos/interfaces.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "docs/cisco_nxos/ipv6_neighbors.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "docs/cisco_nxos/lag_summary.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "docs/cisco_nxos/lldp_neighbors.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "docs/cisco_nxos/mac_table.txt": {
     "profile": "cisco_nxos",
     "rc": 0,
     "matrix": [
@@ -936,6 +936,14 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
+  "identity/linux.txt": {
+    "profile": "linux",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
   "identity/synthetic_cisco_xe_stack_16.txt": {
     "profile": "cisco_xe",
     "rc": 0,
@@ -1426,6 +1434,15 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
+  "real/arista_eos/ceos_4.36.1F_overview_20261123/poe.txt": {
+    "profile": "arista_eos",
+    "rc": 1,
+    "matrix": [
+      {"profiles": ["arista_eos"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["cisco_ios", "cisco_xe"], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": true, "permission_refused": true, "template_refused": false, "refusal_hint": "The command was refused by the account or does not exist on this image (for example a router image without switching commands)"},
+      {"profiles": ["cisco_nxos", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
   "real/arista_eos/ceos_4.36.1F_pty/interfaces.txt": {
     "profile": "arista_eos",
     "rc": 0,
@@ -1463,6 +1480,38 @@
     "rc": 0,
     "matrix": [
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["not_applicable", "not_applicable", "not_applicable"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_ios/iosv_15.9.3M12/captures_20261117_device_inventory/interfaces_counters_errors_t1.txt": {
+    "profile": "cisco_ios",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_nxos", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["cisco_ios", "cisco_xe"], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": "The command was refused by the account or does not exist on this image (for example a router image without switching commands)"}
+    ]
+  },
+  "real/cisco_ios/iosv_15.9.3M12/captures_20261117_device_inventory/interfaces_counters_errors_t2.txt": {
+    "profile": "cisco_ios",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_nxos", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["cisco_ios", "cisco_xe"], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": "The command was refused by the account or does not exist on this image (for example a router image without switching commands)"}
+    ]
+  },
+  "real/cisco_ios/iosv_15.9.3M12/captures_20261117_device_inventory/interfaces_details_t1.txt": {
+    "profile": "cisco_ios",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_ios/iosv_15.9.3M12/captures_20261117_device_inventory/interfaces_details_t2.txt": {
+    "profile": "cisco_ios",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
   "real/cisco_ios/iosv_15.9.3M12/cdp_neighbors.txt": {
@@ -1917,6 +1966,36 @@
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["not_applicable", "not_applicable", "not_applicable"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
+  "real/cisco_ios/iosvl2_15.2.20200924/captures_20261117_device_inventory/interfaces_counters_errors_t1.txt": {
+    "profile": "cisco_ios",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_ios/iosvl2_15.2.20200924/captures_20261117_device_inventory/interfaces_counters_errors_t2.txt": {
+    "profile": "cisco_ios",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_ios/iosvl2_15.2.20200924/captures_20261117_device_inventory/interfaces_details_t1.txt": {
+    "profile": "cisco_ios",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_ios/iosvl2_15.2.20200924/captures_20261117_device_inventory/interfaces_details_t2.txt": {
+    "profile": "cisco_ios",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
   "real/cisco_ios/iosvl2_15.2.20200924/cdp_neighbors.txt": {
     "profile": "cisco_ios",
     "rc": 0,
@@ -2338,108 +2417,6 @@
     "matrix": [
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/environment.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/hsrp_detail.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["cisco_nxos"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/log.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/logging_info.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/modules.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/ntp_associations.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/ntp_status.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/object_tracking.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/processes_cpu.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/system_resources.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/version.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/vrrp_detail.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["cisco_nxos"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_nxos/nxos_health_9.3.12/vrrpv3_detail.txt": {
-    "profile": "cisco_nxos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["cisco_nxos"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
   "real/cisco_nxos/nexus9300v_9.3-12/port_errors_capture_show-interfaces-counters-errors.txt": {
@@ -2988,6 +2965,108 @@
     "matrix": [
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/environment.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/hsrp_detail.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["cisco_nxos"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/log.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/logging_info.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/modules.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/ntp_associations.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/ntp_status.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/object_tracking.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/processes_cpu.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/system_resources.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/version.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/vrrp_detail.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["cisco_nxos"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/cisco_nxos/nxos_health_9.3.12/vrrpv3_detail.txt": {
+    "profile": "cisco_nxos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["cisco_nxos"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
   "real/cisco_xe/iolxe_17.18.2/arp_table.txt": {
@@ -4165,6 +4244,38 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
+  "real/exos/x435-8p-4s_33.7.1.6/captures_20261117_device_inventory/ports_rx_errors_t1.txt": {
+    "profile": "extreme_exos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/exos/x435-8p-4s_33.7.1.6/captures_20261117_device_inventory/ports_rx_errors_t2.txt": {
+    "profile": "extreme_exos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/exos/x435-8p-4s_33.7.1.6/captures_20261117_device_inventory/ports_tx_errors_t1.txt": {
+    "profile": "extreme_exos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/exos/x435-8p-4s_33.7.1.6/captures_20261117_device_inventory/ports_tx_errors_t2.txt": {
+    "profile": "extreme_exos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
   "real/exos/x435-8p-4s_33.7.1.6/cpu_monitoring.txt": {
     "profile": "extreme_exos",
     "rc": 0,
@@ -4751,6 +4862,38 @@
   "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261110_final/lag_summary.txt": {
     "profile": "extreme_exos",
     "rc": 250,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261117_device_inventory/ports_rx_errors_t1.txt": {
+    "profile": "extreme_exos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261117_device_inventory/ports_rx_errors_t2.txt": {
+    "profile": "extreme_exos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261117_device_inventory/ports_tx_errors_t1.txt": {
+    "profile": "extreme_exos",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261117_device_inventory/ports_tx_errors_t2.txt": {
+    "profile": "extreme_exos",
+    "rc": 0,
     "matrix": [
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
@@ -6362,6 +6505,14 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
+  "real/fortiadc/fortiadc-kvm_7.6.7_overview_20261123/autoupdate_contract.txt": {
+    "profile": "fortiadc",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
   "real/fortiadc/fortiadc-kvm_7.6.7_overview_20261125/interface_counters.txt": {
     "profile": "fortiadc",
     "rc": 0,
@@ -6480,6 +6631,38 @@
     "matrix": [
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortigate60f_7.6.8_ipv6_addresses/addresses.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortigate60f_7.6.8_overview_20261123/managed_switch_poe.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["fortinet"], "status": ["ok", "transport_error", "transport_error"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortigate60f_7.6.8_overview_20261123/managed_switch_port_stats.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortigate60f_7.6.8_overview_20261123/wifi_ap_status.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
   "real/fortinet/fortigate80f_8.0.2/system_interfaces.txt": {
@@ -6603,6 +6786,206 @@
     ]
   },
   "real/fortinet/fortigate80f_8.0.2_build0251/managed_switch_mac_all.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/admin.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/banned_ip.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/banned_ip_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/bgp_prefix4_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/bgp_prefix6_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/bgp_prefix6_linklocal_derived.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/certs.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/contract_live.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/dns_proxy_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/dns_proxy_live.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/fgtlogd_live.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/flash.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/fortilink_dom_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/fortilink_poe_temperature_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/licenses_live.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/lldp.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/miglogd_live.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/revisions_live.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/station_signal_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/syslogd_live.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/transceivers_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/wan_health_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/wan_health_live.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/wtp_empty_documented.txt": {
+    "profile": "fortinet",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/fortinet/fortios_7.6.8_operational/wtp_populated_documented.txt": {
     "profile": "fortinet",
     "rc": 0,
     "matrix": [
@@ -6851,7 +7234,8 @@
     "profile": "juniper_junos_els",
     "rc": 0,
     "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["truncated", "truncated", "truncated"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
   "real/juniper_junos_els/vjunosswitch_26.2R1.7/log_interactive_commands.txt": {
@@ -6866,7 +7250,8 @@
     "profile": "juniper_junos_els",
     "rc": 0,
     "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["truncated", "truncated", "truncated"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
   "real/juniper_junos_els/vjunosswitch_26.2R1.7/log_messages.txt": {
@@ -6899,6 +7284,21 @@
     "matrix": [
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/juniper_junos_els/vjunosswitch_26.2R1.7/mclag_iccp.txt": {
+    "profile": "juniper_junos_els",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/juniper_junos_els/vjunosswitch_26.2R1.7/mclag_interfaces.txt": {
+    "profile": "juniper_junos_els",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["not_applicable", "not_applicable", "not_applicable"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
   "real/juniper_junos_els/vjunosswitch_26.2R1.7/ntp_associations.txt": {
@@ -7041,6 +7441,14 @@
     "matrix": [
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
+    ]
+  },
+  "real/juniper_junos_els/vjunosswitch_26.2R1.7/routing_engine_switchover.txt": {
+    "profile": "juniper_junos_els",
+    "rc": 0,
+    "matrix": [
+      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
+      {"profiles": ["juniper_junos", "juniper_junos_els"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
   "real/juniper_junos_els/vjunosswitch_26.2R1.7/storage.txt": {
@@ -8570,30 +8978,6 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
-  "v1/fortiadc_7_6_7_full_export.conf": {
-    "profile": "fortiadc",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "v1/ruckus_show_wlan_all.golden.txt": {
-    "profile": "ruckus_unleashed",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "identity/linux.txt": {
-    "profile": "linux",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
   "tables/linux.json#interface": {
     "profile": "linux",
     "rc": 0,
@@ -8610,7 +8994,7 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
-  "tables/linux.json#mac_entry": {
+  "tables/linux.json#route": {
     "profile": "linux",
     "rc": 0,
     "matrix": [
@@ -8626,7 +9010,7 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
-  "tables/linux.json#route": {
+  "tables/linux.json#mac_entry": {
     "profile": "linux",
     "rc": 0,
     "matrix": [
@@ -8634,142 +9018,7 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
-  "real/cisco_ios/iosv_15.9.3M12/captures_20261117_device_inventory/interfaces_counters_errors_t1.txt": {
-    "profile": "cisco_ios",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_nxos", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["cisco_ios", "cisco_xe"], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": "The command was refused by the account or does not exist on this image (for example a router image without switching commands)"}
-    ]
-  },
-  "real/cisco_ios/iosv_15.9.3M12/captures_20261117_device_inventory/interfaces_counters_errors_t2.txt": {
-    "profile": "cisco_ios",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_nxos", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["cisco_ios", "cisco_xe"], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": "The command was refused by the account or does not exist on this image (for example a router image without switching commands)"}
-    ]
-  },
-  "real/cisco_ios/iosv_15.9.3M12/captures_20261117_device_inventory/interfaces_details_t1.txt": {
-    "profile": "cisco_ios",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_ios/iosv_15.9.3M12/captures_20261117_device_inventory/interfaces_details_t2.txt": {
-    "profile": "cisco_ios",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_ios/iosvl2_15.2.20200924/captures_20261117_device_inventory/interfaces_counters_errors_t1.txt": {
-    "profile": "cisco_ios",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_ios/iosvl2_15.2.20200924/captures_20261117_device_inventory/interfaces_counters_errors_t2.txt": {
-    "profile": "cisco_ios",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_ios/iosvl2_15.2.20200924/captures_20261117_device_inventory/interfaces_details_t1.txt": {
-    "profile": "cisco_ios",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/cisco_ios/iosvl2_15.2.20200924/captures_20261117_device_inventory/interfaces_details_t2.txt": {
-    "profile": "cisco_ios",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/exos/x435-8p-4s_33.7.1.6/captures_20261117_device_inventory/ports_rx_errors_t1.txt": {
-    "profile": "extreme_exos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/exos/x435-8p-4s_33.7.1.6/captures_20261117_device_inventory/ports_rx_errors_t2.txt": {
-    "profile": "extreme_exos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/exos/x435-8p-4s_33.7.1.6/captures_20261117_device_inventory/ports_tx_errors_t1.txt": {
-    "profile": "extreme_exos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/exos/x435-8p-4s_33.7.1.6/captures_20261117_device_inventory/ports_tx_errors_t2.txt": {
-    "profile": "extreme_exos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261117_device_inventory/ports_rx_errors_t1.txt": {
-    "profile": "extreme_exos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261117_device_inventory/ports_rx_errors_t2.txt": {
-    "profile": "extreme_exos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261117_device_inventory/ports_tx_errors_t1.txt": {
-    "profile": "extreme_exos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/exos/x440g2-12p-10g4_33.7.1.6/captures_20261117_device_inventory/ports_tx_errors_t2.txt": {
-    "profile": "extreme_exos",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/arista_eos/ceos_4.36.1F_overview_20261123/poe.txt": {
-    "profile": "arista_eos",
-    "rc": 1,
-    "matrix": [
-      {"profiles": ["arista_eos"], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["cisco_ios", "cisco_xe"], "status": ["permission_denied", "permission_denied", "permission_denied"], "cli_refused": true, "permission_refused": true, "template_refused": false, "refusal_hint": "The command was refused by the account or does not exist on this image (for example a router image without switching commands)"},
-      {"profiles": ["cisco_nxos", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["unsupported", "unsupported", "unsupported"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/fortiadc/fortiadc-kvm_7.6.7_overview_20261123/autoupdate_contract.txt": {
+  "v1/fortiadc_7_6_7_full_export.conf": {
     "profile": "fortiadc",
     "rc": 0,
     "matrix": [
@@ -8777,28 +9026,12 @@
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   },
-  "real/fortinet/fortigate60f_7.6.8_overview_20261123/managed_switch_poe.txt": {
-    "profile": "fortinet",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
-      {"profiles": ["fortinet"], "status": ["ok", "transport_error", "transport_error"], "cli_refused": true, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/fortinet/fortigate60f_7.6.8_overview_20261123/managed_switch_port_stats.txt": {
-    "profile": "fortinet",
+  "v1/ruckus_show_wlan_all.golden.txt": {
+    "profile": "ruckus_unleashed",
     "rc": 0,
     "matrix": [
       {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["ok", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null},
       {"profiles": ["extreme_exos"], "status": ["ok", "transport_error", "ok"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
-    ]
-  },
-  "real/fortinet/fortigate60f_7.6.8_overview_20261123/wifi_ap_status.txt": {
-    "profile": "fortinet",
-    "rc": 0,
-    "matrix": [
-      {"profiles": ["arista_eos", "cisco_ios", "cisco_nxos", "cisco_xe", "extreme_exos", "fortiadc", "fortinet", "juniper_junos", "juniper_junos_els", "linux", "ruckus_unleashed", null], "status": ["empty", "transport_error", "transport_error"], "cli_refused": false, "permission_refused": false, "template_refused": false, "refusal_hint": null}
     ]
   }
 }

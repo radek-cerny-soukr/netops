@@ -58,11 +58,10 @@ CODES = (
     "changeset_id_reused", "changeset_plan_changed", "changeset_preview_required", "changeset_preview_not_issued",
     "changeset_running", "changeset_not_found", "changeset_target_changed",
 )
-# Operations that are never a step (changeset_step_unsupported): a standalone save,
-# an operational clear, one-shot actions, the create and remove of an object with a secret, a schema
-# transaction and a FortiADC certificate import
-STEP_UNSUPPORTED_OPS = ("save", "clear")
-STEP_UNSUPPORTED_KINDS = ("save", "clear", *ONESHOT_ACTIONS, *SECRET_KINDS, "schema-transaction",
+# These operations require standalone approval. One-shot actions, secret operations,
+# schema transactions and FortiADC certificate imports are also excluded by kind.
+STEP_UNSUPPORTED_OPS = ("save", "clear", "execute", "failover", "reboot", "checkpoint", "upgrade")
+STEP_UNSUPPORTED_KINDS = ("save", "clear", "system-reboot", *ONESHOT_ACTIONS, *SECRET_KINDS, "schema-transaction",
                           "fortiadc-certificate-import")
 # the undo of a step is exactly undo-<change_id>; undo-<change_id>-<n> belongs only to secret-remove
 UNDO_REQUEST_ID = re.compile(r"undo-[0-9a-f]{32}")

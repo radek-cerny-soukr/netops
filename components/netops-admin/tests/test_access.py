@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import access, exec_exos, exec_fortios
+from netops_admin import access, cisco_accounts, exec_exos, exec_fortios, exec_ios
 
 
 class Shell:
@@ -42,8 +42,40 @@ class Shell:
 def device_access(shell):
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
     handle.device = SimpleNamespace(legacy_ssh=None)
-    handle._session = lambda: shell
+    handle._session = lambda **_options: shell
     return handle
+
+
+@pytest.mark.parametrize("remaining_after_scan", [3, 0])
+def test_query_budget_includes_host_key_scan(monkeypatch, remaining_after_scan):
+    reader = device_access(None)
+    reader.device = SimpleNamespace(platform="junos", address="192.0.2.1", port=22, legacy_ssh=None,
+                                    host_key_fingerprint="SHA256:" + "A" * 43)
+    reader.credential = object()
+    reader._host_key_lines = {}
+    remaining = 10
+    reader.read_time_left = lambda: remaining
+    timeouts = []
+
+    def scan(address, port, fingerprint, timeout, *, legacy):
+        nonlocal remaining
+        timeouts.append(timeout)
+        remaining = remaining_after_scan
+        return "example public host key"
+
+    def query(*args, timeout_seconds, **kwargs):
+        timeouts.append(timeout_seconds)
+        return SimpleNamespace(rc=0, stdout=b"valid response\n")
+
+    monkeypatch.setattr(access.hostkey, "scan", scan)
+    monkeypatch.setattr(access.ssh, "run_command", query)
+    if remaining_after_scan:
+        assert reader.query("show version").strip() == "valid response"
+        assert timeouts == [10, 3]
+    else:
+        with pytest.raises(access.AccessError, match="no time left"):
+            reader.query("show version")
+        assert timeouts == [10]
 
 
 def test_fortios_prompt_right_after_login_is_found():
@@ -52,6 +84,27 @@ def test_fortios_prompt_right_after_login_is_found():
                    b"end\r\nFortiGate-60F $ "])
     spec = exec_fortios.prompt_spec("FortiGate-60F")
     assert device_access(shell).apply(["config firewall address", "end"], spec) == 2
+
+
+@pytest.mark.parametrize("prompts", [True, False])
+def test_ios_local_account_deletion_confirms_only_when_prompted(prompts):
+    command = "no username acceptance"
+    answers = [b"Cisco# ", b"configure terminal\r\nCisco(config)#"]
+    reply = b"no username acceptance\r\n"
+    if prompts:
+        answers.extend([reply + b"Remove the username? [confirm]", b"\r\nCisco(config)#"])
+    else:
+        answers.append(reply + b"Cisco(config)#")
+    answers.append(b"end\r\nCisco#")
+    shell = Shell(answers)
+    device = device_access(shell)
+    steps = ["configure terminal", command, "end"]
+    plan = {"platform": "iosxe", "table": "local-account", "op": "delete", "commands": steps,
+            cisco_accounts.FIELD: {}}
+    spec = cisco_accounts.spec_for_write(device, exec_ios.prompt_spec("Cisco"), plan)
+
+    assert device.apply(steps, spec) == len(steps)
+    assert shell.sent == ["configure terminal", command, *([""] if prompts else []), "end"]
 
 
 def test_exos_unsaved_marker_is_read_from_the_login_prompt():
@@ -239,7 +292,7 @@ def test_stderr_only_answers_stay_joined_for_the_readers_that_need_them(monkeypa
 
 
 # verification (B02): the refusal exactly as the runtime engine image received it live on 2026-11-17 from X440 port 13 and
-# X435 port 9 over ai-login (EXOS 33.7.1.6-patch1-11): stdout "Port N is not inline-power capable", exit status 250,
+# X435 port 9 over a lab R/W account (EXOS 33.7.1.6-patch1-11): stdout "Port N is not inline-power capable", exit status 250,
 # and the OpenSSH post-quantum warning on stderr. The replay goes through DeviceAccess._query, as the live call did.
 def _replay(name):
     from pathlib import Path
@@ -277,3 +330,91 @@ def test_live_refusal_with_another_exit_status_keeps_the_generic_refusal(monkeyp
     with pytest.raises(Exception) as caught:
         exec_exos._poe_prechecks(handle, None, {"key": port, "prechecks": []}, "")
     assert not isinstance(caught.value, exos.NotInlinePower)
+
+
+class LingerShell(Shell):
+    def __init__(self, answers, code="disconnected", final=""):
+        super().__init__(answers)
+        self.lingered = []
+        self.code = code
+        self.final = final
+
+    def expect(self, patterns, timeout):
+        if list(patterns) == [access.LINGER_NEVER]:
+            self.lingered.append(timeout)
+            raise access.session.SessionError("no further reply", final=self.final, code=self.code)
+        return super().expect(patterns, timeout)
+
+
+@pytest.mark.parametrize(("code", "final", "completed"), [
+    ("disconnected", "", True),
+    ("disconnected", "Connection to 192.0.2.2 closed by remote host.", True),
+    ("timeout", "", False),
+    ("terminal", "", False),
+    ("output_limit", "", False),
+    ("disconnected", "client_loop: send disconnect: Broken pipe", True),
+    ("disconnected", "client_loop: send disconnect: Permission denied", False),
+    ("disconnected", "Timeout, server 192.0.2.2 not responding.", True),
+    ("timeout", "Timeout, server 192.0.2.2 not responding.", False),
+])
+def test_a_linger_step_completes_only_on_peer_disconnect(code, final, completed):
+    shell = LingerShell([b"sw-lab.1 # ",
+                         b"reboot\r\n\rAre you sure you want to reboot the switch? (y/N) ",
+                         b"Yes\r\n\r"], code, final)
+    steps = [("ask", "reboot", b"(y/N) "), ("ask", "y", b"Yes\r\n"), ("linger", 60)]
+    handle, spec = device_access(shell), exec_exos.prompt_spec("sw-lab")
+    options_seen = []
+
+    def open_session(**options):
+        options_seen.append(options)
+        return shell
+
+    handle._session = open_session
+    if completed:
+        assert handle.apply(steps, spec) == 3
+    else:
+        with pytest.raises(access.AccessError) as failure:
+            handle.apply(steps, spec)
+        assert failure.value.accepted_lines == 2
+    assert shell.sent == ["reboot", "y"] and shell.lingered == [60]
+    assert options_seen == [{"keepalive": True}]
+
+
+def test_ssh_keepalives_are_opt_in():
+    args = ("192.0.2.2", 22, "admin", "/known_hosts")
+    opted_in = access.session.argv(*args, keepalive=True)
+    assert opted_in[4:8] == ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
+    assert opted_in[:4] + opted_in[8:] == access.session.argv(*args)
+
+
+def test_terminal_reports_wait_without_losing_the_delayed_disconnect_diagnostic(monkeypatch):
+    transport = access.session
+    shell = object.__new__(transport.Session)
+    shell._closed, shell._fd, shell._pending = False, 7, b"\r"
+    shell.host, shell.seen_bytes, shell.max_transcript_bytes = "sw-lab", 0, 4096
+    now = 0.0
+    chunks = iter((b"client_loop: send disconnect: ", b"Broken pipe\r\n", b""))
+
+    def select(readers, _writers, _errors, seconds):
+        nonlocal now
+        now += seconds
+        return (readers if now >= 136.35 else []), [], []
+
+    monkeypatch.setattr(transport, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(transport, "select", SimpleNamespace(select=select))
+    monkeypatch.setattr(transport, "os", SimpleNamespace(read=lambda _fd, _size: next(chunks)))
+    progress = []
+    with pytest.raises(transport.SessionError) as failure:
+        shell.expect([access.LINGER_NEVER], 240, on_wait=progress.append)
+    assert failure.value.code == "disconnected"
+    assert failure.value.final == "client_loop: send disconnect: Broken pipe"
+    assert progress[0] == 0 and 136.35 < progress[-1] < 137
+
+
+@pytest.mark.parametrize("step", [("linger", 0), ("linger", True), ("linger", access.LINGER_MAX_SECONDS + 1),
+                                  ("linger", "60"), ("linger",), ("linger", 60, "x")])
+def test_an_invalid_linger_step_is_refused_before_any_line(step):
+    shell = LingerShell([b"sw-lab.1 # "])
+    with pytest.raises(access.AccessError) as failure:
+        device_access(shell).apply([step], exec_exos.prompt_spec("sw-lab"))
+    assert "unknown session step" in str(failure.value) and shell.sent == [] and shell.lingered == []

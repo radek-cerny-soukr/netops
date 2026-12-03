@@ -1,0 +1,23 @@
+FortiGate-60F # show webfilter urlfilter
+config webfilter urlfilter
+end
+FortiGate-60F # show webfilter urlfilter 915
+config webfilter urlfilter
+    edit 915
+        set name "E15-urls"
+        config entries
+            edit 1
+                set url "www.example.com"
+            next
+            edit 2
+                set url "*.example.org"
+                set type wildcard
+                set action block
+            next
+            edit 3
+                set url "e15.example.net"
+                set action allow
+            next
+        end
+    next
+end

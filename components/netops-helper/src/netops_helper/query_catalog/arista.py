@@ -15,6 +15,9 @@ def _interface_slot(kind: str) -> dict[str, Slot]:
 
 
 QUERIES: dict[str, Query] = {
+    "supervisor_redundancy": Query("show redundancy status", NO_SLOTS, "Show the roles, redundancy protocol and switchover readiness of modular EOS supervisors."),
+    "chassis_modules": Query("show module", NO_SLOTS, "Show modular EOS chassis inventory, supervisor software and module states.", high_volume=True),
+    "supervisor_file_replication": Query("show redundancy file-replication", NO_SLOTS, "Show the file synchronization status between modular EOS supervisors. An empty output means no file replication status was reported.", empty_allowed=True),
     "version": Query("show version", NO_SLOTS, "Show software and platform version details."),
     "clock": Query("show clock", NO_SLOTS, "Show the device clock."),
     "hostname": Query("show hostname", NO_SLOTS, "Show the configured hostname."),

@@ -136,13 +136,13 @@ class SemanticAdmission(unittest.TestCase):
         for mode in ("local", "syslog"):
             with self.subTest(mode=mode):
                 observed = []
-                def checking(descriptor, owner=None):
+                def checking(descriptor, owner=None, *, reader_group=None):
                     info = os.fstat(descriptor)
                     if (info.st_dev, info.st_ino) == (identity.st_dev, identity.st_ino):
                         observed.append(owner)
                         self.assertEqual(owner, gateway_owner,
                                          "rejection snapshot fd check did not use explicit gateway owner")
-                    return original(descriptor, owner)
+                    return original(descriptor, owner, reader_group=reader_group)
                 with patch.object(audit.os, "geteuid", return_value=caller_uid), \
                      patch.object(files, "check_regular", side_effect=checking):
                     self.readonly(lambda: self.admits("Valid snapshot read with explicit gateway owner",

@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import math
 import os
@@ -18,6 +19,62 @@ UNIT_DOCKER = ("docker run --rm --network none --read-only --tmpfs /tmp:rw,nosui
                "-e NETOPS_REDACTION_FUZZ_PART -e NETOPS_REDACTION_FUZZ_PARTS "
                "--security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python \"$ref\" "
                "-B -m unittest -v \"$1\"")
+
+# GitHub Actions Jobs API, runs created 2026-11-02 to 2026-12-03 UTC. Values are
+# max(completed_at - started_at) in seconds for successful jobs. Candidate jobs
+# combine architectures or tooling directories where they share one timeout.
+# Engine maxima include successful jobs from the first, third and fourth
+# 1.0.16 candidates and their CI runs.
+# CI uses push samples for normal limits and workflow_dispatch samples for legacy
+# limits. The shared tooling and auditor limits cover both events.
+JOB_MAX_SECONDS = {
+    "candidate": {
+        "tooling": 351, "build": 2694, "index": 45, "runtime": 443, "admin-report": 19,
+        "engine/core": 105, "engine/helper": 1612, "engine/auditor": 615,
+        "engine/admin-1": 1696, "engine/admin-2": 1580, "engine/admin-3": 1205,
+        "engine/admin-4": 1903, "engine/admin-5": 1731, "engine/admin-6": 1588,
+    },
+    "ci": {
+        "tooling": 519, "report": 5,
+        "unit/1": 1746, "unit/2": 683, "unit/3": 702,
+        "unit/1/legacy": 1091, "unit/2/legacy": 179, "unit/3/legacy": 226,
+        "engine/core": 162, "engine/helper": 1952, "engine/auditor": 573,
+        "engine/core/legacy": 128, "engine/helper/legacy": 1375,
+        "engine/admin-1": 1827, "engine/admin-2": 1203, "engine/admin-3": 1612,
+        "engine/admin-4": 1427, "engine/admin-5": 1075, "engine/admin-6": 1652,
+    },
+}
+
+# Local AMD timings for 1.0.16 projected to GitHub Actions, rounded up to
+# seconds. Keep the historical whole-job measurements as a lower bound.
+ENGINE_PROJECTED_SECONDS = {
+    "engine/helper": 1185,
+    "engine/admin-1": 1224,
+    "engine/admin-2": 933,
+    "engine/admin-3": 942,
+    "engine/admin-4": 1079,
+    "engine/admin-5": 989,
+    "engine/admin-6": 1157,
+}
+
+# Historical estimate for older Admin module weights, explained in ci.yml.
+LEGACY_ADMIN_ESTIMATE_SECONDS = 1799
+
+# The fourth candidate's amd64 admin-1 run was cancelled at its timeout.
+CANDIDATE_ADMIN_1_ESTIMATE_SECONDS = 2500
+
+# Preserve room for service latency in short report jobs and for slower
+# GitHub runners in the Admin jobs.
+TIMEOUT_FLOORS = {
+    "candidate": {
+        "admin-report": 2, "engine/admin-1": 65, "engine/admin-2": 45,
+        "engine/admin-3": 45, "engine/admin-5": 50, "engine/admin-6": 45,
+    },
+    "ci": {
+        "report": 5, "engine/admin-1": 60, "engine/admin-2": 45,
+        "engine/admin-3": 45, "engine/admin-4": 50, "engine/admin-5": 50,
+    },
+}
 
 
 def workflow_text():
@@ -201,6 +258,20 @@ class RepositoryShards(unittest.TestCase):
         self.assertEqual(sorted(shards.WEIGHTS), shards.modules())
         self.assertTrue(all(weight > 0 for weight in shards.WEIGHTS.values()))
 
+    def test_installed_suite_uses_unittest_discovery(self):
+        for path in sorted((ROOT / "tests" / "v1").glob("test_*.py")):
+            with self.subTest(module=path.name):
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                for node in tree.body:
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        self.assertFalse(node.name.startswith("test_"),
+                                         "unittest does not discover module-level tests")
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        self.assertNotIn("pytest", {entry.name.split(".")[0] for entry in node.names})
+                    if isinstance(node, ast.ImportFrom) and node.module:
+                        self.assertNotEqual(node.module.split(".")[0], "pytest")
+
     def test_default_check_uses_the_ci_shard_count_and_estimates_partitioned_redaction(self):
         count, _ = configured_shards()
         default = self.run_tool("--check")
@@ -347,42 +418,50 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("unittest discover -s /opt/netops/tests", text)
         self.assertNotIn("--privileged", text)
 
-    def test_every_job_has_a_timeout(self):
-        jobs = re.findall(r"(?m)^  ([a-z][a-z0-9_-]*):\n((?:    .*\n|\n)*)", workflow_text().split("\njobs:\n", 1)[1])
-        self.assertEqual([name for name, _ in jobs], ["tooling", "unit", "engine", "report"])
-        for name, body in jobs:
-            with self.subTest(job=name):
-                if name in ("unit", "engine"):
-                    self.assertIn("    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && "
-                                  "matrix.legacy_timeout || matrix.timeout }}\n", body)
-                else:
-                    self.assertRegex(body, r"(?m)^    timeout-minutes: (?:[1-9][0-9]*(?: #.*)?|\$\{\{ matrix\.timeout \}\})$")
-        engine = dict(jobs)["engine"]
-        roles = re.search(r"(?m)^        role: \[([a-z0-9, -]+)\]$", engine).group(1).split(", ")
-        timeouts = dict(re.findall(r"(?m)^          - role: ([\w-]+)\n            timeout: ([1-9][0-9]*)(?: #.*)?$", engine))
-        self.assertEqual(sorted(timeouts), sorted(roles))
-        for role in ("core", "helper", "admin-1"):
-            self.assertRegex(engine, rf"(?m)^          - role: {role}\n            timeout: \d+ # \d+ s\n"
-                                     r"            legacy_timeout: [1-9][0-9]*$")
-        _, matrix = configured_shards()
-        timeouts = re.findall(r"(?m)^          - shard: ([0-9]+)\n            timeout: ([1-9][0-9]*) # \d+ s\n"
-                              r"            legacy_timeout: ([1-9][0-9]*)(?: #.*)?$", dict(jobs)["unit"])
-        self.assertEqual([int(shard) for shard, _, _ in timeouts], matrix)
+    def test_workflow_timeouts_match_the_measured_budgets(self):
+        for workflow, measured in JOB_MAX_SECONDS.items():
+            path = WORKFLOW.with_name(f"{workflow}.yml")
+            jobs = job_bodies(path.read_text(encoding="utf-8"))
+            expected = {key: (max(seconds, ENGINE_PROJECTED_SECONDS.get(key, 0)) + 35) // 36
+                        for key, seconds in measured.items()}
+            for key, floor in TIMEOUT_FLOORS[workflow].items():
+                expected[key] = max(expected[key], floor)
+            if workflow == "candidate":
+                self.assertLessEqual(CANDIDATE_ADMIN_1_ESTIMATE_SECONDS,
+                                     expected["engine/admin-1"] * 39)
+            else:
+                key = "engine/admin-5"
+                expected[key] = max(expected[key], (JOB_MAX_SECONDS["candidate"][key] + 35) // 36)
+                for key in ("unit/1", "engine/core", "engine/helper"):
+                    expected[key + "/legacy"] = max(expected[key + "/legacy"], expected[key])
+                for shard in range(1, 7):
+                    key = f"engine/admin-{shard}"
+                    expected[key + "/legacy"] = (LEGACY_ADMIN_ESTIMATE_SECONDS + 35) // 36
+            self.assertEqual(set(jobs), {key.split("/")[0] for key in expected})
 
-    def test_timeouts_are_the_measured_job_durations_with_half_again_as_reserve(self):
-        candidate = job_bodies((WORKFLOW.parent / "candidate.yml").read_text())
-        ci = job_bodies()
-        for workflow, job, body in (("ci", "tooling", ci["tooling"]), ("ci", "unit", ci["unit"]),
-                                    ("ci", "engine", ci["engine"]), ("candidate", "engine", candidate["engine"])):
-            with self.subTest(workflow=workflow, job=job):
-                measured = re.findall(r"(?m)^ +timeout(?:-minutes)?: (\d+) # (\d+) s$", body)
-                if job == "tooling":
-                    self.assertEqual(len(measured), 1)
-                else:
-                    matrix = re.search(r"(?m)^        (?:role|shard): \[([^\]]+)\]$", body)[1].split(", ")
-                    self.assertEqual(len(measured), len(matrix))
-                for timeout, seconds in measured:
-                    self.assertEqual(int(timeout), math.ceil(int(seconds) / 40))
+            for job, body in jobs.items():
+                with self.subTest(workflow=workflow, job=job):
+                    limits = re.findall(r"(?m)^    timeout-minutes: (.+?)(?: #.*)?$", body)
+                    if job not in ("unit", "engine"):
+                        self.assertEqual(limits, [str(expected[job])])
+                        continue
+
+                    if job == "unit":
+                        expression = "${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}"
+                        self.assertEqual(limits, [expression])
+                    axis = "role" if job == "engine" else "shard"
+                    matrix = re.search(rf"(?m)^        {axis}: \[([^\]]+)\]$", body)[1].split(", ")
+                    rows = re.findall(rf"(?m)^          - {axis}: ([\w-]+)\n"
+                                      r"            timeout: (\d+)(?: #.*)?$"
+                                      r"(?:\n            legacy_timeout: (\d+)(?: #.*)?$)?", body)
+                    self.assertCountEqual([member for member, _, _ in rows], matrix)
+                    actual = {}
+                    for member, normal, legacy in rows:
+                        key = f"{job}/{member}"
+                        actual[key] = int(normal)
+                        if legacy:
+                            actual[key + "/legacy"] = int(legacy)
+                    self.assertEqual(actual, {key: val for key, val in expected.items() if key.startswith(job + "/")})
 
     def check_unit_pipeline(self, failing, tools_directory=".", failing_module="test_a"):
         with tempfile.TemporaryDirectory(prefix="unit-pipeline-") as directory:

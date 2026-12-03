@@ -36,6 +36,29 @@ def _identity(data):
     return model, version
 
 
+# the builds a backup was measured on (model, exact build)
+TESTED_BUILDS = (("EXOS-VM", "33.6.1.14"), ("X440G2-12p-10G4", "33.7.1.6-patch1-11"))
+
+
+def firmware(version, model):
+    """The tested status of a backup and what its version proves.
+
+    The ``version`` attribute of a saved file names the base release only (``33.7.1.6`` on 33.7.1.6-patch1-11,
+    measured on X440-G2 2026-12-02), so a file without a ``-patchN-M`` suffix cannot tell a release from any patch
+    build of it.  Only a build the file names exactly is compared with TESTED_BUILDS; a base release is never
+    reported as tested.  ``firmware_release`` keeps the base release match apart from a verified build."""
+    build_verified = "-patch" in version
+    base = version.split("-patch", 1)[0]
+    support = tested.support("ExtremeXOS", version, TESTED_BUILDS, model=model, function="saved configuration backup")
+    if not build_verified:
+        support = {**support, "status": tested.UNTESTED}
+    release = {"source": "saved configuration version attribute", "base_release": base,
+               "build": version if build_verified else None, "build_verified": build_verified,
+               "base_release_tested": any(listed == model and build.split("-patch", 1)[0] == base
+                                          for listed, build in TESTED_BUILDS)}
+    return support, release
+
+
 def _credential(login, identity):
     try:
         if identity is None:
@@ -79,12 +102,32 @@ def run(host, port, login, pin, filename, directory, keep, confirmation, *, iden
         raise _reject("backup_destination_unsafe", "The backup destination changed after confirmation")
     prefix = "exos-" + hashlib.sha256(f"{host.lower()}:{port}/{filename}".encode()).hexdigest()[:32]
     name, retention_ok, _, sealed = _save(destination, prefix, data, keep, key, magic=MAGIC)
-    support = tested.support("ExtremeXOS", version,
-                             [("EXOS-VM", "33.6.1.14"), ("X440G2-12p-10G4", "33.7.1.6-patch1-11")],
-                             model=model, function="saved configuration backup")
+    support, release = firmware(version, model)
     result = {"result": "confirmed", "artifact": name, "retention_ok": retention_ok,
-              "firmware_support": support, **_metrics(sealed)}
+              "firmware_support": support, "firmware_release": release, **_metrics(sealed)}
     return result
+
+
+def identity(data):
+    """The platform and version of a native ExtremeXOS configuration; an incomplete one is refused."""
+    return _identity(data)
+
+
+def sealed_configuration(source):
+    """The authenticated configuration of a sealed ExtremeXOS backup, kept in memory (the restore compares it with
+    the saved file on the switch and never writes it out)."""
+    _backup_destination(source.parent)
+    data = _read_backup(source, _key(), magic=MAGIC)
+    _identity(data)
+    return data
+
+
+def read_saved(host, port, credential, pinned, filename, legacy):
+    """One saved configuration file of the switch over pinned SFTP (shared with the restore)."""
+    try:
+        return read_exos_configuration(host, port, credential, pinned, filename, legacy_ssh=legacy)
+    except (OSError, SftpError):
+        raise _reject("backup_transport_failed", "ExtremeXOS SFTP configuration transfer failed") from None
 
 
 def unseal(source, output):

@@ -97,6 +97,9 @@ Every template was run on the lab images with the read-only account; the stored 
 
 | Template | Command | cEOS 4.36.1F | verified |
 |---|---|---|---|
+| `supervisor_redundancy` | `show redundancy status` | - | docs-only |
+| `chassis_modules` | `show module` | - | docs-only |
+| `supervisor_file_replication` | `show redundancy file-replication` | - | docs-only |
 | `version` | `show version` | ok, 19 lines | live |
 | `clock` | `show clock` | ok, 3 lines | live |
 | `hostname` | `show hostname` | ok, 2 lines | live |
@@ -250,3 +253,15 @@ The `logging_status` cell comes from the earlier read-only run of plain `show lo
 - `interface_qos`, `interface_queue_counters`: [EOS Quality of Service](https://www.arista.com/en/um-eos/eos-quality-of-service).
 - `igmp_snooping`, `igmp_snooping_groups`, `igmp_snooping_mrouter`, `igmp_snooping_counters`: [EOS IGMP and IGMP Snooping](https://www.arista.com/en/um-eos/eos-igmp-and-igmp-snooping).
 
+## Modular EOS chassis reads
+
+- `supervisor_redundancy` and `supervisor_file_replication` use the
+  [EOS Switch booting commands](https://www.arista.com/en/um-eos/eos-switch-booting-commands).
+- `chassis_modules` uses the chassis inventory and state tables in the
+  [EOS User Manual](https://www.arista.com/en/um-eos/eos-command-line-interface-cli).
+
+The supervisor status and file-replication reads are verified using vendor output fixtures and a virtual lab. The positive dual-supervisor fixture shows RPR. Physical testing is pending, including operational SSO and synchronized file replication on a dual-supervisor EOS chassis.
+On cEOSLab 4.36.1F (live, 2026-12-02) `show redundancy status` and `show module`
+answer `% Unavailable command (not supported on this hardware platform)` and
+return `unsupported`. `show redundancy file-replication` lists every file as
+`Unsynchronized` and `Never` synchronized because no peer supervisor exists.

@@ -4,12 +4,13 @@ import re
 from time import monotonic
 
 from netops_core.session import (
-    FORTINET_COMMAND_MAX_BYTES, SessionError, _FortinetOutput, _fortinet_prompt,
+    FORTINET_COMMAND_MAX_BYTES, SessionError, _FORTINET_CONTEXT, _FortinetOutput, _fortinet_prompt,
 )
 
 
 PASSWORD = re.compile(rb"(?i)[ \t]*(?:Please enter current administrator )?password:[ \t]*\r?\Z")
 CONFIRMATION = re.compile(rb"(?i)[ \t]*Do you want to continue\?[ \t]*\(y/n\)[ \t]*\r?\Z")
+INTERRUPTED = ("disconnected", "timeout", "idle_timeout")
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class Reply:
     continuation: bool
     password: bool
     confirmation: bool = False
+    interrupted: str | None = None
 
 
 class _DialogOutput(_FortinetOutput):
@@ -42,7 +44,7 @@ class _DialogOutput(_FortinetOutput):
 
 
 def dialog(shell, command, seconds, *, typed=None, password=False, confirmation=False,
-           capture_max_bytes=None, sent=None, prompt_for=None):
+           capture_max_bytes=None, sent=None, prompt_for=None, role_change=False, capture_interrupted=False):
     """Use the open Core PTY and its frame reader for an Admin CLI dialog. `sent` is called once the line has been
     written to the session, before the device answers (a step of a profile batch starts only then).
     `prompt_for` names the CLI line whose prompt the dialog awaits when it differs from the sent text: the answer to
@@ -60,18 +62,37 @@ def dialog(shell, command, seconds, *, typed=None, password=False, confirmation=
     try:
         deadline = monotonic() + seconds
         budget = shell._limits[2] if capture_max_bytes is None else capture_max_bytes
-        output = _DialogOutput(shell._prompt_pattern, command=command.encode("utf-8"),
+        pattern = shell._prompt_pattern
+        if role_change:
+            if shell._platform != "fortiadc" or (original := _fortinet_prompt("fortiadc").fullmatch(shell._context_prompt)) is None:
+                raise SessionError("the FortiADC role prompt was not identified", code="unexpected_prompt")
+            pattern = _fortinet_prompt("fortiadc", original["host"])
+        output = _DialogOutput(pattern, command=command.encode("utf-8"),
                                previous=shell._last_prompt, allow_continuation=shell._platform == "fortios",
-                               exact_prompt=(shell._expected_prompt(prompt_for) if prompt_for is not None else
+                               exact_prompt=(None if role_change else shell._expected_prompt(prompt_for) if prompt_for is not None else
                                              shell._expected_prompt(command, navigate=False if password else None)),
                                keep_refusal=True, password=password, confirmation=confirmation)
         shell._write_input(data + b"\n", deadline)
         if sent is not None:
             sent()
-        match = shell._read_output(output, deadline, seconds, budget, shell._limits[3])
+        try:
+            match = shell._read_output(output, deadline, seconds, budget, shell._limits[3])
+        except SessionError as error:
+            if not capture_interrupted or error.code not in INTERRUPTED:
+                raise
+            shell.close()
+            # Only complete lines are evidence. The pending line may be a
+            # second confirmation prompt or a truncated refusal or success.
+            return Reply(int(output.refused), bytes(output.output), shell.context, False, False,
+                         output.confirmation(), error.code)
         asked = output.password()
         confirm = output.confirmation()
         if match is not None:
+            if role_change:
+                if match["ending"] != original["ending"] or match["context"] != original["context"]:
+                    raise SessionError("the FortiADC role prompt changed CLI context", code="unexpected_prompt")
+                shell._prompt_pattern = re.compile(re.escape(match["identity"]) + _FORTINET_CONTEXT
+                                                  + re.escape(match["ending"]))
             shell._accept_prompt(match)
         else:
             shell._last_prompt = output.pending

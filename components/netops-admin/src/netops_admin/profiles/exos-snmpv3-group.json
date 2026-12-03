@@ -1,0 +1,60 @@
+{
+  "platform": "exos",
+  "table": "snmpv3-group",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "protected_keys": [],
+  "attributes": {
+    "user": {
+      "type": "text",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "max_length": 32
+    },
+    "sec-level": {
+      "type": "text",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "pattern": "^(priv|authnopriv)$",
+      "max_length": 10
+    },
+    "read-view-subtree": {
+      "type": "text",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "pattern": "^1(\\.(0|[1-9][0-9]{0,9})){1,40}$",
+      "max_length": 200
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "An SNMPv3 group of one USM user with its access row and a MIB view of the same name (configure snmpv3 add mib-view, add group, add access ... read-view NAME notify-view NAME); delete removes the three lines in the opposite order. Default SNMPv3 objects are refused. The check account reads show snmpv3 group, access and mib-view NAME. The timed safeguard and the undo send the inverse lines. Changes stay in the running configuration.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

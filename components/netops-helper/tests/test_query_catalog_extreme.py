@@ -13,6 +13,9 @@ from netops_helper.query_catalog.model import Query
 # forwarding, and VLAN tables, scoped ARP and FDB tables, and global LAG, LACP,
 # and STP instance lists can need continuation. Single-port details stay False.
 EXPECTED = {
+    'stack_slot_detail': ('show slot detail', (), True),
+    'stacking_detail': ('show stacking detail', (), True),
+    'stacking_ports': ('show stacking stack-ports', (), False),
     'access_lists': ('show access-list', (), True),
     'policies': ('show policy detail', (), True),
     'policy_details': ('show policy {policy}', (('policy', None, 'acl_policy'),), True),

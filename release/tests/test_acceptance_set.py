@@ -469,7 +469,7 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
     def test_client_check_set_cannot_be_reused_for_another_candidate_version(self):
         for row in ("claude-code-e2e", "codex-cli-e2e"):
             self.client(row, lambda report: report.update(date="2026-11-23"))
-        set_candidate_version(self.set, "1.0.16")
+        set_candidate_version(self.set, "1.0.17")
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
         self.assertEqual(failures(out), [
             "FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version",

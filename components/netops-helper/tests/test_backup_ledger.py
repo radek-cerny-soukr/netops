@@ -202,9 +202,11 @@ def test_admin_audit_emitters_survive_projection_and_ledger_publication(audit, m
     import ast
     from pathlib import Path
 
+    from netops_admin import exos_maintenance, exos_restore
     from netops_admin.audit import EVENT_FIELDS
 
-    kinds = set()
+    exos_events = {exos_maintenance.KIND, exos_restore.KIND}
+    kinds = set(exos_events)
     root = Path(audit_projection.__file__).parent
     for path in root.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -216,6 +218,8 @@ def test_admin_audit_emitters_survive_projection_and_ledger_publication(audit, m
                 continue
             kind = call.args[0]
             if isinstance(kind, ast.Name):
+                if path.stem == "exos_maintenance" and kind.id == "event":
+                    continue  # Exercise both call paths of the maintenance emitter below.
                 kind = constants[kind.id]
             kinds.add(ast.literal_eval(kind))
     assert kinds == EVENT_FIELDS.keys()
@@ -227,8 +231,12 @@ def test_admin_audit_emitters_survive_projection_and_ledger_publication(audit, m
               "reason_codes": [CANARY], "steps": [{"reason": CANARY}], "notification": CANARY}
     monkeypatch.setattr("netops_admin.audit.now_utc", lambda: iso(120))
     log = AuditLog(audit.path)
-    for kind in sorted(kinds):
+    for kind in sorted(kinds - exos_events):
         log.event(kind, **{field: sample[field] for field in EVENT_FIELDS[kind] & sample.keys()})
+    runtime = SimpleNamespace(audit=log)
+    device = SimpleNamespace(name="switch")
+    exos_maintenance._audit(runtime, device, "restart", "0" * 64, "started")
+    exos_maintenance._audit(runtime, device, "restore", "0" * 64, "started", event=exos_restore.KIND)
 
     raw = project(audit, 160)
     assert CANARY.encode() not in raw
@@ -240,3 +248,20 @@ def test_admin_audit_emitters_survive_projection_and_ledger_publication(audit, m
     }
     assert publish(audit, 160)["status"] == "enabled"
     assert ledger.read_cursor().size == audit.path.stat().st_size
+
+
+def test_exos_maintenance_audit_preserves_the_operation_window(audit, monkeypatch):
+    from netops_admin import exos_maintenance
+
+    runtime = SimpleNamespace(audit=AuditLog(audit.path))
+    device = SimpleNamespace(name="switch")
+    assert publish(audit, 100)["status"] == "enabled"
+    monkeypatch.setattr("netops_admin.audit.now_utc", lambda: iso(120))
+    exos_maintenance._audit(runtime, device, "restart", "0" * 64, "started")
+    assert publish(audit, 180)["status"] == "enabled"
+    assert ledger.correlate(audit.auth, iso(140), iso(160))["reason"] == "operation_unfinished"
+    monkeypatch.setattr("netops_admin.audit.now_utc", lambda: iso(150))
+    exos_maintenance._audit(runtime, device, "restart", "0" * 64, "restarting")
+    assert publish(audit, 190)["status"] == "enabled"
+    assert ledger.correlate(audit.auth, iso(140), iso(170)) == {
+        "status": "admin_operation_in_window", "admin_operation_in_window": []}

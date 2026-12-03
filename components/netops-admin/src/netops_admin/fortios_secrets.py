@@ -133,6 +133,10 @@ class SecretBundle:
         """{device attribute: HMAC tag of the value}: the plan binds these (never the value)."""
         return {name: value_tag(key, name, self._values[entry]) for name, (entry, _attribute) in self._refs.items()}
 
+    def _value_for(self, attribute: str) -> str:
+        """Return the value for an in-process credential check."""
+        return self._values[self._refs[attribute][0]]
+
     def _secret_line(self, line: str):
         """(device attribute, vault entry) of a secret-ref line of the bundle, or None."""
         match = SECRET_LINE.fullmatch(line)

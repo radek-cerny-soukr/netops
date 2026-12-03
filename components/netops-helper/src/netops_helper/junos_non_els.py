@@ -20,40 +20,89 @@ def matches_identity(query, identity):
     return bool(models.fullmatch(model))
 
 
-def _vlans(text, *, bridge=False):
+def _vlans(text):
     from .tables import port_list, record, scan, vlan
 
-    header = (r'Routing instance\s+Bridge domain\s+VLAN ID\s+Interfaces' if bridge
-              else r'Name\s+Tag\s+Interfaces')
-    heading = re.compile(header, re.I)
-    prefix = r'\S+\s+' if bridge else ''
-    entry = re.compile(prefix + r'(\S+)\s+(\d+|NA|None)(?:\s+(.*))?')
-    interface = r'(?:[a-z][a-z0-9]*-\d+/\d+/\d+(?::\d+)?|ae\d+|irb|lo\d+|vlan)(?:\.\d+)?\*?'
-    port_sequence = re.compile(interface + r'(?:(?:\s*,\s*|\s+)' + interface + r')*', re.I)
+    heading = re.compile(r'Name\s+Tag\s+Interfaces', re.I)
+    entry = re.compile(r'([A-Za-z0-9_.-]+)(?:\s+(\d+|NA|None))?(?:\s+(.*))?')
+    interface = r'(?:[a-z][a-z0-9]*-\d+/\d+/\d+(?::\d+)?|ae\d+|irb|lo\d+|vlan|me\d+)(?:\.\d+)?\*?'
+    port_sequence = re.compile(interface + r'(?:(?:\s*,\s*|\s+)' + interface + r')*,?', re.I)
     seen = False
     last = None
+    continuation = False
 
     def handle(raw, value):
-        nonlocal seen, last
+        nonlocal seen, last, continuation
         if heading.fullmatch(value):
-            seen, last = True, None
+            if seen:
+                return None
+            seen = True
             return []
         if not seen:
             return None
-        if match := entry.fullmatch(value):
-            if match[3] and not port_sequence.fullmatch(match[3]):
-                last = None
-                return None
-            ports = port_list(match[3] or '')
-            last = record('vlan', name=match[1], vlan_id=vlan(match[2]), ports=ports)
-            return last
         if last is not None and raw[:1].isspace() and port_sequence.fullmatch(value):
             last['ports'].extend(port_list(value))
+            continuation = value.endswith(',')
             return []
+        pending, continuation = continuation, False
         last = None
+        if not raw[0].isspace() and (match := entry.fullmatch(value)):
+            if match[3] and not port_sequence.fullmatch(match[3]):
+                return None
+            ports = port_list(match[3] or '')
+            last = record('vlan', name=match[1], vlan_id=vlan(match[2] or ''), ports=ports)
+            continuation = bool(match[3] and match[3].endswith(','))
+            if not pending:
+                return last
+            last = None
         return None
 
-    return scan(text, handle)
+    rows, unknown = scan(text, handle)
+    if continuation or not seen:
+        unknown.append({'line': len(text.splitlines()), 'text': 'Incomplete VLAN table'})
+    return rows, unknown
+
+
+def _bridge_vlans(_table, text):
+    from .tables import port, record, scan, vlan
+
+    domains = []
+    domain = None
+    instance = None
+    reading_interfaces = False
+
+    def handle(raw, value):
+        nonlocal instance, domain, reading_interfaces
+        if match := re.fullmatch(r'Routing instance:\s+(\S+)', value):
+            instance, domain, reading_interfaces = match[1], None, False
+        elif instance is not None and (match := re.fullmatch(r'Bridge domain:\s+(\S+)', value)):
+            domain = {'instance': instance, 'name': match[1], 'ports': []}
+            domains.append(domain)
+            reading_interfaces = False
+        elif domain is not None and value == 'Interfaces:' and 'interfaces' not in domain:
+            reading_interfaces = domain['interfaces'] = True
+        elif domain is not None:
+            labels = {'State': 'state', 'Bridge VLAN ID': 'tag', 'Total MAC count': 'mac_count'}
+            label, _, field = value.partition(':')
+            if label in labels and field.strip() and labels[label] not in domain:
+                domain[labels[label]] = field.strip()
+                reading_interfaces = False
+            elif reading_interfaces and raw[0].isspace():
+                domain['ports'].append(port(value))
+            else:
+                return None
+        else:
+            return None
+        return []
+
+    _, unknown = scan(text, handle)
+    ids = {(row['instance'], row['name']) for row in domains}
+    if not domains or len(ids) != len(domains) or any(
+            not {'state', 'tag', 'interfaces', 'mac_count'} <= row.keys() for row in domains):
+        unknown.append({'line': len(text.splitlines()), 'text': 'Incomplete bridge domain table'})
+    return [dict(record('vlan', name=row['name'], vlan_id=vlan(row.get('tag', '')), ports=row['ports']),
+                 routing_instance=row['instance'])
+            for row in domains], unknown
 
 
 def _switch_mac(_table, text):
@@ -62,8 +111,9 @@ def _switch_mac(_table, text):
 
     heading = re.compile(r'VLAN\s+MAC(?: address)?\s+Type\s+Age\s+Interfaces?', re.I)
     count = re.compile(r'Ethernet-switching table:\s+(\d+) entr(?:y|ies),\s+(\d+) learned', re.I)
-    entry = re.compile(r'(\S+)\s+(' + MAC + r')\s+(Learn|Static|Persistent)\s+(?:\d+|-)\s+(\S+)', re.I)
+    entry = re.compile(r'(\S+)\s+(' + MAC + r')\s+(Learn|Static|Persistent|Replicated)\s+(?:\d+|-)\s+(\S+)', re.I)
     flood = re.compile(r'\S+\s+\*\s+Flood\s+-\s+\S+', re.I)
+    types = {'learn': 'dynamic', 'static': 'static', 'persistent': 'static'}
     seen = False
     expected = None
     counted = learned = 0
@@ -85,13 +135,14 @@ def _switch_mac(_table, text):
             return []
         if match := entry.fullmatch(value):
             counted += 1
-            learned += match[3].lower() == 'learn'
+            entry_type = match[3].lower()
+            learned += entry_type == 'learn'
             return record('mac_entry', mac=normalize_mac(match[2]), vlan_name=match[1],
-                          port=port(match[4]), type='dynamic' if match[3].lower() == 'learn' else 'static')
+                          port=None if match[4] == 'Router' else port(match[4]), type=types.get(entry_type))
         return None
 
     rows, unknown = scan(text, handle)
-    if expected is not None and expected != (counted, learned):
+    if expected != (counted, learned):
         unknown.append({'line': 1, 'text': 'Ethernet-switching table count does not match the rows'})
     return rows, unknown
 
@@ -104,29 +155,36 @@ def _bridge_mac(_table, text):
     heading = re.compile(r'MAC address\s+MAC flags\s+Logical interface(?:\s+NH Index\s+RTR ID)?')
     entry = re.compile(r'(' + MAC + r')\s+([A-Z,]+)\s+(\S+)(?:\s+\d+(?:\s+\S+)?)?')
     context = None
-    seen = False
+    seen = first_header = seen_table = False
 
     def handle(_raw, value):
-        nonlocal context, seen
+        nonlocal context, seen, first_header, seen_table
         if re.fullmatch(r'Routing instance\s*:\s*\S+', value):
-            context, seen = None, False
+            context, seen, first_header = None, False, False
             return []
         if match := domain.fullmatch(value):
-            context, seen = (match[1], vlan(match[2])), False
+            context, seen, first_header = (match[1], vlan(match[2])), False, False
             return []
-        if value.startswith('MAC flags:') or re.match(r'[A-Z]{1,2}\s*-\s*\S', value):
+        if re.match(r'MAC flags\s*[:(]|[A-Z]{1,2}\s*-\s*\S', value):
             return []
-        if context is not None and heading.fullmatch(value):
-            seen = True
+        if context is not None and re.fullmatch(r'MAC\s+MAC\s+Logical(?:\s+NH\s+RTR)?', value):
+            first_header = True
+            return []
+        if context is not None and (heading.fullmatch(value) or first_header and re.fullmatch(
+                r'address\s+flags\s+interface(?:\s+Index\s+ID)?', value)):
+            seen = seen_table = True
             return []
         if seen and (match := entry.fullmatch(value)):
             flags = match[2].split(',')
             kind = 'dynamic' if 'D' in flags else 'static' if 'S' in flags else None
             return record('mac_entry', mac=normalize_mac(match[1]), vlan_name=context[0],
-                          vlan_id=context[1], port=port(match[3]), type=kind)
+                          vlan_id=context[1], port=None if match[3] == 'NULL' else port(match[3]), type=kind)
         return None
 
-    return scan(text, handle)
+    rows, unknown = scan(text, handle)
+    if not seen_table or not seen:
+        unknown.append({'line': len(text.splitlines()), 'text': 'Incomplete bridge MAC table'})
+    return rows, unknown
 
 
 def register(register_private_table, stp_parser):
@@ -134,7 +192,7 @@ def register(register_private_table, stp_parser):
     mac_docs = 'Juniper show ethernet-switching table (non-ELS) / show bridge mac-table'
     for table, query, parser, evidence in (
         ('vlan', 'non_els_srx_vlans', lambda _table, text: _vlans(text), vlan_docs),
-        ('vlan', 'non_els_mx_vlans', lambda _table, text: _vlans(text, bridge=True), vlan_docs),
+        ('vlan', 'non_els_mx_vlans', _bridge_vlans, vlan_docs),
         ('mac_entry', 'non_els_srx_mac', _switch_mac, mac_docs),
         ('mac_entry', 'non_els_mx_mac', _bridge_mac, mac_docs),
         ('stp_port', 'non_els_stp_ports', lambda _table, text: stp_parser(text),

@@ -1,0 +1,114 @@
+config system accprofile
+    edit "captured-1"
+        set secfabgrp read-write
+        set ftviewgrp read-write
+        set authgrp read-write
+        set sysgrp read-write
+        set netgrp read-write
+        set loggrp read-write
+        set fwgrp read-write
+        set vpngrp read-write
+        set utmgrp read-write
+        set wifi read-write
+        set cli-get enable
+        set cli-show enable
+        set cli-exec enable
+        set cli-config enable
+    next
+    edit "captured-17"
+        set secfabgrp read
+        set ftviewgrp read
+        set authgrp read
+        set sysgrp read
+        set netgrp read
+        set loggrp read
+        set fwgrp read
+        set vpngrp read
+        set utmgrp read
+        set wifi read
+        set cli-diagnose enable
+        set cli-get enable
+        set cli-show enable
+    next
+    edit "captured-32"
+        set secfabgrp read
+        set ftviewgrp read
+        set authgrp read
+        set sysgrp custom
+        set netgrp read-write
+        set loggrp read
+        set fwgrp custom
+        set vpngrp read
+        set utmgrp read
+        set wifi read
+        set cli-get enable
+        set cli-show enable
+        set cli-config enable
+        config sysgrp-permission
+            set admin read-write
+            set upd read-write
+            set cfg read-write
+            set mnt read-write
+        end
+        config fwgrp-permission
+            set policy read
+            set address read-write
+            set service read
+            set schedule read
+            set others read
+        end
+    next
+    edit "captured-60"
+        set netgrp read
+        set fwgrp read
+        set cli-get enable
+        set cli-show enable
+    next
+    edit "captured-66"
+        set sysgrp custom
+        set fwgrp custom
+        set cli-get enable
+        set cli-show enable
+        set system-execute-ssh disable
+        set system-execute-telnet disable
+        config sysgrp-permission
+            set admin read
+        end
+        config fwgrp-permission
+            set address read
+        end
+    next
+    edit "captured-80"
+        set secfabgrp read
+        set ftviewgrp read
+        set authgrp read
+        set sysgrp read
+        set netgrp read
+        set loggrp read
+        set fwgrp read
+        set vpngrp read
+        set utmgrp read
+        set wifi read
+        set cli-diagnose enable
+        set cli-get enable
+        set cli-show enable
+        set cli-exec enable
+    next
+    edit "captured-96"
+        set secfabgrp read
+        set ftviewgrp read
+        set authgrp read
+        set sysgrp read-write
+        set netgrp read-write
+        set loggrp read-write
+        set fwgrp read-write
+        set vpngrp read-write
+        set utmgrp read
+        set wifi read-write
+        set cli-diagnose enable
+        set cli-get enable
+        set cli-show enable
+        set cli-exec enable
+        set cli-config enable
+    next
+end

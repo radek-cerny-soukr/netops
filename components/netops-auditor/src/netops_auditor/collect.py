@@ -11,13 +11,15 @@ import types
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from functools import partial
 
-from netops_core import hostkey, prompt, ssh
+from netops_core import exos_config, fabric_engine, hostkey, prompt, ssh
 from netops_core import legacy_ssh as legacy
+from netops_core.port_protection import EXOS_PORT
 from netops_core.session import FORTINET_LOGIN_SECONDS, SessionError, fortinet_session
 from netops_core.validation import unprintable_character
 
-from . import l1_cli, l1_exos, l1_fortios, l1_junos, platforms
+from . import exos_readback, l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_junos, platforms
 from .platforms import (
     HIDDEN, INCOMPLETE, NOT_SUPPORTED, UNPROVEN, VISIBLE,
     SectionVisibility, SnapshotMetadata, SSHStep,
@@ -30,6 +32,7 @@ CHANNEL_REST = "fortios-rest"
 CHANNEL_SSH = "ssh"
 PLATFORM_FORTIOS = "fortios"
 PLATFORM_EXOS = "exos"
+PLATFORM_FABRIC_ENGINE = "fabric-engine"
 PLATFORM_FORTIADC = "fortiadc"
 OUTCOME_OK = "ok"
 OUTCOME_FAILED = "failed"
@@ -582,6 +585,7 @@ SSH_STEPS = {
                    SSHStep("show users detail | json", section="session role")),
     # The FortiADC steps live in the mandatory fortiadc_audit module (identity, then the export).
     PLATFORM_FORTIADC: (),
+    PLATFORM_FABRIC_ENGINE: (),
     "juniper-junos": (
         SSHStep(JUNOS_CONFIG, snapshot=True), SSHStep(JUNOS_INHERITANCE, section="inheritance"),
         SSHStep("show cli authorization", section="session role"),
@@ -628,7 +632,8 @@ def _ssh_source(login, address, port) -> str:
     return "%s@%s:%s" % (login, address, port)
 
 
-def _ssh_step(device, request, command, clock, required, execute, *, fortios_snapshot=False) -> tuple:
+def _ssh_step(device, request, command, clock, required, execute, *, fortios_snapshot=False,
+              exos_read_only=False) -> tuple:
     started_at = _moment(clock)
 
     def failed(digest=EMPTY_SHA256, size=0):
@@ -643,13 +648,17 @@ def _ssh_step(device, request, command, clock, required, execute, *, fortios_sna
         if fortios_snapshot and reason in ("output-limit", "timeout", "pager"):
             return b"", failed(), reason
         raise CollectError("%s: %s" % (request, error), failed()) from None
+    data = bytes(result.stdout)
+    # EXOS may put the SSH login banner on stderr, separately from this device reply.
+    if (exos_read_only and result.rc == 254
+            and data.strip() == b"This user does not have permissions for this command."):
+        return data, failed(hashlib.sha256(data).hexdigest(), len(data)), "permission-denied"
     if result.rc != 0:
         raise CollectError(
             "%s ended with exit status %s; the auditor reads a snapshot only from a command"
             " that reported success" % (request, result.rc),
             failed(),
         )
-    data = bytes(result.stdout)
     digest = hashlib.sha256(data).hexdigest()
     if required and not data:
         raise CollectError("%s returned an empty answer" % request, failed(digest, len(data)))
@@ -662,6 +671,14 @@ def _incomplete_ssh(device, platform, inventory_platform, source, login, reason,
     return Snapshot(device, platform, CHANNEL_SSH, source, event.response_sha256,
                     event.response_bytes, event.finished_at, login, "",
                     SnapshotMetadata(inventory_platform, integrity_reason=reason))
+
+
+def check_delegated_target(record, section, credential) -> None:
+    """Delegation uses fixed SSH commands and a directly enrolled key."""
+    if (platforms.catalog_key(record.platform) not in (PLATFORM_FORTIOS, PLATFORM_FABRIC_ENGINE)
+            or section.channel != CHANNEL_SSH or not record.host_key or record.legacy_ssh or credential is None):
+        raise CollectError("Delegation requires FortiOS or Fabric Engine SSH, a pinned public host key "
+                           "and a dedicated read credential")
 
 
 def collect_ssh(
@@ -681,6 +698,10 @@ def collect_ssh(
     session=None,
     inventory_platform=None,
     max_response_bytes=SSH_MAX_RESPONSE_BYTES,
+    exos_intent=None,
+    fortiadc_tls_fingerprint=None,
+    before_open=None,
+    delegated=False,
 ) -> tuple:
     """Collect over SSH, optionally borrowing the caller's pinned FortiOS session.
 
@@ -692,11 +713,21 @@ def collect_ssh(
     steps = _checked_platform(platform)
     if platform == PLATFORM_FORTIADC:
         return _collect_fortiadc(device, address, port, credential, host_key_fingerprint, host_key, legacy_ssh,
-                                 timeout, session, max_response_bytes, now)
+                                 timeout, session, max_response_bytes, now, fortiadc_tls_fingerprint)
     if platform == PLATFORM_FORTIOS:
         implementation = platforms.optional_collector(platform)
         if implementation is not None:
             steps = implementation.SSH_STEPS
+    if platform == PLATFORM_FABRIC_ENGINE:
+        from .fabric_engine_collect import collect_fabric_engine
+        _checked_credential(credential)
+        target = types.SimpleNamespace(
+            platform=fabric_engine.PLATFORM, address=address, port=port, legacy_ssh=legacy_ssh,
+            host_key_fingerprint=host_key_fingerprint, host_key=host_key,
+        )
+        return collect_fabric_engine(device, target, credential, _checked_timeout(timeout),
+                                     _checked_budget(max_response_bytes), _clock(now), before_open, delegated,
+                                     inventory_platform or fabric_engine.PLATFORM)
     modern = platform in EXEC_PLATFORMS
     remaining = _checked_budget(max_response_bytes)
     seconds = _checked_timeout(timeout)
@@ -724,6 +755,7 @@ def collect_ssh(
 
     deadline = time.monotonic() + seconds
     with ExitStack() as stack:
+        readback_session = None
         try:
             if platform == PLATFORM_FORTIOS:
                 if session is None:
@@ -731,6 +763,8 @@ def collect_ssh(
                         platform=platform, address=address, port=port, legacy_ssh=profile,
                         host_key_fingerprint=host_key_fingerprint, host_key=host_key,
                     )
+                    if before_open is not None:
+                        before_open()
                     session = stack.enter_context(fortinet_session(
                         target, credential, connect_timeout_seconds=min(seconds, FORTINET_LOGIN_SECONDS),
                         timeout_seconds=seconds, idle_timeout_seconds=min(seconds, SSH_IDLE_TIMEOUT_SECONDS),
@@ -745,8 +779,8 @@ def collect_ssh(
         except SessionError as error:
             raise CollectError("%s %s: %s" % (source, steps[0].command, error), failed()) from None
 
-        def execute(command):
-            nonlocal remaining
+        def execute(command, *, readback=False):
+            nonlocal remaining, readback_session
             if remaining <= 0:
                 raise ssh.OutputLimitError()
             available = deadline - time.monotonic()
@@ -758,10 +792,19 @@ def collect_ssh(
                     result = session.run(command, timeout_seconds=available, idle_timeout_seconds=idle,
                                          capture_max_bytes=remaining, respect_session_limits=True)
                 else:
+                    if readback and readback_session is None:
+                        try:
+                            readback_session = stack.enter_context(ssh.command_session(
+                                remaining=lambda: deadline - time.monotonic(),
+                            ))
+                        except OSError:
+                            raise ssh.SshError("cannot open SSH readback session") from None
                     result = ssh.run_command(
                         address, port, login, credential, host_key_line, command, legacy_ssh=profile,
                         timeout_seconds=available, idle_timeout_seconds=idle, capture_max_bytes=remaining,
-                        suppress_login_banner=modern, separate_client_log=modern, run=run,
+                        suppress_login_banner=modern or readback,
+                        separate_client_log=modern or readback, session=readback_session if readback else None,
+                        run=run,
                     )
             except SessionError as error:
                 remaining -= error.transcript_bytes
@@ -781,12 +824,17 @@ def collect_ssh(
             return _collect_exec(device, platform, inventory_platform or platform, steps,
                                  source, login, clock, execute)
         builder = implementation.snapshot_metadata if platform == PLATFORM_FORTIOS and implementation else None
-        return _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder)
+        return _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder,
+                                  exos_intent or {}, partial(execute, readback=True))
 
 
-def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder) -> tuple:
+def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder, exos_intent,
+                       execute_readback) -> tuple:
     events, payload, taken, marked = [], b"", None, False
     answers, visibility = {}, {}
+    exos_operational_readbacks = platform == PLATFORM_EXOS and (
+        exos_intent.get("compare_saved") is True or bool(exos_readback.poe_ports(exos_intent))
+    )
     for step in steps:
         if platform == PLATFORM_EXOS and step.section == "model":
             version = answers.get("version", "")
@@ -802,14 +850,23 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
                 answers[step.section] = answer
             visibility[step.section] = _auxiliary_visibility(reason)
             continue
+        exos_read_only = step.snapshot and exos_operational_readbacks
         try:
             data, event, reason = _ssh_step(device, request, step.command, clock, step.snapshot, execute,
-                                            fortios_snapshot=platform == PLATFORM_FORTIOS and step.snapshot)
+                                            fortios_snapshot=platform == PLATFORM_FORTIOS and step.snapshot,
+                                            exos_read_only=exos_read_only)
         except CollectError as error:
             raise CollectError(str(error), error.event, tuple(events) + (error.event,)) from None
         if reason:
             snapshot = _incomplete_ssh(device, platform, platform, source, login, reason, event)
-            return snapshot, tuple(events) + (event,)
+            events.append(event)
+            if exos_read_only and reason == "permission-denied":
+                auxiliary = {}
+                _exos_readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
+                                auxiliary, events)
+                snapshot = replace(snapshot, metadata=replace(snapshot.metadata, sections=visibility,
+                                                               auxiliary=auxiliary))
+            return snapshot, tuple(events)
         if step.field:
             answer = data.decode("utf-8", "replace")
             if step.prompt:
@@ -865,8 +922,49 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
         snapshot = replace(snapshot, metadata=builder(snapshot, answers, visibility))
     elif platform == PLATFORM_EXOS:
         metadata = _exos_metadata(text, answers)
-        snapshot = replace(snapshot, metadata=replace(metadata, sections={**metadata.sections, **visibility}))
+        auxiliary = {}
+        if metadata.complete:
+            _exos_readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
+                            auxiliary, events)
+        snapshot = replace(snapshot, metadata=replace(metadata, sections={**metadata.sections, **visibility},
+                                                       auxiliary=auxiliary))
     return snapshot, tuple(events)
+
+
+def _exos_readbacks(device, source, clock, execute, intent, answers, visibility, auxiliary, events):
+    def capture(command, decode):
+        started = _moment(clock)
+        data, answer, reason = _read_exec(execute, command, clean_stderr=True)
+        value = None
+        if not reason:
+            value = decode(answer)
+            if value is None:
+                reason = "truncated"
+        events.append(_finished(device, f"{source} {command}", started, clock, hashlib.sha256(data).hexdigest(),
+                                len(data), OUTCOME_FAILED if reason else OUTCOME_OK, CHANNEL_SSH))
+        return value, reason
+
+    def read(section, command, decode, values=auxiliary):
+        value, reason = capture(command, decode)
+        if not reason:
+            values[section] = value
+        visibility[section] = _auxiliary_visibility(reason)
+
+    if intent.get("compare_saved") is True:
+        if "model" not in visibility:
+            read("model", "show switch", str, answers)
+        config = exos_readback.selected_config(answers.get("model", ""))
+        if config is None:
+            visibility[exos_readback.SAVED] = visibility.get("model", _auxiliary_visibility("truncated"))
+            if visibility[exos_readback.SAVED].state == VISIBLE:
+                visibility[exos_readback.SAVED] = _auxiliary_visibility("truncated")
+        else:
+            read(exos_readback.SAVED, exos_config.comparison_command(config),
+                 lambda answer: exos_readback.saved_diff(answer, config))
+    ports = [port for port in exos_readback.poe_ports(intent) if re.fullmatch(EXOS_PORT, port)]
+    for port in sorted(ports)[:32]:
+        read(exos_readback.poe_section(port), f"show inline-power info detail ports {port}",
+             lambda answer: exos_readback.poe_admin_state(answer, port))
 
 
 # FortiADC failure classes (docs/channels.md, "FortiADC"): the message is the fixed text of the class,
@@ -907,7 +1005,7 @@ FORTIADC_MODULE_REQUIRED = "platform fortiadc needs its audit module, which is n
 
 
 def _collect_fortiadc(device, address, port, credential, host_key_fingerprint, host_key, legacy_ssh,
-                      timeout, session, max_response_bytes, now):
+                      timeout, session, max_response_bytes, now, tls_fingerprint):
     """Identity, then the export, in one held session within one time and byte budget."""
     implementation = platforms.optional_collector(PLATFORM_FORTIADC)
     if implementation is None:
@@ -995,6 +1093,15 @@ def _collect_fortiadc(device, address, port, credential, host_key_fingerprint, h
     snapshot = Snapshot(device, PLATFORM_FORTIADC, CHANNEL_SSH, source, audited.sha256, audited.size_bytes,
                         events[-1].finished_at, login, audited.text)
     metadata = implementation.snapshot_metadata(snapshot, {}, {}, audited=audited)
+    if tls_fingerprint is not None and audited.context is not None:
+        from . import checks_fortiadc, fortiadc_certificates
+
+        areas = frozenset(("system", "load-balance"))
+        rows = None
+        if not checks_fortiadc._blocked(audited.context, areas):
+            rows = fortiadc_certificates.read(address, tls_fingerprint, credential, audited.identity)
+        observation = None if rows is None else (clock(), rows)
+        metadata = replace(metadata, auxiliary={checks_fortiadc.CERTIFICATE_AUXILIARY: observation})
     return replace(snapshot, metadata=metadata), tuple(events)
 
 
@@ -1107,12 +1214,16 @@ def _ssh_failure(error):
     return "timeout" if re.search(r"timeout|within|idle", str(error), re.I) else "transport-error"
 
 
-def _read_exec(execute, command, *, configuration=False):
+def _read_exec(execute, command, *, configuration=False, clean_stderr=False):
     try:
         result = execute(command)
     except (ssh.SshError, SessionError) as error:
         return b"", "", _ssh_failure(error)
     data = result.stdout
+    if getattr(result, "refusal", None) == "device_cli_error":
+        # The Fortinet session drops the refusal text; only its class is kept. FortiOS words a
+        # path outside the access profile like a path the device lacks, so the cause is open.
+        return data, "", "command-rejected"
     try:
         answer = data.decode("utf-8").replace("\r\r\n", "\n").replace("\r\n", "\n")
     except UnicodeDecodeError:
@@ -1129,7 +1240,7 @@ def _read_exec(execute, command, *, configuration=False):
         return data, "", "permission-denied"
     if any(UNAVAILABLE.match(line.strip()) for line in error_lines):
         return data, "", "command-unavailable"
-    if result.rc:
+    if result.rc or clean_stderr and result.stderr.strip():
         return data, "", "transport-error"
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r", answer):
         return data, "", "truncated"
@@ -1311,6 +1422,7 @@ SECTION_HEADERS = {
     "cisco-nxos": l1_cli.parse,
     "arista-eos": l1_cli.parse,
     "juniper-junos": l1_junos.parse,
+    PLATFORM_FABRIC_ENGINE: l1_fabric_engine.parse,
     PLATFORM_FORTIOS: ("config ", ""),
     PLATFORM_EXOS: ("# Module ", " configuration."),
     PLATFORM_FORTIADC: ("config ", ""),

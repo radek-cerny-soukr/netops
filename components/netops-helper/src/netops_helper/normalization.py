@@ -7,7 +7,7 @@ import re
 # attribute that only enables template groups, never an identity check.
 IDENTITY_PROFILES = frozenset({
     "extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
-    "juniper_junos", "juniper_junos_els", "linux",
+    "juniper_junos", "juniper_junos_els", "linux", "fabric_engine",
 })
 IDENTITY_FIELDS = ("hostname", "model", "serial_number", "os_version", "uptime")
 

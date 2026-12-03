@@ -129,7 +129,6 @@ def test_managed_sources_stay_outside_the_public_catalogue(tmp_path, monkeypatch
     serial = serials[1]
     proxy, code, wire = setup_gate(tmp_path, monkeypatch, serials, answers, ())
     assert query not in READ_QUERIES['fortinet'] and query not in public_query_catalog()['fortinet']
-    assert len(READ_QUERIES['fortinet']) == 136
     parameters = {'managed_switch': serial}
     assert proxy.request(contracts._request(next(REQUESTS), 'ssh_read', {
         'target': 'gate', 'platform': 'fortinet', 'query': query, 'parameters': parameters,

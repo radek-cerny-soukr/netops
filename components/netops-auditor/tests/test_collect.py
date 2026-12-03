@@ -1119,7 +1119,8 @@ LEGACY_OPTIONS = ("HostKeyAlgorithms=+ssh-rsa", "PubkeyAcceptedAlgorithms=+ssh-r
 
 
 def test_ssh_steps_are_a_table_per_platform():
-    assert set(SSH_STEPS) == {"fortios", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos", "fortiadc"}
+    assert set(SSH_STEPS) == {"fortios", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos",
+                              "fortiadc", "fabric-engine"}
     # FortiADC takes its steps from the mandatory audit module only.
     assert SSH_STEPS["fortiadc"] == ()
     assert [step.command for step in SSH_STEPS["fortios"]] == ["get system console", "show"]
@@ -1134,6 +1135,10 @@ def test_ssh_steps_are_a_table_per_platform():
     assert SSH_STEPS["exos"][1].section == "version"
     assert SSH_STEPS["exos"][2].section == "model"
     for platform, steps in SSH_STEPS.items():
+        if platform == "fabric-engine":
+            # The pinned interactive collector owns its capability-dependent plan.
+            assert not steps
+            continue
         if platform == "fortiadc":
             from netops_auditor import fortiadc_audit
             steps = fortiadc_audit.SSH_STEPS

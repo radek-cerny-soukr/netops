@@ -1,0 +1,12 @@
+worker idx: 0
+VDOM: root, index=0, is primary, vdom dns is enabled, pip-0.0.0.0 dns_log=1
+dns64 is disabled
+DNS servers:
+192.0.2.1:53 vrf=0 tz=0 encrypt=none req=1359 to=3 res=1356 rt=2 ready=1 timer=0 probe=0 failure=0 last_failed=0
+192.0.2.2:53 vrf=0 tz=0 encrypt=none req=1350 to=3 res=1347 rt=1 ready=1 timer=0 probe=0 failure=0 last_failed=0
+192.0.2.3:853 vrf=0 tz=0 encrypt=dot req=1438 to=132 res=1305 rt=1 ready=1 timer=0 probe=0 failure=0 last_failed=0
+192.0.2.4:853 vrf=0 tz=0 encrypt=dot req=1384 to=7 res=1376 rt=2 ready=1 timer=0 probe=0 failure=0 last_failed=0
+SDNS servers:
+ALT servers:
+VRF selected: 0
+vfid=0, interface=fortilink, ifindex=22, lb=0, mode=forward-only,

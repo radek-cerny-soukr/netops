@@ -1,0 +1,32 @@
+{
+  "platform": "exos",
+  "table": "netlogin-port",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[1-9][0-9]{0,2}$",
+  "protected_keys": [],
+  "attributes": {},
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "MAC-based network login on one port (enable netlogin ports N mac; the switch adds the port-based-vlans mode and no-restart lines, disable netlogin ports N mac removes all three). Every change needs endpoint_impact: clients of the port are blocked until RADIUS accepts their MAC. Protected ports and ports of Default, Mgmt or a VLAN with a switch address are refused. The check account reads show netlogin port N. The timed safeguard and the undo send the inverse lines. Changes stay in the running configuration.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

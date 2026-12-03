@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 import stat
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -50,8 +52,9 @@ def test_registry_has_exact_profile_and_composite_keysets() -> None:
     catalog = RENDERER.load_catalog()
     RENDERER.validate_registry(registry, catalog)
     assert tuple(catalog) == RENDERER.PROFILE_ORDER
-    assert len(registry["queries"]) == 1109
-    assert sum(len(queries) for queries in catalog.values()) == 1109
+    assert set(registry["queries"]) == {
+        f"{profile}/{query}" for profile, queries in catalog.items() for query in queries
+    }
     vendor = [
         record for record in registry["queries"].values()
         if record["source_type"] == "official_vendor"
@@ -64,9 +67,15 @@ def test_registry_has_exact_profile_and_composite_keysets() -> None:
         record for record in registry["queries"].values()
         if record["source_type"] == "vendor_login_required"
     ]
-    assert len(vendor) == 1068
-    assert len(project) == 17
-    assert len(behind_login) == 24
+    community = [record for record in registry["queries"].values() if record["source_type"] == "community_reference"]
+    assert {record["query"] for record in community} == {"fortianalyzer_delivery_stats", "switch_poe_unit_temperature"}
+    assert len(vendor) == sum(map(len, catalog.values())) - len(project) - len(behind_login) - len(community)
+    assert all(
+        "://community.fortinet.com/" not in registry["sources"][source_id]["url"]
+        for record in vendor for source_id in record["source_ids"]
+    )
+    assert len(project) == len(catalog["linux"])
+    assert len(behind_login) == sum(len(catalog[profile]) for profile in RENDERER.LOGIN_PROFILES)
     assert all(record["source_ids"] for record in vendor)
     assert all(not record["source_ids"] for record in project)
     assert all(record["source_note"] == RENDERER.PROJECT_NOTE for record in project)
@@ -77,6 +86,13 @@ def test_registry_has_exact_profile_and_composite_keysets() -> None:
         for record in behind_login
         for source_id in record["source_ids"]
     )
+
+
+def test_registry_rejects_community_kb_claimed_as_official_vendor_documentation() -> None:
+    registry = RENDERER.load_registry()
+    record = registry["queries"]["fortinet/fortianalyzer_delivery_stats"]
+    record["source_type"] = "official_vendor"
+    _must_reject(RENDERER.validate_registry, registry, RENDERER.load_catalog())
 
 
 def test_generated_document_is_byte_for_byte_current() -> None:
@@ -90,8 +106,48 @@ def test_generated_document_is_byte_for_byte_current() -> None:
             prefix = f"| <code>{profile}</code> | <code>{query_name}</code> |"
             assert document.count(prefix) == 1, f"{profile}/{query_name}"
     data_rows = [line for line in document.splitlines() if line.startswith("| <code>")]
-    assert len(data_rows) == 1109
+    assert len(data_rows) == sum(map(len, catalog.values()))
     assert all(line.count("|") == 8 for line in data_rows)
+
+
+def test_catalogue_cli_works_without_installed_packages(tmp_path) -> None:
+    result = subprocess.run([sys.executable, "-I", "-S", "-B", str(SCRIPT), "--check"],
+                            cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_helper_configuration_parameter_counts_follow_the_catalog() -> None:
+    import re
+
+    catalog = RENDERER.load_catalog()
+    queries = [query for profile in catalog.values() for query in profile.values()]
+    document = (ROOT.parents[1] / "docs/helper-configuration.md").read_text(encoding="utf-8")
+    paragraph = next(line for line in document.splitlines() if "inventory-bound parameter (" in line)
+    total = sum(bool(query.slots) for query in queries)
+    from netops_helper.query_catalog.model import LITERAL
+    from netops_helper.read_policy import LOOKUP_KINDS
+
+    bound = sum(
+        any(slot.inventory not in (None, LITERAL) and slot.kind not in LOOKUP_KINDS
+            for slot in query.slots.values())
+        for query in queries
+    )
+    lookups = sum(any(slot.kind in LOOKUP_KINDS for slot in query.slots.values()) for query in queries)
+    literals = sum(any(slot.inventory in (None, LITERAL) for slot in query.slots.values()) for query in queries)
+    literal_description = next(line for line in document.splitlines() if line.startswith("- Literal parameters"))
+    lookup_description = next(line for line in document.splitlines() if line.startswith("- Lookup parameters"))
+    assert f"({literals} queries)" in literal_description
+    assert f"({lookups} queries)" in lookup_description
+    assert re.search(rf"\b{total} of the {len(queries)} catalogue queries take a parameter", paragraph)
+    assert f"inventory-bound parameter ({bound} queries have one)" in paragraph
+    assert f"**{len(queries):,} query templates across {len(catalog)} platform profiles**" in document
+    for row in document.splitlines():
+        match = re.match(r"^\| `(\w+)` \| .* \| (\d+) (?:catalogue |FortiOS |FortiADC )?quer(?:y|ies)\b", row)
+        if match is None:
+            continue
+        inventory, documented = match.groups()
+        count = sum(any(slot.inventory == inventory for slot in query.slots.values()) for query in queries)
+        assert int(documented) == count, inventory
 
 
 def test_document_drift_in_command_slot_volume_and_description_is_rejected() -> None:

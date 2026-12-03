@@ -165,3 +165,44 @@ def test_a_real_reference_still_marks_the_address_used(section, key, attribute):
     assert _unused(UNUSED_ADDRESS + _setting(section, key, attribute)) == []
     secret = _setting("vpn ipsec phase1-interface", "p1", "psksecret")
     assert _unused(UNUSED_ADDRESS + secret + _setting(section, key, attribute)) == []
+
+
+def test_empty_untagged_allowlist_declares_a_tagged_only_trunk():
+    text = ("# Module vlan configuration.\ncreate vlan \"trunk\"\nconfigure vlan trunk tag 3994\n"
+            "configure vlan trunk add ports 10 tagged\n")
+    trunk = {"port_vlans": {"10": {"tagged": ["trunk"], "untagged": []}}}
+    access = {"port_vlans": {"10": {"tagged": ["trunk"], "untagged": ["trunk"]}}}
+    assert evaluate("exos", text, "port-native", trunk) == ()
+    found = evaluate("exos", text, "port-native", access)
+    assert [dict(hit.evidence) for hit in found] == [{"code": "native-vlan-count", "count": 0}]
+    native = text + "configure vlan Default add ports 10 untagged\n"
+    found = evaluate("exos", native, "port-native", trunk)
+    assert [dict(hit.evidence) for hit in found] == [{"code": "native-vlan-count", "count": 1}]
+
+
+def test_a_port_without_any_vlan_is_no_declared_trunk():
+    # a port with neither a native nor a tagged VLAN is reported, also when its allowlist declares a trunk
+    text = ("# Module vlan configuration.\ncreate vlan \"trunk\"\nconfigure vlan trunk tag 3994\n"
+            "configure vlan trunk add ports 10 tagged\n")
+    trunk = {"port_vlans": {"11": {"tagged": ["trunk"], "untagged": []}}}
+    found = evaluate("exos", text, "port-native", trunk)
+    assert [(hit.object_key, dict(hit.evidence)) for hit in found] == [
+        ("ports/11", {"code": "trunk-without-tagged-vlan", "count": 0})]
+    member = text.replace("ports 10 tagged", "ports 10,11 tagged")
+    assert evaluate("exos", member, "port-native", trunk) == ()
+    # the same empty port with an access allowlist stays a missing native VLAN
+    access = {"port_vlans": {"11": {"tagged": [], "untagged": ["trunk"]}}}
+    found = evaluate("exos", text, "port-native", access)
+    assert [dict(hit.evidence) for hit in found] == [{"code": "native-vlan-count", "count": 0}]
+
+
+def test_a_link_aggregation_member_with_a_trunk_allowlist_carries_the_vlans_of_its_master():
+    # the switch prints the VLANs of a group on its master only; the member is no port without a VLAN
+    text = ("# Module vlan configuration.\ncreate vlan \"trunk\"\nconfigure vlan trunk tag 3994\n"
+            "enable sharing 8 grouping 8-9 algorithm address-based L2 lacp\n"
+            "configure vlan trunk add ports 8 tagged\n")
+    trunk = {"tagged": ["trunk"], "untagged": []}
+    assert evaluate("exos", text, "port-native", {"port_vlans": {"8": trunk, "9": trunk}}) == ()
+    empty = text.replace("configure vlan trunk add ports 8 tagged\n", "")
+    found = evaluate("exos", empty, "port-native", {"port_vlans": {"8": trunk, "9": trunk}})
+    assert sorted(hit.object_key for hit in found) == ["ports/8", "ports/9"]

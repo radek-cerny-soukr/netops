@@ -1,9 +1,12 @@
 import asyncio
+from collections import defaultdict
 import contextvars
+from contextlib import nullcontext
 import importlib
 import json
 import os
 import sys
+import threading
 import uuid
 from . import __version__
 from .files import MAX_MESSAGE, RUNTIME, STATE, TARGET_LOCK_DIR, TARGET_LOCK_GID, TARGET_LOCK_ROLES, UIDS, read_private
@@ -250,6 +253,110 @@ def _admin_configuration_refusal(module):
         return {"content": [{"type": "text", "text": "admin_not_configured: Stop NetOps, run docker compose run --rm -T netops configure admin with the documented config/vault input, then start NetOps."}], "isError": True}
     return None
 
+
+def _role_secrets(directory):
+    from netops_core import vault
+
+    path = directory / "vault.json"
+    if not path.exists():
+        return ()
+    store = vault.load(path)
+    return tuple(store.credential(item).use() for item in store.names())
+
+
+def _auditor_refusal(reason):
+    payload = {"ok": False, "reason": reason}
+    return {"content": [{"type": "text", "text": json.dumps(payload)}],
+            "structuredContent": payload, "isError": True}
+
+
+def _log_delegated_collection_failure(error):
+    # Exception messages, causes and locals may contain transport or vault data.
+    print("Auditor delegated collection failed: " + type(error).__name__, file=sys.stderr, flush=True)
+
+
+class _CollectionRevoked(Exception):
+    pass
+
+
+async def _auditor_call(module, directory, name, arguments, raw_grant, grant_key, collection_locks):
+    from .auditor_delegation import Grant, PROFILE_DIR, lookup, profile_paths
+
+    grant = None if raw_grant is None else Grant(**raw_grant)
+    if grant is None:
+        if name == module.DELEGATED_TOOL_NAME:
+            return _auditor_refusal(module.COLLECTION_DENIED)
+        output = await module.mcp.call_tool(name, arguments)
+        return await _worker_result(output, directory)
+    scoped_directory = directory / PROFILE_DIR / grant.profile
+    from netops_auditor import inventory
+    inventory_path, vault_path, store_path = profile_paths(scoped_directory)
+    collecting = name == module.DELEGATED_TOOL_NAME
+    if collecting and not grant.collect:
+        return _auditor_refusal(module.COLLECTION_DENIED)
+    try:
+        devices = frozenset(entry.name for entry in inventory.load(inventory_path))
+        settings = module.configuration() if collecting else None
+    except Exception as error:
+        if not collecting:
+            raise
+        _log_delegated_collection_failure(error)
+        return _auditor_refusal(module.COLLECTION_FAILED)
+
+    def authorize():
+        try:
+            current_grant = lookup(grant_key)
+        except (OSError, ValueError, TypeError, RecursionError) as error:
+            _log_delegated_collection_failure(error)
+            raise _CollectionRevoked from None
+        if current_grant != grant:
+            raise _CollectionRevoked
+
+    def collect_device(device):
+        if not collection_lock.acquire(blocking=False):
+            return {"ok": False, "reason": module.COLLECTION_IN_PROGRESS}
+        try:
+            from netops_auditor import cli
+            return cli.collect_for_delegate(inventory_path, vault_path, store_path,
+                                            settings.tenant, settings.platform, device, authorize=authorize)
+        except _CollectionRevoked:
+            return {"ok": False, "reason": module.COLLECTION_DENIED}
+        except Exception as error:
+            _log_delegated_collection_failure(error)
+            return {"ok": False, "reason": module.COLLECTION_FAILED}
+        finally:
+            collection_lock.release()
+
+    collection_lock = collection_locks[grant.profile] if collecting else None
+    scope = module.Delegation(store_path, devices, collect_device if collecting else None)
+    refusal = scope.refusal(name, arguments)
+    if refusal is not None:
+        return _auditor_refusal(refusal)
+    with module.delegation_scope(scope):
+        server = module.delegated_mcp if collecting else module.mcp
+        if collecting:
+            try:
+                output = await server.call_tool(name, arguments)
+            except Exception as error:
+                _log_delegated_collection_failure(error)
+                return _auditor_refusal(module.COLLECTION_FAILED)
+            payload = output.structured_content or {}
+            if output.is_error or payload.get("ok") is not True:
+                reason = payload.get("reason")
+                if reason not in (module.COLLECTION_DENIED, module.COLLECTION_IN_PROGRESS):
+                    reason = module.COLLECTION_FAILED
+                return _auditor_refusal(reason)
+        else:
+            output = await server.call_tool(name, arguments)
+        return await _worker_result(output, scoped_directory)
+
+
+async def _worker_result(output, directory):
+    result = {"content": [item.model_dump(by_alias=True, exclude_none=True) for item in output.content],
+              "structuredContent": output.structured_content, "isError": output.is_error, "_meta": output.meta or {}}
+    return await _owned_thread(_redacted_result, result, _role_secrets(directory))
+
+
 async def _overview_ipc(reader, bridge, server, arguments, sink, name="network_overview"):
     """Run a multi-target call; a closed gateway connection cancels it."""
     operation = asyncio.create_task(bridge.call(server, name, arguments, sink))
@@ -290,9 +397,11 @@ async def run(role):
         module.configure()
     elif role == "admin":
         if admin_devices(directory, read_private):
-            module.configure(runtime_factory=lambda config: module.build_runtime(config, require_export=False))
+            module.configure(runtime_factory=lambda config: module.build_runtime(config, require_export=False),
+                             result_filter=lambda payload: redact(payload, _role_secrets(directory))[0])
     bridge = HelperBridge() if role == "helper" else None
     lock = asyncio.Lock()
+    collection_locks = defaultdict(threading.Lock)
     async def connection(reader, writer):
         try:
             if peer_uid(writer.get_extra_info("socket")) != UIDS["gateway"]:
@@ -305,9 +414,16 @@ async def run(role):
                 writer.write(b'{"ready":true}\n')
                 await writer.drain()
                 return
-            async with lock:
+            # Auditor queries use independent SQLite connections while a
+            # collection runs under its profile's lock.
+            async with (nullcontext() if role == "auditor" else lock):
                 if message.get("action") == "list":
                     tools = await bridge.tools(module.mcp) if bridge else [tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True) for tool in await module.mcp.list_tools()]
+                    if role == "auditor":
+                        for tool in await module.delegated_mcp.list_tools():
+                            descriptor = tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True)
+                            descriptor["inputSchema"]["additionalProperties"] = False
+                            tools.append(descriptor)
                     response = {"tools": tools}
                 elif message.get("action") == "call":
                     name, arguments = message.get("name"), message.get("arguments", {})
@@ -325,18 +441,15 @@ async def run(role):
                                 return
                         else:
                             result = await bridge.call(module.mcp, name, arguments, sink)
+                    elif role == "auditor":
+                        result = await _auditor_call(module, directory, name, arguments,
+                                                     message.get("auditor_grant"), message.get("auditor_grant_key"),
+                                                     collection_locks)
                     else:
                         result = _admin_configuration_refusal(module) if role == "admin" else None
                         if result is None:
                             output = await module.mcp.call_tool(name, arguments)
-                            result = {"content": [item.model_dump(by_alias=True, exclude_none=True) for item in output.content], "structuredContent": output.structured_content, "isError": output.is_error, "_meta": output.meta or {}}
-                            from netops_core import vault
-                            secrets = ()
-                            vault_path = directory / "vault.json"
-                            if vault_path.exists():
-                                store = vault.load(vault_path)
-                                secrets = tuple(store.credential(item).use() for item in store.names())
-                            result = await _owned_thread(_redacted_result, result, secrets)
+                            result = await _worker_result(output, directory)
                     response = {"result": result}
                 else:
                     raise ValueError("Unsupported role action")
@@ -354,7 +467,11 @@ async def run(role):
                 pass
         finally:
             writer.close()
-            await writer.wait_closed()
+            try:
+                await writer.wait_closed()
+            except ConnectionError:
+                # The RPC caller can cancel while the worker is still collecting.
+                pass
     socket_path = RUNTIME / role / "worker.sock"
     server = await asyncio.start_unix_server(connection, str(socket_path), limit=MAX_MESSAGE + 1)
     os.chmod(socket_path, 0o666)

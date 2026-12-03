@@ -910,13 +910,29 @@ def test_askpass_refuses_unavailable_peer_credentials(monkeypatch, capsys) -> No
     assert handoff._secret == ""
 
 
-def test_darwin_askpass_socket_is_owner_only_and_ignores_long_tmpdir(tmp_path, monkeypatch) -> None:
+@pytest.fixture
+def darwin_askpass_directory(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(MODULE, "sys", SimpleNamespace(**(vars(MODULE.sys) | {"platform": "darwin"})))
+    base = tmp_path_factory.getbasetemp()
+    monkeypatch.chdir(base)
+    mkdtemp = MODULE.tempfile.mkdtemp
+
+    def in_test_directory(*, prefix, dir):
+        assert dir == "/tmp"
+        # Bind relative to the pytest sandbox so a long basetemp cannot exceed the socket pathname limit.
+        return Path(mkdtemp(prefix=prefix, dir=base)).name
+
+    monkeypatch.setattr(MODULE.tempfile, "mkdtemp", in_test_directory)
+    return base
+
+
+def test_darwin_askpass_socket_is_owner_only_and_ignores_long_tmpdir(tmp_path, monkeypatch, darwin_askpass_directory) -> None:
     monkeypatch.setenv("TMPDIR", str(tmp_path / ("x" * 100)))
     handoff = MODULE._AskpassHandoff("askpass-secret")
     path = Path(handoff.name)
     try:
-        assert str(path).startswith("/tmp/netops-helper-askpass-")
+        assert path.parent.parent.resolve() == darwin_askpass_directory
+        assert path.parent.name.startswith("netops-helper-askpass-")
         assert len(str(path).encode()) < 104
         assert MODULE.stat.S_IMODE(path.parent.stat().st_mode) == 0o700
         assert MODULE.stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -928,8 +944,7 @@ def test_darwin_askpass_socket_is_owner_only_and_ignores_long_tmpdir(tmp_path, m
     assert handoff._secret == ""
 
 
-def test_darwin_askpass_bind_failure_removes_its_directory(monkeypatch) -> None:
-    monkeypatch.setattr(MODULE, "sys", SimpleNamespace(**(vars(MODULE.sys) | {"platform": "darwin"})))
+def test_darwin_askpass_bind_failure_removes_its_directory(monkeypatch, darwin_askpass_directory) -> None:
     class Listener:
         address = None
         closed = False

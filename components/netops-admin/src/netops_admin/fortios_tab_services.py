@@ -21,9 +21,10 @@ services:
   server hidden (show, show full-configuration and get omit it) and the whole show then lists the empty section;
 - endpoint_impact (the key, "-" for a singleton) for every change of an enabled DHCP server or of its ranges, for
   enabling or disabling a server, for every change of the DNS servers, for disabling syslog or moving the target of an
-  enabled syslog: its server, port or transport mode (fortios_service_impact_required). The profile updates neither
-  port nor mode: on end FortiOS 7.6.8 asks to confirm a port other than the default of the mode, a question the Admin
-  write does not answer (measured live), so the target moves by server only.
+  enabled syslog: its server, port or transport mode (fortios_service_impact_required). On end FortiOS 7.6.8 asks to
+  confirm a port other than the default of the mode, a question the Admin write does not answer (measured live): port
+  and mode change only together, to the default port of the new mode (set mode before set port asks nothing in either
+  direction, measured 2026-12-02), and a mode change only while format holds its default (legacy-reliable resets it).
 
 The undo of a stored plan skips the endpoint_impact requirement (the original change carried it) and the rule that an
 apply never leaves system dns without a primary server (the undo returns exactly the state before), but keeps every
@@ -335,16 +336,30 @@ def syslog_prechecks(snapshot, profile, op, key, before, after, protected, impac
         raise _refuse("log syslogd setting is disabled but the whole show still lists its section: FortiOS keeps"
                       " values it does not show while disabled, which a change would overwrite and its undo could not"
                       " restore; remove them on the device first", SCOPE)
-    for state in (before, after):
+    for state, shown in ((before, True), (after, False)):
         # measured on FortiGate-60F 7.6.8: with a port other than the default of the mode, every end of the section
         # (a facility change too) asks "Confirm to use port N instead? (y/n)", and any other answer sets the default
-        # port; an Admin write does not answer it, so no change is planned while such a port is shown
+        # port; an Admin write does not answer it, so no change is planned while such a port is shown, and a change
+        # never leaves one (FG-39: mode and port move together, set mode before set port, which asks nothing)
         mode = str(_effective(profile, state, "mode") or "udp")
         port = str(_effective(profile, state, "port") or "")
         if mode in SYSLOG_DEFAULT_PORTS and port and port != SYSLOG_DEFAULT_PORTS[mode]:
-            raise _refuse("log syslogd setting uses port %s, not the default %s of mode %s: FortiOS asks to confirm"
-                          " that port on every change of the section, which an Admin write does not answer"
-                          % (port, SYSLOG_DEFAULT_PORTS[mode], mode), SCOPE)
+            if shown:
+                raise _refuse("log syslogd setting uses port %s, not the default %s of mode %s: FortiOS asks to"
+                              " confirm that port on every change of the section, which an Admin write does not"
+                              " answer" % (port, SYSLOG_DEFAULT_PORTS[mode], mode), SCOPE)
+            raise _refuse("the change would leave port %s with mode %s, whose default port is %s: FortiOS then asks to"
+                          " confirm the port, which an Admin write does not answer; change mode and port together"
+                          " (port %s for mode %s)" % (port, mode, SYSLOG_DEFAULT_PORTS[mode], SYSLOG_DEFAULT_PORTS[mode],
+                                                       mode), SCOPE)
+    if str(_effective(profile, before, "mode") or "udp") != str(_effective(profile, after, "mode") or "udp"):
+        # measured on FortiGate-60F 7.6.8 (2026-12-02): set mode legacy-reliable answers "Format changed to default"
+        # and resets format; a mode change is planned only while format holds its default on both sides
+        formats = sorted({str(_effective(profile, state, "format") or "default") for state in (before, after)}
+                         - {"default"})
+        if formats:
+            raise _refuse("a change of the syslog mode resets format %s to default on FortiOS; change the format"
+                          " separately" % ", ".join(formats), SCOPE)
     source = (after or {}).get("source-ip")
     if source and source != "0.0.0.0" and source != (before or {}).get("source-ip"):
         owners = [name for name, entry in (snapshot.entries(fortios.INTERFACE_TABLE) or {}).items()

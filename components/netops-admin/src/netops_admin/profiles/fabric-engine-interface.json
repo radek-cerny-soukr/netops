@@ -1,0 +1,42 @@
+{
+  "platform": "fabric_engine",
+  "table": "interface",
+  "versions": [
+    "9.3.1.0"
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^(?:0|[1-9][0-9]{0,3})/[1-9][0-9]{0,3}(?:/[1-9][0-9]{0,3})?$",
+  "protected_keys": [
+    "Mgmt"
+  ],
+  "attributes": {
+    "description": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9 _.-]{0,30}[A-Za-z0-9_.-])?$",
+      "max_length": 32
+    },
+    "admin-state": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^(up|down)$",
+      "max_length": 4
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Reversal of an isolated physical port change requires configuration and operational port state readback.",
+  "measured": false,
+  "table_scoped_key": true,
+  "implicit_keys": true
+}

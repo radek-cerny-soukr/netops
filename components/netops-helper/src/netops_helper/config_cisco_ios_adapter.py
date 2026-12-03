@@ -18,6 +18,7 @@ import re
 from netops_core import tested
 
 from .config_cisco_ios import MARKER
+from . import config_cisco_projection
 
 PLATFORM = 'cisco_ios'
 COMMAND = 'show running-config'
@@ -64,7 +65,9 @@ _DIFF_CHANGE = re.compile(r'[ \t]*[+-]\s*\S.*')
 
 
 def read_command(section, include_all, include_defaults, redaction='full', view='running'):
-    """The capture command for the only admitted option set; anything else is refused before SSH."""
+    """Authorize a whole capture or a structural projection of the running configuration."""
+    if section != 'all':
+        return config_cisco_projection.read_command(PLATFORM, section, include_all, include_defaults, redaction, view)
     if (type(section) is not str or section != 'all' or include_all is not True or
             include_defaults is not False or redaction != 'full' or view != 'running'):
         raise ValueError('config_platform_not_supported: cisco_ios supports only redaction full, '

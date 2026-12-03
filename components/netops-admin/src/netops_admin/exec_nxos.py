@@ -59,8 +59,10 @@ import json
 import re
 import time
 
+from netops_admin import cisco_routing
 from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, jsontext, nxos, nxos_clear, oneshot
 from netops_admin.access import AccessError
+from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.exec_fortios import PromptSpec
 
@@ -225,9 +227,103 @@ def save_prechecks(access):
                        reason_codes=["rollback_in_progress"])
 
 
+def routing_management(access, snapshot):
+    try:
+        _require_oob_management(access, snapshot)
+    except AccessError as exc:
+        code = ("cisco_routing_read_timeout" if re.search(r"timeout|timed out|within", str(exc), re.I)
+                else "cisco_routing_read_unreadable")
+        raise cisco_routing.refuse("the NX-OS management VRF could not be read", code) from None
+
+
+def _contextual_routing_prechecks(access, snapshot, plan, interfaces):
+    from netops_admin import cisco_acl_objects, cisco_vrf_profiles, nxos_overlay_profiles
+
+    def inspect(read):
+        users = read(QUERY_USERS)
+        peer = nxos.ssh_session_peer(users)
+        vrf = nxos.ssh_session_vrf(read(QUERY_SSH_SOCKETS % peer), peer)
+        address = nxos.unmap_ipv4(peer)
+        if address.version != 4 or vrf != "management" or nxos._interface_vrf(snapshot, "mgmt0") != vrf:
+            raise cisco_routing.refuse("an out-of-band IPv4 SSH path is required", "port_management_interface")
+        try:
+            egress = cisco_forwarding_guard._nxos_egress(
+                lambda command: cisco_port_settings._read(read, "nxos", command), address, vrf, snapshot)
+        except Rejected as exc:
+            if exc.reason_codes != ["port_management_interface"]:
+                raise
+            egress = set()
+        except ValueError:
+            egress = set()
+        if egress != {"mgmt0"}:
+            raise cisco_routing.refuse("the SSH peer route does not resolve uniquely through mgmt0",
+                                       "port_management_interface")
+        endpoints = {address, *(entry.ip for entry in cisco_routing.interface_networks(snapshot, "mgmt0"))}
+        if plan["table"] in cisco_acl_objects.TABLES and cisco_acl_objects.uses(snapshot, plan["key"])[2]:
+            if len(endpoints) < 2:
+                raise nxos.unreadable("management IPv4 address for the VTY ACL check")
+            for line in users.splitlines():
+                if "session=ssh" not in line:
+                    continue
+                match = re.search(r"\(([^()\s]+)\)\s+session=ssh\s*\*?\s*$", line)
+                if not match:
+                    raise nxos.unreadable("the source of an established SSH session")
+                try:
+                    endpoints.add(nxos.unmap_ipv4(ipaddress.ip_address(match[1])))
+                except ValueError:
+                    raise nxos.unreadable("the source of an established SSH session") from None
+        return endpoints
+
+    try:
+        endpoints = access.with_interactive_reader(prompt_spec(snapshot.hostname), inspect)
+    except (AccessError, TimeoutError) as exc:
+        code = ("cisco_routing_read_timeout" if isinstance(exc, TimeoutError)
+                or re.search(r"timeout|timed out|within", str(exc), re.I) else "cisco_routing_read_unreadable")
+        raise cisco_routing.refuse("the NX-OS SSH peer route could not be read", code) from None
+
+    table, key = plan["table"], plan["key"]
+    if (table in (nxos_overlay_profiles.PEER, nxos_overlay_profiles.PEER_FAMILY)
+            and cisco_routing.ipv4(key.split(":")[1]) in endpoints):
+        raise cisco_routing.refuse("the EVPN peer is an SSH endpoint", "port_management_interface")
+    if table in cisco_acl_objects.TABLES:
+        cisco_acl_objects.protect_vty("nxos", snapshot, plan, endpoints)
+    read = access.query_status
+    if table in (nxos_overlay_profiles.VLAN, nxos_overlay_profiles.MEMBER, nxos_overlay_profiles.VRF_MEMBER):
+        trunks = nxos.trunk_ports(cisco_routing.read_operational(read, QUERY_TRUNKS))
+        nxos_overlay_profiles.protect_trunks(snapshot, table, key, trunks)
+    for name in sorted(interfaces):
+        if cisco_vrf_profiles.PORT.fullmatch(name):
+            status = nxos.status_row(cisco_routing.read_operational(read, "show interface " + name + " status"), name)
+            if status is None or status["vlan"] != "routed":
+                raise nxos.unreadable("routed endpoint mode and status")
+            if status["status"] not in ("notconnec", "notconnect", "disabled"):
+                raise cisco_routing.refuse("the active routed link could be an uplink", "port_uplink")
+        elif nxos.SVI.fullmatch(name) and table not in nxos_overlay_profiles.TABLES:
+            if nxos.svi_operational(cisco_routing.read_operational(read, "show interface " + name), name):
+                raise cisco_routing.refuse("the active SVI could carry uplink traffic", "port_uplink")
+
+
 def plan_prechecks(access, device, plan, snapshot_text="", *, undo=False, pending_vlans=(), pending_ports=(),
                    earlier=()) -> list:
+    if plan["table"] in cisco_port_settings.TABLES:
+        return cisco_port_settings.live_prechecks(access, device, plan, snapshot_text)
+    if cisco_identity.supports(plan.get("platform"), plan["table"]):
+        return cisco_identity.live_prechecks(access, device, plan, snapshot_text)
     table = plan["table"]
+    if cisco_routing.registered("nxos", table):
+        key = plan["key"]
+        snapshot = nxos.load(snapshot_text, plan["firmware"])
+        if cisco_routing.forwarding_profile("nxos", table):
+            return cisco_forwarding_guard.prechecks(access, device, snapshot, plan)
+        before, after = (plan["predicted"][side] for side in ("before", "after"))
+        interfaces = cisco_routing.affected("nxos", snapshot, table, key, before, after)
+        if table in cisco_routing.contextual_tables():
+            _contextual_routing_prechecks(access, snapshot, plan, interfaces)
+        elif interfaces or table == "bgp-network":
+            routing_management(access, snapshot)
+        notes = cisco_routing.live_prechecks(access, device, plan, snapshot)
+        plan["prechecks"].extend(notes or ["The check account read the operational routing views"])
+        return []
     if table in nxos.ACL_TABLES:
         acl_plan_prechecks(access, plan, snapshot_text)
         return []
@@ -1768,6 +1864,12 @@ def observe_vlan(access, plan, *, pending_ports=()):
 
 
 def observe(access, plan):
+    if cisco_routing.registered("nxos", plan["table"]):
+        return cisco_routing.observe(access, plan, nxos.load, nxos.Entry)
+    if plan["table"] in cisco_port_settings.TABLES:
+        return cisco_port_settings.observe(access, plan)
+    if cisco_identity.supports(plan.get("platform"), plan["table"]):
+        return cisco_identity.observe(access, plan)
     if plan["table"] in nxos.ACL_TABLES:
         return observe_acl(access, plan)
     if plan["table"] in nxos.SERVICE_TABLES:
@@ -1889,7 +1991,7 @@ def _stop_switch_bounce(runtime, access, record, plan):
 
 
 def run_bounce(runtime, adapter, access, record, plan, device, due):
-    from netops_admin import audit_gate, engine, execute
+    from netops_admin import admin_accounts, audit_gate, engine, execute
 
     step, settle, finish = execute._step, execute._settle_after_expiry, execute._finish
     key, spec = plan["key"], execute._spec(record)
@@ -1996,7 +2098,7 @@ def run_bounce(runtime, adapter, access, record, plan, device, due):
     try:
         step(runtime, record, "port_restored", state["link"])
         text = deadline.read(access, lambda reader: reader.snapshot())
-        if (accounts_check(access, device, text) != record["accounts"]
+        if (admin_accounts.observe(runtime, adapter, access, device, text) != record["accounts"]
                 or engine.verify(plan, text.encode(), expect="before")["result"] != "match"):
             raise nxos.unreadable("restored configuration")
         record["audit_coverage"] = audit_gate.evaluate("nxos", text, record["audit_policy"], plan["table"],

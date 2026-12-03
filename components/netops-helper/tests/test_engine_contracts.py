@@ -31,6 +31,7 @@ from netops_helper.auth import (
 from netops_helper.query_catalog import (
     ARISTA_EOS_QUERIES,
     EXTREME_EXOS_QUERIES,
+    FABRIC_ENGINE_QUERIES,
     FORTIADC_QUERIES,
     FORTINET_QUERIES,
     IOS_QUERIES,
@@ -326,9 +327,14 @@ def test_envelope_collections_are_canonical_unique_and_control_free() -> None:
 def test_auth_accepts_every_platform_alias_with_a_known_query() -> None:
     for alias, canonical in PLATFORM_MAP.items():
         query = next(iter(READ_QUERIES[canonical]))
+        options = {}
+        if canonical == "fabric_engine":
+            from test_fabric_engine_public import HOST_KEY, PIN
+
+            options = {"host_key": HOST_KEY, "host_key_fingerprint": PIN}
         auth = TargetAuth.decode(
             "device-a",
-            _context(ssh_platform=alias, enabled_queries=[query]),
+            _context(ssh_platform=alias, enabled_queries=[query], **options),
         )
         assert auth.ssh_platform == canonical
         assert auth.enabled_queries == (query,)
@@ -453,6 +459,7 @@ def test_catalog_authority_and_platform_aliases_are_exact() -> None:
         "linux": LINUX_QUERIES,
         "fortinet": FORTINET_QUERIES,
         "extreme_exos": EXTREME_EXOS_QUERIES,
+        "fabric_engine": FABRIC_ENGINE_QUERIES,
         "cisco_ios": IOS_QUERIES,
         "cisco_xe": IOS_XE_QUERIES,
         "cisco_nxos": NXOS_QUERIES,
@@ -473,6 +480,8 @@ def test_catalog_authority_and_platform_aliases_are_exact() -> None:
         "fortios": "fortinet",
         "extreme_exos": "extreme_exos",
         "extreme_switch_engine": "extreme_exos",
+        "fabric_engine": "fabric_engine",
+        "voss": "fabric_engine",
         "cisco_ios": "cisco_ios",
         "cisco_xe": "cisco_xe",
         "cisco_nxos": "cisco_nxos",
@@ -967,6 +976,10 @@ def test_phase1_catalog_has_no_configuration_export() -> None:
             if platform in {"juniper_junos", "juniper_junos_els"} and name in CONFIG_COMMANDS:
                 assert query.command == CONFIG_COMMANDS[name] and not query.slots
                 continue
+            if platform == "fabric_engine" and name in {"snapshot", "snapshot_vlan"}:
+                suffix = " module vlan" if name == "snapshot_vlan" else ""
+                assert query.command == "show running-config" + suffix + " | no-more" and not query.slots
+                continue
             inspected = f"{name} {query.command}".lower()
             assert not any(marker in inspected for marker in forbidden), inspected
 
@@ -1213,6 +1226,7 @@ def test_phase1_server_and_engine_expose_no_generic_body_reads() -> None:
         "schema_read",
         "fortios_diagnostics",
         "snmp_get",
+        "snmp_walk",
         "sftp_stat",
         "ftp_list",
         "config_read",

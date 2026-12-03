@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,8 +12,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "release"))
+sys.path.insert(0, str(ROOT))
 import api_compare  # noqa: E402
 from git_tree import Tree  # noqa: E402
+from release.acceptance.verify_state import load_api_changes  # noqa: E402
 
 FIXTURES = HERE / "fixtures" / "docs-gate"
 TOOL = ROOT / "release" / "api_compare.py"
@@ -36,6 +39,22 @@ def declared(old, new):
 
 class ReleasedApi(unittest.TestCase):
     """Source snapshots of the release tags against the reviewed declarations of the same upgrades."""
+
+    def test_fabric_engine_response_reasons_are_in_the_admin_contract(self):
+        declaration = ROOT / "release" / "acceptance" / "api-changes-1.0.15-1.0.16.json"
+        changes, problems, _ = load_api_changes(declaration, {"FROM_VERSION": "1.0.15", "TO_VERSION": "1.0.16"})
+        self.assertEqual(problems, [])
+        codes = {code for entry in changes for code in re.findall(r"\bfabric_engine_[a-z_]+\b", entry["reason"])}
+        self.assertEqual(codes, {
+            "fabric_engine_account_login_unverified", "fabric_engine_account_recovery_unverified",
+            "fabric_engine_account_still_present", "fabric_engine_account_usm_changed",
+            "fabric_engine_management_unverified", "fabric_engine_system_id_unverified",
+            "fabric_engine_pair_failed", "fabric_engine_timer_unreadable",
+        })
+        documentation = (ROOT / "docs" / "admin-configuration.md").read_text(encoding="utf-8")
+        for code in codes:
+            with self.subTest(code=code):
+                self.assertIn(f"| `{code}` |", documentation)
 
     def test_1013_has_the_documented_50_tools(self):
         api = snapshot("1.0.13")["api"]
@@ -62,17 +81,62 @@ class ReleasedApi(unittest.TestCase):
         self.assertEqual(tools, declared("1.0.11", "1.0.12"))
         self.assertEqual(len([t for t in tools if t[1] == "added"]), 8)
 
-    def test_admin_source_without_slots_serves_the_1013_tools(self):
+    def test_admin_source_without_slots_keeps_released_tools_and_adds_submission(self):
         admin = ROOT / api_compare.SERVERS[2][1]
         source = admin.read_text(encoding="utf-8")
         released = {name: item for name, item in snapshot("1.0.13")["api"].items() if item["source"] == "admin"}
         unslotted = api_compare.server_tools("admin", source, read_text=lambda path: None)
-        self.assertEqual(set(unslotted), set(released))
+        added = {tool for tool, kind in declared("1.0.15", "1.0.16")
+                 if kind == "added" and tool.startswith("admin_")}
+        self.assertEqual(set(unslotted), set(released) | added)
         changes = api_compare.compare({"api": released}, {"api": unslotted})
-        rows = api_compare.check_declaration(changes, declared("1.0.13", "1.0.14"), "declaration")
+        allowed = declared("1.0.13", "1.0.14") | declared("1.0.14", "1.0.15") | declared("1.0.15", "1.0.16")
+        rows = api_compare.check_declaration(changes, allowed, "declaration")
         self.assertEqual([row for row in rows if row[0] == "FAIL"], [])
         self.assertEqual(api_compare.digest(api_compare.registrations(source)),
                          snapshot("1.0.13")["api"]["mcp:registration:admin"]["definition"])
+
+    def test_1016_declaration_pins_the_registered_admin_status_description(self):
+        source = (ROOT / api_compare.SERVERS[2][1]).read_text(encoding="utf-8")
+        tools = api_compare.server_tools("admin", source, read_text=lambda path: (ROOT / path).read_text(encoding="utf-8"))
+        path = ROOT / "release" / "acceptance" / "api-changes-1.0.15-1.0.16.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        entry = next(item for item in document["changes"] if item["tool"] == "admin_status")
+        self.assertIn("changeset_id", tools["admin_status"]["parameters"])
+        self.assertEqual(tools["admin_status"]["description"], entry["changed_keys"]["/description"]["sha256"])
+
+    def test_1016_registered_tool_descriptions_match_the_declaration(self):
+        tree = Tree(ROOT)
+        path = "release/acceptance/api-changes-1.0.15-1.0.16.json"
+        _, entries = api_compare.declaration(tree, path, "1.0.15", "1.0.16")
+        for role, source in api_compare.SERVERS:
+            for name, tool in api_compare.server_tools(role, tree.text(source), read_text=tree.text).items():
+                for entry in entries.get((name, "definition"), []):
+                    expected = entry.get("changed_keys", {}).get("/description")
+                    if expected:
+                        self.assertEqual(tool["description"], expected["sha256"], name)
+
+    def test_1016_source_registrations_are_compared_only_as_source(self):
+        tree = Tree(ROOT)
+        path = "release/acceptance/api-changes-1.0.15-1.0.16.json"
+        changes = [{"object": "mcp:registration:" + role, "kind": "definition", "parts": ["definition"]}
+                   for role in ("gateway", "worker")]
+        _, source = api_compare.declaration(tree, path, "1.0.15", "1.0.16")
+        _, captures = api_compare.declaration(tree, path, "1.0.15", "1.0.16", source=False)
+        self.assertFalse(any(row[0] == "FAIL" for row in api_compare.check_declaration(changes, source, path)))
+        self.assertTrue(all((change["object"], change["kind"]) not in captures for change in changes))
+
+    def test_1016_declares_the_ruckus_undo_impact_in_both_tools(self):
+        source = (ROOT / api_compare.SERVERS[2][1]).read_text(encoding="utf-8")
+        tools = api_compare.server_tools("admin", source)
+        path = ROOT / "release" / "acceptance" / "api-changes-1.0.15-1.0.16.json"
+        entries = {item["tool"]: item for item in json.loads(path.read_text(encoding="utf-8"))["changes"]}
+        for name in ("admin_undo_preview", "admin_undo"):
+            with self.subTest(tool=name):
+                self.assertIn("endpoint_impact", tools[name]["parameters"])
+                self.assertEqual(entries[name]["kind"], "definition")
+                self.assertEqual(set(entries[name]["added_keys"]), {"/inputSchema/properties/endpoint_impact"})
+                self.assertEqual(tools[name]["description"], entries[name]["changed_keys"]["/description"]["sha256"])
 
     def test_missing_declaration_entry_fails(self):
         changes = api_compare.compare(snapshot("1.0.12"), snapshot("1.0.13"))
@@ -233,7 +297,9 @@ class SourceTree(unittest.TestCase):
     def test_renamed_reason_code_is_listed_with_its_documentation(self):
         # Review O4 finding 4: renaming enrollment_required kept the same changes and did not list the table row.
         self.assertIn("reason:enrollment_required", self.base["api"])
-        self.edit(ENROLLMENT, 'reason_codes=["enrollment_required"]', 'reason_codes=["enrollment_needed"]')
+        enrollment = self.repo / ENROLLMENT
+        enrollment.write_text(enrollment.read_text(encoding="utf-8").replace(
+            'reason_codes=["enrollment_required"]', 'reason_codes=["enrollment_needed"]'), encoding="utf-8")
         self.assertEqual(self.changes(), {"reason:enrollment_required": ("removed", []),
                                           "reason:enrollment_needed": ("added", [])})
         proc = subprocess.run([sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13"],

@@ -1,0 +1,11 @@
+groupname: ExampleReaders                   security model:v3 priv
+contextname: <no context specified>         storage-type: nonvolatile
+readview : example-read                     writeview: <no writeview specified>
+notifyview: *tv.FFFFFFFF.FFFFFFFF.FFFFFFFF.F
+row status: active
+
+groupname: examplereaders                   security model:v3 priv
+contextname: <no context specified>         storage-type: nonvolatile
+readview : Example-read                     writeview: <no writeview specified>
+notifyview: <no notifyview specified>
+row status: active

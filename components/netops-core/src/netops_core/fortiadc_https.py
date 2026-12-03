@@ -1,6 +1,7 @@
 """Pinned FortiADC management HTTPS with an in-memory login session."""
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import http.client
@@ -10,6 +11,23 @@ import ssl
 from urllib.parse import urlencode
 
 from .validation import unprintable_character
+
+
+_CERT_DATE = re.compile(r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\S+)')
+_CERT_ZONES = {'UTC': 0, 'GMT': 0, 'PST': -8, 'PDT': -7, 'MST': -7, 'MDT': -6,
+               'CST': -6, 'CDT': -5, 'EST': -5, 'EDT': -4, 'CET': 1, 'CEST': 2}
+
+
+def certificate_date(value):
+    match = _CERT_DATE.fullmatch(value)
+    if not match:
+        raise ValueError('unverified certificate date')
+    timestamp, zone = match.groups()
+    if zone in _CERT_ZONES:
+        local_zone = timezone(timedelta(hours=_CERT_ZONES[zone]))
+        return datetime.strptime(timestamp, '%Y-%m-%d %H:%M:%S').replace(
+            tzinfo=local_zone).astimezone(timezone.utc)
+    return datetime.strptime(value, '%Y-%m-%d %H:%M:%S %z').astimezone(timezone.utc)
 
 
 class RequestError(ValueError):

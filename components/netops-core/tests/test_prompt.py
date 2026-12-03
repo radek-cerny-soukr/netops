@@ -57,6 +57,7 @@ def test_the_table_names_the_three_measured_platforms_and_their_aliases():
     assert prompt.PLATFORMS == ("fortios", "exos", "fortiadc")
     assert prompt.prefix("fortinet") is prompt.prefix("fortios")
     assert prompt.prefix("extreme_exos") is prompt.prefix("exos")
+    assert prompt.prefix(" Extreme_Switch_Engine ") is prompt.prefix("exos")
     assert prompt.prefix("fortiadc") is not None
     assert prompt.prefix("junos") is None
 

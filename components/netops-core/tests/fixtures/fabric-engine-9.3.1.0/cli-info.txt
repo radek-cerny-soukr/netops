@@ -1,0 +1,2 @@
+more            : true
+screen-lines    : 23

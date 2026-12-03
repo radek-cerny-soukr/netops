@@ -11,7 +11,8 @@ from netops_admin import profiles
 
 QUALIFICATION = re.compile(
     r"(?i)\bmeasur|live (verification|write|create|undo|on)\b|verified live|\bpending:|(?<!timer )\b(is|are|remain|remains|still) pending"
-    r"|automated tests|automated coverage|simulated device only|simulator only|verification record|\blab\b|GNS3"
+    r"|\bautomated\s+(?:\w+\s+)?tests\b|automated coverage|simulated device only|simulator only"
+    r"|verification record|\bhardware\s+verification\b|\brequires?\s+hardware\b|\blab\b|GNS3"
     r"|\b20\d\d-\d\d-\d\d\b|\b1\.0\.1\d\b|\bfixtures/")
 
 

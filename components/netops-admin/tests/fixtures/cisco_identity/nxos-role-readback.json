@@ -1,0 +1,4 @@
+{
+  "write": "user:operator-example\n\troles:network-admin \n",
+  "check": "user:operator-example\n\troles:network-operator \n"
+}

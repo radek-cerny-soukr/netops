@@ -1,0 +1,10 @@
+config system health-check
+  edit "host01"
+    set type http
+    set interval 6
+    set port 80
+    set method-type http_get
+    set send-string /health
+    set match-type match_status
+  next
+end

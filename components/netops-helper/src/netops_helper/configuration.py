@@ -1315,6 +1315,8 @@ def compare(auth, base, other, *, platform='fortios', with_metadata=False, admit
 
 def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, admit):
     left, right = pair
+    if any('section_matches' in dict(snapshot.metadata) for snapshot in pair):
+        raise ValueError(INCOMPARABLE)
     if admit is not None:
         # Apply the same session redaction guard as config_read to each snapshot.
         # it runs before the diff cache, so a cached diff never bypasses it.
@@ -1398,7 +1400,7 @@ def _capture_metadata(metadata):
         return ()
     allowed = {'config_scope', 'configuration_complete', 'identity_scope_verified', 'visibility_limitations',
                'credential_redactions', 'unverified_count', 'unsupported_format_count', 'unverified_fields',
-               'unverified_truncated', 'comparison_view'}
+               'unverified_truncated', 'comparison_view', 'section_matches'}
     limitations = frozenset(('system', 'networking', 'load-balance', 'log', 'link-load-balance',
                              'global-load-balance', 'security', 'share-resource', 'user',
                              'access-profile-unverified', 'vdom-unverified', 'vdom-override-unverified', 'vdom-coverage-not-verified',
@@ -1413,7 +1415,7 @@ def _capture_metadata(metadata):
             len(metadata['visibility_limitations']) > len(limitations) or
             (metadata['configuration_complete'] and metadata['visibility_limitations'])):
         raise ValueError('invalid configuration visibility metadata')
-    for key in ('credential_redactions', 'unverified_count', 'unsupported_format_count'):
+    for key in ('credential_redactions', 'unverified_count', 'unsupported_format_count', 'section_matches'):
         if key in metadata and (type(metadata[key]) is not int or not 0 <= metadata[key] <= 1073741824):
             raise ValueError('invalid configuration visibility metadata')
     if 'unverified_truncated' in metadata and type(metadata['unverified_truncated']) is not bool:
@@ -1669,6 +1671,8 @@ def approve_baseline(auth, identity, section, expected_sha256, *, platform='fort
     require(auth, platform, 'compare')
     with _LOCK:
         snapshot = _scoped_snapshot(auth, identity, section, platform)
+        if 'section_matches' in dict(snapshot.metadata):
+            raise ConfigurationBaselineError('configuration projections cannot be approved as baselines')
         if type(expected_sha256) is not str or not hmac.compare_digest(snapshot.text.sha256, expected_sha256):
             raise ConfigurationBaselineError('configuration baseline content fingerprint mismatch')
         _baseline_safe(snapshot, auth)

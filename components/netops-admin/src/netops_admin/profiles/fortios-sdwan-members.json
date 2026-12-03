@@ -1,0 +1,107 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "provisional": true,
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ],
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "table_scoped_key": true,
+  "table": "system sdwan/members",
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^-:[1-9][0-9]{0,2}$",
+  "rollback_evidence": "A member of config system sdwan (key -:<seq-num>) is created with its interface, zone and gateway, updated in gateway, priority, cost, status and comment and deleted under the cli-script safeguard; the inverse deletes a created member, recreates a deleted one with its shown attributes and returns an updated attribute by set or, at its default, by unset, which FortiOS omits from show again. The check account reads show system sdwan. Refused before any write: a member on the management path (a protected interface or one built on it, an interface with administrative access, a zone with such a member), an interface that is already a member or that other configuration uses, a missing zone, the delete of a member a health check or a rule names, and any change of a member of an enabled SD-WAN without endpoint_impact naming the key. The SD-WAN settings, zones and neighbours themselves are never changed. Apply and undo ran under the cli-script safeguard on FortiOS 7.6.8; the safeguard firing (rollback) was not exercised for these tables, and from 8.0.1 they are refused before any write.",
+  "attributes": {
+    "interface": {
+      "type": "text",
+      "default": null,
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 15,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$"
+    },
+    "zone": {
+      "type": "text",
+      "default": "virtual-wan-link",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 35,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,34}$"
+    },
+    "gateway": {
+      "type": "ipv4-address",
+      "default": "0.0.0.0",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "priority": {
+      "type": "integer",
+      "default": "1",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "undo_to_default": true,
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "cost": {
+      "type": "integer",
+      "default": "0",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "undo_to_default": true,
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "status": {
+      "type": "text",
+      "default": "enable",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "undo_to_default": true,
+      "pattern": "^(enable|disable)$",
+      "max_length": 7
+    },
+    "comment": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "max_length": 255,
+      "pattern": "^[A-Za-z0-9 ._:/,()-]*$"
+    }
+  }
+}

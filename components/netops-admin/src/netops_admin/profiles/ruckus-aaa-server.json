@@ -1,0 +1,47 @@
+{
+  "platform": "ruckus",
+  "versions": [
+    "200.15.6.212 build 27"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "table": "aaa-server",
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$",
+  "protected_keys": [],
+  "attributes": {
+    "type": {
+      "type": "text",
+      "max_length": 16,
+      "pattern": "^(radius-auth|radius-acct)$",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "ip-addr": {
+      "type": "ipv4-address",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Changes the primary address and port of an existing RADIUS authentication or accounting server in its config-aaa context ('aaa <name>', 'ip-addr <IP>', 'port <port>', 'end'), as the Unleashed 200.15 CLI reference documents them. Admin neither creates nor deletes a server and does not change its shared secret, and refuses any change while the administrator login is not the local name and password. After the write the write account logs in again in a new session before the change is confirmed. The Unleashed CLI has no on-device timer, so Admin returns an unverified change itself in the same run (compensation). Verified only against fixtures and the vendor documentation.",
+  "measured": false
+}

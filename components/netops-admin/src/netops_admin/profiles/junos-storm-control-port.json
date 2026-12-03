@@ -1,0 +1,43 @@
+{
+  "platform": "junos",
+  "table": "storm-control-port",
+  "versions": [
+    "26.2R1.7"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^(?:ge|xe|et|mge)-[0-9]+/[0-9]+/[0-9]+$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": true,
+  "attributes": {
+    "profile": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "max_length": 100,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$"
+    }
+  },
+  "rollback_evidence": "Junos commit confirmed restores the previous configuration if postchecks fail. Undo restores the managed statements.",
+  "implicit_keys": true,
+  "measured_evidence": [
+    {
+      "platform": "vJunos-switch",
+      "version": "26.2R1.7",
+      "date": "2026-12-01",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

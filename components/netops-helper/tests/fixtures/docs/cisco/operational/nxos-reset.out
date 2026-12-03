@@ -1,0 +1,5 @@
+----- reset reason for module 1 (from Supervisor in slot 1) ---
+1) At 670914 usecs after Fri Apr 10 07:05:58 2020
+    Reason: Kernel Panic
+    Service:
+    Version: 9.3(2)

@@ -14,7 +14,9 @@ MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 FIRE_FORMAT = "%Y-%m-%d %H:%M:%S"
 UTC = dt.timezone.utc
 STATUS = "get system status"
-ZONE = "show full-configuration system global | grep timezone"
+# the whole block: FortiOS 7.6.8 answers "| grep timezone" with the bare set line outside any config block, which the
+# redaction of a write-account read refuses (measured 2026-12-02); full-configuration also lists a default zone
+ZONE = "show full-configuration system global"
 EVENTS = "execute log display"
 MAX_SKEW = 10
 MAX_STEP = 5
@@ -69,7 +71,12 @@ def unreadable():
 
 def clock(query, monotonic, *, admission=False):
     try:
-        zones = TIMEZONE_LINE.findall(query(ZONE))
+        # the interactive session answers the pager of the long block itself (session.FORTINET_MAX_PAGES); a marker
+        # left in the answer is a cut-off read
+        global_block = query(ZONE)
+        if "--More--" in global_block:
+            raise ValueError("paged answer")
+        zones = TIMEZONE_LINE.findall(global_block)
         if len(zones) != 1:
             raise ValueError("time zone missing or ambiguous")
         zone = ZoneInfo(zones[0])
@@ -132,6 +139,85 @@ def firing_started(text, names, scheduled, observed):
         if start <= seconds <= end:
             return True
     return False
+
+
+AUTOD = "diagnose test application autod 3"
+AUTOD_CLOCK = "%a %b %d %H:%M:%S %Y"
+
+
+def autod_pending(text, names, fire_at) -> bool:
+    """Positive proof that the one-shot stitch of the safeguard is armed (FG-38, measured on FortiOS 7.6.8 build3744):
+    ``diagnose test application autod 3`` lists it once as ``stitch: <name> (scheduled)`` with ``local hit: 0``,
+    ``next scheduled trigger:<local time>`` equal to the planned fire time, its single action with ``done: 0``, and
+    names it among the scheduled stitches. After the run the stitch shows ``local hit: 1``, ``done: 1`` and ``next
+    scheduled trigger:trigger expired``. Admin never changes the trigger of a safeguard (a changed trigger-datetime
+    was still listed with the old time, measured), so the listed time is the one Admin installed. Anything else, a
+    missing, repeated or cut-off block included, is no proof."""
+    try:
+        planned = dt.datetime.strptime(fire_at, FIRE_FORMAT)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(text, str) or "--More--" in text or fortios.cli_error("\n" + text):
+        return False
+    head = "stitch: %s (scheduled)" % names["stitch"]
+    blocks = [block for block in re.split(r"\n(?=stitch: )", text) if block.split("\n", 1)[0].rstrip() == head]
+    if len(blocks) != 1:
+        return False
+    block = blocks[0].split("\nlogid to stitch mapping:", 1)[0]
+    hits = re.findall(r"^\tlocal hit: ([0-9]+) ", block, re.M)
+    times = re.findall(r"^\tnext scheduled trigger:([^\t\n]*)", block, re.M)
+    actions = re.findall(r"^\t\t(\S[^\n]*):\n\t\t\tdone: ([0-9]+) ", block, re.M)
+    if hits != ["0"] or len(times) != 1 or actions != [(names["action"], "0")]:
+        return False
+    try:
+        listed = dt.datetime.strptime(times[0].strip(), AUTOD_CLOCK)
+    except ValueError:
+        return False
+    mapping = text.split("\nlogid to stitch mapping:", 1)
+    scheduled = len(mapping) == 2 and re.search(
+        r"^id:0 \(scheduled stitches\)[^\n]*\n((?:\t[^\n]*\n?)*)", mapping[1], re.M)
+    listed_names = [] if not scheduled else [line.strip() for line in scheduled.group(1).splitlines()]
+    return listed == planned and listed_names.count(names["stitch"]) == 1
+
+
+def autod_fired(text, names, fire_at) -> bool:
+    """Positive proof that the one-shot stitch of the safeguard ran its action to the end (FG-38, measured on FortiOS
+    7.6.8 build3744, also after a clock step past the fire time when the event log held no start entry 0100046600):
+    ``diagnose test application autod 3`` lists it once as ``stitch: <name> (scheduled)`` with ``local hit: 1``,
+    ``next scheduled trigger:trigger expired``, a ``last trigger`` not before the planned local fire time, its single
+    action with ``done: 1`` and the same ``last trigger``, and names it among the scheduled stitches. ``done`` counts a
+    finished action; Admin still settles only after both accounts read the configuration before the change. Anything
+    else, a missing, repeated or cut-off block included, is no proof. The comparison is in local time: Clock.schedule
+    never plans a fire time in the repeated or skipped hour of a DST change (local_to_utc refuses it), so that hour
+    lies wholly before or wholly after the planned time and its local order equals the order in UTC."""
+    try:
+        planned = dt.datetime.strptime(fire_at, FIRE_FORMAT)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(text, str) or "--More--" in text or fortios.cli_error("\n" + text):
+        return False
+    head = "stitch: %s (scheduled)" % names["stitch"]
+    blocks = [block for block in re.split(r"\n(?=stitch: )", text) if block.split("\n", 1)[0].rstrip() == head]
+    if len(blocks) != 1:
+        return False
+    block = blocks[0].split("\nlogid to stitch mapping:", 1)[0]
+    hits = re.findall(r"^\tlocal hit: ([0-9]+) ", block, re.M)
+    times = re.findall(r"^\tnext scheduled trigger:([^\t\n]*)", block, re.M)
+    fired = re.findall(r"^\tlast trigger:([^\t\n]*)", block, re.M)
+    actions = re.findall(r"^\t\t(\S[^\n]*):\n\t\t\tdone: ([0-9]+) [^\n]*\n\t\t\tlast trigger:([^\t\n]*)", block, re.M)
+    if hits != ["1"] or [item.strip() for item in times] != ["trigger expired"] or len(fired) != 1 \
+            or len(actions) != 1 or actions[0][:2] != (names["action"], "1"):
+        return False
+    try:
+        ran = dt.datetime.strptime(" ".join(fired[0].split()), AUTOD_CLOCK)
+        action_ran = dt.datetime.strptime(" ".join(actions[0][2].split()), AUTOD_CLOCK)
+    except ValueError:
+        return False
+    mapping = text.split("\nlogid to stitch mapping:", 1)
+    scheduled = len(mapping) == 2 and re.search(
+        r"^id:0 \(scheduled stitches\)[^\n]*\n((?:\t[^\n]*\n?)*)", mapping[1], re.M)
+    listed_names = [] if not scheduled else [line.strip() for line in scheduled.group(1).splitlines()]
+    return ran >= planned and action_ran == ran and listed_names.count(names["stitch"]) == 1
 
 
 def state(*, installed, future, started, completed):

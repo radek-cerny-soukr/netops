@@ -21,6 +21,58 @@ _MAC = r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}"
 _MAC_RE = re.compile(_MAC)
 
 
+def fortios_wtp_count(output: str, vdom: str | None = None) -> int | None:
+    """Confirm the controller's WTP count against its numbered record headers.
+
+    FortiOS 8.0.2 pads the number ("WTP    1", "Total    3 WTPs") and follows the VDOM with the WTP ID.
+    """
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if not lines or not (footer := re.fullmatch(r"-*Total +([0-9]{1,5}) WTPs-*", lines[-1])):
+        return None
+    headers = [match[1] for line in lines[:-1]
+               if (match := re.fullmatch(r"-+WTP +([0-9]{1,5})-+", line))]
+    count = int(footer[1])
+    if len(set(headers)) != len(headers) or len(headers) != count or (not count and len(lines) != 1):
+        return None
+    if vdom is not None:
+        owners = [match[1] for line in lines[:-1] if (match := re.fullmatch(r"WTP vd\s*:\s*([^\s,]+)(?:, .*)?", line))]
+        if owners != [vdom] * count:
+            return None
+    return count
+
+
+def fortios_station_signal(lines, requested_mac, vdom_index):
+    """Project the documented STA detail fields for one station and verified VDOM.
+
+    FortiOS prints nothing for a station that is not associated (measured on 7.6.8 and 8.0.2): no record.
+    """
+    if not lines:
+        return [], 0
+    if lines[0] != "STA:" or lines.count("STA:") != 1:
+        return [], 1
+    fields = {}
+    patterns = {
+        "mac": _MAC, "vf": r"[0-9]{1,5}", "online": r"yes|no", "signal": r"-[0-9]{1,3}",
+        "noise": r"-[0-9]{1,3}", "RSSI": r"-?[0-9]{1,3} dB",
+    }
+    for line in lines[1:]:
+        key, separator, value = line.partition(":")
+        key, value = key.strip(), value.strip()
+        if not separator or key not in patterns:
+            continue
+        if key in fields or not re.fullmatch(patterns[key], value):
+            return [], 1
+        fields[key] = value
+    if (fields.get("mac", "").lower() != requested_mac or fields.get("vf") != str(vdom_index)
+            or not {"signal", "online"} <= fields.keys()):
+        return [], 1
+    return [{
+        "mac": requested_mac, "online": fields["online"] == "yes", "signal_dbm": int(fields["signal"]),
+        "noise_dbm": int(fields["noise"]) if "noise" in fields else None,
+        "rssi_db": int(fields["RSSI"].split()[0]) if "RSSI" in fields else None,
+    }], 0
+
+
 def _lines(text: str) -> list[str]:
     return [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
 

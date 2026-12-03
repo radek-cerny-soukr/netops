@@ -38,3 +38,7 @@ class BudgetExhausted(Rejected):
 
 class StateUnreadable(Rejected):
     default_code = "state_unreadable"
+
+
+class DeviceBusy(Rejected):
+    pass

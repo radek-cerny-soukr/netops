@@ -1,0 +1,7 @@
+
+Target Params Name	: e19-ta
+MP Model		: snmpv3
+Security Model		: USM
+User Name		: e19-snmp
+Security Level		: Authentication Privacy
+Storage Type		: NonVolatile

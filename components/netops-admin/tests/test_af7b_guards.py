@@ -46,8 +46,9 @@ def approved_hash(request):
 
 def assert_refused(device, runtime, request, plan_hash, code):
     before = device.snapshot()
-    for tool, args in (("admin_preview", request),
-                       ("admin_apply", dict(request, expected_plan_sha256=plan_hash))):
+    # Apply rechecks the new guard with the existing approval. A later PoE preview withdraws that approval.
+    for tool, args in (("admin_apply", dict(request, expected_plan_sha256=plan_hash)),
+                       ("admin_preview", request)):
         result = call(tool, args)
         assert result["result"] == "rejected" and result["reason_codes"] == [code], (tool, result)
     # Junos probes the right to enter and exit configuration mode with an empty candidate.
@@ -178,16 +179,17 @@ def test_mcp_refuses_guarded_port_before_any_write(tmp_path, monkeypatch, platfo
 
 
 @pytest.mark.parametrize("action", ("port-bounce", "poe-cycle"))
-def test_fortios_bridge_neighbor_is_a_downstream_switch_with_endpoint_impact(tmp_path, monkeypatch, action):
-    # Admin 1.0.14: the FortiLink downstream switch is no longer disabled. The summary has no chassis ID, so the
-    # plan binds the observed neighbor name and port ID; the return is verified by the link or PoE state.
+def test_fortios_bridge_neighbor_requires_impact_and_for_poe_a_verified_ap(tmp_path, monkeypatch, action):
     device, runtime, request = request_for(tmp_path, monkeypatch, "fortios", action)
     install_guard(device, runtime, request, monkeypatch, "fortios", "uplink", tmp_path / "policy.json")
     missing = call("admin_preview", {name: value for name, value in request.items() if name != "endpoint_impact"})
     assert missing["result"] == "rejected" and missing["reason_codes"] == ["endpoint_impact_required"], missing
     preview = call("admin_preview", request)
-    assert preview["result"] == "ready", preview
-    assert any("downstream switch" in check for check in preview["prechecks"])
+    if action == "poe-cycle":
+        assert preview["result"] == "rejected" and preview["reason_codes"] == ["port_protected"], preview
+    else:
+        assert preview["result"] == "ready", preview
+        assert any("downstream switch" in check for check in preview["prechecks"])
     assert not device.applied_blocks and runtime.store.records() == []
 
 

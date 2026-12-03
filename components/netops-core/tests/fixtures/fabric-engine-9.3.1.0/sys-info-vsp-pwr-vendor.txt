@@ -1,0 +1,1 @@
+SysDescr      : VSP-4850GTS-PWR+ (4.1.0.0)  HW Base: VSP 4850

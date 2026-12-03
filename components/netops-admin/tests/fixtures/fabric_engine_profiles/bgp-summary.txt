@@ -1,0 +1,8 @@
+                           BGP Summary - GlobalRouter
+
+BGP NEIGHBOR INFO :
+
+   NEIGHBOR       RMTAS     STATE    HLDTM  KPALV  HLDCFG KPCFG   WGHT  CONRTY ADVINT UPTime
+-----------------------------------------------------------------------------------------------------------------
+198.51.100.2     64513        Established 180   60    180    60    100   120    5     0 day(s), 00:00:01
+Total bgp neighbors: 1

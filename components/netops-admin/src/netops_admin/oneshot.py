@@ -256,10 +256,13 @@ def recheck(access, device, adapter, plan):
         raise Rejected(["port usage changed after preflight"], reason_codes=["plan_changed"])
 
 
-def _phase(runtime, record, event, adapter, access, spec, commands):
+def _phase(runtime, record, event, adapter, access, spec, commands, *, before_send=None):
     from netops_admin import execute
+    from netops_admin.access import fresh_ssh_readback
 
     execute._step(runtime, record, event + "_sending")
+    if before_send is not None:
+        before_send()
     try:
         adapter.oneshot_send(access, commands, spec)
     except NotSent:
@@ -267,8 +270,10 @@ def _phase(runtime, record, event, adapter, access, spec, commands):
         return "not_sent"
     except Exception as exc:
         execute._step(runtime, record, event + "_uncertain", type(exc).__name__)
+        fresh_ssh_readback(access)
         return "uncertain"
     execute._step(runtime, record, event + "_sent")
+    fresh_ssh_readback(access)
     return "sent"
 
 
@@ -350,12 +355,24 @@ def _postcheck(runtime, record, adapter, access, device, *, recovering=False):
     return True
 
 
-def run(runtime, adapter, access, record, plan, device):
+def run(runtime, adapter, access, record, plan, device, *, approval_issued_at=None):
     from netops_admin import execute
 
     action = plan["oneshot"]
     driver = driver_for(plan)
     reset = action["primitive"] == "reset"
+    fortios_poe = reset and plan["platform"] == "fortios"
+
+    def check_approval():
+        if (approval_issued_at is None
+                or not 0 <= runtime.store.budget_now() - approval_issued_at <= execute.PREVIEW_TICKET_SECONDS):
+            raise Rejected(["the FortiOS PoE cycle preview expired"], reason_codes=["plan_changed"])
+
+    def before_reset():
+        check_approval()
+        driver.oneshot_before_reset(access, plan)
+        check_approval()
+
     try:
         spec = execute._spec(record)
         if plan["platform"] != "fortios":
@@ -372,12 +389,16 @@ def run(runtime, adapter, access, record, plan, device):
         return _rejected(runtime, record, "could not recheck the port before the action", code)
     record["cycle"] = {"before": before}
     execute._step(runtime, record, "change_start")
-    first = _phase(runtime, record, "reset" if reset else "off", driver, access, spec,
-                   action["steps"][0]["commands"])
+    try:
+        first = _phase(runtime, record, "reset" if reset else "off", driver, access, spec,
+                       action["steps"][0]["commands"], before_send=before_reset if fortios_poe else None)
+    except Rejected as exc:
+        execute._step(runtime, record, "reset_not_sent")
+        return _rejected(runtime, record, "could not recheck the port before the action",
+                         next(iter(exc.reason_codes), "state_unreadable"))
     if first == "not_sent":
         return _rejected(runtime, record, "the action was not sent", "interrupted_before_mutation")
 
-    fortios_poe = reset and plan["platform"] == "fortios"
     off = (first == "sent" or fortios_poe) and _observed(
         runtime, record, driver, access, baseline, "down", "depleted_observed" if reset else "off_observed")
     if not reset:

@@ -165,6 +165,8 @@ PLATFORM_MAP = {
     "fortios": "fortinet",
     "extreme_exos": "extreme_exos",
     "extreme_switch_engine": "extreme_exos",
+    "fabric_engine": "fabric_engine",
+    "voss": "fabric_engine",
     "cisco_ios": "cisco_ios",
     "cisco_xe": "cisco_xe",
     "cisco_nxos": "cisco_nxos",
@@ -270,10 +272,21 @@ READ_QUERY_NAMES = {
         "nat_pool_usage",
         "fqdn_resolved_addresses",
         "dns_cache",
+        "dns_proxy_status",
+        "configuration_revisions",
+        "log_pipeline_stats",
+        "fortianalyzer_delivery_stats",
+        "syslog_delivery_stats",
+        "fortiguard_service_expiries",
+        "forticare_contract_expiries",
+        "switch_module_dom",
+        "switch_poe_unit_temperature",
+        "local_transceivers",
         "fqdn_cache",
         "sdwan_zone",
         "fqdn_object_detail",
         "policy_lookup_ipv4",
+        "policy_route_match_ipv4",
         "policy_lookup_ipv6",
         "lacp_detail",
         "ike_object_counts",
@@ -286,10 +299,20 @@ READ_QUERY_NAMES = {
         "ipsec_summary",
         "ipv6_bfd_neighbors",
         "ipv6_bgp_summary",
+        "bgp_prefix_paths",
+        "ipv6_bgp_prefix_paths",
+        "admin_sessions",
+        "banned_ip_list",
+        "firmware_partitions",
+        "firmware_image_list",
+        "firmware_upgrade_matrix",
+        "certificate_inventory",
+        "ipv6_interface_addresses",
         "ipv6_neighbors",
         "ipv6_ospf_neighbors",
         "ipv6_ospf_status",
         "ipv6_route_protocols",
+        "lldp_details",
         "lldp_summary",
         "ntp_status",
         "ospf_neighbors",
@@ -328,6 +351,7 @@ READ_QUERY_NAMES = {
         "wifi_events",
         "wifi_clients",
         "wifi_client_detail",
+        "wifi_client_signal",
         "wifi_access_points",
         "wifi_ap_detail",
         "wifi_ssid_mapping",
@@ -421,6 +445,9 @@ READ_QUERY_NAMES = {
         "sessions",
         "sntp_client",
         "stacking",
+        "stacking_detail",
+        "stacking_ports",
+        "stack_slot_detail",
         "stacking_support",
         "stp_detail",
         "stp_ports",
@@ -1058,6 +1085,7 @@ READ_QUERY_NAMES = {
         "interface_state",
         "interface_state_all",
         "interface_summary",
+        "ipv6_neighbors",
         "llb_policy",
         "lldp_neighbors",
         "log_files",
@@ -1079,6 +1107,7 @@ READ_QUERY_NAMES = {
         "tls_handshake_stats",
         "tls_session_reuse",
         "traffic_group_status",
+        "traffic_group_detail",
         "vm_license",
         "waf_block_ip",
         "waf_signature_status",
@@ -1113,8 +1142,14 @@ READ_QUERY_SLOTS = {
         },
     },
     "fortinet": {
+        "switch_module_dom": {
+            "managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"},
+            "port": {"inventory": "managed_switch_ports", "kind": "managed_switch_port"},
+        },
+        "switch_poe_unit_temperature": {"managed_switch": {"inventory": "managed_switches", "kind": "managed_switch_serial"}},
         "dhcp_leases": {"interface": {"inventory": "interfaces", "kind": "fortios_interface"}},
         "wifi_client_detail": {"mac": {"inventory": "wireless_clients", "kind": "fortios_station_mac"}},
+        "wifi_client_signal": {"mac": {"inventory": "wireless_clients", "kind": "fortios_station_mac"}},
         "wifi_ap_status": {"wtp_id": {"inventory": "wtp_ids", "kind": "fortios_wtp_id", "optional": True}},
         "wifi_rf_analysis": {"wtp_id": {"inventory": "wtp_ids", "kind": "fortios_wtp_id", "optional": True}},
         "wifi_events": {
@@ -1130,6 +1165,14 @@ READ_QUERY_SLOTS = {
             "device": {"inventory": "interfaces", "kind": "fortios_interface"},
             "pol_type": {"inventory": "policy_types", "kind": "fortios_policy_type"},
         },
+        "policy_route_match_ipv4": {
+            "dst_ip": {"inventory": "addresses", "kind": "ipv4_address"},
+            "src_ip": {"inventory": "addresses", "kind": "ipv4_address"},
+            "device": {"inventory": "interfaces", "kind": "fortios_interface"},
+            "protocol": {"inventory": "ip_protocols", "kind": "ip_protocol"},
+            "dst_port": {"inventory": "flow_ports", "kind": "flow_port"},
+            "src_port": {"inventory": "flow_ports", "kind": "flow_port"},
+        },
         "policy_lookup_ipv6": {
             "src_ip": {"inventory": "addresses", "kind": "ipv6_lookup"},
             "src_port": {"inventory": "flow_ports", "kind": "flow_port"},
@@ -1143,6 +1186,8 @@ READ_QUERY_SLOTS = {
         "extender_modem_status": {"serial": {"inventory": "literal", "kind": "fortios_extender_serial"}},
         "fqdn_object_detail": {"name": {"inventory": "firewall_addresses", "kind": "fortios_address_object"}},
         "bgp_neighbor_detail": {"peer": {"inventory": "addresses", "kind": "ipv4_address", "optional": True}},
+        "bgp_prefix_paths": {"prefix": {"inventory": "addresses", "kind": "ipv4_lookup"}},
+        "ipv6_bgp_prefix_paths": {"prefix": {"inventory": "addresses", "kind": "ipv6_lookup"}},
         "ipv6_bgp_neighbor_detail": {"peer6": {"inventory": "addresses", "kind": "ipv6_address", "optional": True}},
         "bgp_advertised_ipv4": {"peer": {"inventory": "addresses", "kind": "ipv4_address"}},
         "bgp_received_ipv4": {"peer": {"inventory": "addresses", "kind": "ipv4_address"}},
@@ -2153,6 +2198,15 @@ READ_QUERY_SLOTS["cisco_xe"]["c9800_client_detail"] = {"mac": {"inventory": None
 
 READ_QUERY_NAMES["cisco_xe"] |= frozenset({"qfp_drops", "qfp_utilization"})
 
+from netops_helper.query_catalog.cisco import CISCO_OPERATIONAL_READS
+
+for _cisco_profile, _cisco_reads in CISCO_OPERATIONAL_READS.items():
+    READ_QUERY_NAMES[_cisco_profile] |= frozenset(_cisco_reads)
+    READ_QUERY_SLOTS[_cisco_profile].update({
+        name: {key: {"inventory": slot.inventory, "kind": slot.kind} for key, slot in entry.slots.items()}
+        for name, entry in _cisco_reads.items() if entry.slots
+    })
+
 READ_QUERY_NAMES["arista_eos"] = frozenset(_EOS_READ_QUERIES)
 READ_QUERY_SLOTS["arista_eos"] = {
     name: {key: {"inventory": slot.inventory, "kind": slot.kind,
@@ -2173,6 +2227,17 @@ for _platform, _queries in (("juniper_junos", _JUNOS_READ_QUERIES), ("juniper_ju
                for key, slot in query.slots.items()}
         for name, query in _queries.items() if query.slots
     }
+from netops_helper.query_catalog.fabric_engine import QUERIES as _FABRIC_ENGINE_READ_QUERIES
+from netops_helper.query_catalog.fabric_engine import SNAPSHOT_QUERIES as _FABRIC_ENGINE_SNAPSHOTS
+
+READ_QUERY_NAMES["fabric_engine"] = frozenset(_FABRIC_ENGINE_READ_QUERIES)
+READ_QUERY_SLOTS["fabric_engine"] = {
+    name: {key: {"inventory": slot.inventory, "kind": slot.kind,
+                 **({"optional": True} if key in query.optional_slots else {})}
+           for key, slot in query.slots.items()}
+    for name, query in _FABRIC_ENGINE_READ_QUERIES.items() if query.slots
+}
+
 SAFE_INTERFACE_VALUE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}")
 SAFE_SERVICE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
 SAFE_SWITCH_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
@@ -2573,7 +2638,7 @@ GENERIC_INVENTORY_KINDS = {
 DEVICE_TOOLS = {"network_overview", "triage_port",
     "locate_endpoint", "vpc_compare", "switch_read",
     "dns_probe", "tcp_probe", "icmp_probe", "tls_probe", "ssh_read",
-    "snmp_get", "sftp_stat", "ftp_list", "schema_read", "fortios_diagnostics", "triage_health", "triage_routing",
+    *registry.SNMP_TOOLS, "sftp_stat", "ftp_list", "schema_read", "fortios_diagnostics", "triage_health", "triage_routing",
     "triage_vpn", "config_read", "config_diff", "triage_slb", "wifi_triage", "wifi_clients", "wifi_aps_live", "wifi_rogue",
     "triage_flow", "triage_nxos_path", "fortiswitch_overview", "firewall_policy_hits",
 }
@@ -2625,6 +2690,7 @@ TOOL_ARGUMENT_SCHEMAS = {
     "triage_slb": (frozenset({"target", "virtual_server"}), frozenset({"vdom"})),
     "schema_read": (frozenset({"target","path"}), frozenset({"view","vdom","owners","offset","max_bytes","content_sha256"})),
     "snmp_get": (frozenset({"target", "oids"}), frozenset({"port"})),
+    "snmp_walk": (frozenset({"target", "subtree"}), frozenset({"port", "max_rows"})),
     "sftp_stat": (frozenset({"target", "remote_path"}), frozenset()),
     "ftp_list": (
         frozenset({"target", "remote_path"}),
@@ -2714,7 +2780,8 @@ def _valid_typed_inventory_value(value: object, kind: str, *, lookup_only: bool 
             return _lookup_network(value, version) is not None
         return _valid_typed_inventory_value(value, "ipv%d_address" % version)
     if kind in {"vlan_id", "vpc_id", "etherchannel_group_id", "mac_literal", "ip_literal", "vrf", "vr", "routing_instance", "route_map", "nxos_acl_name",
-                "ipv4_neighbor", "ipv6_neighbor"} | LOG_WINDOW_KINDS:
+                "ipv4_neighbor", "ipv6_neighbor", "nxos_image_name", "fabric_engine_port", "fabric_engine_vrf",
+                "fabric_engine_vlan", "fabric_engine_mlt", "fabric_engine_account", "fabric_engine_syslog_host"} | LOG_WINDOW_KINDS:
         try:
             validate_template_slot(value, kind, lookup_only=lookup_only)
         except ValueError:
@@ -2840,7 +2907,7 @@ LEGACY_SNMP_GUIDANCE = (
     " (user, auth_protocol sha256, aes128 priv_protocol, auth key and priv key) and point"
     " helper.snmp_credential to it"
 )
-SNMP_ENVELOPE_TOOLS = frozenset({"snmp_get", "config_read", "config_diff", "triage_slb"})
+SNMP_ENVELOPE_TOOLS = registry.SNMP_TOOLS | {"config_read", "config_diff", "triage_slb"}
 
 
 class AuthenticationMaterialError(ProxyError):
@@ -2931,6 +2998,7 @@ _SWITCH_ROUTING_SELECTOR_ERRORS = {
     'vrf applies only to IOS and IOS XE neighbor_l3 and NX-OS L3 tables': 'vrf',
     'address_family must be ipv4 or ipv6 on a supported routing or neighbor table': 'address_family',
     'ip and address_family disagree': 'address_family',
+    'vrf must name one enrolled routing instance': 'vrf',
 }
 
 
@@ -3123,6 +3191,13 @@ class Proxy:
         self._check_resolvers(section, policy)
         return entry, section, vault
 
+    def _switch_read_profile(self, alias: str) -> str | None:
+        # Select argument rules from inventory without opening the vault before validation.
+        try:
+            return self._section(self._device(self._load_inventory(), alias), None).catalog_platform()
+        except ProxyError:
+            return None  # The normal target lookup reports enrollment and policy errors.
+
     @staticmethod
     def _session_secrets(
         credential: core_vault.Credential, usm: dict[str, str] | None,
@@ -3307,7 +3382,7 @@ class Proxy:
 
     @classmethod
     def _validate_tool_arguments(
-        cls, tool: str, args: dict[str, Any],
+        cls, tool: str, args: dict[str, Any], *, switch_profile=None,
     ) -> dict[str, Any]:
         schema = TOOL_ARGUMENT_SCHEMAS.get(tool)
         if schema is None or tool in registry.unpublished():
@@ -3427,10 +3502,9 @@ class Proxy:
             if tool == "config_read" and normalized.get("platform") in ("extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos",
                                                                        "arista_eos", "juniper_junos",
                                                                        "juniper_junos_els", "ruckus_unleashed"):
-                # The single admitted EXOS, IOS, IOS XE, NX-OS or EOS option set; everything else is refused before any SSH.
-                # IOS/IOS XE/NX-OS/EOS: include_defaults true (show running-config all) is not admitted.
                 from . import configuration, config_exos_adapter, config_cisco_ios_adapter, config_cisco_xe_adapter
                 from . import config_arista_eos_adapter, config_cisco_nxos_adapter, config_junos_adapter
+                from .config_cisco_projection import PLATFORMS as CISCO_PROJECTION_PLATFORMS
                 name = normalized["platform"]
                 adapter = {"extreme_exos": config_exos_adapter, "cisco_ios": config_cisco_ios_adapter,
                            "cisco_xe": config_cisco_xe_adapter, "cisco_nxos": config_cisco_nxos_adapter,
@@ -3440,21 +3514,36 @@ class Proxy:
                 try:
                     if normalized.get("redaction", "minimal") != "full":
                         raise ValueError()
-                    field, hint = "include_defaults", name + " supports only include_defaults false"
-                    if normalized.get("include_defaults", False) is not False:
-                        raise ValueError()
-                    field, hint = "include_all", name + " supports only section all with include_all true"
-                    if normalized.get("include_all", False) is not True:
-                        raise ValueError()
-                    field, hint = "section", name + " supports only section all with include_all true"
-                    if name == "ruckus_unleashed":
-                        if normalized["section"] != "all":
+                    section_value = normalized["section"]
+                    defaults = normalized.get("include_defaults", False)
+                    projected = name in CISCO_PROJECTION_PLATFORMS and section_value != "all"
+                    if projected:
+                        field, hint = "section", "Use interface, interface NAME, vlan or vlan ID"
+                        adapter.read_command(section_value, False, False)
+                        field, hint = "include_all", "Omit include_all or set it to false for a Cisco section"
+                        if normalized.get("include_all", False) is not False:
                             raise ValueError()
-                        field, hint = "approve_baseline", "Unleashed snapshots support in-memory comparison"
+                        field, hint = "include_defaults", "Defaults require a named NX-OS Ethernet interface"
+                        adapter.read_command(section_value, False, defaults)
+                        field, hint = "approve_baseline", "Approve a whole configuration capture"
                         if normalized.get("approve_baseline", False):
                             raise ValueError()
                     else:
-                        adapter.read_command(normalized["section"], True, False)
+                        field, hint = "include_defaults", name + " supports only include_defaults false"
+                        if defaults is not False:
+                            raise ValueError()
+                        field, hint = "include_all", name + " supports only section all with include_all true"
+                        if normalized.get("include_all", False) is not True:
+                            raise ValueError()
+                        field, hint = "section", name + " supports only section all with include_all true"
+                        if name == "ruckus_unleashed":
+                            if section_value != "all":
+                                raise ValueError()
+                            field, hint = "approve_baseline", "Unleashed snapshots support in-memory comparison"
+                            if normalized.get("approve_baseline", False):
+                                raise ValueError()
+                        else:
+                            adapter.read_command(section_value, True, False)
                     field, hint = "contains", "contains is 1 to 64 printable ASCII characters or null"
                     configuration.filter_arguments(normalized.get("contains"))
                     field, hint = "context", "context is a whole number from 0 to 10 and requires contains when nonzero"
@@ -3504,7 +3593,7 @@ class Proxy:
                         adapter = config_fortiadc if normalized["platform"] == "fortiadc" else config_fortios
                         adapter.read_command(normalized["section"], include_all, defaults)
                     else:
-                        configuration.read_command(normalized["section"], include_all)
+                        config_fortios.minimal_read_command(normalized["section"], include_all)
                     field, hint = "contains", "contains is 1 to 64 printable ASCII characters or null"
                     configuration.filter_arguments(normalized.get("contains"))
                     field, hint = "context", "context is a whole number from 0 to 10 and requires contains when nonzero"
@@ -3655,7 +3744,22 @@ class Proxy:
                 raise ToolArgumentsError(data={"field": "ip", "hint": "Provide one canonical IPv4 address"})
 
         if tool == "fortios_diagnostics":
-            from . import fortiadc_diagnostics
+            from . import adc_monitoring, fortiadc_diagnostics, fortios_diagnostics
+
+            if normalized["recipe"] == fortios_diagnostics.SPEEDTEST:
+                forbidden = {"vdom", "health_check", "source_port", "protocol", "since", "until", "start_line",
+                             "log_category", "log_subtype", "log_action", "policy_id", "sniffer_filter"}
+                if any(normalized.get(name) is not None for name in forbidden):
+                    raise argument_error("recipe", "speedtest accepts a source address and destination port")
+                try:
+                    fortios_diagnostics.validate_speedtest(
+                        normalized["address"], normalized["interface"], normalized.get("source_address"),
+                        normalized.get("destination_port"), normalized.get("count", 3),
+                        normalized.get("timeout", 10), normalized.get("max_bytes", 16000))
+                except ValueError as error:
+                    raise argument_error("address/interface/source_address/destination_port/count/timeout/max_bytes",
+                                         str(error)) from None
+                return normalized
 
             if normalized["recipe"] in fortiadc_diagnostics.RECIPES:
                 if any(normalized.get(name) is not None for name in
@@ -3674,14 +3778,13 @@ class Proxy:
                 return normalized
             if normalized.get("start_line") is not None:
                 raise argument_error('start_line', 'start_line applies only to the FortiADC log recipes')
-            if normalized["recipe"] in ("disk_usage", "ntp_status"):
+            if normalized["recipe"] in adc_monitoring.RECIPES:
                 if (normalized["address"] != "" or normalized["interface"] != ""
                         or any(normalized.get(name) is not None for name in
                                ("vdom", "since", "until", "health_check", "source_address",
                                 "source_port", "destination_port", "protocol"))):
-                    raise argument_error('recipe', 'disk/NTP reads require empty address/interface and no filters')
-                from .adc_monitoring import NTP_TIMEOUT
-                read_timeout = NTP_TIMEOUT if normalized["recipe"] == "ntp_status" else 10
+                    raise argument_error('recipe', 'FortiADC monitoring reads require empty address/interface and no filters')
+                read_timeout = adc_monitoring.NTP_TIMEOUT if normalized["recipe"] == "ntp_status" else 10
                 _recipe_limits(normalized, (("count", 3, 3, 3), ("timeout", read_timeout, 1, read_timeout),
                                            ("max_bytes", 16000, 1000, 16384)))
                 return normalized
@@ -3780,7 +3883,7 @@ class Proxy:
                 raise argument_error('vdom', 'vdom is null or 1..31 letters, digits or _.- starting with a letter or digit')
             tuple_names = ("source_address","source_port","destination_port","protocol")
             tuple_values = tuple(normalized.get(name) for name in tuple_names)
-            if (not adc and normalized["recipe"] in ("ping","traceroute") and tuple_values[0] is not None
+            if (normalized["recipe"] in ("ping","traceroute") and tuple_values[0] is not None
                     and all(value is None for value in tuple_values[1:])):
                 # FOS-P05: ping/traceroute from an explicit IPv4 source address of the FortiGate.
                 if (_probe_target_kind(normalized["address"]) == 6
@@ -3817,7 +3920,7 @@ class Proxy:
                 if stamp is not None and (not isinstance(stamp,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}",stamp)):
                     raise argument_error('since/until', 'Timestamps must use YYYY-MM-DD HH:MM:SS')
             _recipe_limits(normalized, (("count", 3, 1, 3 if normalized["recipe"] == "traceroute" else 8),
-                                        ("timeout", 10, 1, 60 if adc and normalized["recipe"] in ("traceroute", "health_check_verify") else 10),
+                                        ("timeout", 10, 1, 60 if normalized["recipe"] in ("traceroute", "health_check_verify") else 10),
                                         ("max_bytes", 16000, 1000, 16000)))
 
         if tool == "triage_slb":
@@ -3862,11 +3965,16 @@ class Proxy:
                 raise argument_error("endpoint") from None
 
         if tool == "switch_read":
-            from netops_helper.tables import FIELDS as SWITCH_TABLES, request
+            from netops_helper.tables import FIELDS as SWITCH_TABLES, NXOS_VRF_TABLE_QUERIES, request
             from netops_helper.page_metadata import BASELINE_PATTERN
+            fabric_engine = switch_profile is not None and switch_profile(normalized["target"]) == "fabric_engine"
+            if fabric_engine:
+                from netops_helper.fabric_engine_tables import BINDINGS as FABRIC_ENGINE_TABLES
+                SWITCH_TABLES = SWITCH_TABLES.keys() | FABRIC_ENGINE_TABLES.keys()
             table = normalized['table']
             if not isinstance(table, str) or table not in SWITCH_TABLES:
-                raise argument_error("table", "table is one of " + ", ".join(SWITCH_TABLES))
+                choices = sorted(SWITCH_TABLES) if fabric_engine else SWITCH_TABLES
+                raise argument_error("table", "table is one of " + ", ".join(choices))
             # Counter deltas and short modes exist only for interface_errors; the engine decodes the token.
             if normalized.get("baseline") is not None and (
                     table != "interface_errors" or not isinstance(normalized["baseline"], str)
@@ -3882,6 +3990,9 @@ class Proxy:
                         validate_template_slot(normalized[name], kind)
                     except (ValueError, TypeError):
                         raise argument_error(name) from None
+            if fabric_engine:
+                # Authorization applies the Fabric Engine request rules to all selectors of this target.
+                return normalized
             try:
                 # interface_errors validates its port selector per platform at read time.
                 # FortiGate lag takes the enrolled aggregate as interface; the target-level check below decides.
@@ -3894,10 +4005,12 @@ class Proxy:
                        or table == 'neighbor_l3' and normalized.get('address_family') is not None and normalized.get('vrf') is None)
                 guessed = ('extreme_exos' if table in ('poe_budget', 'poe_port', 'optics_port', 'port_utilization', 'port_packets', 'lacp_member')
                            else 'arista_eos' if eos
-                           else 'cisco_nxos' if table == 'dhcp_binding' or normalized.get('vrf') is not None or normalized.get('address_family') is not None else 'cisco_ios')
+                           else 'cisco_nxos' if table in NXOS_VRF_TABLE_QUERIES or table == 'dhcp_binding' or normalized.get('vrf') is not None or normalized.get('address_family') is not None else 'cisco_ios')
                 from netops_helper.ios_ports import TABLES as IOS_TABLES
                 # router ports: the same tables exist for IOS with IOS interface names; either profile's rules may accept.
                 candidates = [guessed] + (['cisco_ios'] if table in IOS_TABLES | {'mac_entry', 'neighbor_l3', 'dhcp_binding'} and guessed != 'cisco_ios' else [])
+                if table == 'ip_interface_v6' and guessed != 'cisco_nxos':
+                    candidates.append('cisco_nxos')
                 if table in IOS_TABLES and 'cisco_nxos' not in candidates:
                     candidates.append('cisco_nxos')
                 if table in IOS_TABLES | {'mac_entry', 'neighbor_l3', 'dhcp_binding'} and 'cisco_xe' not in candidates:
@@ -3954,6 +4067,16 @@ class Proxy:
                 )
             ):
                 raise argument_error('oids', 'oids lists 1 to 20 printable OID strings of 1 to 200 characters')
+        if tool == "snmp_walk":
+            from . import snmp_table
+            try:
+                snmp_table.parse_subtree(normalized["subtree"])
+            except ValueError as exc:
+                raise argument_error("subtree", str(exc)) from None
+            try:
+                snmp_table.validate_rows(normalized.get("max_rows", snmp_table.DEFAULT_ROWS))
+            except ValueError as exc:
+                raise argument_error("max_rows", str(exc)) from None
 
         return normalized
 
@@ -4042,10 +4165,10 @@ class Proxy:
             require(all(query in section.enabled_queries for query in TRIAGE_SLB_REQUIRED_QUERIES), "enabled_queries")
             require(cls._port_allowed(entry.port, egress, "tcp"), "egress")
             return
-        from . import fortiadc_diagnostics
+        from . import adc_monitoring, fortiadc_diagnostics
         if tool == "fortios_diagnostics" and (
             args["recipe"] in fortiadc_diagnostics.RECIPES or args["recipe"] in fortiadc_diagnostics.STATE_RECIPES
-            or args["recipe"] in ("disk_usage", "ntp_status")
+            or args["recipe"] in adc_monitoring.RECIPES
         ):
             require(section.catalog_platform() == "fortiadc", "platform")
             require("system_status" in section.enabled_queries, "enabled_queries")
@@ -4067,18 +4190,35 @@ class Proxy:
                 require(args.get(name) is None or _lookup_enrolled(args[name], 4, section.read_inventory), "addresses")
             return
         if tool == "fortios_diagnostics" and section.catalog_platform() == "fortiadc":
+            from .fortios_diagnostics import ADC_RECIPES, PROBE_RECIPES, adc_validate
+
+            require(args["recipe"] in ADC_RECIPES, "platform")
             category = {"nslookup": "diagnostic_names", "http_probe": "diagnostic_http_endpoints"}.get(args["recipe"], "addresses")
             host_egress = {"ping": "allow_icmp", "nslookup": "allow_dns"}.get(args["recipe"])
             require("system_status" in section.enabled_queries, "enabled_queries")
-            require(args["interface"] == "", "platform")
+            require(args["interface"] == "" or args["recipe"] in PROBE_RECIPES, "platform")
             require(args["recipe"] in listed("diagnostic_recipes"), "diagnostic_recipes")
             require(args["address"] in listed(category), category)
+            for name in ("source_port", "destination_port", "protocol", "since", "until",
+                         "log_category", "log_subtype", "log_action", "policy_id", "sniffer_filter"):
+                if args.get(name) is not None:
+                    raise argument_error(name, "This filter is unavailable for FortiADC ping, traceroute and target probes")
+            try:
+                adc_validate(args["recipe"], args["address"], args["interface"], args.get("count", 3),
+                             args.get("timeout", 10), args.get("max_bytes", 16000), args.get("vdom"),
+                             args.get("health_check"), source_address=args.get("source_address"))
+            except ValueError as error:
+                raise argument_error("recipe", str(error)) from None
+            require(not args["interface"] or args["interface"] in listed("interfaces"), "interfaces")
+            require(args.get("source_address") is None or args["source_address"] in listed("addresses"), "addresses")
             require(args["recipe"] != "health_check_verify"
                     or args.get("health_check") in listed("adc_health_checks"), "adc_health_checks")
             require(host_egress is None or bool(egress[host_egress]), "egress")
             return
         if tool == "fortios_diagnostics":
             require(section.catalog_platform() == "fortinet", "platform")
+            if args.get("timeout", 10) > 10:
+                raise argument_error("timeout", "FortiOS diagnostics allow a timeout of at most 10 seconds")
             require("system_status" in section.enabled_queries, "enabled_queries")
             require(args.get("vdom") is None or args["vdom"] in listed("diagnostic_vdoms"),
                     "diagnostic_vdoms")
@@ -4091,6 +4231,8 @@ class Proxy:
                         "lookup_prefixes" if "/" in (args.get(name) or "") else "addresses")
 
             require(args["recipe"] in listed("diagnostic_recipes"), "diagnostic_recipes")
+            if args["recipe"] == "speedtest":
+                require(str(args["destination_port"]) in listed("flow_ports"), "flow_ports")
             enrolled_address("address")
             # The target must explicitly enroll `any` to use it for a sniffer.
             # The sniffer's host or ARP-only filter is validated above.
@@ -4104,7 +4246,7 @@ class Proxy:
             if tool == "triage_health":
                 identity_queries.update(dict.fromkeys(JUNOS_PROFILES, "version"))
                 identity_queries["ruckus_unleashed"] = "system_info"
-                identity_queries.update(dict.fromkeys(("cisco_ios", "cisco_xe", "cisco_nxos", "extreme_exos"), "version"))
+                identity_queries.update(dict.fromkeys(("cisco_ios", "cisco_xe", "cisco_nxos", "extreme_exos", "fabric_engine"), "version"))
             require(profile in identity_queries, "platform")
             require(identity_queries[profile] in section.enabled_queries, "enabled_queries")
             if tool == "triage_vpn":
@@ -4271,6 +4413,11 @@ class Proxy:
                     message = str(exc)
                     raise argument_error('address_family' if 'address_family' in message else
                                          'interface' if 'interface' in message else 'table', message) from None
+                if profile == "fabric_engine":
+                    message = str(exc)
+                    field = next((name for name in ("interface", "address_family", "managed_switch", "vrf", "vlan_id",
+                                                     "mac", "ip") if name in message), "table")
+                    raise argument_error(field, message) from None
                 if profile in ('cisco_ios', 'cisco_xe') and table in ('mac_entry', 'neighbor_l3'):
                     field = next((name for name in ('interface', 'address_family', 'vrf') if name in str(exc)), 'table')
                     raise argument_error(field, str(exc)) from None
@@ -4342,6 +4489,9 @@ class Proxy:
                 from netops_helper.eos_ports import mac_queries
                 raise PolicyScopeError(data={"field": "enabled_queries", "queries": mac_queries(
                     args.get('vlan_id'), args.get('mac'), args.get('interface'))})
+            if profile == 'cisco_nxos' and table == 'redundancy_status' and 'reset_reason' in enabled:
+                cls._authorize_tool('ssh_read', {'platform': profile, 'query': 'reset_reason', 'parameters': {}},
+                                    entry, section, table_source=True)
             return cls._authorize_tool('ssh_read', {'platform': profile, 'query': query, 'parameters': parameters},
                                        entry, section, table_source=True)
         if tool == "ssh_read":
@@ -4349,6 +4499,8 @@ class Proxy:
             query = args["query"]
             require(section.ssh_platform is not None and platform == section.catalog_platform(), "platform")
             require(bool(section.enabled_queries) and query in section.enabled_queries, "enabled_queries")
+            if platform == "fabric_engine" and query in _FABRIC_ENGINE_SNAPSHOTS:
+                require(section.account_role == "admin-bounded" and "read" in listed("config_access"), "config_access")
             if platform in JUNOS_PROFILES and query in JUNOS_CONFIG_READS:
                 require("read" in listed("config_access"), "config_access")
             if platform in JUNOS_PROFILES and query == LOG_HISTORY_QUERY:
@@ -4411,7 +4563,7 @@ class Proxy:
         if tool == "sftp_stat":
             require(cls._path_in_roots(args["remote_path"], section.sftp_roots), "sftp_roots")
             return
-        if tool == "snmp_get":
+        if tool in registry.SNMP_TOOLS:
             require(cls._port_allowed(args.get("port", 161), egress, "udp"), "egress")
             return
         defaults = {"tls_probe": 443, "ftp_list": 21}
@@ -4500,6 +4652,13 @@ class Proxy:
             queries = section.enabled_queries
             steps = (*STEPS, *DETAIL_STEPS) if "ipsec_summary" in queries else STEPS
             return sum(query in queries for _, query in steps)
+        if (tool == "ssh_read" and args and args.get("platform") == "fortinet" and args.get("query") == "lldp_details"
+                and section is not None and "interface_vlan_ids" in section.enabled_queries):
+            return 2  # A multi-VDOM read may include the interface ownership table.
+        if tool == "ssh_read" and args and args.get("platform") == "fabric_engine":
+            if args.get("offset"):
+                return 0
+            return 2 if args.get("query") == "version" else 6
         if tool == "ssh_read" and args and args.get("platform") == "fortinet" and args.get("query") == "interface_list":
             # The listing plus three telemetry reads, each preceded by an identity check.
             return 8
@@ -4533,6 +4692,10 @@ class Proxy:
                     if "vrf_cef_lookup" in queries:
                         queries.add("cef_lookup")
                 return 1 + 2 * len(queries & plan)
+            if tool == "triage_flow" and profile == "fortinet":
+                # Reserve the enrolled tuple lookup even when a missing source port, protocol or ingress skips it.
+                optional = {"policy_routes_ipv4", "policy_route_match_ipv4"}
+                return TRIAGE_FLOW_READS + len(optional.intersection(section.enabled_queries))
         if tool == "triage_nxos_path" and section is not None and args is not None:
             from .triage_flow import nxos_path_plan
 
@@ -4586,6 +4749,8 @@ class Proxy:
             from netops_helper.port_vlan import CAMPUS, IOS_VOICE_PROFILES, SWITCHPORT
             profile, table = section.catalog_platform(), args.get('table')
             from netops_helper.tables import MANAGED_COSTS, MANAGED_READERS, managed_sources
+            if profile == 'fabric_engine':
+                return 6  # Identity, enable, boot flags, account role, table, and software evidence.
             if profile == 'fortinet' and (serial := args.get('managed_switch')) is not None:
                 if table in MANAGED_READERS:
                     minimum = len(managed_sources(table, serial, section.read_inventory))
@@ -4618,6 +4783,9 @@ class Proxy:
                 return read_cost(profile, args.get("interface"), section.enabled_queries)
             # A Junos ELS MAC table is joined with a second read of the VLAN table, an ip_interface
             # table with the route table (IOS, IOS XE, NX-OS) or the VLAN table (EXOS).
+            if profile == 'cisco_nxos' and table == 'redundancy_status':
+                # Reserve the companion read before dispatch. The engine can skip it on incomplete status.
+                return 1 + ('reset_reason' in section.enabled_queries)
             if profile == "cisco_nxos" and table == "ip_interface" and args.get("vrf") is not None:
                 return 1 + ("route_table_vrf" in section.enabled_queries)
             from netops_helper.ip_interfaces import join_queries
@@ -4755,14 +4923,15 @@ class Proxy:
             item["reason"] = "auth_failed"
             return None
 
-    def _step_arguments(self, spec, entry):
+    def _step_arguments(self, spec, entry, platform=None):
         """The public arguments of one planned read, as the same live call would carry them."""
         if (not isinstance(spec, dict) or not isinstance(spec.get("id"), str) or not spec["id"]
                 or spec.get("tool") not in registry.STEP_TOOLS or not isinstance(spec.get("arguments"), dict)
                 or "target" in spec["arguments"]):
             raise ValueError("invalid planned read")
         tool = spec["tool"]
-        arguments = self._validate_tool_arguments(tool, {"target": entry.name, **spec["arguments"]})
+        arguments = self._validate_tool_arguments(tool, {"target": entry.name, **spec["arguments"]},
+                                                  switch_profile=lambda _: platform)
         return tool, arguments
 
     def _planned_target(self, tool, item, entry, section, policy, args):
@@ -4797,7 +4966,7 @@ class Proxy:
         for spec in specs:
             reason, cost, source_plan = None, None, []
             try:
-                step_tool, arguments = self._step_arguments(spec, entry)
+                step_tool, arguments = self._step_arguments(spec, entry, platform)
                 if spec["id"] in seen:
                     raise ValueError("repeated planned read")
                 seen.add(spec["id"])
@@ -5316,7 +5485,7 @@ class Proxy:
                 self._clear_pending(request_id)
             return None
         try:
-            args = self._validate_tool_arguments(tool, args)
+            args = self._validate_tool_arguments(tool, args, switch_profile=self._switch_read_profile)
         except ToolArgumentsError as exc:
             self._emit_proxy_error(request_id, exc, notification)
             if has_id:
@@ -5435,7 +5604,7 @@ class Proxy:
                     raise PolicyScopeError(data={"field": "config_access"})
                 self._authorize_tool(authorized_tool, authorized_args, entry, section)
                 credential = self._credential(vault, entry.credential)
-                usm = self._snmp_usm(section, vault, tool == "snmp_get")
+                usm = self._snmp_usm(section, vault, tool in registry.SNMP_TOOLS)
                 rest_token = None
                 if tool in WIFI_REST_TOOLS | {"wifi_triage"} and section.fortios_rest_credential:
                     rest_token = self._credential(vault, section.fortios_rest_credential).use()

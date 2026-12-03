@@ -1,0 +1,53 @@
+{
+  "platform": "junos",
+  "table": "routing-instance",
+  "versions": [
+    "26.2R1.7"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": true,
+  "attributes": {
+    "instance-type": {
+      "type": "text",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 100,
+      "pattern": "^virtual-router$"
+    },
+    "interface": {
+      "type": "text",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 100,
+      "pattern": "^(?:irb|lo[0-9]+|ae[0-9]+|(?:ge|xe|et|mge)-[0-9]+/[0-9]+/[0-9]+)\\.[0-9]+$"
+    }
+  },
+  "rollback_evidence": "Junos commit confirmed restores the previous configuration if postchecks fail. Undo restores the managed statements.",
+  "measured_evidence": [
+    {
+      "platform": "vJunos-switch",
+      "version": "26.2R1.7",
+      "date": "2026-12-01",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

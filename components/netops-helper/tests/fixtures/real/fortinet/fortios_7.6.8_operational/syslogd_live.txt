@@ -1,0 +1,5 @@
+syslog=0, nulldev=0, webtrends=0, localout_ioc=29569, alarms=0
+global log dev statistics:
+
+localout-ioc statistics in root:
+sent=0, failed=7, cached=0, dropped=29562

@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netops"
-version = "1.0.15"
+version = "1.0.16"
 description = "Isolated network operations through an audited HTTPS MCP endpoint"
 requires-python = ">=3.13"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["fastmcp==4.2.4", "mcp==2.3.0", "httpx==0.28.1", "pysnmp==7.1.34", "icmplib==3.0.4", "cryptography==50.0.2", "starlette==1.10.0", "uvicorn==0.54.0"]
+dependencies = ["fastmcp==4.2.4", "mcp==2.3.0", "httpx==0.28.1", "pysnmp==7.1.34", "icmplib==3.0.4", "jsonschema==4.26.0", "cryptography==50.0.2", "starlette==1.10.0", "uvicorn==0.54.0"]
 
 [project.scripts]
 netops = "netops.launcher:main"

@@ -1,0 +1,33 @@
+{
+  "platform": "fortiadc",
+  "table": "system snmp user",
+  "versions": [
+    "7.6.7 build0676"
+  ],
+  "exact_versions": true,
+  "table_scoped_key": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+  "protected_keys": [],
+  "attributes": {
+    "status": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(enable|disable)$",
+      "max_length": 7,
+      "default": "enable",
+      "undo_to_default": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin verifies the result with a separate check account and uses a compensating inverse on failure.",
+  "measured": false
+}

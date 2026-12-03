@@ -50,14 +50,26 @@ MEMBERSHIP_COMMAND = "show system interface"
 # `show system interface`) list the interfaces of every VDOM. Global system state (resources, HA, NTP, FortiGuard
 # packages) describes the whole device by its nature; these reads are labelled `device`, never as data of the
 # session VDOM. The LLDP neighbour summary lists physical ports whose VDOM scope was not measured: `unverified`.
+# No row-level owner is established by these replies. Withhold them in multi-VDOM
+# mode until an appropriate scope or ownership check is available.
+OWNER_UNVERIFIED_READS = frozenset((
+    "banned_ip_list", "certificate_inventory", "dns_proxy_status",
+    "log_pipeline_stats", "fortianalyzer_delivery_stats", "syslog_delivery_stats",
+))
 DATA_SCOPES = {
     "session_stats": "device",
     "system_status": "device",
     "physical_interfaces": "all_vdoms",
     "system_interfaces": "all_vdoms",
+    "ipv6_interface_addresses": "unverified",
     "interface_vlan_ids": "all_vdoms",
     "lldp_summary": "unverified",
+    "lldp_details": "unverified",
+    **dict.fromkeys(OWNER_UNVERIFIED_READS, "unverified"),
     **dict.fromkeys((
+        "admin_sessions", "firmware_partitions", "local_transceivers",
+        "firmware_image_list", "firmware_upgrade_matrix",
+        "configuration_revisions", "fortiguard_service_expiries", "forticare_contract_expiries",
         "performance", "conserve_state", "cpu_cores", "hardware_memory", "disk_status", "system_top",
         "ha_status", "ha_checksum", "ha_nonsync_checksum", "ha_sync_statistics", "ha_history",
         "ntp_status", "autoupdate_status", "autoupdate_versions", "fortiguard_communication",
@@ -86,12 +98,15 @@ _PROBE_HEADER = re.compile(r"^Address[ \t]+Age\(min\)[ \t]+Hardware Addr[ \t]+In
 # Data scopes whose rows must be assigned to their owner VDOM before any row is presented as a row of the VDOM.
 OWNER_SCOPES = ("all_vdoms", "unverified")
 # switch_read tables whose FortiOS rows name an interface that the VDOM membership join assigns.
-MEMBERSHIP_TABLES = {"ip_interface": "interface", "interface": "name", "lldp_neighbor": "local_port"}
+MEMBERSHIP_TABLES = {"ip_interface": "interface", "ip_interface_v6": "interface",
+                     "interface": "name", "lldp_neighbor": "local_port"}
 # Reads whose rows name an interface of any VDOM: their owners come from `show system interface` (set vdom).
 MEMBERSHIP_READS = frozenset(query for query, data_scope in DATA_SCOPES.items()
-                             if data_scope in OWNER_SCOPES and query != MEMBERSHIP_QUERY)
+                             if data_scope in OWNER_SCOPES and query != MEMBERSHIP_QUERY
+                             and query not in OWNER_UNVERIFIED_READS)
 
 ADVICE = {
+    "vdom_operational_scope_unverified": "This operational source has no verified VDOM ownership in multi-VDOM mode",
     "vdom_unverified": "The FortiGate status does not name exactly one VDOM mode and current VDOM (a missing "
                        "'Virtual domain configuration' or 'Current virtual domain' line is unverified, never "
                        "assumed to be no-VDOM); no per-VDOM data was read",

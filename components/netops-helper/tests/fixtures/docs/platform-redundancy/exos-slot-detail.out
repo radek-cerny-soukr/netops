@@ -1,0 +1,18 @@
+Slot-1 information:
+State:              Operational
+Download %:         100
+Restart count:      0 (limit 5)
+Serial number:      SERIAL-0001
+Hw Module Type:     SummitX
+SW Version:         12.0.0.17
+SW Build:           v1170b17
+Configured Type:    SummitX
+Ports available:    26
+Recovery Mode:      Reset
+Node MAC:           00:00:5e:00:53:01
+Current State:      STANDBY
+Image Selected:     secondary
+Image Booted:       secondary
+Primary ver:        12.0.0.16
+Secondary ver:      12.0.0.17
+Config Selected:    primary.cfg

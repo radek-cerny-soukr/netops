@@ -53,7 +53,9 @@ class HostKeyError(Exception):
 
 
 class HostKeyUnavailable(HostKeyError):
-    pass
+    def __init__(self, message, *, diagnostic=None):
+        super().__init__(message)
+        self.diagnostic = diagnostic
 
 
 def checked_pin(value) -> str:
@@ -283,23 +285,27 @@ def scan(
     offered = 0
     answered = False
     code = None
+    diagnostic = None
     for index, key_type in enumerate(KEY_TYPES):
         remaining = seconds if index == 0 else deadline - time.monotonic()
         if remaining < 1 and index > 0:
             break
-        code, data = _scan_one(runner, keyscan_argv(host, port, remaining, key_type), name, remaining)
+        code, data, said = _scan_one(runner, keyscan_argv(host, port, remaining, key_type), name, remaining)
+        if not said.startswith("#") and ssh_module.reason(said) in (
+                "the device refused the connection", "the device closed the connection"):
+            diagnostic = said
         lines = data.decode("utf-8", "replace").splitlines()
         if not _key_lines(lines):
             continue
         if code != 0:
-            raise HostKeyUnavailable("%s: the host-key scan did not complete (exit code %s); check reachability, SSH port and key negotiation before changing the pinned key" % (name, code))
+            raise HostKeyUnavailable("%s: the host-key scan did not complete (exit code %s); check reachability, SSH port and key negotiation before changing the pinned key" % (name, code), diagnostic=diagnostic)
         answered = True
         line, seen = _match(lines, fingerprint)
         if line is not None:
             return line
         offered += seen
     if not answered:
-        raise HostKeyUnavailable("%s: no host key could be obtained (exit code %s); check reachability, SSH port and key negotiation before changing the pinned key" % (name, code))
+        raise HostKeyUnavailable("%s: no host key could be obtained (exit code %s); check reachability, SSH port and key negotiation before changing the pinned key" % (name, code), diagnostic=diagnostic)
     raise HostKeyError(
         "no offered host key matches the pinned fingerprint %s, %d key(s) offered"
         % (fingerprint, offered)
@@ -309,7 +315,7 @@ def scan(
 def _probe(runner, host, port, fingerprint, seconds, name, profile) -> str:
     with tempfile.TemporaryDirectory(prefix="netops-core-hostkey-") as directory:
         known_hosts = os.path.join(directory, KNOWN_HOSTS_NAME)
-        code, _ = _scan_one(
+        code, _, diagnostic = _scan_one(
             runner, probe_argv(host, port, seconds, known_hosts, profile), name, seconds
         )
         try:
@@ -320,7 +326,7 @@ def _probe(runner, host, port, fingerprint, seconds, name, profile) -> str:
     if len(data) > KEYSCAN_CAPTURE_MAX_BYTES:
         raise HostKeyError("%s offered more than %d bytes of host keys" % (name, KEYSCAN_CAPTURE_MAX_BYTES))
     if not data:
-        raise HostKeyUnavailable("%s: no host key could be obtained (exit code %s); check reachability, SSH port and key negotiation before changing the pinned key" % (name, code))
+        raise HostKeyUnavailable("%s: no host key could be obtained (exit code %s); check reachability, SSH port and key negotiation before changing the pinned key" % (name, code), diagnostic=diagnostic)
     line, offered = _match(data.decode("utf-8", "replace").splitlines(), fingerprint)
     if line is not None:
         return line
@@ -366,7 +372,7 @@ def _scan_one(runner, argv, name, seconds):
         raise HostKeyError(
             "the host key scan must answer with bytes on stdout, got %s" % type(output).__name__
         )
-    return getattr(result, "returncode", None), bytes(output)
+    return getattr(result, "returncode", None), bytes(output), ssh_module.final_said(getattr(result, "stderr", None))
 
 
 def known_hosts_file(directory, line) -> str:

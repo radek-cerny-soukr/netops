@@ -1,0 +1,38 @@
+{
+  "platform": "iosxe",
+  "table": "vrf-interface",
+  "versions": ["17.18.2"],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z][A-Za-z-]*[0-9]+(?:/[0-9]+){0,3}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "vrf": {
+      "type": "text",
+      "max_length": 63,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    },
+    "ipv4-address": {
+      "type": "text",
+      "max_length": 63,
+      "pattern": "^[0-9.]{7,15} [0-9.]{7,15}$",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": false,
+  "rollback_evidence": "Scoped Cisco configuration inverse and guarded readback of running and operational state."
+}

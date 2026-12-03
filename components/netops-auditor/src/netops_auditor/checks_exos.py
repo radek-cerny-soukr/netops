@@ -5,6 +5,7 @@ import json
 import re
 from ipaddress import ip_network
 
+from . import exos_readback
 from .engine import EVALUATED, NOT_EVALUATED, check
 from .platforms import UNPROVEN, VISIBLE
 
@@ -269,8 +270,6 @@ _MODULE_ORDER = (
     "snmpMaster", "stp", "techSupport", "telnetd", "tftpd", "thttpd", "twamp", "upm", "vmt", "vrrp", "vsm", "vpex",
 )
 _MODULE_RANK = {module: rank for rank, module in enumerate(_MODULE_ORDER)}
-# The module printed right after a module in every one of those dumps.
-_NEXT_MODULE = {"thttpd": "twamp"}
 _HEADER_LINE = re.compile(r"# Module (\S+) configuration\.\n")
 # Any comment that names a module must be a header in the printed form; anything else is not trusted.
 _HEADER_LIKE = re.compile(r"\s*#.*module", re.I)
@@ -294,7 +293,7 @@ def _module_headers(tree):
     return headers
 
 
-def _printed_to_end(tree, module):
+def _printed_to_end(tree, module, next_module):
     """The dump shows the module printed to its end in the measured form of `show configuration`.
 
     Every module header is an exact LF-terminated line, every module is a known one, each is printed
@@ -309,7 +308,7 @@ def _printed_to_end(tree, module):
     if any(later <= earlier for earlier, later in zip(ranks, ranks[1:])):
         return False
     position = headers.index(module)
-    return position + 1 < len(headers) and headers[position + 1] == _NEXT_MODULE.get(module)
+    return position + 1 < len(headers) and headers[position + 1] == next_module
 
 
 def _http_default(tree, context):
@@ -319,7 +318,7 @@ def _http_default(tree, context):
     # 33.7.1.6: `show configuration detail` prints `enable web http` that `show configuration` omits, and
     # `show management` reports web access enabled on TCP port 80. A collection decides by its own proof.
     value = _default(context, "web http")
-    if value is None and context.snapshot is None and _printed_to_end(tree, _DEFAULTS["web http"][0]):
+    if value is None and context.snapshot is None and _printed_to_end(tree, "thttpd", "twamp"):
         value = _DEFAULTS["web http"][1]
     return value
 
@@ -803,7 +802,7 @@ def exos_syslog_level(tree, context):
 
 def _selected_ports(intent, role, flag=None, wanted=True):
     return tuple(port for port, attrs in intent.get("ports", {}).items()
-                 if attrs["role"] == role and (flag is None or attrs.get(flag) is wanted))
+                 if attrs.get("role") == role and (flag is None or attrs.get(flag) is wanted))
 
 
 def _port_range(value, inventory, observed):
@@ -1048,3 +1047,69 @@ def exos_unused_up(tree, context):
             yield _missing(port)
         elif enabled or item.tokens[0] == "enable":
             yield port, item, "administratively-enabled"
+
+
+@_taxonomy(exos_readback.SAVED, "saved-comparison-unproven", intent=lambda i: i.get("compare_saved"))
+def exos_saved_configuration(tree, context):
+    result = context.snapshot.auxiliary.get(exos_readback.SAVED) if context.snapshot else None
+    if result is None:
+        yield _missing("configuration")
+    elif result:
+        yield "configuration", None, "running-differs-from-saved"
+
+
+@_taxonomy(exos_readback.POE, "poe-admin-state-unproven", intent=exos_readback.poe_ports)
+def exos_poe_admin_state(tree, context):
+    auxiliary = context.snapshot.auxiliary if context.snapshot else {}
+    for port, expected in sorted(exos_readback.poe_ports(context.intent).items()):
+        actual = auxiliary.get(exos_readback.poe_section(port))
+        if actual is None:
+            yield _missing(port)
+        elif actual != expected:
+            yield port, None, "enabled-against-intent" if actual else "disabled-against-intent"
+
+
+def _sharing_groups(tree):
+    groups = {}
+    inventory = management.port_inventory(tree)
+    for item in tree.active:
+        if item.tokens[:2] in (("enable", "sharing"), ("disable", "sharing")):
+            master = item.argument(2, "")
+            if item.module != "vlan" or not re.fullmatch(management.PORT, master):
+                return None
+            if item.tokens[0] == "disable" and len(item.tokens) == 3:
+                groups.pop(master, None)
+                continue
+            if item.tokens[0] != "enable" or item.argument(3) != "grouping" or not item.argument(4):
+                return None
+            try:
+                members = management.ports(item.tokens[4], inventory)
+            except management.PolicyError:
+                return None
+            if master not in members:
+                return None
+            groups[master] = members, item
+        elif item.starts_with("configure", "sharing") and item.argument(3) in ("add", "delete"):
+            # The snapshots print effective membership in `enable sharing ... grouping`.
+            return None
+    assigned = set()
+    for members, _ in groups.values():
+        if assigned.intersection(members):
+            return None
+        assigned.update(members)
+    return groups
+
+
+@_taxonomy("vlan", "lag-membership-unproven", intent=lambda i: i.get("lag_members"))
+def exos_lag_membership(tree, context):
+    complete = _printed_to_end(tree, "vlan", "mcmgr") and (context.snapshot is None or _proven(context, "vlan"))
+    groups = _sharing_groups(tree) if complete else None
+    for master, expected in sorted(context.intent["lag_members"].items()):
+        if groups is None:
+            yield _missing(master)
+        elif master not in groups:
+            yield master, None, "group-missing"
+        else:
+            members, item = groups[master]
+            if members != set(expected):
+                yield master, item, "members-differ-from-intent"

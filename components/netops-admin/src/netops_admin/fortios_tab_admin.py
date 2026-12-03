@@ -11,6 +11,18 @@ from netops_admin.errors import Rejected
 from netops_admin.fortios_tables import TableHooks
 
 TABLE = "system admin"
+PROFILE_TABLE = "system accprofile"
+API_TABLE = "system api-user"
+MANAGEMENT_TABLES = frozenset((PROFILE_TABLE, API_TABLE))
+MANAGEMENT_READBACK = "fortios_service_readback_unreadable"
+BUILTIN_PROFILES = {"super_admin", "super_admin_readonly", "prof_admin"}
+TRUSTED_IP = "trusted-ipv4"
+API_DEFAULTS = {"peer-auth": "disable", "vdom": "root", "comments": "", "cors-allow-origin": "",
+                "peer-group": "", "schedule": "", "api-key": ""}
+API_CHECKSUM = "diagnose sys ha checksum show global system.api-user"
+API_CHECKSUM_VALUE = re.compile(r"(?i)(?<![0-9a-f])(?:(?:[0-9a-f]{2} ){15}[0-9a-f]{2}|[0-9a-f]{32})(?![0-9a-f])")
+CONFIG_ACTIONS = {"create": "Add", "update": "Edit", "delete": "Delete"}
+EVENT_FIELD = re.compile(r'(?:^|\s)(eventtime|cfgpath|cfgobj|action|user)=(?:"([^"\\]*)"|([^\s"]+))')
 SCOPE = "fortios_admin_scope"
 SOURCE = "fortios_session_source_unknown"
 CUTS_MANAGEMENT = "fortios_trusthost_cuts_management"
@@ -385,7 +397,222 @@ def readback_parse(text, plan):
     return None if entry is None else clean(state(entry))
 
 
+def profile_prechecks(snapshot, profile, op, key, before, after, protected, impact, undo):
+    if key.casefold() in BUILTIN_PROFILES:
+        raise refuse("the built-in administrator access profile is protected")
+    if any(entry.value("accprofile-override") == "enable" for entry in (snapshot.entries(TABLE) or {}).values()):
+        raise refuse("a remote administrator can select an access profile through RADIUS or TACACS")
+    if snapshot.references(PROFILE_TABLE, key):
+        raise refuse("the administrator access profile is referenced by the configuration")
+    _management_impact(key, impact, undo)
+    return []
+
+
+def _management_impact(key, impact, undo):
+    if impact != key and not undo:
+        raise refuse("the administrator table change requires endpoint_impact naming the target",
+                     "endpoint_impact_required")
+
+
+def _management_inventory(query, table):
+    from netops_admin import fortios
+
+    text = query("show " + table)
+    if "--More--" in text or "\ufffd" in text or fortios.cli_error("\n" + text) or fortios._repetitions(text):
+        raise ValueError("unreadable administrator inventory")
+    root = fortios.parse_snapshot(text)
+    node = root.section(table)
+    if (node is None or set(root.sub) != {table}
+            or len({name.casefold() for name in node.entries}) != len(node.entries)):
+        raise ValueError("incomplete administrator inventory")
+    return node.entries
+
+
+def _profile_state(node):
+    return ({name: (attr.values, attr.unset) for name, attr in node.attrs.items()},
+            {name: _profile_state(child) for name, child in node.sub.items()},
+            {name: _profile_state(child) for name, child in node.entries.items()})
+
+
+def verify_management_inventory(access):
+    """Prove that the independent read-only session can inventory accounts and profiles."""
+    try:
+        access.space_fortios_login(check=True)
+        admins = _management_inventory(access.query, TABLE)
+        check_admins = _management_inventory(access.check_query, TABLE)
+        if (admins[access.credential.login].value("accprofile") != "super_admin"
+                or check_admins[access.check_credential.login].value("accprofile") != "super_admin_readonly"):
+            raise refuse("management table writes require super_admin and an independent super_admin_readonly account")
+        for inventory in (admins, check_admins):
+            if any(not entry.value("accprofile") for entry in inventory.values()):
+                raise ValueError("administrator profile missing from inventory")
+        if {name: item.value("accprofile") for name, item in admins.items()} != {
+            name: item.value("accprofile") for name, item in check_admins.items()
+        }:
+            raise ValueError("administrator accounts differ between the two inventories")
+        profiles = _management_inventory(access.query, PROFILE_TABLE)
+        check_profiles = _management_inventory(access.check_query, PROFILE_TABLE)
+        if "super_admin_readonly" in profiles:
+            raise refuse("the check account needs the built-in super_admin_readonly profile")
+        if {name: _profile_state(item) for name, item in profiles.items()} != {
+            name: _profile_state(item) for name, item in check_profiles.items()
+        }:
+            raise ValueError("administrator profiles differ between the two inventories")
+    except Rejected:
+        raise
+    except Exception:
+        raise refuse("the independent administrator and access-profile inventories could not be verified",
+                     MANAGEMENT_READBACK) from None
+
+
+def api_prechecks(snapshot, profile, op, key, before, after, protected, impact, undo):
+    if key.casefold().startswith("netops-sg-") or snapshot.references(API_TABLE, key):
+        raise refuse("the API administrator is reserved or referenced by the configuration")
+    if after is not None:
+        name = after.get("accprofile", "")
+        profiles = snapshot.entries(PROFILE_TABLE) or {}
+        if name not in profiles or name.casefold() in BUILTIN_PROFILES:
+            raise refuse("the API administrator needs an existing non-built-in access profile")
+        if TRUSTED_IP not in after:
+            raise refuse("the API administrator needs a single IPv4 trusted host")
+        ip = ipaddress.IPv4Address(after[TRUSTED_IP])
+        if ip.is_unspecified or ip.is_loopback or ip.is_multicast or ip.is_reserved:
+            raise refuse("the API administrator needs a unicast IPv4 trusted host")
+    _management_impact(key, impact, undo)
+    return []
+
+
+def api_state(entry):
+    """Read the scoped account and its single trusted-host slot."""
+    attrs = {name: " ".join(attr.values) for name, attr in entry.attrs.items() if not attr.unset}
+    for name, default in API_DEFAULTS.items():
+        if attrs.get(name) == default:
+            del attrs[name]
+    trusthost = entry.section("trusthost")
+    if (trusthost is None or trusthost.attrs or trusthost.sub or set(trusthost.entries) != {"1"}
+            or set(entry.sub) != {"trusthost"}):
+        raise refuse("the API administrator does not have exactly one trusted host slot")
+    host = trusthost.entries["1"]
+    values = host.values("ipv4-trusthost")
+    if (host.sub or host.entries or not host.attrs.keys() <= {"ipv4-trusthost", "type", "ipv6-trusthost"}
+            or any(attr.unset for attr in host.attrs.values())
+            or len(values) != 2 or values[1] != "255.255.255.255"
+            or host.value("type", "ipv4-trusthost") != "ipv4-trusthost"
+            or host.value("ipv6-trusthost", "::/0") != "::/0"):
+        raise refuse("the API administrator trusted host slot is not a single IPv4 address")
+    return {**attrs, TRUSTED_IP: values[0]}
+
+
+def render_api(profile, op, key, assign, remove):
+    from netops_admin import fortios
+
+    if op == "delete":
+        return None
+    address = assign.pop(TRUSTED_IP, None)
+    lines = [f"config {API_TABLE}", "    edit " + fortios._quoted(key)]
+    lines += [f"        set {name} {fortios._value(profile, name, value)}" for name, value in sorted(assign.items())]
+    lines += [f"        unset {name}" for name in sorted(remove)]
+    if address is not None:
+        lines += ["        config trusthost", "            edit 1",
+                  f"                set ipv4-trusthost {address} 255.255.255.255",
+                  "            next", "        end"]
+    return lines + ["    next", "end"]
+
+
+def predict_api(tree, plan):
+    from netops_admin.fortios import l1_fortios
+
+    key = plan["key"]
+    section = tree.sub.setdefault(API_TABLE, l1_fortios.Node((API_TABLE,), 0))
+    after = plan["predicted"]["after"]
+    if after is None:
+        section.entries.pop(key, None)
+        if not section.entries:
+            tree.sub.pop(API_TABLE)
+        return
+    path = (API_TABLE, key)
+    old = section.entries.get(key)
+    entry = section.entries[key] = l1_fortios.Node(path, 0)
+    entry.attrs.update({name: l1_fortios.Attr((value,), 0) for name, value in after.items() if name != TRUSTED_IP})
+    if old is not None and "vdom" in old.attrs:
+        entry.attrs["vdom"] = old.attrs["vdom"]
+    slot = entry.sub["trusthost"] = l1_fortios.Node((*path, "trusthost"), 0)
+    host = slot.entries["1"] = l1_fortios.Node((*slot.path, "1"), 0)
+    host.attrs["ipv4-trusthost"] = l1_fortios.Attr((after[TRUSTED_IP], "255.255.255.255"), 0)
+
+
+def api_checksum(access):
+    from netops_admin import fortios
+
+    try:
+        accounts = _management_inventory(access.query, API_TABLE)
+        text = access.query(API_CHECKSUM)
+        fields = API_CHECKSUM_VALUE.findall(text)
+        if ("--More--" in text or "\ufffd" in text or fortios.cli_error("\n" + text)
+                or len(fields) != len(accounts)):
+            raise ValueError("incomplete API administrator checksums")
+        return hashlib.sha256(b"".join(sorted(bytes.fromhex(value) for value in fields))).hexdigest()
+    except Exception:
+        raise refuse("the FortiOS API administrator configuration checksum could not be verified",
+                     MANAGEMENT_READBACK) from None
+
+
+def api_events(access):
+    from netops_admin import fortios
+
+    filters = ("execute log filter device memory", "execute log filter category event",
+               "execute log filter field cfgpath system.api-user", "execute log filter view-lines 25")
+    try:
+        for command in (*filters, "execute log display"):
+            rc, text = access.check_query_status(command)
+            if rc or "--More--" in text or "\ufffd" in text or fortios.cli_error("\n" + text):
+                raise ValueError("unreadable FortiOS log result")
+        returned = re.findall(r"(?m)^\s*(\d+) logs? returned\.\s*$", text)
+        events = {}
+        for line in text.splitlines():
+            if not re.match(r"^\s*\d+:\s", line) and not line.startswith("date="):
+                continue
+            matches = EVENT_FIELD.findall(line)
+            fields = {name: quoted or plain for name, quoted, plain in matches}
+            tick = fields.get("eventtime", "")
+            if (len(matches) != len(fields) or not re.fullmatch(r"[0-9]{10,20}", tick)
+                    or fields.get("cfgpath") != "system.api-user" or fields.get("action") not in CONFIG_ACTIONS.values()
+                    or not fields.get("cfgobj") or tick in events):
+                raise ValueError("unreadable FortiOS configuration event")
+            # FortiOS omits user on a scheduled automation event. Such events establish the
+            # cursor, but only a new event naming the write identity can confirm a write.
+            events[tick] = (fields["cfgobj"], fields["action"], fields.get("user"))
+        if len(returned) != 1 or int(returned[0]) != len(events):
+            raise ValueError("incomplete FortiOS configuration event window")
+        return events
+    except Exception:
+        raise refuse("the FortiOS API administrator configuration events could not be verified",
+                     MANAGEMENT_READBACK) from None
+
+
+def verify_api_change(access, plan, before):
+    after = api_events(access)
+    latest = max(before, key=int, default=None)
+    if latest is not None and after.get(latest) != before[latest]:
+        raise refuse("the FortiOS configuration event window no longer covers the write", MANAGEMENT_READBACK)
+    new = [event for tick, event in after.items() if latest is None or int(tick) > int(latest)]
+    expected = (plan["key"], CONFIG_ACTIONS[plan["op"]], access.credential.login)
+    if new != [expected]:
+        raise refuse("the FortiOS configuration event does not match the API administrator write",
+                     MANAGEMENT_READBACK)
+    checksum = api_checksum(access)
+    if checksum == plan["api_checksum"] or ("api_return_checksum" in plan and checksum != plan["api_return_checksum"]):
+        raise refuse("the FortiOS API administrator checksum does not match the expected transition",
+                     MANAGEMENT_READBACK)
+    return checksum
+
+
 TABLES = {
     TABLE: TableHooks(TABLE, prechecks=snap_prechecks, readback_command=readback_command,
                       readback_parse=readback_parse, changeset_step=False, managed_attrs=tuple(sorted(NAMES))),
+    PROFILE_TABLE: TableHooks(PROFILE_TABLE, prechecks=profile_prechecks, impact=True, changeset_step=False,
+                              readback_code=MANAGEMENT_READBACK),
+    API_TABLE: TableHooks(API_TABLE, prechecks=api_prechecks, render=render_api, predict=predict_api,
+                         child_sections=("trusthost",), impact=True, changeset_step=False,
+                         readback_code=MANAGEMENT_READBACK),
 }

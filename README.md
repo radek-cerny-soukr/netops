@@ -2,20 +2,22 @@
 
 NetOps is a self-hosted MCP server for network diagnostics, audits and changes on enrolled devices. MCP clients connect over **HTTPS** with a bearer token and TLS verification.
 
-This README describes NetOps 1.0.15, including installation and upgrade instructions.
+This README describes NetOps 1.0.16, including installation and upgrade instructions.
 
-## What's new in 1.0.15
+## What's new in 1.0.16
 
-This maintenance release updates the quickstart download checks, specifies the scope of the historical Python 3.14.10 vulnerability assessments within NetOps 1.0.5 through 1.0.12, and requires a UTC run date in each report for the approved MCP client check set, `netops-client-acceptance/1`. The product features and MCP API are unchanged. [Release notes](release/notes-1.0.15.md) · [Changelog](CHANGELOG.md)
+NetOps 1.0.16 adds Extreme Networks Fabric Engine support and extends Helper reads, Admin operations and Auditor coverage. [Release notes](release/notes-1.0.16.md) · [Changelog](CHANGELOG.md)
 
 ## Roles
 
 - **Helper** diagnoses enrolled devices with fixed queries, normalized tables and endpoint location. [Helper configuration](docs/helper-configuration.md#helper-capability-overview)
 - **Admin** previews and applies bounded changes with independent readback and safeguards. [Admin configuration](docs/admin-configuration.md)
-- **Auditor** evaluates configurations and serves stored findings with per-rule coverage: FortiOS, FortiADC and ExtremeXOS; from 1.0.13 also Cisco IOS/IOS XE, NX-OS, Arista EOS and Juniper Junos. [Auditor workflows](docs/quickstart-1.0.md#auditor-operator-workflows)
+- **Auditor** evaluates configurations and serves stored findings with per-rule coverage: FortiOS, FortiADC and ExtremeXOS; from 1.0.13 also Cisco IOS/IOS XE, NX-OS, Arista EOS and Juniper Junos. Live FortiADC collection can check certificate expiry through pinned management HTTPS. [Auditor workflows](docs/quickstart-1.0.md#auditor-operator-workflows)
 - **Core** provides shared inventory, private vaults and pinned SSH/SFTP. [Architecture](docs/architecture-1.0.md#core-inventory-and-transport)
 
-In 1.0.15, `netops selftest` lists **38 Helper, 8 Auditor and 14 Admin tools**. Requests are audited before dispatch. [Security model](docs/architecture-1.0.md#security-model)
+In NetOps 1.0.16, `netops selftest` lists **39 Helper, 8 Auditor and 19 Admin tools**. Requests are audited before dispatch. [Security model](docs/architecture-1.0.md#security-model)
+
+Helper can select interfaces and VLANs from redacted Cisco configurations and read a bounded SNMPv3 subtree. [Helper tool reference](components/netops-helper/docs/tools.md)
 
 ## Helper tools added in 1.0.14
 
@@ -42,17 +44,28 @@ In 1.0.15, `netops selftest` lists **38 Helper, 8 Auditor and 14 Admin tools**. 
 
 ## Quick start
 
-1. Download [compose.yaml](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.15/compose.yaml) and the other files listed in the quickstart. Verify the signature with `netops-1.0.15-SHA256SUMS.sigstore.json` and check the files against netops-1.0.15-SHA256SUMS before installing.
+1. Download [compose.yaml](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/compose.yaml) and the other files listed in the quickstart. Verify the signature with `netops-1.0.16-SHA256SUMS.sigstore.json` and check the files against netops-1.0.16-SHA256SUMS before installing.
 2. Keep the release image digest, configure the bind address and DNS name, then initialize and start with Compose.
 3. Export the instance CA and bearer token, connect a client and enroll devices.
 
-A release candidate is tested before publication with a pre-publication test kit instead of the release files: follow **Pre-publication test kits** in [quickstart step 5](docs/quickstart-1.0.md#5-download-and-verify-the-release) and the `TESTING-KIT.md` of the kit, whose source is [release/TESTING-KIT.md](release/TESTING-KIT.md).
+For offline installation, open [GitHub Releases](https://github.com/radek-cerny-soukr/netops/releases), select the desired version and transfer the assets listed under **Files handed to you** in [quickstart step 5](docs/quickstart-1.0.md#5-download-and-verify-the-release).
+
+For a release candidate, obtain the pre-publication test kit from the release maintainer. Follow the kit's `TESTING-KIT.md` ([source instructions](release/TESTING-KIT.md)) and **Pre-publication test kits** in [quickstart step 5](docs/quickstart-1.0.md#5-download-and-verify-the-release).
 
 [Step-by-step quickstart](docs/quickstart-1.0.md)
 
 #### Tested MCP clients
 
-**NetOps 1.0.15:** the signed acceptance reports (`acceptance-*.json`) covered by `netops-1.0.15-SHA256SUMS` record the Codex CLI and Claude Code results for the release.
+**NetOps 1.0.16:** The signed acceptance reports for Codex CLI and Claude Code are covered by `netops-1.0.16-SHA256SUMS`.
+
+The signed checksum list of the [GitHub release v1.0.15](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.15) covers the client and blind installation reports. The blind installations passed all eight checks on Debian 13 (amd64 and arm64) and Fedora 44 Server (amd64, SELinux enforcing), with rootful Docker Engine 29.10.1 and Compose 5.8.1.
+
+**Tested for NetOps 1.0.15 (2026-12-01)**. Codex CLI 0.172.0 and Claude Code 2.1.333 used the release candidate image on Debian 13.7 with Docker Engine 29.10.1 and Compose 5.8.1.
+
+| Client | Version | Platform | Result |
+|---|---|---|---|
+| Codex CLI | 0.172.0 | Linux (Debian 13.7, amd64) | PASS 99/99 |
+| Claude Code | 2.1.333 | Linux (Debian 13.7, amd64) | PASS 99/99 |
 
 The client reports for NetOps 1.0.14 are covered by the signed checksum list of the [GitHub release v1.0.14](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.14).
 
@@ -74,15 +87,17 @@ Codex CLI 0.171.0 and Claude Code 2.1.330 passed the client acceptance of the Ne
 
 ## Releases and upgrades
 
-Restore a backup of a 1.0.14 instance into a clean 1.0.15 installation. For the upgrade from 1.0.14 to 1.0.15, no re-enrollment is required because the Admin enrollment binding inputs are unchanged. Before the backup, finish open Admin operations with `admin recover`. Take a fresh preview for each change after the upgrade. [Upgrade and rollback](docs/quickstart-1.0.md#upgrade-from-the-previous-release)
+Restore a backup of a 1.0.15 instance into a clean 1.0.16 installation. After upgrading from 1.0.15 to 1.0.16, re-enroll every enrolled device outside EOS before its next Admin change. Matching EOS enrollments can carry over temporarily. Before the backup, finish open Admin operations with `admin recover`. Take a fresh preview for each change after the upgrade. [Upgrade and rollback](docs/quickstart-1.0.md#upgrade-from-the-previous-release) · [Admin enrollment](docs/admin-configuration.md#enroll-the-device-and-verify-readiness)
 
 ## Verification and release
 
-**Acceptance of 1.0.15:** [release notes](release/notes-1.0.15.md#acceptance) and [signature and qualification](docs/testing-1.0.md#release-verification-and-acceptance).
+**Acceptance of 1.0.16:** [release notes](release/notes-1.0.16.md) and [signature and qualification](docs/testing-1.0.md#release-verification-and-acceptance).
 
 ## Documentation
 
 [Documentation index](docs/README.md) · [Release history](docs/release-history.md) · [Security policy](SECURITY.md)
+
+For FortiOS, see [operational reads](components/netops-helper/docs/tools.md#fortios-operational-reads) and [scoped configuration captures](docs/helper-configuration.md#optional-configuration-captures).
 
 ## Known limitations
 
@@ -117,15 +132,21 @@ Only NetOps 1.0.x is supported. NetOps is distributed exclusively through GitHub
 
 From NetOps 1.0.14, Admin does not refuse a firmware or a function outside this list and shows no qualification notice in preview, `doctor` or notifications; it runs the change with the same checks, safeguard, postcheck and undo. Using it outside the verified scope is your responsibility. [Verified scope and limits](docs/verified-support.md#verified-scope-and-responsibility-in-netops-1014)
 
+Live verification of NetOps 1.0.16 on 2026-12-01: development builds exercised Helper reads on a physical FortiGate 80F running FortiOS 8.0.2 build0251 in active-passive HA with managed FortiSwitch units. [Measured operations and limits](docs/verified-support.md#fortios-bounds)
+
 NetOps 1.0.15 carries forward the device verification of NetOps 1.0.14. [Verified platform support](docs/verified-support.md)
 
 Live verification of NetOps 1.0.14 on 2026-11-28: development builds, in runs on 2026-11-27 and 2026-11-28, measured Admin changesets on FortiOS 7.6.8 build3744 (FortiGate 60F with a FortiSwitch 108E series switch), ExtremeXOS, Cisco IOS XE, Arista EOS and Juniper Junos; port bounce on managed FortiSwitch ports through FortiOS 7.6.8 build3744 (FortiGate 60F) and FortiOS 8.0.2 build0251 (FortiGate 80F) and on ExtremeXOS, Cisco IOS (IOSvL2), Cisco IOS XE, NX-OS, Arista EOS and Juniper Junos; and confirmed PoE cycles on a FortiSwitch 224E-POE through FortiOS 8.0.2 build0251 and on ExtremeXOS X440G2-12p-10G4 and X435-8P-4S. [Results and limits](docs/verified-support.md#live-acceptance-of-admin-in-netops-1014)
 
-Live verification of NetOps 1.0.13 on 2026-11-23: development builds measured the new Admin tables on FortiOS 7.6.8 build3744 (FortiGate 60F). [Measured operations and limits](docs/verified-support.md#admin-profiles-awaiting-live-verification-in-netops-1014)
+Live verification of NetOps 1.0.13 on 2026-11-23: development builds measured the new Admin tables on FortiOS 7.6.8 build3744 (FortiGate 60F). [Measured operations and limits](docs/verified-support.md#admin-profiles-awaiting-live-verification)
 
 Live verification of NetOps 1.0.12 on 2026-11-21: selected development-build checks included FortiOS 7.6.8 build3744 and FortiOS 8.0.2 build0251, and standalone FortiADC 7.6.7 build0676. [Exact scope and firmware limits](docs/verified-support.md#live-verification-of-netops-1012)
 
 For the 1.0.14 Auditor, the physical ExtremeXOS SSH end-of-output check covers X435-8P-4S and X440G2-12p-10G4. EXOS-VM has its own verified format. Other models return `unknown-end-format` and rules that depend on defaults from unproven modules stay `not-evaluated`. [Auditor collection scope](docs/verified-support.md#exos-bounds)
+
+NetOps 1.0.16 adds opt-in Auditor checks for ExtremeXOS covering differences from the selected saved configuration, configured PoE state and load-sharing membership. [ExtremeXOS audit intent](components/netops-auditor/docs/exos.md)
+
+NetOps 1.0.16 adds Extreme Networks Fabric Engine (VOSS) as `fabric_engine`. The Helper catalog covers interfaces, VLAN and MAC tables, LLDP, routing, LAG and Fabric Connect reads. A Fabric Engine LLDP entry distinguishes supported and enabled capabilities. Its legend uses uppercase `R` for repeater and lowercase `r` for router. The new platform evidence comes from virtual Fabric Engine 9.3.1.0. Physical validation on 9.3.3.0 remains open. [Fabric Engine support](docs/verified-support.md#fabric-engine) [Admin workflows](docs/admin-configuration.md#fabric-engine)
 
 ### Coverage by vendor and operating system
 
@@ -141,7 +162,7 @@ Normalized tables (`switch_read`) and endpoint location:
 | Cisco NX-OS (`cisco_nxos`) | Nexus 9000v (N9K-C9300v), NX-OS 9.3(12) | ✓ | ✓ | replay on Nexus 9000v⁸ | ✓ | ✓ | live management and data-port neighbors² | ✓ | ✓ | ✓¹ | – | ✓⁶ | ✓ | live nonzero RX/TX errors, zero CRC and discards in sample | ✓ | live MAC and IPv4 locate on an enrolled access port⁵ |
 | Arista EOS (`arista_eos`) | cEOS 4.36.1F | ✓ | ✓ | replay on cEOSLab⁸ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ IPv4, 2026-11-27 | – | ✓⁶ | ✓ | ✓ errors; discards prior replay | ✓ | live transit, 2026-11-11⁵ |
 | Junos ELS, EX/QFX (`juniper_junos_els`) | vJunos-switch 26.2R1.7 | ✓ | ✓ | replay on vJunos-switch⁸ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ IPv4, 2026-11-27 | – | docs⁶ | ✓⁶ | ✓ extensive | ✓ | live located: end host on ge-0/0/1, VLAN 20 untagged, 2026-11-11⁵ |
-| Junos non-ELS and other platforms (`juniper_junos`) | Not verified live on non-ELS devices (synthetic parser tests)ᵈ | unit, shared parser³ | –ᵈ | –ᵈ | –ᵈ | unit, shared parser³ | unit, shared parser³ | replay on ELS switch³ | replay on ELS switch³ | docs | – | docs⁶ | –ᵈ | replay on ELS switch | unit, shared parser³ | ARP³⁵ |
+| Junos non-ELS and other platforms (`juniper_junos`) | Not verified live on non-ELS devicesᵈ | unit, shared parser³ | replay on vendor examplesᵈ | –ᵈ | replay on vendor examplesᵈ | unit, shared parser³ | unit, shared parser³ | replay on ELS switch³ | replay on ELS switch³ | docs | – | docs⁶ | replay on vendor examplesᵈ | replay on ELS switch | unit, shared parser³ | ARP³⁵ |
 | FortiOS (`fortinet`) | FortiGate 80F, FortiOS 8.0.2 build0251; FortiGate 60F, FortiOS 7.6.8 build3744 (captures of 2026-11-18)ᵃ | ✓ link/speed/duplex | ✓ interface configuration on 80F; 60F replay | ✓ local hardware switch, no VLAN set, 2026-11-18ᵃ | empty local bridge on both, 2026-11-27ᵃ | ✓ | ✓ local summary | ✓ IPv4 on 80F; 60F replay | empty on both (2026-11-27), populated layout from docsᵃ | ✓ 80F: three iBGP peers; 60F: empty table, 2026-11-18ᵃ | – | ✓ FortiLink aggregate, 2026-11-18ᵃ | ✓ One forwarding port on 60F, three down ports on 80F (2026-11-27)ᵃ | ✓ one enrolled interface, 2026-11-18ᵃ | ✓⁹ | ARP / own interface, 2026-11-10⁵ |
 | FortiSwitch 224E-POE managed by a FortiGate | FortiGate 80F, FortiOS 8.0.2 build0251; switch firmware 8.0.1 recorded on 2026-11-07, not captured in the 2026-11-10 run | ✓ link/speed | ✓ interface configuration on FortiGate | ✓ configuration | ✓ | – | ✓ (summary, no management IP) | – | – | – | – | – | – | ✓ errors/drops | – | live located: AP port3, VLAN 100 untagged, 2026-11-10⁵ |
 | Linux (`linux`) | Ubuntu 24.04.5; Debian 13.7 cloud; Proxmox VE on Debian 13.7 (CLI captures, 2026-11-13) | ✓ Ubuntu: links, MAC; MTU of one enrolled interface; Debian/Proxmox replay | – | – | ✓ Ubuntu: bridge FDB (static entries); Proxmox replay; Debian: bridge command unavailable | ✓ Ubuntu: neighbors, ARP and ND; Debian/Proxmox replay | – | ✓ Ubuntu: IPv4; Debian/Proxmox replay | – | – | – | – | – | – | ✓ Ubuntu: with MAC and default gateway; Debian/Proxmox replay | Ubuntu replay of neighbor and bridge FDB captures; synthetic dynamic FDB: `unverified` (`incomplete`) |
@@ -222,9 +243,25 @@ other firmware or hardware; device configuration was unchanged.
 
 ᶜ ExtremeXOS `stp_port` reads `show stpd s0 ports` (the default domain `s0`; another enrolled domain through `stp_domain_ports`). Captures of 2026-11-08 and 2026-11-09 (X440G2-12p-10G4 33.7.1.6, EXOS-VM 33.6.1.14) and the 1.0.12 port captures of physical 33.7.1.6-patch1-11 switches and EXOS-VM 33.6.1.14, replayed through `switch_read`, include forwarding and disabled ports. Starting with 1.0.14, `ospf_neighbor` uses `ospf_neighbors` for IPv4 and `ospfv3_neighbors` for `address_family: ipv6`. `bgp_peer` uses `bgp_summary` for IPv4 peer addresses. On 2026-11-25, an administrator account captured full adjacencies for both OSPF versions and established IPv4 BGP peers on EXOS-VM 33.6.1.14. Tests replay those captures through `switch_read`. X435 and X440-G2 remain unverified for these routing tables. The normalized reads use the CLI session routing context. The measured states were OSPF Full and BGP Established and Idle. Other accepted states and AS number forms are covered by parser tests. OSPFv3 has no neighbor count footer in the observed format. The BGP table reports the IPv4 address family and the count of excluded IPv6 peers when present.
 
-ᵈ Common Junos VLAN, MAC and STP have synthetic tests of candidate non-ELS layouts without confirmed command-output excerpts. Tests enable the private templates through registration and verify model matching. The packaged profile leaves these templates disabled. Port VLAN is available through the ELS profile.
+ᵈ Common Junos VLAN, MAC and STP queries require explicit model-matched enrollment. Vendor examples cover selected EX4200 and MX layouts. The complete EX MAC path and SRX240 have synthetic coverage. Port VLAN is available through the ELS profile.
 
 IOS / IOS XE IPv4 route lookups use the authorized whole routing table as a fallback when the direct lookup is empty.
+
+**Fabric Engine Admin qualification.** Virtual 9.3.1.0 evidence is recorded for individual Admin dispatch workflows, separate startup save and both restore workflows. See the Fabric Engine section in Verified support for scope and limits.
+
+**FortiADC Admin qualification.** FortiADC-KVM 7.6.7 build0676 evidence is recorded for live Admin writes with independent readback and their return for the DNS, NTP, syslog, static route, interface, SNMPv3 user, health check, pool and virtual-server rollout profiles on a standalone virtual instance. Physical FortiADC has no live Admin verification.
+
+**Fabric Engine Helper and Auditor.** Virtual 9.3.1.0 evidence covers Helper identity and IS-IS adjacency reads and Auditor SSH collection and evaluation.
+
+**Auditor SSH and certificate evidence.** The recorded scope includes EXOS collection with a restricted account and, through a temporary adapter, with a second account permitted to read the configuration, restricted and delegated FortiOS collection, and the FortiADC HTTPS certificate projection used for rule replay.
+
+**FortiADC CLI evidence.** Standalone FortiADC-KVM 7.6.7 build0676 captures cover source-selected diagnostics, IPv6 neighbors, administrator terminals, an empty traffic-group detail response and refused interface description and scheduler commands.
+
+**Virtual Cisco, EOS, EXOS and Junos reads.** Native captures record the measured filesystem privilege results, local authentication fallback with an unavailable RADIUS server and fixed or standalone chassis responses.
+
+**FortiOS and Junos Admin evidence.** The FortiOS clock-step measurement covers the native scheduler response. Virtual Junos Admin evidence covers a confirmed standalone reboot and a RADIUS target create and undo.
+
+**Fortinet and ExtremeXOS operational evidence.** The FortiOS captures establish the scope of CLI and REST reads and a confirmed managed-switch PoE cycle. ExtremeXOS native maintenance captures and replay cover the boot reads and reboot dialog.
 
 **Operational qualifications**
 

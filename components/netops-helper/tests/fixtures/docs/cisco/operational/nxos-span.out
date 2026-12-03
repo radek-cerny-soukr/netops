@@ -1,0 +1,14 @@
+session 1
+----------------
+description      : A Local SPAN session
+type             : local
+state            : down (No operational src/dst)
+source intf      :
+  rx             : Eth1/5
+  tx             : Eth1/5
+  both           : Eth1/5
+source VLANs     :
+  rx             :
+source VSANs     :
+  rx             :
+destination ports : Eth1/21

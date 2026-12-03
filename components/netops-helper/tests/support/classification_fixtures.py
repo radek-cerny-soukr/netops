@@ -1,7 +1,11 @@
-"""Discover captures independently and reproduce the 1fad86c classifier matrix.
+"""Discover captures independently and reproduce the NetOps 1.0.7 oracle.
 
-CLI regenerates the historical oracle using only code read from git, never HEAD.
+Run `python -m support.classification_fixtures` from the Helper tests directory
+to regenerate the baseline with classifier code from the public v1.0.7 tag.
+Fetch the tag if it is missing, or pass `--revision REVISION` to select a
+different Git revision explicitly. Captures come from the working tree.
 """
+import argparse
 import ast
 import json
 from pathlib import Path
@@ -13,10 +17,7 @@ import types
 PROFILES = ('arista_eos', 'cisco_ios', 'cisco_nxos', 'cisco_xe', 'extreme_exos',
             'fortiadc', 'fortinet', 'juniper_junos', 'juniper_junos_els', 'linux',
             'ruckus_unleashed', None)
-PAGER_CORRECTIONS = {
-    'real/juniper_junos_els/vjunosswitch_26.2R1.7/log_messages.admin.txt',
-    'real/juniper_junos_els/vjunosswitch_26.2R1.7/log_interactive_commands.admin.txt',
-}
+DEFAULT_REVISION = 'v1.0.7'
 
 
 def real_captures(root: Path) -> dict:
@@ -64,7 +65,7 @@ def real_captures(root: Path) -> dict:
     return captures
 
 
-def historical_classifier(repository, revision='1fad86c'):
+def historical_classifier(repository, revision=DEFAULT_REVISION):
     prefix = 'components/netops-helper/src/netops_helper/'
     def source(name):
         return subprocess.check_output(['git', '-C', str(repository), 'show',
@@ -82,9 +83,9 @@ def historical_classifier(repository, revision='1fad86c'):
     return normalization, namespace['_cli_refused']
 
 
-def historical_matrix(repository):
+def historical_matrix(repository, revision=DEFAULT_REVISION):
     root = repository / 'components/netops-helper/tests/fixtures'
-    norm, refused = historical_classifier(repository)
+    norm, refused = historical_classifier(repository, revision)
     baseline = {}
     for name, (native, output, command, rc) in real_captures(root).items():
         groups = {}
@@ -104,8 +105,12 @@ def historical_matrix(repository):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--revision', default=DEFAULT_REVISION,
+                        help='Git revision of the classifier (default: %(default)s)')
+    args = parser.parse_args()
     repository = Path(__file__).resolve().parents[4]
-    baseline = historical_matrix(repository)
+    baseline = historical_matrix(repository, args.revision)
     target = repository / 'components/netops-helper/tests/fixtures/output_status_baseline.json'
     entries = []
     for name, case in baseline.items():
@@ -113,4 +118,4 @@ if __name__ == '__main__':
         entries.append('  ' + json.dumps(name) + ': {\n    \"profile\": ' + json.dumps(case['profile']) +
                        ',\n    \"rc\": ' + str(case['rc']) + ',\n    \"matrix\": [\n' + groups + '\n    ]\n  }')
     target.write_text('{\n' + ',\n'.join(entries) + '\n}\n')
-    print('historical_revision=1fad86c captures=%d profiles=%d rc=0,1,250' % (len(baseline), len(PROFILES)))
+    print(f'historical_revision={args.revision} captures={len(baseline)} profiles={len(PROFILES)} rc=0,1,250')

@@ -57,7 +57,8 @@ def test_empty_output_with_status_250_fails(monkeypatch):
     assert not normalization.exos_exit_250("extreme_exos", 250, " \n")
     answer = _read_with(monkeypatch, "extreme_exos", "ipv6_route_summary", 250, "\n")
     assert answer["ok"] is False
-    assert answer["error_code"] == "empty"
+    assert answer["error_code"] == "device_cli_error"
+    assert answer["status"] == "transport_error"
 
 
 def test_other_profiles_do_not_normalize_status_250(monkeypatch):

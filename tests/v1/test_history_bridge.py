@@ -32,7 +32,7 @@ class HistoryBridgeContract(unittest.TestCase):
     def test_implemented_tools_are_published(self):
         tools = listed()
         self.assertEqual(set(CONTRACT) & set(tools), set(CONTRACT))
-        self.assertEqual(len(tools), 38)
+        self.assertEqual(len(tools), 39)
 
     def test_client_inventory_output_schema_admits_null_last_seen_at(self):
         from jsonschema import validate
@@ -60,7 +60,7 @@ class HistoryBridgeContract(unittest.TestCase):
                 if active:
                     server.mcp.enable(names=active, components={"tool"})
         self.assertFalse(set(CONTRACT) & set(tools))
-        self.assertEqual(len(tools), 32)
+        self.assertEqual(len(tools), 33)
 
     def test_published_schemas_are_exact_and_closed(self):
         initially_unpublished = set(registry.unpublished())
@@ -95,7 +95,7 @@ class HistoryBridgeContract(unittest.TestCase):
         self.assertEqual(tools["history_capture"]["inputSchema"]["properties"]["kinds"]["maxItems"], 16)
         for name in ("network_overview", "switch_read"):
             self.assertIs(tools[name]["inputSchema"]["additionalProperties"], False, name)
-        self.assertEqual(len(tools), 38)
+        self.assertEqual(len(tools), 39)
 
 
 if __name__ == "__main__":

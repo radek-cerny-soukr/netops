@@ -1,0 +1,33 @@
+{
+  "platform": "ios",
+  "versions": [
+    "15.9(3)M12",
+    "15.2(20200924:215240)"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "table": "snmpv3-group",
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "attributes": {
+    "read-view": {
+      "type": "text",
+      "max_length": 32,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true
+    }
+  },
+  "rollback_evidence": "The device's timed return mechanism protects the selected SNMP object. Admin verifies the scoped readback and undo returns the previous configuration.",
+  "measured": false
+}

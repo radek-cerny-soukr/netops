@@ -8,6 +8,7 @@ from netops_helper import engine
 from netops_helper.auth import EgressPolicy, TargetAuth
 from netops_admin import execute
 from netops_admin.errors import Rejected
+from netops_admin.request import Request
 from netops_admin.state import Store
 
 PIN = "SHA256:" + "A" * 43
@@ -58,9 +59,10 @@ def test_admin_busy_target_refuses_before_snapshot_or_write(tmp_path, monkeypatc
     isolated(monkeypatch, tmp_path)
     device = SimpleNamespace(name="different-admin-alias", platform="fortios",
                              host_key_fingerprint=PIN)
-    runtime = SimpleNamespace(store=Store(tmp_path / "admin"), simulate_unmeasured_profiles=False)
-    request = SimpleNamespace(request_id="lock-test", table="firewall address",
-                              fingerprint=lambda: "test-fingerprint")
+    runtime = SimpleNamespace(config=SimpleNamespace(devices={device.name: device}),
+                              store=Store(tmp_path / "admin"), simulate_unmeasured_profiles=False)
+    request = Request(device=None, request_id="lock-test", table="firewall address", op="update", key="Example",
+                      changes={"comment": "lock test"}, reason="Check target locking", user_request="Lock test")
     monkeypatch.setattr(execute, "_target", lambda *args: device)
     monkeypatch.setattr(execute, "_adapter", lambda *args: object())
     monkeypatch.setattr(execute, "_prepared",

@@ -199,20 +199,21 @@ class ArgumentGuidance(unittest.IsolatedAsyncioTestCase):
             for field, bounds in (("limit", (1, 500)), ("offset", (0, 8000000)), ("max_bytes", (1000, 48000))):
                 self.assertEqual((props[field]["minimum"], props[field]["maximum"]), bounds)
         table = (await self.descriptor("helper", "switch_read"))["inputSchema"]["properties"]["table"]
-        from netops_helper.tables import FIELDS
-        self.assertEqual(table["enum"], list(FIELDS))
+        from netops_helper.tables import BINDINGS, FIELDS
+        self.assertEqual(table["enum"], list(dict.fromkeys((*FIELDS, *BINDINGS["fabric_engine"]))))
         targets = (await self.descriptor("helper", "locate_endpoint"))["inputSchema"]["properties"]["targets"]
         self.assertEqual((targets["minItems"], targets["maxItems"], targets["uniqueItems"]), (1, 64, True))
 
     async def test_a_value_outside_a_published_limit_names_the_field_and_the_limit_without_dispatch(self):
-        from netops_helper.tables import FIELDS
+        from netops_helper.tables import BINDINGS, FIELDS
+        switch_tables = dict.fromkeys((*FIELDS, *BINDINGS["fabric_engine"]))
         cases = [
             ("ssh_read", {"target": "fixture-device", "platform": "fortios", "query": "system_status", "max_bytes": 300},
              "max_bytes", "max_bytes is at least 1000, as shown by tools/list"),
             ("ssh_read", {"target": "fixture-device", "platform": "fortios", "query": "system_status", "max_bytes": 48001},
              "max_bytes", "max_bytes is at most 48000, as shown by tools/list"),
             ("switch_read", {"target": "fixture-device", "table": "synthetic-table"}, "table",
-             "table is one of " + ", ".join(FIELDS) + ", as shown by tools/list"),
+             "table is one of " + ", ".join(switch_tables) + ", as shown by tools/list"),
             ("locate_endpoint", {"targets": ["t%d" % index for index in range(65)], "endpoint": "192.0.2.1"}, "targets",
              "targets holds at most 64 items, as shown by tools/list"),
             ("locate_endpoint", {"targets": ["t1", "t1"], "endpoint": "192.0.2.1"}, "targets",

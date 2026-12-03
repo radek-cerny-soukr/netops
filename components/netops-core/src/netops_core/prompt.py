@@ -2,27 +2,38 @@ from __future__ import annotations
 
 import re
 
+from . import platforms
+
 MARKERS = "#$"
 PATTERN = r"^([^%s\n]+ [%s] )" % (MARKERS, MARKERS)
 PLATFORM_FORTIOS = "fortios"
 PLATFORM_EXOS = "exos"
 PLATFORM_FORTIADC = "fortiadc"
+PLATFORM_FABRIC_ENGINE = "fabric_engine"
+FABRIC_ENGINE_PROMPT = (
+    r"(?P<host>[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}):(?P<slot>[0-9]{1,4})"
+    r"(?:\((?P<context>config(?:-[A-Za-z0-9_.:/ -]{1,96})?|router-[a-z0-9-]+|"
+    r"mgmt:(?:clip|oob|vlan)|(?:elan(?:-tp)?|vxlan):[0-9]+|route-map|mka-(?:profile|keychain))\)#"
+    r"|(?P<exec>[>#]))"
+    r"[ \t]{0,8}"
+)
 PREFIXES = {
     PLATFORM_FORTIOS: re.compile(PATTERN),
     PLATFORM_EXOS: re.compile(PATTERN),
     PLATFORM_FORTIADC: re.compile(PATTERN),
 }
-ALIASES = {
-    "fortinet": PLATFORM_FORTIOS,
-    "extreme_exos": PLATFORM_EXOS,
-}
 PLATFORMS = tuple(PREFIXES)
+_FABRIC_ENGINE_PREFIX = re.compile("^(" + FABRIC_ENGINE_PROMPT + ")")
 
 
 def prefix(platform):
-    if not isinstance(platform, str):
+    try:
+        name = platforms.normalize(platform)
+    except platforms.PlatformError:
         return None
-    return PREFIXES.get(ALIASES.get(platform, platform))
+    if name == PLATFORM_FABRIC_ENGINE:
+        return _FABRIC_ENGINE_PREFIX
+    return PREFIXES.get(name)
 
 
 def cleaned(text, platform) -> str:

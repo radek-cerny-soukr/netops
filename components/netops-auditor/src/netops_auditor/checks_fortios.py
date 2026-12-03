@@ -402,8 +402,9 @@ def admin_visibility_status(tree, policy=None):
 def _default_admin_status(tree, context):
     if tree.section(ADMIN) is None:
         return NOT_EVALUATED, section_missing(ADMIN)
-    if live_admin_gap(tree, context):
-        return NOT_EVALUATED, _ADMIN_VISIBILITY_UNPROVEN
+    reason = live_admin_gap(tree, context)
+    if reason:
+        return NOT_EVALUATED, reason
     return admin_visibility_status(tree)
 
 

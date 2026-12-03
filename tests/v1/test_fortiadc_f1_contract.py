@@ -243,20 +243,26 @@ class FortiAdcF1Contract(unittest.TestCase):
         self.assertEqual(set(queries), {
             "system_status", "system_performance", "vm_license", "interface_state",
             "interface_list", "interface_state_all", "nic_detail_all", "interface_summary",
-            "interface_counters", "routing_table", "arp_table", "firewall_timeouts", "slb_load",
+            "interface_counters", "routing_table", "arp_table", "ipv6_neighbors", "firewall_timeouts", "slb_load",
             "cpu_info", "nic_detail", "slb_vs_stat", "slb_vs_overview", "slb_rs_stat", "waf_signature_status",
             "log_list_attack", "waf_block_ip", "slb_sessions", "log_list_traffic",
             "persistence_sessions", "autoupdate_contract", "tls_handshake_stats", "tls_session_reuse",
             "dos_access_limit", "dos_conn_limit", "dos_req_limit",
             "system_date", "log_files", "lldp_neighbors", "bgp_summary", "bgp_neighbors",
             "ospf_neighbors", "ha_status", "ha_standby_status", "traffic_group_status", "llb_policy",
-            "certificate_inventory",
+            "certificate_inventory", "traffic_group_detail",
         }, "F1-ADC-REVIEWED-QUERY-SET")
         self.assertEqual(dict(queries["system_status"].slots), {}, "F1-ADC-NO-COMMAND-PARAMETERS")
         self.assertEqual(
             read_policy.render_read_query("fortiadc", "system_status", {}, {}),
             ("fortiadc", "get system status"),
             "F1-ADC-EXACT-STATUS-COMMAND",
+        )
+        self.assertEqual(dict(queries["ipv6_neighbors"].slots), {}, "F1-ADC-NO-COMMAND-PARAMETERS")
+        self.assertEqual(
+            read_policy.render_read_query("fortiadc", "ipv6_neighbors", {}, {}),
+            ("fortiadc", "diagnose netlink neighbor6 list"),
+            "F1-ADC-EXACT-NEIGHBOR-COMMAND",
         )
 
     def test_f1_helper_rejects_arbitrary_command_selectors(self):
@@ -451,6 +457,7 @@ class FortiAdcF1Wire(unittest.TestCase):
             ("slb_vs_stat", "diagnose server-load-balance vs_stat vdom root vs VS_APP_HTTP", True),
             ("lldp_neighbors", "diagnose lldprx neighbor summary", True),
             ("traffic_group_status", "get system traffic-group-status brief", True),
+            ("traffic_group_detail", "get system traffic-group-status detail", True),
             ("llb_policy", "diagnose llb policy list", True),
             ("arp_table", "diagnose netlink neighbor list", False),
             ("system_performance", "get system performance", False),

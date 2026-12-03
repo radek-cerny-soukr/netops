@@ -402,6 +402,15 @@ class ApiChanges(unittest.TestCase):
                 self.assertEqual((tools, resp), ("FAIL", "FAIL"), detail)
                 self.assertIn("declaration", detail)
 
+    def test_source_registration_does_not_declare_a_served_tool(self):
+        raw = json.dumps({"from": "1.0.5", "to": "1.0.6", "changes": [],
+                          "source_registrations": {"gateway": "Register role filtering."}})
+        (tools, detail), (responses, _) = self.results(mcp(), mcp(), raw=raw)
+        self.assertEqual((tools, responses), ("OK", "OK"), detail)
+        (tools, detail), _ = self.results(mcp(), mcp(BASE_TOOLS + [tool("triage_slb")]), raw=raw)
+        self.assertEqual(tools, "FAIL")
+        self.assertIn("triage_slb added", detail)
+
     def connection_check(self, before, after, declared=None, changes=None, versions=("1.0.5", "1.0.6")):
         raw = None
         if declared is not None:

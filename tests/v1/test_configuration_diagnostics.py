@@ -11,14 +11,19 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from netops_admin.config import ADMIN_PLATFORMS
 from netops_auditor.engine import available_platforms
 from netops import __version__, cli, operator
-from netops.diagnostics import configuration_error
+from netops.diagnostics import REASONS, configuration_error
 from netops.files import UIDS, write_private
 
 CANARY = "SYNTHETIC-PRIVATE-INPUT-MUST-NOT-APPEAR"
 
+
 class StructuredConfigurationDiagnostics(unittest.TestCase):
+    def test_admin_platform_diagnostic_matches_the_inventory_registry(self):
+        self.assertEqual(REASONS["admin-platform"], "must be one of " + ", ".join(ADMIN_PLATFORMS))
+
     def vault(self):
         return {"version": 2, "credentials": {"example-credential": {
             "kind": "password", "login": "example-user", "value": CANARY}}}

@@ -28,6 +28,7 @@ from netops_auditor import l1_fortios
 PHASE1, VAP, LOCAL, GROUP, SNMP = ("vpn ipsec phase1-interface", "wireless-controller vap", "user local", "user group",
                                    "system snmp user")
 PHASE2 = "vpn ipsec phase2-interface"
+SYSINFO = "system snmp sysinfo"
 SECRETS = {PHASE1: ("psksecret",), VAP: ("passphrase", "sae-password"), LOCAL: ("passwd",),
            SNMP: ("auth-pwd", "priv-pwd")}
 DERIVED = {PHASE1: "tunnel", VAP: "vap-switch"}
@@ -48,6 +49,11 @@ def af34_tables():
                               "priv-proto": "aes"},
                     order=("status", "notify-hosts", "security-level", "auth-proto", "auth-pwd", "priv-proto",
                            "priv-pwd")),
+        # E15: the agent; the whole show prints an empty section while every attribute is at its default
+        # (fixtures/fortios_7_6_8_e15/PROVENANCE.md)
+        SYSINFO: Table(kind="singleton", defaults={"status": "disable"},
+                       quoted_names=("description", "contact-info", "location"),
+                       order=("status", "description", "contact-info", "location")),
         PHASE2: Table(quoted_names=("phase1name",),
                       order=("phase1name", "proposal", "dhgrp", "auto-negotiate", "src-subnet", "dst-subnet")),
     }

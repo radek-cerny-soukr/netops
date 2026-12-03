@@ -1,0 +1,2 @@
+monitor session 60 source interface Et1/1 rx
+monitor session 60 destination interface Et1/2

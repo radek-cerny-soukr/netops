@@ -394,9 +394,6 @@ _CERT_PROFILES = {
     'client_ssl_profile': 'load_balance_client_ssl_profile',
     'real_server_ssl_profile': 'load_balance_real_server_ssl_profile',
 }
-_CERT_DATE = re.compile(r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\S+)')
-_CERT_ZONES = {'UTC': 0, 'GMT': 0, 'PST': -8, 'PDT': -7, 'MST': -7, 'MDT': -6,
-               'CST': -6, 'CDT': -5, 'EST': -5, 'EDT': -4, 'CET': 1, 'CEST': 2}
 _CERT_GET_NAME = re.compile(r'== \[ ([^\[\]\r\n]+) \]')
 _CERT_GET_FIELD = re.compile(r'[ \t]*([\w-]+):[ \t]*(.*)')
 
@@ -425,20 +422,6 @@ def certificate_acme(text):
     return result
 
 
-def _certificate_date(value):
-    from datetime import datetime, timedelta, timezone
-
-    match = _CERT_DATE.fullmatch(value)
-    if not match:
-        raise ValueError('unverified certificate date')
-    timestamp, zone = match.groups()
-    if zone in _CERT_ZONES:
-        local_zone = timezone(timedelta(hours=_CERT_ZONES[zone]))
-        return datetime.strptime(timestamp, '%Y-%m-%d %H:%M:%S').replace(
-            tzinfo=local_zone).astimezone(timezone.utc)
-    return datetime.strptime(value, '%Y-%m-%d %H:%M:%S %z').astimezone(timezone.utc)
-
-
 def _certificate_text(value, limit=2048):
     if not isinstance(value, str) or len(value.encode()) > limit or (value and not value.isprintable()):
         raise ValueError('unverified certificate field')
@@ -447,13 +430,14 @@ def _certificate_text(value, limit=2048):
 
 def _certificate_row(kind, row, now):
     from datetime import timedelta
+    from netops_core.fortiadc_https import certificate_date
 
     entry = {'name': _certificate_text(row['mkey'], 128), 'kind': kind, 'references': [],
              'status': _certificate_text(row['status'], 64)}
     if not entry['name']:
         raise ValueError('missing certificate name')
     entry.update(subject=_certificate_text(row['subject']), issuer=_certificate_text(row['issuer']))
-    start, expires = (_certificate_date(row[field]) for field in ('validfrom', 'validto'))
+    start, expires = (certificate_date(row[field]) for field in ('validfrom', 'validto'))
     if start > expires:
         raise ValueError('invalid certificate validity')
     extensions = row['extension']

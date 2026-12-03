@@ -1,6 +1,7 @@
 """Replay Juniper's documented table layouts through the production read path."""
 import asyncio
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -13,22 +14,10 @@ from test_network_overview import device, setup  # noqa: F401
 
 VERSION = 'show version | no-more'
 
-# PROVENANCE (checked 2026-11-25). The fixtures are synthetic values in layouts
-# attributed to the Juniper pages below; each URL is the page the author cited for that command. The pages
-# redirect to networkingdocs.hpe.com and, in the converted text retrieved on 2026-11-25, the command output
-# blocks are absent (show vlans page: only the sentence "The show vlans command lists the VLANs configured on
-# the switch"; show ethernet-switching table page: sample titles without output). So the column layouts are NOT
-# confirmed by a vendor excerpt and were never measured on a non-ELS device. What is derived rather than quoted:
-# every whitespace run is collapsed to one space, no multi-line header or legend is replicated, and the values
-# (names, MACs, ports) are invented. Shapes the author could not attribute (untagged VLAN, a continuation line
-# ending in a comma, MX multi-line headers or legend) are not parsed; see the *_is_unparsed tests.
-PROVENANCE = {
-    'non_els_srx_vlans': 'https://www.juniper.net/documentation/us/en/software/junos/multicast-l2/topics/topic-map/bridging-and-vlans.html',
-    'non_els_srx_mac': 'https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-ethernet-switching-table-qfx-series.html',
-    'non_els_mx_vlans': 'https://www.juniper.net/documentation/en_US/day-one-books/DO_RIFT.pdf',
-    'non_els_mx_mac': 'https://www.juniper.net/documentation/us/en/software/junos/bridging-learning/topics/topic-map/config-layer2-bridging.html',
-    'non_els_stp_ports': 'https://www.juniper.net/documentation/us/en/software/junos/stp-l2/stp-l2.pdf',
-}
+# Earlier regression cases use synthetic data for identity and filter policy.
+# Vendor output replays are kept separately with their provenance.
+FIXTURES = Path(__file__).parent / 'fixtures/docs/juniper_junos/non-els'
+
 CASES = [
     ('srx240h2', 'vlan', 'non_els_srx_vlans', 'show vlans | no-more',
      'Name Tag Interfaces\nbranch 10 ge-0/0/1.0*\n          ge-0/0/2.0\n',
@@ -39,10 +28,10 @@ CASES = [
      'branch * Flood - All-members\nbranch 00:00:5e:00:53:02 Learn 10 ge-0/0/1.0\n',
      {'mac': '00:00:5e:00:53:02', 'vlan_name': 'branch', 'vlan_id': None,
       'type': 'dynamic', 'port': 'ge-0/0/1.0'}),
-    ('mx480', 'vlan', 'non_els_mx_vlans', 'show bridge domain | no-more',
-     'Routing instance Bridge domain VLAN ID Interfaces\n'
-     'default-switch transit 20 ge-0/0/2.0\n                          ge-0/0/3.0\n',
-     {'name': 'transit', 'vlan_id': 20, 'ports': ['ge-0/0/2.0', 'ge-0/0/3.0']}),
+    ('mx480', 'vlan', 'non_els_mx_vlans', 'show bridge domain extensive | no-more',
+     (FIXTURES / 'mx-domains.out').read_text(),
+     {'name': 'customer1', 'vlan_id': None, 'ports': ['ge-2/0/0.0', 'ge-2/0/1.0', 'ge-2/0/2.0'],
+      'routing_instance': 'default-switch'}),
     ('mx480', 'mac_entry', 'non_els_mx_mac', 'show bridge mac-table | no-more',
      'Routing instance : default-switch\n'
      'Bridging domain : transit, VLAN : 20\n'
@@ -59,21 +48,12 @@ CASES = [
 ]
 
 
-def test_documentation_sources_are_unavailable_in_the_default_build():
+def test_enrollment_selects_exactly_one_private_source():
     for _, table, query, *_ in CASES:
         assert query not in READ_QUERIES['juniper_junos']
-        assert tables.request('juniper_junos', table, enabled_queries=(query,))[0] is None
-
-
-@pytest.fixture
-def qualified_sources(monkeypatch):
-    profile = 'juniper_junos'
-    for table in {case[1] for case in CASES}:
-        monkeypatch.setitem(tables.PRIVATE_BINDINGS, (profile, table), set())
-    for _, table, query, *_ in CASES:
-        monkeypatch.setitem(tables.PRIVATE_QUERIES, (profile, query), None)
-        monkeypatch.setitem(tables.QUERY_PARSERS, (profile, table, query), None)
-    junos_non_els.register(tables.register_private_table, tables.junos_stp)
+        assert tables.request('juniper_junos', table)[0] is None
+        assert tables.request('juniper_junos', table, enabled_queries=(query,))[0] == query
+    assert tables.request('juniper_junos', 'mac_entry', enabled_queries=('non_els_srx_mac', 'non_els_mx_mac'))[0] is None
 
 
 def version(model):
@@ -94,7 +74,6 @@ def read_switch(monkeypatch, model, table, queries, outputs):
     return engine.switch_read(auth, table), calls
 
 
-@pytest.mark.usefixtures('qualified_sources')
 @pytest.mark.parametrize('model,table,query,command,output,expected', CASES)
 def test_documented_source_runs_through_switch_read(monkeypatch, model, table, query, command, output, expected):
     result, calls = read_switch(monkeypatch, model, table, (query,), {command: (0, output)})
@@ -104,7 +83,6 @@ def test_documented_source_runs_through_switch_read(monkeypatch, model, table, q
     assert calls == [VERSION, command]
 
 
-@pytest.mark.usefixtures('qualified_sources')
 @pytest.mark.parametrize('model,query', [
     ('srx300', 'non_els_srx_mac'),
     ('ex4300-48t', 'non_els_srx_mac'),
@@ -121,14 +99,12 @@ def test_mismatched_identity_stops_before_the_table(monkeypatch, model, query):
     assert not result['records'] and calls == [VERSION]
 
 
-@pytest.mark.usefixtures('qualified_sources')
 @pytest.mark.parametrize('queries', [(), ('non_els_srx_mac', 'non_els_mx_mac')])
 def test_source_requires_exactly_one_policy_binding(monkeypatch, queries):
     result, calls = read_switch(monkeypatch, 'mx480', 'mac_entry', queries, {})
     assert result['status'] == 'unsupported' and not calls
 
 
-@pytest.mark.usefixtures('qualified_sources')
 @pytest.mark.parametrize('reply', [
     (1, 'error: syntax error'),
     (0, 'Routing instance : default-switch\n'
@@ -144,7 +120,6 @@ def test_command_error_or_els_output_does_not_fall_back(monkeypatch, reply):
     assert not result['records'] and calls == [VERSION, command]
 
 
-@pytest.mark.usefixtures('qualified_sources')
 def test_private_source_requires_its_table_even_inside_engine(monkeypatch):
     monkeypatch.setattr(engine, 'record', lambda *args, **kwargs: None)
     auth = _target('juniper_junos', 'non_els_mx_mac')
@@ -152,7 +127,6 @@ def test_private_source_requires_its_table_even_inside_engine(monkeypatch):
         engine.normalized_query(auth, 'juniper_junos', 'non_els_mx_mac', 'vlan')
 
 
-@pytest.mark.usefixtures('qualified_sources')
 @pytest.mark.parametrize('model,table,query,command,output,expected', CASES)
 def test_proxy_enrolls_source_for_switch_read_and_refuses_raw_read(
     setup, monkeypatch, model, table, query, command, output, expected,
@@ -178,12 +152,6 @@ def test_proxy_enrolls_source_for_switch_read_and_refuses_raw_read(
         assert all(case[2] not in catalog['juniper_junos'] for case in CASES)
 
 
-def test_every_fixture_names_its_documentation_url():
-    assert {case[2] for case in CASES} == set(PROVENANCE)
-    assert all(url.startswith('https://www.juniper.net/documentation/') for url in PROVENANCE.values())
-
-
-@pytest.mark.usefixtures('qualified_sources')
 @pytest.mark.parametrize('query', ['non_els_srx_mac'])
 def test_vlan_id_filter_is_refused_for_the_name_only_source(monkeypatch, query):
     """Regression: the SRX/EX source has no vlan_id, so the filter used to return ok with no rows."""
@@ -201,7 +169,6 @@ def test_vlan_id_filter_is_refused_for_the_name_only_source(monkeypatch, query):
     assert result['status'] == 'ok' and len(result['records']) == 1
 
 
-@pytest.mark.usefixtures('qualified_sources')
 def test_vlan_id_filter_still_works_for_the_bridge_source(monkeypatch):
     model, _, query, command, output, expected = CASES[3]
     monkeypatch.setattr(engine, 'record', lambda *args, **kwargs: None)
@@ -221,19 +188,39 @@ def test_locate_endpoint_does_not_read_the_non_els_sources():
     assert not locate.mac_reader(auth)
 
 
-@pytest.mark.usefixtures('qualified_sources')
-@pytest.mark.parametrize('output,names', [
-    # Untagged VLAN (no Tag value) and a list continued after a trailing comma: shapes not attributed to the
-    # documentation, so the lines stay unparsed instead of being guessed.
-    ('Name Tag Interfaces\ndefault ge-0/0/0.0, ge-0/0/1.0,\n          ge-0/0/2.0\nbranch 10 ge-0/0/3.0\n',
-     ['branch']),
+@pytest.mark.parametrize('model,table,query,command,name,status,fields,expected', [
+    ('ex4200-24t', 'vlan', 'non_els_srx_vlans', 'show vlans', 'ex-vlans.out',
+     'ok', ('name', 'vlan_id'), [('default', None), ('sales', 100), ('support', 200), ('mgmt', None)]),
+    ('ex4200-24t', 'mac_entry', 'non_els_srx_mac', 'show ethernet-switching table', 'ex-mac-excerpt.out',
+     'incomplete', ('mac', 'vlan_name', 'type', 'port'), [
+         ('00:00:5e:00:53:01', 'F2', 'dynamic', 'xe-0/0/44.0'),
+         ('00:00:5e:00:53:02', 'F2', 'static', None),
+         ('00:00:5e:00:53:02', 'Linux', 'static', None),
+         ('00:00:5e:00:53:03', 'Linux', 'dynamic', 'xe-0/0/47.0'),
+     ]),
+    ('mx480', 'mac_entry', 'non_els_mx_mac', 'show bridge mac-table', 'mx-mac.out',
+     'ok', ('mac', 'type', 'port'), [
+         ('00:00:5e:00:53:01', 'static', None),
+         ('00:00:5e:00:53:02', 'static', None),
+         ('00:00:5e:00:53:03', 'static', None),
+         ('00:00:5e:00:53:04', 'dynamic', 'ae0.1'),
+         ('00:00:5e:00:53:05', 'dynamic', 'ae0.1'),
+     ]),
+    ('ex4200-24t', 'stp_port', 'non_els_stp_ports', 'show spanning-tree interface', 'stp-ports.out',
+     'ok', ('instance', 'port', 'role', 'state', 'cost'), [
+         ('0', 'et-0/0/3', 'root', 'forwarding', 1000),
+         ('0', 'xe-0/0/9:0', 'alternate', 'blocking', 1000),
+     ]),
 ])
-def test_legacy_vlan_without_tag_or_with_comma_continuation_is_unparsed(monkeypatch, output, names):
-    command = 'show vlans | no-more'
-    result, _ = read_switch(monkeypatch, 'ex4200-24t', 'vlan', ('non_els_srx_vlans',), {command: (0, output)})
-    assert (result['status'], result['error_code']) == ('incomplete', 'source_limit')
-    assert [row['name'] for row in result['records']] == names
-    assert result['unparsed'] and not result['coverage']['complete']
+def test_vendor_captures(monkeypatch, model, table, query, command, name, status, fields, expected):
+    command += ' | no-more'
+    result, calls = read_switch(monkeypatch, model, table, (query,), {command: (0, (FIXTURES / name).read_text())})
+    assert result['status'] == status, result
+    assert not result['coverage']['complete'] if status == 'incomplete' else result['coverage']['complete']
+    assert calls == [VERSION, command]
+    assert [tuple(row[field] for field in fields) for row in result['records']] == expected
+    if name == 'ex-vlans.out':
+        assert result['records'][1]['ports'] == ['xe-0/0/0.0', 'xe-0/0/3.0', 'xe-0/0/20.0', 'xe-0/0/22.0']
 
 
 def test_switch_model_pattern_covers_only_documented_variants():
@@ -243,7 +230,6 @@ def test_switch_model_pattern_covers_only_documented_variants():
         assert not junos_non_els.matches_identity('non_els_srx_mac', {'model': model})
 
 
-@pytest.mark.usefixtures('qualified_sources')
 def test_positive_mac_count_without_rows_is_not_empty(monkeypatch):
     model, table, query, command, output, _ = CASES[1]
     result, calls = read_switch(monkeypatch, model, table, (query,), {command: (0, output.splitlines()[0])})
@@ -251,12 +237,41 @@ def test_positive_mac_count_without_rows_is_not_empty(monkeypatch):
     assert not result['records'] and calls == [VERSION, command]
 
 
-@pytest.mark.usefixtures('qualified_sources')
 def test_invalid_vlan_continuation_keeps_a_gap(monkeypatch):
     model, table, query, command, output, _ = CASES[0]
     result, calls = read_switch(monkeypatch, model, table, (query,), {
-        command: (0, output + '    error: output truncated\n'),
+        command: (0, output + '    error: output truncated\n    ge-0/0/3.0\n'),
     })
     assert (result['status'], result.get('error_code')) == ('incomplete', 'source_limit')
     assert [row['name'] for row in result['records']] == ['branch']
-    assert result['unparsed'] and calls == [VERSION, command]
+    assert [item['text'].strip() for item in result['unparsed']] == ['error: output truncated', 'ge-0/0/3.0']
+    assert calls == [VERSION, command]
+
+
+def test_bridge_vlans_keep_same_named_domains_distinct(monkeypatch):
+    model, table, query, command, output, _ = CASES[2]
+    result, _ = read_switch(monkeypatch, model, table, (query,), {
+        command: (0, output + output.replace('default-switch', 'customer-switch')),
+    })
+    assert result['status'] == 'ok'
+    assert [(row['routing_instance'], row['name']) for row in result['records']] == [
+        ('default-switch', 'customer1'), ('customer-switch', 'customer1')]
+
+
+def test_srx_mac_keeps_normalized_types_compatible(monkeypatch):
+    model, table, query, command, output, _ = CASES[1]
+    output = output.replace('2 entries', '4 entries') + (
+        'branch 00:00:5e:00:53:03 Persistent - ge-0/0/2.0\n'
+        'branch 00:00:5e:00:53:04 Replicated - ge-0/0/3.0\n')
+    result, _ = read_switch(monkeypatch, model, table, (query,), {command: (0, output)})
+    assert result['status'] == 'ok'
+    assert [row['type'] for row in result['records']] == ['dynamic', 'static', None]
+
+
+def test_mx_mac_flags_classify_whole_tokens(monkeypatch):
+    model, table, query, command, _, _ = CASES[3]
+    output = (FIXTURES / 'mx-mac.out').read_text().replace('S,NM     NULL', 'SE       NULL', 1)
+    result, _ = read_switch(monkeypatch, model, table, (query,), {command: (0, output)})
+    assert result['status'] == 'ok'
+    assert [(row['type'], row['port']) for row in result['records']] == [
+        (None, None), ('static', None), ('static', None), ('dynamic', 'ae0.1'), ('dynamic', 'ae0.1')]

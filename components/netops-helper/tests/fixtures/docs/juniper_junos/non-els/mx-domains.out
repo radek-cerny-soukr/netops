@@ -1,0 +1,9 @@
+Routing instance: default-switch
+ Bridge domain: customer1
+ State: Active
+ Bridge VLAN ID: NA
+ Interfaces:
+   ge-2/0/0.0
+   ge-2/0/1.0
+   ge-2/0/2.0
+ Total MAC count: 3

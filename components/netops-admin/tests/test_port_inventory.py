@@ -35,6 +35,11 @@ AGGREGATED = (
     "configure vlan users add ports 1-11,14-16 untagged\n"
 )
 LAG_REFUSAL = "VLAN membership changes on link aggregation ports are unsupported"
+# 1.0.16: VLAN membership of a LAG changes through its master port; a master without any VLAN has no native VLAN
+LAG_MEMBER_REFUSAL = ("VLAN membership of a link aggregation changes only through its master port; the other ports"
+                      " follow the master")
+NATIVE_REFUSAL = ("the port must have exactly one known native VLAN, or tagged VLANs only, before and after the"
+                  " change")
 
 
 def plan(snapshot, table, key, changes, ports=None):
@@ -85,12 +90,14 @@ def test_port_the_switch_does_not_list_is_refused(table, changes):
         plan(FACTORY, table, "13", changes, TWELVE)
 
 
-@pytest.mark.parametrize("key", ["12", "13"])
+@pytest.mark.parametrize("key,reason", [("12", NATIVE_REFUSAL), ("13", LAG_MEMBER_REFUSAL)])
 @pytest.mark.parametrize("ports", [None, [str(number) for number in range(1, 17)]])
-def test_aggregated_port_is_refused_as_link_aggregation(key, ports):
+def test_aggregated_port_is_refused_as_link_aggregation(key, reason, ports):
     with pytest.raises(Rejected) as refused:
         plan(AGGREGATED, "vlan-membership", key, {"tagged": ["users"]}, ports)
-    assert refused.value.reasons == [LAG_REFUSAL]
+    if ports is None and key == "12":
+        reason = "object '12' does not exist"
+    assert refused.value.reasons == [reason]
 
 
 def test_listed_port_without_a_native_vlan_in_an_explicit_configuration_is_refused():
@@ -347,8 +354,7 @@ def test_safeguard_returns_a_factory_port_to_the_default_vlan(tmp_path, key, cha
 
 
 @pytest.mark.parametrize("key, table, changes, reason", [
-    ("12", "vlan-membership", {"tagged": ["guest"]}, LAG_REFUSAL),
-    ("13", "vlan-membership", {"tagged": ["guest"]}, LAG_REFUSAL),
+    ("13", "vlan-membership", {"tagged": ["guest"]}, LAG_MEMBER_REFUSAL),
     ("17", "vlan-membership", {"tagged": ["guest"]}, "port 17 is not reported by the switch"),
     ("17", "ports", {"display-string": "desk"}, "port 17 is not reported by the switch"),
 ])
@@ -357,4 +363,13 @@ def test_preview_refuses_aggregated_and_unlisted_ports(tmp_path, key, table, cha
     runtime = switch_runtime(tmp_path, target)
     result = execute.preview(runtime, "sw", request(table, key, changes))
     assert (result["result"], result["reasons"]) == ("rejected", [reason])
+    assert not target.applied_blocks
+
+
+def test_preview_of_the_lag_master_plans_the_whole_group(tmp_path):
+    # 1.0.16: the VLANs of a LAG change through its master port; the readback checks the other members
+    target = Aggregated()
+    runtime = switch_runtime(tmp_path, target)
+    result = execute.preview(runtime, "sw", request("vlan-membership", "12", {"tagged": ["guest"]}))
+    assert result["result"] == "ready", result
     assert not target.applied_blocks

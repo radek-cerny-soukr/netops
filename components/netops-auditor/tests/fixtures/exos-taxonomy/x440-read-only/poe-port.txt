@@ -1,0 +1,4 @@
+Port 5
+
+Configured Admin State: enabled
+Detection             : 802.3af-only

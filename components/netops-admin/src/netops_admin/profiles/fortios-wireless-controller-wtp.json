@@ -1,0 +1,52 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "8.0.2 build0251"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "undo_ops": [
+    "update"
+  ],
+  "measured": false,
+  "table": "wireless-controller wtp",
+  "key_pattern": "^[A-Z0-9]{12,17}$",
+  "attributes": {
+    "admin": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(enable|disable|discovered)$",
+      "unset": false,
+      "update": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "name": {
+      "type": "text",
+      "max_length": 35,
+      "pattern": "^[A-Za-z0-9_.-]{1,35}$",
+      "unset": true,
+      "update": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "wtp-profile": {
+      "type": "text",
+      "max_length": 35,
+      "pattern": "^[A-Za-z0-9_.-]{1,35}$",
+      "unset": false,
+      "update": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "rollback_evidence": "Restore the prior authorization, name and profile with scoped configuration readback."
+}

@@ -34,10 +34,18 @@ USM = {"user": "usm-reader", "auth_protocol": "sha256", "auth_key": "fixture-aut
 KINDS = {CREDENTIAL: "password", SNMP_CREDENTIAL: "snmpv3-authpriv"}
 CANONICAL_PLATFORMS = {"fortinet": "fortios", "extreme_exos": "exos"}
 HOST_KEY_PIN = fingerprint_of(b64encode(b"policy-parity-host-key").decode("ascii"))
+FABRIC_HOST_BLOB = b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + bytes(range(32))).decode("ascii")
 
 REPRESENTATIVE_SLOT_VALUES = {
+    "fabric_engine_port": "1/1",
+    "fabric_engine_vlan": "20",
+    "fabric_engine_mlt": "1",
+    "fabric_engine_vrf": "MgmtRouter",
+    "fabric_engine_account": "reader",
+    "fabric_engine_syslog_host": "1",
     "acl_policy": "acl-example",
     "nxos_acl_name": "acl-example",
+    "nxos_image_name": "nxos.10.5.3.bin",
     "ipv4_neighbor": "192.0.2.20",
     "ipv6_neighbor": "2001:db8::1",
     "ip_literal": "192.0.2.20",
@@ -214,6 +222,8 @@ def encode_envelope(device: dict[str, object], section: dict[str, object]) -> st
     }
     if section.get("snmp_credential") is not None:
         envelope["snmp_usm"] = dict(USM)
+    if "host_key" in device:
+        envelope["host_key"] = device["host_key"]
     raw = json.dumps(envelope, separators=(",", ":")).encode("utf-8")
     return urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
@@ -353,6 +363,8 @@ class PolicyParityTests(unittest.TestCase):
             "fortios": "fortinet",
             "extreme_exos": "extreme_exos",
             "extreme_switch_engine": "extreme_exos",
+            "fabric_engine": "fabric_engine",
+            "voss": "fabric_engine",
             "cisco_ios": "cisco_ios",
             "cisco_xe": "cisco_xe",
             "cisco_nxos": "cisco_nxos",
@@ -364,16 +376,17 @@ class PolicyParityTests(unittest.TestCase):
         }
         expected_counts = {
             "linux": 17,
-            "fortinet": 136,
-            "extreme_exos": 116,
-            "cisco_ios": 137,
-            "cisco_xe": 163,
-            "cisco_nxos": 156,
-            "arista_eos": 135,
-            "juniper_junos": 88,
-            "juniper_junos_els": 96,
+            "fortinet": 158,
+            "extreme_exos": 119,
+            "fabric_engine": 97,
+            "cisco_ios": 151,
+            "cisco_xe": 178,
+            "cisco_nxos": 172,
+            "arista_eos": 138,
+            "juniper_junos": 93,
+            "juniper_junos_els": 99,
             "ruckus_unleashed": 24,
-            "fortiadc": 41,
+            "fortiadc": 43,
         }
         self.assertEqual(read_policy.PLATFORM_MAP, expected_aliases)
         self.assertEqual(
@@ -383,7 +396,6 @@ class PolicyParityTests(unittest.TestCase):
             },
             expected_counts,
         )
-        self.assertEqual(sum(expected_counts.values()), 1109)
         expected_names = {
             platform: frozenset(queries)
             for platform, queries in read_policy.READ_QUERIES.items()
@@ -480,6 +492,15 @@ class PolicyParityTests(unittest.TestCase):
                         policy["device_types"] = [query.group]
                     if query_name == "interface_firewall_filter":
                         inventory["config_access"] = ["read"]
+                    if platform == "fabric_engine":
+                        device.update(host_key=f"ssh-ed25519 {FABRIC_HOST_BLOB}",
+                                      host_key_fingerprint=fingerprint_of(FABRIC_HOST_BLOB))
+                        policy["sftp_roots"] = []
+                        policy.pop("snmp_credential", None)
+                        from netops_helper.query_catalog.fabric_engine import PRIVILEGED_QUERIES
+
+                        if query_name in PRIVILEGED_QUERIES:
+                            policy.update(account_role="admin-bounded", role_boundary="catalogue")
 
                     entries, digest = loaded(device)
                     section = helper_inventory.section(entries[0], KINDS)
@@ -537,7 +558,7 @@ class PolicyParityTests(unittest.TestCase):
                     )
                     exercised += 1
 
-        self.assertEqual(exercised, 413)
+        self.assertEqual(exercised, 459)
 
     def test_typed_query_rejections_have_proxy_render_parity(self) -> None:
         cases = (

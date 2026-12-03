@@ -1,0 +1,5 @@
+
+Port     Config    Operator     Priority  Detection                   Classification  Fast  Label
+                   Limit
+------   --------  -----------  --------  --------------------------  --------------  ----  --------------
+2        Enabled   15400 mW     High      802.3af-only                802.3at                             

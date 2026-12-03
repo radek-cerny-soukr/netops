@@ -22,7 +22,7 @@ import ipaddress
 import json
 import re
 
-from netops_admin import endpoint_neighbors, eos, eos_acl, eos_bgp, eos_clear, eos_dhcp, eos_l2, eos_l3, eos_routing, eos_services, oneshot
+from netops_admin import endpoint_neighbors, eos, eos_acl, eos_bgp, eos_clear, eos_dhcp, eos_identity, eos_l2, eos_l3, eos_routing, eos_services, oneshot
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
 
@@ -94,6 +94,16 @@ def _json(text: str, what: str) -> dict:
 ACCOUNT_LINES = ("username ", "enable ", "aaa ", "no aaa ")
 
 
+class AccountFingerprint(str):
+    """Keep the original EOS digest available to verify a 1.0.15 enrollment."""
+
+    def __new__(cls, digest, legacy, firmware):
+        value = super().__new__(cls, digest)
+        value.legacy = legacy
+        value.firmware = firmware
+        return value
+
+
 def accounts_check(access, device, snapshot_text) -> str:
     snapshot = eos.load(snapshot_text, None)
     present = sorted({line.split()[1] for line in snapshot.lines
@@ -102,13 +112,31 @@ def accounts_check(access, device, snapshot_text) -> str:
         raise Rejected(["the switch accounts differ from the expected list (%d present, %d expected)"
                         % (len(present), len(device.accounts))])
     lines = sorted(line for line in snapshot.lines if line.startswith(ACCOUNT_LINES))
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    legacy = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    roles = sorted((block.header, *block.children) for block in snapshot.blocks if block.header.startswith("role "))
+    digest = hashlib.sha256(json.dumps([lines, roles], separators=(",", ":")).encode()).hexdigest() if roles else legacy
+    return AccountFingerprint(digest, legacy, snapshot.firmware)
 
 
 def sessions(access) -> dict:
-    data = _json(access.query(QUERY_SESSIONS), "configuration session")
-    if not isinstance(data.get("sessions"), dict):
-        raise Rejected(["the configuration session list is not readable"])
+    text = access.query(QUERY_SESSIONS)
+    try:
+        data = _json(text, "configuration session")
+    except Rejected as exc:
+        raise Rejected(exc.reasons, reason_codes=["config_session_unreadable"]) from None
+    rows = data.get("sessions")
+    timer = data.get("commitTimerSessionName")
+    if (not isinstance(rows, dict)
+            or timer is not None and (not isinstance(timer, str) or timer not in rows)
+            or any(not isinstance(row, dict) or row.get("state") not in ("pending", "committed", "aborted")
+                   for row in rows.values())
+            or timer is not None and rows[timer]["state"] != "committed"):
+        raise Rejected(["the configuration session list is not readable"],
+                       reason_codes=["config_session_unreadable"])
+    # EOS reports a timed commit as committed. The timer field distinguishes it
+    # from a completed commit retained in the detailed session list.
+    if timer is not None:
+        rows[timer]["state"] = "timer_active"
     return data
 
 
@@ -427,6 +455,10 @@ def port_neighbor_ages(answers, key):
 def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_vlans=()) -> list:
     """Run prechecks for a new change or the trusted undo path of execute. pending_vlans are VLANs an earlier step
     of the same profile batch creates (the VLAN checks of this step then need no VLAN on the switch yet)."""
+    if plan["table"] in eos_identity.TABLES:
+        eos_identity.fresh_logins(access)
+        plan["prechecks"].append("verified fresh writer and check SSH logins")
+        return []
     key, table = plan["key"], plan["table"]
     if table == eos_bgp.TABLE:
         return _bgp_plan_prechecks(access, device, plan, snapshot_text)
@@ -442,6 +474,8 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_v
         return l3_plan_prechecks(access, device, plan, snapshot_text, undo=undo)
     if table in eos_services.TABLES:
         return []
+    if table in eos.E21_TABLES:
+        return e21_plan_prechecks(access, device, plan, snapshot_text, undo=undo)
     if table == eos.VLAN_TABLE:
         return _vlan_plan_prechecks(access, plan)
     if table not in ("interface", "vlan-membership", eos.BOUNCE_TABLE, eos.POE_TABLE):
@@ -592,11 +626,7 @@ def ports(access, table: str):
 
 def leftovers(access) -> list:
     data = sessions(access)
-    names = {name for name in data["sessions"] if name.startswith(eos.SESSION_PREFIX)}
-    timer = data.get("commitTimerSessionName")
-    if timer and str(timer).startswith(eos.SESSION_PREFIX):
-        names.add(str(timer))
-    return sorted(names)
+    return sorted(name for name in data["sessions"] if name.startswith(eos.SESSION_PREFIX))
 
 
 def _timer(seconds: int) -> str:
@@ -611,8 +641,7 @@ def install_safeguard(access, record, plan, device, spec) -> list:
     problems = []
     item = data["sessions"].get(label) or {}
     expire = data.get("commitTimerExpireTime")
-    if data.get("commitTimerSessionName") != label or item.get("state") != "committed" \
-            or not isinstance(expire, (int, float)):
+    if item.get("state") != "timer_active" or not isinstance(expire, (int, float)):
         problems.append("safeguard session is missing, not committed or has no pending commit timer")
     else:
         planned = datetime.datetime.strptime(record["safeguard"]["fire_at"], "%Y-%m-%d %H:%M:%S")
@@ -638,7 +667,7 @@ def discard_routing_session(access, record, spec):
     label = safeguard_label(record["change_id"])
     data = sessions(access)
     item = data["sessions"].get(label)
-    if data.get("commitTimerSessionName") == label or (item and item.get("state") == "pending"):
+    if item and item["state"] in ("pending", "timer_active"):
         access.apply([f"configure session {label} abort"], spec)
     return safeguard_absent(access, record)
 
@@ -647,11 +676,11 @@ def _cleanup_lines(data, label) -> list:
     """Lines that end the own safeguard session: confirm a pending timer, abort an uncommitted session, then delete
     the record of the committed session (EOS keeps one completed session)."""
     item = data["sessions"].get(label)
-    if data.get("commitTimerSessionName") == label:
-        return ["configure session %s commit" % label, "no configure session %s" % label]
     if item is None:
         return []
-    if item.get("state") == "pending":
+    if item["state"] == "timer_active":
+        return ["configure session %s commit" % label, "no configure session %s" % label]
+    if item["state"] == "pending":
         return ["configure session %s abort" % label]
     return ["no configure session %s" % label]
 
@@ -673,7 +702,7 @@ def safeguard_absent(access, record) -> bool:
         data = sessions(access)
     except Exception:
         return False
-    return label not in data["sessions"] and data.get("commitTimerSessionName") != label
+    return label not in data["sessions"]
 
 
 remove_remaining = remove_safeguard
@@ -684,7 +713,7 @@ def safeguard_disarmed(access, record) -> bool:
         data = sessions(access)
     except Exception:
         return False
-    return data.get("commitTimerSessionName") != safeguard_label(record["change_id"])
+    return data["sessions"].get(safeguard_label(record["change_id"]), {}).get("state") != "timer_active"
 
 
 def log_lines(access, label) -> list:
@@ -693,14 +722,15 @@ def log_lines(access, label) -> list:
 
 
 def cycle_timer_pending(access, record) -> bool:
-    return sessions(access).get("commitTimerSessionName") == safeguard_label(record["change_id"])
+    label = safeguard_label(record["change_id"])
+    return sessions(access)["sessions"].get(label, {}).get("state") == "timer_active"
 
 
 def clean_confirmed_cycle(access, record, spec):
     label = safeguard_label(record["change_id"])
     try:
         data = sessions(access)
-        if data.get("commitTimerSessionName") == label:
+        if data["sessions"].get(label, {}).get("state") == "timer_active":
             return False
         if label in data["sessions"]:
             access.apply(["no configure session %s" % label], spec)
@@ -734,6 +764,8 @@ def persist(access, spec) -> bool:
 
 
 def observe(access, plan, *, before=False):
+    if plan["table"] in eos_identity.TABLES:
+        return eos_identity.observe(access, plan)
     key = plan["key"]
     if plan["table"] == eos_bgp.TABLE:
         _, peer = eos_bgp.target(key)
@@ -763,6 +795,8 @@ def observe(access, plan, *, before=False):
         return observe_l3(access, plan)
     if plan["table"] in eos_services.TABLES:
         return eos_services.observe(access, plan["table"], key)
+    if plan["table"] in eos.E21_TABLES:
+        return observe_e21(access, plan)
     if plan["table"] == eos.VLAN_TABLE:
         return eos.vlan_state(access.check_query("show vlan id %s" % key), key)
     if plan["table"] == "vlan-membership":
@@ -2173,3 +2207,165 @@ def _clear_prechecks(access, device, table, target, before, snapshot_text="") ->
         _clear_port(access, device, snapshot, guarded, port, neighbors)
     return ["scope: %s; no protected object, no uplink or management path"
             % (", ".join(sorted(ports) + ["Vlan" + vlan for vlan in sorted(svis)]) or target.key)]
+
+
+# ---- E21 (1.0.16): management, access and forwarding profiles ----
+
+def _e21_route_egress(access, vrf, peer):
+    """Read egress interfaces for the SSH peer. An empty set is a verified absence of a route."""
+    protocol = "ip" if peer.version == 4 else "ipv6"
+    command = "show %s route vrf %s %s | json" % (protocol, vrf, peer)
+    data = _l2_json(_l2_read(access, command), command)
+    try:
+        routes = data["vrfs"][vrf]["routes"]
+        if not isinstance(routes, dict):
+            raise ValueError
+        if not routes:
+            return set()
+        (prefix, route), = routes.items()
+        hops = route["vias"]
+        if (peer not in ipaddress.ip_network(prefix) or route["routeAction"] != "forward"
+                or not isinstance(hops, list) or not hops):
+            raise ValueError
+        egress = {hop["interface"] for hop in hops}
+        if not all(isinstance(interface, str) and interface for interface in egress):
+            raise ValueError
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise _l2_unreadable(command) from None
+    return egress
+
+
+def _e21_routed_management(access, snapshot, name):
+    """Refuse a routed interface that holds the subnet of an SSH peer or is the egress interface of the live route to
+    an SSH peer (writer and check account) in its VRF; a path that cannot be determined refuses the write."""
+    vrf, _configured, addresses = _interface_addressing(snapshot.interface_lines(name))
+    sessions = _ssh_sources_by_account(access)
+    peers = set().union(*sessions.values())
+    if not sessions[access.credential.login] or not re.fullmatch(r"[A-Za-z0-9_.-]+", vrf) or vrf.casefold() == "all":
+        raise eos.unreadable("SSH management path of %s" % name)
+    ssh_vrfs = None
+    checked_vrfs = set()
+    for peer in sorted(peers, key=lambda item: (item.version, int(item))):
+        if any(peer.version == address.version and peer in address.network for address in addresses):
+            raise Rejected(["%s holds the subnet of the SSH peer %s" % (name, peer)],
+                           reason_codes=["port_management_interface"])
+        route_vrf = vrf
+        egress = _e21_route_egress(access, vrf, peer)
+        if not egress:
+            if ssh_vrfs is None:
+                try:
+                    ssh_vrfs = _ssh_vrfs(access, vrfs=snapshot_vrfs(snapshot))
+                except Rejected:
+                    ssh_vrfs = set()
+            if len(ssh_vrfs) == 1 and vrf not in ssh_vrfs:
+                route_vrf, = ssh_vrfs
+                if re.fullmatch(r"[A-Za-z0-9_.-]+", route_vrf) and route_vrf.casefold() != "all":
+                    egress = _e21_route_egress(access, route_vrf, peer)
+                    if any(port not in snapshot.interfaces
+                           or _interface_addressing(snapshot.interface_lines(port))[0] != route_vrf
+                           for port in egress):
+                        egress = set()
+            if not egress:
+                raise Rejected(["VRF %s has no route to the SSH peer %s: the return path of the SSH session is not "
+                                "proven" % (vrf, peer)], reason_codes=["eos_l2_readback_unreadable"])
+        if name in egress:
+            raise Rejected(["the route to the SSH peer %s in VRF %s leaves through %s" % (peer, route_vrf, name)],
+                           reason_codes=["port_management_interface"])
+        checked_vrfs.add(route_vrf)
+    return sorted(str(peer) for peer in peers), sorted(checked_vrfs)
+
+
+def _e21_mgmt_vlans(access, device, snapshot, name):
+    """Refuse a port that carries the SSH management path: the VLANs of a switchport (management, protected or policy
+    VLAN, or an SVI of the SSH path) or, for a routed interface, the live route to the SSH peers."""
+    lines = snapshot.interface_lines(name)
+    if any(eos.ROUTED.match(line) for line in lines):
+        peers, vrfs = _e21_routed_management(access, snapshot, name)
+        return "routes to the SSH peers %s in VRF %s do not leave through %s" % (
+            ", ".join(peers), ", ".join(vrfs), name)
+    membership = snapshot._entry("vlan-membership", name, snapshot.interfaces[name]).attributes
+    candidates = {str(number) for number in (device.audit_policy or {}).get("management_vlans", ())}
+    candidates |= {str(item) for item in device.protected.get("vlan", ())}
+    candidates |= {item[4:] for item in snapshot.interfaces if item.startswith("Vlan")}
+    if membership.get("mode", eos.DEFAULT_MODE) == eos.DEFAULT_MODE:
+        carried = {str(membership.get("access-vlan", eos.DEFAULT_VLAN))}
+    else:
+        allowed = eos.vlan_numbers(membership.get("allowed-vlans", "all"))
+        carried = {vlan for vlan in candidates if vlan.isdecimal() and int(vlan) in allowed}
+        carried.add(str(membership.get("native-vlan", eos.DEFAULT_VLAN)))
+    for vlan in sorted(carried, key=int):
+        _l2_mgmt_vlan(access, device, snapshot, vlan)
+    return "%s carries no management, protected or SSH path VLAN" % name
+
+
+UNDO_INTERVENTION = "the return needs manual intervention: "
+
+
+def e21_plan_prechecks(access, device, plan, snapshot_text, *, undo=False) -> list:
+    """Live checks of the current impact. An approved undo skips only the new endpoint_impact (engine prechecks),
+    never these checks: an undo that would restore a risky state (a mirror destination that has an endpoint now, a
+    shutdown of a port that carries the management path now) is refused and needs manual intervention."""
+    try:
+        _e21_live_prechecks(access, device, plan, snapshot_text)
+    except Rejected as exc:
+        if not undo:
+            raise
+        raise Rejected([UNDO_INTERVENTION + reason for reason in exc.reasons],
+                       reason_codes=exc.reason_codes, reason_details=exc.reason_details) from None
+    return []
+
+
+def _e21_live_prechecks(access, device, plan, snapshot_text):
+    from netops_admin import eos_access_profiles as access_profiles, eos_forwarding_profiles as forwarding
+    table, key = plan["table"], plan["key"]
+    before, after = plan["predicted"]["before"], plan["predicted"]["after"]
+    snapshot = eos.load(snapshot_text, None)
+    if table == access_profiles.MONITOR:
+        destination = access_profiles.mirror_destination(before, after)
+        if destination:
+            # a mirror destination stops forwarding its own traffic: no endpoint, no management VLAN on it
+            _e21_mgmt_vlans(access, device, snapshot, destination)
+            _l2_no_endpoints(access, destination, _l2_lldp_ports(access))
+            plan["prechecks"].append("mirror destination %s has no LLDP neighbor, no learned MAC address and no "
+                                     "management VLAN" % destination)
+    elif table == access_profiles.POE and after:
+        state = poe_answer(access, key)
+        plan["prechecks"].append("port %s has PoE: PSE %s, %s" % (key, state["configured"], state["state"]))
+    elif table == access_profiles.STORM:
+        command = "show storm-control"
+        status, text = _l2_read(access, command, status=True)
+        if status and re.search(r"^[ \t]*% Unavailable command \(not supported on this hardware platform\)"
+                                r"(?: at line 1)?[ \t]*$", text, re.MULTILINE):
+            raise Rejected(["the switch reports that storm control is not supported on its hardware"],
+                           reason_codes=["platform_unsupported"])
+        if status or re.search(r"^[ \t]*% ", text, re.MULTILINE):
+            raise _l2_unreadable(command)
+    elif table == forwarding.UPLINK and forwarding.cuts_traffic(before, after):
+        carrier = forwarding.carried_interface(snapshot, key)
+        if carrier not in snapshot.interfaces:
+            raise eos.unreadable("port-channel %s of %s" % (carrier, key))
+        checked = _e21_mgmt_vlans(access, device, snapshot, carrier)
+        plan["prechecks"].append("%s does not carry the SSH management path (%s)" % (key, checked))
+
+
+def observe_e21(access, plan):
+    from netops_admin import eos_access_profiles as access_profiles, eos_forwarding_profiles as forwarding
+    table, key = plan["table"], plan["key"]
+    if table == forwarding.VRF:
+        command = "show vrf | json"
+        data = _l3_json(access, command)
+        if not isinstance(data.get("vrfs"), dict):
+            raise _l3_unreadable(command)
+        return {} if key in data["vrfs"] else None
+    if table == forwarding.UPLINK:
+        row = eos.description_row(access.check_query("show interfaces %s description" % key), key)
+        status = eos.status_row(access.check_query("show interfaces %s status" % key), key)
+        if row is None or status is None:
+            return None
+        state = {"description": row["description"]} if row["description"] else {}
+        if status == "disabled":
+            state["admin-state"] = "disabled"
+        return state
+    if table == access_profiles.POE:
+        poe_answer(access, key)
+    return eos.e21_module(table).observe(access, eos, table, key)

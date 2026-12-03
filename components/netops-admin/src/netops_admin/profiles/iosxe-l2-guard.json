@@ -1,0 +1,85 @@
+{
+  "platform": "iosxe",
+  "table": "l2-guard",
+  "versions": [
+    "17.18.2"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^(?:Ethernet|FastEthernet|GigabitEthernet|TwoGigabitEthernet|FiveGigabitEthernet|TenGigabitEthernet|TwentyFiveGigE|FortyGigabitEthernet|HundredGigE)[0-9]{1,2}(?:/[0-9]{1,3}){1,2}$",
+  "protected_keys": [],
+  "attributes": {
+    "edge": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^(?:enabled|disabled)$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "bpdu-guard": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^(?:enable|disable)$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "stp-guard": {
+      "type": "text",
+      "max_length": 4,
+      "pattern": "^(?:root|loop)$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "udld": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(?:enable|aggressive|disable)$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "broadcast": {
+      "type": "text",
+      "max_length": 13,
+      "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,2})?(?: [0-9]{1,3}(?:\\.[0-9]{1,2})?)?$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "multicast": {
+      "type": "text",
+      "max_length": 13,
+      "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,2})?(?: [0-9]{1,3}(?:\\.[0-9]{1,2})?)?$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "unicast": {
+      "type": "text",
+      "max_length": 13,
+      "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,2})?(?: [0-9]{1,3}(?:\\.[0-9]{1,2})?)?$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Owns the listed port STP, storm-control percentages and UDLD settings. Admin arms the IOS configuration revert timer before writing and compares a full running configuration against the prediction plus a scoped read using the separate check credential. A failed write or readback leaves the safeguard in charge of verifying the return. Undo restores the previous configured attributes. Live firmware and hardware coverage has yet to be recorded.",
+  "measured": false
+}

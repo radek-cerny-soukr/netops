@@ -1,0 +1,65 @@
+Total number of netstack tcp sockets: 6
+Active connections (including servers)
+        Protocol State/       Recv-Q/   Local Address(port)/
+                 Context      Send-Q    Remote Address(port)
+[host]: tcp(4/6) LISTEN       0         *(22)
+                 Wildcard     0         *(*)
+
+[host]: tcp      LISTEN       0         *(161)
+                 Wildcard     0         *(*)
+
+[host]: tcp(4/6) LISTEN       0         *(161)
+                 Wildcard     0         *(*)
+
+[host]: tcp      LISTEN       0         127.0.0.1(9876)
+                 management   0         *(*)
+
+[host]: tcp      ESTABLISHED  0         192.0.2.55(22)
+                 management   0         192.0.2.40(36548)
+
+[host]: tcp      ESTABLISHED  0         192.0.2.55(22)
+                 management   0         192.0.2.40(36554)
+
+
+Kernel Socket Connection:
+State      Recv-Q Send-Q Local Address:Port               Peer Address:Port
+
+LISTEN     0      50           *:20074                    *:*
+
+LISTEN     0      128          *:111                      *:*
+
+LISTEN     0      32     *%veobc:9075                     *:*
+
+LISTEN     0      64     127.1.2.1:21                       *:*
+
+LISTEN     0      128    127.1.2.1:22                       *:*
+
+LISTEN     0      50           *:27000                    *:*
+
+LISTEN     0      128    127.0.0.1:7581                     *:*
+
+LISTEN     0      128          *:32765                    *:*
+
+LISTEN     0      128          *:32767                    *:*
+
+LISTEN     0      64     127.1.2.1:512                      *:*
+
+LISTEN     0      64           *:32768                    *:*
+
+LISTEN     0      64     127.1.2.1:513                      *:*
+
+LISTEN     0      64           *:2049                     *:*
+
+LISTEN     0      64     127.1.2.1:514                      *:*
+
+LISTEN     0      128    127.1.254.27:1922                     *:*
+
+LISTEN     0      128    127.1.1.254:1922                     *:*
+
+LISTEN     0      7        ::ffff:127.1.1.27:21                      :::*
+
+LISTEN     0      7        ::ffff:127.1.1.27:512                     :::*
+
+LISTEN     0      7        ::ffff:127.1.1.27:513                     :::*
+
+LISTEN     0      7        ::ffff:127.1.1.27:514                     :::*

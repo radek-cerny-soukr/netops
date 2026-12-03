@@ -1,0 +1,25 @@
+AccessPolicyEnable: on
+
+Id: 10
+Name: allow-example
+PolicyEnable: true
+Mode: allow
+Service: ssh
+Precedence: 1
+NetAddrType: ipv4
+NetAddr: 192.0.2.0
+NetMask: 255.255.255.0
+TrustedHostAddr: 0.0.0.0
+TrustedHostUserName: none
+
+Id: 12
+Name: deny-example
+PolicyEnable: true
+Mode: deny
+Service: ssh
+Precedence: 2
+NetAddrType: any
+NetAddr: N/A
+NetMask: N/A
+TrustedHostAddr: N/A
+TrustedHostUserName: none

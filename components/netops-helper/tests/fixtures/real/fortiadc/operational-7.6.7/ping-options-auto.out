@@ -1,0 +1,12 @@
+Ping Options:
+	Repeat Count: 5
+	Data Size: 56
+	Timeout: 2
+	Interval: 1
+	TTL: 64
+	TOS: 0
+	DF bit: unset
+	Source Address: auto
+	Pattern:
+	Pattern Size in Bytes: 0
+	Validate Reply: no

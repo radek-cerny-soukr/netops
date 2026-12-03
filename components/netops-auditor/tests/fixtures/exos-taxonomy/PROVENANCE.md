@@ -1,5 +1,33 @@
 # ExtremeXOS taxonomy fixture provenance
 
+The operator-intent rule fixtures are copies or projections of prior anonymized captures.
+Trailing terminal padding is removed.
+
+- `exos.mgmt.unsaved-configuration` uses `vm-dirty.out` and `vm-switch.out` from the Helper's
+  `tests/fixtures/real/exos/switch-config-20261118`. The switch projection omits the firmware
+  fields. The negative `.conf` fixture supplies the selected filename from `show switch`.
+  The test supplies an empty comparison reply based on the recorded EXOS-VM run of
+  `show configuration difference primary context 0` with matching configurations. Its exit
+  status was zero and stdout was empty. This also shows that saved-file headers and timestamps
+  did not create an unconditional diff on that build. A physical X440-G2 later returned the
+  same empty success reply through an EXOS read-only account.
+  The incomplete case cuts the captured difference before its first hunk. The rc-zero errors
+  on stderr are derived transport replays.
+  [Original Helper provenance](../../../../netops-helper/tests/fixtures/real/exos/switch-config-20261118/PROVENANCE.md)
+- `exos.ports.poe-admin-state` uses `x435__52-ip-detail-dis.out` and
+  `x435__25-ip-info-detail-pre.out` from the Admin's `tests/fixtures/exos_port_poe`.
+  Those captures and the X440-G2 `x440__25-ip-info-detail-pre.out` end in `Detection`.
+  The indented replay adds spaces to the field lines. The incomplete case cuts the
+  disabled answer before `Detection`. The [X440-G2 read-only replay](x440-read-only/PROVENANCE.md)
+  also captures an enabled port that Auditor measured directly.
+- `exos.l2.lag-membership` uses the Admin's `tests/fixtures/exos_switch_aggregation`
+  `x440-sharing-one__config.out` and `x440-sharing-two__config.out`. Tests combine those VLAN
+  module readbacks with the running export from `test_multiplatform_collect.py`.
+  The incomplete case ends at the VLAN module heading. The Admin's
+  `tests/fixtures/exos_default_http/*__module-order.txt` captures the immediate
+  `vlan` → `mcmgr` order on the EXOS-VM, X435 and X440-G2 builds listed in the
+  [channel notes](../../../docs/channels.md).
+
 `cfgmgr-detail.conf` keeps the module header and CLI idle-timer lines from
 `show configuration detail cfgmgr`. X435-8P-4S, X440G2-12p-10G4 and
 EXOS-VM all returned these lines on the releases listed in the [channel notes](../../../docs/channels.md).

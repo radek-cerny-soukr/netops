@@ -1,0 +1,22 @@
+{
+  "platform": "ios",
+  "table": "bgp-neighbor",
+  "versions": ["15.9(3)M12"],
+  "exact_versions": true,
+  "ops": ["create", "update", "delete"],
+  "key_pattern": "^[1-9][0-9]{0,9}:[0-9.]{7,15}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "remote-as": {"type": "integer", "minimum": 1, "maximum": 4294967294, "required_on_create": true, "update": false, "unset": false, "referenced_update": true},
+    "activate": {"type": "text", "pattern": "^enabled$", "max_length": 7, "required_on_create": false, "update": false, "unset": false, "referenced_update": true},
+    "route-map-in": {"type": "text", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$", "max_length": 32, "required_on_create": false, "update": true, "unset": true, "referenced_update": true},
+    "route-map-out": {"type": "text", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$", "max_length": 32, "required_on_create": false, "update": true, "unset": true, "referenced_update": true}
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco configuration safeguard and scoped inverse return the prior running state. The check account reads operational views and the running snapshot verifies the exact configured values.",
+  "measured": false
+}

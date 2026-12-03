@@ -665,8 +665,18 @@ def test_doctor_is_ready_after_enrollment(tmp_path):
                                     "inline-power": "poe-cycle (one-shot, without a safeguard)",
                                     "port-bounce": "port-bounce (one-shot, without a safeguard)",
                                     "lag": "create update delete", "rstp": "update", "rstp-interface": "update",
-                                    **{table: "create update delete" for table in junos.srx.TABLES},
-                                    **{table: "create update delete" for table in junos.dhcp.TABLES}}
+                                    **{table: "create update delete" for table in junos.srx.TABLES if table != "ipsec-vpn"},
+                                    **{table: "create update delete" for table in junos.dhcp.TABLES},
+                                    "login-user": "create update delete", "radius-server": "update",
+                                    "tacplus-server": "update", "snmp-v3-user-group": "create update delete",
+                                    "snmp-v3-access": "create update delete", "snmp-v3-target": "create update delete",
+                                    "poe-settings": "update", "analyzer": "create update delete",
+                                    "storm-control-profile": "create update delete", "storm-control-port": "update",
+                                    "port-qos": "update", "dot1x-port": "create update delete",
+                                    "dhcp-security-group": "create update delete", "uplink-admin-state": "update",
+                                    "routing-instance": "create update delete", "ipsec-vpn": "update",
+                                    "authentication-order": "update", "radius-target": "create delete",
+                                    "tacplus-target": "create delete", "system-reboot": "reboot (without a safeguard)"}
 
 
 def _device_data(**fields):

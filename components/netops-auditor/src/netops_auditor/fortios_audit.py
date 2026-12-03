@@ -1,10 +1,12 @@
 """Read-only FortiOS audit steps and scope-bound visibility evidence."""
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 
 from . import collect, l1_fortios
-from .platforms import INCOMPLETE, UNPROVEN, VISIBLE, SectionVisibility, SnapshotMetadata, SSHStep
+from .platforms import HIDDEN, INCOMPLETE, UNPROVEN, VISIBLE, SectionVisibility, SnapshotMetadata, SSHStep
+from .scoped_fortios import PRIMARY_PATHS
 
 ADMIN = "system admin"
 INTERFACE = "system interface"
@@ -33,6 +35,32 @@ DEFAULT_OMITTED = frozenset({
     *(section for pair in SYSLOG for section in pair),
 })
 
+# `show` silently omits the tables an access profile does not grant. Every check's
+# primary path outside the targeted readbacks is therefore probed once with a line count.
+# The probe shows only that the session may read the path: a refusal or a reply other
+# than a positive count is a gap. It does not compare the count with the bulk `show`.
+# Models without SSL VPN refuse `vpn ssl settings` for every profile, so the SSL VPN
+# rule's access group is probed through the IPsec phase 1 table instead.
+PROBE_PATHS = {"vpn ssl settings": "vpn ipsec phase1-interface"}
+PROBES = tuple(sorted({PROBE_PATHS.get(path, path) for path in PRIMARY_PATHS.values()} - set(SECTIONS)))
+PROBE_COUNT = re.compile(r"[1-9][0-9]{0,8}")
+
+# FortiOS answers a path outside the access profile with the same `command parse error`
+# as a path the release lacks. A refusal names the access profile only for a path that a
+# super_admin session read on the same model, version and build.
+RELEASE = re.compile(r"^Version: (FortiGate-[0-9A-Za-z-]{1,40}) v([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}),build([0-9]{1,6})\b", re.M)
+PROVEN_PATHS = {
+    ("FortiGate-60F", "7.6.8", "3744"): frozenset({
+        "system admin", "system global", "system interface", "system snmp sysinfo", "system snmp user",
+        "system ntp", "user group", "user radius", "user tacacs+", "user ldap", "system accprofile",
+        "system api-user", "system automation-action", "system automation-trigger", "system automation-stitch",
+        *(section for pair in SYSLOG for section in pair),
+        "antivirus settings", "application list", "dnsfilter profile", "firewall address", "firewall addrgrp",
+        "firewall policy", "log eventfilter", "log fortianalyzer setting", "system auto-install",
+        "system dhcp server", "system password-policy", "system snmp community", "vpn ipsec phase1-interface",
+    }),
+}
+
 SSH_STEPS = (
     SSHStep("get system status", section="system status"),
     SSHStep("get system console", section="system console"),
@@ -40,12 +68,29 @@ SSH_STEPS = (
     SSHStep("show system admin", section="@admin-readback"),
     SSHStep("show log syslogd setting", section="@syslog-readback"),
     *(SSHStep(f"show full-configuration {name}", section=name) for name in SECTIONS),
+    *(SSHStep(f"show {name} | grep -c config", section=name) for name in PROBES),
 )
 
 VERIFIED = SectionVisibility(VISIBLE, "verified-profile")
 UNVERIFIED = SectionVisibility(UNPROVEN, "visibility-unproven")
 ADMIN_UNVERIFIED = SectionVisibility(UNPROVEN, "admin-visibility-unproven")
+ADMIN_PROFILE_MISMATCH = SectionVisibility(INCOMPLETE, "admin-profile-mismatch")
 TRUNCATED = SectionVisibility(INCOMPLETE, "truncated")
+REJECTED = SectionVisibility(INCOMPLETE, "command-rejected")
+DENIED = SectionVisibility(HIDDEN, "permission-denied")
+
+
+def _release(answers):
+    match = RELEASE.search(answers.get("system status") or "")
+    return match.groups() if match else None
+
+
+def _refusal_causes(answers, visibility):
+    """A refused path that the same release demonstrably has is withheld by the access profile."""
+    proven = PROVEN_PATHS.get(_release(answers), frozenset())
+    paths = {readback: name for name, readback in READBACKS.items()}
+    return {name: DENIED if state == REJECTED and paths.get(name, name) in proven else state
+            for name, state in visibility.items()}
 
 
 def _same_objects_and_fields(original, effective):
@@ -59,6 +104,11 @@ def _same_objects_and_fields(original, effective):
         and all(_same_objects_and_fields(node, effective.sub[name])
                 for name, node in original.sub.items())
     )
+
+
+def _admin_profile_mismatch(original, effective):
+    return any("accprofile" in entry.attrs and entry.values("accprofile") != effective.entries[name].values("accprofile")
+               for name, entry in original.entries.items())
 
 
 def _merge(original, effective):
@@ -112,6 +162,7 @@ def snapshot_metadata(snapshot, answers, visibility):
         account.value("accprofile") == "super_admin" for account in admin.entries.values()
     )
     tree = deepcopy(original)
+    visibility = _refusal_causes(answers, visibility)
     sections = dict(visibility)
     for name in SECTIONS:
         base = original.section(name)
@@ -135,6 +186,10 @@ def snapshot_metadata(snapshot, answers, visibility):
             if name in SAFEGUARDS and base is not None and full is not None:
                 _merge(tree.section(name), full)
             continue
+        if name == ADMIN and base is not None and any(
+                _admin_profile_mismatch(base, answer) for answer in (full, check) if answer is not None):
+            sections[name] = ADMIN_PROFILE_MISMATCH
+            continue
         if state is not None and state.state != VISIBLE:
             sections[name] = state
             continue
@@ -154,7 +209,22 @@ def snapshot_metadata(snapshot, answers, visibility):
             sections[name] = VERIFIED
         else:
             sections[name] = ADMIN_UNVERIFIED if name == ADMIN else UNVERIFIED
-    return SnapshotMetadata("fortios", sections, {"effective-tree": tree}, complete=True, tree=original)
+    for name in PROBES:
+        state = sections.get(name)
+        if state is not None and state.state == VISIBLE and not PROBE_COUNT.fullmatch(answers.get(name, "").strip()):
+            sections[name] = TRUNCATED
+    return SnapshotMetadata("fortios", sections, {"effective-tree": tree, "evidence-gaps": evidence_gaps(sections)},
+                            complete=True, tree=original)
+
+
+def evidence_gaps(sections):
+    """Checks whose primary path the session showed to be hidden or incompletely read."""
+    gaps = {}
+    for check, path in PRIMARY_PATHS.items():
+        state = sections.get(PROBE_PATHS.get(path, path))
+        if state is not None and state.state in (HIDDEN, INCOMPLETE):
+            gaps[check] = state
+    return gaps
 
 
 def effective_tree(tree, context):
@@ -164,5 +234,9 @@ def effective_tree(tree, context):
 
 
 def live_admin_gap(tree, context):
-    return (context.live and context.snapshot is not None and tree.section(ADMIN) is not None
-            and context.visibility(ADMIN).state != VISIBLE)
+    if not (context.live and context.snapshot is not None and tree.section(ADMIN) is not None):
+        return ""
+    visibility = context.visibility(ADMIN)
+    if visibility == ADMIN_PROFILE_MISMATCH:
+        return visibility.reason
+    return ADMIN_UNVERIFIED.reason if visibility.state != VISIBLE else ""

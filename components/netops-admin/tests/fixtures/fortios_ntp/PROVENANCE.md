@@ -28,3 +28,13 @@ output) is for the live acceptance (R10) to confirm.
 
 The Auditor's `fortigate-60f-collection.json` records timings and byte counts for the unfiltered command.
 Its companion real-section fixtures contain section names. Neither supplies the filtered response.
+
+## Time zone answers of the product read (FG-38, 2026-12-02)
+
+`system-global-full-live.txt` and `system-global-grep-timezone-live.txt` are the answers of
+`show full-configuration system global` and `show full-configuration system global | grep timezone` on the lab
+FortiGate-60F 7.6.8 build3744 on 2026-12-02 (UTC), read in one held session of the key-login lab account (the driver
+drops empty lines), anonymized with `anonymize_fixture.py` (the two reserved networks of the switch and extender
+controllers moved to documentation space; `--check` rc 0). The grep answer is the bare `set timezone` line without its
+`config system global` block, which the redaction of a write-account read refuses; the product therefore reads the
+whole block (a product preview of an NTP change ended `fortios_ntp_clock_unreadable` with the grep command).

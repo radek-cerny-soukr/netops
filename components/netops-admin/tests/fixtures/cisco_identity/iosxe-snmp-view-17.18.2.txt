@@ -1,0 +1,3 @@
+example-read sysUpTime - included nonvolatile active
+example-read system.5 - excluded nonvolatile active
+example-other mib-2 - included nonvolatile active

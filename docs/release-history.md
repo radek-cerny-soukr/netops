@@ -2,6 +2,10 @@
 
 These summaries and dated verification records describe earlier versions. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope.
 
+## What's new in 1.0.15
+
+This maintenance release updates the quickstart download checks, specifies the scope of the historical Python 3.14.10 vulnerability assessments within NetOps 1.0.5 through 1.0.12, and requires a UTC run date in each report for the approved MCP client check set, `netops-client-acceptance/1`. The product features and MCP API are unchanged. [Release notes](../release/notes-1.0.15.md) · [Changelog](../CHANGELOG.md)
+
 ## What's new in 1.0.14
 
 This version adds Admin changesets of 2 to 8 approved steps, makes port bounce and PoE cycle one-shot actions with independent readback on FortiOS (including managed FortiSwitch ports on FortiOS 8.0.x), EOS, IOS, IOS XE, Junos and ExtremeXOS, adds FortiOS objects with vault secrets and one redaction boundary for FortiOS configuration reads, and adds the Helper tools `history_capture`, `history_changes`, `client_inventory`, `topology`, `config_backup` and `config_drift`. Auditor coverage checks are stricter, and the audit policy loader rejects invalid protection selectors. The release notes list the known limitations, including the FortiOS 8.0.x tables without a measured REST inverse. [Release notes](../release/notes-1.0.14.md) · [Changelog](../CHANGELOG.md)

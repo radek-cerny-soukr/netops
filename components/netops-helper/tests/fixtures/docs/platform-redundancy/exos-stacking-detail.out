@@ -1,0 +1,36 @@
+Stacking Node 00:00:5e:00:53:01 information:
+   Current:
+      Stacking                  : Enabled
+      Role                      : Master
+      Priority                  : Automatic
+      Slot number               : 1
+      Stack state               : Active
+      Master capable?           : Yes
+      Stacking protocol         : Enhanced
+      License level restriction : <none>
+      In active topology?       : Yes
+      Factory MAC address       : 00:00:5e:00:53:01
+      Stack MAC address         : 00:00:5e:00:53:02
+      Alternate IP address      : <none>
+      Alternate gateway         : <none>
+      Stack Port 1:
+         State                  : Operational
+         Blocked?               : No
+         Control path active?   : Yes
+         Selection              : Alternate (27)
+      Stack Port 2:
+         State                  : Operational
+         Blocked?               : Yes
+         Control path active?   : Yes
+         Selection              : Alternate (28)
+   Configured:
+      Stacking                  : Enabled
+      Master capable?           : Yes
+      Slot number               : 1
+      Stack MAC address         : 00:00:5e:00:53:02
+      Stacking protocol         : Enhanced
+      License level restriction : <none>
+      Stack Port 1:
+         Selection              : Alternate (27)
+      Stack Port 2:
+         Selection              : Alternate (28)

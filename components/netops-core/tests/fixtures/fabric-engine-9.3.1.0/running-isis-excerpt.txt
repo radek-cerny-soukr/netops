@@ -1,0 +1,9 @@
+config terminal
+# ISIS CONFIGURATION
+router isis
+exit
+# LOGICAL ISIS CONFIGURATION
+# ISIS MULTI-AREA CONFIGURATION
+router isis
+exit
+end

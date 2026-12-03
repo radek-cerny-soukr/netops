@@ -1,0 +1,180 @@
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set role dmz
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # show system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set role dmz
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3903
+    next
+end
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set role undefined
+FortiGate-60F # set device-identification enable
+FortiGate-60F # unset device-user-identification
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # show system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3903
+    next
+end
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set role wan
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # show system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set role wan
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3903
+    next
+end
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set role undefined
+FortiGate-60F # set device-identification enable
+FortiGate-60F # set device-user-identification enable
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # show system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3903
+    next
+end
+FortiGate-60F # show full-configuration system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set vrf 0
+        set mode static
+        set dhcp-relay-vrf-select -1
+        set dhcp-relay-service disable
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set fail-detect disable
+        set pptp-client disable
+        set arpforward enable
+        set broadcast-forward disable
+        set bfd global
+        set l2forward disable
+        set icmp-send-redirect enable
+        set icmp-accept-redirect enable
+        set reachable-time 30000
+        set vlanforward disable
+        set stpforward disable
+        set ips-sniffer-mode disable
+        set ident-accept disable
+        set ipmac disable
+        set subst disable
+        set substitute-dst-mac 00:00:00:00:00:00
+        set status up
+        set netbios-forward disable
+        set wins-ip 0.0.0.0
+        set type vlan
+        set netflow-sampler disable
+        set sflow-sampler disable
+        set src-check enable
+        set sample-rate 2000
+        set polling-interval 20
+        set sample-direction both
+        set tcp-mss 0
+        set inbandwidth 0
+        set outbandwidth 0
+        set egress-shaping-profile ''
+        set ingress-shaping-profile ''
+        set spillover-threshold 0
+        set ingress-spillover-threshold 0
+        set weight 0
+        set external disable
+        set vlan-protocol 8021q
+        set trunk disable
+        set description ''
+        set alias ''
+        set l2tp-client disable
+        set security-mode none
+        set ike-saml-server ''
+        set device-identification disable
+        set estimated-upstream-bandwidth 0
+        set estimated-downstream-bandwidth 0
+        set measured-upstream-bandwidth 0
+        set measured-downstream-bandwidth 0
+        set bandwidth-measure-time 0
+        set monitor-bandwidth disable
+        set vrrp-virtual-mac disable
+        set role undefined
+        set snmp-index 26
+        set secondary-IP disable
+        set preserve-session-route disable
+        set auto-auth-extension-device disable
+        set ap-discover enable
+        set ip-managed-by-fortiipam inherit-global
+        set switch-controller-igmp-snooping-proxy disable
+        set switch-controller-igmp-snooping-fast-leave disable
+        set switch-controller-feature none
+        set switch-controller-offload disable
+        set switch-controller-offload-gw disable
+        set color 0
+        set eap-supplicant disable
+        config ipv6
+            set ip6-mode static
+            set nd-mode basic
+            set ip6-address ::/0
+            unset ip6-allowaccess
+            set icmp6-send-redirect enable
+            set ra-send-mtu enable
+            set ip6-reachable-time 0
+            set ip6-retrans-time 0
+            set ip6-hop-limit 0
+            set ip6-route-pref medium
+            set dhcp6-prefix-delegation disable
+            set dhcp6-information-request disable
+            set vrrp-virtual-mac6 disable
+            set vrip6_link_local ::
+            set ip6-send-adv disable
+            set autoconf disable
+            set dhcp6-relay-service disable
+        end
+        set priority 1
+        set dhcp-relay-source-ip 0.0.0.0
+        set dhcp-relay-circuit-id ''
+        set dhcp-client-identifier ''
+        set dhcp-renew-time 0
+        set idle-timeout 0
+        set disc-retry-timeout 1
+        set padt-retry-timeout 1
+        set dns-server-override enable
+        set dns-server-protocol cleartext
+        set wccp disable
+        set drop-fragment disable
+        set interface "dmz"
+        set mtu-override disable
+        set vlanid 3903
+    next
+end

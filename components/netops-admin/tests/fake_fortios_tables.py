@@ -31,8 +31,9 @@ class Table:
     sections an object can hold."""
 
     def __init__(self, kind="object", defaults=None, quoted_names=(), children=(), numeric_keys=False, order=(),
-                 print_empty=False):
+                 print_empty=False, child_defaults=None):
         self.kind = kind
+        self.child_defaults = dict(child_defaults or {})  # show omits a child attribute at its default as well
         self.print_empty = print_empty
         self.defaults = dict(defaults or {})
         self.quoted_names = frozenset(quoted_names)
@@ -95,7 +96,8 @@ class TablesMixin:
                 lines.append("        config " + section)
                 for child_id, attrs in children.items():
                     lines.append("            edit " + child_id)
-                    lines += ["                set %s %s" % (attr, value) for attr, value in _ordered(table, attrs)]
+                    lines += ["                set %s %s" % (attr, _value(table, attr, value))
+                              for attr, value in _ordered(table, attrs) if table.child_defaults.get(attr) != value]
                     lines.append("            next")
                 lines.append("        end")
             lines.append("    next")

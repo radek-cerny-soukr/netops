@@ -1,0 +1,7 @@
+STA:
+    vf: 0
+    mac: 00:00:5e:00:53:01
+    signal: -26
+    noise: -77
+    online: yes
+    RSSI: 51 dB

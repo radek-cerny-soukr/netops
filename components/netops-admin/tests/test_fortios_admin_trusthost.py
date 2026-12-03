@@ -749,12 +749,16 @@ def test_af16_legacy_enrollment_migrates_only_a_matching_certificate(tmp_path, b
     device = runtime.config.devices["lab"]
     observed = admin_accounts.observe(runtime, exec_fortios, lab, device, lab.snapshot())
     fields = asdict(device)
-    for name in ("host_key", "management_sources", "rescue_admin"):
+    for name in ("host_key", "management_sources", "rescue_admin", "reauth_readback_seconds",
+                 "isolated_diagnostic_ports", "junos_managed_login_users", "fortiadc_maintenance", "managed_accounts",
+                 "junos_reboot_return_seconds", "fortios_maintenance", "vdom", "eos_boot_wait_seconds",
+                 "fabric_engine_isolated"):
         fields.pop(name)
     profiles = resources.files("netops_admin") / "profiles"
     old_profiles = {profile.name: hashlib.sha256(profile.read_bytes()).hexdigest()
                     for profile in profiles.iterdir()
-                    if profile.name.endswith(".json") and profile.name != "fortios-admin-trusthost.json"}
+                    if profile.name.endswith(".json") and not profile.name.startswith("fabric-engine-")
+                    and profile.name != "fortios-admin-trusthost.json"}
     firmware = "7.6.8 build3744"
     document = dict(protocol=enrollment.PROTOCOL, device=fields, accounts=observed.legacy, firmware=firmware,
                     profiles=old_profiles, notify=None, export_status_file=None)
@@ -1142,8 +1146,10 @@ def test_fresh_query_opens_a_new_session_of_the_named_account(monkeypatch, check
     handle, _ = device_access(check_address=check_address)
     with handle.operation():
         handle.query("get system status")
-        assert handle.fresh_fortios_query(command) == access.prompt.cleaned(admin, "fortios")
-        assert handle.fresh_fortios_query(command, check=True) == access.prompt.cleaned(admin, "fortios")
+        for check in (False, True):
+            answer = handle.fresh_fortios_query(command, check=check)
+            assert answer == access.fortios_redact.public_text(access.prompt.cleaned(admin, "fortios"))
+            assert "af6-synthetic-password-canary" not in answer
         # the new logins are not the held ones and leave the login times of the held sessions alone
         assert handle.fortios_login_times() == {WRITER: (1.0, 2.0)}
     assert transport.opened == [(WRITER, "192.0.2.1"), (WRITER, "192.0.2.1"), (CHECKER, check_address or "192.0.2.1")]

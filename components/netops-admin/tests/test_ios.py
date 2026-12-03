@@ -807,6 +807,7 @@ def test_the_enrollment_self_test_is_left_to_the_expiry(tmp_path, node):
     ("active", 120), ("active", 121), ("unreadable", 180), ("transport", 180), ("returned", 180),
     ("early_absence", 180), ("failed_probe_active", 180), ("failed_probe_unreadable", 180),
     ("foreign", 180), ("failed_probe_returned", 180), ("paused_clock", 180), ("max_active", 900),
+    ("stuck_active", 120),
     ("missing_minutes", 180),
 ])
 def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, seconds):
@@ -853,6 +854,9 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
         def final_timer_reads(fake, command):
             if command != exec_ios.QUERY_TIMER or fake.uptime < nominal:
                 return
+            if fake.timer is None:
+                fake.query_override.pop(command, None)
+                return
             last_observations.append(fake.uptime)
             if scenario == "transport" and fake.uptime > nominal:
                 raise AccessError("timer SSH read failed")
@@ -865,7 +869,7 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
                 fake.advance(fake.read_seconds)
 
         device.on_query = final_timer_reads
-    if scenario.startswith("failed_probe"):
+    if scenario.startswith("failed_probe") or scenario == "stuck_active":
         device.revert_now_ignored = True
 
         def stale_probe_view(fake, command):
@@ -877,8 +881,15 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
     record = enrollment.run(runtime, "lab-ios", device.port)
 
     assert CONFIRM not in device.applied_blocks
-    if not scenario.startswith("failed_probe"):
+    if not scenario.startswith("failed_probe") and not scenario.endswith("active"):
         assert REVERT_NOW not in device.applied_blocks
+    if scenario in ("active", "max_active"):
+        assert record["result"] == "reverted" and record["reason_codes"] == ["revert_timer_forced"]
+        assert record["device_blocked"] and runtime.store.blocked("lab-ios")
+        assert runtime.store.enrollment("lab-ios") is None
+        assert REVERT_NOW in device.applied_blocks
+        assert device.timer is None and device.snapshot() == before and device.saves == 1
+        return
     if scenario in ("returned", "early_absence"):
         assert record["result"] == "reverted" and record["enrollment"] == "valid"
         assert device.timer is None and device.snapshot() == before
@@ -909,17 +920,24 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
         for identity in (timer["configured"].strftime("%Y-%m-%d %H:%M:%S"),
                          timer["zone"], timer["user"], f"{timer['minutes']} min"):
             assert identity in record["reason"]
-    if scenario == "max_active":
-        assert ["configure terminal revert timer 15", "end"] in device.applied_blocks
     assert device.timer is not None and device.saves == 0
+    if scenario == "stuck_active":
+        attempts = list(device.applied_blocks)
+        with pytest.raises(Rejected) as refused:
+            enrollment.run(runtime, "lab-ios", device.port)
+        assert refused.value.reason_codes == ["enrollment_stale_own_timer"]
+        assert device.applied_blocks == attempts
 
 
-@pytest.mark.parametrize("snapshot_seconds,result", [(2, "reverted"), (8, "unknown")])
+@pytest.mark.parametrize("node,snapshot_seconds,result", [
+    ("iolxe-l2", 2, "reverted"), ("iolxe-l2", 8, "reverted"), ("iolxe-l2", 10, "unknown"),
+    ("iosv", 10, "reverted"),
+])
 def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
-        tmp_path, monkeypatch, snapshot_seconds, result):
+        tmp_path, monkeypatch, node, snapshot_seconds, result):
     from netops_admin import enrollment
 
-    device = FakeIos("iolxe-l2")
+    device = FakeIos(node)
     device.timer_shift = 50
     device.rollback_seconds = 0
     device.read_seconds = None
@@ -940,6 +958,8 @@ def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
             observations.setdefault("snapshot", device.uptime)
             limit = device.read_seconds if device.read_seconds is not None else snapshot_seconds
             device.advance(min(snapshot_seconds, limit))
+            if device.read_seconds is not None:
+                observations["settlement_snapshot_end"] = device.uptime
             if snapshot_seconds > limit:
                 raise AccessError("snapshot read hit its deadline")
         return original_snapshot()
@@ -950,8 +970,12 @@ def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
     record = enrollment.run(runtime, "lab-ios", device.port)
 
     assert observations["timer_read"] == 950
-    assert observations["snapshot"] > observations["timer_read"] + 1  # Grace ran after the timer read.
-    assert device.uptime <= 960
+    if node == "iosv":
+        assert observations["snapshot"] >= observations["timer_read"] + 1
+        assert observations["settlement_snapshot_end"] <= 990
+    else:
+        assert observations["snapshot"] == observations["timer_read"] + 1
+        assert observations["settlement_snapshot_end"] <= 960
     assert record["result"] == result, record["steps"]
     assert CONFIRM not in device.applied_blocks and device.timer is None
     assert original_snapshot() == before
@@ -1228,6 +1252,10 @@ def test_classic_ios_exec_banner_loss_blocks_without_writing(tmp_path, scenario)
 @pytest.mark.parametrize("node", ALL)
 def test_doctor_is_ready_after_enrollment(tmp_path, node):
     from netops_admin import readiness
+    from test_request_and_profiles import (
+        CISCO_CONTEXT_OPERATIONS, CISCO_EDGE_OPERATIONS, CISCO_FORWARDING_OPERATIONS,
+        CISCO_IOS_TRACKING_OPERATIONS, CISCO_ROUTING_OPERATIONS,
+    )
 
     device = FakeIos(node)
     report = readiness.doctor(make_runtime(tmp_path, device), "lab-ios")
@@ -1263,6 +1291,25 @@ def test_doctor_is_ready_after_enrollment(tmp_path, node):
                 "static-host": "create update delete", "system-services": "update", "startup-config": "save"}
     suffix = ""
     expected.update({table: ops + suffix for table, ops in services.items()})
+    expected.update(CISCO_ROUTING_OPERATIONS)
+    expected.update(CISCO_IOS_TRACKING_OPERATIONS)
+    expected.update(CISCO_CONTEXT_OPERATIONS)
+    expected.update(CISCO_EDGE_OPERATIONS)
+    expected.update(CISCO_FORWARDING_OPERATIONS)
+    expected.update(dict.fromkeys(("link-profile", "routed-link-profile", "l2-guard", "stp-vlan-priority",
+                                   "port-discovery", "l2-trust", "l2-vlan-security"), "update"))
+    expected.update({"port-authentication": "update", "management-vty": "update", "management-ssh": "update",
+                     "snmpv3-user": "create delete", "snmpv3-group": "create delete", "snmpv3-host": "create delete",
+                     "local-account": "create update delete"})
+    expected["cisco-boot"] = "update"
+    if device.platform == "ios":
+        expected.update({"ios-ap-radio-ssid": "create delete", "ios-ap-ssid": "create update delete"})
+    else:
+        expected.update(dict.fromkeys(("wlc-ap-tags", "wlc-policy-profile", "wlc-policy-wlan", "wlc-rf-profile",
+                                       "wlc-wlan"), "create update delete"))
+        expected["wlc-rf-channel"] = "update"
+    if device.platform == "iosxe":
+        expected.update(dict.fromkeys(("snmp-view", "snmpv3-group"), "create update delete"))
     assert report["operations"] == expected
 
 

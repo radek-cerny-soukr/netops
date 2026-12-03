@@ -3,13 +3,16 @@ refusals and audit. The device is FakeEos, whose answers come from measured outp
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import request_bytes
 from fake_eos import FIRMWARE, FakeEos, fixture
 
 from netops_admin import audit_gate, eos, exec_eos, execute
-from netops_admin.config import DEFAULT_LIMITS, Config, Device
+from netops_admin.config import DEFAULT_LIMITS, Config, Device, Notify
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.request import parse_request
@@ -51,6 +54,115 @@ def steps(record):
 
 
 BASELINE = fixture("show-running-config__baseline.txt")
+
+
+@pytest.mark.parametrize(("phase", "state"), [
+    ("candidate", "pending"), ("timer", "timer_active"), ("confirmed", "committed"), ("expired", None),
+])
+def test_normalized_session_states_from_ceos(phase, state):
+    root = Path(__file__).parent / "fixtures" / "eos_e21_maintenance"
+    answer = (root / f"show-configuration-sessions-{phase}__ceos.json").read_text()
+    access = SimpleNamespace(query=lambda command: answer)
+    data = exec_eos.sessions(access)
+    assert data["sessions"].get("sample-session", {}).get("state") == state
+    assert (data.get("commitTimerSessionName") == "sample-session") == (state == "timer_active")
+
+
+@pytest.mark.parametrize("answer", ["not JSON", "[]", '{"sessions": {"sample-session": {"state": "unknown"}}}',
+                                    '{"sessions": {}, "commitTimerSessionName": "sample-session"}'])
+def test_unreadable_session_list_has_distinct_reason(answer):
+    with pytest.raises(Rejected) as caught:
+        exec_eos.sessions(SimpleNamespace(query=lambda command: answer))
+    assert caught.value.reason_codes == ["config_session_unreadable"]
+
+
+def test_eos_release_1_0_15_enrollment_migrates_on_write(tmp_path, monkeypatch):
+    from netops_admin import enrollment, readiness
+
+    monkeypatch.setattr(enrollment, "__version__", "1.0.16")
+
+    root = Path(__file__).parent / "fixtures" / "eos_e21_maintenance"
+    historical = json.loads((root / "enrollment-baseline__1.0.15.json").read_text())
+    target = FakeEos()
+    index = target.lines.index("end")
+    target.lines[index:index] = ["aaa authentication login console local", "role sample-role",
+                                 "   10 permit command show clock"]
+    target.saved = list(target.lines)
+    runtime = make_runtime(tmp_path, target)
+    runtime.config = replace(runtime.config, notify=Notify("https://notify.example", "/unused-notify", 5, True))
+    runtime.store.save_enrollment("lab-ceos", historical["certificate"])
+    runtime.store.save_baseline("lab-ceos", historical["accounts"])
+    runtime.notifier = lambda record: "sent"
+    report = readiness.doctor(runtime, "lab-ceos")
+    assert report["ready"], report["checks"]
+    assert runtime.store.baseline("lab-ceos") == historical["accounts"]
+    assert "eos_legacy_profiles" not in runtime.store.baseline_document("lab-ceos")
+
+    target.lines[index] = "aaa authentication login console group radius local"
+    assert not readiness.doctor(runtime, "lab-ceos")["ready"]
+    target.lines = list(target.saved)
+    result = approved_apply(runtime, "lab-ceos", request())
+    assert result["result"] == "confirmed", result
+    assert runtime.store.baseline("lab-ceos") != historical["accounts"]
+    assert runtime.store.baseline_document("lab-ceos")["eos_legacy_profiles"] == "1.0.15"
+    assert readiness.doctor(runtime, "lab-ceos")["ready"]
+
+    for original, changed in [
+        ("role sample-role", "role other-role"),
+        ("   10 permit command show clock", "   10 permit command show version"),
+        ("aaa authentication login console local", "aaa authentication login console group radius local"),
+    ]:
+        index = target.lines.index(original)
+        target.lines[index] = changed
+        assert not readiness.doctor(runtime, "lab-ceos")["ready"]
+        target.lines[index] = original
+
+    monkeypatch.setattr(enrollment, "__version__", "1.0.17")
+    assert not readiness.doctor(runtime, "lab-ceos")["ready"]
+    runtime.store.save_baseline("lab-ceos", historical["accounts"])
+    assert not readiness.doctor(runtime, "lab-ceos")["ready"]
+
+
+def test_legacy_account_check_refuses_an_unstructured_digest(tmp_path):
+    from netops_admin import admin_accounts
+
+    runtime = make_runtime(tmp_path, FakeEos())
+    runtime.store.save_baseline("lab-ceos", "older-digest")
+    with pytest.raises(Rejected, match="administrator accounts changed"):
+        admin_accounts.check_baseline(runtime, runtime.config.devices["lab-ceos"], "different-digest")
+
+
+@pytest.mark.parametrize("confirm_on_device", [False, True])
+def test_recover_generic_safeguard_distinguishes_timer_from_commit(tmp_path, monkeypatch, confirm_on_device):
+    class Interrupted(BaseException):
+        pass
+
+    device = FakeEos()
+    runtime = make_runtime(tmp_path, device)
+    step = execute._step
+
+    def interrupt(run, record, name, detail=None):
+        step(run, record, name, detail)
+        if name == "confirm_start":
+            if confirm_on_device:
+                label = exec_eos.safeguard_label(record["change_id"])
+                device.apply([f"configure session {label} commit"], execute._spec(record))
+            raise Interrupted
+
+    with monkeypatch.context() as patch:
+        patch.setattr(execute, "_step", interrupt)
+        with pytest.raises(Interrupted):
+            approved_apply(runtime, "lab-ceos", request())
+
+    [record] = runtime.store.running("lab-ceos")
+    label = exec_eos.safeguard_label(record["change_id"])
+    state = exec_eos.sessions(device)["sessions"][label]["state"]
+    assert state == ("committed" if confirm_on_device else "timer_active")
+    writes = len(device.applied_blocks)
+    [result] = execute.recover(runtime, "lab-ceos")
+    assert result["result"] == ("confirmed" if confirm_on_device else "reverted"), result
+    assert device.timer is None and not device.sessions and device.lines == device.saved
+    assert [f"configure session {label} commit"] not in device.applied_blocks[writes:]
 
 
 # ---- plan adapter on the measured running configuration ----
@@ -175,11 +287,11 @@ def test_measured_session_states_drive_the_safeguard_checks():
     fired = Answer(fixture("show-configuration-sessions-detail-json__fired.json"), log)
     assert exec_eos.safeguard_fired(fired, record)
     assert not exec_eos.safeguard_fired(Answer(fixture("show-configuration-sessions-detail-json__fired.json")), record)
-    assert exec_eos._cleanup_lines(json.loads(armed.text), label) == [
+    assert exec_eos._cleanup_lines(exec_eos.sessions(armed), label) == [
         "configure session %s commit" % label, "no configure session %s" % label]
-    leftover = json.loads(fixture("show-configuration-sessions-detail-json__leftover-after-disconnect.json")
-                          .replace("netops-c7-9", label))
-    assert exec_eos._cleanup_lines(leftover, label) == ["configure session %s abort" % label]
+    leftover = Answer(fixture("show-configuration-sessions-detail-json__leftover-after-disconnect.json")
+                      .replace("netops-c7-9", label))
+    assert exec_eos._cleanup_lines(exec_eos.sessions(leftover), label) == ["configure session %s abort" % label]
 
 
 # ---- preview, apply, confirm, undo ----
@@ -503,4 +615,13 @@ def test_doctor_is_ready_after_enrollment(tmp_path):
                                     "route-map": "create update delete", "bgp-neighbor": "create update delete",
                                     "dhcp-pool": "create update delete", "dhcp-relay": "create update delete",
                                     "ntp-server": "create update delete", "syslog-host": "create delete",
-                                    "dns-server": "create update delete", "system-services": "update", "startup-config": "save"}
+                                    "dns-server": "create update delete", "system-services": "update", "startup-config": "save",
+                                    # E21 (1.0.16)
+                                    "snmp-host": "create update delete", "snmp-traps": "update",
+                                    "monitor-session": "create update delete", "storm-control": "update",
+                                    "port-qos": "update", "poe-port": "update", "dhcp-snooping": "update",
+                                    "vrf": "create update delete", "uplink-port": "update",
+                                    "boot-image": "update", "config-restore": "update",
+                                    "snmpv3-user": "create update delete", "local-account": "create update delete",
+                                    "account-ssh-key": "create update delete", "management-role": "create update delete",
+                                    "management-aaa": "update"}

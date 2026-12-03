@@ -19,7 +19,9 @@ _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _PUBLIC_FIELDS = {"start": ("op",), "change": (), "step": ("step",), "result": ("status", "result"),
                   "administrative": ("action",), "certificate-import": ("status",), "delivery": (),
+                  "exos-maintenance": ("action", "status"), "exos-restore": ("action", "status"),
                   "preview-rejected": ("platform", "table", "op", "reason_code"),
+                  "poe-status": ("result", "reason_code"),
                   "changeset-preview": ("changeset_id", "phase", "result"),
                   "changeset-start": ("changeset_id", "phase", "run"),
                   "changeset-step": ("changeset_id", "phase", "run", "state"),

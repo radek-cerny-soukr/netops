@@ -1,0 +1,44 @@
+{
+  "platform": "ruckus",
+  "versions": [
+    "200.15.6.212 build 27"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "create"
+  ],
+  "table_scoped_key": true,
+  "table": "snmp-trap",
+  "key_pattern": "^1$",
+  "protected_keys": [],
+  "attributes": {
+    "ip-addr": {
+      "type": "ipv4-address",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "community-ref": {
+      "type": "text",
+      "max_length": 64,
+      "pattern": "^SNMP_COMMUNITY_[A-Z0-9_]{1,48}$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Create the first IPv4 SNMPv2 trap receiver when both trap versions are disabled. Delivery requires an enabled event and a reachable UDP port 162 receiver. Undo checks that it is the only receiver and disables traps to recover the empty state.",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "Ruckus R610 Unleashed", "version": "200.15.6.212 build 27", "date": "2026-12-02", "operations": ["apply", "undo"]}
+  ],
+  "undo_ops": [
+    "delete"
+  ]
+}

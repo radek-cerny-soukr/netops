@@ -13,7 +13,7 @@ contains a topology header only. The same AP reported `Mesh: Status= Disabled` i
 `mesh_topology_vendor.out` is adapted from the Ruckus Unleashed 200.15 CLI Reference Guide
 (800-73555-001 Rev A, p. 94). The network name and addresses were replaced. Line breaks and
 indentation were restored from the labels in the PDF example. The lab reproduced only the empty
-topology form. [Manufacturer guide](https://manuals.plus/m/828b9c31161b5ebb4c6f8e8274b818ad40c3290e2861c5ae1def74e19f54f3f3)
+topology form. [Manufacturer guide, show mesh topology](https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/showmeshtopologyGUID-6C738535-C9A3-44FC-90C7-CF990F9EA66B2en-US)
 
 `mesh_disconnect_vendor.out` is a documentation-derived `Activity` record. The mesh-to-root disconnect
 wording follows the RUCKUS Unleashed 200.15 Syslog Event Message Reference Guide (800-73557-001 Rev A,

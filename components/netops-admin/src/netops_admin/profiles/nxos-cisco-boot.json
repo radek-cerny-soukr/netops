@@ -1,0 +1,31 @@
+{
+  "platform": "nxos",
+  "table": "cisco-boot",
+  "versions": [
+    "9.3(12)"
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^system$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "image": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(?:flash:|flash0:|bootflash:|unix:)/?[A-Za-z0-9][A-Za-z0-9._-]{0,110}\\.bin$",
+      "max_length": 128
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco Admin safeguard and scoped inverse return prior configuration. The write-account snapshot verifies the changed state.",
+  "measured": false,
+  "implicit_keys": true
+}

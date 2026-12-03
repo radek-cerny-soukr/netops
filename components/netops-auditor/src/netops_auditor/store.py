@@ -438,10 +438,12 @@ class Store:
         admit=None,
         observe=None,
         events=(),
+        *,
+        before_commit=None,
     ) -> int:
         return self._record_run(
             tenant, device, snapshot_sha256, snapshot_source, rules_version, findings,
-            started_at, rule_status, admit, observe, events, None,
+            started_at, rule_status, admit, observe, events, None, before_commit,
         )[0]
 
     def record_accepted_run(
@@ -464,12 +466,12 @@ class Store:
         _checked_text("note", note)
         return self._record_run(
             tenant, device, snapshot_sha256, snapshot_source, rules_version, findings,
-            started_at, rule_status, admit, observe, events, (accepted_by, note),
+            started_at, rule_status, admit, observe, events, (accepted_by, note), None,
         )
 
     def _record_run(
         self, tenant, device, snapshot_sha256, snapshot_source, rules_version, findings,
-        started_at, rule_status, admit, observe, events, acceptance,
+        started_at, rule_status, admit, observe, events, acceptance, before_commit,
     ) -> tuple:
         _checked_text("tenant", tenant)
         _checked_text("device", device)
@@ -522,6 +524,8 @@ class Store:
             accepted = None
             if acceptance is not None:
                 accepted = self._accepted(tenant, device, run_id, acceptance[0], acceptance[1], moment)
+            if before_commit is not None:
+                before_commit()
             connection.execute("COMMIT")
         except BaseException:
             _rollback(connection)
@@ -630,7 +634,7 @@ class Store:
         connection.execute(_DELETE_BASELINE, (tenant, device, fingerprint))
         return connection.total_changes > before
 
-    def record_channel_events(self, tenant, device, events, run_id=None) -> int:
+    def record_channel_events(self, tenant, device, events, run_id=None, *, before_commit=None) -> int:
         _checked_text("tenant", tenant)
         _checked_text("device", device)
         connection = self._connection
@@ -645,6 +649,8 @@ class Store:
                 if run["device"] != device:
                     raise StoreError("run %r covers device %r, not %r" % (run_id, run["device"], device))
             written = _insert_events(connection, tenant, device, events, run_id)
+            if before_commit is not None:
+                before_commit()
             connection.execute("COMMIT")
         except BaseException:
             _rollback(connection)

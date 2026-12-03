@@ -4,6 +4,7 @@ import importlib.util
 import ipaddress
 import json
 import os
+from base64 import b64encode
 from pathlib import Path
 import stat
 import subprocess
@@ -346,6 +347,14 @@ class GeneratorTests(unittest.TestCase):
             canonical = catalog.catalog_platform(platform)
             document, policy = fixture()
             device(document, "device-alpha")["platform"] = platform
+            if platform == "fabric_engine":
+                from netops_core.hostkey import fingerprint_of
+
+                public_key = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + bytes(range(32))
+                encoded = b64encode(public_key).decode("ascii")
+                device(document, "device-alpha").update(
+                    host_key=f"ssh-ed25519 {encoded}", host_key_fingerprint=fingerprint_of(encoded),
+                )
             helper(document, "device-alpha")["ssh_platform"] = platform
             helper(document, "device-alpha")["enabled_queries"] = [
                 next(iter(catalog.READ_QUERIES[canonical]))

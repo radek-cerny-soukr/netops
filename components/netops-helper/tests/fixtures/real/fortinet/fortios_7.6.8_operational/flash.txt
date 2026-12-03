@@ -1,0 +1,5 @@
+Partition  Image                                     TotalSize(KB)  Used(KB)  Use%  Active
+1          FGT60F-7.06-FW-build3704-260601                  253920    160784   63%  No
+2          FGT60F-7.06-FW-build3744-260929                  253920    180772   71%  Yes
+3          ETDB-93.08386                                   3021708    288452   10%  No
+Image was built at Sep 29 2026 17:45:29 for b3744

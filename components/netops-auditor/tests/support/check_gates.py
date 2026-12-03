@@ -60,7 +60,7 @@ REQUIRED_RULE_FIELDS = (
 )
 
 FIXTURE_NAMES = ("positive.conf", "negative.conf")
-TAXONOMY_AREAS = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "ports"})
+TAXONOMY_AREAS = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "l3", "ports", "fabric"})
 LEGACY_TAXONOMY_IDS = frozenset({
     'fortios.mgmt.wan-admin-access',
     'fortios.logging.no-syslog-target',
@@ -89,11 +89,13 @@ LEGACY_IDENTITIES = {
     # int-a9-r4 (§54): fortiadc.scope.untested-version removed, 8 rules
     "fortiadc": "bb9c6069dd5c44186e40d04e2dc09e8a7fc241cd0d1112a4156dd25070d6a25f",
 }
-FINAL_COUNTS = {"fortios": 43, "exos": 24, "cisco-ios": 22, "cisco-nxos": 19,
-                "arista-eos": 20, "juniper-junos": 19, "fortiadc": 8}
+FINAL_COUNTS = {"fortios": 43, "exos": 27, "cisco-ios": 22, "cisco-nxos": 19,
+                "arista-eos": 20, "juniper-junos": 19, "fortiadc": 9}
 
 
 def fixture_names(identifier):
+    if identifier == "fortiadc.tls.certificate-expiry":
+        return "rest-projection.json", "PROVENANCE.md"
     path = identifier.split(".")
     if (len(path) == 3 and path[0] != "fortiadc" and path[1] in TAXONOMY_AREAS
             and identifier not in LEGACY_TAXONOMY_IDS):

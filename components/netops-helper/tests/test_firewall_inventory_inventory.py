@@ -181,11 +181,13 @@ def test_overview_lists_both_switches_without_serials_from_two_get_reads(http):
         {"serial": "S000SSSS00000001", "switch_id": "S000SSSS00000001", "status": "Connected", "state": "Authorized",
          "ip": "192.0.2.2", "os_version": "S224EP-v8.0.1-build069,260728 (GA)", "fortilink_interface": "fortilink",
          "join_time_local": "Sun Nov 15 10:27:33 2026", "config_sync_error": False,
-         "uptime_seconds": 746220, "health": "good"},
+         "uptime_seconds": 746220, "health": "good",
+         "temperature_sensors": [{"sensor": "Sensor1", "celsius": 60.0}, {"sensor": "Sensor2", "celsius": 55.5}]},
         {"serial": "S000SSSS00000002", "switch_id": "S000SSSS00000002", "status": "Connected", "state": "Authorized",
          "ip": "192.0.2.3", "os_version": "S224EP-v8.0.1-build069,260728 (GA)", "fortilink_interface": "fortilink",
          "join_time_local": "Sun Nov 15 10:27:34 2026", "config_sync_error": False,
-         "uptime_seconds": 746160, "health": "good"},
+         "uptime_seconds": 746160, "health": "good",
+         "temperature_sensors": [{"sensor": "Sensor1", "celsius": 49.0}, {"sensor": "Sensor2", "celsius": 45.75}]},
     ]
     assert result["counts"] == {"switches": 2, "up": 2, "not_connected": 0}
     assert [source["endpoint"] for source in result["sources"]] == [r.SWITCH_STATUS, r.SWITCH_HEALTH]
@@ -207,6 +209,7 @@ def test_switch_that_is_not_connected_is_counted_and_has_no_uptime(http):
     second = result["records"][1]
     assert (second["status"], second["ip"], second["uptime_seconds"], second["health"]) == (
         "Disconnected", "0.0.0.0", None, None)
+    assert second["temperature_sensors"] is None
 
 
 def test_refused_health_read_keeps_the_connection_view(http):
@@ -217,6 +220,35 @@ def test_refused_health_read_keeps_the_connection_view(http):
     assert result["health_missing"] == {"reason": "rest_unavailable", "error_code": "authorization_failed",
                                         "http_status": 403, "failed_step": r.SWITCH_HEALTH}
     assert {row["uptime_seconds"] for row in result["records"]} == {None}
+    assert [row["temperature_sensors"] for row in result["records"]] == [None, None]
+
+
+@pytest.mark.parametrize("entry", [
+    {"module": "Sensor1", "status": {"value": 60.0, "unit": "fahrenheit"}},
+    {"module": "Sensor1", "status": {"value": "60", "unit": "celsius"}},
+    {"module": "Sensor1", "status": {"value": True, "unit": "celsius"}},
+    {"module": "Sensor 1\nx", "status": {"value": 60.0, "unit": "celsius"}},
+    {"module": "Sensor2", "status": {"value": 61.0, "unit": "celsius"}},
+    {"status": {"value": 60.0, "unit": "celsius"}},
+    "Sensor1",
+    {"module": "Sensor1", "status": None},
+    {"module": "Sensor1"},
+    {"module": "Sensor1", "status": "60 celsius"},
+    {"module": "Sensor1", "status": [60.0, "celsius"]},
+    None,
+])
+def test_unexpected_temperature_entry_withholds_the_sensor_list(http, entry):
+    # Board sensors come from the real 8.0.2 health capture; one malformed or duplicate entry withholds them all.
+    answers, _ = http
+    health = document("managed_switch_health")
+    health["results"][0]["temperature"] = health["results"][0]["temperature"] + [entry]
+    answers[r.SWITCH_HEALTH] = (200, health)
+    result = engine.fortiswitch_overview(_auth())
+    first, second = result["records"]
+    assert result["ok"] is True and result["counts"] == {"switches": 2, "up": 2, "not_connected": 0}
+    assert first["temperature_sensors"] is None and first["uptime_seconds"] == 746220
+    assert (first["status"], first["health"]) == ("Connected", "good")
+    assert [row["sensor"] for row in second["temperature_sensors"]] == ["Sensor1", "Sensor2"]
 
 
 def test_refused_status_read_returns_no_switches(http):

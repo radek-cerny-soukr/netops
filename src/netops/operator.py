@@ -8,7 +8,7 @@ import signal
 import sys
 import tempfile
 from .bootstrap import demote, role_environment
-from .files import MAX_MESSAGE, STATE, UIDS, check_regular, read_private, write_private
+from .files import MAX_MESSAGE, STATE, TARGET_LOCK_DIR, UIDS, check_regular, read_private, write_private
 from .gateway import strict_pairs
 from .state import read_state_settings, OperatorAccessError, validate_syslog_host
 
@@ -78,6 +78,7 @@ RUNNING_ELSEWHERE_MESSAGE = ("Another NetOps instance or operator workflow holds
                              " otherwise stop the instance or wait for the workflow")
 # Auditor commands that may run inside the running instance (`docker compose exec`).
 RUNNING_AUDITOR_COMMANDS = frozenset({"collect", "run", "status"})
+RUNNING_ADMIN_COMMANDS = frozenset({"enroll", "status"})
 # Auditor commands with an operator preflight and an operator result record.
 RESULT_AUDITOR_COMMANDS = frozenset({"collect", "run"})
 RESULT_LIMIT = 4096
@@ -329,6 +330,31 @@ def acquire_auditor_state():
     return store
 
 
+def acquire_admin_state():
+    """Allow enrollment and status inside the running instance, with its shared target locks."""
+    try:
+        return acquire_state(), False
+    except InstanceRunningError:
+        pass
+    read_state_settings(STATE)
+    descriptor = _open_instance_lock()
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not _running_instance_here(descriptor):
+                raise OperatorAccessError("With NetOps running, use docker compose exec netops netops admin "
+                                          "for enroll or status inside the instance") from None
+            return descriptor, True
+        store = _acquire_store_lock()
+        if store is not None:
+            _STORE_LOCKS[descriptor] = store
+        return descriptor, False
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
 def configure_syslog():
     if os.geteuid() != 0:
         raise OperatorAccessError("Use the image default container user for this operator command; remove any --user override")
@@ -476,6 +502,111 @@ def configure_auditor():
     return 0
 
 
+def _prepare_delegated_profiles(directory, profiles):
+    from .auditor_delegation import profile_paths
+    from netops_auditor import inventory
+    from netops_auditor.cli import _credential
+    from netops_auditor.collect import check_delegated_target
+    from netops_auditor.store import Store
+    from netops_core import vault
+
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if not directory.is_dir() or directory.is_symlink():
+        raise ValueError("Invalid Auditor delegation directory")
+    for name, profile in profiles.items():
+        destination = directory / name
+        staging = Path(tempfile.mkdtemp(prefix=".configure-", dir=directory))
+        try:
+            inventory_path, vault_path, store_path = profile_paths(staging)
+            for path, key in ((inventory_path, "inventory"), (vault_path, "vault")):
+                data = json.dumps(profile[key], sort_keys=True).encode()
+                write_private(path, data)
+            entries = inventory.load(inventory_path)
+            if not entries:
+                raise ValueError("A delegated profile must contain devices")
+            vault.load(vault_path)
+            for record in entries:
+                section = inventory.section(record)
+                check_delegated_target(record, section, _credential(record, section, vault_path))
+            if destination.exists():
+                saved_inventory, saved_vault, _ = profile_paths(destination)
+                if (destination.is_symlink() or read_private(saved_inventory) != read_private(inventory_path)
+                        or read_private(saved_vault) != read_private(vault_path)):
+                    raise ValueError("Use a new name for a changed Auditor profile")
+            else:
+                Store(store_path).close()
+                staging.rename(destination)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging)
+    from .files import sync_directory
+    sync_directory(directory)
+
+
+def _delegation_document(settings, owner_token):
+    from .auditor_delegation import Grant, NAME, TOKEN, digest
+
+    if not isinstance(settings, dict) or set(settings) != {"profiles", "callers"}:
+        raise ValueError("Expected profiles and callers")
+    profiles, callers = settings["profiles"], settings["callers"]
+    if not isinstance(profiles, dict) or not isinstance(callers, dict):
+        raise ValueError("Expected objects for profiles and callers")
+    for name, profile in profiles.items():
+        if not (NAME.fullmatch(name) and isinstance(profile, dict) and set(profile) == {"inventory", "vault"}):
+            raise ValueError("Invalid profile")
+    grants = {}
+    for name, caller in callers.items():
+        if not isinstance(caller, dict) or set(caller) != {"token", "profile", "collect"}:
+            raise ValueError("Invalid caller")
+        token = caller["token"]
+        grant = Grant(name, caller["profile"], caller["collect"])
+        if (grant.profile not in profiles or not isinstance(token, str)
+                or not TOKEN.fullmatch(token) or token == owner_token):
+            raise ValueError("Invalid caller profile or token")
+        key = digest(token.encode("ascii"))
+        if key in grants:
+            raise ValueError("Caller tokens must be distinct")
+        grants[key] = {"caller": grant.caller, "profile": grant.profile, "collect": grant.collect}
+    return profiles, grants
+
+
+def configure_auditor_delegation():
+    from .auditor_delegation import PROFILE_DIR, publish
+
+    if os.geteuid() != 0:
+        raise OperatorAccessError("Use the image default container user for this operator command; remove any --user override")
+    descriptor = acquire_auditor_state()
+    try:
+        _operator_audit_preflight("auditor", "configure")
+        raw = sys.stdin.buffer.read(MAX_MESSAGE + 1)
+        if len(raw) > MAX_MESSAGE:
+            raise _configuration_message("size")
+        role = STATE / "gateway"
+        owner_token = read_private(role / "token", 256, UIDS["gateway"]).decode().strip()
+        try:
+            profiles, grants = _delegation_document(_configuration_document(raw), owner_token)
+        except ValueError:
+            raise RoleConfigurationError("Invalid Auditor delegation profiles, grants or tokens") from None
+        child = os.fork()
+        if child == 0:
+            try:
+                demote(UIDS["auditor"])
+                directory = role_environment("auditor")
+                _prepare_delegated_profiles(directory / PROFILE_DIR, profiles)
+            except BaseException:
+                os._exit(1)
+            os._exit(0)
+        _, status = os.waitpid(child, 0)
+        if status != 0:
+            raise RoleConfigurationError("Invalid or changed Auditor profile; check the pinned FortiOS or Fabric Engine inventory and vault and use a new name when changing a profile")
+        # Publish authentication last. Prepared profile inputs are immutable and can be reused after a failure.
+        publish(STATE, json.dumps(grants).encode())
+        print("Auditor delegation configured.")
+    finally:
+        release_state(descriptor)
+    return 0
+
+
 def _admin_notification(config, document, directory):
     from netops_admin.notify import TOPIC
     notify = config.get("notify")
@@ -512,6 +643,8 @@ def configure(role):
         return configure_syslog()
     if role == "auditor":
         return configure_auditor()
+    if role == "auditor-delegation":
+        return configure_auditor_delegation()
     if os.geteuid() != 0:
         raise OperatorAccessError("Use the image default container user for this operator command; remove any --user override")
     descriptor = acquire_state()
@@ -735,6 +868,7 @@ def _latest_run_id(path):
 def _admin_audit_preflight(arguments=()):
     workflows = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo"}
     workflow = arguments[0] if arguments and arguments[0] in workflows else "other"
+    # The gateway-UID child appends through Audit's interprocess lock, including during live enrollment.
     return _operator_audit_preflight("admin", workflow)
 
 
@@ -742,7 +876,11 @@ def role_cli(role, arguments):
     if os.geteuid() != 0:
         raise OperatorAccessError("Use the image default container user for this operator command; remove any --user override")
     store_command = role == "auditor" and bool(arguments) and arguments[0] in RUNNING_AUDITOR_COMMANDS
-    descriptor = acquire_auditor_state() if store_command else acquire_state()
+    live_admin = False
+    if role == "admin" and arguments and arguments[0] in RUNNING_ADMIN_COMMANDS:
+        descriptor, live_admin = acquire_admin_state()
+    else:
+        descriptor = acquire_auditor_state() if store_command else acquire_state()
     try:
         if role == "admin":
             _admin_audit_preflight(arguments)
@@ -753,6 +891,8 @@ def role_cli(role, arguments):
             correlation = uuid.uuid4().hex
             _operator_audit_preflight(role, arguments[0], correlation)
             return _recorded_role_main(role, arguments, correlation)
+        if live_admin:
+            return _role_main(role, arguments, shared_target_lock=True)
         return _role_main(role, arguments)
     finally:
         release_state(descriptor)
@@ -805,9 +945,14 @@ def _exception_outcome(outcome, error):
         outcome["exception"] = type(error).__name__
 
 
-def _role_main(role, arguments, outcome=None):
-    demote(UIDS[role])
+def _role_main(role, arguments, outcome=None, *, shared_target_lock=False):
+    if shared_target_lock:
+        demote(UIDS[role], target_lock=True)
+    else:
+        demote(UIDS[role])
     role_environment(role)
+    if shared_target_lock:
+        os.environ["NETOPS_TARGET_LOCK_DIR"] = str(TARGET_LOCK_DIR)
     if role == "admin":
         from netops_admin.cli import main
         state_commands = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo",

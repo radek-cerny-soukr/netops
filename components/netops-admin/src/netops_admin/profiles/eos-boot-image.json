@@ -1,0 +1,20 @@
+{
+  "platform": "eos",
+  "table": "boot-image",
+  "measured": false,
+  "versions": ["4.36.1F"],
+  "ops": ["update"],
+  "table_scoped_key": true,
+  "key_pattern": "^boot-image$",
+  "protected_keys": [],
+  "attributes": {
+    "image": {"type": "text", "max_length": 64, "required_on_create": false, "update": true, "unset": false, "referenced_update": false},
+    "sha512": {"type": "text", "max_length": 128, "required_on_create": false, "update": true, "unset": false, "referenced_update": false},
+    "console-confirmed": {"type": "text", "max_length": 3, "required_on_create": false, "update": true, "unset": false, "referenced_update": false, "pattern": "^yes$"}
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Re-select and reboot the retained image over the console if SSH is unavailable."
+}

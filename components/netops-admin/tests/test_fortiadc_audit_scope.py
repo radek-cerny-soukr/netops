@@ -1,7 +1,8 @@
-"""limit profile writes and keep the certificate import outside every rule.
+"""Limit profile writes and keep the certificate import outside the Admin configuration audit.
 
 The catalog names no sections for FortiADC, so the design lists configuration inputs that affect the rules.
-Exercise every catalog rule against the 7.6.7 export and check the write tables against the CLI and HTTPS renderers.
+Exercise the gate's configuration rules against the 7.6.7 export and check the write tables against the CLI and
+HTTPS renderers.
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import fortiadc_audit_fixture as fx
-from netops_admin import audit_gate, fortiadc, fortiadc_plan
+from netops_admin import audit_gate, fortiadc, fortiadc_plan, fortiadc_snmp
 from netops_admin.profiles import load_profiles
 from netops_auditor import checks_fortiadc, l1_fortios
 from netops_auditor.engine import evaluate, load_catalog
@@ -33,11 +34,13 @@ READS = {
 }
 # configuration tables Admin writes on FortiADC (profiles, and the HTTPS certificate import)
 WRITES = frozenset((fortiadc_plan.TABLE, fortiadc_plan.VIRTUAL_SERVERS, fortiadc_plan.REAL_SERVERS,
-                    fortiadc.CERT_MEMBER, fortiadc.CERT_TABLE))
+                    fortiadc_plan.POOLS, fortiadc.CERT_MEMBER, fortiadc.CERT_TABLE, "system health-check",
+                    "system interface", "system dns", "system time ntp/ntp-server", "log setting global_remote",
+                    "router static", "system snmp user", "system snmp user/host"))
 # runtime state only (a clear), no configuration family
 RUNTIME = frozenset(fortiadc.CLEAR_TABLES)
 # listings Admin reads for its own snapshot and never writes
-LISTINGS = frozenset((fortiadc_plan.ADMINS, fortiadc_plan.POOLS, fortiadc.CERT_GROUP))
+LISTINGS = frozenset((fortiadc_plan.ADMINS, fortiadc.CERT_GROUP))
 
 
 # Static inventory of what the rules of checks_fortiadc can read: the observed reads of
@@ -108,7 +111,7 @@ def _static_reads(source):
         return any(isinstance(item, ast.Constant) and item.value == "load-balance"
                    for item in expression.args[0].elts)
 
-    for rule in load_catalog("fortiadc"):
+    for rule in audit_gate._configuration_rules("fortiadc"):
         tree_reads, nested_reads, presence_reads = reads[rule.id] = (set(), set(), set())
         visited = set()
 
@@ -191,7 +194,7 @@ def family(table):
 
 
 def read_families(reads, severities=None):
-    return VISIBILITY.union(*(reads[rule.id] for rule in load_catalog("fortiadc")
+    return VISIBILITY.union(*(reads[rule.id] for rule in audit_gate._configuration_rules("fortiadc")
                               if severities is None or rule.severity in severities))
 
 
@@ -236,7 +239,10 @@ def _profile_write_targets():
     for (platform, table), profile in load_profiles().items():
         if platform != "fortiadc":
             continue
-        attributes = {"local-cert": "Fixture"} if table == fortiadc.CERT_MEMBER else {"status": "disable"}
+        attributes = {fortiadc.CERT_MEMBER: {"local-cert": "Fixture"},
+                      fortiadc_snmp.TABLE: {"manager": "192.0.2.42", "auth-pwd-ref": "FIXTURE_AUTH",
+                                           "priv-pwd-ref": "FIXTURE_PRIV"},
+                      "system time ntp": {"ntpserver": "ntp.example"}}.get(table, {"status": "disable"})
         render = {
             "create": lambda: fortiadc_plan.render_create(profile, "scope:1", attributes),
             "update": lambda: fortiadc_plan.render_update(profile, "scope:1", attributes, []),
@@ -244,7 +250,13 @@ def _profile_write_targets():
         }
         for op in {*profile.ops, *profile.undo_ops}:
             target = _rendered_tables(render[op]())
-            assert target == {table}, (op, table, target)
+            expected = {"load-balance virtual-server/rollout": fortiadc_plan.VIRTUAL_SERVERS,
+                        "system time ntp": "system time ntp/ntp-server",
+                        fortiadc_snmp.TABLE: fortiadc_snmp.SECTION}.get(table, table)
+            expected_tables = {expected}
+            if table == fortiadc_snmp.TABLE and op == "create":
+                expected_tables.add(fortiadc_snmp.SECTION + "/host")
+            assert target == expected_tables, (op, table, target)
             tables.update(target)
     return tables
 
@@ -254,7 +266,7 @@ def _observed_rule_reads(monkeypatch):
     policy = checks_fortiadc.attach(None, audited.context)
     actual_section = l1_fortios.Node.section
     reads = {}
-    for rule in load_catalog("fortiadc"):
+    for rule in audit_gate._configuration_rules("fortiadc"):
         families = set(READS[rule.id])
 
         def section(node, name):
@@ -269,8 +281,10 @@ def _observed_rule_reads(monkeypatch):
     return reads
 
 
-def test_every_catalog_rule_has_its_read_families():
-    assert set(READS) == {rule.id for rule in load_catalog("fortiadc")}
+def test_every_configuration_rule_has_its_read_families():
+    gate_rules = {rule.id for rule in audit_gate._configuration_rules("fortiadc")}
+    assert gate_rules == set(READS)
+    assert {rule.id for rule in load_catalog("fortiadc")} - gate_rules == {checks_fortiadc.CERTIFICATE_RULE}
 
 
 def _assert_declared_reads(source):
@@ -320,27 +334,32 @@ def test_every_written_table_is_classified(import_target):
                 assert value in WRITES | LISTINGS, (module.__name__, name, value)
 
 
-def test_no_write_reaches_a_medium_or_high_rule():
-    assert overlap(WRITES) == set()
+def test_only_interface_writes_reach_a_medium_or_high_rule():
+    assert overlap(WRITES) == {"system interface"}
+    # The interface profile can touch a blocking rule's input. Its allowlist excludes plaintext
+    # services and the post-write new_blocking gate still checks the full export.
+    profile = load_profiles()["fortiadc", "system interface"]
+    for service in ("http", "telnet", "ftp"):
+        assert profile.attributes["allowaccess"].pattern.fullmatch(service) is None
     # VDOM: Admin writes in root only and never the VDOM table or a wrapper
     assert not {family(table) for table in WRITES} & {"system vdom", "vdom", "global"}
     assert RUNTIME.isdisjoint(WRITES)
 
 
 def test_guard_fails_for_a_table_a_blocking_rule_reads():
-    assert overlap(WRITES | {"system admin"}) == {"system admin"}
-    assert overlap(WRITES | {"load-balance client-ssl-profile"}) == {"load-balance client-ssl-profile"}
+    assert overlap(WRITES | {"system admin"}) == {"system admin", "system interface"}
+    assert overlap(WRITES | {"load-balance client-ssl-profile"}) == {"load-balance client-ssl-profile", "system interface"}
     # the pool is read by low rules only
     assert overlap({"load-balance pool/pool_member"}) == set()
 
 
-def test_certificate_import_target_is_outside_all_live_audit_rules(import_target, monkeypatch):
+def test_certificate_import_target_is_outside_the_configuration_audit(import_target, monkeypatch):
     assert import_target in WRITES
     assert overlap(WRITES & {import_target}, _observed_rule_reads(monkeypatch), severities=None) == set()
 
 
 def test_low_rule_dependency_invalidates_the_import_exception(import_target, monkeypatch):
-    rule = next(rule for rule in load_catalog("fortiadc") if rule.severity == "low")
+    rule = next(rule for rule in audit_gate._configuration_rules("fortiadc") if rule.severity == "low")
     from netops_auditor import engine
 
     check = engine._CHECKS[rule.check]

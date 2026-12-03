@@ -31,7 +31,9 @@ class CatalogPagingBlock(TestCase):
                         'content':[{'type':'text','text':json.dumps(data)}],
                         'structuredContent':data,'isError':False}}).encode())
                     self.assertIsNotNone(answer)
-                    self.assertEqual(json.loads(answer)["result"]["structuredContent"],data)
+                    forwarded=json.loads(answer)["result"]
+                    self.assertEqual(forwarded["structuredContent"],data)
+                    self.assertEqual(json.loads(forwarded["content"][0]["text"]),data)
                     self.assertEqual(data['offset'],cursor)
                     self.assertEqual(data['returned'],sum(len(v) for v in data['queries'].values()))
                     self.assertLessEqual(data['returned'],7)

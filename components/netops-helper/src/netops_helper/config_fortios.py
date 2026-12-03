@@ -11,6 +11,12 @@ from . import configuration
 # The redaction stays fail-closed there: a field outside the policy is hidden as <UNVERIFIED:...>.
 _BUILDS = {'7.6.8': '3744', '8.0.2': '0251'}
 _HEADERS = frozenset(('config-version', 'conf_file_ver', 'buildno', 'global_vdom'))
+_SCOPED_SECTIONS = frozenset((
+    'router bgp', 'router ospf', 'system dhcp server', 'firewall vip',
+    'system ntp', 'system dns', 'log syslogd setting', 'system snmp sysinfo',
+    'system snmp community', 'system snmp user', 'system ha', 'system sdwan',
+    'system dns-database', 'firewall addrgrp', 'vpn ipsec phase2-interface',
+))
 
 
 def _firmware(firmware):
@@ -124,13 +130,19 @@ def verify_identity(status):
     }
 
 
+def minimal_read_command(section, include_all):
+    if isinstance(section, str) and section in _SCOPED_SECTIONS and include_all is False:
+        return 'show ' + section
+    return configuration.read_command(section, include_all)
+
+
 def read_command(section, include_all, include_defaults):
     if type(include_defaults) is not bool:
         raise ValueError('invalid configuration defaults option')
     if section in ('switch-controller managed-switch', 'wireless-controller vap') and include_all is False:
         command = 'show ' + section
     else:
-        command = configuration.read_command(section, include_all)
+        command = minimal_read_command(section, include_all)
     return command.replace('show', 'show full-configuration', 1) if include_defaults else command
 
 _READ_GROUPS = frozenset(('authgrp', 'ftviewgrp', 'fwgrp', 'loggrp', 'netgrp',

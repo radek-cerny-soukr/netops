@@ -1,0 +1,58 @@
+{
+  "platform": "nxos",
+  "versions": [
+    "9.3(12)"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "table": "snmpv3-user",
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "attributes": {
+    "group": {
+      "type": "text",
+      "max_length": 32,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true
+    },
+    "auth-pwd-ref": {
+      "type": "secret-ref",
+      "writes": "auth-pwd",
+      "length": [
+        8,
+        64
+      ],
+      "alphabet": "cisco-token",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "priv-pwd-ref": {
+      "type": "secret-ref",
+      "writes": "priv-pwd",
+      "length": [
+        8,
+        64
+      ],
+      "alphabet": "cisco-token",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "rollback_evidence": "Both SSH accounts verify the selected user state with show snmp user. The keys cannot be reconstructed from operational readback. An unverifiable outcome blocks further writes.",
+  "measured": false
+}

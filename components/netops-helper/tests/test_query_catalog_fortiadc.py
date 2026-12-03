@@ -21,6 +21,7 @@ EXPECTED = {
     "interface_counters": ("diagnose netlink device", {}, False),
     "routing_table": ("get router info routing-table all", {}, True),
     "arp_table": ("diagnose netlink neighbor list", {}, True),
+    "ipv6_neighbors": ("diagnose netlink neighbor6 list", {}, True),
     "firewall_timeouts": ("get firewall global", {}, False),
     "slb_load": ("diagnose server-load-balance slb_load", {}, True),
     "tls_handshake_stats": (
@@ -88,6 +89,7 @@ EXPECTED = {
     "ha_standby_status": ("execute ha force failover-standby status", {}, False),
     "ha_status": ("get system ha-status", {}, False),
     "traffic_group_status": ("get system traffic-group-status brief", {}, False),
+    "traffic_group_detail": ("get system traffic-group-status detail", {}, False),
     "llb_policy": ("diagnose llb policy list", {}, True),
 }
 INVENTORY = {
@@ -125,7 +127,7 @@ def test_only_the_qualified_adc_reads_use_a_terminal() -> None:
         "routing_table", "slb_load", "slb_vs_stat", "slb_vs_overview", "slb_rs_stat", "tls_handshake_stats", "tls_session_reuse",
         "bgp_summary", "bgp_neighbors", "ospf_neighbors",
         "dos_access_limit", "dos_conn_limit", "dos_req_limit",
-        "lldp_neighbors", "traffic_group_status", "llb_policy",
+        "ipv6_neighbors", "lldp_neighbors", "traffic_group_status", "traffic_group_detail", "llb_policy",
     }
     ios_probes = {
         "ping", "ping_source", "ping_vrf", "ping_vrf_source", "ping_ipv6", "ping_ipv6_source",
@@ -135,11 +137,20 @@ def test_only_the_qualified_adc_reads_use_a_terminal() -> None:
         "ping_ipv6_vrf", "ping_ipv6_vrf_source", "traceroute_ipv6", "traceroute_ipv6_source",
         "traceroute_ipv6_vrf", "traceroute_ipv6_vrf_source",
     }
+    fortios_terminal_reads = {
+        "admin_sessions", "banned_ip_list", "bgp_prefix_paths", "certificate_inventory",
+        "configuration_revisions", "dns_cache", "dns_proxy_status", "firmware_image_list", "firmware_partitions",
+        "firmware_upgrade_matrix",
+        "fortianalyzer_delivery_stats", "forticare_contract_expiries", "fortiguard_service_expiries",
+        "fqdn_cache", "ipv6_bgp_prefix_paths", "ipv6_interface_addresses", "lldp_details",
+        "local_transceivers", "log_pipeline_stats", "switch_module_dom", "switch_poe_unit_temperature",
+        "syslog_delivery_stats", "wifi_client_signal",
+    }
     assert {
         (platform, name)
         for platform, queries in read_policy.READ_QUERIES.items() if platform != "fortiadc"
         for name, query in queries.items() if query.pty
-    } == ({("fortinet", "dns_cache"), ("fortinet", "fqdn_cache")}
+    } == ({("fortinet", name) for name in fortios_terminal_reads}
           | {("cisco_ios", name) for name in ios_probes}
           | {("cisco_xe", name) for name in xe_probes})
 

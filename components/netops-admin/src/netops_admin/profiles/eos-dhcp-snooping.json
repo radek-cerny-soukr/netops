@@ -1,0 +1,52 @@
+{
+  "platform": "eos",
+  "table": "dhcp-snooping",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "cEOSLab", "version": "4.36.1F", "date": "2026-12-02", "operations": ["apply", "undo"]}
+  ],
+  "versions": [
+    "4.36.1F"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^dhcp-snooping$",
+  "protected_keys": [],
+  "attributes": {
+    "snooping": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^enabled$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "information-option": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^enabled$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "vlans": {
+      "type": "text",
+      "max_length": 200,
+      "pattern": "^[0-9][0-9,-]{0,199}$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "EOS timed configuration safeguard and a scoped inverse from running-config. ip dhcp snooping, ip dhcp snooping information option and ip dhcp snooping vlan LIST (EOS has no per-port trust statement in this syntax); needs a physical campus EOS switch. Arista AVD eos_cli_config_gen templates (github.com/aristanetworks/avd, j2templates/eos/ip-dhcp-snooping.j2)"
+}

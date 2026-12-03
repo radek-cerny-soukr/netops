@@ -1,0 +1,12 @@
+Role:
+  ID:
+    1:
+      Name= Default
+      Description= Allow Access to All WLANs
+      Group Attributes=
+      Guest Pass Generation= Allowed
+      Unleashed Administration:
+        Status= Disallowed
+      Allow All WLANs:
+        Mode= Allow access to all WLANs
+      Access Control Policy= Disallowed

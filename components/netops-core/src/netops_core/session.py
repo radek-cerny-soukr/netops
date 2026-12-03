@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 import re
 import select
@@ -29,13 +30,15 @@ class SessionError(Exception):
         self.code = code
 
 
-def argv(host, port, login, known_hosts, *, identity=None, legacy=None) -> list:
+def argv(host, port, login, known_hosts, *, identity=None, legacy=None, keepalive=False) -> list:
     name = ssh_module._checked_host(host)
     number = ssh_module._checked_port(port)
     user = ssh_module._checked_login(login)
     ssh_module._checked_client_path("known_hosts", known_hosts)
     options = ssh_module.OPTIONS if identity is not None else ssh_module.PASSWORD_OPTIONS
     line = [ssh_module.SSH_BINARY, "-F", ssh_module.CONFIG_FILE, TTY_OPTION]
+    if keepalive:
+        line.extend(("-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"))
     for option in options + legacy_module.openssh_options(legacy):
         line.extend(["-o", option])
     for option in ssh_module.known_hosts_options(known_hosts):
@@ -205,10 +208,12 @@ class Session:
         host_key_line,
         *,
         legacy_ssh=None,
+        keepalive=False,
         timeout_seconds=ssh_module.DEFAULT_TIMEOUT_SECONDS,
         capture_max_bytes=ssh_module.CAPTURE_MAX_BYTES,
         spawn=None,
         now=None,
+        session=None,
     ) -> None:
         name = ssh_module._checked_host(host)
         number = ssh_module._checked_port(port)
@@ -231,8 +236,13 @@ class Session:
             owner = ssh_module._claimed(workspace)
             known_hosts = hostkey.known_hosts_file(workspace, host_key_line)
             identity, environment = ssh_module._prepared(workspace, kind, credential)
-            call = argv(name, number, user, known_hosts, identity=identity, legacy=profile)
+            call = argv(name, number, user, known_hosts, identity=identity, legacy=profile, keepalive=keepalive)
             call[1:1] = self._terminal_options(workspace)
+            if session is not None:
+                try:
+                    call[1:1] = session.options(name, number, user, host_key_line, profile, credential)
+                except ssh_module.SshError as error:
+                    raise SessionError(str(error)) from None
             started_at = ssh_module._moment(clock)
             answer = start(call, environment)
             pid, fd = answer
@@ -308,20 +318,42 @@ class Session:
             return None
         return index, cut
 
-    def expect(self, patterns, timeout_seconds, *, quiet_seconds=None) -> tuple:
-        """Consume through a match, optionally waiting for silence and rematching after new bytes."""
+    def expect(self, patterns, timeout_seconds, *, quiet_seconds=None, on_wait=None,
+               capture_max_bytes=None, idle_timeout_seconds=None) -> tuple:
+        """Consume through a match. If supplied, call on_wait with elapsed seconds before each terminal poll."""
         self._alive()
         awaited = _checked_patterns(patterns)
         seconds = ssh_module._checked_timeout(timeout_seconds)
         quiet = 0.0 if quiet_seconds is None else ssh_module._checked_timeout(quiet_seconds)
+        budget = None if capture_max_bytes is None else min(
+            self.max_transcript_bytes, ssh_module._checked_capture(capture_max_bytes))
+        idle = None if idle_timeout_seconds is None else ssh_module._checked_timeout(idle_timeout_seconds)
         buffer = self._pending
         self._pending = b""
         deadline = time.monotonic() + seconds
+        last_read = time.monotonic()
+
+        def check_budget(limit):
+            if len(buffer) <= limit:
+                return
+            size = len(buffer)
+            self.seen_bytes += size
+            raise SessionError(
+                "the session to %s produced more than %d bytes without matching any of the"
+                " %d awaited pattern(s) and was stopped"
+                % (self.host, limit, len(awaited)),
+                size,
+                code="output_limit",
+            )
+
+        if budget is not None:
+            check_budget(budget)
         while True:
             found = self._match(buffer, awaited)
             if found is not None and not quiet:
                 break
-            remaining = deadline - time.monotonic()
+            now = time.monotonic()
+            remaining = deadline - now
             if remaining <= 0:
                 size = len(buffer)
                 self.seen_bytes += size
@@ -329,7 +361,16 @@ class Session:
                     "%s did not answer any of the %d awaited pattern(s) within %.1f seconds,"
                     " %d byte(s) seen" % (self.host, len(awaited), seconds, size),
                     size,
+                    code="timeout",
                 )
+            if idle is not None:
+                idle_remaining = last_read + idle - now
+                if idle_remaining <= 0:
+                    self.seen_bytes += len(buffer)
+                    raise SessionError("the session reached its idle timeout", len(buffer), code="idle_timeout")
+                remaining = min(remaining, idle_remaining)
+            if on_wait is not None:
+                on_wait(seconds - remaining)
             step = min(quiet if found is not None else POLL_SECONDS, remaining)
             try:
                 ready, _, _ = select.select([self._fd], [], [], step)
@@ -340,8 +381,12 @@ class Session:
                     break
                 continue
             try:
-                chunk = os.read(self._fd, READ_BYTES)
-            except OSError:
+                read_bytes = READ_BYTES if budget is None else min(READ_BYTES, budget - len(buffer) + 1)
+                chunk = os.read(self._fd, read_bytes)
+            except OSError as exc:
+                # On Linux the master PTY returns EIO when its last slave closes.
+                if exc.errno != errno.EIO:
+                    raise SessionError("cannot read the session terminal", code="terminal") from None
                 chunk = b""
             if not chunk:
                 size = len(buffer)
@@ -351,17 +396,11 @@ class Session:
                     " %d byte(s) seen" % (self.host, len(awaited), size),
                     size,
                     ssh_module.final_said(buffer),
+                    code="disconnected",
                 )
             buffer += chunk
-            if len(buffer) > self.max_transcript_bytes:
-                size = len(buffer)
-                self.seen_bytes += size
-                raise SessionError(
-                    "the session to %s produced more than %d bytes without matching any of the"
-                    " %d awaited pattern(s) and was stopped"
-                    % (self.host, self.max_transcript_bytes, len(awaited)),
-                    size,
-                )
+            check_budget(self.max_transcript_bytes if budget is None else budget)
+            last_read = time.monotonic()
         index, cut = found
         self._pending = buffer[cut:]
         return index, buffer[:cut]
@@ -374,7 +413,9 @@ class Session:
             raise SessionError(
                 "a session line must be a single line, the session adds the newline itself"
             )
-        data = ("%s\n" % line).encode("utf-8")
+        self._send_raw(("%s\n" % line).encode("utf-8"))
+
+    def _send_raw(self, data: bytes) -> None:
         try:
             while data:
                 written = os.write(self._fd, data)
@@ -385,6 +426,15 @@ class Session:
             raise SessionError(
                 "cannot write to the session to %s (%s)" % (self.host, type(error).__name__)
             ) from None
+
+    def end_input(self) -> None:
+        """Send the terminal's EOF character to the program reading its input."""
+        self._alive()
+        try:
+            if os.write(self._fd, b"\x04") != 1:
+                raise OSError("short terminal write")
+        except OSError:
+            raise SessionError("the terminal EOF could not be sent") from None
 
     def interrupt(self) -> None:
         self._alive()

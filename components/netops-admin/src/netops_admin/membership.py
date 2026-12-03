@@ -11,7 +11,12 @@ DEFAULT_VLAN = "Default"
 EXPLICIT_DEFAULT = ("configure", "vlan", "default", "delete", "ports", "all")
 DEFAULT_ROUTER = ("configure", "vr", "vr-default")
 LAG_REFUSAL = "VLAN membership changes on link aggregation ports are unsupported"
-NATIVE_REFUSAL = "the port must have exactly one known native VLAN before and after the change"
+LAG_MEMBER_REFUSAL = ("VLAN membership of a link aggregation changes only through its master port; the other ports"
+                      " follow the master")
+NATIVE_REFUSAL = ("the port must have exactly one known native VLAN, or tagged VLANs only, before and after the"
+                  " change")
+# show ports N vlan prints a port without a native VLAN as "Untagged  None" (measured on 33.7.1.6-patch1-11)
+NO_NATIVE = "None"
 
 
 def _explicit_default(command) -> bool:
@@ -65,10 +70,12 @@ def states(snapshot):
     _vlans, members, _descriptions = model(snapshot)
     result = {}
     for port, modes in members.items():
-        if len(modes["untagged"]) != 1:
+        # a tagged-only trunk has no native VLAN; a port without any VLAN is not managed here
+        if len(modes["untagged"]) > 1 or not (modes["untagged"] or modes["tagged"]):
             continue
-        result[port] = {"untagged": next(iter(modes["untagged"])),
-                        "tagged": " ".join(sorted(modes["tagged"]))}
+        result[port] = {"tagged": " ".join(sorted(modes["tagged"]))}
+        if modes["untagged"]:
+            result[port]["untagged"] = next(iter(modes["untagged"]))
     return result
 
 
@@ -89,38 +96,63 @@ def lag_ports(snapshot) -> set:
     return set().union(*lag_groups(snapshot))
 
 
+def lag_masters(snapshot) -> dict:
+    """Master port of every link aggregation and the ports of its group (the master included)."""
+    masters = {}
+    for command in snapshot.commands:
+        t = command.tokens
+        if t[:2] == ("enable", "sharing") and len(t) >= 3:
+            group = next((members for members in lag_groups(snapshot) if t[2] in members), None)
+            if group is not None:
+                masters[t[2]] = group
+    return masters
+
+
 def prechecks(snapshot, key, before, after):
     vlans, members, _descriptions = model(snapshot)
-    if key not in members or len(members[key]["untagged"]) != 1 or not after.get("untagged"):
+    tagged = after.get("tagged", "").split()
+    if (key not in members or len(members[key]["untagged"]) > 1
+            or not (members[key]["untagged"] or members[key]["tagged"]) or not (after.get("untagged") or tagged)):
         return [NATIVE_REFUSAL]
-    named = set(after.get("tagged", "").split()) | {after["untagged"]}
+    named = set(tagged) | ({after["untagged"]} if after.get("untagged") else set())
     if named - set(vlans):
         return ["a requested VLAN does not exist"]
-    if after["untagged"] in after.get("tagged", "").split():
+    if after.get("untagged") in tagged:
         return ["the native VLAN cannot also be tagged on this port"]
+    if not (before.get("untagged") and after.get("untagged")) and any(
+            name.casefold() == NO_NATIVE.casefold() for name in vlans):
+        return ["a VLAN named None makes a port without a native VLAN unreadable"]
     try:
-        if key in lag_ports(snapshot):
-            return [LAG_REFUSAL]
+        # the switch keeps the VLANs of a LAG on its master port; a member port refuses changes of its own
+        if key in lag_ports(snapshot) and key not in lag_masters(snapshot):
+            return [LAG_MEMBER_REFUSAL]
     except Rejected as exc:
         return list(exc.reasons)
     for command in snapshot.commands:
         t = command.tokens
-        if t == ("configure", "vlan", "untagged-ports", "auto-move", "off") and before.get("untagged") != after["untagged"]:
+        if (t == ("configure", "vlan", "untagged-ports", "auto-move", "off") and before.get("untagged")
+                and after.get("untagged") and before["untagged"] != after["untagged"]):
             return ["native VLAN movement is disabled on this switch"]
     return []
 
 
 def render(port, before, after):
+    """Commands from one membership state to another. New VLANs are added before old ones leave, so a trunk whose
+    VLANs are all replaced keeps a VLAN at every step (only a VLAN that changes its mode leaves before it returns)."""
     old_tagged, new_tagged = set(before.get("tagged", "").split()), set(after.get("tagged", "").split())
-    old_native, new_native = before["untagged"], after["untagged"]
-    result = ["configure vlan %s delete ports %s" % (name, port) for name in sorted(old_tagged - new_tagged)
-              if name != new_native]
-    if old_native != new_native:
+    old_native, new_native = before.get("untagged"), after.get("untagged")
+    added = sorted(new_tagged - old_tagged)
+    result = ["configure vlan %s add ports %s tagged" % (name, port) for name in added if name != old_native]
+    if old_native != new_native and new_native is None:
+        # a tagged-only trunk: the native VLAN leaves the port (a tagged member again below if requested)
+        result.append("configure vlan %s delete ports %s" % (old_native, port))
+    elif old_native != new_native:
         if new_native in old_tagged:
             result.append("configure vlan %s delete ports %s" % (new_native, port))
         result.append("configure vlan %s add ports %s untagged" % (new_native, port))
-    result.extend("configure vlan %s add ports %s tagged" % (name, port)
-                  for name in sorted(new_tagged - old_tagged))
+    result.extend("configure vlan %s add ports %s tagged" % (name, port) for name in added if name == old_native)
+    result.extend("configure vlan %s delete ports %s" % (name, port) for name in sorted(old_tagged - new_tagged)
+                  if name != new_native)
     return result
 
 
@@ -137,7 +169,8 @@ def rest_digest(snapshot, port, commands=None):
 
 def prediction(snapshot, port, state):
     _vlans, members, _descriptions = model(snapshot)
-    members[port] = {"tagged": set(state.get("tagged", "").split()), "untagged": {state["untagged"]}}
+    members[port] = {"tagged": set(state.get("tagged", "").split()),
+                     "untagged": {state["untagged"]} if state.get("untagged") else set()}
     kept = [command for command in snapshot.commands
             if command.tokens[:2] != ("configure", "vlan") or command.tokens[3:5] != ("add", "ports")]
     added = []
@@ -221,6 +254,11 @@ def shown(text, port, alias=None):
             if not current or not re.fullmatch(r"\s+[A-Za-z][A-Za-z0-9_, -]*", line.rstrip()):
                 raise Rejected(["unsupported membership continuation"])
             modes[current].update(re.split(r"[,\s]+", line.strip()))
-    if not matched or len(modes["Untagged"]) != 1:
-        raise Rejected(["the check account must report one native VLAN"])
-    return {"untagged": next(iter(modes["Untagged"])), "tagged": " ".join(sorted(modes["Tagged"]))}
+    if modes["Untagged"] == {NO_NATIVE}:
+        modes["Untagged"] = set()
+    if not matched or len(modes["Untagged"]) > 1 or not (modes["Untagged"] or modes["Tagged"]):
+        raise Rejected(["the check account must report one native VLAN or tagged VLANs only"])
+    state = {"tagged": " ".join(sorted(modes["Tagged"]))}
+    if modes["Untagged"]:
+        state["untagged"] = next(iter(modes["Untagged"]))
+    return state

@@ -23,6 +23,7 @@ Neither layer replaces the other. A role label such as read-only or `super_admin
 | Helper, opt-in `config_read` / `config_diff` (FortiOS) | the same read-only account, with CLI show allowed | the capture runs `show` | the opt-in `config_access` field |
 | Helper, opt-in configuration tools (EXOS) | administrator enrolled for configuration only | EXOS requires administrator privilege for `show configuration` | `admin-bounded` with an empty query list and explicit `config_access` |
 | Auditor, FortiOS SSH collection | `super_admin` administrator restricted by `trusthost` | only `super_admin` sees every administrator, API user and access profile in `show` | no; the boundary is the fixed command table and the pinned host key |
+| Auditor, delegated FortiOS or Fabric Engine SSH collection | dedicated read-only account (on FortiOS with the access profile chosen for the delegates; on Fabric Engine with the `ro` role) | the device controls which configuration the delegated run can evaluate | separate HTTPS grants, profile-owned inventory and vault, fixed read commands, pinned host keys and a private result store |
 | Auditor, EXOS collection | administrator | full EXOS configuration needs administrator privilege | no |
 | Admin, write | a dedicated administrator for the enrolled operations; on FortiOS 8.0.1 and later it must be `super_admin` with a password credential, because configuration changes and the enrollment self-test use the webhook safeguard and the runtime clears run only on an enrolled device; on FortiADC a system administrator (health precheck) | Admin changes configuration | FortiOS 8.0.1 and later: yes, `super_admin` and the password credential are checked before any write that uses the webhook safeguard |
 | Admin, check | a second account that reads the device independently | identity and readback must not rely on the write account | Admin requires separate check and write credentials except on Ruckus Unleashed |
@@ -40,13 +41,13 @@ Ruckus Unleashed has no read-only account. It is enrolled as `account_role: "adm
 
 ## Auditor
 
-On FortiOS the Auditor collects with a `super_admin` administrator (decision of 17 September 2026). A read-only profile with `cli-show enable` returns the same top-level sections, but `system admin` and `system api-user` list only the account's own entries, `system accprofile` leaves out `super_admin`, and nothing in the output says so. Rules about administrators need the complete list: a snapshot without a `super_admin` administrator leaves them `not-evaluated` (`admin-visibility-unproven`) and the run ends with exit code 3.
+For full FortiOS visibility, the operator's Auditor collection uses a `super_admin` administrator (decision of 17 September 2026). A read-only profile with `cli-show enable` returns the same top-level sections, but `system admin` and `system api-user` list only the account's own entries, `system accprofile` leaves out `super_admin`, and nothing in the output says so. Rules about administrators need the complete list: a snapshot without a `super_admin` administrator leaves them `not-evaluated` (`admin-visibility-unproven`) and the operator command ends with exit code 3.
 
 The Auditor account can therefore write. Its read boundary is the fixed collection command table (`get system console`, `show`), the pinned host key and the absence of any other command in the channel, not the profile. Restrict the account with `trusthost` to the collector and log its sessions on the device. For REST collection the token's access profile decides both the content and whether the token could write. See [collection channels](../components/netops-auditor/docs/channels.md).
 
 Full EXOS configuration collection requires administrator privilege.
 
-The Auditor MCP tools read stored findings only; they never contact a device.
+The instance token reads the operator's stored findings. Explicitly authorized Auditor delegate tokens can start FortiOS or Fabric Engine SSH collection with their assigned profile's credential and read the results in that profile's store. The operator must verify that the account is read-only and dedicated to delegated Auditor collection, with no reuse by Admin or other roles. Enrollment checks for a credential and uses fixed read commands. It does not check the device's access profile or whether another role uses the same account. [Delegated FortiOS and Fabric Engine collection](../components/netops-auditor/docs/tools.md#delegated-fortios-and-fabric-engine-collection)
 
 ## Admin
 

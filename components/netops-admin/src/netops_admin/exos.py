@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from netops_auditor import l1_exos
 
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
-from netops_admin import endpoint_neighbors, exos_acl, exos_g44, exos_g46, exos_services, membership
+from netops_admin import (endpoint_neighbors, exos_aaa, exos_access_profiles, exos_acl, exos_g44, exos_g46,
+                          exos_netlogin, exos_port_controls, exos_secrets, exos_services, exos_vlan_vr, membership)
 from netops_core import tested
 
 OWN_ATTRIBUTES = ("tag", "description")
@@ -59,6 +60,17 @@ def validate_vlan_name(name: str) -> None:
     if name.casefold() in RESERVED_VLAN_NAMES:
         raise Rejected(["VLAN name %r is a reserved ExtremeXOS keyword" % name],
                        reason_codes=["vlan_name_reserved"])
+
+# Tables whose module offers entries, owned, rest_digest, validate, render, prediction and observe: management
+# services, per-port controls, VLAN tag and local-only VR, DHCP snooping, accounts/RADIUS/TACACS+/SNMPv3 (secrets from
+# the vault, exos_secrets) and MAC network login/voice VLAN. Their changes stay in the running configuration (save is
+# a separate operation).
+SCOPED_MODULES = (exos_services, exos_port_controls, exos_vlan_vr, exos_access_profiles, exos_aaa, exos_netlogin)
+SCOPED_TABLES = tuple(table for module in SCOPED_MODULES for table in module.TABLES)
+
+
+def scoped_module(table: str):
+    return next(module for module in SCOPED_MODULES if table in module.TABLES)
 
 
 class Entry:
@@ -176,8 +188,8 @@ class Snapshot:
             return exos_acl.binding_entries(self, Entry)
         if table in DHCP_TABLES:
             return dhcp_entries(self, table)
-        if table in exos_services.TABLES:
-            return exos_services.entries(self, table, Entry)
+        if table in SCOPED_TABLES:
+            return scoped_module(table).entries(self, table, Entry)
         if table in exos_g46.TABLES:
             return exos_g46.entries(self, table, Entry)
         if table in exos_g44.TABLES:
@@ -232,8 +244,8 @@ class Snapshot:
                     scope=(), expected=None, require_default=True) -> str:
         commands = tuple(command for command in _without_safeguards(self.configuration.commands, safeguard_id=safeguard_id)
                          if not _default_recovery(command))
-        if table in exos_services.TABLES:
-            return exos_services.rest_digest(table, key, commands)
+        if table in SCOPED_TABLES:
+            return scoped_module(table).rest_digest(table, key, commands)
         if table in exos_acl.TABLES:
             kept = (command.text for command in commands
                     if table == exos_acl.POLICY or not exos_acl.owns_binding(command, key))
@@ -339,8 +351,8 @@ def port_order(port: str) -> tuple:
 
 def absent(snapshot, table: str, key: str) -> list:
     if table == "vlan-membership":
-        if key in membership.lag_ports(snapshot):
-            return [membership.LAG_REFUSAL]
+        if key in membership.lag_ports(snapshot) and key not in membership.lag_masters(snapshot):
+            return [membership.LAG_MEMBER_REFUSAL]
         if snapshot.inventory is not None:
             if key not in snapshot.inventory:
                 return ["port %s is not reported by the switch" % key]
@@ -900,20 +912,26 @@ def image_versions(text: str) -> tuple[str, str | None]:
 ACCOUNT_COMMANDS = (("create", "account"), ("configure", "account"), ("create", "sshd2"), ("configure", "sshd2"))
 
 
-def account_fingerprint(snapshot) -> str:
-    lines = sorted(command.text.strip() for command in snapshot.commands if command.tokens[:2] in ACCOUNT_COMMANDS)
+def _account_name(tokens):
+    if tokens[:2] == ("create", "account") and len(tokens) >= 4:
+        return tokens[3]
+    if tokens[:2] == ("configure", "account") and len(tokens) >= 3:
+        return tokens[2]
+    return None
+
+
+def account_fingerprint(snapshot, managed=()) -> str:
+    """The fingerprint of the accounts and SSH keys the enrollment binds. The accounts the device configuration
+    names in managed_accounts (the EXOS account table of Admin, X32) stay out of it: Admin changes them under its own
+    plan, readback and fresh login."""
+    lines = sorted(command.text.strip() for command in snapshot.commands if command.tokens[:2] in ACCOUNT_COMMANDS
+                   and _account_name(command.tokens) not in managed)
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
-def accounts(snapshot) -> list:
-    names = set()
-    for command in snapshot.commands:
-        tokens = command.tokens
-        if tokens[:2] == ("create", "account") and len(tokens) >= 4:
-            names.add(tokens[3])
-        elif tokens[:2] == ("configure", "account") and len(tokens) >= 3:
-            names.add(tokens[2])
-    return sorted(names)
+def accounts(snapshot, managed=()) -> list:
+    names = {_account_name(command.tokens) for command in snapshot.commands} - {None}
+    return sorted(names - set(managed))
 
 
 VLAN_HEADER = re.compile(r"^VLAN Interface with name (\S+) created", re.MULTILINE)

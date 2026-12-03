@@ -102,7 +102,7 @@ For a file-channel snapshot, stop NetOps and run `docker compose run -T --rm net
 | `channel` | `file`, `fortios-rest`, `ssh` | one channel per device, no fallback - see [`channels.md`](channels.md) |
 | `source` | text, or `null` | a path for `file`, `https://host[:port]` for `fortios-rest`, and **`null` for `ssh`**, which is reached by the common `address` and `port` |
 | `required_sections` | non-empty list of texts | section names the dump must hold, written without the header its platform puts around them - see below |
-| `tls_fingerprint` | 64 hex characters, or `null` | only for `fortios-rest`, `null` for the other channels |
+| `tls_fingerprint` | 64 hex characters, or `null` | required for `fortios-rest`, optional for FortiADC `ssh`, `null` otherwise |
 
 ## What a channel requires of the common part
 
@@ -115,12 +115,16 @@ loaded, and the refusal names the device and the field:
 | `credential` | `null` | required | required |
 | `address` / `port` | may be `null` | may be `null` | **required** |
 | `host_key_fingerprint` | - | `null` | **required** |
-| `host_key` | - | omitted | **required for FortiOS SSH** |
-| `tls_fingerprint` of the section | `null` | **required** | `null` |
+| `host_key` | - | omitted | **required for FortiOS, FortiADC and Fabric Engine SSH** |
+| `tls_fingerprint` of the section | `null` | **required** | optional for FortiADC, `null` otherwise |
 | `legacy_ssh` | `null` (it needs a host key pin) | `null` (it needs a host key pin) | `null` or a profile |
 
 The two fingerprints are pins: there is no trust on first use anywhere in this tool. Take them with
 `ssh-keygen -lf` for a host key and from the certificate for TLS, over a path you trust.
+
+For FortiADC SSH, a TLS pin enables a supplemental read on the same management address at port
+443. Pin the SHA-256 digest of the leaf DER certificate. The read uses the Auditor's password
+credential and verifies the HTTPS device identity against the SSH identity.
 
 A credential is a **record name**, never a secret. What the record must be per channel is decided when
 the credential is resolved, not when the inventory is read: `fortios-rest` takes a credential of kind
@@ -199,6 +203,7 @@ Keep the inventory's platform key to preserve the device variant. IOS and IOS-XE
 |---|---|---|
 | `fortios` | `fortios` | `file`, `ssh`, `fortios-rest` |
 | `exos` | `exos` | `file`, `ssh` |
+| `fabric_engine` | [`fabric-engine`](fabric-engine.md) | `file`, `ssh` |
 | `cisco_ios`, `cisco_xe` | `cisco-ios` | `file`, `ssh` |
 | `cisco_nxos` | `cisco-nxos` | `file`, `ssh` |
 | `arista_eos` | `arista-eos` | `file`, `ssh` |
@@ -209,3 +214,8 @@ The parser uses names such as `line vty`, `interface`, `ip access-list` and `man
 for indentation-based configurations. Junos uses top-level hierarchy names such as `system`,
 `interfaces` and `firewall`. `required_sections` records the operator's expected scope.
 Evidence for section visibility comes from the collector and parser.
+
+Fabric Engine recognizes `management`, `accounts`, `snmp`, `ntp`, `logging`,
+`ports`, `vlan`, `mlt`, `routing`, `isis`, `i-sid` and `vIST` for
+`required_sections`. Inventory entries using SSH require the enrolled
+public host key in addition to the fingerprint.

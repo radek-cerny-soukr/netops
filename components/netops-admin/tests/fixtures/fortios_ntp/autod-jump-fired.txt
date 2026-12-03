@@ -1,0 +1,65 @@
+alert mail log count: 0
+stitch: Firmware Upgrade Cancelled 
+	local hit: 0 relayed to: 0 relayed from: 0
+	last trigger:	last relay:
+	actions:
+		Auto Upgrade Cancelled Email Notification:
+			done: 0 relayed to: 0 relayed from: 0
+			last trigger:			last relay:
+stitch: Firmware Upgrade Complete 
+	local hit: 0 relayed to: 0 relayed from: 0
+	last trigger:	last relay:
+	actions:
+		Auto Upgrade Complete Email Notification:
+			done: 0 relayed to: 0 relayed from: 0
+			last trigger:			last relay:
+stitch: Firmware Upgrade Scheduled 
+	local hit: 0 relayed to: 0 relayed from: 0
+	last trigger:	last relay:
+	actions:
+		Auto Upgrade Scheduled Email Notification:
+			done: 0 relayed to: 0 relayed from: 0
+			last trigger:			last relay:
+stitch: Firmware Upgrade Success 
+	local hit: 0 relayed to: 0 relayed from: 0
+	last trigger:	last relay:
+	actions:
+		Auto Upgrade Success Email Notification:
+			done: 0 relayed to: 0 relayed from: 0
+			last trigger:			last relay:
+stitch: Super Admin Creation Notification 
+	local hit: 1 relayed to: 0 relayed from: 0
+	last trigger:Wed Dec  2 00:06:29 2026
+	last relay:
+	actions:
+		Super Admin Creation Notification:
+			done: 1 relayed to: 0 relayed from: 0
+			last trigger:Wed Dec  2 00:06:29 2026
+			last relay:
+stitch: e14r3-c-s (scheduled)
+	local hit: 1 relayed to: 0 relayed from: 0
+	last trigger:Wed Dec  2 04:11:22 2026
+	last relay:
+	next scheduled trigger:trigger expired	actions:
+		e14r3-c-a:
+			done: 1 relayed to: 0 relayed from: 0
+			last trigger:Wed Dec  2 04:11:22 2026
+			last relay:
+logid to stitch mapping:
+id:0 (scheduled stitches) local hit: 1 relayed hits: 0
+	e14r3-c-s
+id:22094  local hit: 0 relayed hits: 0
+	Firmware Upgrade Complete
+	Firmware Upgrade Success
+id:22096  local hit: 0 relayed hits: 0
+	Firmware Upgrade Complete
+	Firmware Upgrade Success
+id:32263  local hit: 0 relayed hits: 0
+	Firmware Upgrade Scheduled
+id:32325  local hit: 0 relayed hits: 0
+	Firmware Upgrade Cancelled
+id:44560  local hit: 1 relayed hits: 0
+	Super Admin Creation Notification
+log category to stitch mapping:
+
+# SLEEP 30

@@ -8,10 +8,11 @@ import ipaddress
 import json
 import re
 
-from netops_core.port_protection import EXOS_PORT as PORT, valid_protected_port
+from netops_core.port_protection import EXOS_PORT as PORT, FABRIC_ENGINE_PORT, valid_protected_port
 from netops_core.port_protection import vlan_identifier
 
 from .engine import EVALUATED, NOT_EVALUATED, UNSUPPORTED, check
+from .checks_fortiadc import CERTIFICATE_WARNING_FIELD, MAX_CERTIFICATE_WARNING_DAYS
 from .inputs import InputError, read_regular
 from .platforms import PLATFORMS
 
@@ -38,6 +39,8 @@ PORT_PROTECTION_FIELDS = {"protected_ports", "management_vlans"}
 POLICY_FIELDS = {
     "fortios": {"address_networks", "dhcp_networks", "protected_groups", "protected_ports"},
     "exos": {"vlan_tags", "port_vlans", "protected_ports", "management_vlans", "description_glob"},
+    "fortiadc": {CERTIFICATE_WARNING_FIELD},
+    "fabric-engine": PORT_PROTECTION_FIELDS,
     **dict.fromkeys(PORT_PROTECTION_PLATFORMS, PORT_PROTECTION_FIELDS),
 }
 MAX_POLICY_BYTES = 262144
@@ -99,13 +102,17 @@ def validate_policy(data, platform):
     _require(data.get("platform") == platform, "policy platform mismatch")
     required = data.get("required_rules", [])
     _require(_names(required) and set(required) <= RULES.get(platform, {}).keys(), "unknown required rules")
+    if CERTIFICATE_WARNING_FIELD in data:
+        days = data[CERTIFICATE_WARNING_FIELD]
+        _require(type(days) is int and 0 <= days <= MAX_CERTIFICATE_WARNING_DAYS,
+                 "certificate_expiry_warning_days must be an integer from 0 to %d" % MAX_CERTIFICATE_WARNING_DAYS)
     if "protected_ports" in data:
         protected = data["protected_ports"]
         problem = "invalid protected port list"
         if platform == "fortios":
             problem += "; FortiOS protected_ports requires a nonempty list of unique FortiSwitch SERIAL:portN keys"
         _require(isinstance(protected, list) and 0 < len(protected) <= 4096
-                 and all(isinstance(port, str) and len(port) <= 128 and valid_protected_port(platform, port)
+                 and all(isinstance(port, str) and len(port) <= 128 and valid_protected_port("fabric_engine" if platform == "fabric-engine" else platform, port)
                          for port in protected)
                  and len(set(protected)) == len(protected), problem)
     if "management_vlans" in data:
@@ -182,8 +189,12 @@ def load_policy(path, platform):
 
 INTENT_FLAGS = frozenset({"external_aaa_required", "ntp_auth_required"})
 PORT_FLAGS = frozenset({"discovery_allowed", "storm_control_required", "default_vlan_allowed"})
-INTENT_FIELDS = INTENT_FLAGS | {"syslog_severity", "management_prefixes", "trusted_dhcp_ports",
-                               "dhcp_snooping_vlans", "account_lockout_required", "ports"}
+EXOS_INTENT = frozenset({"compare_saved", "lag_members"})
+FABRIC_ENGINE_FLAGS = frozenset({"ntp_synchronization_required", "routing_required", "vist_required"})
+FABRIC_ENGINE_ROLES = frozenset({"ro", "l1", "l2", "l3", "rw", "rwa"})
+FABRIC_ENGINE_INTENT = FABRIC_ENGINE_FLAGS | {"login_role", "minimum_lockout_seconds", "mlt_members", "static_routes"}
+INTENT_FIELDS = INTENT_FLAGS | FABRIC_ENGINE_INTENT | {"syslog_severity", "management_prefixes", "trusted_dhcp_ports",
+                               "dhcp_snooping_vlans", "account_lockout_required", "ports"} | EXOS_INTENT
 SYSLOG_LEVELS = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
 INTENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 
@@ -214,7 +225,58 @@ def _prefix(value):
 
 def validate_intent(intent, platform):
     _require(isinstance(intent, dict) and set(intent) <= INTENT_FIELDS, "invalid audit_intent fields")
-    for field in INTENT_FLAGS & intent.keys():
+    _require(platform == "exos" or not EXOS_INTENT & intent.keys(), "EXOS audit_intent fields require EXOS")
+    _require(platform == "fabric-engine" or not FABRIC_ENGINE_INTENT & intent.keys(),
+             "Fabric Engine audit_intent fields require Fabric Engine")
+    if "login_role" in intent:
+        _require(isinstance(intent["login_role"], str)
+                 and intent["login_role"] in FABRIC_ENGINE_ROLES,
+                 "invalid Fabric Engine login_role")
+    if "minimum_lockout_seconds" in intent:
+        limit = intent["minimum_lockout_seconds"]
+        _require(type(limit) is int and 60 <= limit <= 65000, "invalid Fabric Engine minimum_lockout_seconds")
+    if "mlt_members" in intent:
+        groups = intent["mlt_members"]
+        _require(isinstance(groups, dict) and 0 < len(groups) <= 512, "invalid Fabric Engine mlt_members")
+        used = set()
+        for identifier, members in groups.items():
+            _require(isinstance(identifier, str) and re.fullmatch(r"[1-9][0-9]{0,2}", identifier)
+                     and int(identifier) <= 512, "invalid Fabric Engine MLT ID")
+            _require(_names(members, FABRIC_ENGINE_PORT) and members and not used.intersection(members),
+                     "invalid Fabric Engine MLT member list")
+            used.update(members)
+    if "static_routes" in intent:
+        routes = intent["static_routes"]
+        _require(isinstance(routes, list) and 0 < len(routes) <= 512, "invalid Fabric Engine static_routes")
+        seen = set()
+        for route in routes:
+            _require(isinstance(route, dict) and set(route) <= {"prefix", "next_hop", "vrf"}
+                     and {"prefix", "next_hop"} <= set(route)
+                     and all(isinstance(value, str) and len(value) <= 32 for value in route.values()),
+                     "invalid Fabric Engine static route")
+            vrf = route.get("vrf")
+            _require(vrf is None or re.fullmatch(r"[A-Za-z0-9_.-]{1,16}", vrf), "invalid static route VRF")
+            try:
+                prefix = str(ipaddress.IPv4Network(route["prefix"]))
+                hop = str(ipaddress.IPv4Address(route["next_hop"]))
+            except ValueError:
+                raise PolicyError("invalid Fabric Engine IPv4 static route") from None
+            _require(prefix == route["prefix"], "static route prefix must be canonical IPv4 CIDR")
+            key = (prefix, hop, vrf)
+            _require(key not in seen, "duplicate Fabric Engine static route")
+            seen.add(key)
+    if "compare_saved" in intent:
+        _require(type(intent["compare_saved"]) is bool, "audit_intent compare_saved must be boolean")
+    if "lag_members" in intent:
+        groups = intent["lag_members"]
+        _require(isinstance(groups, dict) and len(groups) <= 4096, "invalid audit_intent lag_members")
+        assigned = set()
+        for master, members in groups.items():
+            _require(_exos_port(master), "invalid audit_intent lag_members master")
+            _intent_list(members, _exos_port, "lag_members")
+            _require(master in members and not assigned.intersection(members), "invalid audit_intent LAG membership")
+            assigned.update(members)
+    for field in (INTENT_FLAGS | FABRIC_ENGINE_FLAGS) & intent.keys():
         _require(type(intent[field]) is bool, "audit_intent " + field + " must be boolean")
     if "syslog_severity" in intent:
         _require(intent["syslog_severity"] in SYSLOG_LEVELS, "invalid audit_intent syslog_severity")
@@ -226,15 +288,28 @@ def validate_intent(intent, platform):
              "audit_intent account_lockout_required applies to EXOS")
     ports = intent.get("ports", {})
     _require(isinstance(ports, dict) and len(ports) <= 4096, "invalid audit_intent ports")
+    poe_ports = 0
     for name, settings in ports.items():
         _require(_intent_name(name) and isinstance(settings, dict)
-                 and settings.keys() <= PORT_FLAGS | {"role", "native_vlan"}
-                 and settings.get("role") in ("edge", "trunk", "unused"), "invalid audit_intent port")
+                 and settings.keys() <= PORT_FLAGS | {"role", "native_vlan", "poe_enabled"}
+                 and (settings.get("role") in ("edge", "trunk", "unused") or settings.keys() == {"poe_enabled"}),
+                 "invalid audit_intent port")
+        if platform == "fabric-engine":
+            _require(re.fullmatch(FABRIC_ENGINE_PORT, name) is not None, "invalid Fabric Engine audit_intent port")
+        if "poe_enabled" in settings:
+            _require(platform == "exos" and _exos_port(name) and type(settings["poe_enabled"]) is bool,
+                     "invalid EXOS audit_intent poe_enabled")
+            poe_ports += 1
         if "native_vlan" in settings:
             _require(_vlan(settings["native_vlan"]), "invalid audit_intent native_vlan")
         for flag in PORT_FLAGS & settings.keys():
             _require(type(settings[flag]) is bool, "audit_intent " + flag + " must be boolean")
+    _require(poe_ports <= 32, "audit_intent allows at most 32 PoE ports")
     return intent
+
+
+def _exos_port(value):
+    return isinstance(value, str) and re.fullmatch(PORT, value) is not None
 
 
 def load_audit_policy(path, platform):
@@ -534,10 +609,27 @@ def _fortios(name, tree, policy):
                         yield _hit(prefix, "system dhcp server", node.line, "reservation-outside-subnet")
 
 
+def _lag_masters(tree, inventory):
+    """Master port of every port of a link aggregation (the switch prints the VLANs of a group on its master)."""
+    masters = {}
+    for command in tree.active:
+        t = command.tokens
+        if t[:2] == ("enable", "sharing") and len(t) >= 5 and t[3] in ("grouping", "group"):
+            try:
+                group = _ports(t[4], inventory, [])
+            except PolicyError:
+                # an unreadable group leaves its members without the master's VLANs (they are reported)
+                continue
+            for port in group | {t[2]}:
+                masters[port] = t[2]
+    return masters
+
+
 def _exos(name, tree, policy):
     if tree.unterminated_upm:
         raise PolicyError("unterminated UPM profile")
-    vlans, members, descriptions, populated, unresolved = _exos_view(tree, port_inventory(tree))
+    inventory = port_inventory(tree)
+    vlans, members, descriptions, populated, unresolved = _exos_view(tree, inventory)
     for kind in EXOS_NEEDS.get(name, ()):
         if kind in unresolved:
             raise PolicyError(UNRESOLVED[kind][1])
@@ -563,10 +655,18 @@ def _exos(name, tree, policy):
                     yield _hit("ports/" + port + "/" + mode + "/" + vlan, "vlan", 0,
                                "membership-outside-policy")
     elif name == "port-native":
+        masters = _lag_masters(tree, inventory)
         for port in sorted(set(members) | set(policy.get("port_vlans", {}))):
             native = members.get(port, {}).get("untagged", set())
-            if len(native) > 1 or (port in policy.get("port_vlans", {}) and len(native) != 1):
+            allowed = policy.get("port_vlans", {}).get(port)
+            # an empty untagged allowlist declares a tagged-only trunk: the port has no native VLAN
+            expected = 0 if allowed is not None and not allowed["untagged"] else 1
+            if len(native) > 1 or (allowed is not None and len(native) != expected):
                 yield _hit("ports/" + port, "vlan", 0, "native-vlan-count", len(native))
+            elif expected == 0 and not members.get(masters.get(port, port), {}).get("tagged"):
+                # a declared trunk carries at least one tagged VLAN; a port without any VLAN is no trunk (a member of
+                # a link aggregation carries the VLANs of its master)
+                yield _hit("ports/" + port, "vlan", 0, "trunk-without-tagged-vlan", 0)
     elif name == "port-description":
         pattern = policy.get("description_glob")
         if pattern:

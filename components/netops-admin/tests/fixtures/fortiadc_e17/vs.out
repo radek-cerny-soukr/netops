@@ -1,0 +1,12 @@
+config load-balance virtual-server
+  edit "host04"
+    set status disable
+    set type l7-load-balance
+    set interface port1
+    set ip 192.0.2.89
+    set port 18080
+    set load-balance-profile LB_PROF_HTTP
+    set load-balance-method LB_METHOD_ROUND_ROBIN
+    set load-balance-pool host02
+  next
+end

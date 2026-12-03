@@ -1,0 +1,4 @@
+Cluster ID: 1
+Redundancy group: 1 , Failover count: 0
+node0  255       primary        no       yes
+node1  100       secondary      no       yes

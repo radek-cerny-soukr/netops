@@ -1,0 +1,7 @@
+FDN availability:  available at Wed Dec  2 08:17:43 2026
+                   last successful time: Wed Dec  2 08:17:43 2026
+Scheduled update: enable
+Virus definitions update: enable
+IPS definitions update: enable
+DLP Signature status:
+	last DLP signature build is successful.

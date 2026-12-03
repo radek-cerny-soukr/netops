@@ -1,0 +1,6 @@
+-------------------------------WTP    1----------------------------
+WTP vd               : root, 0-FAPEXAMPLE0000001    MP00
+    plain_ctl        : disabled
+    local IP addr    : 192.0.2.10
+    connection state : Connected (0-192.0.2.10:5246)
+-------------------------------Total    1 WTPs----------------------------

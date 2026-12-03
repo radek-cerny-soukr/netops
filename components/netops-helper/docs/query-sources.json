@@ -68,6 +68,12 @@
       "vendor": "Fortinet",
       "baseline": "FortiADC 7.6.7",
       "reference_document": "docs/vendor-cli-references/fortinet-fortiadc.md"
+    },
+    "fabric_engine": {
+      "source_type": "official_vendor",
+      "vendor": "Extreme Networks",
+      "baseline": "Fabric Engine 9.3",
+      "reference_document": "docs/vendor-cli-references/extreme-fabric-engine.md"
     }
   },
   "sources": {
@@ -202,6 +208,12 @@
       "title": "EOS Multi-Chassis Link Aggregation",
       "baseline": "EOS 4.36.x, primarily 4.36.2F",
       "url": "https://www.arista.com/en/um-eos/eos-multi-chassis-link-aggregation"
+    },
+    "A-EOS-MODULES": {
+      "vendor": "Arista",
+      "title": "EOS chassis modules",
+      "baseline": "EOS CLI manual, modular systems",
+      "url": "https://www.arista.com/en/um-eos/eos-command-line-interface-cli"
     },
     "A-EOS-PORT-AUTH": {
       "vendor": "Arista",
@@ -454,6 +466,192 @@
       "title": "NX-OS 9.3(x) Troubleshooting Tools and Methodology",
       "baseline": "Nexus 9000 NX-OS 9.3(x)",
       "url": "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/troubleshooting/guide/b-cisco-nexus-9000-nx-os-troubleshooting-guide-93x/b-cisco-nexus-9000-nx-os-troubleshooting-guide-93x_chapter_010001.html"
+    },
+    "C-OPERATIONAL-AIRONET": {
+      "vendor": "Cisco",
+      "title": "Autonomous Aironet Association Table",
+      "baseline": "Autonomous Cisco IOS Aironet",
+      "url": "https://www.cisco.com/c/en/us/support/docs/wireless-mobility/service-set-identifier-ssid/210516-SSIDs-and-VLANs-configuration-on-Autonom.html"
+    },
+    "C-OPERATIONAL-BOOTVAR": {
+      "vendor": "Cisco",
+      "title": "Cisco IOS Boot Variable Command Reference",
+      "baseline": "IOS Configuration Fundamentals",
+      "url": "https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/fundamentals/command/cf_command_ref/show_through_show_fm_summary.html"
+    },
+    "C-OPERATIONAL-FILESYSTEMS": {
+      "vendor": "Cisco",
+      "title": "Cisco IOS File System Command Reference",
+      "baseline": "IOS Configuration Fundamentals",
+      "url": "https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/fundamentals/command/cf_command_ref.pdf"
+    },
+    "C-OPERATIONAL-IOS-BOOT": {
+      "vendor": "Cisco",
+      "title": "Catalyst 2960-X Boot Environment",
+      "baseline": "IOS 15.2(4)E",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960x/software/15-2_4_e/command_reference/b_1524e_consolidated_2960x_cr/b_1524e_consolidated_2960x_cr_chapter_01011.html"
+    },
+    "C-OPERATIONAL-IOS-EIGRP": {
+      "vendor": "Cisco",
+      "title": "Cisco IOS IPv4 EIGRP Monitoring Commands",
+      "baseline": "IOS and IOS XE",
+      "url": "https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/iproute_eigrp/command/ire-cr-book/ire-s1.html"
+    },
+    "C-OPERATIONAL-IOS-IGMP": {
+      "vendor": "Cisco",
+      "title": "Cisco IOS Multicast CLI Troubleshooting",
+      "baseline": "IOS and IOS XE",
+      "url": "https://www.cisco.com/c/en/us/support/docs/ip/ip-multicast/13726-57.html"
+    },
+    "C-OPERATIONAL-IOS-MROUTE": {
+      "vendor": "Cisco",
+      "title": "Cisco IOS Multicast Verification Output",
+      "baseline": "Cisco IOS IP Multicast",
+      "url": "https://www.cisco.com/en/US/docs/ios/ipmulti/configuration/guide/imc_verify_op.html"
+    },
+    "C-OPERATIONAL-IOS-POWER": {
+      "vendor": "Cisco",
+      "title": "Catalyst 3750-X StackPower Commands",
+      "baseline": "IOS 15.2(4)E",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3750x/software/15-2_4_e/command_reference/CR_3750X/cli2.html"
+    },
+    "C-OPERATIONAL-IOS-SNOOPING": {
+      "vendor": "Cisco",
+      "title": "Catalyst 3560 IGMP Snooping and Querier",
+      "baseline": "IOS 15.0(1)SE",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3560/software/release/15-0_1_se/command/reference/cr_3560/cli2.html"
+    },
+    "C-OPERATIONAL-IOS-SPAN": {
+      "vendor": "Cisco",
+      "title": "Catalyst 2960-XR SPAN Show Commands",
+      "baseline": "IOS 15.2(7)E",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960xr/software/15-2_7_e/command_reference/b_1527e_2960xr_cr/network_management_commands.html"
+    },
+    "C-OPERATIONAL-IOS-SSO": {
+      "vendor": "Cisco",
+      "title": "Catalyst 6500 Redundancy State",
+      "baseline": "IOS 12.2ZY",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst6500/ios/12-2ZY/command/reference/cmdref/show4.pdf"
+    },
+    "C-OPERATIONAL-LICENSE": {
+      "vendor": "Cisco",
+      "title": "Cisco IOS Software Activation Commands",
+      "baseline": "IOS and IOS XE",
+      "url": "https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/csa/command/csa-cr-book/csa-s1.html"
+    },
+    "C-OPERATIONAL-NX-BOOT": {
+      "vendor": "Cisco",
+      "title": "Nexus 9000 Boot Variables and POAP",
+      "baseline": "NX-OS 9.3",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/fundamentals/configuration/guide/b-cisco-nexus-9000-series-nx-os-fundamentals-configuration-guide-93x.pdf"
+    },
+    "C-OPERATIONAL-NX-EIGRP": {
+      "vendor": "Cisco",
+      "title": "Nexus 6000 IPv4 EIGRP Show Commands",
+      "baseline": "NX-OS Nexus 6000",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus6000/sw/command/reference/unicast/n6k-ucast-cr/n6k-eigrp_cmds_show.html"
+    },
+    "C-OPERATIONAL-NX-FLASH": {
+      "vendor": "Cisco",
+      "title": "Nexus 3000 Bootflash Capacity",
+      "baseline": "NX-OS 6.0 and 7.0",
+      "url": "https://www.cisco.com/c/en/us/support/docs/switches/nexus-3000-series-switches/215781-nexus-3000-3100-and-3500-nx-os-compact.html"
+    },
+    "C-OPERATIONAL-NX-MULTICAST": {
+      "vendor": "Cisco",
+      "title": "Nexus 7000 Multicast Show Commands",
+      "baseline": "NX-OS Nexus 7000",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus7000/sw/multicast/command/reference/n7k_mcr_cmd_ref/mcr_cmds_show.html"
+    },
+    "C-OPERATIONAL-NX-ND": {
+      "vendor": "Cisco",
+      "title": "Nexus 9000 ICMPv6 Adjacency CLI Output",
+      "baseline": "NX-OS 9.3 NX-API",
+      "url": "https://developer.cisco.com/docs/cisco-nexus-9000-series-nx-api-cli-reference/latest/ipv6-commands/"
+    },
+    "C-OPERATIONAL-NX-QUERIER": {
+      "vendor": "Cisco",
+      "title": "Cisco ACI IGMP Snooping Querier Output",
+      "baseline": "ACI NX-OS 11.x",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/aci/apic/sw/1-x/nxos/cli/b_inxos_command_ref.pdf"
+    },
+    "C-OPERATIONAL-NX-SNOOPING": {
+      "vendor": "Cisco",
+      "title": "Nexus 6000 IGMP Snooping Show Commands",
+      "baseline": "NX-OS Nexus 6000",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus6000/sw/command/reference/multicast/n6k-mcast-cr.pdf"
+    },
+    "C-OPERATIONAL-NX-SNOOPING-9K": {
+      "vendor": "Cisco",
+      "title": "Nexus 9000 IGMP Snooping Verification",
+      "baseline": "NX-OS 9.2",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/92x/multicast/b-cisco-nexus-9000-series-nx-os-multicast-routing-configuration-guide-92x/b-cisco-nexus-9000-series-nx-os-multicast-routing-configuration-guide-92x_chapter_0110.html"
+    },
+    "C-OPERATIONAL-NX-SPAN": {
+      "vendor": "Cisco",
+      "title": "Nexus 9000 SPAN Show Commands",
+      "baseline": "NX-OS 10.3 Nexus 9000",
+      "url": "https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/command-reference/show/b_n9k_show_commands_103x/m_m_showcmds.html"
+    },
+    "C-OPERATIONAL-NX-SPAN-SAMPLE": {
+      "vendor": "Cisco",
+      "title": "Nexus 5500 SPAN Session Output",
+      "baseline": "NX-OS Nexus 5500",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus5500/sw/command/reference/sysmgmt/n5500-sysmgmt-cr/n5500-sm_cmds_show.html"
+    },
+    "C-OPERATIONAL-NX-UPGRADE": {
+      "vendor": "Cisco",
+      "title": "Nexus 9000 Upgrade Compatibility Check",
+      "baseline": "NX-OS 10.4",
+      "url": "https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/104x/upgrade/cisco-nexus-9000-series-nx-os-software-upgrade-and-downgrade-guide-104x/m-upgrading-or-downgrading-the-cisco-nexus-9000-series-nx-os-software.html"
+    },
+    "C-OPERATIONAL-XE-BOOT": {
+      "vendor": "Cisco",
+      "title": "Catalyst 9300 Boot Variables During Upgrade",
+      "baseline": "IOS XE 17.12",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-12/release_notes/ol-17-12-9300/upgrading_the_switch_software.html"
+    },
+    "C-OPERATIONAL-XE-LICENSE": {
+      "vendor": "Cisco",
+      "title": "Cisco ASR Software License Solution",
+      "baseline": "IOS XE 16",
+      "url": "https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/csa/configuration/xe-16/csa-xe-16-book/csa-sw-licse-sol.html"
+    },
+    "C-OPERATIONAL-XE-POWER": {
+      "vendor": "Cisco",
+      "title": "Catalyst 3650 StackPower Commands",
+      "baseline": "IOS XE 16.1",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3650/software/release/16-1/command_reference/b_161_consolidated_3650_cr/b_161_consolidated_3650_cr_chapter_0100.pdf"
+    },
+    "C-OPERATIONAL-XE-SMART": {
+      "vendor": "Cisco",
+      "title": "Smart Licensing Using Policy Commands",
+      "baseline": "IOS XE 17",
+      "url": "https://www.cisco.com/c/en/us/td/docs/routers/sl_using_policy/b-sl-using-policy/cmd_ref.html"
+    },
+    "C-OPERATIONAL-XE-SNOOPING": {
+      "vendor": "Cisco",
+      "title": "Catalyst 3850 IP Multicast Commands",
+      "baseline": "IOS XE 16.4",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/software/release/16-4/command_reference/b_164_3850_cr/b_164_3850_cr_chapter_0111.html"
+    },
+    "C-OPERATIONAL-XE-SPAN": {
+      "vendor": "Cisco",
+      "title": "Catalyst 3850 SPAN Show Commands",
+      "baseline": "IOS XE 16.12",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/software/release/16-12/command_reference/b_1612_3850_cr/network_management_commands.html"
+    },
+    "C-OPERATIONAL-XE-SSO": {
+      "vendor": "Cisco",
+      "title": "Catalyst 9300 Redundancy and Stack Manager Commands",
+      "baseline": "IOS XE 17.14",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-14/command_reference/b_1714_9300_cr/stack_manager_and_high_availability_commands.html"
+    },
+    "C-OPERATIONAL-XE-SVL": {
+      "vendor": "Cisco",
+      "title": "Catalyst 9500 StackWise Virtual Link Status",
+      "baseline": "IOS XE 17.10",
+      "url": "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9500/software/release/17-10/configuration_guide/ha/b_1710_ha_9500_cg/configuring_cisco_stackwise_virtual.html"
     },
     "C-ROUTER-DIAGNOSTICS-IOS-MLS": {
       "vendor": "Cisco",
@@ -911,6 +1109,18 @@
       "baseline": "Switch Engine 33.7.1",
       "url": "https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_process.shtml"
     },
+    "E-STACK-GUIDE": {
+      "vendor": "Extreme Networks",
+      "title": "ExtremeXOS stack verification",
+      "baseline": "Switch Engine 33.7.1",
+      "url": "https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20User%20Guide/content/documents/Switch_Operating_Systems/Switch_Engine/User_Guide/verifying_the_configuration.shtml"
+    },
+    "E-STACK-SLOT": {
+      "vendor": "Extreme Networks",
+      "title": "ExtremeXOS slot detail",
+      "baseline": "ExtremeXOS 32.7.1 slot output",
+      "url": "https://documentation.extremenetworks.com/exos_commands_32.7.1/GUID-DFA267A2-C724-4E67-B4B2-78A41D75020E.shtml"
+    },
     "E-STPD": {
       "vendor": "Extreme Networks",
       "title": "Switch Engine v33.7.1 command set, Common EXOS/Switch Engine reference: show stpd",
@@ -1337,6 +1547,30 @@
       "baseline": "FortiOS 8.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/78353/adding-a-fortiextender"
     },
+    "F-FORTICARE-CONTRACT": {
+      "vendor": "Fortinet",
+      "title": "FortiOS firmware support contract expiry",
+      "baseline": "FortiOS 7.4.5",
+      "url": "https://docs.fortinet.com/document/fortigate/7.4.5/administration-guide/299518/how-the-fortigate-firmware-license-works"
+    },
+    "F-FORTIGUARD-EXPIRY": {
+      "vendor": "Fortinet",
+      "title": "FortiOS CLI FortiGuard service status, known issue 1112582",
+      "baseline": "FortiOS 7.6.3",
+      "url": "https://docs.fortinet.com/document/fortigate/7.6.3/fortios-release-notes/236526/known-issues"
+    },
+    "F-FORTILINK-MODULE-STATUS": {
+      "vendor": "Fortinet",
+      "title": "FortiOS managed FortiSwitch module status",
+      "baseline": "FortiOS 7.6.6",
+      "url": "https://docs.fortinet.com/document/fortigate/7.6.6/cli-reference/218433386/diagnose-switch-controller"
+    },
+    "F-FORTILINK-POE-TEMPERATURE": {
+      "vendor": "Fortinet",
+      "title": "FortiLink PoE unit temperature",
+      "baseline": "Version unspecified",
+      "url": "https://community.fortinet.com/fortigate-3/technical-tip-how-to-collect-status-of-poe-ports-on-a-managed-fortiswitch-from-fortigate-cli-227377"
+    },
     "F-FSW-DEVICE-DETECTION-760": {
       "vendor": "Fortinet",
       "title": "FortiSwitch 7.6.0 FortiLink Guide: Enabling network-assisted device detection",
@@ -1361,6 +1595,12 @@
       "baseline": "FortiOS 7.6.x and 8.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/574723/interface-settings"
     },
+    "F-IP-BAN-766": {
+      "vendor": "Fortinet",
+      "title": "FortiOS 7.6.6 persistence for a banned IP list",
+      "baseline": "FortiOS 7.6.6",
+      "url": "https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/254736/configuring-the-persistency-for-a-banned-ip-list"
+    },
     "F-IPSEC-80": {
       "vendor": "Fortinet",
       "title": "FortiOS 8.0.0 diagnose vpn ipsec CLI reference",
@@ -1384,6 +1624,24 @@
       "title": "FortiOS 8.0.0 diagnose lldp CLI reference",
       "baseline": "FortiOS 7.6.x and 8.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/124921537/diagnose-lldp"
+    },
+    "F-LOGGING-DAEMONS": {
+      "vendor": "Fortinet",
+      "title": "FortiGate logging diagnostic counters",
+      "baseline": "Version unspecified",
+      "url": "https://community.fortinet.com/fortigate-3/troubleshooting-guide-connection-failures-between-fortigate-and-fortianalyzer-syslog-108740"
+    },
+    "F-LOGGING-PIPELINE": {
+      "vendor": "Fortinet",
+      "title": "FortiOS log-related diagnostic commands",
+      "baseline": "FortiOS 7.6.6",
+      "url": "https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/668197/log-related-diagnostic-commands"
+    },
+    "F-LOGGING-SYSLOG-STATS": {
+      "vendor": "Fortinet",
+      "title": "FortiOS CLI counters for logs that failed to send",
+      "baseline": "FortiOS 7.6.6",
+      "url": "https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/668490/snmp-oid-for-logs-that-failed-to-send"
     },
     "F-NETLINK-INTERFACE-80": {
       "vendor": "Fortinet",
@@ -1415,11 +1673,23 @@
       "baseline": "FortiOS 7.6.x and 8.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/8.0.0/administration-guide/358640/basic-ospf-example"
     },
+    "F-PHYSICAL-744": {
+      "vendor": "Fortinet",
+      "title": "FortiOS 7.4.4 physical interface and transceiver status",
+      "baseline": "FortiOS 7.4.4",
+      "url": "https://docs.fortinet.com/document/fortigate/7.4.4/administration-guide/620045"
+    },
     "F-PING-OPTIONS-76": {
       "vendor": "Fortinet",
       "title": "FortiOS 7.6.4 CLI Reference: execute ping-options",
       "baseline": "FortiOS 7.6.x and 8.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/7.6.4/cli-reference/221756471/execute-ping-options"
+    },
+    "F-PROJECT-REVISION-LIST": {
+      "vendor": "Fortinet",
+      "title": "FortiOS configuration revision listing",
+      "baseline": "FortiOS 7.6.0",
+      "url": "https://docs.fortinet.com/document/fortigate/7.6.0/administration-guide/702257"
     },
     "F-SDWAN-80": {
       "vendor": "Fortinet",
@@ -1439,17 +1709,191 @@
       "baseline": "FortiOS 7.6.x and 8.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/8.0.0/cli-reference/113792463/execute-traceroute-options"
     },
+    "F-WIFI-STA-SIGNAL": {
+      "vendor": "Fortinet",
+      "title": "FortiAP station detail and signal",
+      "baseline": "FortiOS 8.0.0",
+      "url": "https://docs.fortinet.com/document/fortiap/8.0.0/fortiwifi-and-fortiap-configuration-guide/34671/monitoring-application-usage-for-clients-connected-to-bridge-mode-ssids"
+    },
     "F-WIFI-STATUS-600": {
       "vendor": "Fortinet",
       "title": "FortiOS 6.0.0 CLI Reference: wireless-controller status (older release; the 8.0.2 `get` form is covered by the measurement below)",
       "baseline": "FortiOS 6.0.0",
       "url": "https://docs.fortinet.com/document/fortigate/6.0.0/cli-reference/681997/wireless-controller-status"
     },
+    "F-WIFI-WLAC-76": {
+      "vendor": "Fortinet",
+      "title": "FortiOS diagnose wireless-controller wlac",
+      "baseline": "FortiOS 7.6.6",
+      "url": "https://docs.fortinet.com/document/fortigate/7.6.6/cli-reference/312713507/diagnose-wireless-controller"
+    },
     "F-WIFI-WTP-STATUS-605": {
       "vendor": "Fortinet",
       "title": "FortiOS 6.0.5 CLI Reference: wireless-controller wtp-status (older release; the 8.0.2 `get` form is covered by the measurement below)",
       "baseline": "FortiOS 6.0.5",
       "url": "https://docs.fortinet.com/document/fortigate/6.0.5/cli-reference/216858/wireless-controller-wtp-status"
+    },
+    "FE-AUTOSENSE": {
+      "vendor": "Extreme Networks",
+      "title": "Display Auto-sense configuration",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommon_displayautosenseconfiguration_clitask.shtml"
+    },
+    "FE-BGP": {
+      "vendor": "Extreme Networks",
+      "title": "View BGP summary",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonviewingasummaryof_bgpconfigurations.shtml"
+    },
+    "FE-BOOTCHOICE": {
+      "vendor": "Extreme Networks",
+      "title": "View boot configuration file choices",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/changing_the_primary_or_secondary_boot_configuration_files.shtml"
+    },
+    "FE-BOOTFLAGS": {
+      "vendor": "Extreme Networks",
+      "title": "Display boot flag status",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommondisplayingthebootconfigflagsstatus.shtml"
+    },
+    "FE-CVLANFDB": {
+      "vendor": "Extreme Networks",
+      "title": "Display C-VLAN I-SID and forwarding information",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/displaying_c_vlan_i_sid_information.shtml"
+    },
+    "FE-IP": {
+      "vendor": "Extreme Networks",
+      "title": "View IP/VRF routing information",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonviewingroutesinformationcli.shtml"
+    },
+    "FE-ISID": {
+      "vendor": "Extreme Networks",
+      "title": "Display switched UNI service IDs",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommon_displaying_c_vlan_and_switched_uni_i_sid_information.shtml"
+    },
+    "FE-LACP": {
+      "vendor": "Extreme Networks",
+      "title": "View LACP configuration and state",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/viewing_lacp_configuration_information.shtml"
+    },
+    "FE-LLDP": {
+      "vendor": "Extreme Networks",
+      "title": "Display learned LLDP neighbors",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommon_displayinglearnedlldpneighbors_cli.shtml"
+    },
+    "FE-LOGGING": {
+      "vendor": "Extreme Networks",
+      "title": "View logs",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/viewing_logs.shtml"
+    },
+    "FE-MLT": {
+      "vendor": "Extreme Networks",
+      "title": "View MLT port members",
+      "baseline": "VOSS 9.2",
+      "url": "https://documentation.extremenetworks.com/VOSS%20v9.2%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/viewing_mlt_port_members.shtml"
+    },
+    "FE-NTP": {
+      "vendor": "Extreme Networks",
+      "title": "View NTP statistics",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonntpv4viewstatisticscli.shtml"
+    },
+    "FE-OPTICS": {
+      "vendor": "Extreme Networks",
+      "title": "View DDI port information",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/viewing_ddi_port_information.shtml"
+    },
+    "FE-OSPF": {
+      "vendor": "Extreme Networks",
+      "title": "View OSPF neighbors",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/viewingospfneighborinformation.shtml"
+    },
+    "FE-POE": {
+      "vendor": "Extreme Networks",
+      "title": "Display PoE port status",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommondisplaypoeportstatus.shtml"
+    },
+    "FE-PORTL1": {
+      "vendor": "Extreme Networks",
+      "title": "View port auto-negotiation fields",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuringautonegotiationadvertisementscli.shtml"
+    },
+    "FE-PORTS": {
+      "vendor": "Extreme Networks",
+      "title": "Use ACLI diagnostics and running configuration",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/using_cli_for_troubleshooting.shtml"
+    },
+    "FE-ROLES": {
+      "vendor": "Extreme Networks",
+      "title": "Fabric Engine login and access roles",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/system_logon.shtml"
+    },
+    "FE-SNMP": {
+      "vendor": "Extreme Networks",
+      "title": "SNMP host and configuration reference",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuring_an_snmp_host.shtml"
+    },
+    "FE-SOFTWARE": {
+      "vendor": "Extreme Networks",
+      "title": "Read software release",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/verifying_the_software_release.shtml"
+    },
+    "FE-SPBM": {
+      "vendor": "Extreme Networks",
+      "title": "Display global SPBM parameters",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/displaying_global_spbm_parameters.shtml"
+    },
+    "FE-SPBM-MULTICAST": {
+      "vendor": "Extreme Networks",
+      "title": "Display the Multicast FIB",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/displaying_the_ip_multicast_fib.shtml"
+    },
+    "FE-SYSINFO": {
+      "vendor": "Extreme Networks",
+      "title": "Verify Fabric Engine version",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/verifying_the_updates.shtml"
+    },
+    "FE-SYSLOG": {
+      "vendor": "Extreme Networks",
+      "title": "Read syslog host settings",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configure_a_unix_system_log_and_syslog_host.shtml"
+    },
+    "FE-USERS": {
+      "vendor": "Extreme Networks",
+      "title": "Display local user accounts",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommondisplayingmultipleuseraccountscli.shtml"
+    },
+    "FE-VIST": {
+      "vendor": "Extreme Networks",
+      "title": "Virtual Inter-Switch Trunk",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonvirtualinterswitchtrunkconcept_virtualist.shtml"
+    },
+    "FE-VLAN": {
+      "vendor": "Extreme Networks",
+      "title": "View VLAN port member status",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/viewing_vlan_port_member_status.shtml"
     },
     "J-0011AAF3FF0F": {
       "vendor": "Juniper Networks",
@@ -1949,6 +2393,24 @@
       "baseline": "Junos OS 23.4R2; EX/QFX ELS extension",
       "url": "https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-route.html"
     },
+    "J-MCLAG-ICCP": {
+      "vendor": "Juniper Networks",
+      "title": "Junos ICCP state",
+      "baseline": "Junos OS CLI Explorer",
+      "url": "https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-iccp-qfx-series.html"
+    },
+    "J-MCLAG-INTERFACES": {
+      "vendor": "Juniper Networks",
+      "title": "Junos multichassis aggregate interfaces",
+      "baseline": "Junos OS CLI Explorer",
+      "url": "https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-intefaces-mc-ae-qfx-series.html"
+    },
+    "J-SWITCHOVER": {
+      "vendor": "Juniper Networks",
+      "title": "Junos backup Routing Engine switchover",
+      "baseline": "Junos OS CLI Explorer",
+      "url": "https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-system-switchover.html"
+    },
     "R-CLI-UNLEASHED-200-13": {
       "vendor": "Ruckus",
       "title": "Ruckus Unleashed 200.13 CLI Reference Guide",
@@ -2075,6 +2537,14 @@
       "source_type": "official_vendor",
       "source_ids": [
         "A-CA791197B749"
+      ]
+    },
+    "arista_eos/chassis_modules": {
+      "profile": "arista_eos",
+      "query": "chassis_modules",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "A-EOS-MODULES"
       ]
     },
     "arista_eos/clock": {
@@ -2962,6 +3432,22 @@
         "A-CE9B9CFFFAC2"
       ]
     },
+    "arista_eos/supervisor_file_replication": {
+      "profile": "arista_eos",
+      "query": "supervisor_file_replication",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "A-EOS-BOOTING"
+      ]
+    },
+    "arista_eos/supervisor_redundancy": {
+      "profile": "arista_eos",
+      "query": "supervisor_redundancy",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "A-EOS-BOOTING"
+      ]
+    },
     "arista_eos/tacacs": {
       "profile": "arista_eos",
       "query": "tacacs",
@@ -3179,6 +3665,22 @@
         "C-FFD149196371"
       ]
     },
+    "cisco_ios/boot_switch": {
+      "profile": "cisco_ios",
+      "query": "boot_switch",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-BOOT"
+      ]
+    },
+    "cisco_ios/boot_variables": {
+      "profile": "cisco_ios",
+      "query": "boot_variables",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-BOOTVAR"
+      ]
+    },
     "cisco_ios/cdp_neighbor_interface": {
       "profile": "cisco_ios",
       "query": "cdp_neighbor_interface",
@@ -3295,12 +3797,36 @@
         "C-FFD149196371"
       ]
     },
+    "cisco_ios/dot11_associations": {
+      "profile": "cisco_ios",
+      "query": "dot11_associations",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-AIRONET"
+      ]
+    },
     "cisco_ios/dot1x_interface": {
       "profile": "cisco_ios",
       "query": "dot1x_interface",
       "source_type": "official_vendor",
       "source_ids": [
         "C-ROUTER-SECURITY-DOT1X"
+      ]
+    },
+    "cisco_ios/eigrp_neighbors": {
+      "profile": "cisco_ios",
+      "query": "eigrp_neighbors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-EIGRP"
+      ]
+    },
+    "cisco_ios/eigrp_topology": {
+      "profile": "cisco_ios",
+      "query": "eigrp_topology",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-EIGRP"
       ]
     },
     "cisco_ios/environment": {
@@ -3345,6 +3871,14 @@
         "C-FFD149196371"
       ]
     },
+    "cisco_ios/flash_capacity": {
+      "profile": "cisco_ios",
+      "query": "flash_capacity",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-FILESYSTEMS"
+      ]
+    },
     "cisco_ios/hsrp_detail": {
       "profile": "cisco_ios",
       "query": "hsrp_detail",
@@ -3359,6 +3893,30 @@
       "source_type": "official_vendor",
       "source_ids": [
         "C-FFD149196371"
+      ]
+    },
+    "cisco_ios/igmp_groups": {
+      "profile": "cisco_ios",
+      "query": "igmp_groups",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-IGMP"
+      ]
+    },
+    "cisco_ios/igmp_snooping_groups": {
+      "profile": "cisco_ios",
+      "query": "igmp_snooping_groups",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-SNOOPING"
+      ]
+    },
+    "cisco_ios/igmp_snooping_querier": {
+      "profile": "cisco_ios",
+      "query": "igmp_snooping_querier",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-SNOOPING"
       ]
     },
     "cisco_ios/ikev1_sa": {
@@ -3639,6 +4197,14 @@
         "C-26C271D4D164"
       ]
     },
+    "cisco_ios/license_detail": {
+      "profile": "cisco_ios",
+      "query": "license_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-LICENSE"
+      ]
+    },
     "cisco_ios/lines": {
       "profile": "cisco_ios",
       "query": "lines",
@@ -3720,6 +4286,14 @@
       "source_type": "official_vendor",
       "source_ids": [
         "C-FFD149196371"
+      ]
+    },
+    "cisco_ios/multicast_routes": {
+      "profile": "cisco_ios",
+      "query": "multicast_routes",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-MROUTE"
       ]
     },
     "cisco_ios/nat_statistics": {
@@ -3914,6 +4488,14 @@
         "C-FFD149196371"
       ]
     },
+    "cisco_ios/redundancy_states": {
+      "profile": "cisco_ios",
+      "query": "redundancy_states",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-SSO"
+      ]
+    },
     "cisco_ios/route_lookup": {
       "profile": "cisco_ios",
       "query": "route_lookup",
@@ -3964,6 +4546,14 @@
         "C-FFD149196371"
       ]
     },
+    "cisco_ios/span_sessions": {
+      "profile": "cisco_ios",
+      "query": "span_sessions",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-SPAN"
+      ]
+    },
     "cisco_ios/ssh_sessions": {
       "profile": "cisco_ios",
       "query": "ssh_sessions",
@@ -3986,6 +4576,14 @@
       "source_type": "official_vendor",
       "source_ids": [
         "C-FFD149196371"
+      ]
+    },
+    "cisco_ios/stack_power_detail": {
+      "profile": "cisco_ios",
+      "query": "stack_power_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-POWER"
       ]
     },
     "cisco_ios/stp_detail": {
@@ -4345,6 +4943,14 @@
       "profile": "cisco_nxos",
       "query": "bgp_summary_vrf"
     },
+    "cisco_nxos/boot_variables": {
+      "profile": "cisco_nxos",
+      "query": "boot_variables",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-BOOT"
+      ]
+    },
     "cisco_nxos/cdp_neighbor_interface": {
       "profile": "cisco_nxos",
       "query": "cdp_neighbor_interface",
@@ -4435,6 +5041,22 @@
         "C-845C68D3A01D"
       ]
     },
+    "cisco_nxos/eigrp_neighbors": {
+      "profile": "cisco_nxos",
+      "query": "eigrp_neighbors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-EIGRP"
+      ]
+    },
+    "cisco_nxos/eigrp_topology": {
+      "profile": "cisco_nxos",
+      "query": "eigrp_topology",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-EIGRP"
+      ]
+    },
     "cisco_nxos/environment": {
       "profile": "cisco_nxos",
       "query": "environment",
@@ -4494,6 +5116,14 @@
         "C-845C68D3A01D"
       ]
     },
+    "cisco_nxos/flash_capacity": {
+      "profile": "cisco_nxos",
+      "query": "flash_capacity",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-FLASH"
+      ]
+    },
     "cisco_nxos/forwarding_ipv4_route": {
       "source_type": "official_vendor",
       "source_ids": [
@@ -4524,6 +5154,32 @@
       "source_type": "official_vendor",
       "source_ids": [
         "C-845C68D3A01D"
+      ]
+    },
+    "cisco_nxos/igmp_groups": {
+      "profile": "cisco_nxos",
+      "query": "igmp_groups",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-MULTICAST"
+      ]
+    },
+    "cisco_nxos/igmp_snooping_groups": {
+      "profile": "cisco_nxos",
+      "query": "igmp_snooping_groups",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-SNOOPING",
+        "C-OPERATIONAL-NX-SNOOPING-9K"
+      ]
+    },
+    "cisco_nxos/igmp_snooping_querier": {
+      "profile": "cisco_nxos",
+      "query": "igmp_snooping_querier",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-QUERIER",
+        "C-OPERATIONAL-NX-SNOOPING-9K"
       ]
     },
     "cisco_nxos/interface_details": {
@@ -4614,6 +5270,22 @@
         "C-845C68D3A01D"
       ]
     },
+    "cisco_nxos/ip_address_inventory": {
+      "profile": "cisco_nxos",
+      "query": "ip_address_inventory",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-BF47DA02377E"
+      ]
+    },
+    "cisco_nxos/ip_address_inventory_vrf": {
+      "profile": "cisco_nxos",
+      "query": "ip_address_inventory_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-BF47DA02377E"
+      ]
+    },
     "cisco_nxos/ip_adjacency": {
       "source_type": "official_vendor",
       "source_ids": [
@@ -4691,6 +5363,22 @@
         "C-845C68D3A01D"
       ]
     },
+    "cisco_nxos/ipv6_address_inventory": {
+      "profile": "cisco_nxos",
+      "query": "ipv6_address_inventory",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-BF47DA02377E"
+      ]
+    },
+    "cisco_nxos/ipv6_address_inventory_vrf": {
+      "profile": "cisco_nxos",
+      "query": "ipv6_address_inventory_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-BF47DA02377E"
+      ]
+    },
     "cisco_nxos/ipv6_interfaces": {
       "profile": "cisco_nxos",
       "query": "ipv6_interfaces",
@@ -4702,6 +5390,24 @@
         "C-NXOS-105-L3-INTERFACE",
         "C-NXOS-105-PORT-CHANNEL",
         "C-NXOS-105-IP-TUNNEL"
+      ]
+    },
+    "cisco_nxos/ipv6_nd_state": {
+      "profile": "cisco_nxos",
+      "query": "ipv6_nd_state",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-BF47DA02377E",
+        "C-OPERATIONAL-NX-ND"
+      ]
+    },
+    "cisco_nxos/ipv6_nd_state_vrf": {
+      "profile": "cisco_nxos",
+      "query": "ipv6_nd_state_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-BF47DA02377E",
+        "C-OPERATIONAL-NX-ND"
       ]
     },
     "cisco_nxos/ipv6_neighbor_lookup": {
@@ -4897,6 +5603,14 @@
       "source_type": "official_vendor",
       "source_ids": [
         "C-845C68D3A01D"
+      ]
+    },
+    "cisco_nxos/multicast_routes": {
+      "profile": "cisco_nxos",
+      "query": "multicast_routes",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-MULTICAST"
       ]
     },
     "cisco_nxos/ntp_associations": {
@@ -5221,6 +5935,15 @@
         "C-845C68D3A01D"
       ]
     },
+    "cisco_nxos/span_sessions": {
+      "profile": "cisco_nxos",
+      "query": "span_sessions",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-SPAN",
+        "C-OPERATIONAL-NX-SPAN-SAMPLE"
+      ]
+    },
     "cisco_nxos/ssh_server": {
       "profile": "cisco_nxos",
       "query": "ssh_server",
@@ -5355,6 +6078,14 @@
       "source_type": "official_vendor",
       "source_ids": [
         "C-NXOS-PROBES-NXOS-PROBES"
+      ]
+    },
+    "cisco_nxos/upgrade_impact": {
+      "profile": "cisco_nxos",
+      "query": "upgrade_impact",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-NX-UPGRADE"
       ]
     },
     "cisco_nxos/users": {
@@ -5606,6 +6337,22 @@
         "C-6F1D28B2FE79",
         "C-9EB4D483A6A9",
         "C-4A456165AC7D"
+      ]
+    },
+    "cisco_xe/boot_switch": {
+      "profile": "cisco_xe",
+      "query": "boot_switch",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-XE-BOOT"
+      ]
+    },
+    "cisco_xe/boot_variables": {
+      "profile": "cisco_xe",
+      "query": "boot_variables",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-BOOTVAR"
       ]
     },
     "cisco_xe/c9800_ap_joins": {
@@ -5876,6 +6623,22 @@
         "C-XE-SECURITY-ACCESS"
       ]
     },
+    "cisco_xe/eigrp_neighbors": {
+      "profile": "cisco_xe",
+      "query": "eigrp_neighbors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-EIGRP"
+      ]
+    },
+    "cisco_xe/eigrp_topology": {
+      "profile": "cisco_xe",
+      "query": "eigrp_topology",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-EIGRP"
+      ]
+    },
     "cisco_xe/environment": {
       "profile": "cisco_xe",
       "query": "environment",
@@ -5919,6 +6682,14 @@
         "C-XE-176-LAYER2-CMD"
       ]
     },
+    "cisco_xe/flash_capacity": {
+      "profile": "cisco_xe",
+      "query": "flash_capacity",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-FILESYSTEMS"
+      ]
+    },
     "cisco_xe/hsrp_detail": {
       "profile": "cisco_xe",
       "query": "hsrp_detail",
@@ -5936,6 +6707,30 @@
         "C-6F1D28B2FE79",
         "C-9EB4D483A6A9",
         "C-4A456165AC7D"
+      ]
+    },
+    "cisco_xe/igmp_groups": {
+      "profile": "cisco_xe",
+      "query": "igmp_groups",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-IGMP"
+      ]
+    },
+    "cisco_xe/igmp_snooping_groups": {
+      "profile": "cisco_xe",
+      "query": "igmp_snooping_groups",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-XE-SNOOPING"
+      ]
+    },
+    "cisco_xe/igmp_snooping_querier": {
+      "profile": "cisco_xe",
+      "query": "igmp_snooping_querier",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-XE-SNOOPING"
       ]
     },
     "cisco_xe/ikev1_sa": {
@@ -6247,6 +7042,23 @@
         "C-4A456165AC7D"
       ]
     },
+    "cisco_xe/license_detail": {
+      "profile": "cisco_xe",
+      "query": "license_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-LICENSE",
+        "C-OPERATIONAL-XE-LICENSE"
+      ]
+    },
+    "cisco_xe/license_summary": {
+      "profile": "cisco_xe",
+      "query": "license_summary",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-XE-SMART"
+      ]
+    },
     "cisco_xe/lines": {
       "profile": "cisco_xe",
       "query": "lines",
@@ -6334,6 +7146,14 @@
         "C-6F1D28B2FE79",
         "C-9EB4D483A6A9",
         "C-4A456165AC7D"
+      ]
+    },
+    "cisco_xe/multicast_routes": {
+      "profile": "cisco_xe",
+      "query": "multicast_routes",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-IOS-MROUTE"
       ]
     },
     "cisco_xe/nat_statistics": {
@@ -6575,6 +7395,14 @@
         "C-861E8F0777A1"
       ]
     },
+    "cisco_xe/redundancy_states": {
+      "profile": "cisco_xe",
+      "query": "redundancy_states",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-XE-SSO"
+      ]
+    },
     "cisco_xe/route_lookup": {
       "profile": "cisco_xe",
       "query": "route_lookup",
@@ -6629,6 +7457,14 @@
         "C-861E8F0777A1"
       ]
     },
+    "cisco_xe/span_sessions": {
+      "profile": "cisco_xe",
+      "query": "span_sessions",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-XE-SPAN"
+      ]
+    },
     "cisco_xe/ssh_sessions": {
       "profile": "cisco_xe",
       "query": "ssh_sessions",
@@ -6651,6 +7487,22 @@
       "source_type": "official_vendor",
       "source_ids": [
         "C-6F1D28B2FE79"
+      ]
+    },
+    "cisco_xe/stack_power_detail": {
+      "profile": "cisco_xe",
+      "query": "stack_power_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-XE-POWER"
+      ]
+    },
+    "cisco_xe/stackwise_virtual_links": {
+      "profile": "cisco_xe",
+      "query": "stackwise_virtual_links",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-OPERATIONAL-XE-SVL"
       ]
     },
     "cisco_xe/stp_detail": {
@@ -7689,12 +8541,36 @@
         "E-INDEX"
       ]
     },
+    "extreme_exos/stack_slot_detail": {
+      "profile": "extreme_exos",
+      "query": "stack_slot_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "E-STACK-SLOT"
+      ]
+    },
     "extreme_exos/stacking": {
       "profile": "extreme_exos",
       "query": "stacking",
       "source_type": "official_vendor",
       "source_ids": [
         "E-INDEX"
+      ]
+    },
+    "extreme_exos/stacking_detail": {
+      "profile": "extreme_exos",
+      "query": "stacking_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "E-STACK-GUIDE"
+      ]
+    },
+    "extreme_exos/stacking_ports": {
+      "profile": "extreme_exos",
+      "query": "stacking_ports",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "E-STACK-GUIDE"
       ]
     },
     "extreme_exos/stacking_support": {
@@ -7823,6 +8699,782 @@
       "source_type": "official_vendor",
       "source_ids": [
         "E-SWITCH-ROUTING-VRRP"
+      ]
+    },
+    "fabric_engine/account": {
+      "profile": "fabric_engine",
+      "query": "account",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-USERS"
+      ]
+    },
+    "fabric_engine/accounts": {
+      "profile": "fabric_engine",
+      "query": "accounts",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-USERS"
+      ]
+    },
+    "fabric_engine/arp": {
+      "profile": "fabric_engine",
+      "query": "arp",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/arp_vrf": {
+      "profile": "fabric_engine",
+      "query": "arp_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/bgp_networks": {
+      "profile": "fabric_engine",
+      "query": "bgp_networks",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-BGP"
+      ]
+    },
+    "fabric_engine/bgp_networks_vrf": {
+      "profile": "fabric_engine",
+      "query": "bgp_networks_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-BGP"
+      ]
+    },
+    "fabric_engine/bgp_summary": {
+      "profile": "fabric_engine",
+      "query": "bgp_summary",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-BGP"
+      ]
+    },
+    "fabric_engine/bgp_summary_vrf": {
+      "profile": "fabric_engine",
+      "query": "bgp_summary_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-BGP"
+      ]
+    },
+    "fabric_engine/boot_choice": {
+      "profile": "fabric_engine",
+      "query": "boot_choice",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-BOOTCHOICE"
+      ]
+    },
+    "fabric_engine/boot_flags": {
+      "profile": "fabric_engine",
+      "query": "boot_flags",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-BOOTFLAGS"
+      ]
+    },
+    "fabric_engine/cli_info": {
+      "profile": "fabric_engine",
+      "query": "cli_info",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ROLES"
+      ]
+    },
+    "fabric_engine/ip_interfaces": {
+      "profile": "fabric_engine",
+      "query": "ip_interfaces",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/ip_interfaces_vrf": {
+      "profile": "fabric_engine",
+      "query": "ip_interfaces_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/ipv6_interfaces": {
+      "profile": "fabric_engine",
+      "query": "ipv6_interfaces",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/ipv6_routes": {
+      "profile": "fabric_engine",
+      "query": "ipv6_routes",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/ipv6_routes_vrf": {
+      "profile": "fabric_engine",
+      "query": "ipv6_routes_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/ipvpn": {
+      "profile": "fabric_engine",
+      "query": "ipvpn",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/isid": {
+      "profile": "fabric_engine",
+      "query": "isid",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ISID"
+      ]
+    },
+    "fabric_engine/isid_config": {
+      "profile": "fabric_engine",
+      "query": "isid_config",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ISID"
+      ]
+    },
+    "fabric_engine/isid_discovery": {
+      "profile": "fabric_engine",
+      "query": "isid_discovery",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ISID"
+      ]
+    },
+    "fabric_engine/isid_elan": {
+      "profile": "fabric_engine",
+      "query": "isid_elan",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ISID"
+      ]
+    },
+    "fabric_engine/isid_mac_table": {
+      "profile": "fabric_engine",
+      "query": "isid_mac_table",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-CVLANFDB"
+      ]
+    },
+    "fabric_engine/isid_mlt": {
+      "profile": "fabric_engine",
+      "query": "isid_mlt",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ISID"
+      ]
+    },
+    "fabric_engine/isid_port": {
+      "profile": "fabric_engine",
+      "query": "isid_port",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ISID"
+      ]
+    },
+    "fabric_engine/isid_vlan": {
+      "profile": "fabric_engine",
+      "query": "isid_vlan",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ISID"
+      ]
+    },
+    "fabric_engine/isis": {
+      "profile": "fabric_engine",
+      "query": "isis",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SPBM"
+      ]
+    },
+    "fabric_engine/isis_interfaces": {
+      "profile": "fabric_engine",
+      "query": "isis_interfaces",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SPBM"
+      ]
+    },
+    "fabric_engine/isis_lsdb": {
+      "profile": "fabric_engine",
+      "query": "isis_lsdb",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SPBM"
+      ]
+    },
+    "fabric_engine/isis_neighbors": {
+      "profile": "fabric_engine",
+      "query": "isis_neighbors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SPBM"
+      ]
+    },
+    "fabric_engine/isis_spbm": {
+      "profile": "fabric_engine",
+      "query": "isis_spbm",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SPBM"
+      ]
+    },
+    "fabric_engine/isis_spbm_fib": {
+      "profile": "fabric_engine",
+      "query": "isis_spbm_fib",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SPBM"
+      ]
+    },
+    "fabric_engine/isis_spbm_multicast_fib": {
+      "profile": "fabric_engine",
+      "query": "isis_spbm_multicast_fib",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SPBM-MULTICAST"
+      ]
+    },
+    "fabric_engine/lacp_actor": {
+      "profile": "fabric_engine",
+      "query": "lacp_actor",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LACP"
+      ]
+    },
+    "fabric_engine/lacp_actor_admin": {
+      "profile": "fabric_engine",
+      "query": "lacp_actor_admin",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LACP"
+      ]
+    },
+    "fabric_engine/lacp_actor_port": {
+      "profile": "fabric_engine",
+      "query": "lacp_actor_port",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LACP"
+      ]
+    },
+    "fabric_engine/lacp_partner": {
+      "profile": "fabric_engine",
+      "query": "lacp_partner",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LACP"
+      ]
+    },
+    "fabric_engine/lacp_partner_port": {
+      "profile": "fabric_engine",
+      "query": "lacp_partner_port",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LACP"
+      ]
+    },
+    "fabric_engine/lacp_statistics": {
+      "profile": "fabric_engine",
+      "query": "lacp_statistics",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LACP"
+      ]
+    },
+    "fabric_engine/lag": {
+      "profile": "fabric_engine",
+      "query": "lag",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-MLT"
+      ]
+    },
+    "fabric_engine/lldp_neighbors": {
+      "profile": "fabric_engine",
+      "query": "lldp_neighbors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LLDP"
+      ]
+    },
+    "fabric_engine/lldp_neighbors_port": {
+      "profile": "fabric_engine",
+      "query": "lldp_neighbors_port",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LLDP"
+      ]
+    },
+    "fabric_engine/log_messages": {
+      "profile": "fabric_engine",
+      "query": "log_messages",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-LOGGING"
+      ]
+    },
+    "fabric_engine/mac_table": {
+      "profile": "fabric_engine",
+      "query": "mac_table",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-CVLANFDB"
+      ]
+    },
+    "fabric_engine/mac_table_backbone": {
+      "profile": "fabric_engine",
+      "query": "mac_table_backbone",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-CVLANFDB"
+      ]
+    },
+    "fabric_engine/mac_table_backbone_vlan": {
+      "profile": "fabric_engine",
+      "query": "mac_table_backbone_vlan",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-CVLANFDB"
+      ]
+    },
+    "fabric_engine/mac_table_remote": {
+      "profile": "fabric_engine",
+      "query": "mac_table_remote",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-CVLANFDB"
+      ]
+    },
+    "fabric_engine/ntp": {
+      "profile": "fabric_engine",
+      "query": "ntp",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-NTP"
+      ]
+    },
+    "fabric_engine/ntp_servers": {
+      "profile": "fabric_engine",
+      "query": "ntp_servers",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-NTP"
+      ]
+    },
+    "fabric_engine/ntp_statistics": {
+      "profile": "fabric_engine",
+      "query": "ntp_statistics",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-NTP"
+      ]
+    },
+    "fabric_engine/optics_basic": {
+      "profile": "fabric_engine",
+      "query": "optics_basic",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OPTICS"
+      ]
+    },
+    "fabric_engine/optics_detail": {
+      "profile": "fabric_engine",
+      "query": "optics_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OPTICS"
+      ]
+    },
+    "fabric_engine/optics_temperature": {
+      "profile": "fabric_engine",
+      "query": "optics_temperature",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OPTICS"
+      ]
+    },
+    "fabric_engine/optics_voltage": {
+      "profile": "fabric_engine",
+      "query": "optics_voltage",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OPTICS"
+      ]
+    },
+    "fabric_engine/ospf_interfaces": {
+      "profile": "fabric_engine",
+      "query": "ospf_interfaces",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OSPF"
+      ]
+    },
+    "fabric_engine/ospf_interfaces_vrf": {
+      "profile": "fabric_engine",
+      "query": "ospf_interfaces_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OSPF"
+      ]
+    },
+    "fabric_engine/ospf_neighbors": {
+      "profile": "fabric_engine",
+      "query": "ospf_neighbors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OSPF"
+      ]
+    },
+    "fabric_engine/ospf_neighbors_vrf": {
+      "profile": "fabric_engine",
+      "query": "ospf_neighbors_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OSPF"
+      ]
+    },
+    "fabric_engine/ospfv3_neighbors": {
+      "profile": "fabric_engine",
+      "query": "ospfv3_neighbors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OSPF"
+      ]
+    },
+    "fabric_engine/ospfv3_neighbors_vrf": {
+      "profile": "fabric_engine",
+      "query": "ospfv3_neighbors_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-OSPF"
+      ]
+    },
+    "fabric_engine/poe_port": {
+      "profile": "fabric_engine",
+      "query": "poe_port",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-POE"
+      ]
+    },
+    "fabric_engine/port_autosense": {
+      "profile": "fabric_engine",
+      "query": "port_autosense",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-AUTOSENSE"
+      ]
+    },
+    "fabric_engine/port_errors": {
+      "profile": "fabric_engine",
+      "query": "port_errors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/port_l1": {
+      "profile": "fabric_engine",
+      "query": "port_l1",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTL1"
+      ]
+    },
+    "fabric_engine/port_name": {
+      "profile": "fabric_engine",
+      "query": "port_name",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/port_state": {
+      "profile": "fabric_engine",
+      "query": "port_state",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/port_statistics": {
+      "profile": "fabric_engine",
+      "query": "port_statistics",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/port_vlan": {
+      "profile": "fabric_engine",
+      "query": "port_vlan",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-VLAN"
+      ]
+    },
+    "fabric_engine/ports": {
+      "profile": "fabric_engine",
+      "query": "ports",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/route_table": {
+      "profile": "fabric_engine",
+      "query": "route_table",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/route_table_vrf": {
+      "profile": "fabric_engine",
+      "query": "route_table_vrf",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
+      ]
+    },
+    "fabric_engine/snapshot": {
+      "profile": "fabric_engine",
+      "query": "snapshot",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/snapshot_vlan": {
+      "profile": "fabric_engine",
+      "query": "snapshot_vlan",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/snmp": {
+      "profile": "fabric_engine",
+      "query": "snmp",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SNMP"
+      ]
+    },
+    "fabric_engine/snmp_communities": {
+      "profile": "fabric_engine",
+      "query": "snmp_communities",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SNMP"
+      ]
+    },
+    "fabric_engine/snmp_contexts": {
+      "profile": "fabric_engine",
+      "query": "snmp_contexts",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SNMP"
+      ]
+    },
+    "fabric_engine/snmp_groups": {
+      "profile": "fabric_engine",
+      "query": "snmp_groups",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SNMP"
+      ]
+    },
+    "fabric_engine/snmp_hosts": {
+      "profile": "fabric_engine",
+      "query": "snmp_hosts",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SNMP"
+      ]
+    },
+    "fabric_engine/snmp_notify_filters": {
+      "profile": "fabric_engine",
+      "query": "snmp_notify_filters",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SNMP"
+      ]
+    },
+    "fabric_engine/snmp_users": {
+      "profile": "fabric_engine",
+      "query": "snmp_users",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SNMP"
+      ]
+    },
+    "fabric_engine/snmp_views": {
+      "profile": "fabric_engine",
+      "query": "snmp_views",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SNMP"
+      ]
+    },
+    "fabric_engine/software": {
+      "profile": "fabric_engine",
+      "query": "software",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SOFTWARE"
+      ]
+    },
+    "fabric_engine/software_detail": {
+      "profile": "fabric_engine",
+      "query": "software_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SOFTWARE"
+      ]
+    },
+    "fabric_engine/spbm": {
+      "profile": "fabric_engine",
+      "query": "spbm",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SPBM"
+      ]
+    },
+    "fabric_engine/ssh_global": {
+      "profile": "fabric_engine",
+      "query": "ssh_global",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ROLES"
+      ]
+    },
+    "fabric_engine/ssh_sessions": {
+      "profile": "fabric_engine",
+      "query": "ssh_sessions",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-ROLES"
+      ]
+    },
+    "fabric_engine/syslog": {
+      "profile": "fabric_engine",
+      "query": "syslog",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SYSLOG"
+      ]
+    },
+    "fabric_engine/syslog_host": {
+      "profile": "fabric_engine",
+      "query": "syslog_host",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SYSLOG"
+      ]
+    },
+    "fabric_engine/system_software": {
+      "profile": "fabric_engine",
+      "query": "system_software",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SOFTWARE"
+      ]
+    },
+    "fabric_engine/temperature": {
+      "profile": "fabric_engine",
+      "query": "temperature",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/version": {
+      "profile": "fabric_engine",
+      "query": "version",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-SYSINFO"
+      ]
+    },
+    "fabric_engine/vist": {
+      "profile": "fabric_engine",
+      "query": "vist",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-VIST"
+      ]
+    },
+    "fabric_engine/vist_statistics": {
+      "profile": "fabric_engine",
+      "query": "vist_statistics",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-VIST"
+      ]
+    },
+    "fabric_engine/vlan_advanced": {
+      "profile": "fabric_engine",
+      "query": "vlan_advanced",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-VLAN"
+      ]
+    },
+    "fabric_engine/vlan_members": {
+      "profile": "fabric_engine",
+      "query": "vlan_members",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-VLAN"
+      ]
+    },
+    "fabric_engine/vlan_members_port": {
+      "profile": "fabric_engine",
+      "query": "vlan_members_port",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-VLAN"
+      ]
+    },
+    "fabric_engine/vlan_summary": {
+      "profile": "fabric_engine",
+      "query": "vlan_summary",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-VLAN"
+      ]
+    },
+    "fabric_engine/vrfs": {
+      "profile": "fabric_engine",
+      "query": "vrfs",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-IP"
       ]
     },
     "fortiadc/arp_table": {
@@ -7974,6 +9626,15 @@
       "source_ids": [
         "F-ADC-CLI-76",
         "F-ADC-DIAGNOSE-HARDWARE-DEVICEINFO-76"
+      ]
+    },
+    "fortiadc/ipv6_neighbors": {
+      "profile": "fortiadc",
+      "query": "ipv6_neighbors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-ADC-CLI-76",
+        "F-ADC-DIAGNOSE-NETLINK-NEIGHBOR-76"
       ]
     },
     "fortiadc/llb_policy": {
@@ -8156,6 +9817,15 @@
         "F-ADC-EXECUTE-SSL-CLIENT-SESSION-76"
       ]
     },
+    "fortiadc/traffic_group_detail": {
+      "profile": "fortiadc",
+      "query": "traffic_group_detail",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-ADC-CLI-76",
+        "F-ADC-GET-SYSTEM-TRAFFIC-GROUP-STATUS-76"
+      ]
+    },
     "fortiadc/traffic_group_status": {
       "profile": "fortiadc",
       "query": "traffic_group_status",
@@ -8190,6 +9860,15 @@
       "source_ids": [
         "F-ADC-CLI-76",
         "F-ADC-GET-SECURITY-WAF-SIGNATURE-STATUS-76"
+      ]
+    },
+    "fortinet/admin_sessions": {
+      "profile": "fortinet",
+      "query": "admin_sessions",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CLI-768",
+        "F-CLI-802"
       ]
     },
     "fortinet/arp_table": {
@@ -8230,6 +9909,15 @@
       "source_ids": [
         "F-CLI-80",
         "F-CLI-802"
+      ]
+    },
+    "fortinet/banned_ip_list": {
+      "profile": "fortinet",
+      "query": "banned_ip_list",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-IP-BAN-766",
+        "F-CLI-768"
       ]
     },
     "fortinet/bfd_neighbors": {
@@ -8293,6 +9981,15 @@
         "F-CLI-802"
       ]
     },
+    "fortinet/bgp_prefix_paths": {
+      "profile": "fortinet",
+      "query": "bgp_prefix_paths",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-BGP-76",
+        "F-CLI-768"
+      ]
+    },
     "fortinet/bgp_received_ipv4": {
       "profile": "fortinet",
       "query": "bgp_received_ipv4",
@@ -8342,12 +10039,29 @@
         "F-CERT-LOCAL"
       ]
     },
+    "fortinet/certificate_inventory": {
+      "profile": "fortinet",
+      "query": "certificate_inventory",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CERT-LOCAL",
+        "F-CLI-768"
+      ]
+    },
     "fortinet/config_error_log": {
       "profile": "fortinet",
       "query": "config_error_log",
       "source_type": "official_vendor",
       "source_ids": [
         "F-DEBUG-80"
+      ]
+    },
+    "fortinet/configuration_revisions": {
+      "profile": "fortinet",
+      "query": "configuration_revisions",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-PROJECT-REVISION-LIST"
       ]
     },
     "fortinet/conserve_state": {
@@ -8423,6 +10137,15 @@
         "F-CLI-802"
       ]
     },
+    "fortinet/dns_proxy_status": {
+      "profile": "fortinet",
+      "query": "dns_proxy_status",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-ADMIN-DNS-768",
+        "F-CLI-768"
+      ]
+    },
     "fortinet/extender_modem_status": {
       "profile": "fortinet",
       "query": "extender_modem_status",
@@ -8440,6 +10163,47 @@
         "F-CLI-802"
       ]
     },
+    "fortinet/firmware_image_list": {
+      "profile": "fortinet",
+      "query": "firmware_image_list",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CLI-768"
+      ]
+    },
+    "fortinet/firmware_partitions": {
+      "profile": "fortinet",
+      "query": "firmware_partitions",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CLI-768",
+        "F-CLI-802"
+      ]
+    },
+    "fortinet/firmware_upgrade_matrix": {
+      "profile": "fortinet",
+      "query": "firmware_upgrade_matrix",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CLI-768"
+      ]
+    },
+    "fortinet/fortianalyzer_delivery_stats": {
+      "profile": "fortinet",
+      "query": "fortianalyzer_delivery_stats",
+      "source_type": "community_reference",
+      "source_ids": [
+        "F-LOGGING-DAEMONS"
+      ]
+    },
+    "fortinet/forticare_contract_expiries": {
+      "profile": "fortinet",
+      "query": "forticare_contract_expiries",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-FORTICARE-CONTRACT"
+      ]
+    },
     "fortinet/fortiguard_communication": {
       "profile": "fortinet",
       "query": "fortiguard_communication",
@@ -8447,6 +10211,14 @@
       "source_ids": [
         "F-CLI-768",
         "F-CLI-802"
+      ]
+    },
+    "fortinet/fortiguard_service_expiries": {
+      "profile": "fortinet",
+      "query": "fortiguard_service_expiries",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-FORTIGUARD-EXPIRY"
       ]
     },
     "fortinet/fqdn_cache": {
@@ -8712,6 +10484,15 @@
         "F-CLI-802"
       ]
     },
+    "fortinet/ipv6_bgp_prefix_paths": {
+      "profile": "fortinet",
+      "query": "ipv6_bgp_prefix_paths",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-BGP-80",
+        "F-CLI-802"
+      ]
+    },
     "fortinet/ipv6_bgp_summary": {
       "profile": "fortinet",
       "query": "ipv6_bgp_summary",
@@ -8721,6 +10502,15 @@
         "F-BGP-80",
         "F-CLI-76",
         "F-CLI-80",
+        "F-CLI-802"
+      ]
+    },
+    "fortinet/ipv6_interface_addresses": {
+      "profile": "fortinet",
+      "query": "ipv6_interface_addresses",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CLI-768",
         "F-CLI-802"
       ]
     },
@@ -8809,6 +10599,15 @@
         "F-CLI-802"
       ]
     },
+    "fortinet/lldp_details": {
+      "profile": "fortinet",
+      "query": "lldp_details",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-LLDP-80",
+        "F-CLI-768"
+      ]
+    },
     "fortinet/lldp_summary": {
       "profile": "fortinet",
       "query": "lldp_summary",
@@ -8834,6 +10633,23 @@
       "source_ids": [
         "F-CLI-768",
         "F-CLI-802"
+      ]
+    },
+    "fortinet/local_transceivers": {
+      "profile": "fortinet",
+      "query": "local_transceivers",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-PHYSICAL-744",
+        "F-CHEAT-76"
+      ]
+    },
+    "fortinet/log_pipeline_stats": {
+      "profile": "fortinet",
+      "query": "log_pipeline_stats",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-LOGGING-PIPELINE"
       ]
     },
     "fortinet/managed_switch_lldp": {
@@ -9033,6 +10849,15 @@
     "fortinet/policy_lookup_ipv6": {
       "profile": "fortinet",
       "query": "policy_lookup_ipv6",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CLI-768",
+        "F-CLI-802"
+      ]
+    },
+    "fortinet/policy_route_match_ipv4": {
+      "profile": "fortinet",
+      "query": "policy_route_match_ipv4",
       "source_type": "official_vendor",
       "source_ids": [
         "F-CLI-768",
@@ -9324,6 +11149,22 @@
         "F-CLI-802"
       ]
     },
+    "fortinet/switch_module_dom": {
+      "profile": "fortinet",
+      "query": "switch_module_dom",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-FORTILINK-MODULE-STATUS"
+      ]
+    },
+    "fortinet/switch_poe_unit_temperature": {
+      "profile": "fortinet",
+      "query": "switch_poe_unit_temperature",
+      "source_type": "community_reference",
+      "source_ids": [
+        "F-FORTILINK-POE-TEMPERATURE"
+      ]
+    },
     "fortinet/switch_source_guard": {
       "profile": "fortinet",
       "query": "switch_source_guard",
@@ -9340,6 +11181,14 @@
       "source_ids": [
         "F-CLI-768",
         "F-CLI-802"
+      ]
+    },
+    "fortinet/syslog_delivery_stats": {
+      "profile": "fortinet",
+      "query": "syslog_delivery_stats",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-LOGGING-SYSLOG-STATS"
       ]
     },
     "fortinet/system_interfaces": {
@@ -9428,6 +11277,15 @@
         "F-CHEAT-76",
         "F-CLI-768",
         "F-CLI-802"
+      ]
+    },
+    "fortinet/wifi_client_signal": {
+      "profile": "fortinet",
+      "query": "wifi_client_signal",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-WIFI-STA-SIGNAL",
+        "F-WIFI-WLAC-76"
       ]
     },
     "fortinet/wifi_clients": {
@@ -9895,6 +11753,22 @@
         "J-06292024D996"
       ]
     },
+    "juniper_junos/mclag_iccp": {
+      "profile": "juniper_junos",
+      "query": "mclag_iccp",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "J-MCLAG-ICCP"
+      ]
+    },
+    "juniper_junos/mclag_interfaces": {
+      "profile": "juniper_junos",
+      "query": "mclag_interfaces",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "J-MCLAG-INTERFACES"
+      ]
+    },
     "juniper_junos/ntp_associations": {
       "profile": "juniper_junos",
       "query": "ntp_associations",
@@ -10072,6 +11946,14 @@
         "J-64B16ED9FCF6"
       ]
     },
+    "juniper_junos/routing_engine_switchover": {
+      "profile": "juniper_junos",
+      "query": "routing_engine_switchover",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "J-SWITCHOVER"
+      ]
+    },
     "juniper_junos/security_destination_nat_rules": {
       "profile": "juniper_junos",
       "query": "security_destination_nat_rules",
@@ -10198,6 +12080,22 @@
       "source_type": "official_vendor",
       "source_ids": [
         "J-D689A0A85E4B"
+      ]
+    },
+    "juniper_junos/virtual_chassis": {
+      "profile": "juniper_junos",
+      "query": "virtual_chassis",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "J-7F196AFA400D"
+      ]
+    },
+    "juniper_junos/virtual_chassis_ports": {
+      "profile": "juniper_junos",
+      "query": "virtual_chassis_ports",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "J-34E1A8407610"
       ]
     },
     "juniper_junos/vrrp_summary": {
@@ -10636,6 +12534,22 @@
         "J-1E18ADA5DDAE"
       ]
     },
+    "juniper_junos_els/mclag_iccp": {
+      "profile": "juniper_junos_els",
+      "query": "mclag_iccp",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "J-MCLAG-ICCP"
+      ]
+    },
+    "juniper_junos_els/mclag_interfaces": {
+      "profile": "juniper_junos_els",
+      "query": "mclag_interfaces",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "J-MCLAG-INTERFACES"
+      ]
+    },
     "juniper_junos_els/ntp_associations": {
       "profile": "juniper_junos_els",
       "query": "ntp_associations",
@@ -10827,6 +12741,14 @@
       "source_type": "official_vendor",
       "source_ids": [
         "J-64B16ED9FCF6"
+      ]
+    },
+    "juniper_junos_els/routing_engine_switchover": {
+      "profile": "juniper_junos_els",
+      "query": "routing_engine_switchover",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "J-SWITCHOVER"
       ]
     },
     "juniper_junos_els/snmp_statistics": {

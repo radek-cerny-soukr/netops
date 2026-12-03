@@ -1,0 +1,97 @@
+{
+  "platform": "fortiadc",
+  "table": "system health-check",
+  "versions": [
+    "7.6.7 build0676"
+  ],
+  "exact_versions": true,
+  "table_scoped_key": true,
+  "ops": [
+    "create",
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+  "protected_keys": [],
+  "attributes": {
+    "type": {
+      "type": "text",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^(http|https|tcp)$",
+      "max_length": 5
+    },
+    "port": {
+      "type": "integer",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "interval": {
+      "type": "integer",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "minimum": 1,
+      "maximum": 3600,
+      "default": "5",
+      "undo_to_default": true
+    },
+    "method-type": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(http_get|http_head)$",
+      "max_length": 9,
+      "default": "http_head",
+      "undo_to_default": true
+    },
+    "send-string": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^/[A-Za-z0-9._~/%-]*$",
+      "max_length": 127,
+      "default": "/",
+      "undo_to_default": true
+    },
+    "match-type": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "pattern": "^(match_status)$",
+      "max_length": 12
+    },
+    "status-code": {
+      "type": "integer",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "minimum": 100,
+      "maximum": 599,
+      "default": "200",
+      "undo_to_default": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin verifies the result with a separate check account and uses a compensating inverse on failure.",
+  "measured": false,
+  "undo_ops": [
+    "delete"
+  ]
+}

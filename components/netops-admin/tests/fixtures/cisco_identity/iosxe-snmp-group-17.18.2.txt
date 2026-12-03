@@ -1,0 +1,10 @@
+groupname: ExamplePeer                         security model:v3 priv
+contextname: <no context specified>         storage-type: nonvolatile
+readview : example-other                        writeview: <no writeview specified>
+notifyview: <no notifyview specified>
+row status: active
+groupname: ExampleReaders                        security model:v3 priv
+contextname: <no context specified>         storage-type: nonvolatile
+readview : example-read                         writeview: example-other
+notifyview: example-other
+row status: active

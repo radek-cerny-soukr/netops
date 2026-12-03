@@ -1,0 +1,6 @@
+PID USER       VSZ STAT COMMAND
+ 2462 root     29376 S    sshd: /bin/sshd [listener] 2 of 10-100 startups
+ 5403 root     29896 S    sshd-session: user01 [priv]
+ 5405 root     30156 R    {sshd-session} sshd-session: user01@pts/0
+ 5444 root     29896 S    sshd-session: user02      [priv]
+ 5446 root     30156 S    {sshd-session} sshd-session: user02@pts/1

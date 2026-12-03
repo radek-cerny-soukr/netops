@@ -1,0 +1,6 @@
+
+Client Application: l2ald_iccpd_client
+  Redundancy Group IDs Joined: None
+
+Client Application: mclag_cfgchkd
+  Redundancy Group IDs Joined: 0

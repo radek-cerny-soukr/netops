@@ -1,0 +1,2 @@
+username             local          device                         vdom     profile               remote                 started
+operator1       ssh            eth1:192.0.2.100:22        root     observer        198.51.100.33:53644    2026-12-01 22:04:25

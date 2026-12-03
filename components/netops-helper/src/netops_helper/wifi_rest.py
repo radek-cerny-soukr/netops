@@ -623,7 +623,28 @@ def switch_health(row):
     overall = summary.get("overall")
     return {"serial": _text(row, "serial"),
             "uptime_seconds": value if type(value) is int and value >= 0 else None,
-            "health": overall if isinstance(overall, str) and overall in ("good", "fair", "poor", "unknown") else None}
+            "health": overall if isinstance(overall, str) and overall in ("good", "fair", "poor", "unknown") else None,
+            "temperature_sensors": _switch_temperatures(row.get("temperature"))}
+
+
+def _switch_temperatures(value):
+    """Switch board sensors in degrees Celsius; any unexpected entry withholds the whole list (None)."""
+    if not isinstance(value, list) or len(value) > 16:
+        return None
+    sensors = []
+    for entry in value:
+        status = entry.get("status") if isinstance(entry, dict) else None
+        if not isinstance(status, dict):
+            # A sensor without a status object (null, missing or another type) is unexpected, never a crash.
+            return None
+        name = entry.get("module")
+        reading = status.get("value")
+        if (not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9 _.-]{1,32}", name) is None
+                or status.get("unit") != "celsius" or type(reading) not in (int, float)
+                or not -60 <= reading <= 200 or name in {row["sensor"] for row in sensors}):
+            return None
+        sensors.append({"sensor": name, "celsius": float(reading)})
+    return sensors
 
 
 def switch_overview(status_rows, health_rows):
@@ -635,5 +656,6 @@ def switch_overview(status_rows, health_rows):
     for row in status_rows:
         matches = health.get(row["serial"], []) if row["serial"] is not None else []
         joined = matches[0] if len(matches) == 1 else {}
-        records.append({**row, "uptime_seconds": joined.get("uptime_seconds"), "health": joined.get("health")})
+        records.append({**row, "uptime_seconds": joined.get("uptime_seconds"), "health": joined.get("health"),
+                        "temperature_sensors": joined.get("temperature_sensors")})
     return records

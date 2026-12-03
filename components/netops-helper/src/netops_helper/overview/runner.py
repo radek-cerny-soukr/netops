@@ -82,6 +82,23 @@ def _read(auth, spec, budget, scope, *, identity=False):
             reachability = "reachable"
             if not document["results"]:
                 state = "empty"
+        elif auth.ssh_platform == "fabric_engine":
+            _, command, _ = engine._ssh_read_state(auth, auth.ssh_platform, spec.query, dict(spec.parameters))
+            tried[0] = True
+            _, rc, rows, _, capture_data, failure = engine._fabric_engine_capture(auth, spec.query, command, dict(spec.parameters))
+            state = capture_data["status"]
+            status_map = {"unsupported": "source_limit", "incomplete": "source_limit" if not rows else None,
+                          "unparsed": "unparsed", "permission_denied": "permission_denied",
+                          "truncated": "truncated", "timeout": "timeout"}
+            reason = status_map.get(state)
+            if state == "transport_error":
+                reason, reachability = _transport_result(failure.get("error_code"))
+            else:
+                reachability = "reachable"
+            if identity and capture_data["identity"] is not None and state == "incomplete":
+                reason = None  # Known model and version can support further reads while build evidence is partial.
+            document = {"identity": capture_data["identity"], "firmware_support": capture_data.get("firmware_support"),
+                        "records": rows, "coverage": capture_data["coverage"]}
         elif identity:
             auth.require_tcp_port(auth.port)
             engine._ssh_read_state(auth, auth.ssh_platform, spec.query, {}, auth.read_inventory)

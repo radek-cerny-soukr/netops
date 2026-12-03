@@ -187,6 +187,20 @@ def test_fortios_serial_number_label_with_hyphen(tmp_path):
     assert anonymize.Anonymizer(serials=[serial]).residual(text) == [f"serial {serial}"]
 
 
+def test_explicit_serial_glued_after_a_hyphen_is_replaced_and_checked():
+    # FortiOS 8.0.2 "wlac -c wtp" prints "WTP vd : root, 0-<serial>"; built at run time like the other site values.
+    serial = "FP231K" + "5N" + "26990001"
+    text = f"WTP vd               : root, 0-{serial}    MP00\n    name             : \n"
+    assert anonymize.Anonymizer(serials=[serial]).residual(text) == [f"serial {serial}"]
+    engine = anonymize.Anonymizer(serials=[serial])
+    engine.prime(text)
+    result = engine.text(text)
+    assert serial not in result and "root, 0-" in result
+    assert not engine.residual(result)
+    # Names keep the hyphen boundary: a host name inside a longer hyphenated word is not cut.
+    assert anonymize.Anonymizer(names=["core"]).residual("uplink lab-core\n") == []
+
+
 def test_truncated_display_strings_are_mapped_consistently():
     text = "Uplink-S>VR-Default E A\n3 Uplink-SWB x\n"
     result, _ = run(text, descriptions=["Uplink-SWB"])
@@ -291,7 +305,7 @@ def _fixture_text(path):
     text = path.read_text(errors="replace")
     if path.suffix == ".json":
         try:
-            return "\n".join(_json_strings(json.loads(text)))
+            return "\n".join(item for item in _json_strings(json.loads(text)) if not _VENDOR_GUID_URL.fullmatch(item))
         except ValueError:
             return text
     return text
@@ -308,8 +322,9 @@ def _fixture_residuals(root):
         for text in texts.values():
             engine.prime(text)
         for path, text in texts.items():
+            extra_names = FABRIC_SYNTHETIC_NAMES if path.relative_to(root).parts[0] == "fabric_engine" else frozenset()
             leftovers += [f"{path.relative_to(root)}: {item}" for item in engine.residual(text)
-                          if not _synthetic_name(item)]
+                          if not _synthetic_name(item, extra_names)]
     return leftovers
 
 
@@ -320,10 +335,16 @@ SYNTHETIC_NAMES = frozenset((
     "lab-mx480", "lab-junos", "lab-els", "lab-vc", "FGTEXAMPLE0000000", "FGTEXAMPLE0001111", "FGTEXAMPLE0002222",
     "S224EP0000000001", "S224EP0000000003"))
 NAME_FINDINGS = ("name ", "SysName ", "System Name ", "Hostname ", "IOS hostname ", "Device ID ", "FQDN ", "prompt ")
+# Anonymized Fabric Engine names recorded in fixtures/fabric_engine/PROVENANCE.md.
+FABRIC_SYNTHETIC_NAMES = frozenset(("node-1", "node-2", "node-3", "switch-b"))
+_VENDOR_GUID_URL = re.compile(
+    r"https://documentation\.extremenetworks\.com/FABRICENGINE/SW/902/FabricEngineUserGuide/"
+    r"GUID-[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\.shtml"
+)
 
 
-def _synthetic_name(item):
-    return item.startswith(NAME_FINDINGS) and item.rsplit(" ", 1)[-1] in SYNTHETIC_NAMES
+def _synthetic_name(item, extra_names=frozenset()):
+    return item.startswith(NAME_FINDINGS) and item.rsplit(" ", 1)[-1] in SYNTHETIC_NAMES | extra_names
 
 
 @pytest.mark.parametrize("text,kind", [

@@ -1,0 +1,51 @@
+{
+  "platform": "junos",
+  "table": "radius-server",
+  "versions": [
+    "26.2R1.7"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": true,
+  "attributes": {
+    "timeout": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    },
+    "retry": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    }
+  },
+  "rollback_evidence": "Junos commit confirmed restores the previous configuration if postchecks fail. Undo restores the managed statements.",
+  "measured_evidence": [
+    {
+      "platform": "vJunos-switch",
+      "version": "26.2R1.7",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

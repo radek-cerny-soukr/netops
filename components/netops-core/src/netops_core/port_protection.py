@@ -14,6 +14,8 @@ CLI_PORT_NAMES = {"eos": EOS_PORT_NAMES, "nxos": NXOS_PORT_NAMES, "ios": IOS_POR
 EXOS_PORT = r"[1-9][0-9]{0,3}(?::[1-9][0-9]{0,3})?"
 FORTIOS_PORT = r"(?ai:S[A-Z0-9]{11,15}:port[1-9][0-9]{0,2})"
 JUNOS_PORT = r"(?ai:(?:ge|xe|et|fe|mge)-[0-9]{1,2}/[0-9]{1,2}/[0-9]{1,3}(?:\.[0-9]{1,5})?)"
+FABRIC_ENGINE_PORT = r"(?:0|[1-9][0-9]{0,3})/[1-9][0-9]{0,3}(?:/[1-9][0-9]{0,3})?"
+_FABRIC_ENGINE_PHYSICAL = re.compile(FABRIC_ENGINE_PORT)
 
 CLI_PORT = re.compile(r"[A-Za-z-]+[0-9]{1,3}(?:/[0-9]{1,3}){0,2}(?:\.[0-9]{1,4})?")
 NXOS_PORT = re.compile(r"Ethernet[1-9][0-9]{0,2}(?:/[1-9][0-9]{0,2}){1,2}(?:\.[0-9]{1,4})?")
@@ -50,7 +52,14 @@ def port_protected(platform, key, names) -> bool:
     """Compare the whole physical port name, including the switch serial for FortiOS."""
     wanted = port_name(platform, key)
     for name in names or ():
-        if port_name(platform, name) == wanted:
+        selected = port_name(platform, name)
+        if selected == wanted:
+            return True
+        if platform == "fabric_engine" and _FABRIC_ENGINE_PHYSICAL.fullmatch(wanted) and (
+            _FABRIC_ENGINE_PHYSICAL.fullmatch(selected) and (
+                selected.startswith(wanted + "/") or wanted.startswith(selected + "/")
+            )
+        ):
             return True
         if platform in CLI_PORT_NAMES and _in_port_range(platform, wanted, str(name).strip()):
             return True
@@ -83,7 +92,8 @@ def _in_port_range(platform, wanted, name):
 def valid_protected_port(platform, name):
     """Whether the platform can interpret a port selector from an audit policy."""
     if platform not in CLI_PORT_NAMES:
-        pattern = {"exos": EXOS_PORT, "fortios": FORTIOS_PORT, "junos": JUNOS_PORT}[platform]
+        pattern = {"exos": EXOS_PORT, "fortios": FORTIOS_PORT, "junos": JUNOS_PORT,
+                   "fabric_engine": FABRIC_ENGINE_PORT}[platform]
         return re.fullmatch(pattern, name) is not None
 
     pattern = NXOS_PORT if platform == "nxos" else CLI_PORT

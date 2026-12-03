@@ -42,7 +42,7 @@ ESCAPE_SEQUENCE = re.compile(r"\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-
 # of lab identifiers; they do not list the names of any particular lab. A list of concrete names can be passed with
 # --private-names (see load_private_names); this public gate neither holds nor prints such a list.
 NETWORK_PLATFORM = (r"(?:v?junos|vsrx|srx|v?mx|nxos|n9kv|ios(?:v(?:l2)?|xe|xr)?|iol(?:xe|l2)?|c?eos|veos|exos|x4[0-9]{2}"
-                    r"|forti[a-z]*|fgt|fg|fsw|fap|fad|fadc|ruckus|unleashed|vyos|csr[0-9]*v?)")
+                    r"|forti[a-z]*|fgt|fg|fsw|fap|fad|fadc|ruckus|unleashed|voss|vyos|csr[0-9]*v?)")
 LAB_IDENTIFIER_PATTERNS = (
     ("vm number", re.compile(r"\bVM[ _-]?[0-9]{3}\b", re.IGNORECASE)),
     # a host name such as rpi<N>-<role>; the model abbreviation RPi5 on its own stays allowed

@@ -1,0 +1,12 @@
+WTP: SS000S0S0000S0S1  0-192.0.2.2:5246
+    vdom             : root
+    wtp-id           : SS000S0S0000S0S1
+    connection-state : Connected
+WTP: SS00SSSS00000002  0-192.0.2.3:5246
+    vdom             : root
+    wtp-id           : SS00SSSS00000002
+    connection-state : Connected
+WTP: SS000S0S00000004  N/A
+    vdom             : root
+    wtp-id           : SS000S0S00000004
+    connection-state : Disconnected

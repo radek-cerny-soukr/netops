@@ -1,0 +1,9 @@
+Flags: + - Adjacencies synced via CFSoE
+# - Adjacencies Throttled for Glean
+
+ICMPv6 Adjacency Table for VRF default
+Address         Age       MAC Address     State       Interface
+2001:db8:3::2       00:12:43  0027.e3ad.b2e9  STALE       Vlan1752
+
+fe80::3
+                00:14:03  0027.e3ad.b2e9  STALE       Vlan1752

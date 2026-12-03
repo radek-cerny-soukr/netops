@@ -10,7 +10,7 @@ from .diagnostics import OPERATION_SUFFIX
 
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 COMMANDS = ("import-snapshot", "import-policy")
-POLICY_PLATFORMS = ("fortios", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos")
+POLICY_PLATFORMS = ("fortios", "fortiadc", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos", "fabric-engine")
 
 
 class ImportRefused(ValueError):

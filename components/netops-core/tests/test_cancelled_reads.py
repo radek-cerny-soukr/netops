@@ -32,6 +32,12 @@ def _cancel_after(seconds):
     return flag, timer
 
 
+def _client_started(marker):
+    # Wait for the fake client to write its PID before cancelling it. Python
+    # startup under coverage can outlast a fixed timer on a loaded runner.
+    return marker.exists() and marker.stat().st_size > 0
+
+
 def _run(call, cancelled=None, timeout=60.0):
     return ssh_module._capped_runner(FLOOD_BYTES, cancelled=cancelled)(
         call, capture_output=True, timeout=timeout, env=None, check=False, input=None)
@@ -48,13 +54,9 @@ def test_a_read_that_is_not_cancelled_returns_the_same_answer(tmp_path, cancelle
 @pytest.mark.parametrize("body", [QUIET_BUT_SLOW, DEAF_BUT_ALIVE], ids=["quiet", "streams-closed"])
 def test_a_cancelled_read_stops_the_running_client(tmp_path, body):
     call, marker = _call(tmp_path, body)
-    flag, timer = _cancel_after(0.5)
     start = time.monotonic()
-    try:
-        with pytest.raises(subprocess.TimeoutExpired):
-            _run(call, flag.is_set)
-    finally:
-        timer.cancel()
+    with pytest.raises(subprocess.TimeoutExpired):
+        _run(call, lambda: _client_started(marker))
     assert time.monotonic() - start < STOPPED_WELL_BEFORE
     assert _gone(marker)
 
@@ -77,14 +79,10 @@ def test_run_command_passes_cancelled_to_its_runner_and_refuses_the_cancelled_re
                       encoding="utf-8")
     binary.chmod(0o755)
     monkeypatch.setattr(ssh_module, "SSH_BINARY", str(binary))
-    flag, timer = _cancel_after(0.5)
     start = time.monotonic()
-    try:
-        with pytest.raises(SshError) as caught:
-            run_command(HOST, PORT, LOGIN, FakeCredential(), HOST_KEY_LINE, COMMAND, timeout_seconds=60.0,
-                        cancelled=flag.is_set)
-    finally:
-        timer.cancel()
+    with pytest.raises(SshError) as caught:
+        run_command(HOST, PORT, LOGIN, FakeCredential(), HOST_KEY_LINE, COMMAND, timeout_seconds=60.0,
+                    cancelled=lambda: _client_started(marker))
     assert "did not finish within" in str(caught.value)
     assert time.monotonic() - start < STOPPED_WELL_BEFORE
     assert _gone(marker)

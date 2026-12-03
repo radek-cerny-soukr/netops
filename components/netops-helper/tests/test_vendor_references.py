@@ -21,6 +21,7 @@ SOURCE_DIR = DOCS / "vendor-cli-references"
 PROFILE_DOCUMENTS = {
     "fortinet": "fortinet-fortios.md",
     "extreme_exos": "extreme-switch-engine.md",
+    "fabric_engine": "extreme-fabric-engine.md",
     "cisco_ios": "cisco.md",
     "cisco_xe": "cisco.md",
     "cisco_nxos": "cisco.md",
@@ -42,6 +43,8 @@ CANONICAL_KEYS_AND_ALIASES = {
     "fortios",
     "extreme_exos",
     "extreme_switch_engine",
+    "fabric_engine",
+    "voss",
     "cisco_ios",
     "cisco_xe",
     "cisco_nxos",
@@ -148,7 +151,7 @@ def _validate_source_document(
     text: str, query_names: set[str], login_only: bool = False,
 ) -> None:
     assert re.search(
-        r"(?:Audit|Verification) date:\s*2026-(?:09-(?:09|16)|10-27)\.",
+        r"(?:Audit|Verification) date:\s*2026-(?:09-(?:09|16)|10-27|12-02)\.",
         text,
         re.IGNORECASE,
     )
@@ -234,6 +237,11 @@ def test_source_documents_cover_profiles_sections_urls_and_catalog_link() -> Non
             if source_filename == filename
         }
         names = {name for profile in profiles for name in READ_QUERIES[profile]}
+        if profiles == {"fabric_engine"}:
+            # The Fabric Engine source narrative documents command families. The
+            # registry check below requires a vendor reference for every query,
+            # and the generated catalogue lists the individual query keys.
+            names = set()
         _validate_source_document(
             _read(SOURCE_DIR / filename), names, filename in LOGIN_ONLY_DOCUMENTS,
         )
@@ -253,12 +261,14 @@ def test_registry_resolves_every_vendor_composite_to_its_narrative() -> None:
         login_only = filename in LOGIN_ONLY_DOCUMENTS
         for query_name in READ_QUERIES[profile]:
             record = registry["queries"][f"{profile}/{query_name}"]
-            assert record["source_type"] == (
-                "vendor_login_required" if login_only else "official_vendor"
-            )
             assert record["source_ids"]
-            for source_id in record["source_ids"]:
-                source = registry["sources"][source_id]
+            sources = [(source_id, registry["sources"][source_id]) for source_id in record["source_ids"]]
+            expected_type = "vendor_login_required" if login_only else "official_vendor"
+            if any(urlsplit(source.get("url", "")).hostname == "community.fortinet.com" for _, source in sources):
+                assert profile == "fortinet"
+                expected_type = "community_reference"
+            assert record["source_type"] == expected_type
+            for source_id, source in sources:
                 assert source["vendor"] == registry["profiles"][profile]["vendor"]
                 if login_only:
                     assert "url" not in source
@@ -319,9 +329,14 @@ def test_fortinet_and_extreme_tables_match_catalogue_and_registry() -> None:
 def test_mutations_cannot_remove_query_tokens_or_change_source_ids() -> None:
     registry = RENDERER.load_registry()
     for profile, filename in PROFILE_DOCUMENTS.items():
+        query_name = sorted(READ_QUERIES[profile])[0]
+        if profile == "fabric_engine":
+            mutated_queries = dict(registry["queries"])
+            del mutated_queries[f"{profile}/{query_name}"]
+            _assert_rejected(lambda: RENDERER.validate_registry({**registry, "queries": mutated_queries}, READ_QUERIES))
+            continue
         text = _read(SOURCE_DIR / filename)
         login_only = filename in LOGIN_ONLY_DOCUMENTS
-        query_name = sorted(READ_QUERIES[profile])[0]
         token = f"`{query_name}`"
         assert token in text
         mutated = text.replace(token, query_name)

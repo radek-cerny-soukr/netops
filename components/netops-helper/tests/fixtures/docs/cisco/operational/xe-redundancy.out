@@ -1,0 +1,12 @@
+       my state = 13 -ACTIVE
+     peer state = 8  -STANDBY HOT
+           Mode = Duplex
+           Unit = Primary
+        Unit ID = 5
+
+Redundancy Mode (Operational) = sso
+Redundancy Mode (Configured)  = sso
+Redundancy State              = sso
+     Maintenance Mode = Disabled
+    Manual Swact = enabled
+ Communications = Up

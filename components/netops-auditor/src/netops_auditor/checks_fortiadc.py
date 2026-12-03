@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
+from datetime import timedelta
 
 from netops_core import tested
 
@@ -39,6 +40,13 @@ REASON_IDENTITY = "identity-mismatch"
 REASON_DEFAULT = "default-undocumented"
 REASON_MARKER = "redacted-or-unverified-value"
 REASON_SECTION = "section-absent"
+CERTIFICATE_AUXILIARY = "fortiadc-certificates"
+CERTIFICATE_RULE = "fortiadc.tls.certificate-expiry"
+CERTIFICATE_UNAVAILABLE = "certificate-validity-unavailable"
+CERTIFICATE_UNVERIFIED = "certificate-inventory-unverified"
+CERTIFICATE_WARNING_FIELD = "certificate_expiry_warning_days"
+DEFAULT_CERTIFICATE_WARNING_DAYS = 30
+MAX_CERTIFICATE_WARNING_DAYS = 3650
 
 _MARKS = ("<REDACTED", "<UNVERIFIED")
 _PLAINTEXT_SERVICES = ("http", "telnet")
@@ -545,3 +553,40 @@ def _factory_status(tree, policy=None):
 
 _contextual_status = check("fortiadc_factory_certificate", contextual=True, status=_factory_status)
 fortiadc_factory_certificate = _contextual_status(lambda tree, policy=None: _factory_hits(tree))
+
+
+def _expiry_status(tree, context):
+    snapshot = context.snapshot
+    observation = snapshot.auxiliary if snapshot is not None else {}
+    if CERTIFICATE_AUXILIARY not in observation:
+        return NOT_EVALUATED, CERTIFICATE_UNAVAILABLE
+    if observation[CERTIFICATE_AUXILIARY] is None:
+        return NOT_EVALUATED, CERTIFICATE_UNVERIFIED
+    return EVALUATED, ""
+
+
+@check("fortiadc_certificate_expiry", audit_context=True, status=_expiry_status, offline_scope=lambda _tree: True)
+def fortiadc_certificate_expiry(tree, context):
+    observed_at, rows = context.snapshot.auxiliary[CERTIFICATE_AUXILIARY]
+    days = (context.management_policy or {}).get(CERTIFICATE_WARNING_FIELD, DEFAULT_CERTIFICATE_WARNING_DAYS)
+    window = timedelta(days=days)
+    for certificate in rows:
+        remaining = certificate.expires - observed_at
+        if remaining > window:
+            continue
+        family = "certificate " + certificate.kind
+        identifier = object_id(family, certificate.name)
+        bindings = sorted("%s/%s" % (kind, object_id(kind, name)) for kind, name in certificate.bindings)
+        yield {
+            "object_key": "%s/%s" % (family, identifier),
+            "section": "system certificate",
+            "line": 0,
+            "evidence": {
+                "kind": certificate.kind,
+                "expires_at": certificate.expires.isoformat(),
+                "expired": remaining <= timedelta(0),
+                "warning_days": days,
+                "bindings": ",".join(bindings[:_MAX_BINDINGS]),
+                "binding_count": len(bindings),
+            },
+        }

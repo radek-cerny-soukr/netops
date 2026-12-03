@@ -1,0 +1,6 @@
+Control link status: Up
+Fabric link status: Up
+
+Redundant-ethernet Information:
+Name    Status  Redundancy-group
+reth0   Up      1      2      2

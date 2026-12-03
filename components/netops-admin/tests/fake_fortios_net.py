@@ -131,13 +131,28 @@ class FakeFortiOSNet(FakeFortiOS):
                 if value != "undefined":
                     self._set(table, entry, "role", value)
             else:
+                if table == "system interface" and tokens[1] == "role":
+                    # FOS-15 (measured): a role change of a VLAN drops device-identification at the end of the edit
+                    entry["role_changed"] = entry["attrs"].get("role", "undefined") != value
+                if table == "system interface" and tokens[1] == "device-identification":
+                    entry["identification_set"] = True
                 self._set(table, entry, tokens[1], value)
         elif command == "unset":
             entries[state["key"]]["attrs"].pop(tokens[1], None)
+            if tokens[1] == "device-user-identification":
+                entries[state["key"]]["user_identification_unset"] = True
         elif command == "next":
             entry = entries[state["key"]]
             if entry.pop("new", None):
                 self._finish(table, state["key"], entry)
+            changed = entry.pop("role_changed", False)
+            identification = entry.pop("identification_set", False)
+            unset_user = entry.pop("user_identification_unset", False)
+            if changed:
+                entry["attrs"].pop("device-identification", None)
+            elif identification and not unset_user and entry["attrs"].get("device-identification") == "enable":
+                # measured (r2): set again in an edit of its own, it also shows device-user-identification disable
+                self._set(table, entry, "device-user-identification", "disable")
             state["key"] = None
         elif command == "delete":
             if table == "system interface" and tokens[1] in entries and self._users(tokens[1]):

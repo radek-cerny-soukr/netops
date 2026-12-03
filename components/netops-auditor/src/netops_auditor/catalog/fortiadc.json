@@ -114,6 +114,28 @@
       "known_false_positives": "Always not evaluated: the reference defines default only as the default member of a certificate group and does not prove a factory origin; the bindings are listed in the status reason."
     },
     {
+      "id": "fortiadc.tls.certificate-expiry",
+      "version": 1,
+      "check": "fortiadc_certificate_expiry",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "kind",
+        "expires_at",
+        "expired",
+        "warning_days",
+        "bindings",
+        "binding_count"
+      ],
+      "title": "A FortiADC certificate has expired or reaches its expiry date within the configured warning window.",
+      "remediation": "Renew or replace the certificate and verify the TLS profiles and virtual servers that reference it.",
+      "refs": [
+        "FortiADC 7.6.7 Administration Guide: Manage Certificates"
+      ],
+      "known_false_positives": "The check covers the account-visible certificate inventory, which can include certificates unused by any service. Reported bindings are configuration references and do not prove which certificate a client receives."
+    },
+    {
       "id": "fortiadc.lb.pool-no-health-check",
       "version": 1,
       "check": "fortiadc_pool_no_health_check",

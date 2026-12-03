@@ -1,0 +1,63 @@
+{
+  "platform": "fortios",
+  "table": "system snmp sysinfo",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-12-02",
+     "operations": ["apply", "undo", "rollback"]}
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^-$",
+  "protected_keys": [],
+  "attributes": {
+    "status": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^(enable|disable)$",
+      "default": "disable",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "description": {
+      "type": "text",
+      "max_length": 255,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 .,:;@()/_+#-]{0,254}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    },
+    "contact-info": {
+      "type": "text",
+      "max_length": 255,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 .,:;@()/_+#-]{0,254}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    },
+    "location": {
+      "type": "text",
+      "max_length": 255,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 .,:;@()/_+#-]{0,254}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Update of the SNMP agent status and of its description, contact and location under the timed safeguard; the check account reads the section back, and undo restores the earlier status or unsets the text. The engine ID and the trap thresholds are not managed. Turning the agent on or off while an SNMP community or SNMPv3 user is enabled needs endpoint_impact.",
+  "implicit_keys": true
+}

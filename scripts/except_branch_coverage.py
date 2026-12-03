@@ -73,15 +73,42 @@ def branches_of(source: str) -> list[Branch]:
     return sorted(found, key=lambda branch: (branch.line, branch.kind))
 
 
-def _coverage_config(directory: Path, source: Path, data: Path) -> Path:
+def _coverage_config(directory: Path, source: Path) -> Path:
     import coverage
 
-    lines = ["[run]", "branch = True", "parallel = True", "data_file = %s" % data, "source =", "    %s" % source]
+    lines = ["[run]", "branch = True", "parallel = True", "source =", "    %s" % source]
     if tuple(int(part) for part in coverage.__version__.split(".")[:2]) >= (7, 10):
         lines.append("patch = subprocess")
     rc = directory / "coveragerc"
     rc.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return rc
+
+
+def read_parallel_data(component: str, directories: list[Path], data: Path) -> list[ModuleResult]:
+    import coverage
+
+    component_root = ROOT / "components" / component
+    measured = coverage.Coverage(config_file=False, data_file=str(data))
+    measured.combine(data_paths=[str(path) for path in directories], keep=True, strict=True)
+    measured_files = measured.get_data().measured_files()
+    results = []
+    for relative in MODULES[component]:
+        path = component_root / "src" / relative
+        if str(path) not in measured_files:
+            raise coverage.exceptions.NoDataError("no measurements for %s" % relative)
+        result = ModuleResult(relative, branches_of(path.read_text(encoding="utf-8")))
+        _, statements, _, missing, _ = measured.analysis2(str(path))
+        executed = set(statements) - set(missing)
+        for branch in result.branches:
+            lines = [line for line in branch.body if line in statements]
+            if not lines:
+                result.excluded.append(branch)
+            elif lines[0] in executed:
+                result.covered.append(branch)
+            else:
+                result.missed.append(branch)
+        results.append(result)
+    return results
 
 
 def measure(component: str, pytest_args: list[str], log) -> tuple[list[ModuleResult], int]:
@@ -90,33 +117,19 @@ def measure(component: str, pytest_args: list[str], log) -> tuple[list[ModuleRes
     component_root = ROOT / "components" / component
     package = component_root / "src" / MODULES[component][0].split("/", 1)[0]
     with tempfile.TemporaryDirectory(prefix="except-coverage-") as directory:
-        workspace = Path(directory)
-        data = workspace / "coverage.data"
-        rc = _coverage_config(workspace, package, data)
-        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", COVERAGE_RCFILE=str(rc))
+        workspace = Path(directory).resolve()
+        data = workspace / ".coverage"
+        rc = _coverage_config(workspace, package)
+        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", COVERAGE_RCFILE=str(rc), COVERAGE_FILE=str(data))
         completed = subprocess.run(
             [sys.executable, "-B", "-m", "coverage", "run", "--rcfile", str(rc), *PYTEST, *pytest_args],
             cwd=component_root, env=environment, stdout=log, stderr=subprocess.STDOUT, check=False,
         )
-        measured = coverage.Coverage(config_file=str(rc), data_file=str(data))
-        measured.combine(data_paths=[str(workspace)], keep=False)
-        measured.load()
-        results = []
-        for relative in MODULES[component]:
-            path = component_root / "src" / relative
-            result = ModuleResult(relative, branches_of(path.read_text(encoding="utf-8")))
-            _, statements, _, missing, _ = measured.analysis2(str(path))
-            executed = set(statements) - set(missing)
-            for branch in result.branches:
-                lines = [line for line in branch.body if line in statements]
-                if not lines:
-                    result.excluded.append(branch)
-                elif lines[0] in executed:
-                    result.covered.append(branch)
-                else:
-                    result.missed.append(branch)
-            results.append(result)
-    return results, completed.returncode
+        try:
+            results = read_parallel_data(component, [workspace], data)
+        except coverage.exceptions.NoDataError as error:
+            raise coverage.exceptions.NoDataError("pytest exit %d: %s" % (completed.returncode, error)) from error
+        return results, completed.returncode
 
 
 def _floor(value: float) -> int:
@@ -188,15 +201,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", type=Path, help="also write the measured branches to this file")
     parser.add_argument("--log-dir", type=Path, help="keep the pytest output of each component here")
     parser.add_argument("--pytest-arg", action="append", default=[], help="extra argument for pytest (repeatable)")
+    parser.add_argument("--coverage-data-dir", action="append", type=Path, default=[],
+                        help="read .coverage.* from completed pytest shards for one component (repeatable)")
     arguments = parser.parse_args(argv)
     try:
-        import coverage  # noqa: F401
+        import coverage
     except ImportError:
         print("except_branch_coverage=unavailable: coverage is not installed", file=sys.stderr)
         return 2
     unknown = sorted(set(arguments.components) - set(MODULES))
     if unknown:
         parser.error("unknown component: " + ", ".join(unknown))
+    if arguments.coverage_data_dir and (len(arguments.components) != 1 or arguments.pytest_arg or arguments.log_dir):
+        parser.error("--coverage-data-dir requires one component and cannot be combined with pytest arguments or logs")
     baseline = json.loads(arguments.baseline.read_text(encoding="utf-8")) if arguments.baseline.exists() else {}
     errors: list[str] = []
     measured: dict[str, list[dict]] = {}
@@ -207,7 +224,16 @@ def main(argv: list[str] | None = None) -> int:
         else:
             log = subprocess.DEVNULL
         try:
-            results, status = measure(component, arguments.pytest_arg, log)
+            if arguments.coverage_data_dir:
+                with tempfile.TemporaryDirectory(prefix="except-coverage-") as directory:
+                    results = read_parallel_data(component, arguments.coverage_data_dir, Path(directory) / ".coverage")
+                status = 0
+            else:
+                results, status = measure(component, arguments.pytest_arg, log)
+        except coverage.exceptions.NoDataError as error:
+            paths = " in " + ", ".join(map(str, arguments.coverage_data_dir)) if arguments.coverage_data_dir else ""
+            errors.append("%s: %s%s" % (component, error, paths))
+            continue
         finally:
             if log is not subprocess.DEVNULL:
                 log.close()

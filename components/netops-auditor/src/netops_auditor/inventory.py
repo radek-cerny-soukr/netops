@@ -137,12 +137,13 @@ def _checked_common(where: str, channel: str, entry) -> None:
             "%s: host_key_fingerprint must pin the host key for channel %s, there is no first"
             " contact trust" % (where, CHANNEL_SSH)
         , field='inventory.devices[].host_key_fingerprint', code='pin-required')
-    if catalog_key(entry.platform) == "fortiadc" and entry.host_key is None:
-        # A FortiADC collection opens a held interactive session that verifies the enrolled public key
+    key = catalog_key(entry.platform)
+    if key in {"fortiadc", "fabric-engine"} and entry.host_key is None:
+        # An interactive collection opens a held interactive session that verifies the enrolled public key
         # itself (Core hostkey.pinned_line); a fingerprint alone is not enough to build that pin.
         raise InventoryError(
             "%s: host_key must hold the enrolled public host key matching host_key_fingerprint for"
-            " platform fortiadc over channel %s" % (where, CHANNEL_SSH)
+            " platform %s over channel %s" % (where, key, CHANNEL_SSH)
         , field='inventory.devices[].host_key', code='pin-required')
 
 
@@ -169,11 +170,15 @@ def section(entry) -> AuditorSection:
         raise InventoryError("%s: channel %s is unavailable for this platform" % (where, channel),
                              field="inventory.devices[].auditor.channel", code="channel")
     _checked_common(where, channel, entry)
+    # A FortiADC SSH collection can opt into a supplemental HTTPS read on the same host.
+    pin_channel = channel
+    if catalog_key(entry.platform) == "fortiadc" and channel == CHANNEL_SSH and item["tls_fingerprint"] is not None:
+        pin_channel = CHANNEL_REST
     return AuditorSection(
         channel=channel,
         source=_checked_source(where, channel, item["source"]),
         required_sections=_checked_sections(where, item["required_sections"]),
-        tls_fingerprint=_checked_tls_fingerprint(where, channel, item["tls_fingerprint"]),
+        tls_fingerprint=_checked_tls_fingerprint(where, pin_channel, item["tls_fingerprint"]),
     )
 
 

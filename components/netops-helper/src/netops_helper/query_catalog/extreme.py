@@ -199,6 +199,9 @@ QUERIES: dict[str, Query] = {
         NO_SLOTS,
         "Summarize the nodes in the stack topology.",
     ),
+    "stacking_detail": Query("show stacking detail", NO_SLOTS, "Show current and configured SummitStack node and port settings.", high_volume=True),
+    "stacking_ports": Query("show stacking stack-ports", NO_SLOTS, "Show the link state, flags and speed of SummitStack ports."),
+    "stack_slot_detail": Query("show slot detail", NO_SLOTS, "Show SummitStack slots, boot and selected images, software versions and selected configuration.", high_volume=True),
     "stacking_support": Query(
         "show stacking-support",
         NO_SLOTS,

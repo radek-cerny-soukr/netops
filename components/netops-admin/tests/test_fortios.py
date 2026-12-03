@@ -104,11 +104,20 @@ def test_update_adding_a_value_has_an_unset_inverse(fortios_snapshot):
     assert "        unset comment" in document["inverse"]
 
 
-def test_update_of_referenced_object_allows_comment_but_not_subnet(fortios_snapshot):
+def test_update_of_referenced_object_allows_comment_and_subnet_under_the_policy_rules(fortios_snapshot):
     assert plan(fortios_snapshot, op="update", key="srv-web", changes={"comment": "front"})["commands"]
-    rejected(fortios_snapshot, "cannot change on a referenced object",
+    # FOS-P08: an address that only policies and address groups use changes its subnet under the policy rules
+    rejected(fortios_snapshot, "endpoint_impact naming the address is required",
              op="update", key="srv-web", changes={"subnet": "192.0.2.40/32"})
-    rejected(fortios_snapshot, "cannot change on a referenced object",
+    assert plan(fortios_snapshot, op="update", key="srv-web", changes={"subnet": "192.0.2.40/32"},
+                endpoint_impact="srv-web")["commands"]
+    rejected(fortios_snapshot, "used by the protected firewall policies 1", protected={"firewall policy": ["1"]},
+             op="update", key="srv-web", changes={"subnet": "192.0.2.40/32"}, endpoint_impact="srv-web")
+    assert plan(fortios_snapshot, op="update", key="grouped-host", changes={"subnet": "192.0.2.40/32"})["commands"]
+    # any other reference keeps the subnet of the address fixed
+    local_in = replace(fortios_snapshot, "config firewall policy\n", "config firewall local-in-policy\n    edit 1\n"
+                       '        set srcaddr "grouped-host"\n    next\nend\nconfig firewall policy\n')
+    rejected(local_in, "cannot change on a referenced object",
              op="update", key="grouped-host", changes={"subnet": "192.0.2.40/32"})
 
 

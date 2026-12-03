@@ -530,12 +530,21 @@ def test_audit_gate_has_no_nxos_rules_and_refuses_a_policy():
 
 def test_doctor_is_ready_after_enrollment(tmp_path, device):
     from netops_admin import readiness
+    from test_request_and_profiles import (
+        CISCO_CONTEXT_OPERATIONS, CISCO_FORWARDING_OPERATIONS, CISCO_ROUTING_OPERATIONS, NXOS_OVERLAY_OPERATIONS,
+        NXOS_QUEUE_OPERATIONS,
+    )
 
     report = readiness.doctor(make_runtime(tmp_path, device), "lab-nxos")
     statuses = {item["check"]: item["status"] for item in report["checks"]}
     assert statuses["check account"] == "ok" and statuses["leftover safeguards"] == "ok"
     assert statuses["device prechecks"] == "ok" and statuses["enrollment"] == "ok", report
     assert report["operations"] == {
+        **CISCO_ROUTING_OPERATIONS,
+        **CISCO_CONTEXT_OPERATIONS,
+        **NXOS_OVERLAY_OPERATIONS,
+        **CISCO_FORWARDING_OPERATIONS,
+        **NXOS_QUEUE_OPERATIONS,
         "interface": "update", "vlan-membership": "update", "vlan": "create update delete",
         "static-route": "create update delete", "l3-interface": "create update delete",
         "dhcp-relay": "create update delete",
@@ -546,6 +555,13 @@ def test_doctor_is_ready_after_enrollment(tmp_path, device):
         "ntp-server": "create update delete", "ntp-source": "update",
         "syslog-server": "create update delete", "syslog-source": "update",
         "dns-server": "create update delete", "dns-domain": "update", "startup-config": "save",
+        "link-profile": "update", "routed-link-profile": "update", "l2-guard": "update",
+        "stp-vlan-priority": "update", "port-discovery": "update", "l2-trust": "update",
+        "l2-vlan-security": "update",
+        "management-vty": "update", "management-ssh": "update",
+        "snmpv3-user": "create delete", "snmpv3-host": "create delete",
+        "local-account": "create update delete", "management-role": "create update delete", "management-aaa": "update",
+        "cisco-boot": "update", "nxos-feature": "update",
     }
 
 

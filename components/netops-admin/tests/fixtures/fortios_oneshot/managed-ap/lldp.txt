@@ -1,0 +1,31 @@
+Vdom: root
+Managed Switch : S224EPTF00000002	0
+
+Capability codes:
+	R:Router, B:Bridge, T:Telephone, C:DOCSIS Cable Device
+	W:WLAN Access Point, P:Repeater, S:Station, O:Other
+
+MED TLV Capability codes:
+	C:Capabilities, P:Network Policies, L:Location, S:MDI PSE
+	D:MDI PD, I:Inventory
+
+_______________________________________________________________
+Neighbor learned on port port3 by LLDP protocol
+Last change 3287 seconds ago
+Last packet received 3 seconds ago
+
+Chassis ID: 00:00:5e:00:53:01 (mac)
+System Name: FortiAP-23JK
+System Description:
+FortiAP-23JK v8.0.1,build0085,261102 (GA)
+
+Time To Live: 120 seconds
+System Capabilities: BRWS
+Enabled Capabilities: BW
+Management IP Address: 192.0.2.10
+Management IP Interface Subtype: ifindex, Index: 22
+Management IP Address: 2001:db8::2
+Management IP Interface Subtype: ifindex, Index: 22
+
+Port ID: 00:00:5e:00:53:01 (mac)
+Port description: eth0

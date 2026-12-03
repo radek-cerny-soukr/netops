@@ -423,7 +423,8 @@ def test_proxy_refuses_platform_mismatch_before_ssh(env, target, platform):
     ({'include_defaults': True}, 'include_defaults'),
     ({'redaction': 'minimal'}, 'redaction'),
     ({'include_all': False}, 'include_all'),
-    ({'section': 'interface'}, 'section'),
+    ({'section': 'interface'}, 'include_all'),
+    ({'section': 'interface GigabitEthernet0/1 | include password', 'include_all': False}, 'section'),
 ])
 def test_proxy_refuses_unsupported_options_before_ssh(env, options, field):
     error = _refused(_call(env, 'config_read', _b(**options)))
@@ -431,10 +432,48 @@ def test_proxy_refuses_unsupported_options_before_ssh(env, options, field):
     assert env['wire'].calls == [] and env['paged'] == []
 
 
+@pytest.mark.parametrize('ending', ['\n', '\r\n', '\r'])
+def test_ios_projection_pages_only_the_named_interface(env, ending):
+    fixtures = Path(__file__).resolve().parents[2] / 'netops-auditor/tests/fixtures/cisco-ios-taxonomy'
+    capture = (fixtures / 'iosv-15.9/show-running-config.txt').read_text().replace('\n', ending).encode()
+    wire = _rewire(env, Wire(config=capture))
+    args = _b(section='interface GigabitEthernet0/1.10', include_all=False, limit=44)
+    first = _page(_call(env, 'config_read', args))
+    pages, text = _pages(env, first, args, 44)
+    assert len(pages) > 1
+    assert first['section_matches'] == 1
+    assert first['configuration_complete'] is False
+    assert first['unverified_count'] > 0
+    marker = ' ' + config_cisco_ios.MARKER
+    assert text.splitlines() == ['interface GigabitEthernet0/1.10', marker,
+                                 ' ip address 198.51.100.1 255.255.255.0',
+                                 marker, ' ipv6 address 2001:DB8:0:10::1/64', marker, marker, marker]
+    assert wire.commands() == ['show version', 'show running-config']
+
+
+@pytest.mark.parametrize('selector', ['interface', 'interface Serial0/0.1',
+                                      'interface Serial0/0.2', 'interface Virtual-Template1'])
+def test_ios_projection_selects_qualified_interface_headers(env, selector):
+    # Synthetic interface variants in the same IOS running-config framing as the recorded fixture.
+    headers = ('interface Serial0/0.1 point-to-point', 'interface Serial0/0.2 multipoint',
+               'interface Virtual-Template1 type tunnel')
+    stanzas = ''.join(f'{header}\n description Uplink\n!\n' for header in headers)
+    wire = _rewire(env, Wire(config=('version 15.9\n!\n' + stanzas + 'end\n').encode()))
+    data = _page(_call(env, 'config_read', _b(section=selector, include_all=False)))
+    selected = [header for header in headers if selector in ('interface', ' '.join(header.split()[:2]))]
+    assert data['untrusted_device_output'].splitlines() == [
+        line for header in selected for line in (header, ' description Uplink')]
+    assert data['section_matches'] == len(selected)
+    assert data['unverified_count'] == 0
+    assert data['configuration_complete'] is False
+    assert 'requested-section-only' in data['visibility_limitations']
+    assert wire.commands() == ['show version', 'show running-config']
+
+
 def test_engine_refuses_options_access_and_platform_before_ssh(env):
     auth = _engine_auth(env)
     for options in ({'include_defaults': True}, {'redaction': 'minimal'}, {'include_all': False},
-                    {'section': 'interface', 'include_all': False}):
+                    {'section': 'interfaces', 'include_all': False}):
         with pytest.raises(ValueError, match='config_platform_not_supported'):
             _read(auth, **options)
     with pytest.raises(ValueError, match='outside target policy'):

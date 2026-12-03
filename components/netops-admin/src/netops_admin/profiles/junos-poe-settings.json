@@ -1,0 +1,41 @@
+{
+  "platform": "junos",
+  "table": "poe-settings",
+  "versions": [
+    "26.2R1.7"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^(?:ge|xe|et|mge)-[0-9]+/[0-9]+/[0-9]+$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": false,
+  "attributes": {
+    "priority": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "max_length": 100,
+      "pattern": "^(?:high|low)$"
+    },
+    "maximum-power": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 90,
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    }
+  },
+  "rollback_evidence": "Junos commit confirmed restores the previous configuration if postchecks fail. Undo restores the managed statements.",
+  "implicit_keys": true
+}

@@ -1,0 +1,11 @@
+Vdom: root
+S224EPTF00000000:
+____________________________________________________________
+Port(port25)
+alarm_flags 0x0040
+warning_flags 0x0040
+temperature 18.792969 C
+voltage 3.315100 volts
+laser_bias 0.750800 mAmps
+tx_power -2.502637 dBm
+rx_power -40.000000 dBm

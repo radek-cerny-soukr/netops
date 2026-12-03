@@ -108,7 +108,8 @@ def assert_refusal(answer, code):
 def test_mcp_cycle_through_real_execute_simulators_and_gateway(lab, document):
     runtime, fw, sw, _ = lab
     names = tools(mcp_server.mcp)
-    assert len(names) == 14
+    assert len(names) == 19
+    assert {"admin_submit", "admin_poe_status", "admin_fortios_maintenance"} <= set(names)
     assert set(names["admin_status"]["properties"]) == {"change_id", "request_id", "changeset_id"}
     approved = preview(document)
     assert [(s["index"], s["result"]) for s in approved["steps"]] == [(1, "ready"), (2, "ready")]
@@ -190,6 +191,12 @@ def test_cli_uses_approved_hash_without_mcp_ticket(lab, document, capsys, tmp_pa
     ({"request_id": "injected"}, "changeset_input_invalid", 1),
     ({"device": "unconfigured"}, "changeset_target_changed", 1),
     ({"op": "clear"}, "changeset_step_unsupported", 1),
+    ({"op": "execute"}, "changeset_step_unsupported", 1),
+    ({"op": "failover"}, "changeset_step_unsupported", 1),
+    ({"op": "save"}, "changeset_step_unsupported", 1),
+    ({"op": "not-an-operation"}, "changeset_input_invalid", 1),
+    ({"op": "checkpoint"}, "changeset_step_unsupported", 1),
+    ({"op": "upgrade"}, "changeset_step_unsupported", 1),
     ({"table": "batch", "op": "update", "key": "batch", "changes": [
         {"table": "firewall address", "op": "create", "key": "m0-a", "changes": {}},
         {"table": "firewall address", "op": "save", "key": "m0-b", "changes": {}},

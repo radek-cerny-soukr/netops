@@ -1,0 +1,5 @@
+************************************************************************************
+		Command Execution Time: Wed Dec  2 20:05:33 2026 UTC
+************************************************************************************
+choice primary config-file "/intflash/config.cfg"
+choice primary backup-config-file "/intflash/config.cfg"

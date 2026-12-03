@@ -566,3 +566,65 @@ def test_unblock_audits_the_lifted_block_and_each_waived_notification_with_devic
     assert runtime.store.operation(undelivered)["notification"] == "waived"
     assert identities(audit_events(runtime), event="administrative") == [
         ("administrative", "unblock", "lab", OLD), ("administrative", "notification waived", "lab", undelivered)]
+
+
+class LagMembership:
+    """ExosMembership with port 10 as the master of a link aggregation of ports 10 and 11."""
+
+    @staticmethod
+    def make():
+        from fake_020 import ExosMembership
+
+        class Switch(ExosMembership):
+            def snapshot(self):
+                return super().snapshot().replace(
+                    "# Module upm configuration.", "enable sharing 10 grouping 10-11 lacp\n# Module upm configuration.")
+
+            def check_query(self, command):
+                # a member port reports the VLANs of its master
+                if command == "show ports 11 vlan":
+                    return super().check_query("show ports 10 vlan").replace("\n10 ", "\n11 ")
+                return super().check_query(command)
+        return Switch()
+
+
+def lag_policy_runtime(tmp_path, switch, member):
+    from dataclasses import replace
+
+    from enrollment_helpers import certify
+    from test_execute_exos import make_runtime as make_exos_runtime
+
+    runtime = make_exos_runtime(tmp_path, switch)
+    allowed = {"tagged": ["guest", "users", "staging"], "untagged": ["users", "staging", "guest"]}
+    port_vlans = {"10": allowed}
+    if member is not None:
+        port_vlans["11"] = member
+    policy = {"version": 1, "platform": "exos", "port_vlans": port_vlans, "protected_ports": [],
+              "management_vlans": ["Mgmt"]}
+    runtime.config = replace(runtime.config, devices={"sw": replace(runtime.config.devices["sw"], audit_policy=policy)})
+    return certify(runtime, switch, "sw")
+
+
+@pytest.mark.parametrize(("member", "reason"), [
+    ({"tagged": ["guest", "users"], "untagged": ["users", "guest"]}, "native VLAN staging outside its allowlist"),
+    (None, "no explicit VLAN allowlist"),
+], ids=["member-policy-forbids", "member-without-policy"])
+def test_the_whole_audit_gate_checks_every_member_of_a_link_aggregation(tmp_path, member, reason):
+    # the allowlist of the master is no consent for a member with another policy; no part of the gate is mocked
+    switch = LagMembership.make()
+    runtime = lag_policy_runtime(tmp_path, switch, member)
+    preview = execute.preview(runtime, "sw", membership_request())
+    assert preview["result"] == "rejected", preview
+    assert "link aggregation member port 11" in preview["reasons"][0] and reason in preview["reasons"][0], preview
+    assert not switch.applied_blocks
+
+
+def test_a_member_policy_that_allows_the_state_lets_the_master_change_pass_the_audit_gate(tmp_path):
+    switch = LagMembership.make()
+    member = {"tagged": ["guest", "users", "staging"], "untagged": ["users", "staging", "guest"]}
+    runtime = lag_policy_runtime(tmp_path, switch, member)
+    plans = []
+    # the public preview answer names no lag_members: the plan itself (plan_out) must hold the member the gate checked
+    preview, _refused = execute._preview(runtime, "sw", membership_request(), plan_out=plans)
+    assert preview["result"] == "ready", preview
+    assert len(plans) == 1 and plans[0]["lag_members"] == ["11"], plans

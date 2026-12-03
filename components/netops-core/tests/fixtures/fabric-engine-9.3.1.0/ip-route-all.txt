@@ -1,0 +1,2 @@
+                                         IP Route - GlobalRouter
+0 out of 0 Total Num of Route Entries, 0 Total Num of Dest Networks displayed.

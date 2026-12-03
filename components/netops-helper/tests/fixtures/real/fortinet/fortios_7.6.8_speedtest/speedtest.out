@@ -1,0 +1,13 @@
+% This function is designed for connection verification, not bandwidth measurement.
+Connecting to host 198.51.100.240, port 52017
+[  6] local 192.0.2.100     port 21911 connected to 198.51.100.240 port 52017
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  6]   0.00-1.01   sec   128 KBytes  1.04 Mbits/sec    0   15.6 KBytes
+[  6]   1.01-2.01   sec   128 KBytes  1.05 Mbits/sec    0   15.6 KBytes
+[  6]   2.01-3.00   sec   115 KBytes   948 Kbits/sec    0   17.0 KBytes
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  6]   0.00-3.00   sec   371 KBytes  1.01 Mbits/sec    0             sender
+[  6]   0.00-3.01   sec   256 KBytes   697 Kbits/sec                  receiver
+
+iperf Done.

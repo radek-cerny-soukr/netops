@@ -1,0 +1,2 @@
+set system tacplus-server 192.0.2.42 secret [REDACTED]
+set system tacplus-server 192.0.2.42 timeout 1

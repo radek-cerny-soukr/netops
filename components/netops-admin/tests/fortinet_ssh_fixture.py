@@ -102,9 +102,28 @@ def main(directory):
     objects = []
     quotes = (False, False)
     status_reads = 0
+    scope = domain = None
 
     def handle(line):
-        nonlocal quotes, status_reads
+        nonlocal quotes, status_reads, scope, domain
+        if hasattr(device, "scope_query") and not block:
+            current = pickle.loads(state.read_bytes())
+            if line in ("config global", "config vdom") and scope is None:
+                scope = line.split()[1]
+                return ""
+            if line.startswith("edit ") and scope == "vdom" and domain is None:
+                target = fortios.tokenize(line)[1]
+                if target not in current.domains:
+                    return "Command fail. Return code -3\n"
+                domain = target
+                return ""
+            if line == "end" and scope is not None:
+                scope = domain = None
+                return ""
+            if not line.startswith("config "):
+                answer = current.scope_query(domain, scope, check, line)
+                state.write_bytes(pickle.dumps(current))
+                return answer
         if line == "abort" and block:
             # FortiOS: discards the unfinished edit and returns to the top level (measured on the FortiGate-60F)
             block.clear()
@@ -131,8 +150,12 @@ def main(directory):
                 objects.pop()
                 if not frames:
                     current = pickle.loads(state.read_bytes())
-                    current.apply(block, __import__("netops_admin.execute", fromlist=["_adapter"])
-                                  ._adapter(platform).prompt_spec(current.hostname))
+                    spec = __import__("netops_admin.execute", fromlist=["_adapter"])._adapter(platform).prompt_spec(
+                        current.hostname)
+                    if hasattr(current, "scope_query"):
+                        current.scope_apply(domain, scope, block, spec)
+                    else:
+                        current.apply(block, spec)
                     state.write_bytes(pickle.dumps(current))
                     block.clear()
                     if (directory / "disconnect-after-write").exists():
@@ -168,6 +191,11 @@ def main(directory):
                     answer = None
                 elif (directory / "refuse-post-audit").exists():
                     answer = "Command fail. Return code -284\n"
+        elif line == "diagnose system ps" and platform == "fortiadc" and not check:
+            answer = ("PID USER VSZ STAT COMMAND\n"
+                      "10 root 100 S sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups\n"
+                      f"11 root 100 S sshd: {current.credential.login}@pts/0\n"
+                      f"12 root 100 S sshd: {current.check_credential.login}@pts/1\n")
         elif line.startswith("diagnose ") and not check:
             answer = current.diagnose_query(line)
         elif re.match(r'show system (?:accprofile|admin) "', line):
@@ -177,16 +205,25 @@ def main(directory):
         state.write_bytes(pickle.dumps(current))
         return answer
 
+    role_file = directory / "adc-ha-role"
+    standby_unset = False
+
     def marker():
         if check_prompt is not None:
             return check_prompt
         if platform == "fortios" and objects and objects[-1] is not None:
             return device.hostname + f" ({objects[-1]})" + " # "
-        return device.hostname + (f" ({frames[-1]})" if frames else "") + " # "
+        role = f"({role_file.read_text()}) " if platform == "fortiadc" and role_file.exists() else ""
+        context = frames[-1] if frames else domain or scope
+        return role + device.hostname + (f" ({context})" if context else "") + " # "
 
     def asks_password(line):
         # measured on FortiOS 8.0.2 build0251: next of a new API user and its delete ask for the administrator password
-        return (platform == "fortios" and str(getattr(device, "firmware", ("",))[0]).startswith("8.")
+        password_api = str(getattr(device, "firmware", ("",))[0]).startswith("8.")
+        if getattr(device, "api_password_dialog", False):
+            password_api = True
+            line = line.strip()
+        return (platform == "fortios" and password_api
                 and frames == ["api-user"] and (line == "next" or line.startswith("delete ")))
 
     if len(args) > at + 3:
@@ -200,6 +237,30 @@ def main(directory):
         line = raw.decode().rstrip("\n")
         if not line:
             sys.stdout.write("\r\n" + marker())
+            sys.stdout.flush()
+            continue
+        if platform == "fortiadc" and role_file.exists():
+            if line == "execute ha force failover-standby unset":
+                with events.open("a") as out:
+                    out.write(json.dumps(["standby-unset", line]) + "\n")
+                standby_unset = True
+            if standby_unset and line in ("execute ha force failover-standby unset",
+                                         "execute ha force failover-standby status"):
+                sys.stdout.write(line + "\r\nHA failover-standby is unset.\r\n" + marker())
+                sys.stdout.flush()
+                continue
+        if platform == "fortiadc" and role_file.exists() and line == "execute ha force failover-standby set":
+            expected = not (directory / "wrong-confirmation").exists()
+            warning = ("This operation will force this device to failover to standby!" if expected
+                       else "This operation will reboot the system !")
+            sys.stdout.write(line + "\r\n" + warning + "\r\nDo you want to continue? (y/n)")
+            sys.stdout.flush()
+            if sys.stdin.buffer.readline() != b"y\n":
+                return
+            with events.open("a") as out:
+                out.write(json.dumps(["confirmation", line]) + "\n")
+            role_file.write_text("S")
+            sys.stdout.write("y\r\nHA failover-standby is set.\r\n" + marker())
             sys.stdout.flush()
             continue
         if (line.startswith("execute api-user generate-key ") and line != 'execute api-user generate-key "fixture"'
@@ -233,10 +294,14 @@ def main(directory):
         if asks_password(line):
             sys.stdout.write(line + "\r\r\nPlease enter current administrator password: ")
             sys.stdout.flush()
-            assert sys.stdin.buffer.readline() == b"fixture-password\n"
+            supplied = sys.stdin.buffer.readline().decode().rstrip("\n")
+            assert supplied == "fixture-password"
             with events.open("a") as out:
                 out.write(json.dumps(["password", login, line]) + "\n")
-            answer = handle(line)
+            if getattr(device, "api_password_refusal", False):
+                answer = f"Command fail. Return code -3 ({supplied})\n"
+            else:
+                answer = handle(line)
             if answer is None:
                 return
             # the webhook fake takes the answered line as a password step

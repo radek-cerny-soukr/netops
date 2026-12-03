@@ -57,7 +57,7 @@ def policy_hits(rows):
     return records
 
 QUERIES = {'interface': 'physical_interfaces', 'vlan': 'interface_vlan_ids',
-           'lldp_neighbor': 'lldp_summary', 'mac_entry': None,
+           'lldp_neighbor': 'lldp_summary', 'mac_entry': None, 'ip_interface_v6': 'ipv6_interface_addresses',
            # firewall routing (1.0.12, FP-07): FortiGate-local routing, aggregate and counter tables.
            'ospf_neighbor': 'ospf_neighbors', 'bgp_peer': 'bgp_summary', 'lag': 'lacp_detail',
            'interface_errors': 'interface_details', 'stp_port': 'local_stp_ports',
@@ -68,7 +68,8 @@ IPV6_QUERIES = {'bgp_peer': 'ipv6_bgp_summary', 'route': 'ipv6_routing_table'}
 INTERFACE_SLOTS = {'lag': 'aggregate', 'interface_errors': 'interface'}
 def request(table, vlan_id, mac, ip, interface, address_family=None):
     from .read_policy import _validate_slot
-    if ip is not None or (interface is not None and table not in ('interface', 'stp_port', 'port_vlan') + tuple(INTERFACE_SLOTS)) or (
+    if ip is not None or (interface is not None and table not in (
+            'interface', 'stp_port', 'port_vlan', 'ip_interface_v6') + tuple(INTERFACE_SLOTS)) or (
             mac is not None and table != 'mac_entry') or (
             vlan_id is not None and table not in ('vlan', 'mac_entry')):
         raise ValueError('filter does not apply to this table')
@@ -85,7 +86,7 @@ def request(table, vlan_id, mac, ip, interface, address_family=None):
                              + ('aggregate' if table == 'lag' else 'interface'))
         parameters[INTERFACE_SLOTS[table]] = _validate_slot(interface, 'fortios_interface')
     elif interface is not None:
-        field = 'port' if table in ('stp_port', 'port_vlan') else 'name'
+        field = {'stp_port': 'port', 'port_vlan': 'port', 'ip_interface_v6': 'interface'}.get(table, 'name')
         filters[field] = _validate_slot(interface, 'fortios_interface')
     if address_family == 'ipv6':
         return IPV6_QUERIES[table], parameters, filters
@@ -141,6 +142,61 @@ def lldp(table, text):
         return None
 
     return t.lines(text, row)
+
+
+_LLDP_DETAIL = re.compile(r'lldp\.neighbor\.([0-9]{1,6})\.([a-z0-9._-]{1,80}):[ \t]*(.*)')
+_LLDP_ADDRESS = re.compile(r'address\.([1-9][0-9]{0,2})\.addr')
+_LLDP_ANCILLARY = re.compile(
+    r'(?:port\.index|mac|(?:created|expire|updated)\.[a-z.]+|chassis\.[a-z.]+|'
+    r'port\.id\.(?:type(?:\.txt)?|len)|port\.desc\.len|'
+    r'system\.(?:name\.len|desc\.len|caps\.[a-z.]+)|'
+    r'address\.[1-9][0-9]{0,2}\.(?:type(?:\.txt)?|len|addr\.interface\.[a-z.]+)|'
+    r'vlan\.[a-z0-9.]+|aggregation\.[a-z.]+|mac_phy\.[a-z.]+|power\.[a-z.]+|max-frame-size)'
+)
+
+
+def lldp_details(lines):
+    """Project per-neighbor detail, including all advertised IP management addresses."""
+    groups, rows, unknown = {}, [], 0
+    fields = {'port.txt': 'local_port', 'port.id.data': 'neighbor_port', 'port.desc.data': 'port_description',
+              'system.name.data': 'neighbor', 'system.desc.data': 'system_description'}
+    for line in lines:
+        match = _LLDP_DETAIL.fullmatch(line)
+        if match is None:
+            unknown += 1
+            continue
+        index, key, value = match.groups()
+        if key in ('config.port.index', 'config.port.txt'):
+            key = key.removeprefix('config.')  # FortiOS 8.0 prefix; both spellings in one block are a duplicate
+        group = groups.setdefault(int(index), {})
+        if key in group:
+            unknown += 1
+        else:
+            group[key] = value
+    for group in groups.values():
+        if not group.get('port.txt') or not group.get('port.id.data'):
+            unknown += 1
+            continue
+        row = {field: group.get(key) or None for key, field in fields.items()}
+        addresses = []
+        valid = True
+        for key, value in group.items():
+            if address := _LLDP_ADDRESS.fullmatch(key):
+                try:
+                    ip = ipaddress.ip_address(value)
+                    if ip.is_unspecified or group.get('address.' + address[1] + '.type') != {4: '1', 6: '2'}[ip.version]:
+                        raise ValueError()
+                    addresses.append(str(ip))
+                except ValueError:
+                    valid = False
+            elif key not in fields and key not in {'address.count', 'ttl'} and not _LLDP_ANCILLARY.fullmatch(key):
+                unknown += 1
+        if not valid or group.get('address.count', '0') != str(len(addresses)):
+            unknown += 1
+        row['management_addresses'] = addresses
+        row['management_ip'] = addresses[0] if len(addresses) == 1 and valid and group.get('address.count') == '1' else None
+        rows.append(row)
+    return rows, unknown
 
 
 def configuration_view(text, keep=None):
@@ -219,14 +275,27 @@ def vlans(table, text):
     return rows, unknown
 
 
+_BRIDGE_HEADER = r'show bridge control interface ([A-Za-z0-9_.:-]+) host\.'
+_BRIDGE_TABLE = r'Bridge ([A-Za-z0-9_.:-]+) host table'
+_NO_KERNEL_FDB = 'fdb: hash size=0, used=0, num=0, depth=0, gc_time=0, ageing_time=0, version_count=0'
+
+
+def bridge_fdb_unavailable(text, command):
+    """A zero-size kernel hash was observed for ASIC switches on FortiGate 60F and 80F."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) != 3:
+        return False
+    header, hash_info, footer = lines
+    source = re.fullmatch(_BRIDGE_HEADER, header)
+    target = re.fullmatch(_BRIDGE_TABLE, footer)
+    return bool(source and target and source[1] == target[1] and hash_info == _NO_KERNEL_FDB
+                and (command is None or command == 'diagnose netlink brctl name host ' + source[1]))
+
+
 def bridge(table, text):
-    """Only the observed empty bridge layout is qualified; populated rows stay unknown."""
+    """Unknown kernel bridge layouts remain unparsed."""
     from . import tables as t
-    return t.lines(text, lambda value: None, (
-        r'show bridge control interface [A-Za-z0-9_.:-]+ host\.',
-        r'Bridge [A-Za-z0-9_.:-]+ host table',
-        r'fdb: hash size=0, used=0, num=0, depth=0, gc_time=0, ageing_time=0, version_count=0',
-    ))
+    return t.lines(text, lambda value: None)
 
 
 def read_mac(auth, read):
@@ -244,9 +313,13 @@ def read_mac(auth, read):
             result = other
         else:
             port_vlan.combine(result, other)
+            if other['status'] == 'permission_denied':
+                result['status'], result['ok'] = 'permission_denied', False
             result['records'].extend(other['records'])
             result['coverage']['parsed_records'] += other['coverage']['parsed_records']
     result['bridges'] = list(switches)
+    if any(source['status'] != 'unsupported' for source in result['sources']):
+        result.pop('reason', None)
     return result
 
 
@@ -594,10 +667,13 @@ def interface_list(text, start, end):
 
 
 def register(parsers):
+    from . import fortios_ipv6
+
     for table, query, parser in (
             ('interface', 'physical_interfaces', physical),
             ('vlan', 'interface_vlan_ids', vlans),
             ('lldp_neighbor', 'lldp_summary', lldp),
+            ('ip_interface_v6', 'ipv6_interface_addresses', fortios_ipv6.addresses),
             ('mac_entry', 'bridge_mac_table', bridge),
             ('bgp_peer', 'bgp_summary', bgp_peers),
             ('bgp_peer', 'ipv6_bgp_summary', bgp_peers),

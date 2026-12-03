@@ -5,8 +5,16 @@ import json
 import os
 import sys
 import threading
+from hmac import compare_digest, digest
+from inspect import signature
+from pathlib import Path
 from typing import Any
 
+try:
+    from jsonschema import ValidationError, validate as validate_schema
+except ModuleNotFoundError:
+    sys.stderr.write("netops-admin mcp: the MCP surface needs jsonschema; run it from the complete NetOps image.\n")
+    raise SystemExit(2) from None
 try:
     from fastmcp import FastMCP
     from fastmcp.exceptions import ToolError
@@ -17,26 +25,35 @@ except ModuleNotFoundError:
     )
     raise SystemExit(2) from None
 
-from netops_admin import (__version__, changeset, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe, ios, ios_cycle,
-                          junos_cycle)
+from netops_admin import (__version__, changeset, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe,
+                          fortios_maintenance, fortios_scoped_actions, ios, ios_cycle, junos_aaa, junos_cycle)
 from netops_admin.cli import build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
-from netops_admin.errors import Rejected
+from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable
 from netops_admin.request import parse_request
+from netops_admin.schema_request import parse as parse_schema_request
 from netops_admin.slots import SECRET_REMOVE
+from netops_admin.state import APPLY_SUBMISSION_TOOLS, REQUEST_NAME, SUBMISSION_FINGERPRINT_PREFIX
 
 CONFIG_VARIABLE = "NETOPS_ADMIN_CONFIG"
 TOOL_NAMES = ("admin_apply", "admin_status", "admin_preview", "admin_doctor", "admin_schema_apply", "admin_schema_preview",
-              "admin_undo_preview", "admin_undo", "admin_unblock_preview", "admin_unblock")
+              "admin_undo_preview", "admin_undo", "admin_unblock_preview", "admin_unblock", "admin_submit", "admin_poe_status",
+              "admin_fortios_maintenance", "admin_fabric_engine_pair_preview", "admin_fabric_engine_pair_apply")
 # slots: served only when the build holds the changeset implementation; then they are
 # listed with TOOL_NAMES and admin_status takes changeset_id (published_tool_names())
 CHANGESET_TOOL_NAMES = changeset.TOOL_NAMES
 MAX_DIFFERENCES = 20
 EXIT_OK = 0
 EXIT_ERROR = 2
+CONFIGURATION_UNAVAILABLE = "Admin configuration is unavailable or invalid; inspect the configuration on the Admin host."
+
+JUNOS_DHCP_IMPACT = (
+    "For Junos dhcp-security-group, use key VLAN@GROUP and endpoint_impact equal to VLAN. DHCP snooping "
+    "can affect every client in that VLAN. "
+)
 
 INSTRUCTIONS = (
-    "This server changes network devices using profile requests, operational clears or calibrated schema transactions "
+    "This server changes network devices using profile requests, operational actions or calibrated schema transactions "
     "of up to 32 operations. A configuration change is planned from a fresh snapshot, runs behind a safeguard on the device that returns it unless the "
     "result is verified, is audited and is notified when notify is configured. Where a platform has no such device safeguard "
     "(FortiADC, Ruckus Unleashed, ExtremeXOS ACL files, the IOS and IOS XE VLAN database), Admin returns "
@@ -49,8 +66,9 @@ INSTRUCTIONS = (
     "apply is refused before the device is contacted, and it refuses with "
     "plan_changed when the fresh plan differs. admin_undo_preview shows "
     "what the undo of a confirmed change would do. admin_undo, admin_unblock_preview and admin_unblock are off "
-    "unless the Admin configuration sets mcp_undo (otherwise mcp_undo_disabled; the operator commands admin undo "
-    "and admin unblock stay). admin_undo runs the undo only with expected_plan_sha256, the plan_sha256 of the last "
+    "unless the Admin configuration sets mcp_undo (otherwise mcp_undo_disabled; the operator runs admin undo, "
+    "admin recover and admin unblock with the instance stopped). admin_undo runs the undo only with expected_plan_sha256, "
+    "the plan_sha256 of the last "
     "admin_undo_preview the person approved. After an unknown result the device is blocked: admin_unblock_preview "
     "reads the actual device and is ready only when the change is verified on it (state after); admin_unblock lifts "
     "the block only with the unblock_sha256 of that preview approved by the person. A hash is accepted only from "
@@ -62,19 +80,35 @@ INSTRUCTIONS = (
     "with the same request returns the operation it started, it never runs the change again; repeat it with the same "
     "required expected_plan_sha256, because a missing hash is refused first. Another request under the same "
     "request_id is refused with request_id_reused; admin_status finds an operation by request_id. "
+    "Use admin_submit for a long operation. Keep its request_id and poll admin_status with that ID for the "
+    "progress or final response, including after a client timeout. The same submission ID never runs twice. "
     "Technical limits keep their own refusal and reason code."
 )
 
 _CONFIGURATION = None
 _RUNTIME_FACTORY = None
 _ACTIVE = threading.Lock()
+_SUBMISSION = threading.local()
 
 
 class ConfigurationError(Exception):
     pass
 
 
-def configure(values=None, *, runtime_factory=None):
+class _ConfigurationSource:
+    def __init__(self, path, result_filter):
+        self.path = Path(path).absolute()
+        self.initial = self.load()
+        self.result_filter = result_filter
+
+    def load(self):
+        try:
+            return load_config(self.path)
+        except Rejected:
+            raise ConfigurationError(CONFIGURATION_UNAVAILABLE) from None
+
+
+def configure(values=None, *, runtime_factory=None, result_filter=None):
     global _CONFIGURATION, _RUNTIME_FACTORY
     if runtime_factory is not None and not callable(runtime_factory):
         raise ConfigurationError("runtime_factory must be callable")
@@ -82,22 +116,45 @@ def configure(values=None, *, runtime_factory=None):
     path = (environment.get(CONFIG_VARIABLE) or "").strip()
     if not path:
         raise ConfigurationError("the MCP server needs %s naming the admin configuration" % CONFIG_VARIABLE)
-    try:
-        _CONFIGURATION = load_config(path)
-    except Rejected as error:
-        raise ConfigurationError("; ".join(error.reasons)) from None
+    _CONFIGURATION = _ConfigurationSource(path, result_filter)
     _RUNTIME_FACTORY = runtime_factory
-    return _CONFIGURATION
+    return _CONFIGURATION.initial
 
 
 def configured_runtime():
-    return (_RUNTIME_FACTORY or build_runtime)(configuration())
+    submitted = getattr(_SUBMISSION, "runtime", None)
+    if submitted is not None:
+        return submitted
+    return (_RUNTIME_FACTORY or build_runtime)(configuration(reload=True))
 
 
-def configuration():
+def configuration(*, reload=False):
+    """Return the initial snapshot for startup checks, or validate the current operator configuration."""
     if _CONFIGURATION is None:
         raise ConfigurationError("the MCP server is not configured")
-    return _CONFIGURATION
+    if not isinstance(_CONFIGURATION, _ConfigurationSource):
+        return _CONFIGURATION
+    config = _CONFIGURATION.load() if reload else _CONFIGURATION.initial
+    if config.state_dir != _CONFIGURATION.initial.state_dir:
+        raise ConfigurationError("changing the Admin state_dir requires restarting the server")
+    return config
+
+
+def _status_runtime():
+    try:
+        return configured_runtime(), True
+    except ConfigurationError:
+        # Only locate the original state when a broken edit prevents using the current settings.
+        return execute.Runtime(configuration(), None), False
+
+
+def _acquire_operation():
+    return getattr(_SUBMISSION, "runtime", None) is not None or _ACTIVE.acquire(blocking=False)
+
+
+def _release_operation():
+    if getattr(_SUBMISSION, "runtime", None) is None:
+        _ACTIVE.release()
 
 
 def summary(record) -> dict[str, Any]:
@@ -118,7 +175,8 @@ def summary(record) -> dict[str, Any]:
         "table": plan.get("table"),
         "op": plan.get("op"),
         "key": plan.get("key"),
-        "commands": len(plan.get("commands") or []),
+        "commands": (sum(len(peer["commands"]) for peer in plan["peers"])
+                     if record.get("kind") == execute.FABRIC_ENGINE_PAIR_KIND else len(plan.get("commands") or [])),
         "firmware_support": plan.get("firmware_support"),
         "status": record.get("status"),
         "result": record.get("result"),
@@ -130,6 +188,11 @@ def summary(record) -> dict[str, Any]:
         "differences": differences[:MAX_DIFFERENCES],
         "differences_total": len(differences),
         "safeguard": record.get("safeguard"),
+        **({"transaction_phase": record["fabric_engine_transaction"]["phase"],
+            "recovery_required": record.get("status") == "running" and record.get("result") == "unknown"}
+           if record.get("kind") == execute.FABRIC_ENGINE_KIND and record.get("fabric_engine_transaction") else {}),
+        **({"peers": record["pair_devices"], "recovery_required": record.get("status") == "running"
+            and record.get("result") == "unknown"} if record.get("kind") == execute.FABRIC_ENGINE_PAIR_KIND else {}),
         **({"safeguard_cleanup": instruction} if instruction else {}),
         **({"operation": record["kind"], "readback": record.get("port") or record.get("poe")}
            if plan.get("platform") == "exos" and record.get("kind") in execute.CYCLE_KINDS else {}),
@@ -139,14 +202,21 @@ def summary(record) -> dict[str, Any]:
            if plan.get("oneshot") or (plan.get("platform") == "fortios" and record.get("kind") in execute.CYCLE_KINDS)
            else {}),
         **({"device_blocked": record["device_blocked"]} if plan.get("oneshot") and "device_blocked" in record else {}),
-        **({"return_mechanism": execute.CLEAR_RETURN, "readback": record.get("readback")}
+        **({"return_mechanism": (execute.exec_fortiadc.action_return(plan["table"])
+                                  if record["kind"] == execute.ADC_ACTION_KIND else execute.CLEAR_RETURN),
+            "readback": record.get("readback")}
            if record.get("kind") in execute.IRREVERSIBLE_KINDS else {}),
+        **({"return_mechanism": "undo", "readback": record.get("readback")}
+           if plan.get("platform") == "fortios" and plan.get("table") == fortios_scoped_actions.QUARANTINE else {}),
         "steps": steps,
         "foreign_sessions": record.get("foreign_sessions"),
         "notification": record.get("notification"),
         "audit_delivery": record.get("audit_delivery"),
         "budget_changes": record.get("budget_changes", 1),
         **({"operations": record["batch_results"]} if "batch_results" in record else {}),
+        **({"operation": plan.get("op"), "plan_sha256": plan.get("plan_sha256"),
+            "readback": record.get("readback"), "restart_sent": record.get("sent_at") is not None}
+           if record.get("kind") == fortios_maintenance.KIND else {}),
     }
 
 
@@ -156,12 +226,12 @@ def rejected(error) -> dict[str, Any]:
 
 
 MCP_UNDO_DISABLED = ("MCP %s is disabled: the Admin configuration does not set mcp_undo to true; a person runs the"
-                     " operator commands admin undo, admin recover or admin unblock on the admin host")
+                     " operator commands admin undo, admin recover or admin unblock on the admin host (instance stopped)")
 
 
-def _disabled(tool):
+def _disabled(tool, runtime):
     """decision of the administrator 2026-11-18: the bound undo and unblock are opt-in (mcp_undo)."""
-    if configuration().mcp_undo is True:
+    if runtime.config.mcp_undo is True:
         return None
     return rejected(Rejected([MCP_UNDO_DISABLED % tool], reason_codes=["mcp_undo_disabled"]))
 
@@ -170,9 +240,9 @@ def _tool_errors(function):
     @functools.wraps(function)
     def guarded(*args, **keywords):
         try:
-            return function(*args, **keywords)
-        except ConfigurationError as error:
-            raise ToolError(str(error)) from None
+            return junos_aaa.public_document(function(*args, **keywords))
+        except ConfigurationError:
+            raise ToolError(CONFIGURATION_UNAVAILABLE) from None
         except Rejected as error:
             return rejected(error)
 
@@ -180,6 +250,26 @@ def _tool_errors(function):
 
 
 mcp = FastMCP("netops-admin", instructions=INSTRUCTIONS, version=__version__)
+
+
+@mcp.tool(
+    name="admin_fortios_maintenance",
+    description=("Read FortiOS maintenance status or preview an opted-in HA failover, restart or firmware action. "
+                 "For a write, send the same action and request with expected_plan_sha256 after approval. "
+                 "After restarting or switching, request verify with change_id and expected_plan_sha256. "
+                 "The tool uses the pinned maintenance inventory and reports fresh readback."),
+)
+@_tool_errors
+def admin_fortios_maintenance(device: str, action: str, request: dict[str, Any] | None = None,
+                              expected_plan_sha256: str | None = None,
+                              change_id: str | None = None) -> dict[str, Any]:
+    if not _acquire_operation():
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+    try:
+        return fortios_maintenance.run(configured_runtime(), device, action, request,
+                                       expected_plan_sha256=expected_plan_sha256, change_id=change_id)
+    finally:
+        _release_operation()
 
 
 def _cycle(runtime, body):
@@ -214,15 +304,37 @@ def _cycle(runtime, body):
         "*_save_preview_required code, an operational clear with clear_preview_required, a table with its own "
         "preview code such as fortios_object_preview_required), and when the fresh plan "
         "differs it is rejected with plan_changed before any write. Returns the result "
-        "of the operation: confirmed, reverted, rejected, unknown or revert-failed, with firmware_support. "
+        "of the operation with firmware_support. Cisco BGP soft refresh returns refresh-sent when dispatch is verified "
+        "and completion remains unverified. Junos system-reboot returns restarting after dispatch. Poll admin_status "
+        "for its verified outcome. Other results are confirmed, reverted, rejected, unknown or revert-failed. "
         "IOS and IOS XE switches: "
         "endpoint_impact must name key exactly after the person "
         "accepts interruption of clients, phones or APs on an occupied port or trunk, and for every change of the "
         "switchport mode or trunk membership. For trunk mode set "
         "trunk-encapsulation=dot1q too. VLAN lifecycle uses table vlan, numeric key and name; its preview names "
-        "the compensating return and requirement to recover after process/path loss. FortiOS managed-switch actions "
+        "the compensating return and requirement to recover after process/path loss. Cisco management-vty and "
+        "management-ssh require a fresh privileged SSH login before confirming. IOS and IOS XE port-reauthentication "
+        "and vty-session use op clear, empty changes, and endpoint_impact equal to the exact port or VTY key. "
+        "Cisco local-account uses password-ref for create and update. Create also needs a privilege on IOS or IOS XE "
+        "or a role on NX-OS. Delete takes empty changes. Both Admin identities are protected. "
+        "NX-OS management-role and management-aaa "
+        "manage a scoped custom role and the default login policy. "
+        "EOS snmpv3-user accepts create and update with group, auth-pwd-ref and priv-pwd-ref vault slots, or delete. "
+        "EOS local-account, account-ssh-key, management-role and management-aaa manage scoped identity settings. "
+        "EOS config-restore and boot-image use update and require confirmed console access. "
+        "Cisco snmpv3-user uses create with group and the auth-pwd-ref and priv-pwd-ref vault slots, or delete "
+        "with empty changes. Both operations are verified with show snmp user. "
+        "FortiADC system snmp user/lifecycle uses both vault slots for create and delete. Create also "
+        "requires manager, the polling source IPv4 address. Both operations need endpoint_impact=key. "
+        "IOS XE snmp-view changes contain included and excluded OID lists. IOS XE snmpv3-group updates "
+        "read-view, write-view, notify-view or level. Pass endpoint_impact equal to the view key when an "
+        "Admin or protected SNMP user depends on the view. Cisco IOS XE SNMPv3 user key and group updates are refused. "
+        "FortiOS managed-switch actions "
         "use op update, key SERIAL:portN, table port-bounce with changes {\"status\": \"down\"}, or "
         "table poe-cycle with changes {\"poe-status\": \"disable\"}. Both run once without a safeguard or undo. "
+        "FortiOS wireless-controller wtp updates an existing AP record. Wireless-controller wtp-profile updates one "
+        "radio-N-vaps list and requires endpoint_impact naming the profile. Wireless-client clear on FortiOS requires "
+        "one client MAC as key and endpoint_impact and empty changes. "
         "FortiOS vpn ipsec phase1-interface, wireless-controller vap, user local and system snmp user take a secret "
         "only as the name of a vault entry (psksecret-ref, passphrase-ref, sae-password-ref, passwd-ref, auth-pwd-ref, "
         "priv-pwd-ref; "
@@ -230,14 +342,21 @@ def _cycle(runtime, body):
         "is the vault value, and their undo is a removal (removed or not_removed). "
         "On EOS, Junos, IOS and IOS XE, use table port-bounce for a port bounce; for a PoE cycle, use inline-power on "
         "EOS and Junos or poe-cycle on IOS and IOS XE. "
+        "Junos reboot uses op=reboot, table=system-reboot, key=system-reboot, changes={} and "
+        "endpoint_impact=system-reboot. Junos authentication-order uses methods as ordered space-separated words; "
+        "radius-target and tacplus-target create use secret-ref for a vault slot. "
         "On ExtremeXOS, use port-bounce or poe-cycle for a cycle and inline-power "
         "to set the PoE admin state permanently. Cycles use op update and changes={admin-state: disabled}. "
-        "The approved expected_plan_sha256 is needed for cycles, operational clears and standalone saves as for "
+        "The approved expected_plan_sha256 is needed for cycles, operational actions and standalone saves as for "
         "every other change. For a standalone save, use op=save, table=startup-config, key=startup-config, and changes={}. "
+        "Cisco checkpoints use table=cisco-checkpoint, op=checkpoint, a checkpoint name as key, and changes.operation "
+        "set to create, restore or delete. Restore requires changes.console=verified and changes.rollback-checkpoint "
+        "naming a separate checkpoint of the current running configuration. Restore and delete require endpoint_impact. "
         "For an EOS DHCP pool on an existing SVI, endpoint_impact must name the pool prefix. For an existing "
         "EOS BGP neighbor, endpoint_impact must name its AS:ADDRESS key. For FortiOS IPsec, pass the approved "
         "expected_plan_sha256 and set endpoint_impact to the Phase 2 name in key. "
-        "For an ordered NX-OS, EOS, Junos, FortiOS, IOS or IOS XE profile batch (FortiOS: address, address group and at most "
+        + JUNOS_DHCP_IMPACT
+        + "For an ordered NX-OS, EOS, Junos, FortiOS, IOS or IOS XE profile batch (FortiOS: address, address group and at most "
         "one firewall policy; refused on FortiOS 8.0.1 and later, whose webhook safeguard returns one object), "
         "set table=batch, op=update and key=batch. Supply the list of changes from admin_preview and its "
         "expected_plan_sha256. Set endpoint_impact to the step key for every EOS batch step on an active port "
@@ -262,11 +381,11 @@ def admin_apply(
             "user_request": user_request, "request_id": request_id}
     if endpoint_impact is not None:
         body["endpoint_impact"] = endpoint_impact
-    if not _ACTIVE.acquire(blocking=False):
+    if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
         runtime = configured_runtime()
-        try:
+        def run():
             module, action = _cycle(runtime, body)
             request = parse_request(json.dumps(body).encode("utf-8"))
             if module in (eos_cycle, exec_fortios, ios_cycle, junos_cycle, exec_nxos):
@@ -277,31 +396,50 @@ def admin_apply(
                                                expected_plan_sha256=expected_plan_sha256))
             return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256,
                                          allow_lab=False))
-        except Rejected as error:
-            return rejected(error)
+        return _direct_apply(runtime, admin_apply, body, expected_plan_sha256, run)
     finally:
-        _ACTIVE.release()
+        _release_operation()
+
+
+@mcp.tool(
+    name="admin_poe_status",
+    description="Read the live PoE status, watts and current of one FortiGate-managed switch port. Use SERIAL:portN.",
+)
+@_tool_errors
+def admin_poe_status(device: str, key: str) -> dict[str, Any]:
+    if not _acquire_operation():
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+    try:
+        return execute.read_fortios_poe(configured_runtime(), device, key)
+    finally:
+        _release_operation()
 
 
 @mcp.tool(
     name="admin_status",
-    description=("Return the state of an operation by its change_id or by the request_id that started it, with the "
-                 "firmware_support of its plan."),
+    description=("Return a journaled operation by change_id or request_id, or an admin_submit operation by its "
+                 "request_id, with progress and final response. A journaled operation includes firmware_support. "
+                 "For a restarting Junos device, each call attempts a bounded readback."),
 )
 @_tool_errors
 def admin_status(change_id: str | None = None, request_id: str | None = None) -> dict[str, Any]:
-    return _operation_status(configured_runtime(), change_id, request_id)
+    return _operation_status(change_id, request_id)
 
 
-def _operation_status(runtime, change_id, request_id) -> dict[str, Any]:
+def _operation_status(change_id, request_id) -> dict[str, Any]:
+    runtime, refresh = _status_runtime()
+    config = configuration_summary(runtime.config) if refresh else {"available": False}
     if change_id is None and request_id:
-        known = runtime.store.request(request_id)
-        change_id = None if known is None else known["change_id"]
-    record = runtime.store.operation(change_id) if change_id else None
+        submitted = _submission_status(runtime, request_id, refresh)
+        if submitted is not None:
+            return dict(submitted, configuration=config)
+        record = runtime.store.operation_for_request(request_id, strict=False)
+    else:
+        record = runtime.store.operation(change_id) if change_id else None
     if record is None:
         return {"result": "unknown-operation", "reasons": ["no operation matches"],
-                "configuration": configuration_summary(runtime.config)}
-    return dict(summary(execute.refresh_delivery(runtime, record)), configuration=configuration_summary(runtime.config))
+                "configuration": config}
+    return dict(_status_summary(runtime, record, refresh), configuration=config)
 
 
 @mcp.tool(
@@ -309,11 +447,15 @@ def _operation_status(runtime, change_id, request_id) -> dict[str, Any]:
     description=(
         "Run the planning checks of admin_apply for one request against the device and return the plan, the "
         "predicted object state and the reasons found that apply would refuse it. The change is not applied and nothing "
-        "is installed, journaled or notified (a FortiOS sessions clear preview temporarily sets the diagnostic session "
-        "filter and verifies its reset); a ready preview of a save records its approval ticket locally. "
+        "is installed, journaled or notified. A FortiOS sessions clear preview temporarily sets the diagnostic session "
+        "filter and verifies its reset. An explicit NX-OS impact check uses the installer. "
+        "A ready preview of a save records its approval ticket locally. "
         "admin_apply plans and checks again from a fresh snapshot, including the current state and the approval "
         "hash. admin_apply requires this plan_sha256 "
         "as expected_plan_sha256 and refuses the change when the fresh plan differs. The plan carries firmware_support. "
+        "IOS XE snmp-view accepts included and excluded subtree lists. IOS XE snmpv3-group accepts read-view, "
+        "write-view, notify-view and level (priv, auth or noauth). A view used by an Admin or protected SNMP "
+        "user requires endpoint_impact equal to its key. IOS XE SNMPv3 user key and group updates are refused. "
         "endpoint_impact explicitly names the affected port or DHCP VLAN after the person accepts interruption "
         "of clients, phones or APs; pass it identically to apply. FortiSwitch table switch-controller managed-switch/ports "
         "accepts key SERIAL:portN, vlan as a FortiLink interface name, allowed-vlans and untagged-vlans as lists of names, "
@@ -327,20 +469,54 @@ def _operation_status(runtime, change_id, request_id) -> dict[str, Any]:
         "neighbor-discovery (one IPv6 address). Use changes={} or set vr for an address. FortiADC op=clear accepts "
         "waf-block-ip, slb-session and slb-persistence with the virtual server name as key and changes.source-ip "
         "as one IPv4 address. For Layer 4 session or persistence on the whole virtual server, use changes={}. "
+        "FortiADC resets TLS statistics with tls-handshake-counters and tls-session-counters for one virtual "
+        "server, and accepts arp-flush for one non-management interface. Use changes={} and endpoint_impact "
+        "equal to key. dos-counters clear returns action_unsupported. FortiADC op=execute accepts ha-failover, "
+        "ha-return to remove forced standby, reboot and a preview-only firmware-upgrade. Use the inventory device "
+        "as key and endpoint_impact. HA requires changes.peer and changes.maintenance-window=approved. "
+        "Reboot takes changes={} and needs a backup file and an operator receipt for console access and recovery. "
+        "Firmware planning also needs device opt-in, "
+        "a target version, image SHA-256, byte size and verified upgrade path. "
         "NX-OS op=clear accepts port-counters (key Ethernet<slot/port>), mac-address-table (one MAC or "
         "interface:Ethernet<slot/port>, dynamic entries only), ip-arp (one IPv4 address) and ipv6-neighbor (one IPv6 "
         "address, optional changes.interface); an address needs changes.vrf (default: default, never all or "
-        "management). EOS op=clear accepts port-counters (key Ethernet<n>), mac-address-table (one MAC, "
+        "management). Cisco IOS, IOS XE and NX-OS routing configuration profiles use separately approved plans. "
+        "Create an IPv4 prefix-list before its route-map and the route-map before its attachment to a neighbor or "
+        "routed interface. Cisco bgp-neighbor-refresh is a clear for one configured IPv4 unicast peer. Set "
+        "changes={\"mode\": \"soft-in\"} and endpoint_impact to the peer address. "
+        "Cisco forwarding profiles cover QoS, IGMP snooping, static ARP/MAC, BFD and local temporary SPAN. "
+        "IOS XE table packet-capture uses op=clear, one isolated inventory port as key and endpoint_impact, "
+        "and changes.source, destination, protocol (tcp or udp), source-port and destination-port. The PCAP stays on the switch "
+        "and is removed automatically. Readback reports only the packet count and file size. "
+        "Cisco maintenance supports cisco-checkpoint, cisco-boot and nxos-feature. "
+        "Table=cisco-upgrade, op=upgrade, key=local image path, changes.checksum, changes.console=verified and "
+        "endpoint_impact=key produce a preflight-only plan for an opted-in Cisco device. "
+        "On NX-OS, set changes.impact-check=run in a separate preview request to run the optional compatibility check. "
+        "On some platforms or releases it can leave the installer busy until reload. "
+        "Autonomous IOS AP and Catalyst 9800 profiles use normal create, update and delete requests within their scope. "
+        "EOS op=clear accepts port-counters (key Ethernet<n>), mac-address-table (one MAC, "
         "changes.vlan names its VLAN when the MAC is learned in several), ip-arp (one IPv4 address) and "
         "ipv6-neighbor (one IPv6 address) with optional changes.vrf (never all or management), and bgp-refresh "
         "(one IPv4 neighbor in the default VRF with changes.direction in or out: soft refresh, the session stays up). "
         "Junos op=clear "
         "accepts port-counters (one physical port), fdb (one MAC), arp (one IPv4), neighbor-discovery (one IPv6) with "
         "changes={}, and bgp-neighbor-refresh (one peer address) with changes={\"mode\": \"soft-inbound\" or \"soft\"}. "
+        + JUNOS_DHCP_IMPACT
+        + "Junos op=reboot uses table and key system-reboot, changes={} and endpoint_impact=system-reboot. "
+        "Junos authentication-order and AAA target changes require endpoint_impact equal to their key. "
+        "Junos op=failover uses table chassis-cluster-failover, one data redundancy-group ID as key, "
+        "changes={node: 0 or 1}, and endpoint_impact equal to that ID. It requires two dedicated management paths and "
+        "healthy control, fabric and redundant links. Junos software inventory is available in remote admin_doctor. "
         "FortiOS op=clear accepts table dhcp-lease with one IPv4 address that holds a lease as key and "
         "changes={} (never all or a range); endpoint_impact must name the same address, and the preview names the "
         "interface and MAC of the lease. The preview reports return_mechanism=irreversible. "
-        "ExtremeXOS op=save uses startup-config as table and key and changes={}. "
+        "FortiOS banned-ip supports create with changes.expiry-seconds and delete with empty changes, with "
+        "one source IP as key. Read the current list with Helper banned_ip_list. FortiOS op=clear supports arp "
+        "with key interface@IPv4 or one interface for a flush, bgp-soft-reset with an IPv4 peer and "
+        "changes.direction in or out, and fortiguard-update with key fortiguard. Each clear requires "
+        "endpoint_impact equal to the key. "
+        "ExtremeXOS and Fabric Engine op=save use startup-config as table and key and changes={}. "
+        "Fabric Engine needs read-only enrollment and a separate approval to persist running configuration. "
         "The save preview shows the selected file, unsaved indicator, and redacted diff. Saving writes the entire "
         "running configuration and is irreversible. For an ordered NX-OS, EOS, Junos, FortiOS, IOS or IOS XE profile batch "
         "(FortiOS: address, address group and at most one firewall policy; refused on FortiOS 8.0.1 and later), "
@@ -355,6 +531,8 @@ def _operation_status(runtime, change_id, request_id) -> dict[str, Any]:
         "FortiOS op=clear on ipsec-tunnel recovers one static selector with its Phase 2 name as key and "
         "changes.phase1name naming its parent. Both operations use endpoint_impact=key and require their "
         "table to be in opt_in."
+        " FortiADC system snmp user/lifecycle takes both vault reference names for create and delete. "
+        "Create also takes manager, and both operations need endpoint_impact=key."
     ),
 )
 @_tool_errors
@@ -373,7 +551,7 @@ def admin_preview(
             "user_request": user_request, "request_id": request_id}
     if endpoint_impact is not None:
         body["endpoint_impact"] = endpoint_impact
-    if not _ACTIVE.acquire(blocking=False):
+    if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
         runtime = configured_runtime()
@@ -388,7 +566,54 @@ def admin_preview(
         except Rejected as error:
             return rejected(error)
     finally:
-        _ACTIVE.release()
+        _release_operation()
+
+
+def _fabric_engine_pair(table, op, key, peers, reason, user_request, request_id, endpoint_impact,
+                        *, apply=False, expected=None):
+    from . import fabric_engine_pair
+
+    if not _acquire_operation():
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+    try:
+        runtime = configured_runtime()
+        try:
+            body = dict(table=table, op=op, key=key, peers=peers, reason=reason, user_request=user_request,
+                        request_id=request_id, endpoint_impact=endpoint_impact)
+
+            def run():
+                requests = fabric_engine_pair.requests(**body)
+                result = fabric_engine_pair.operate(runtime, requests, apply=apply, expected=expected)
+                return summary(result) if apply else result
+
+            return _direct_apply(runtime, admin_fabric_engine_pair_apply, body, expected, run) if apply else run()
+        except execute.BudgetExhausted:
+            raise
+        except Rejected:
+            execute._count_rejection(runtime)
+            raise
+    finally:
+        _release_operation()
+
+
+@mcp.tool(name="admin_fabric_engine_pair_preview", description=(
+    "Preview a vIST or SMLT operation on two Fabric Engine peers. Supply exactly two ordered device/changes "
+    "objects and endpoint_impact equal to key. The preview hash covers both peers."))
+@_tool_errors
+def admin_fabric_engine_pair_preview(table: str, op: str, key: str, peers: list[dict[str, Any]],
+                                     reason: str, user_request: str, request_id: str, endpoint_impact: str) -> dict:
+    return _fabric_engine_pair(table, op, key, peers, reason, user_request, request_id, endpoint_impact)
+
+
+@mcp.tool(name="admin_fabric_engine_pair_apply", description=(
+    "Apply one approved vIST or SMLT pair preview. Send the same inputs and its approved plan_sha256. "
+    "The operation arms both peers and verifies both before canceling. Undo uses admin_undo_preview and admin_undo."))
+@_tool_errors
+def admin_fabric_engine_pair_apply(table: str, op: str, key: str, peers: list[dict[str, Any]],
+                                   reason: str, user_request: str, request_id: str, endpoint_impact: str,
+                                   expected_plan_sha256: str) -> dict:
+    return _fabric_engine_pair(table, op, key, peers, reason, user_request, request_id, endpoint_impact,
+                               apply=True, expected=expected_plan_sha256)
 
 
 @mcp.tool(
@@ -403,7 +628,7 @@ def admin_preview(
 def admin_doctor(device: str, local: bool = False) -> dict[str, Any]:
     from netops_admin import readiness
 
-    if not _ACTIVE.acquire(blocking=False):
+    if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
         try:
@@ -411,7 +636,7 @@ def admin_doctor(device: str, local: bool = False) -> dict[str, Any]:
         except Rejected as error:
             return rejected(error)
     finally:
-        _ACTIVE.release()
+        _release_operation()
 
 
 @mcp.tool(
@@ -424,21 +649,23 @@ def admin_doctor(device: str, local: bool = False) -> dict[str, Any]:
         "the operator command admin undo, or, when the Admin configuration sets mcp_undo, admin_undo with the "
         "plan_sha256 of this (the last) preview after the person approved it. The undo of a FortiOS create with a "
         "vault secret is a removal without inverse (kind secret-remove, request_id undo-CHANGE_ID or "
-        "undo-CHANGE_ID-N after not_removed or rejected)."
+        "undo-CHANGE_ID-N after not_removed or rejected). For Ruckus WLAN tuning or roaming, endpoint_impact may name "
+        "the WLAN when a person accepts the effect on clients."
     ),
 )
 @_tool_errors
-def admin_undo_preview(change_id: str, reason: str) -> dict[str, Any]:
-    if not _ACTIVE.acquire(blocking=False):
+def admin_undo_preview(change_id: str, reason: str, endpoint_impact: str | None = None) -> dict[str, Any]:
+    if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
         runtime = configured_runtime()
         try:
-            return execute.preview_undo(runtime, change_id, reason, issue=configuration().mcp_undo is True, allow_lab=False)
+            return execute.preview_undo(runtime, change_id, reason, issue=runtime.config.mcp_undo is True,
+                                        allow_lab=False, endpoint_impact=endpoint_impact)
         except Rejected as error:
             return rejected(error)
     finally:
-        _ACTIVE.release()
+        _release_operation()
 
 
 @mcp.tool(
@@ -450,30 +677,28 @@ def admin_undo_preview(change_id: str, reason: str) -> dict[str, Any]:
         "mcp_undo. expected_plan_sha256 is required: the plan_sha256 of the last admin_undo_preview the person "
         "approved, accepted once and for a limited time; when it is not that preview or the fresh undo plan "
         "differs, the undo is rejected with plan_changed before any write and a new preview is needed. Run it only "
-        "after the person approved that preview. Returns the result of "
+        "after the person approved that preview, repeating its endpoint_impact if supplied. Returns the result of "
         "the undo operation: confirmed, reverted, rejected, unknown or revert-failed (a removal with a secret: "
         "removed, not_removed, rejected or unknown); a repeated undo returns its operation or undo_already_done."
     ),
 )
 @_tool_errors
-def admin_undo(change_id: str, reason: str, expected_plan_sha256: str) -> dict[str, Any]:
-    refused = _disabled("admin_undo")
+def admin_undo(change_id: str, reason: str, expected_plan_sha256: str, endpoint_impact: str | None = None) -> dict[str, Any]:
+    runtime = configured_runtime()
+    refused = _disabled("admin_undo", runtime)
     if refused is not None:
         return refused
-    if not _ACTIVE.acquire(blocking=False):
+    if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
-        runtime = configured_runtime()
-        try:
-            record = execute.undo(runtime, change_id, reason, expected_plan_sha256=expected_plan_sha256, allow_lab=False)
-            response = summary(record)
-            if record.get("kind") == SECRET_REMOVE:
-                response["kind"] = SECRET_REMOVE
-            return response
-        except Rejected as error:
-            return rejected(error)
+        record = execute.undo(runtime, change_id, reason, expected_plan_sha256=expected_plan_sha256, allow_lab=False,
+                              endpoint_impact=endpoint_impact)
+        response = summary(record)
+        if record.get("kind") == SECRET_REMOVE:
+            response["kind"] = SECRET_REMOVE
+        return response
     finally:
-        _ACTIVE.release()
+        _release_operation()
 
 
 @mcp.tool(
@@ -490,19 +715,16 @@ def admin_undo(change_id: str, reason: str, expected_plan_sha256: str) -> dict[s
 )
 @_tool_errors
 def admin_unblock_preview(device: str) -> dict[str, Any]:
-    refused = _disabled("admin_unblock_preview")
+    runtime = configured_runtime()
+    refused = _disabled("admin_unblock_preview", runtime)
     if refused is not None:
         return refused
-    if not _ACTIVE.acquire(blocking=False):
+    if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
-        runtime = configured_runtime()
-        try:
-            return execute.preview_unblock(runtime, device, issue=True)
-        except Rejected as error:
-            return rejected(error)
+        return execute.preview_unblock(runtime, device, issue=True)
     finally:
-        _ACTIVE.release()
+        _release_operation()
 
 
 @mcp.tool(
@@ -522,34 +744,34 @@ def admin_unblock_preview(device: str) -> dict[str, Any]:
 )
 @_tool_errors
 def admin_unblock(device: str, reason: str, expected_unblock_sha256: str) -> dict[str, Any]:
-    refused = _disabled("admin_unblock")
+    runtime = configured_runtime()
+    refused = _disabled("admin_unblock", runtime)
     if refused is not None:
         return refused
-    if not _ACTIVE.acquire(blocking=False):
+    if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
-        runtime = configured_runtime()
-        try:
-            return execute.unblock_observed(runtime, device, reason, expected_unblock_sha256)
-        except Rejected as error:
-            return rejected(error)
+        return execute.unblock_observed(runtime, device, reason, expected_unblock_sha256)
     finally:
-        _ACTIVE.release()
+        _release_operation()
 
 
 def _schema_call(device, operations, reason, user_request, request_id, preview, expected_plan_sha256=None):
     body = {"device": device, "operations": operations, "reason": reason,
             "user_request": user_request, "request_id": request_id}
-    if not _ACTIVE.acquire(blocking=False):
+    if not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
     try:
-        request = parse_request(json.dumps(body).encode("utf-8"))
         runtime = configured_runtime()
         if preview:
+            request = parse_schema_request(json.dumps(body).encode("utf-8"))
             return execute.preview(runtime, device, request, allow_lab=False)
-        return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256, allow_lab=False))
+        def run():
+            request = parse_schema_request(json.dumps(body).encode("utf-8"))
+            return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256, allow_lab=False))
+        return _direct_apply(runtime, admin_schema_apply, body, expected_plan_sha256, run)
     finally:
-        _ACTIVE.release()
+        _release_operation()
 
 
 @mcp.tool(
@@ -608,8 +830,9 @@ CHANGESET_PREVIEW_DESCRIPTION = (
     "with the refusing step index and its reason codes, changeset_sha256, the steps with their plan_sha256, "
     "doctor_local, budget, not_atomic and order_note. A changeset is not atomic: the steps run one by one and the "
     "first step that does not end cleanly confirmed stops it; the steps already applied stay applied, and nothing is "
-    "returned by itself. A standalone save, a clear, a port bounce, a PoE cycle, an object with a secret, a schema "
-    "transaction and a certificate import are never a step (changeset_step_unsupported); a table whose return is not "
+    "returned by itself. Saves, operational clears and executes, failovers, Junos reboots, Cisco checkpoints and upgrades, port "
+    "bounces, PoE cycles, objects with secrets, schema transactions and certificate imports require separate "
+    "requests (changeset_step_unsupported). A table whose return is not "
     "an ordinary undo is refused with changeset_step_not_returnable. Show the preview to the person and wait for an "
     "explicit approval before admin_changeset_apply.")
 CHANGESET_APPLY_DESCRIPTION = (
@@ -647,26 +870,28 @@ CHANGESET_UNDO_DESCRIPTION = (
     "The first step that does not return cleanly stops it. result is reverted, revert-failed, rejected or unknown, with "
     "steps and manual_steps.")
 CHANGESET_STATUS_DESCRIPTION = (
-    "Return the state of an operation by its change_id or by the request_id that started it, with the "
-    "firmware_support of its plan; or, with changeset_id "
+    "Return a journaled operation by change_id or request_id, or an admin_submit operation by its request_id, "
+    "with progress and final response. A journaled operation includes firmware_support. For a restarting Junos "
+    "device, each call attempts a bounded readback. With changeset_id "
     "alone, the record of a changeset with the state of each step (unknown-operation with changeset_not_found when no "
     "changeset has this ID).")
 
 
-def _changeset_call(function, *, lock=True):
+def _changeset_call(function, *, lock=True, undo=False):
     """Run a changeset entry point under the server operation lock; a refusal becomes the rejected answer."""
-    if lock and not _ACTIVE.acquire(blocking=False):
+    runtime = configured_runtime()
+    if undo:
+        refused = _disabled("admin_changeset_undo", runtime)
+        if refused is not None:
+            return refused
+    if lock and not _acquire_operation():
         return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
                                  reason_codes=["changeset_running"]))
     try:
-        runtime = configured_runtime()
-        try:
-            return function(changeset.implementation().run, runtime)
-        except Rejected as error:
-            return rejected(error)
+        return function(changeset.implementation().run, runtime)
     finally:
         if lock:
-            _ACTIVE.release()
+            _release_operation()
 
 
 def _changeset_document(changeset_id, reason, user_request, steps) -> dict[str, Any]:
@@ -690,17 +915,15 @@ def admin_changeset_apply(changeset_id: str, reason: str, user_request: str, ste
 
 @_tool_errors
 def admin_changeset_undo_preview(changeset_id: str, reason: str) -> dict[str, Any]:
-    issue = configuration().mcp_undo is True
-    return _changeset_call(lambda run, runtime: run.undo_preview(runtime, changeset_id, reason, issue=issue))
+    return _changeset_call(lambda run, runtime: run.undo_preview(
+        runtime, changeset_id, reason, issue=runtime.config.mcp_undo is True))
 
 
 @_tool_errors
 def admin_changeset_undo(changeset_id: str, reason: str, expected_changeset_undo_sha256: str) -> dict[str, Any]:
-    refused = _disabled("admin_changeset_undo")
-    if refused is not None:
-        return refused
-    return _changeset_call(lambda run, runtime: run.undo(runtime, changeset_id, reason,
-                                                         expected_changeset_undo_sha256, ticket=True))
+    return _changeset_call(lambda run, runtime:
+                           run.undo(runtime, changeset_id, reason, expected_changeset_undo_sha256, ticket=True),
+                           undo=True)
 
 
 @_tool_errors
@@ -708,7 +931,7 @@ def admin_status_changeset(change_id: str | None = None, request_id: str | None 
                            changeset_id: str | None = None) -> dict[str, Any]:
     """admin_status with changeset_id (published with the changeset): changeset_id excludes the other arguments."""
     if changeset_id is None:
-        return _operation_status(configured_runtime(), change_id, request_id)
+        return _operation_status(change_id, request_id)
     if change_id is not None or request_id is not None:
         return rejected(Rejected(["admin_status takes changeset_id alone, without change_id or request_id"],
                                  reason_codes=["changeset_input_invalid"]))
@@ -747,12 +970,248 @@ def register_changeset(server) -> None:
 
 
 def published_tool_names() -> tuple:
-    """The Admin tools this build serves: TOOL_NAMES, and the changeset tools only with their implementation."""
+    """Tool registration is determined by installed code. Runtime permissions use the current configuration."""
     return TOOL_NAMES + (CHANGESET_TOOL_NAMES if changeset.implementation() is not None else ())
 
 
 if changeset.implementation() is not None:
     register_changeset(mcp)
+
+
+_SUBMIT_HANDLERS = {handler.__name__: handler for handler in (
+    admin_apply, admin_preview, admin_doctor, admin_schema_apply, admin_schema_preview,
+    admin_fabric_engine_pair_preview, admin_fabric_engine_pair_apply,
+    admin_undo, admin_undo_preview, admin_unblock, admin_unblock_preview, admin_changeset_apply,
+    admin_changeset_preview, admin_changeset_undo, admin_changeset_undo_preview,
+)}
+
+
+def _status_summary(runtime, record, refresh):
+    return summary(execute.status_record(runtime, record) if refresh else record)
+
+
+def _submission_status(runtime, request_id, refresh):
+    return runtime.store.submission_result(request_id, lambda record: _status_summary(runtime, record, refresh))
+
+
+def _submission_arguments(handler, arguments):
+    bound = signature(handler).bind(**arguments)
+    bound.apply_defaults()
+    return json.dumps([handler.__name__, bound.arguments], sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _submission_fingerprint(runtime, request_id, encoded):
+    context = b"netops-admin submission/1\0" + request_id.encode("ascii") + b"\0"
+    return SUBMISSION_FINGERPRINT_PREFIX + digest(runtime.store.secret_tag_key(), context + encoded, "sha256").hex()
+
+
+def _submission_replay(runtime, receipt, encoded, refresh):
+    stored = receipt["fingerprint"]
+    request_id = receipt["request_id"]
+    fingerprint = _submission_fingerprint(runtime, request_id, encoded)
+    if not compare_digest(stored, fingerprint):
+        raise Rejected([execute.REUSED_REQUEST], reason_codes=["request_id_reused"])
+    return _submission_status(runtime, request_id, refresh)
+
+
+def _journal_replay(runtime, record, tool, arguments, refresh):
+    if tool not in APPLY_SUBMISSION_TOOLS:
+        raise Rejected([execute.REUSED_REQUEST], reason_codes=["request_id_reused"])
+    body = {key: value for key, value in arguments.items()
+            if key != "expected_plan_sha256" and (key != "endpoint_impact" or value is not None)}
+    parser = parse_schema_request if tool == "admin_schema_apply" else parse_request
+    try:
+        if tool == "admin_fabric_engine_pair_apply":
+            from . import fabric_engine_pair
+
+            requests = fabric_engine_pair.requests(**body)
+            request = requests[0]
+            fingerprint = fabric_engine_pair.request_fingerprint(requests)
+        else:
+            request = parser(json.dumps(body).encode())
+            fingerprint = request.fingerprint()
+    except Rejected:
+        raise
+    except Exception:
+        raise Rejected(["could not validate the apply arguments against the operation journal"],
+                       reason_codes=["submission_input_invalid"]) from None
+    if (record.get("request_sha256") != fingerprint or record["device"] != request.device
+            or arguments.get("expected_plan_sha256") != (record.get("plan") or {}).get("plan_sha256")):
+        raise Rejected([execute.REUSED_REQUEST], reason_codes=["request_id_reused"])
+    try:
+        interrupted = False
+        if record["status"] == "running":
+            try:
+                with runtime.store.lock(record["device"]):
+                    current = runtime.store.operation(record["change_id"])
+            except DeviceBusy:
+                pass
+            else:
+                if current is None:
+                    raise runtime.store.unreadable(runtime.store.operations / (record["change_id"] + ".json"))
+                record = current
+                interrupted = record["status"] == "running"
+        result = {"request_id": request.request_id, "tool": tool, "status": record["status"]}
+        if record.get("result") == "restarting":
+            current = _status_summary(runtime, record, refresh)
+            return dict(result, status=current["status"], result=current["result"], response=current,
+                        change_id=record["change_id"])
+        if record["status"] == "finished":
+            return dict(result, result=record["result"], response=_status_summary(runtime, record, refresh))
+        result.update(change_id=record["change_id"], steps=[step["step"] for step in record.get("steps", [])])
+        if interrupted:
+            return dict(result, status="interrupted", result="unknown", reason_codes=["operation_interrupted"],
+                        reasons=["The apply stopped before recording its result. Inspect the operation journal."])
+        return dict(result, result="accepted")
+    except Rejected:
+        raise
+    except Exception:
+        raise StateUnreadable(["could not replay the operation journal; a person must check it"]) from None
+
+
+def _direct_apply(runtime, handler, body, expected_plan_sha256, run):
+    request_id = body["request_id"]
+    if (getattr(_SUBMISSION, "runtime", None) is not None
+            or not isinstance(request_id, str) or not REQUEST_NAME.fullmatch(request_id)):
+        return run()
+    descriptor = runtime.store.try_submission_lock(request_id)
+    if descriptor is None:
+        raise Rejected(["This request_id is already in use. Check admin_status."], reason_codes=["request_id_running"])
+    try:
+        receipt = runtime.store.submission(request_id)
+        if receipt is None:
+            return run()
+    finally:
+        runtime.store.release_submission_lock(request_id, descriptor)
+    encoded = _submission_arguments(handler, dict(body, expected_plan_sha256=expected_plan_sha256))
+    existing = _submission_replay(runtime, receipt, encoded, True)
+    return existing.get("response", existing)
+
+
+def _submission_response(handler, arguments, result_filter):
+    try:
+        response = handler(**arguments)
+        return response if result_filter is None else result_filter(response)
+    except Exception as error:
+        sys.stderr.write("netops-admin submission failed (%s)\n" % type(error).__name__)
+        return {"status": "finished", "result": "unknown", "reason_codes": ["operation_failed"],
+                "reasons": ["The Admin tool could not return a response. Inspect the operation journal."]}
+
+
+def _run_submission(runtime, descriptor, receipt, handler, arguments, result_filter):
+    _SUBMISSION.runtime = runtime
+    if receipt["tool"] in APPLY_SUBMISSION_TOOLS:
+        runtime.submitted_request_id = receipt["request_id"]
+    try:
+        response = _submission_response(handler, arguments, result_filter)
+        runtime.store.save_submission(dict(receipt, response=response))
+    except Exception as error:
+        # Keep the durable receipt and existing journal available for investigation.
+        sys.stderr.write("netops-admin could not save the submission response (%s)\n" % type(error).__name__)
+    finally:
+        runtime.submitted_request_id = None
+        del _SUBMISSION.runtime
+        os.close(descriptor)
+        _ACTIVE.release()
+
+
+def _accept_submission(handler, arguments, request_id, encoded):
+    tool = handler.__name__
+    runtime, refresh = _status_runtime()
+    receipt = runtime.store.submission(request_id)
+    if receipt is not None:
+        return _submission_replay(runtime, receipt, encoded, refresh)
+    record = runtime.store.operation_for_request(request_id, scan=False, strict=False)
+    if record is not None:
+        return _journal_replay(runtime, record, tool, arguments, refresh)
+    if not _ACTIVE.acquire(blocking=False):
+        raise Rejected(["another operation of this server is running; ask admin_status later"],
+                       reason_codes=["operation_running"])
+    descriptor = None
+    handed_off = False
+    try:
+        runtime = configured_runtime()
+        descriptor = runtime.store.try_submission_lock(request_id)
+        receipt = runtime.store.submission(request_id)
+        if receipt is not None:
+            if descriptor is not None:
+                # Status probes the same lock when the previous worker did not save its response.
+                os.close(descriptor)
+                descriptor = None
+            return _submission_replay(runtime, receipt, encoded, True)
+        if descriptor is None:
+            raise Rejected(["This request_id is already in use. Check admin_status."],
+                           reason_codes=["request_id_running"])
+        with runtime.store.admission():
+            record = runtime.store.operation_for_request(request_id)
+            if record is None:
+                receipt = {"request_id": request_id, "tool": tool,
+                           "fingerprint": _submission_fingerprint(runtime, request_id, encoded)}
+                runtime.store.save_submission(receipt)
+        if record is not None:
+            return _journal_replay(runtime, record, tool, arguments, True)
+        result_filter = _CONFIGURATION.result_filter if isinstance(_CONFIGURATION, _ConfigurationSource) else None
+        worker = threading.Thread(target=_run_submission, name="admin-operation",
+                                  args=(runtime, descriptor, receipt, handler, arguments, result_filter))
+        try:
+            worker.start()
+        except RuntimeError:
+            # The receipt is already committed. Do not retry this request after a start failure.
+            return {"request_id": request_id, "tool": handler.__name__, "status": "interrupted", "result": "unknown",
+                    "reason_codes": ["operation_interrupted"]}
+        handed_off = True
+        return {"request_id": request_id, "tool": tool, "status": "running", "result": "accepted"}
+    finally:
+        if not handed_off:
+            try:
+                if descriptor is not None:
+                    runtime.store.release_submission_lock(request_id, descriptor)
+            finally:
+                _ACTIVE.release()
+
+
+@mcp.tool(
+    name="admin_submit",
+    description=(
+        "Start an Admin operation and return its request_id immediately. Use admin_status with that request_id "
+        "for progress or the final response, including after disconnecting. Pass the name of a preview, apply, "
+        "doctor, schema, Fabric Engine pair, undo, unblock or served changeset tool and its ordinary arguments; "
+        "call admin_poe_status and admin_fortios_maintenance directly. For admin_apply, admin_schema_apply and "
+        "admin_fabric_engine_pair_apply the "
+        "submission request_id is also the underlying request_id. For previews and other tools use a separate "
+        "submission request_id. All approval and safety checks of the requested tool still apply. "
+        "Resubmitting the same request_id and arguments returns its status; a different request under the same ID "
+        "is refused. If the server is busy, the new request is not accepted."
+    ),
+)
+async def admin_submit(request_id: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    try:
+        handler = _SUBMIT_HANDLERS.get(tool)
+        if handler is None or tool not in published_tool_names() or not REQUEST_NAME.fullmatch(request_id):
+            raise Rejected(["provide a supported operation tool and a valid request_id"],
+                           reason_codes=["submission_input_invalid"])
+        if tool in APPLY_SUBMISSION_TOOLS:
+            if arguments.get("request_id", request_id) != request_id:
+                raise Rejected(["the apply request_id must match the submission request_id"],
+                               reason_codes=["submission_input_invalid"])
+            arguments = dict(arguments, request_id=request_id)
+        elif arguments.get("request_id") == request_id:
+            raise Rejected(["the preview request_id must differ from the submission request_id"],
+                           reason_codes=["submission_input_invalid"])
+        definition = await mcp.get_tool(tool)
+        if definition is None:
+            raise Rejected(["the requested Admin tool is unavailable"], reason_codes=["submission_input_invalid"])
+        try:
+            validate_schema(arguments, definition.parameters)
+            encoded = _submission_arguments(handler, arguments)
+        except (ValidationError, TypeError, ValueError, RecursionError):
+            raise Rejected(["arguments must match the requested tool's input schema"],
+                           reason_codes=["submission_input_invalid"]) from None
+        return _accept_submission(handler, arguments, request_id, encoded)
+    except ConfigurationError:
+        raise ToolError(CONFIGURATION_UNAVAILABLE) from None
+    except Rejected as error:
+        return rejected(error)
 
 
 def main() -> int:

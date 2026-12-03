@@ -1,6 +1,7 @@
 """AF5 through the Admin executor and the FortiOS SSH fixture."""
 from __future__ import annotations
 
+import datetime
 import datetime as dt
 import json
 from dataclasses import replace
@@ -41,6 +42,29 @@ class LabNtp(FakeFortiOS):
         self.zone_reply = ZONE_REPLY
         self.check_text = None
         self.event_times = {}
+        # FG-38: the autod scheduler answer (measured format of fixtures/fortios_ntp/autod-*.txt); None = no answer
+        self.autod = None
+
+    def autod_text(self):
+        """diagnose test application autod 3 as FortiOS 7.6.8 prints it: a pending one-shot lists its local fire time,
+        a fired one local hit 1, done 1 and trigger expired."""
+        blocks, scheduled = [], []
+        for name, stitch in self.stitches.items():
+            fired = name in self.fired or self.autod == "expired"
+            due = dt.datetime.strptime(self.triggers[stitch["trigger"]], fortios_ntp.FIRE_FORMAT)
+            listed = "trigger expired\t" if fired else due.strftime("%a %b %e %H:%M:%S %Y") + "\n\t"
+            count = int(fired)
+            # a fired one-shot lists the local time it ran (measured: on the stitch and on its action)
+            ran = self.event_times.get(name)
+            ran = (ran.replace(tzinfo=None) if ran is not None else due).strftime("%a %b %e %H:%M:%S %Y")
+            last, action_last = ("%s\n\t" % ran, "%s\n\t\t\t" % ran) if fired else ("\t", "\t\t\t")
+            blocks.append(f"stitch: {name} (scheduled)\n\n\tlocal hit: {count} relayed to: 0 relayed from: 0\n"
+                          f"\tlast trigger:{last}last relay:\n\tnext scheduled trigger:{listed}actions:\n"
+                          f"\t\t{stitch['action']}:\n\t\t\tdone: {count} relayed to: 0 relayed from: 0\n"
+                          f"\t\t\tlast trigger:{action_last}last relay:\n")
+            scheduled.append("\t" + name)
+        return ("alert mail log count: 0\n\n" + "\n".join(blocks) + "\nlogid to stitch mapping:\n"
+                "id:0 (scheduled stitches) local hit: 0 relayed hits: 0\n" + "\n".join(scheduled) + "\n")
 
     def ntp_text(self):
         def settings(attrs, indent):
@@ -98,6 +122,9 @@ class LabNtp(FakeFortiOS):
                 "%a %b %d %H:%M:%S %Y") + "\n"
         if command == fortios_ntp.ZONE:
             return self.zone_reply
+        if command == fortios_ntp.AUTOD:
+            self._fire()
+            return "Command fail. Return code -1\n" if self.autod is None else self.autod_text()
         if command == fortios_ntp.EVENTS:
             if self.log_unreadable:
                 return "Command fail. Return code -61\n"
@@ -108,6 +135,9 @@ class LabNtp(FakeFortiOS):
                 for name, value in self.event_times.items()]
             return LOG_REPLY + "".join(row + "\n" for row in rows)
         return super().query(command)
+
+    def diagnose_query(self, command):
+        return self.query(command)
 
     def check_query(self, command):
         if command == "show " + ntp.TABLE:
@@ -129,9 +159,9 @@ def simulated_profiles(monkeypatch):
 @pytest.fixture
 def run_ntp(simulated_profiles, monkeypatch, runtime_for, tmp_path):
     def make(device=None, *, prove_pending=True):
-        """prove_pending=True replaces the product `ntp_pending_observed` (always False, the profiles are unshipped)
-        with an oracle over the simulator state. The tests that pass through it show only what happens once a positive
-        reader exists. prove_pending=False keeps the product reader: no apply reaches a write."""
+        """prove_pending=True replaces the product `ntp_pending_observed` with an oracle over the simulator state.
+        prove_pending=False keeps the product reader (FG-38: the autod scheduler answer, fortios_ntp.autod_pending);
+        without a simulated autod answer (LabNtp.autod None) it proves nothing and no apply reaches a write."""
         device = device or LabNtp()
         runtime = runtime_for(tmp_path, device)
         configured = replace(runtime.config.devices["lab"], opt_in=(ntp.TABLE, ntp.SERVER), safeguard_seconds=240)
@@ -150,7 +180,7 @@ def run_ntp(simulated_profiles, monkeypatch, runtime_for, tmp_path):
         runtime.monotonic = lambda: ticks
         monkeypatch.setattr(fortios_ntp, "utc_now", lambda: HOST_UTC + dt.timedelta(seconds=ticks))
         if prove_pending:
-            def pending_observed(_access, names):
+            def pending_observed(_access, names, _fire_at):
                 device = runtime.lab.device
                 return names["stitch"] in device.stitches and names["stitch"] not in device.fired
 
@@ -423,3 +453,177 @@ def test_product_refusal_names_the_requested_ntp_table(runtime_for, tmp_path, re
     except Rejected as exc:
         reasons = exc.reasons
     assert reasons == ["no profile for fortios table %r" % request.table]
+
+
+AUTOD_PENDING = (FIXTURES / "autod-pending.txt").read_text()
+AUTOD_EXPIRED = (FIXTURES / "autod-expired.txt").read_text()
+MEASURED = {"stitch": "e14r2-n-s", "trigger": "e14r2-n-t", "action": "e14r2-n-a"}
+
+
+def test_autod_proves_a_pending_one_shot_with_the_planned_time_only():
+    """FG-38: the measured autod 3 answer of an armed one-shot (r2, FortiGate-60F 7.6.8) is the positive proof."""
+    assert fortios_ntp.autod_pending(AUTOD_PENDING, MEASURED, "2026-12-02 03:05:00")
+    # another planned time (a changed trigger is still listed with its old time), another name, a fired one-shot
+    assert not fortios_ntp.autod_pending(AUTOD_PENDING, MEASURED, "2026-12-02 02:27:00")
+    assert not fortios_ntp.autod_pending(AUTOD_PENDING, dict(MEASURED, stitch="netops-sg-x"), "2026-12-02 03:05:00")
+    assert not fortios_ntp.autod_pending(AUTOD_EXPIRED, MEASURED, "2026-12-02 02:27:00")
+    assert not fortios_ntp.autod_pending(AUTOD_PENDING, dict(MEASURED, action="other"), "2026-12-02 03:05:00")
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda text: text.replace("(scheduled)\n\n\tlocal hit: 0", "(scheduled)\n\n\tlocal hit: 1"),
+    lambda text: text.replace("\t\t\tdone: 0", "\t\t\tdone: 1"),
+    lambda text: text.split("logid to stitch mapping:")[0],
+    lambda text: text + text[text.index("stitch: e14r2-n-s (scheduled)"):],
+    lambda text: text.replace("Wed Dec  2 03:05:00 2026", "trigger expired"),
+    lambda text: text + "--More--",
+    lambda text: "Command fail. Return code -1\n",
+])
+def test_autod_refuses_anything_but_one_armed_block(mutate):
+    assert not fortios_ntp.autod_pending(mutate(AUTOD_PENDING), MEASURED, "2026-12-02 03:05:00")
+
+
+def test_the_product_reader_proves_the_pending_safeguard_and_the_change_is_confirmed(run_ntp):
+    """FG-38: with the autod answer the product reader (no oracle) lets the NTP change through and the undo returns it."""
+    device = LabNtp()
+    device.autod = "scheduled"
+    runtime = run_ntp(device, prove_pending=False)
+    created, before = approved(runtime, add_server())
+    assert runtime.lab.device.servers["1"]["server"] == "ntp.example"
+    undone(runtime, created, before)
+
+
+def test_the_product_reader_refuses_a_spent_one_shot_before_the_write(run_ntp):
+    device = LabNtp()
+    device.autod = "expired"
+    runtime = run_ntp(device, prove_pending=False)
+    request = add_server()
+    ready = execute.preview(runtime, "lab", request)
+    row = execute.apply(runtime, "lab", request, expected_plan_sha256=ready["plan_sha256"])
+    assert row["result"] == "reverted", row
+    assert not runtime.lab.device.servers
+
+
+def test_autod_after_a_clock_step_past_the_fire_time_is_no_longer_pending():
+    """FG-38 (r3, measured): a clock step 10 minutes past the fire time runs the one-shot at once; autod then lists it
+    as fired, so the reader proves no armed safeguard and the NTP flow cannot rely on it (settlement instead)."""
+    names = {"stitch": "e14r3-c-s", "trigger": "e14r3-c-t", "action": "e14r3-c-a"}
+    pending = (FIXTURES / "autod-jump-pending.txt").read_text()
+    fired = (FIXTURES / "autod-jump-fired.txt").read_text()
+    assert fortios_ntp.autod_pending(pending, names, "2026-12-02 04:05:54")
+    assert not fortios_ntp.autod_pending(fired, names, "2026-12-02 04:05:54")
+    assert "trigger expired" in fired and "done: 1" in fired
+
+
+JUMP_NAMES = {"stitch": "e14r3-c-s", "trigger": "e14r3-c-t", "action": "e14r3-c-a"}
+
+
+def test_autod_proves_a_fired_one_shot_after_a_clock_step():
+    """FG-38 (r3, measured): after a clock step past the fire time autod lists the one-shot as run to the end
+    (local hit 1, done 1, trigger expired, last trigger on the stitch and its action); the event log held no start."""
+    pending = (FIXTURES / "autod-jump-pending.txt").read_text()
+    fired = (FIXTURES / "autod-jump-fired.txt").read_text()
+    assert fortios_ntp.autod_fired(fired, JUMP_NAMES, "2026-12-02 04:05:54")
+    assert fortios_ntp.autod_fired(AUTOD_EXPIRED, MEASURED, "2026-12-02 02:27:00")
+    assert not fortios_ntp.autod_fired(pending, JUMP_NAMES, "2026-12-02 04:05:54")
+    assert not fortios_ntp.autod_fired(AUTOD_PENDING, MEASURED, "2026-12-02 03:05:00")
+    # a run before the planned time is no run of this safeguard; other names prove nothing
+    assert not fortios_ntp.autod_fired(fired, JUMP_NAMES, "2026-12-02 04:20:00")
+    assert not fortios_ntp.autod_fired(fired, dict(JUMP_NAMES, stitch="netops-sg-x"), "2026-12-02 04:05:54")
+    assert not fortios_ntp.autod_fired(fired, dict(JUMP_NAMES, action="other"), "2026-12-02 04:05:54")
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda text: text.replace("\t\t\tdone: 1 relayed to: 0 relayed from: 0\n\t\t\tlast trigger:Wed Dec  2 04:11:22",
+                              "\t\t\tdone: 0 relayed to: 0 relayed from: 0\n\t\t\tlast trigger:Wed Dec  2 04:11:22"),
+    lambda text: text.replace("trigger expired", "Wed Dec  2 04:05:54 2026"),
+    lambda text: text.replace("stitch: e14r3-c-s (scheduled)\n\tlocal hit: 1", "stitch: e14r3-c-s (scheduled)\n\tlocal hit: 2"),
+    lambda text: text.split("logid to stitch mapping:")[0],
+    lambda text: text.replace("\te14r3-c-s\n", "\tother\n"),
+    lambda text: text + text[text.index("stitch: e14r3-c-s"):text.index("logid to stitch mapping:")],
+    lambda text: text.replace("\t\t\tlast trigger:Wed Dec  2 04:11:22", "\t\t\tlast trigger:Wed Dec  2 04:11:23"),
+    lambda text: text + "--More--",
+    lambda text: "Command fail. Return code -1\n",
+], ids=["action-not-done", "not-expired", "two-hits", "cut-off", "not-scheduled", "repeated", "other-action-run",
+        "paged", "error"])
+def test_autod_fired_refuses_anything_but_one_finished_block(mutate):
+    fired = (FIXTURES / "autod-jump-fired.txt").read_text()
+    assert fortios_ntp.autod_fired(fired, JUMP_NAMES, "2026-12-02 04:05:54")
+    assert not fortios_ntp.autod_fired(mutate(fired), JUMP_NAMES, "2026-12-02 04:05:54")
+
+
+def test_a_clock_step_past_the_fire_time_during_the_apply_is_settled_reverted_by_the_product_readers(run_ntp):
+    """FG-38: a clock step 10 minutes past the fire time right after the write runs the one-shot at once and leaves no
+    start entry in the event log (measured r3). The product readers (no oracle) prove the run from autod, both accounts
+    read the NTP configuration before the change, and the apply ends reverted instead of unknown."""
+    device = LabNtp()
+    device.autod = "scheduled"
+    device.rotate_log = True
+    device.jump = 600
+    runtime = run_ntp(device, prove_pending=False)
+    request = add_server()
+    ready = execute.preview(runtime, "lab", request)
+    assert ready["result"] == "ready", ready
+    row = execute.apply(runtime, "lab", request, expected_plan_sha256=ready["plan_sha256"])
+    steps = [step["step"] for step in row["steps"]]
+    assert row["result"] == "reverted", row
+    assert row["clock_step_seconds"] == 600 and "ntp_safeguard_completed" in steps
+    assert "confirm_start" not in steps
+    assert not runtime.lab.device.servers
+
+
+def test_recover_after_a_clock_step_settles_from_the_fired_one_shot(run_ntp, monkeypatch):
+    """FG-38: Admin lost after the write, the clock steps past the fire time, the event log holds no start entry;
+    recover proves the run from autod and the configuration before the change, and performs no write."""
+    device = LabNtp()
+    device.autod = "scheduled"
+    device.rotate_log = True
+    runtime = run_ntp(device, prove_pending=False)
+    record = interrupted_apply(runtime, monkeypatch, "change_applied")
+    runtime.lab.advance(600)
+    writes = runtime.lab.device.applied_blocks
+    [row] = execute.recover(runtime, "lab")
+    assert row["change_id"] == record["change_id"]
+    assert row["result"] == "reverted", row
+    assert runtime.lab.device.applied_blocks == writes
+    assert not runtime.lab.device.servers
+
+
+def test_the_time_zone_is_read_from_the_whole_global_block_through_the_redaction():
+    """FG-38 (measured 2026-12-02, FortiGate-60F 7.6.8): "| grep timezone" answers the bare set line outside any config
+    block, which the redaction of the write-account read refuses (the product preview ended fortios_ntp_clock_unreadable);
+    the whole "show full-configuration system global" passes the redaction and holds the zone once."""
+    from netops_admin import fortios_redact
+
+    bare = (FIXTURES / "system-global-grep-timezone-live.txt").read_text()
+    with pytest.raises(fortios_redact.SecretUnredacted):
+        fortios_redact.public_text(bare)
+    whole = fortios_redact.public_text((FIXTURES / "system-global-full-live.txt").read_text())
+    assert "|" not in fortios_ntp.ZONE
+    assert fortios_ntp.TIMEZONE_LINE.findall(whole) == ["Europe/Prague"]
+    sample = fortios_ntp.clock(lambda command: whole if command == fortios_ntp.ZONE else BASE_STATUS, iter(range(9)).__next__)
+    assert sample.zone.key == "Europe/Prague"
+
+
+@pytest.mark.parametrize("utc", [dt.datetime(2026, 10, 25, 0, 10, tzinfo=dt.timezone.utc),
+                                 dt.datetime(2026, 10, 25, 1, 10, tzinfo=dt.timezone.utc)])
+def test_no_fire_time_is_planned_in_the_repeated_hour_of_a_dst_change(utc):
+    """E14 r6 N6: autod_fired and autod_pending compare local times; a planned time in the repeated hour (Europe/Prague
+    2026-10-25 02:00-03:00, both offsets) is refused by the schedule, so the local order equals the order in UTC."""
+    zone = fortios_ntp.ZoneInfo("Europe/Prague")
+    sample = fortios_ntp.Clock(utc, zone, utc, 0.0)
+    with pytest.raises(Rejected) as caught:
+        sample.schedule(60)
+    assert caught.value.reason_codes == ["fortios_ntp_clock_unreadable"]
+    # an hour after the repeated one the schedule plans again
+    later = utc.replace(hour=2) + dt.timedelta(minutes=5)
+    assert fortios_ntp.Clock(later, zone, later, 0.0).schedule(60)[0] == "2026-10-25 03:%02d:00" % (later.minute + 1)
+
+
+def test_a_paged_global_block_is_no_time_zone():
+    """E14 r6 N5: the session answers the pager of show full-configuration system global; a marker left in the answer
+    is a cut-off read and the clock is unreadable."""
+    answers = {fortios_ntp.ZONE: ZONE_REPLY + "--More--"}
+    with pytest.raises(Rejected) as caught:
+        fortios_ntp.clock(answers.__getitem__, lambda: 0.0)
+    assert caught.value.reason_codes == ["fortios_ntp_clock_unreadable"]

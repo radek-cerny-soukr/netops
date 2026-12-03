@@ -1,0 +1,592 @@
+"""Allowlisted projections of FortiOS operational replies."""
+from datetime import datetime, timezone
+from collections import defaultdict, deque
+from ipaddress import ip_address
+import json
+import re
+
+from . import fortios_vdom, wifi_parse
+from .fortigate_tables import lldp_details
+
+
+_NAME = r'[A-Za-z0-9_.@+-]{1,128}'
+_LOCAL_DATE = r'[A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+[0-9]{1,2}\s+[0-9:]{8}\s+[0-9]{4}'
+_ISO_DATE = r'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}'
+
+FIRMWARE_QUERIES = frozenset({'firmware_image_list', 'firmware_upgrade_matrix'})
+_IMAGE_ID = r'[0-9]{8}FIMG[0-9]{10}'
+_IMAGE_HEADER = re.compile(r'Last update: ([0-9]{1,10}) secs? ago\. Total: ([0-9]{1,5})')
+_OFFER = re.compile(
+    rf'({_IMAGE_ID})\s+v([0-9]{{1,3}})\.([0-9]{{1,3}}) (?:MR([0-9]{{1,3}})-)?GA-([MF]?)'
+    r'(?: P([0-9]{1,4}))? b([0-9]{4,6}) \((upgrade|downgrade)\)'
+)
+_RELEASE = r'v([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,4})\.([MF]?)\(b([0-9]{1,6})\)'
+_TRANSITION = re.compile(rf'{_RELEASE} -> {_RELEASE}\s+\(id:({_IMAGE_ID})?\)')
+
+
+def _offer(line):
+    match = _OFFER.fullmatch(line)
+    if match is None:
+        return None
+    image, major, minor, mr, maturity, patch, build, direction = match.groups()
+    if mr is not None and mr != minor:
+        return None
+    return {'version': f'{major}.{minor}.{patch or "0"}', 'build': build,
+            'maturity': maturity or None, 'direction': direction, 'image_id': image}
+
+
+def _transition(line):
+    match = _TRANSITION.fullmatch(line)
+    if match is None:
+        return None
+    source, source_maturity, source_build, target, maturity, target_build, image = match.groups()
+    return {'from_version': source, 'from_build': source_build.zfill(4), 'from_maturity': source_maturity or None,
+            'to_version': target, 'to_build': target_build.zfill(4), 'to_maturity': maturity or None, 'image_id': image}
+
+
+def _upgrade_paths(records, identity):
+    if not isinstance(identity, tuple) or len(identity) != 3:
+        return None
+    start = (identity[1], identity[2])
+    graph = defaultdict(list)
+    for row in records:
+        if row['image_id'] is not None:
+            graph[row['from_version'], row['from_build']].append(
+                (row['to_version'], row['to_build'], row['image_id']))
+    reachable = deque([(start, [])])
+    visited = {start}
+    paths = []
+    while reachable:
+        source, steps = reachable.popleft()
+        for version, build, image in graph[source]:
+            target = (version, build)
+            if target in visited:
+                continue
+            visited.add(target)
+            chain = steps + [{'version': version, 'build': build, 'image_id': image}]
+            paths.append({'target_version': version, 'target_build': build, 'steps': chain})
+            reachable.append((target, chain))
+    return {'current_version': start[0], 'current_build': start[1], 'paths': paths}
+
+
+def _firmware_images(query, lines, identity):
+    header = _IMAGE_HEADER.fullmatch(lines[0]) if lines else None
+    if header is None:
+        return [], max(1, len(lines)), {}
+    matrix = query == 'firmware_upgrade_matrix'
+    parse = _transition if matrix else _offer
+    records = [row for line in lines[1:] if (row := parse(line)) is not None]
+    age, total = map(int, header.groups())
+    unknown = len(lines) - 1 - len(records)
+    if len(records) != total or len({tuple(row.values()) for row in records}) != len(records):
+        unknown = max(1, unknown)
+    fields = {'fortiguard_cache_age_seconds': age, 'device_reported_records': total}
+    if matrix and not unknown:
+        paths = _upgrade_paths(records, identity)
+        if paths is not None:
+            fields['firmware_upgrade_paths'] = paths
+        else:
+            unknown = 1
+    return records, unknown, fields
+
+
+def _admin(line):
+    match = re.fullmatch(
+        rf'({_NAME})\s+(ssh|https?|telnet|console|api|jsconsole|fgfm)\s+\S+\s+'
+        rf'({_NAME})\s+{_NAME}\s+\S+\s+({_ISO_DATE})', line, re.I,
+    )
+    if match:
+        return {'username': match[1], 'transport': match[2].lower(), 'vdom': match[3],
+                'started_at': datetime.fromisoformat(match[4]).isoformat()}
+
+
+def _banned(line):
+    match = re.fullmatch(
+        rf'(\S+)\s+({_LOCAL_DATE})\s+({_LOCAL_DATE}|indefinite)\s+'
+        r'(Administrative|IPS|APP|DLP|AV|DOS)', line, re.I,
+    )
+    if match:
+        date = '%a %b %d %H:%M:%S %Y'
+        return {'address': str(ip_address(match[1])), 'created_at': datetime.strptime(match[2], date).isoformat(),
+                'expires_at': (None if match[3].lower() == 'indefinite'
+                               else datetime.strptime(match[3], date).isoformat()),
+                'cause': match[4].lower()}
+
+
+def _partition(line):
+    match = re.fullmatch(r'([1-9][0-9]{0,2})\s+([A-Za-z0-9_.-]{1,80})\s+'
+                         r'([0-9]{1,12})\s+([0-9]{1,12})\s+([0-9]{1,3})%\s+(Yes|No)', line)
+    if match and int(match[4]) <= int(match[3]) and int(match[5]) <= 100:
+        return {'partition': int(match[1]), 'image': match[2], 'total_kb': int(match[3]),
+                'used_kb': int(match[4]), 'used_percent': int(match[5]), 'active': match[6] == 'Yes'}
+
+
+_TABLES = {
+    'admin_sessions': (r'username\s+local\s+device\s+vdom\s+profile\s+remote\s+started', _admin),
+    'banned_ip_list': (r'src-ip-addr\s+created\s+expires\s+cause', _banned),
+    'firmware_partitions': (r'Partition\s+Image\s+TotalSize\(KB\)\s+Used\(KB\)\s+Use%\s+Active', _partition),
+}
+
+
+def _table(query, lines):
+    header, parse = _TABLES[query]
+    if not lines or not re.fullmatch(header, lines[0]):
+        return [], max(1, len(lines))
+    records, unknown = [], 0
+    for line in lines[1:]:
+        if query == 'firmware_partitions' and re.fullmatch(
+                r'Image was built at [A-Z][a-z]{2} +\d{1,2} \d{4} \d\d:\d\d:\d\d for b\d{4,6}', line):
+            continue
+        try:
+            row = parse(line)
+        except ValueError:
+            row = None
+        if row is None:
+            unknown += 1
+        else:
+            records.append(row)
+    if query == 'firmware_partitions' and (
+            sum(row['active'] for row in records) != 1
+            or len({row['partition'] for row in records}) != len(records)):
+        unknown += 1
+    return records, unknown
+
+
+_CERT_HEAD = re.compile(r'== \[ (.{1,128}) \]')
+_CERT_FIELDS = {'Name': 'name', 'Valid from': 'valid_from', 'Valid to': 'valid_to'}
+_CERT_OTHER = frozenset({'Subject', 'Issuer', 'Fingerprint', 'Serial Num', 'Serial Number', 'Serial No'})
+
+
+def _certificate(block):
+    record = {}
+    for line in block[1:]:
+        field, colon, value = line.partition(':')
+        if colon and field in _CERT_OTHER:
+            continue
+        key = _CERT_FIELDS.get(field)
+        if not colon or key is None or key in record:
+            return None
+        value = value.strip()
+        if key == 'name':
+            if value != _CERT_HEAD.fullmatch(block[0])[1] or not re.fullmatch(_NAME, value):
+                return None
+        else:
+            match = re.fullmatch(rf'({_ISO_DATE})\s+GMT', value)
+            if match is None:
+                return None
+            value = datetime.fromisoformat(match[1]).replace(tzinfo=timezone.utc).isoformat()
+        record[key] = value
+    if len(record) == len(_CERT_FIELDS) and record['valid_from'] <= record['valid_to']:
+        return record
+
+
+def _certificates(lines):
+    blocks, records, unknown = [], [], 0
+    for line in lines:
+        if _CERT_HEAD.fullmatch(line):
+            blocks.append([])
+        if blocks:
+            blocks[-1].append(line)
+        else:
+            unknown += 1
+    for block in blocks:
+        try:
+            record = _certificate(block)
+        except ValueError:
+            record = None
+        if record is None:
+            unknown += 1
+        else:
+            records.append(record)
+    return records, unknown if blocks or unknown else 1
+
+
+_DNS_SECTIONS = {'DNS servers:': 'dns', 'SDNS servers:': 'sdns', 'ALT servers:': 'alternate'}
+_DNS_SERVER = re.compile(
+    r'(\[[0-9A-Fa-f:.]+\]|[0-9.]+):([0-9]{1,5}) vrf=([0-9]{1,3}) tz=-?[0-9]+ encrypt=(none|dot|doh)'
+    r' req=([0-9]{1,20}) to=([0-9]{1,20}) res=([0-9]{1,20}) rt=([0-9]{1,12}) ready=([01])'
+    r' timer=[0-9]+ probe=[0-9]+ failure=([0-9]{1,20}) last_failed=[0-9]+'
+)
+
+
+_DNS_VDOM_80 = re.compile(r'vfid=([0-9]{1,5}) name=([A-Za-z0-9_.-]{1,31}) dns=[01] pri=[01] nat64=[01] hostvis=[01]'
+                          r' vrf=[0-9]{1,3} mthd=[a-z-]{1,20} intf=\S{1,63}')
+_DNS_SERVER_80 = re.compile(
+    r'(\[[0-9A-Fa-f:.]+\]|[0-9.]+):([0-9]{1,5}) vrf=([0-9]{1,3}) tz=-?[0-9]+ rtng=[01]'
+    r' req=([0-9]{1,20}) to=([0-9]{1,20}) res=([0-9]{1,20}) rt=([0-9]{1,12}) rdy=([01])'
+    r' timer=[0-9]+ probe=[0-9]+ fail=([0-9]{1,20}) last_failed=[0-9]+'
+)
+
+
+def _dns_proxy_80(lines):
+    """FortiOS 8.0 layout: per worker a VDOMS list, each VDOM line followed by its upstream servers.
+
+    8.0 no longer prints the server group or the transport encryption; both stay null.
+    """
+    rows, unknown = [], 0
+    worker = vdom = None
+    state = None  # None before a worker, 'vdoms' inside the VDOM list, 'done' after it
+    workers = []
+    for line in lines:
+        if match := re.fullmatch(r'worker idx: ([0-9]{1,4})', line):
+            if state == 'vdoms' or (workers and state is None):
+                unknown += 1
+            worker, vdom, state = int(match[1]), None, None
+            workers.append(worker)
+        elif worker is None:
+            unknown += 1
+        elif state is None:
+            if line == 'VDOMS:':
+                state = 'vdoms'
+            else:
+                unknown += 1
+        elif state == 'done':
+            unknown += int(line == 'VDOMS:')
+            # Interface, cache, licence and descriptor lines carry no upstream counters.
+        elif line == 'DNS INTF SVR:':
+            state = 'done'
+        elif match := _DNS_VDOM_80.fullmatch(line):
+            vdom = match[2]
+        elif vdom is not None and (match := _DNS_SERVER_80.fullmatch(line)):
+            try:
+                if not 1 <= int(match[2]) <= 65535:
+                    raise ValueError()
+                address = str(ip_address(match[1].strip('[]')))
+            except ValueError:
+                unknown += 1
+                continue
+            rows.append({'worker': worker, 'group': None, 'address': address, 'port': int(match[2]),
+                         'vrf': int(match[3]), 'encryption': None, 'requests': int(match[4]),
+                         'timeouts': int(match[5]), 'responses': int(match[6]), 'rtt_ms': int(match[7]),
+                         'ready': match[8] == '1', 'failures': int(match[9])})
+        else:
+            unknown += 1
+    return rows, unknown + int(not workers or state != 'done' or len(set(workers)) != len(workers))
+
+
+def _dns_proxy(lines):
+    if len(lines) > 1 and lines[1] == 'VDOMS:':
+        return _dns_proxy_80(lines)
+    rows, seen, unknown = [], [], 0
+    worker = None
+    section = None
+    finished = False
+    for line in lines:
+        if match := re.fullmatch(r'worker idx: ([0-9]{1,4})', line):
+            if worker is not None and (not finished or seen != list(_DNS_SECTIONS)):
+                unknown += 1
+            worker, seen, section, finished = int(match[1]), [], None, False
+        elif worker is None:
+            unknown += 1
+        elif line in _DNS_SECTIONS:
+            unknown += int(finished)
+            seen.append(line)
+            section = _DNS_SECTIONS[line]
+        elif re.fullmatch(r'VRF selected: [0-9]{1,3}', line):
+            finished = True
+        elif not finished and section is None:
+            if not (line.startswith('VDOM: ') or line in {'dns64 is disabled', 'dns64 is enabled'}):
+                unknown += 1
+        elif not finished:
+            match = _DNS_SERVER.fullmatch(line)
+            try:
+                if match is None or not 1 <= int(match[2]) <= 65535:
+                    raise ValueError()
+                address = str(ip_address(match[1].strip('[]')))
+            except ValueError:
+                unknown += 1
+                continue
+            rows.append({'worker': worker, 'group': section, 'address': address, 'port': int(match[2]),
+                         'vrf': int(match[3]), 'encryption': match[4], 'requests': int(match[5]),
+                         'timeouts': int(match[6]), 'responses': int(match[7]), 'rtt_ms': int(match[8]),
+                         'ready': match[9] == '1', 'failures': int(match[10])})
+    return rows, unknown + int(not finished or seen != list(_DNS_SECTIONS))
+
+
+_OPTICS_PORT = re.compile(r'Interface ([A-Za-z0-9_.-]{1,63})(?::| -) (.+)')
+_OPTICS_ABSENT = {'Transceiver is not detected.', 'SFP or QSFP transceiver is not detected.'}
+_OPTICS_PRESENT = re.compile(r'(?:SFP(?:/SFP\+)?(?:/SFP28)?|QSFP(?:\+|28)?)(?:, [A-Za-z0-9+ /._-]+)?')
+_OPTICS_FIELDS = ('temperature_c', 'voltage_v', 'tx_bias_ma', 'tx_power_dbm', 'rx_power_dbm')
+_OPTICS_CELL = r'(N/A|[+-]?[0-9]{1,5}(?:\.[0-9]{1,8})?)(?:[ \t]*([+?-]{1,2}))?'
+_OPTICS_ROW = re.compile(r'([A-Za-z0-9_.-]{1,63})\s+' + r'\s+'.join([_OPTICS_CELL] * len(_OPTICS_FIELDS)))
+_OPTICS_HEADER = re.compile(r'SFP/SFP\+\s+Temperature\s+Voltage\s+Tx Bias\s+Tx Power\s+Rx Power')
+_OPTICS_UNITS = re.compile(r'Interface\s+\(Celsius\)\s+\(Volts\)\s+\(mA\)\s+\(dBm\)\s+\(dBm\)')
+
+
+def _transceivers(lines):
+    ports, unknown = {}, 0
+    current = None
+    measurements = False
+    for line in lines:
+        if match := _OPTICS_PORT.fullmatch(line):
+            name, description = match.groups()
+            if name in ports or measurements or (
+                    description not in _OPTICS_ABSENT and not _OPTICS_PRESENT.fullmatch(description)):
+                unknown += 1
+                current = None
+                continue
+            current = ports[name] = {'port': name, 'present': description not in _OPTICS_ABSENT}
+        elif line.startswith(('Vendor Name', 'Part No.', 'Serial No.')) and current and current['present']:
+            continue
+        elif _OPTICS_HEADER.fullmatch(line):
+            unknown += int(measurements)
+            measurements = True
+        elif (re.fullmatch(r'Optical\s+Optical\s+Optical', line)
+              or measurements and (_OPTICS_UNITS.fullmatch(line) or re.fullmatch(r'(?:-+\s+){5}-+', line)
+                                    or line.startswith('++ : high alarm,'))):
+            continue
+        elif measurements and (match := _OPTICS_ROW.fullmatch(line)):
+            row = ports.get(match[1])
+            if row is None or not row['present'] or 'alarm_flags' in row:
+                unknown += 1
+                continue
+            values = zip(_OPTICS_FIELDS, match.groups()[1::2], match.groups()[2::2])
+            alarms = {}
+            for key, value, flag in values:
+                row[key] = None if value == 'N/A' else float(value)
+                if flag:
+                    alarms[key] = flag
+            row['alarm_flags'] = alarms
+        else:
+            unknown += 1
+    unknown += sum(row['present'] and 'alarm_flags' not in row for row in ports.values())
+    return list(ports.values()), unknown if ports or unknown else 1
+
+
+_REVISION_HEADER = re.compile(r'ID\s+TIME\s+ADMIN\s+FIRMWARE VERSION\s+COMMENT')
+_REVISION_ROW = re.compile(rf'([0-9]{{1,10}})\s+({_ISO_DATE})\s+\S+\s+\S+(?:\s+.*)?')
+
+
+def _revisions(lines):
+    if lines and re.fullmatch(r'Last Firmware Version: [A-Za-z0-9.-]{1,64}', lines[0]):
+        lines = lines[1:]
+    if not lines or not _REVISION_HEADER.fullmatch(lines[0]):
+        return [], 1
+    rows, seen, unknown = [], set(), 0
+    for line in lines[1:]:
+        match = _REVISION_ROW.fullmatch(line)
+        try:
+            if match is None or int(match[1]) in seen:
+                raise ValueError()
+            rows.append({'revision_id': int(match[1]),
+                         'created_at_device_local': datetime.fromisoformat(match[2]).isoformat()})
+            seen.add(int(match[1]))
+        except ValueError:
+            unknown += 1
+    return rows, unknown
+
+
+_LOG_PREFIXES = {
+    'log_pipeline_stats': r'mem disk alert alarm sys faz faz-cloud webt fds',
+    'fortianalyzer_delivery_stats': r'faz faz_cloud fds_log',
+    'syslog_delivery_stats': r'syslog nulldev webtrends localout_ioc alarms',
+}
+_COUNTER = r'[0-9]{1,20}'
+_LOG_DELIVERY = re.compile(
+    rf'sent=({_COUNTER}), failed=({_COUNTER}), cached=({_COUNTER}), dropped=({_COUNTER})')
+
+
+def _log_stats(query, lines):
+    keys = _LOG_PREFIXES[query].split()
+    summary = re.compile(r', '.join(rf'{key}=({_COUNTER})' for key in keys))
+    rows, seen, unknown = [], set(), 0
+    destination = None
+    for line in lines:
+        if match := summary.fullmatch(line):
+            kind = 'aggregate'
+            fields = dict(zip(keys, map(int, match.groups())))
+        elif query == 'log_pipeline_stats' and (match := re.fullmatch(rf'interface-missed=({_COUNTER})', line)):
+            kind, fields = 'interface', {'missed': int(match[1])}
+        elif query == 'fortianalyzer_delivery_stats' and (match := re.fullmatch(
+                rf'Queues in all miglogds: cur:({_COUNTER}) +total-so-far:({_COUNTER})', line)):
+            kind, fields = 'queue', {'current': int(match[1]), 'total': int(match[2])}
+        elif line == 'global log dev statistics:' and query != 'log_pipeline_stats':
+            continue
+        elif query == 'fortianalyzer_delivery_stats' and re.fullmatch(r'Num of REST URLs: [0-9]+', line):
+            # The remainder contains internal REST metadata, outside the delivery summary.
+            break
+        elif query == 'fortianalyzer_delivery_stats' and (match := re.fullmatch(
+                rf'faz ([0-9]{{1,4}}): {_LOG_DELIVERY.pattern}', line)):
+            kind = 'fortianalyzer'
+            fields = dict(zip(('index', 'sent', 'failed', 'cached', 'dropped'), map(int, match.groups())))
+        elif query == 'syslog_delivery_stats' and (match := re.fullmatch(
+                r'(syslog[1-4]?|localout-ioc) statistics in ([A-Za-z0-9_.-]{1,31}):', line)):
+            unknown += int(destination is not None)
+            destination = match.groups()
+            continue
+        elif destination and (match := _LOG_DELIVERY.fullmatch(line)):
+            kind = destination[0]
+            fields = {'vdom': destination[1], **dict(zip(('sent', 'failed', 'cached', 'dropped'),
+                                                        map(int, match.groups())))}
+            destination = None
+        else:
+            unknown += 1
+            continue
+        identity = (kind, fields.get('index'), fields.get('vdom'))
+        if identity in seen:
+            unknown += 1
+            continue
+        seen.add(identity)
+        rows.append({'kind': kind, **fields})
+    required = {'aggregate'}
+    if query == 'log_pipeline_stats':
+        required.add('interface')
+    elif query == 'fortianalyzer_delivery_stats':
+        required.add('queue')
+    return rows, unknown + len(required - {row['kind'] for row in rows}) + int(destination is not None)
+
+
+_LICENSE_HEADER = re.compile(r'NAME\s+VERSION\s+LAST UPDATE\s+METHOD\s+EXPIRE')
+_LICENSE_ROW = re.compile(
+    rf'([A-Za-z0-9/(). -]{{1,70}}?)\s{{2,}}([0-9.]+)(?: signed)?\s+({_ISO_DATE})\s+(manual|scheduled)\s+({_ISO_DATE}|N/A)')
+
+
+def _license_services(lines):
+    if not lines or not _LICENSE_HEADER.fullmatch(lines[0]):
+        return [], 1
+    rows, unknown = [], 0
+    for line in lines[1:]:
+        match = _LICENSE_ROW.fullmatch(line)
+        try:
+            if not match:
+                raise ValueError()
+            expiry = None if match[5] == 'N/A' else datetime.fromisoformat(match[5]).isoformat()
+            rows.append({'service': match[1], 'version': match[2], 'expires_at_device_local': expiry})
+        except ValueError:
+            unknown += 1
+    return rows, unknown
+
+
+def _support_contracts(lines):
+    rows, seen, unknown = [], set(), 0
+    for line in lines:
+        match = re.fullmatch(r'(FMWR),([A-Z][a-z]{2} [A-Z][a-z]{2} +[0-9]{1,2} [0-9]{4})', line)
+        if not line.startswith('FMWR,'):
+            continue  # The diagnostic also includes account and support metadata.
+        try:
+            if match is None or match[1] in seen:
+                raise ValueError()
+            expiry = datetime.strptime(match[2], '%a %b %d %Y').date().isoformat()
+        except ValueError:
+            unknown += 1
+            continue
+        seen.add(match[1])
+        rows.append({'contract': match[1], 'expires_on': expiry})
+    return rows, unknown + int(not rows)
+
+
+def _switch_dom(lines, parameters, vdom):
+    serial, port = parameters['managed_switch'], parameters['port']
+    scope = [m[1] for line in lines if (m := re.fullmatch(r'Vdom: ([A-Za-z0-9_.-]{1,31})', line))]
+    switches = [line.rstrip(':') for line in lines if re.fullmatch(r'S[A-Z0-9]{11,15}:', line)]
+    ports = [m[1] for line in lines if (m := re.fullmatch(r'Port\((port[0-9]{1,3})\)', line))]
+    if switches != [serial] or ports != [port] or (vdom and scope != [vdom]):
+        return [], 1
+    if [line for line in lines if not re.fullmatch(r'Vdom: \S+|S[A-Z0-9]{11,15}:|_+|Port\(port[0-9]{1,3}\)', line)] == ['Empty']:
+        # FortiOS 8.0.2 with FortiSwitch 8.0.1 prints only "Empty" for a slot without a module.
+        return [{'switch': serial, 'port': port, 'present': False, 'channels': []}], 0
+    row = {'switch': serial, 'port': port, 'present': True, 'channels': []}
+    lanes, unknown = {}, 0
+    for line in lines:
+        if match := re.fullmatch(r'(temperature|voltage)\s+(-?[0-9]{1,6}\.[0-9]{1,8})\s+(C|volts)', line):
+            field, unit = {'temperature': ('temperature_c', 'C'), 'voltage': ('voltage_v', 'volts')}[match[1]]
+            if field in row or unit != match[3]:
+                unknown += 1
+            else:
+                row[field] = float(match[2])
+        elif match := re.fullmatch(r'(tx_power|rx_power)(?:\[([0-3])\])?\s+(-?[0-9]{1,6}\.[0-9]{1,8}) dBm', line):
+            lane = lanes.setdefault(int(match[2] or 0), {'lane': int(match[2] or 0)})
+            field = match[1] + '_dbm'
+            if field in lane:
+                unknown += 1
+            else:
+                lane[field] = float(match[3])
+        elif not (line.rstrip(':') in switches or re.fullmatch(
+                r'(?:Vdom: \S+|Port\(port[0-9]{1,3}\)|_+|'
+                r'(?:alarm_flags|warning_flags|laser_bias|options(?:_status)?)(?:\[[0-3]\])?\s+.+)', line)):
+            unknown += 1
+    row['channels'] = [lanes[index] for index in sorted(lanes)]
+    return [row], unknown + int('temperature_c' not in row or not lanes or any(len(lane) != 3 for lane in lanes.values()))
+
+
+def _switch_temperature(lines, parameters, vdom):
+    serial = parameters['managed_switch']
+    switches = [m[1] for line in lines if (m := re.fullmatch(r'Managed Switch\s*:\s*(S[A-Z0-9]{11,15})\s+[0-9]+', line))]
+    scopes = [m[1] for line in lines if (m := re.fullmatch(r'Vdom: ([A-Za-z0-9_.-]{1,31})', line))]
+    values = [m[1] for line in lines if (m := re.fullmatch(r'Unit Temperature: (-?[0-9]{1,6}\.[0-9]{1,8}) Centigrade', line))]
+    labelled = [line for line in lines if re.match(r'Unit\s*Temperature\b', line, re.IGNORECASE)]
+    if switches != [serial] or len(values) > 1 or len(labelled) != len(values) or (vdom and scopes != [vdom]):
+        # A unit temperature line in another form (e.g. '45 Centigrade') is unparsed, never 'not reported'.
+        return [], 1
+    if not values:
+        # Some models (224E-POE with FortiOS 8.0.2) print the PoE budget without a unit temperature line.
+        budget = [line for line in lines if re.fullmatch(r'Unit Power Budget: [0-9]{1,5}\.[0-9]{1,4}W', line)]
+        header = [line for line in lines if re.fullmatch(r'Interface\s+Status\s+State(?:\s.*)?', line)]
+        if len(budget) != 1 or len(header) != 1:
+            return [], 1
+        return [{'switch': serial, 'temperature_c': None, 'temperature_reported': False, 'source': 'poe_unit'}], 0
+    return [{'switch': serial, 'temperature_c': float(values[0]), 'temperature_reported': True, 'source': 'poe_unit'}], 0
+
+
+_LOG_QUERIES = frozenset(_LOG_PREFIXES)
+_SWITCH_QUERIES = {'switch_module_dom': _switch_dom, 'switch_poe_unit_temperature': _switch_temperature}
+ADMIN_REQUIRED = frozenset({
+    'configuration_revisions', 'dns_proxy_status', 'wifi_client_signal', 'wifi_access_points', *_LOG_QUERIES,
+})
+WIFI_PERMISSION_ADVICE = (
+    "Wi-Fi diagnostics require an admin-bounded account with wifi read-write and cli-diagnose enable. "
+    "You can also remove the query from the target's enabled_queries."
+)
+REFUSED_61 = re.compile(r'(?mi)^\s*Command fail\. Return code -61[^\S\n]*$')
+_PARSE_ERROR = re.compile(r"(?m)^\s*command parse error before '([^'\s]{1,64})'\s*$")
+
+
+# Command forms that a measured firmware build lacks, by (command, rejected token): FortiOS 8.0.2 build0251 lists
+# only image revisions ('execute revision list ?' offers only 'image'), and super_admin is rejected at 'config'.
+_UNAVAILABLE_FORMS = {('execute revision list config', 'config'): frozenset({('8.0.2', '0251')})}
+# Queries whose read records the FortiOS version and build for syntax_unavailable.
+UNAVAILABLE_FORM_QUERIES = frozenset({'configuration_revisions'})
+
+
+def syntax_unavailable(command, body, identity):
+    """A -61 parse error that is a measured missing command form of this firmware build.
+
+    Only the documented combination of command, rejected token and build qualifies; any other -61 keeps the
+    profile classification, because the token position alone does not prove the cause. identity is the
+    (model, version, build) record of 'get system status'; anything else (not read) never qualifies.
+    """
+    tokens = _PARSE_ERROR.findall(body)
+    if not isinstance(identity, tuple) or len(identity) != 3 or len(tokens) != 1:
+        return False
+    builds = _UNAVAILABLE_FORMS.get((' '.join(command.split()), tokens[0]))
+    return builds is not None and tuple(identity[1:3]) in builds
+
+
+_PARSERS = {'certificate_inventory': _certificates, 'lldp_details': lldp_details,
+            'dns_proxy_status': _dns_proxy, 'local_transceivers': _transceivers,
+            'configuration_revisions': _revisions, 'fortiguard_service_expiries': _license_services,
+            'forticare_contract_expiries': _support_contracts}
+QUERIES = frozenset((*_TABLES, *_PARSERS, *_LOG_QUERIES, *_SWITCH_QUERIES, *FIRMWARE_QUERIES, 'wifi_client_signal'))
+
+
+def project(query, output, *, owners=None, vdom=None, vdom_index=None, parameters=None, identity=None):
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    label = {}
+    if query in FIRMWARE_QUERIES:
+        records, unknown, label = _firmware_images(query, lines, identity)
+    elif query in _LOG_QUERIES:
+        records, unknown = _log_stats(query, lines)
+    elif query in _SWITCH_QUERIES:
+        records, unknown = _SWITCH_QUERIES[query](lines, parameters, vdom)
+    elif query == 'wifi_client_signal':
+        records, unknown = wifi_parse.fortios_station_signal(lines, parameters['mac'], vdom_index if vdom else 0)
+    else:
+        records, unknown = _PARSERS[query](lines) if query in _PARSERS else _table(query, lines)
+    scope = {'session_visibility': 'account-visible', 'device_wide_visibility_verified': False} if query == 'admin_sessions' else {}
+    if owners is not None:
+        records, other = fortios_vdom.assign(records, 'local_port', owners, vdom)
+        label.update(data_scope='vdom', other_vdom_records=other)
+    status = 'unparsed' if unknown else 'ok' if records else 'empty'
+    metadata = {**label, 'status': status, 'coverage': {'complete': not unknown, 'parsed_records': len(records),
+                                               'unparsed_entries': unknown, **scope}}
+    return ''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in records), metadata

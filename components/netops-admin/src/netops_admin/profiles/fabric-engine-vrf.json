@@ -1,0 +1,39 @@
+{
+  "platform": "fabric_engine",
+  "table": "vrf",
+  "versions": [
+    "9.3.1.0"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "key_pattern": "^[a-z][a-z0-9_-]{0,15}$",
+  "protected_keys": [
+    "globalrouter",
+    "global",
+    "default",
+    "mgmt",
+    "management",
+    "oob",
+    "clip"
+  ],
+  "attributes": {
+    "id": {
+      "type": "integer",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "minimum": 1,
+      "maximum": 512
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Deleting an empty isolated VRF requires the exact cascade prompt and a dependency check.",
+  "measured": false,
+  "table_scoped_key": true
+}

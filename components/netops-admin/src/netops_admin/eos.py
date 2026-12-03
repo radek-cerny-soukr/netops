@@ -12,7 +12,8 @@ from __future__ import annotations
 import hashlib
 import re
 
-from netops_admin import eos_acl, eos_bgp, eos_dhcp, eos_l2, eos_l3, eos_routing, eos_services
+from netops_admin import (eos_access_profiles, eos_acl, eos_bgp, eos_dhcp, eos_forwarding_profiles, eos_l2, eos_l3,
+                          eos_management_profiles, eos_routing, eos_services)
 from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
                                  SnapshotRejected)
 from netops_admin.ios import vlan_numbers, vlan_text
@@ -85,6 +86,17 @@ AUTO_SPEEDS = dict(FORCED_SPEEDS, **{"2.5g": "2.5G/full", "5g": "5G/full"})
 SPEED_AUTO = "auto"
 
 
+# E21 (1.0.16): management, access and forwarding profiles, each a module with TABLES, entries, without_object, render,
+# snapshot_after and prechecks (eos_management_profiles, eos_access_profiles, eos_forwarding_profiles)
+E21_MODULES = (eos_management_profiles, eos_access_profiles, eos_forwarding_profiles)
+E21_TABLES = frozenset().union(*(module.TABLES for module in E21_MODULES))
+
+
+def e21_module(table: str):
+    """The E21 module that owns the table, or None."""
+    return next((module for module in E21_MODULES if table in module.TABLES), None)
+
+
 def legacy_interface_state(state):
     if state is None:
         return None
@@ -118,6 +130,8 @@ def short_version(value: str) -> str:
 
 
 class Snapshot:
+    platform = PLATFORM
+
     def __init__(self, text: str, firmware: str | None):
         lines = text.replace("\r", "").split("\n")
         while lines and (not lines[0].strip() or lines[0].startswith(EXEC_ECHO)):
@@ -202,6 +216,8 @@ class Snapshot:
             return eos_l2.entries(self, table, Entry)
         if table in eos_services.TABLES:
             return eos_services.entries(self, table, Entry)
+        if table in E21_TABLES:
+            return e21_module(table).entries(self, table, Entry)
         if table == VLAN_TABLE:
             return {vid: self._vlan_entry(vid) for vid in self.vlans if vid != DEFAULT_VLAN}
         if table not in OWN_LINES:
@@ -293,6 +309,12 @@ class Snapshot:
         return [] if block is None else [child.strip() for child in block.children]
 
     def rest_digest(self, table: str, key: str, safeguard_id=None) -> str:
+        from netops_admin import eos_identity
+
+        if table in eos_identity.TABLES:
+            kept = [line for line in eos_identity.omit(self.lines, table, key)
+                    if line and line != "!" and not line.startswith(VOLATILE_HEADER)]
+            return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
         if table == eos_bgp.TABLE:
             kept = [line for line in eos_bgp.without_object(self.lines, key)
                     if line and line != "!" and not line.startswith(VOLATILE_HEADER)]
@@ -301,6 +323,10 @@ class Snapshot:
             if table not in scope.TABLES:
                 continue
             kept = [line for line in scope.without_object(self.lines, table, key)
+                    if line and line != "!" and not line.startswith(VOLATILE_HEADER)]
+            return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
+        if table in E21_TABLES:
+            kept = [line for line in e21_module(table).without_object(self.lines, table, key)
                     if line and line != "!" and not line.startswith(VOLATILE_HEADER)]
             return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()
         if table in eos_services.TABLES:
@@ -608,7 +634,7 @@ def prechecks(snapshot, profile, op: str, key: str, after, undo=False) -> list:
     """undo: the trusted undo path of execute (eos switchport admin r2): it restores the earlier state, also an allowed list with a VLAN
     that does not exist and a left-over phone VLAN."""
     if profile.table in eos_acl.TABLES | eos_dhcp.TABLES | eos_l2.TABLES | eos_l3.TABLES | eos_routing.TABLES \
-            | eos_services.TABLES | {eos_bgp.TABLE}:
+            | eos_services.TABLES | E21_TABLES | {eos_bgp.TABLE}:
         return []
     if profile.table == VLAN_TABLE:
         return vlan_prechecks(snapshot, op, key, after)
@@ -656,7 +682,8 @@ def prechecks(snapshot, profile, op: str, key: str, after, undo=False) -> list:
 def interface_target(table: str, key: str):
     """The interface a profile key names, or None for an object that is not an interface (eos port ownership: batch protection)."""
     if table in ("interface", "vlan-membership", BOUNCE_TABLE, POE_TABLE, eos_l3.INTERFACE, eos_l2.CHANNEL,
-                 eos_l2.MEMBER, eos_l2.MLAG_PORT, eos_l2.STP_PORT):
+                 eos_l2.MEMBER, eos_l2.MLAG_PORT, eos_l2.STP_PORT, *eos_access_profiles.INTERFACE_TABLES,
+                 eos_forwarding_profiles.UPLINK):
         return key
     if table == eos_routing.OSPF_INTERFACE:  # PROCESS:INTERFACE
         return key.split(":", 1)[-1]
@@ -699,6 +726,8 @@ def snapshot_after(text: str, plan) -> str:
         return eos_l3.snapshot_after(load(text, plan["firmware"]), plan)
     if table in eos_services.TABLES:
         return eos_services.snapshot_after(load(text, plan["firmware"]), plan)
+    if table in E21_TABLES:
+        return e21_module(table).snapshot_after(load(text, plan["firmware"]), plan)
     if table in eos_l2.TABLES:
         return eos_l2.snapshot_after(load(text, plan["firmware"]), plan)
     if table == VLAN_TABLE:
@@ -811,6 +840,8 @@ def canonical_changes(table: str, key: str, changes: dict) -> dict:
         return eos_acl.canonical_changes(table, key, changes)
     if table in eos_l3.TABLES:
         return eos_l3.canonical_changes(changes)
+    if table in eos_access_profiles.TABLES:
+        return eos_access_profiles.canonical_changes(table, changes)
     if table == VLAN_TABLE and key.isdigit() and changes.get("name") == default_vlan_name(key):
         return dict(changes, name=None)
     return changes
@@ -823,6 +854,9 @@ def check_view(table: str, state):
     state in show running-config (postcheck); the check account compares this part of it."""
     if state is not None and table in eos_services.TABLES:
         return eos_services.check_view(table, state)
+    if state is not None and table == eos_forwarding_profiles.VRF:
+        # E21: show vrf | json of the check account names the VRF, not its description
+        return {}
     if state is not None and table == "interface":
         # eos port maintenance (E06/E23, measured on cEOS 4.36.1F, private measurement record): the check account reads no configured
         # speed (show interfaces N status shows the operational one, which depends on the link partner), no MTU of a

@@ -298,7 +298,7 @@ class _IndentedStreamRedactor:
     UNIT = 0
     KEPT_ENCODING = 'ascii'
 
-    def __init__(self, forbidden, section, *, limits=None):
+    def __init__(self, forbidden, section, *, limits=None, projection=False):
         if type(section) is not str or section != 'all':
             raise ValueError('invalid configuration section')
         self.limits = ConfigurationLimits() if limits is None else limits
@@ -311,6 +311,8 @@ class _IndentedStreamRedactor:
         self._builder = ContentBuilder(self.limits.all_bytes, forbidden, serialized_markers=True)
         self._hidden = HiddenRecords()
         self._decoder = codecs.getincrementaldecoder('utf-8')('strict')
+        self._projection = projection
+        self._marker = self.MARKER
         self._state = 'open'
         self._raw_bytes = 0
         self._cr_held = False
@@ -491,10 +493,13 @@ class _IndentedStreamRedactor:
             raise ValueError('pager prompt in configuration stream')
         self._controls(line)
         if self._block is None:
+            if self._projection:
+                # Retain only whether the line was indented. Opaque blocks reuse the opener's marker.
+                self._marker = ' ' + self.MARKER if line.startswith(' ') else self.MARKER
             self._logical(line, end)
         else:
             self._grow(line, end)
-            self._emit(self.MARKER + end)
+            self._emit(self._marker + end)
             self._block_line(line)
         self._line_memory = 0
         self._lines += 1
@@ -686,17 +691,17 @@ class _IndentedStreamRedactor:
         if any(secret in data for secret in self._secrets):
             self.credential_count += 1
             self._hidden_record(self._CREDENTIAL)
-            self._emit(self.MARKER + end)
+            self._emit(self._marker + end)
             return False
         if _secret_word(line):
             self.credential_count += 1
             self._hidden_record(self._KEYWORD)
-            self._emit(self.MARKER + end)
+            self._emit(self._marker + end)
             return False
         if _password_hash(line):
             self.credential_count += 1
             self._hidden_record(self._HASH)
-            self._emit(self.MARKER + end)
+            self._emit(self._marker + end)
             return False
         if any(marker in data for marker in self._builder.forbidden):
             self._hide(self._RESERVED, end)
@@ -711,7 +716,7 @@ class _IndentedStreamRedactor:
         if label not in self._labels:
             self._labels.append(label)
         self._hidden_record(label)
-        self._emit(self.MARKER + end)
+        self._emit(self._marker + end)
 
     def _hidden_record(self, label):
         if len(self._hidden) >= MAX_HIDDEN_RECORDS:

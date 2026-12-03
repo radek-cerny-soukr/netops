@@ -1,0 +1,11 @@
+
+Group Name	: e19-grp
+Context Prefix	: 
+Security Model	: USM
+Security Level	: Authentication Privacy
+Context Match	: Exact
+Read View	: e19-grp
+Write View	: 
+Notify View	: e19-grp
+Storage Type	: NonVolatile
+Row Status	: Active

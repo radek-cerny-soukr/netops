@@ -190,10 +190,14 @@ def load_api_changes(path, env):
         doc = json.loads(raw, object_pairs_hook=unique)
     except ValueError as error:
         return [], ["declaration is not JSON: %s" % error], info
-    if not isinstance(doc, dict) or not {"from", "to", "changes"} <= set(doc) <= {"from", "to", "changes", CONNECTION} \
+    if not isinstance(doc, dict) or not {"from", "to", "changes"} <= set(doc) <= {
+            "from", "to", "changes", CONNECTION, "source_registrations"} \
             or not isinstance(doc["changes"], list):
-        return [], ["declaration must have exactly the keys from, to, changes (list) and optionally %s (list)" % CONNECTION], info
+        return [], ["declaration requires from, to, changes (list) and permits %s (list) and "
+                    "source_registrations (object)" % CONNECTION], info
     problems = connection_declaration_problems(doc.get(CONNECTION, []))
+    if not isinstance(doc.get("source_registrations", {}), dict):
+        problems.append("source_registrations must be an object")
     if (doc["from"], doc["to"]) != (env["FROM_VERSION"], env["TO_VERSION"]):
         problems.append("declaration is for %s -> %s, not %s -> %s" % (doc["from"], doc["to"], env["FROM_VERSION"], env["TO_VERSION"]))
     items, seen = [], set()

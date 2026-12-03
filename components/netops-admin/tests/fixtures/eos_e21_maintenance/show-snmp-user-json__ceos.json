@@ -1,0 +1,16 @@
+{
+  "usersByVersion": {
+    "v3": {
+      "users": {
+        "sample-user": {
+          "groupName": "sample-group",
+          "groupConfigured": true,
+          "v3Params": {
+            "authType": "SHA-256",
+            "privType": "AES-128"
+          }
+        }
+      }
+    }
+  }
+}

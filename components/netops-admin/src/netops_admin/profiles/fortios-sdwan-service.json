@@ -1,0 +1,171 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "provisional": true,
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ],
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "table_scoped_key": true,
+  "table": "system sdwan/service",
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^-:[1-9][0-9]{0,3}$",
+  "rollback_evidence": "An SD-WAN rule (config system sdwan, config service, key -:<id>) changes its status and its priority-members (the member seq-nums in the order of preference) under the cli-script safeguard; the inverse sets the values shown before. The other attributes of the rule are compared unchanged; a rule with nested configuration (an SLA target list) is refused. The check account reads show system sdwan. Refused before any write: a member that does not exist or is named twice, a member on the management path, and the change of an active rule of an enabled SD-WAN without endpoint_impact naming the key. Apply and undo ran under the cli-script safeguard on FortiOS 7.6.8; the safeguard firing (rollback) was not exercised for these tables, and from 8.0.1 they are refused before any write.",
+  "attributes": {
+    "status": {
+      "type": "text",
+      "default": "enable",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(enable|disable)$",
+      "max_length": 7
+    },
+    "priority-members": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 200,
+      "pattern": "^[1-9][0-9]{0,2}( [1-9][0-9]{0,2}){0,31}$"
+    },
+    "name": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "dst": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "src": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "mode": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "protocol": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "start-port": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "end-port": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "dst-negate": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "src-negate": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "input-device": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "health-check": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "hold-down-time": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    },
+    "comment": {
+      "type": "text",
+      "default": null,
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "max_length": 255
+    }
+  }
+}

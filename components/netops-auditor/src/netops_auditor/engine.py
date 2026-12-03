@@ -257,6 +257,12 @@ def _status(rule, tree, policy, context) -> tuple:
     state, reason = (EVALUATED, "") if probe is None else probe(tree, argument)
     if state not in RULE_STATES:
         raise CheckError("%s: unknown rule state %s" % (rule.id, state))
+    missing = state == NOT_EVALUATED and reason.startswith(SECTION_MISSING)
+    if (state == EVALUATED or missing) and context is not None and context.snapshot is not None:
+        # A live read that showed the primary path hidden or incomplete names the cause.
+        gap = context.snapshot.auxiliary.get("evidence-gaps", {}).get(rule.check)
+        if gap is not None:
+            return NOT_EVALUATED, gap.reason
     if state == EVALUATED:
         for name in rule.sections:
             if context is not None and context.snapshot is not None and rule.check in _AUDITOR:

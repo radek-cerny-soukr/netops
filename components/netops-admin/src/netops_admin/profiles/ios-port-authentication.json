@@ -1,0 +1,77 @@
+{
+  "platform": "ios",
+  "versions": [
+    "15.9(3)M12",
+    "15.2(20200924:215240)"
+  ],
+  "exact_versions": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "table": "port-authentication",
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^(?:Ethernet|FastEthernet|GigabitEthernet|TwoGigabitEthernet|FiveGigabitEthernet|TenGigabitEthernet|TwentyFiveGigE|FortyGigabitEthernet|HundredGigE)[0-9]{1,2}(?:/[0-9]{1,3}){1,2}$",
+  "attributes": {
+    "port-security": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^enabled$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "maximum": {
+      "type": "text",
+      "max_length": 4,
+      "pattern": "^(?:[2-9]|[1-9][0-9]{1,3})$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "violation": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^(?:protect|restrict)$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "dot1x": {
+      "type": "text",
+      "max_length": 13,
+      "pattern": "^authenticator$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "mab": {
+      "type": "text",
+      "max_length": 7,
+      "pattern": "^enabled$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "port-control": {
+      "type": "text",
+      "max_length": 4,
+      "pattern": "^auto$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "rollback_evidence": "The IOS revert timer and targeted access-port readback protect the change. Undo restores the previous per-port statements.",
+  "measured": false
+}

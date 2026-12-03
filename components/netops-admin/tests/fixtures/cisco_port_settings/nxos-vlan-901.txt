@@ -1,0 +1,14 @@
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+901  AccessTest                       active    Eth1/48
+
+VLAN Type         Vlan-mode
+---- -----        ----------
+901  enet         CE
+
+Remote SPAN VLAN
+----------------
+Disabled
+
+Primary  Secondary  Type             Ports
+-------  ---------  ---------------  -------------------------------------------

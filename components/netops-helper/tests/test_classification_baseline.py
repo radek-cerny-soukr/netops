@@ -1,10 +1,10 @@
-"""Compare every fixture/profile/rc against the independent 1fad86c oracle."""
+"""Compare every fixture/profile/rc against the independent NetOps 1.0.7 oracle."""
 import json
 from pathlib import Path
 
 from netops_helper import engine, normalization as n
 from netops_helper.query_catalog import READ_QUERIES
-from support.classification_fixtures import PROFILES, PAGER_CORRECTIONS, real_captures
+from support.classification_fixtures import PROFILES, real_captures
 
 ROOT = Path(__file__).parent / 'fixtures'
 JUNOS_OSPF_ABSENCE = {
@@ -15,7 +15,8 @@ JUNOS_PROFILES = {'juniper_junos', 'juniper_junos_els'}
 
 
 def test_all_captures_against_historical_classifier():
-    assert set(PROFILES) == set(READ_QUERIES) | {None}
+    # Fabric Engine has its own ACLI reply fixtures and was absent from the historical classifier.
+    assert set(PROFILES) == (set(READ_QUERIES) - {"fabric_engine"}) | {None}
     baseline = json.loads((ROOT / 'output_status_baseline.json').read_text())
     captures = real_captures(ROOT)
     assert set(captures) == set(baseline)
@@ -43,18 +44,14 @@ def test_all_captures_against_historical_classifier():
                         current = n.output_status(output, rc=rc, profile=profile, command=sent)
                         if name in JUNOS_OSPF_ABSENCE and profile in JUNOS_PROFILES and rc == 0:
                             assert (old, current) == ('ok', 'not_applicable'), (name, profile)
-                        elif current != old:
-                            # N2 retains the correction for two false pager truncations.
-                            assert name in PAGER_CORRECTIONS and old == 'truncated', (name, profile, rc)
-                            expected = 'ok' if rc == 0 or profile == 'extreme_exos' and rc == 250 else 'transport_error'
-                            assert current == expected
+                        else:
+                            assert current == old, (name, profile, rc)
                         if current != old:
                             differences.append((name, profile, rc, old, current))
                 assert bool(profile and engine._control_refused(profile, output)) == group['cli_refused']
         assert seen == set(PROFILES)
-    pager_differences = len(PAGER_CORRECTIONS) * len(PROFILES) * 3 * 3
     ospf_differences = len(JUNOS_OSPF_ABSENCE) * len(JUNOS_PROFILES) * 3
-    assert len(differences) == pager_differences + ospf_differences
+    assert len(differences) == ospf_differences
     print('classifier_matrix captures=%d profiles=%d rc=0,1,250 command_variants=3 raw_differences=%d refusal_differences=0' %
           (len(captures), len(PROFILES), len(differences) // 3))
 

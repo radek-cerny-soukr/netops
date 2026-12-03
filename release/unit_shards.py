@@ -57,6 +57,7 @@ TESTS = ROOT / "tests" / "v1"
 # --check refuses weights of modules that no longer exist.
 WEIGHTS = {
     "test_abandoned_large": 7.4,
+    "test_admin_running_enrollment": 3.0,
     "test_admin_text_limits": 10.2,
     "test_admission_negatives": 7.6,
     "test_admission_uvicorn": 3.8,

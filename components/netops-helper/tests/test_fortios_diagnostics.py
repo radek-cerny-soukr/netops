@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from pathlib import Path
 import threading
 from types import SimpleNamespace
 
@@ -698,14 +699,17 @@ def load_gate():
 
 
 @pytest.mark.parametrize("old,new", [
-    ("diagnostics.authorize(auth, recipe, address, interface, vdom, source_address=source_address)",
-     "diagnostics.authorize(auth, recipe, address, interface, None, source_address=source_address)"),
+    ("diagnostics.authorize(auth, recipe, address, interface, vdom, source_address=source_address,",
+     "diagnostics.authorize(auth, recipe, address, interface, None, source_address=source_address,"),
+    ("destination_port=destination_port)\n    support:", "destination_port=None)\n    support:"),
     ("diagnostics.run(\n                    shell, recipe, address, interface, count, timeout, vdom,\n                    source_address=source_address, source_port=source_port,\n                    destination_port=destination_port, protocol=protocol, window=window, support=support,\n                    close_with_operation=True, reconnect=lambda: reader.cleanup_shell(\"fortinet\"), **fortios_filters)",
      "diagnostics.run(\n                    shell, recipe, address, interface, count, timeout, None,\n                    source_address=source_address, source_port=source_port,\n                    destination_port=destination_port, protocol=protocol, window=window, support=support,\n                    close_with_operation=True, reconnect=lambda: reader.cleanup_shell(\"fortinet\"), **fortios_filters)"),
     ("@_audit_device_call\ndef fortios_diagnostics", "def fortios_diagnostics"),
-    ("    diagnostics.adc_authorize(auth, recipe, address, health_check)\n", ""),
-    ("diagnostics.adc_run(shell, recipe, address, timeout, count, health_check)", "diagnostics.adc_run(shell, recipe, address, 60, count, health_check)"),
-    ("diagnostics.adc_authorize(auth, recipe, address, health_check)", "diagnostics.adc_authorize(auth, recipe, address, None)"),
+    ('    diagnostics.adc_authorize(auth, recipe, address, health_check, interface=interface, source_address=source_address)\n', ''),
+    ("diagnostics.adc_run(shell, recipe, address, timeout, count, health_check,",
+     "diagnostics.adc_run(shell, recipe, address, 60, count, health_check,"),
+    ("diagnostics.adc_authorize(auth, recipe, address, health_check,",
+     "diagnostics.adc_authorize(auth, recipe, address, None,"),
 ])
 def test_release_gate_rejects_diagnostic_boundary_mutations(old,new):
     import ast
@@ -911,7 +915,7 @@ def test_adc_runs_only_the_fixed_command_after_identity(recipe, address):
 
 
 @pytest.mark.parametrize("recipe,address,interface", [
-    ("nslookup", IP, ""), ("ping", ADC_NAME, ""), ("ping", IP, INTERFACE),
+    ("nslookup", IP, ""), ("ping", ADC_NAME, ""), ("ping", IP, "port1;get system status"),
     ("nslookup", "Update.FortiGuard.net", ""), ("sniffer", IP, ""),
 ])
 def test_adc_refuses_untyped_requests(recipe, address, interface):
@@ -1037,6 +1041,141 @@ def adc_engine(tmp_path, monkeypatch):
         return engine
     use.opened = opened
     return use, tmp_path/"audit.jsonl"
+
+
+_SPEED_CAPTURES = Path(__file__).parent / "fixtures/real/fortinet/fortios_7.6.8_speedtest"
+_SPEED_ADDRESS = "198.51.100.240"
+_SPEED_SOURCE = "192.0.2.100"
+_SPEED_PORT = 52017
+_SPEED_RUN = (f"diagnose traffictest run -c {_SPEED_ADDRESS} -B {_SPEED_SOURCE} "
+              f"-p {_SPEED_PORT} -t 3 -b 1000000")
+
+
+class SpeedtestSession(AdcSession):
+    prompt = b"FortiGate-60F # "
+
+    def __init__(self, missing_footer=False, wrong_route=False, wait_for_interrupt=False):
+        super().__init__()
+        self.queue = [self.prompt]
+        self.options = d.fields(self.capture("options"))
+        self.missing_footer = missing_footer
+        self.wrong_route = wrong_route
+        self.wait_for_interrupt = wait_for_interrupt
+
+    @staticmethod
+    def capture(name):
+        return (_SPEED_CAPTURES / (name + ".out")).read_text()
+
+    def close(self):
+        pass
+
+    def send(self, command):
+        self.sent.append(command)
+        if command == "get system status":
+            reply = ("Version: FortiGate-60F v7.6.8,build3744,260929 (GA.M)\n"
+                     "Virtual domain configuration: disable\nCurrent virtual domain: root\n")
+        elif command == 'show full-configuration system interface "wan2"':
+            reply = 'config system interface\n edit "wan2"\n set vdom "root"\n set role wan\n next\nend\n'
+        elif command == "diagnose netlink interface list wan2":
+            reply = "if=wan2 family=00 type=1 index=6\n"
+        elif command == "diagnose ip address list":
+            reply = self.capture("binding")
+        elif command == "get router info routing-table details " + _SPEED_ADDRESS:
+            reply = self.capture("route")
+            if self.wrong_route:
+                reply = reply.replace("wan2", "wan1")
+        elif command == d.SPEEDTEST_SHOW:
+            reply = "".join(f"{key}:\t{value}\n" for key, value in self.options.items())
+        elif command == _SPEED_RUN:
+            reply = self.capture("speedtest")
+            if self.wait_for_interrupt:
+                self.pending = (command + "\r\n" + reply.split("iperf Done.")[0]).encode() + self.prompt
+                return
+            if self.missing_footer:
+                reply = reply.replace("iperf Done.", "")
+        else:
+            _, _, field, value = command.split()
+            assert field in self.options
+            if command != getattr(self, 'ignored_command', None):
+                self.options[field] = value
+            reply = f"{field}:\t{value}\n"
+        self.queue.append((command + "\r\n" + reply.replace("\n", "\r\n")).encode() + self.prompt)
+
+    def expect(self, patterns, timeout):
+        if self.queue:
+            return 0, self.queue.pop(0)
+        assert self.interrupted.wait(timeout)
+        return 0, self.pending
+
+
+def test_speedtest_proxy_refuses_a_count_outside_the_recipe():
+    from netops_helper import proxy
+
+    with pytest.raises(proxy.ToolArgumentsError) as caught:
+        proxy.Proxy._validate_tool_arguments("fortios_diagnostics", {
+            "target": "gateway", "recipe": "speedtest", "address": _SPEED_ADDRESS, "interface": "wan2",
+            "source_address": _SPEED_SOURCE, "destination_port": _SPEED_PORT, "count": 4, "timeout": 5,
+        })
+    assert "count 3" in caught.value.data["hint"]
+
+
+@pytest.mark.parametrize("case", ["complete", "unfinished", "wrong_route", "timeout", "extra_field",
+                                  "empty_interface", "restore_failure"])
+def test_speedtest_proxy_engine_and_transport(adc_engine, case):
+    from dataclasses import replace
+    from conftest import _target
+    from netops_helper import proxy
+
+    use, _ = adc_engine
+    transport = SpeedtestSession(missing_footer=case == "unfinished", wrong_route=case == "wrong_route",
+                                 wait_for_interrupt=case == "timeout")
+    if case == "extra_field":
+        transport.options["new-field"] = "0"
+    if case == "empty_interface":
+        transport.options["server-intf"] = ""
+    if case == "restore_failure":
+        transport.ignored_command = "diagnose traffictest port 162"
+    auth = replace(_target("fortinet", "system_status"), read_inventory={
+        "diagnostic_recipes": ("speedtest",), "interfaces": ("wan2",),
+        "addresses": (_SPEED_ADDRESS, _SPEED_SOURCE), "flow_ports": (str(_SPEED_PORT),)})
+    before = dict(transport.options)
+    args = proxy.Proxy._validate_tool_arguments("fortios_diagnostics", {
+        "target": auth.alias, "recipe": "speedtest", "address": _SPEED_ADDRESS, "interface": "wan2",
+        "source_address": _SPEED_SOURCE, "destination_port": _SPEED_PORT, "timeout": 5})
+    scope = SimpleNamespace(egress={}, catalog_platform=lambda: "fortinet",
+                            enabled_queries=auth.enabled_queries, read_inventory=auth.read_inventory)
+    proxy.Proxy._authorize_tool("fortios_diagnostics", args, None, scope)
+    with pytest.raises(proxy.PolicyScopeError):
+        proxy.Proxy._authorize_tool("fortios_diagnostics", {**args, "destination_port": 5201}, None, scope)
+    engine = use(transport)
+    kwargs = {name: value for name, value in args.items() if name != "target"}
+    if case == "wrong_route":
+        with pytest.raises(d.ScopeRefused):
+            engine.fortios_diagnostics(auth, **kwargs)
+        assert d.SPEEDTEST_SHOW not in transport.sent
+        return
+    if case == "empty_interface":
+        with pytest.raises(d.ScopeRefused, match="requires non-empty server-intf and client-intf"):
+            engine.fortios_diagnostics(auth, **kwargs)
+        assert transport.options == before and transport.sent[-1] == d.SPEEDTEST_SHOW
+        return
+    if case == "restore_failure":
+        with pytest.raises(ValueError, match=r"server-intf='a', client-intf='b', port='162'"):
+            engine.fortios_diagnostics(auth, **kwargs)
+        return
+    result = engine.fortios_diagnostics(auth, **kwargs)
+    assert transport.sent.count(_SPEED_RUN) == 1
+    assert transport.options == before and transport.sent[-1] == d.SPEEDTEST_SHOW
+    assert result["cleanup"] == "verified"
+    assert result["ok"] is result["termination_verified"] is (case in {"complete", "extra_field"})
+    if case in {"complete", "extra_field"}:
+        assert result["speedtest"]["measurement"] == {
+            "sender": {"seconds": 3.0, "bits_per_second": 1010000},
+            "receiver": {"seconds": 3.01, "bits_per_second": 697000}}
+    elif case == "timeout":
+        assert transport.interrupted.is_set() and result["error_code"] == "timeout"
+    else:
+        assert result["error_code"] == "speedtest_result_unverified"
 
 
 @pytest.mark.parametrize("recipe,address,auth,count,health_check", [
@@ -1282,10 +1421,10 @@ def test_a_fortios_target_refuses_a_health_check_argument(adc_engine):
     assert use.opened == []
 
 
-@pytest.mark.parametrize("name", ["source_address", "source_port", "destination_port", "protocol"])
+@pytest.mark.parametrize("name", ["source_port", "destination_port", "protocol"])
 def test_a_fortiadc_target_refuses_a_tcp_udp_tuple_argument(adc_engine, name):
     use, _ = adc_engine
-    value = "192.0.2.184" if name == "source_address" else 6 if name == "protocol" else 443
+    value = 6 if name == "protocol" else 443
     with pytest.raises(ValueError, match="tuple applies only to a FortiOS target"):
         use(None).fortios_diagnostics(AdcAuth(), "ping", IP, "", 3, 1, 16000, **{name: value})
     assert use.opened == []

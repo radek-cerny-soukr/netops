@@ -1,0 +1,34 @@
+{
+  "platform": "eos",
+  "table": "snmp-traps",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "cEOSLab", "version": "4.36.1F", "date": "2026-12-02", "operations": ["apply", "undo"]}
+  ],
+  "versions": [
+    "4.36.1F"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^snmp-traps$",
+  "protected_keys": [],
+  "attributes": {
+    "traps": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^(enabled|disabled)$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "EOS timed configuration safeguard and a scoped inverse from running-config. snmp-server enable traps / no snmp-server enable traps / default snmp-server enable traps. Arista AVD eos_cli_config_gen templates (github.com/aristanetworks/avd, j2templates/eos/snmp-server.j2)"
+}

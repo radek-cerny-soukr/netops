@@ -1,0 +1,50 @@
+{
+  "platform": "ios",
+  "table": "link-profile",
+  "versions": [
+    "15.9(3)M12",
+    "15.2(20200924:215240)"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^(?:Ethernet|FastEthernet|GigabitEthernet|TwoGigabitEthernet|FiveGigabitEthernet|TenGigabitEthernet|TwentyFiveGigE|FortyGigabitEthernet|HundredGigE)[0-9]{1,2}(?:/[0-9]{1,3}){1,2}$",
+  "protected_keys": [],
+  "attributes": {
+    "speed": {
+      "type": "text",
+      "max_length": 6,
+      "pattern": "^(?:auto|[1-9][0-9]{0,5})$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "duplex": {
+      "type": "text",
+      "max_length": 4,
+      "pattern": "^(?:auto|full|half)$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "mtu": {
+      "type": "integer",
+      "minimum": 64,
+      "maximum": 65535,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Only verified physical Layer 2 access ports are eligible. Admin arms the IOS configuration revert timer before writing and compares a full running configuration against the prediction plus a scoped read using the separate check credential. A failed write or readback leaves the safeguard in charge of verifying the return. Undo restores the previous configured attributes. Live firmware and hardware coverage has yet to be recorded.",
+  "measured": false
+}

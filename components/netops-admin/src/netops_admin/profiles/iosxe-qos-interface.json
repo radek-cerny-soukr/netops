@@ -1,0 +1,33 @@
+{
+  "platform": "iosxe",
+  "table": "qos-interface",
+  "versions": [
+    "17.18.2"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[A-Za-z][A-Za-z-]*[0-9]+(?:/[0-9]+){1,3}$",
+  "table_scoped_key": true,
+  "protected_keys": [],
+  "attributes": {
+    "policy": {
+      "type": "text",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "max_length": 32
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco configuration safeguard and scoped inverse restore the prior running configuration. The write snapshot and check account verify the change.",
+  "measured": false
+}

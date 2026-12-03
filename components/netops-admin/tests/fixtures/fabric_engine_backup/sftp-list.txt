@@ -1,0 +1,2 @@
+sftp> ls -ln /intflash/config.cfg
+-rw-------    ? 0        0            9844 Jan  1 00:00 /intflash/config.cfg

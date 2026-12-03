@@ -149,7 +149,7 @@ def test_no_other_catalogue_query_can_run_execute_log():
     }
     assert executes == {
         "execute ping-options view-settings", "execute traceroute-options view-settings",
-        "execute dhcp lease-list {interface}", "execute dhcp lease-list", "execute sensor detail", *LOG_SEQUENCE,
+        "execute dhcp lease-list {interface}", "execute dhcp lease-list", "execute sensor detail", "execute revision list config", *LOG_SEQUENCE,
     }
 
 

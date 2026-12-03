@@ -17,10 +17,12 @@ from fake_fortios_a3 import ADDRESS6, GROUP6, ROUTE6, FakeFortiOSA3
 from test_fortios_a3_ipv6 import runtime_for as a3_runtime_for  # noqa: F401 (fixture of the A3 simulator)
 from test_fortios_tables_registry import ask, audit_events, runtime_for, ssh_sessions  # noqa: F401 (fixture)
 
-from netops_admin import execute, fortios_tab_admin, fortios_tables, profiles
-from netops_admin.fortios_tab_snmp import SNMP_USER
+from netops_admin import execute, fortios_path_profiles as sdwan, fortios_tab_admin, fortios_tables, profiles
+from netops_admin.fortios_tab_snmp import COMMUNITY, SNMP_USER, SYSINFO
 from netops_admin.fortios_tab_users import GROUP as USER_GROUP, LOCAL
 from netops_admin.fortios_tab_vpn import PHASE1
+from netops_admin.fortios_tab_webfilter import ENTRIES
+from netops_admin.fortios_tab_wifi import WTP, WTP_PROFILE
 from netops_admin.errors import Rejected
 
 SERVICE, OBJECT = "fortios_service_preview_required", "fortios_object_preview_required"
@@ -28,6 +30,16 @@ POLICY = "firewall policy"
 # (table, op) -> (key, changes, endpoint_impact, reason code of a missing hash)
 CASES = {
     (fortios_tab_admin.TABLE, "update"): ("netops-rw", {"ip6-trusted": ["2001:db8:1::/64"]}, None, OBJECT),
+    (fortios_tab_admin.PROFILE_TABLE, "create"): ("hash-admin", {"sysgrp": "read"}, "hash-admin", OBJECT),
+    (fortios_tab_admin.PROFILE_TABLE, "update"): ("hash-admin", {"fwgrp": "read"}, "hash-admin", OBJECT),
+    (fortios_tab_admin.PROFILE_TABLE, "delete"): ("hash-admin", {}, "hash-admin", OBJECT),
+    (fortios_tab_admin.API_TABLE, "create"): (
+        "hash-api", {"accprofile": "hash-admin", "trusted-ipv4": "192.0.2.50"}, "hash-api", OBJECT),
+    (fortios_tab_admin.API_TABLE, "update"): ("hash-api", {"comments": "hash check"}, "hash-api", OBJECT),
+    (fortios_tab_admin.API_TABLE, "delete"): ("hash-api", {}, "hash-api", OBJECT),
+    (WTP, "update"): ("SS000S0S00000004", {"admin": "enable", "name": "ap-test", "wtp-profile": "profile"},
+                      "SS000S0S00000004", OBJECT),
+    (WTP_PROFILE, "update"): ("profile", {"radio-1-vaps": "ssid01"}, "profile", OBJECT),
     (PHASE1, "create"): ("hash-gateway", {"interface": "port2", "ike-version": "2", "remote-gw": "192.0.2.1",
                                         "proposal": "aes256-sha256", "dhgrp": "14", "peertype": "any",
                                         "net-device": "disable", "authmethod": "psk",
@@ -39,6 +51,11 @@ CASES = {
                                          "priv-proto": "aes256", "auth-pwd-ref": "SNMP_AUTH",
                                          "priv-pwd-ref": "SNMP_PRIV"}, None, OBJECT),
     (SNMP_USER, "update"): ("hash-snmp", {"status": "enable"}, None, OBJECT),
+    (SYSINFO, "update"): ("-", {"description": "hash check"}, None, OBJECT),
+    (COMMUNITY, "create"): ("927", {"name-ref": "SNMP_COMMUNITY", "status": "disable"}, None, OBJECT),
+    (COMMUNITY, "update"): ("927", {"status": "disable"}, "927", OBJECT),
+    (ENTRIES, "create"): ("915:1", {"url": "example.org", "type": "simple", "action": "block"}, None, OBJECT),
+    (ENTRIES, "delete"): ("915:1", {}, None, OBJECT),
     (USER_GROUP, "create"): ("hash-users", {"member": ["guest"]}, None, OBJECT),
     (USER_GROUP, "update"): ("hash-users", {"member": ["operator"]}, None, OBJECT),
     (USER_GROUP, "delete"): ("hash-users", {}, None, OBJECT),
@@ -69,6 +86,12 @@ CASES = {
     (ROUTE6, "create"): ("63", {"dst": "2001:db8:a3::/48", "blackhole": "enable", "status": "disable"}, None, OBJECT),
     (ROUTE6, "update"): ("63", {"comment": "changed"}, None, OBJECT),
     (ROUTE6, "delete"): ("63", {}, None, OBJECT),
+    # SD-WAN (E14 r3): the members, the server of a health check and a rule
+    (sdwan.MEMBERS, "create"): ("-:1", {"interface": "port2", "gateway": "192.0.2.1"}, None, OBJECT),
+    (sdwan.MEMBERS, "update"): ("-:1", {"cost": 5}, None, OBJECT),
+    (sdwan.MEMBERS, "delete"): ("-:1", {}, None, OBJECT),
+    (sdwan.HEALTH, "update"): ("-:Default_Gmail", {"server": "gmail.com"}, None, OBJECT),
+    (sdwan.SERVICE, "update"): ("-:1", {"status": "disable"}, None, OBJECT),
 }
 
 
@@ -83,7 +106,8 @@ def shipped():
 def wired(runtime_for, tmp_path):
     runtime = runtime_for(tmp_path, FakeFortiOSA1(syslog=True))
     current = runtime.config.devices["lab"]
-    opt_in = (*current.opt_in, POLICY, fortios_tab_admin.TABLE)
+    opt_in = (*current.opt_in, POLICY, fortios_tab_admin.TABLE, sdwan.MEMBERS, sdwan.HEALTH, sdwan.SERVICE,
+              SYSINFO, COMMUNITY, ENTRIES, fortios_tab_admin.PROFILE_TABLE, fortios_tab_admin.API_TABLE)
     runtime.config = replace(runtime.config, devices={"lab": replace(current, opt_in=opt_in)})
     return runtime
 
@@ -99,13 +123,15 @@ def refused_without_a_session(runtime, tmp_path, request_):
 
 def test_the_cases_cover_every_operation_of_every_shipped_registry_table(shipped):
     registered = set(fortios_tables.all_tables())
-    unshipped = {"system ntp", "system ntp/ntpserver"}
+    # the NTP profiles are test fixtures; system sdwan registers only the parent of the SD-WAN tables
+    unshipped = {"system ntp", "system ntp/ntpserver", "system sdwan"}
     shipped_registry = {table: profile for (platform, table), profile in shipped.items()
                         if platform == "fortios" and table in registered}
     assert registered - shipped_registry.keys() == unshipped
     unmeasured = {table for table, profile in shipped_registry.items() if not profile.measured}
-    assert unmeasured == {"wireless-controller vap"}
-    shipped_registry = {table: profile for table, profile in shipped_registry.items() if table not in unmeasured}
+    assert unmeasured == {"wireless-controller vap", WTP, WTP_PROFILE}
+    # The VAP profile has its own secret lifecycle checks. AP profiles use this registry path.
+    shipped_registry.pop("wireless-controller vap")
     assert set(CASES) == {(table, op) for table, profile in shipped_registry.items() for op in profile.ops}
 
 

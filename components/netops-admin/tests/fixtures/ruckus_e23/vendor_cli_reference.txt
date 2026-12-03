@@ -1,0 +1,961 @@
+===== ConfigureWLANCommandsGUID-B1A5C21A-D020-4E9F-A207-0C7D7C114D191en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/ConfigureWLANCommandsGUID-B1A5C21A-D020-4E9F-A207-0C7D7C114D191en-US
+
+Configure WLAN Settings Commands
+Use the 
+config-wlan
+ commands to configure the WLAN settings, including the WLAN’s description, SSID,
+ and its security settings. To run these commands, you must first enter the 
+config-wlan
+ context.
+In this section:
+wlan
+abort
+end
+exit
+quit
+description
+called-station-id-type
+ssid
+beacon-interval
+wlan-bind
+mgmt-tx-rate
+name
+type
+open
+zero-it-activation
+Configure Dynamic PSK Commands
+mac none
+mac owe
+dot1x
+bgscan
+client-isolation
+allowlist
+load-balancing
+band-balancing
+send-eap-failure
+pap-authenticator
+nasid-type
+priority low
+priority high
+web-auth
+grace-period
+acct-server
+inactivity-timeout
+web-auth-timeout
+vlan
+dynamic-vlan
+mcast-filter
+hide-ssid
+ofdm-only
+admission-control
+transient-client-management
+min-client-rssi
+bss-minrate
+dtim-period
+directed-threshold
+smart-roam
+force-dhcp
+sta-info-extraction
+max-clients
+802dot11d
+arc
+apply-arc-policy
+wifi-calling
+url-filtering
+sae-anti-clogging-threshold
+roaming-acct-interim-update
+rate-limit
+acl
+To configure an L2 MAC/L3/L4/IP ACL with the specified name, use the following command:
+mac-addr-format
+qos classification
+disable-dgaf
+proxy-arp
+80211w-pmf
+ignor-unauth-stats
+ft-roaming
+rrm-neigh-report
+https-redirection
+client-flow-log
+client-connect-log
+bypasscna
+show
+wifi6
+service
+guess-friendly-key
+tunnel-mode
+smart-roam
+Parent topic:
+Configuring Master Settings
+
+===== band-balancingGUID-1B811251-349F-48BE-A566-E448A7D3E2C01en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/band-balancingGUID-1B811251-349F-48BE-A566-E448A7D3E2C01en-US
+
+band-balancing
+To enable band balancing for this WLAN, use the following command:
+band-balancing
+Defaults
+Enabled.
+Example
+ruckus(config-wlan)# band-balancing
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)#
+In this section:
+no band-balancing
+Parent topic:
+Configure WLAN Settings Commands
+
+===== noband-balancingGUID-E8E23D38-9D4F-4F97-9917-174DDB98CEB11en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/noband-balancingGUID-E8E23D38-9D4F-4F97-9917-174DDB98CEB11en-US
+
+no band-balancing
+To disable band balancing for this WLAN, use the following command:
+no band-balancing
+Parent topic:
+band-balancing
+
+===== load-balancingGUID-5F0968D9-F1B6-4A2A-BFD6-4D26EC2682D21en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/load-balancingGUID-5F0968D9-F1B6-4A2A-BFD6-4D26EC2682D21en-US
+
+load-balancing
+To enable load balancing for this WLAN, use the following command:
+load-balancing
+Defaults
+Disabled
+Example
+ruckus(config-wlan)# load-balancing
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)#
+In this section:
+no load-balancing
+Parent topic:
+Configure WLAN Settings Commands
+
+===== noload-balancingGUID-D10DCA0F-4066-415A-88F5-F9C28C64F3521en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/noload-balancingGUID-D10DCA0F-4066-415A-88F5-F9C28C64F3521en-US
+
+no load-balancing
+To disable load balancing for this WLAN, use the following command:
+no load-balancing
+Example
+ruckus(config-wlan)# no load-balancing
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)#
+Parent topic:
+load-balancing
+
+===== bss-minrateGUID-CCFE31AF-2A6F-4F7B-8879-18ECBFD5F3C21en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/bss-minrateGUID-CCFE31AF-2A6F-4F7B-8879-18ECBFD5F3C21en-US
+
+bss-minrate
+To set the minimum BSS transmission rate of the WLAN (in Mbps), use the following
+ command:
+bss-minrate 
+NUMBER
+Syntax Description
+bss-minrate
+Set the minimum BSS transmission rate in Mbps.
+NUMBER
+Minimum BSS transmission rate
+Defaults
+None.
+Example
+ruckus(config-wlan)# bss-minrate 2
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)#
+In this section:
+no bss-minrate
+Parent topic:
+Configure WLAN Settings Commands
+
+===== nobss-minrateGUID-E39D7B8F-E7A6-4BE2-AD77-9375CD3F14EE1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/nobss-minrateGUID-E39D7B8F-E7A6-4BE2-AD77-9375CD3F14EE1en-US
+
+no bss-minrate
+To disable the minimum BSS transmission rate for the WLAN, use the following command:
+no bss-minrate
+Parent topic:
+bss-minrate
+
+===== ofdm-onlyGUID-7A8C8180-3490-4A6B-A665-C69E94BBA74A1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/ofdm-onlyGUID-7A8C8180-3490-4A6B-A665-C69E94BBA74A1en-US
+
+ofdm-only
+To enable support of OFDM rates only, use the following command:
+ofdm-only
+In this section:
+no ofdm-only
+Parent topic:
+Configure WLAN Settings Commands
+
+===== noofdm-onlyGUID-961DC676-43F0-4699-A81A-6268A60FECDC1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/noofdm-onlyGUID-961DC676-43F0-4699-A81A-6268A60FECDC1en-US
+
+no ofdm-only
+To disable OFDM only rates, use the following command:
+no ofdm-only
+Parent topic:
+ofdm-only
+
+===== directed-thresholdGUID-AAA7A8DB-62A8-4A9D-B503-3F6F0531A2431en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/directed-thresholdGUID-AAA7A8DB-62A8-4A9D-B503-3F6F0531A2431en-US
+
+directed-threshold
+To set the Directed MC/BC threshold of the WLAN (0-128), use the following command:
+directed-threshold 
+NUMBER
+Syntax Description
+directed-threshold
+Set the Directed MC/BC threshold of the WLAN.
+NUMBER
+Directed threshold (0-128)
+Defaults
+5
+Example
+ruckus(config-wlan)# directed-threshold 5
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)#
+In this section:
+no directed-threshold
+Parent topic:
+Configure WLAN Settings Commands
+
+===== nodirected-thresholdGUID-ADC8E78E-2222-420C-969B-5151F63322021en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/nodirected-thresholdGUID-ADC8E78E-2222-420C-969B-5151F63322021en-US
+
+no directed-threshold
+To set the Directed MC/BC threshold of the WLAN to 5 (default), use the following
+ command:
+no directed-threshold
+Syntax Description
+no directed-threshold
+Sets the Directed Multicast/Broadcast threshold to 5. 
+Defaults
+5
+Example
+ruckus(config-wlan)# no directed-threshold
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)#
+Parent topic:
+directed-threshold
+
+===== Radio2.45GHzCommandsGUID-4EEDEFB0-5EE1-4AB1-A37B-E26B78C843CB1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/Radio2.45GHzCommandsGUID-4EEDEFB0-5EE1-4AB1-A37B-E26B78C843CB1en-US
+
+Radio 2.4/5 GHz Commands
+Use the radio 2.4 or radio 5 commands to configure the 2.4/5 GHz radios on all APs
+ within an AP group.
+In this section:
+radio
+radio 2.4 channel auto
+radio 2.4 channel number <NUMBER>
+radio 2.4 channelization auto
+radio 2.4 channelization number <NUMBER>
+radio 2.4 auto-channel-selection four-channel
+radio 2.4 auto-channel-selection three-channel
+radio 2.4 tx-power Auto
+radio 2.4 tx-power Full
+radio 2.4 tx-power 1/2
+radio 2.4 tx-power 1/4
+radio 2.4 tx-power 1/8
+radio 2.4 tx-power Min
+radio 2.4 tx-power Num
+radio 2.4 11n-only Auto
+radio 2.4 11n-only N-only
+radio 2.4 wlan-group <WORD>
+radio 2.4 admission-control <VALUE>
+radio 2.4 prot-mode
+radio 2.4 wlan-service [enable | disable]
+radio 2.4 channel-range <NUMBER-LIST>
+radio 5 indoor channel auto
+radio 5 indoor channel number <NUMBER>
+radio 5 indoor channel-range <NUMBER-LIST>
+radio 5 outdoor channel auto
+radio 5 outdoor channel number <NUMBER>
+radio 5 outdoor channel-range <NUMBER-LIST>
+radio 5 channel auto
+radio 5 channel number <NUMBER>
+radio 5 channelization auto
+radio 5 channelization number <NUMBER>
+radio 5 tx-power Auto
+radio 5 tx-power Full
+radio 5 tx-power 1/2
+radio 5 tx-power 1/4
+radio 5 tx-power 1/8
+radio 5 tx-power Min
+radio 5 tx-power Num
+radio 5 11n-only Auto
+radio 5 11n-only N-only
+radio 5 wlan-group <WORD>
+radio 5 admission-control <VALUE>
+radio 5 wlan-service [enable | disable]
+no radio 2.4 channelization-override
+no radio 2.4 channel-range-override
+no radio 2.4 channel-override
+no radio 2.4 tx-power-override
+no radio 2.4 11n-only-override
+no radio 2.4 wlan-group-override
+no radio 2.4 admission-control
+no radio 2.4 admission-control-override
+no radio 2.4 prot-mode-override
+Disables the override of the 2.4GHz Protection Mode settings.
+no radio 2.4 wlan-service-override
+no radio 5 indoor channel-range-override
+no radio 5 indoor channel-override
+no radio 5 outdoor channel-range-override
+no radio 5 outdoor channel-override
+no radio 5 channelization-override
+no radio 5 tx-power-override
+no radio 5 11n-only-override
+no radio 5 wlan-group-override
+no radio 5 admission-control
+no radio 5 admission-control-override
+no radio 5 wlan-service-override
+Parent topic:
+Configure AP Group Commands
+
+===== ConfigureAdminCommandsGUID-A567835B-506C-4273-8E32-753D2EBAB31A1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/ConfigureAdminCommandsGUID-A567835B-506C-4273-8E32-753D2EBAB31A1en-US
+
+Configure Admin Commands
+Use the admin commands to enter the 
+config-admin 
+ context to set the admin user name, password and admin authentication server settings.
+In this section:
+admin
+name
+name password
+show
+Parent topic:
+Configuring Master Settings
+
+===== showGUID-E214D9FD-0D7E-4E55-A471-2B5F6646A1441en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/showGUID-E214D9FD-0D7E-4E55-A471-2B5F6646A1441en-US
+
+show
+To view the current admin login and authentication settings, use the following command:
+show 
+Example
+ruckus(config-admin)# show
+Administrator Name/Password:
+ Name= admin
+ Password= ********
+ Authenticate:
+ Mode= Authenticate using the admin name and password
+ruckus(config-admin)#
+Parent topic:
+Configure Admin Commands
+
+===== ConfigureUserCommandsGUID-2A031E48-7076-4B36-981B-99C456D2647A1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/ConfigureUserCommandsGUID-2A031E48-7076-4B36-981B-99C456D2647A1en-US
+
+Configure User Commands
+Use the user commands to configure a user’s name, password, and role. To run these
+ commands, you must first enter the 
+config-user
+ context.
+In this section:
+user
+no user
+abort
+end
+exit
+quit
+user-name
+full-name
+password
+role
+show
+Parent topic:
+Configuring Master Settings
+
+===== userGUID-72BEAB61-ADBB-465E-80A7-90B2658B2A332en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/userGUID-72BEAB61-ADBB-465E-80A7-90B2658B2A332en-US
+
+user
+To create a user or modify an existing user and enter the config-user context, use
+ the following command:
+user 
+WORD
+Syntax Description
+user
+Create or modify a user entry
+WORD
+Name of the user
+Defaults
+None.
+Example
+ruckus(config)# user johndoe1
+The User entry 'johndoe1' has been created.
+ruckus(config-user)#
+Parent topic:
+Configure User Commands
+
+===== aaaGUID-88DDEE51-2E5C-4B03-B2AB-8BA45EA0C3C52en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/aaaGUID-88DDEE51-2E5C-4B03-B2AB-8BA45EA0C3C52en-US
+
+aaa
+Use the following command to configure an AAA server entry and enter the config-aaa
+ context: 
+aaa 
+WORD
+Syntax Description
+abort
+Exits the config-aaa context without saving changes. 
+end
+Saves changes, and then exits the config-aaa context. 
+exit
+Saves changes, and then exits the config-aaa context. 
+quit
+Exits the config-aaa context without saving changes. 
+name 
+WORD
+Sets the AAA server name. 
+show
+Displays a list of available AAA servers. 
+CaseSensitive
+Sets the ‘CaseSentitive’ value of AD/LDAP server to ‘enabled’. 
+type
+Sets the type of AAA server. 
+type ad
+Sets the AAA server type to 'Active Directory'. 
+type ldap
+Sets the AAA server type to 'LDAP'. 
+type ad-802.1x
+Sets the AAA server type to 'Active Directory For 802.1x '. 
+type radius-auth
+Sets the AAA server type to 'RADIUS'. 
+type tacplus-auth
+Sets the AAA server type to 'TACPLUS'. 
+type radius-acct
+Sets the AAA server type to 'RADIUS Accounting'. 
+radius-encryption
+Sets the AAA server encryption type. 
+radius-encryption tls
+Sets the AAA server encryption type to 'TLS'. 
+auth-method pap
+Sets the authentication method to PAP. 
+auth-method chap
+Sets the authentication method to CHAP. 
+ip-addr 
+IP-ADDR
+Sets the AAA server's IP/IPv6 address. 
+port 
+PORT-NUM
+Sets the AAA server's port. 
+tacplus-service 
+WORD
+Sets TACPLUS service name with length (1-64 bytes). 
+domain-name 
+WORD
+Sets the windows/base domain name. 
+domainServer-deviceName
+WORD
+Sets the domain server device name.
+no radius-encryption
+Disables the AAA server encryption. 
+no ad-global-catalog
+Disables global catalog support. 
+no grp-search
+Disables group attribute lookup support. 
+no encryption-TLS
+Disable the TLS Encryption 
+no backup
+Disables the backup function. 
+ad-global-catalog
+Enables global catalog support. 
+grp-search
+Enables group attribute lookup support. 
+admin-dn 
+WORD
+Sets the admin domain name. 
+admin-password 
+WORD
+Sets the admin password. 
+key-attribute 
+WORD
+Sets the LDAP key attribute. 
+search-filter 
+WORD
+Sets the LDAP search filter. 
+radius-secret 
+WORD
+Sets the AAA server's shared secret. 
+tacplus-secret 
+WORD
+Sets the TACPLUS server's shared secret. 
+encryption-TLS
+Enables the TLS Encryption 
+backup
+Enables the backup function. 
+backup-ip-addr 
+IP-ADDR
+Sets the backup AAA server's IP/IPv6 address. 
+backup-port 
+PORT-NUM
+Sets the backup AAA server's port. 
+backup-radius-secret 
+WORD
+Sets the backup AAA server's shared secret. 
+request-timeout 
+NUMBER
+Sets the failover request timeout (2~20 seconds). 
+retry-count 
+NUMBER
+Sets the failover retry count (2~10 times). 
+consecutive-drop-packet 
+NUMBER
+Sets the number of consecutive dropped packet (range:1~10 , default is 1). 
+reconnect-primary-interval 
+NUMBER
+Sets the failover re-connect to primary interval (1~86400 minutes). 
+Example
+ruckus(config)# aaa activedir
+The AAA server 'activedir' has been created. To save the AAA server, type 'end' or 'exit'.
+ruckus(config-aaa)# type ad
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-aaa)# ip-addr 192.0.2.40
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-aaa)# show
+AAA:
+ ID:
+ :
+ Name= activedir
+ Type= Active Directory
+ IP Address= 192.0.2.40
+ Port= 389
+ Windows Domain Name=
+ Global Catalog= Disabled
+ Admin DN=
+ Admin Password=
+ Group Search= Enabled
+ encryption-TLS = Disabled
+ruckus(config-aaa)# end
+The AAA server 'activedir' has been updated and saved.
+Your changes have been saved.
+ruckus(config)#
+Parent topic:
+Configure AAA Server Commands
+
+===== systemGUID-85925F2F-1A63-4FDF-A83E-E2D809E974671en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/systemGUID-85925F2F-1A63-4FDF-A83E-E2D809E974671en-US
+
+system
+To enter the config-sys context and configure system settings, use the following command:
+system
+Example
+ruckus(config)# system
+ruckus(config-sys)#
+Parent topic:
+Configure System Commands
+
+===== SNMPv2CommandsGUID-4F64390F-0BEE-4471-9B16-DBF96F4B889A1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/SNMPv2CommandsGUID-4F64390F-0BEE-4471-9B16-DBF96F4B889A1en-US
+
+SNMPv2 Commands
+Use the following commands to configure SNMPv2 settings. To use these commands, you
+ must first enter the 
+config-sys-snmpv2
+ context. 
+In this section:
+snmpv2
+contact
+location
+ro-community
+rw-community
+show
+snmpv2-ap
+no snmpv2-ap
+Parent topic:
+Configure System Commands
+
+===== snmpv2GUID-6DF4DFA7-77A2-4ED4-9B89-0466A9C0DC111en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/snmpv2GUID-6DF4DFA7-77A2-4ED4-9B89-0466A9C0DC111en-US
+
+snmpv2
+To configure the SNMPv2 settings, use the following command:
+snmpv2
+Executing this command enters the config-sys-snmpv2 context.
+Syntax Description
+snmpv2
+Configure the SNMPv2 settings
+abort
+Exits the config-sys-snmpv2 context without saving changes.
+end
+Saves changes, and then exits the config-sys-snmpv2 context.
+exit
+Saves changes, and then exits the config-sys-snmpv2 context.
+quit
+Exits the config-sys-snmpv2 context without saving changes.
+no access-v3
+Disables special MIB node for customer's kt.
+access-v3
+Enables special MIB node for customer's kt.
+contact 
+WORD
+Enables SNMPV2 agent and sets the system contact.
+location 
+WORD
+Enables SNMPV2 agent and sets the system location.
+ro-community 
+WORD
+Enables SNMPV2 agent and sets the RO community name.
+rw-community 
+WORD
+Enables SNMPV2 agent and sets the RW community name.
+show
+Displays SNMPV2 agent and SNMP trap settings.
+Defaults
+SNMP Agent:
+ Status= Enabled
+ Contact= https://support.example.com/contact
+ Location= site-location01
+ RO Community= public
+ RW Community= private
+SNMP Trap:
+ Format= Version2
+ Status= Disabled
+Support-access-V3:
+ Status= Disabled
+Example
+ruckus(config-sys)# snmpv2
+ruckus(config-sys-snmpv2)#
+Parent topic:
+SNMPv2 Commands
+
+===== nosnmpv2GUID-52D2C2F5-A916-496D-8A57-268B4D1E42341en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/nosnmpv2GUID-52D2C2F5-A916-496D-8A57-268B4D1E42341en-US
+
+no snmpv2
+To disable the SNMPv2 agent, use the following command:
+no snmpv2
+Syntax Description
+no snmpv2
+Disables the SNMPv2 agent
+Example
+ruckus(config-sys)# no snmpv2
+The SNMP v2 agent settings have been updated.
+Parent topic:
+snmp-trap
+
+===== showGUID-DF1E8CFD-E15C-4BB9-84D4-6B82D753EC541en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/showGUID-DF1E8CFD-E15C-4BB9-84D4-6B82D753EC541en-US
+
+show
+To display SNMPv2 agent and SNMP trap settings, use the show command. 
+Example
+ruckus(config-sys-snmpv2)# show
+SNMP Agent:
+ Status= Enabled
+ Contact= https://support.example.com/contact
+ Location= site-location01
+ RO Community= public
+ RW Community= private
+SNMP Trap:
+ Format= Version2
+ Status= Disabled
+Support-access-V3:
+ Status= Disabled
+Parent topic:
+SNMPv2 Commands
+
+===== snmpv2-trapGUID-10C20F4D-F56B-4CAD-B52A-221AAF38267A1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/snmpv2-trapGUID-10C20F4D-F56B-4CAD-B52A-221AAF38267A1en-US
+
+snmpv2-trap
+To enable the SNMPv2 trap and set the IP address of the trap server,
+ use the following command:
+snmpv2-trap 
+NUMBER
+IP/IPv6-ADDR
+Syntax Description
+snmpv2-trap 
+Enable the SNMPv2 trap and set the trap server’s IP address
+NUMBER
+Assign the trap receiver ID (1-4)
+IP/IPv6-ADDR
+Set the trap receiver IP address
+Defaults
+None
+Example
+ruckus(config-sys)# snmpv2-trap 1 192.0.2.22
+The SNMP trap settings have been updated.
+Parent topic:
+SNMPv3 Commands
+
+===== SNMPv3CommandsGUID-16343338-891F-4479-AA00-7524579FD03C1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/SNMPv3CommandsGUID-16343338-891F-4479-AA00-7524579FD03C1en-US
+
+SNMPv3 Commands
+Use the following commands to configure SNMPv3 settings. To use these commands, you
+ must first enter the 
+config-sys-snmpv3
+ context.
+In this section:
+snmpv3
+snmp-trap-format
+snmpv2-trap
+snmpv3-trap
+no snmp-trap-ap
+Parent topic:
+Configure System Commands
+
+===== snmpv3GUID-1F85CDBD-EBEF-41D4-8D2E-BF0A036AF2A51en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/snmpv3GUID-1F85CDBD-EBEF-41D4-8D2E-BF0A036AF2A51en-US
+
+snmpv3
+To configure the SNMPv3 settings, use the following command: 
+snmpv3
+Executing this command enters the config-sys-snmpv3 context. 
+Syntax Description
+snmpv3
+Configure the SNMPv3 settings 
+abort
+Exits the config-sys-snmpv3 context without saving changes. 
+end
+Saves changes, and then exits the config-sys-snmpv3 context. 
+exit
+Saves changes, and then exits the config-sys-snmpv3 context. 
+quit
+Exits the config-sys-snmpv3 context without saving changes. 
+ro-user 
+WORD
+Contains commands that can be executed from within the context. 
+ro-user 
+WORD
+ MD5 
+WORD
+Contains commands that can be executed from within the context. 
+ro-user 
+WORD
+ MD5 
+WORD
+ DES 
+WORD
+Sets the privacy phrase of DES for SNMPV3. 
+ro-user 
+WORD
+ MD5 
+WORD
+ AES 
+WORD
+Sets the privacy phrase of AES for SNMPV3. 
+ro-user 
+WORD
+ MD5 
+WORD
+ None
+Sets the privacy to None for SNMPV3. 
+ro-user 
+WORD
+ SHA 
+WORD
+Contains commands that can be executed from within the context. 
+ro-user 
+WORD
+ SHA 
+WORD
+ DES 
+WORD
+Sets the privacy phrase of DES for SNMPV3. 
+ro-user 
+WORD
+ SHA 
+WORD
+ AES 
+WORD
+Sets the privacy phrase of AES for SNMPV3. 
+ro-user 
+WORD
+ SHA 
+WORD
+; None
+Sets the privacy to None for SNMPV3. 
+rw-user 
+WORD
+Contains commands that can be executed from within the context. 
+rw-user 
+WORD
+ MD5 
+WORD
+Contains commands that can be executed from within the context. 
+rw-user 
+WORD
+ MD5 
+WORD
+ DES 
+WORD
+Sets the privacy phrase of DES for SNMPV3. 
+rw-user 
+WORD
+ MD5 
+WORD
+ AES 
+WORD
+Sets the privacy phrase of AES for SNMPV3. 
+rw-user 
+WORD
+ MD5 
+WORD
+ None
+Sets the privacy to None for SNMPV3. 
+rw-user 
+WORD
+ SHA 
+WORD
+Contains commands that can be executed from within the context. 
+rw-user 
+WORD
+ SHA 
+WORD
+ DES 
+WORD
+Sets the privacy phrase of DES for SNMPV3. 
+rw-user 
+WORD
+ SHA 
+WORD
+ AES 
+WORD
+Sets the privacy phrase of AES for SNMPV3. 
+rw-user 
+WORD
+ SHA 
+WORD
+ None
+Sets the privacy to None for SNMPV3. 
+show
+Displays SNMPV3 agent and SNMP trap settings. 
+Defaults
+SNMPV3 Agent: 
+ Status= Disabled 
+ Ro: 
+ User= 
+ Authentication Type= MD5 
+ Authentication Pass Phrase= 
+ Privacy Type= DES 
+ Privacy Phrase= 
+ Rw: 
+ User= 
+ Authentication Type= MD5 
+ Authentication Pass Phrase= 
+ Privacy Type= DES 
+ Privacy Phrase= 
+SNMP Trap: 
+ Format= Version3 
+ Status= Disabled 
+Parent topic:
+SNMPv3 Commands
+
+===== GeneralDebugCommandsGUID-E8F5D2C8-03DA-4AA0-89B6-0FCB40AF007E2en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/GeneralDebugCommandsGUID-E8F5D2C8-03DA-4AA0-89B6-0FCB40AF007E2en-US
+
+General Debug Commands
+The following section describes general debug commands can be executed from within
+ the debug context. 
+In this section:
+help
+list-all
+history
+quit
+apfw_upgrade
+restore
+To restore the controller's configuration, use the following command: 
+delete-station
+restart-ap
+show
+To display parameters within the debug context, use the following command: 
+save_debug_info
+remote_ap_cli
+save-config
+emfd-malloc-stats
+ save-config-as-default 
+speedflex
+support-tls
+To configure the supported versions of TLS (ver. 1.0 or 1.1), use the following command:
+ssh-icx
+To configure the ICX CLI through the
+ Unleashed CLI, use the following command: 
+set-technical-support-wlan-mode
+To configure the technical support WLAN
+ deploy policy through the Unleashed CLI, use the following command: 
+security
+To configure the security settings through
+ the Unleashed CLI, use the following command: 
+Parent topic:
+Using Debug Commands
+
+===== restoreGUID-CFDBF9E6-96BB-4E66-9B32-54A8A7BDB99E1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/restoreGUID-CFDBF9E6-96BB-4E66-9B32-54A8A7BDB99E1en-US
+
+restore
+To restore the controller's configuration, use the following command: 
+Syntax
+restore
+[
+all
+|
+failover
+|
+policy
+]
+<IP-ADDR>
+<FILE-NAME>
+Parameters
+restore
+Restore controller's configuration. 
+all
+Restore everything. 
+failover
+Restore everything, except system name and IP address settings. 
+policy
+Restore only WLAN settings, access control list, roles, and users. 
+policy
+Restore only WLAN settings, access control list, roles, and users. 
+<IP-ADDR>
+The IP address of the location of the backup file. 
+<FILE-NAME>
+The file name of the backup file. 
+Examples
+ruckus(debug)# restore all 192.0.2.9 backup.txt
+ ** Checking if memory is sufficient**
+ ** Downloading backup file **
+ ** Verifying the backup file **
+Invalid backup file
+ruckus(debug)#
+Parent topic:
+General Debug Commands
+
+===== rebootGUID-44566818-D29A-4520-B867-9DCBFA8FA3531en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/rebootGUID-44566818-D29A-4520-B867-9DCBFA8FA3531en-US
+
+reboot
+To reboot the controller, use the following command: 
+reboot
+Example
+ruckus# reboot
+ruckus#
+Parent topic:
+Top-Level Commands
+
+===== restart-apGUID-4C10C927-5F70-4119-83F1-35B04278660A1en-US.txt =====
+URL: https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/restart-apGUID-4C10C927-5F70-4119-83F1-35B04278660A1en-US
+
+restart-ap
+To restart the device with the specified MAC address, use the restart ap command.
+restart-ap 
+MAC
+Syntax Description
+restart-ap
+Restart the device with the specified MAC address
+MAC
+The MAC address of the device to be restarted
+Defaults
+None.
+Example
+ruckus# debug
+ruckus(debug)# restart-ap 00:00:5e:00:53:01
+The command was executed successfully.
+Parent topic:
+General Debug Commands

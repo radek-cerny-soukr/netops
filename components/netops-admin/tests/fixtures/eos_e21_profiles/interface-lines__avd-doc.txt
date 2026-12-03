@@ -1,0 +1,6 @@
+storm-control broadcast level 10
+storm-control multicast level pps 5000
+qos trust dscp
+qos cos 3
+poe priority high
+poe limit 30.00 watts

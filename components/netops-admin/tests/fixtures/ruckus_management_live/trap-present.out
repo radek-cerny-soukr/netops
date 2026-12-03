@@ -1,0 +1,6 @@
+SNMP Trap:
+  Format= Version2
+  Status= Enabled
+  1:
+    Trap Server IP/IPV6 Address=  192.0.2.66
+    Trap Server community= <redacted>

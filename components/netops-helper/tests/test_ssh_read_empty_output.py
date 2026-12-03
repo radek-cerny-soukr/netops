@@ -14,6 +14,7 @@ ADC_PROMPT = b"FortiADC-VM # "
 SLB = "diagnose server-load-balance slb_load"
 INVENTORY = {"vrfs": ("default",), "interfaces": ("port1", "Vlan10", "Ethernet2", "irb.20", "GigabitEthernet1/0", "Ethernet0/1"), "config_access": ("read",),
              "vlans": ("default",), "adc_virtual_servers": ("VS_APP_HTTP",), "routing_instances": ("junos-routing",), "addresses": ("192.0.2.1",),
+             "lookup_prefixes": ("192.0.2.0/24", "2001:db8:1::/64"),
              "ipsec_tunnels": ("netops-ipsec",)}
 LEGAL_EMPTY = {
     # ROUTER-DIAGNOSTICS: these four commands returned blank successful replies on IOSv and IOL XE.
@@ -32,6 +33,14 @@ LEGAL_EMPTY = {
     ("fortinet", "local_stp_ports"): {},
     ("fortinet", "dhcp_leases_all"): {},
     ("fortinet", "ike_gateway_detail"): {"tunnel": "netops-ipsec"},
+    ("fortinet", "lldp_details"): {},
+    ("fortinet", "bgp_prefix_paths"): {"prefix": "192.0.2.0/24"},
+    ("fortinet", "ipv6_bgp_prefix_paths"): {"prefix": "2001:db8:1::/64"},
+    **{(profile, name): {} for profile in ("cisco_ios", "cisco_xe", "cisco_nxos") for name in (
+        "eigrp_neighbors", "eigrp_topology", "igmp_groups", "igmp_snooping_groups", "igmp_snooping_querier",
+        "span_sessions",
+    )},
+    ("cisco_ios", "dot11_associations"): {},
     ("cisco_nxos", "log_messages"): {},
     ("cisco_nxos", "log_history"): {"count": "40"},
     ("cisco_nxos", "ntp_associations"): {},
@@ -134,6 +143,7 @@ LEGAL_EMPTY = {
     ("arista_eos", 'vrrp_vrf'): {'vrf': 'default'},
     ("arista_eos", 'bfd_peers'): {},
     ("arista_eos", 'bfd_peers_vrf'): {'vrf': 'default'},
+    ("arista_eos", "supervisor_file_replication"): {},
     ("arista_eos", 'interface_queue_counters'): {'interface': 'Ethernet2'},
     ("arista_eos", 'ipv4_access_lists_summary'): {},
     ("arista_eos", 'ipv6_access_lists_summary'): {},
@@ -155,6 +165,7 @@ LEGAL_EMPTY = {
     ("fortiadc", "dos_conn_limit"): {"virtual_server": "VS_APP_HTTP"},
     ("fortiadc", "dos_req_limit"): {"virtual_server": "VS_APP_HTTP"},
     ("fortiadc", "traffic_group_status"): {},
+    ("fortiadc", "traffic_group_detail"): {},
     ("fortinet", "crash_log"): {},
     ("fortinet", "config_error_log"): {},
     # JUNOS-ROUTING: empty Junos protocol/instance answers measured on vJunos-switch 26.2R1.7.
@@ -183,7 +194,7 @@ LEGAL_EMPTY = {
     ('juniper_junos_els', 'interface_firewall_filter'): {'interface': 'irb.20'},
     **{(profile, query): {} for profile in ("juniper_junos", "juniper_junos_els") for query in (
         "dhcp_server_bindings", "dhcp_relay_bindings", "dns_resolvers", "syslog_status",
-        "authentication_order", "radius_servers", "tacacs_servers",
+        "authentication_order", "radius_servers", "tacacs_servers", "mclag_iccp", "mclag_interfaces",
     )},
 }
 TRAFFIC_GROUP = "get system traffic-group-status brief"
@@ -233,8 +244,39 @@ def test_whitespace_only_output_is_an_empty_failure(wire, monkeypatch, platform,
     assert engine._SSH_PAGE_CACHE == {}
 
 
+@pytest.mark.parametrize(("platform", "query", "rc"), [
+    ("extreme_exos", "stacking_detail", 250),
+    ("cisco_ios", "clock", 2),
+    ("cisco_xe", "clock", 2),
+    ("cisco_nxos", "clock", 2),
+    ("fortinet", "system_status", 2),
+    ("fortiadc", "slb_load", 2),
+])
+def test_nonzero_blank_result_is_a_device_error(wire, monkeypatch, platform, query, rc):
+    assert not READ_QUERIES[platform][query].empty_allowed
+    calls = _fake_read(monkeypatch, "", rc)
+    answer = _read(platform, query)
+    assert calls and not answer["ok"] and answer["rc"] == rc, answer
+    assert answer["error_code"] == "device_cli_error", answer
+    assert answer.get("status") != "empty"
+    assert engine._SSH_PAGE_CACHE == {}
+
+
 def test_empty_code_is_a_triage_missing_reason():
     assert "empty" in triage_slb.MISSING_REASONS
+
+
+FABRIC_EMPTY_TABLES = frozenset((
+    "arp", "arp_vrf", "bgp_networks", "bgp_networks_vrf", "bgp_summary", "bgp_summary_vrf",
+    "ip_interfaces", "ip_interfaces_vrf", "ipv6_interfaces", "ipv6_routes", "ipv6_routes_vrf", "isid",
+    "isid_config", "isid_discovery", "isid_elan", "isid_mac_table", "isid_vlan", "isis_neighbors",
+    "isis_spbm_fib", "isis_spbm_multicast_fib", "lacp_actor", "lacp_actor_port", "lacp_partner",
+    "lacp_partner_port", "lacp_statistics", "lag", "lldp_neighbors", "lldp_neighbors_port", "mac_table",
+    "mac_table_backbone", "mac_table_backbone_vlan", "mac_table_remote", "optics_basic",
+    "optics_detail", "optics_temperature", "optics_voltage", "ospf_neighbors", "ospf_neighbors_vrf",
+    "ospfv3_neighbors", "ospfv3_neighbors_vrf", "route_table", "route_table_vrf", "syslog_host", "vist",
+    "vist_statistics", "vlan_advanced", "vlan_members", "vlan_summary",
+))
 
 
 def test_only_catalogue_documented_queries_allow_empty_output():
@@ -243,7 +285,9 @@ def test_only_catalogue_documented_queries_allow_empty_output():
     # The public log history tests have a real buffer, device clock and a
     # filter that can legitimately return zero rows.
     log_history_profiles = ("cisco_ios", "cisco_xe", "extreme_exos", "juniper_junos", "juniper_junos_els")
-    assert allowed == set(LEGAL_EMPTY) | {(profile, "log_history") for profile in log_history_profiles}
+    allowed_legacy = {(platform, name) for platform, name in allowed if platform != "fabric_engine"}
+    assert allowed_legacy == set(LEGAL_EMPTY) | {(profile, "log_history") for profile in log_history_profiles}
+    assert {name for platform, name in allowed if platform == "fabric_engine"} == FABRIC_EMPTY_TABLES
     cisco_notes = (Path(__file__).resolve().parents[1]
                    / "docs/vendor-cli-references/cisco.md").read_text()
     empty_table = cisco_notes.split("#### Valid empty management output\n", 1)[1].split("\n## ", 1)[0]
@@ -259,7 +303,8 @@ def test_catalogue_legal_empty_output_stays_success(wire, monkeypatch, platform,
     _fake_read(monkeypatch, output)
     answer = _read(platform, query, LEGAL_EMPTY[(platform, query)])
     assert answer["ok"] is True and answer["complete"] is True, answer
-    assert answer["untrusted_device_output"] == output and "error_code" not in answer
+    expected_output = "" if (platform, query) == ("fortinet", "lldp_details") else output
+    assert answer["untrusted_device_output"] == expected_output and "error_code" not in answer
 
 
 @pytest.mark.parametrize("diagnostic", [b"", b"Unexpected device diagnostic\n", b"Command authorization failed.\n"])

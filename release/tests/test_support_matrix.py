@@ -17,7 +17,7 @@ def categories(findings):
     return sorted({category for category, _ in findings})
 
 
-ACCEPTED_RELEASE = "1.0.14"
+ACCEPTED_RELEASE = "1.0.15"
 
 
 class SupportMatrixTest(unittest.TestCase):
@@ -46,8 +46,8 @@ class SupportMatrixTest(unittest.TestCase):
         text = readme.read_text(encoding="utf-8")
         tested = sm.section(text, "Tested MCP clients")[0]
         acceptance = ("#### Tested MCP clients\n\n"
-                      "**NetOps 1.0.14:** Codex CLI 0.172.0 and Claude Code 2.1.332 passed.\n"
-                      "Codex CLI 0.172.0 and Claude Code 2.1.331 passed for NetOps 1.0.13.\n\n")
+                      "**NetOps 1.0.15:** Codex CLI 0.172.0 and Claude Code 2.1.333 passed.\n"
+                      "Codex CLI 0.172.0 and Claude Code 2.1.332 passed for NetOps 1.0.14.\n\n")
         readme.write_text(text.replace(tested, acceptance, 1), encoding="utf-8")
         for name in ("netops-helper", "netops-core", "netops-auditor", "netops-admin"):
             (root / "components").mkdir(exist_ok=True)
@@ -115,8 +115,10 @@ class SupportMatrixTest(unittest.TestCase):
         profiles = sm.admin_profiles(ROOT)
         self.assertIs(profiles[("exos", "poe-cycle")]["measured"], True)
         self.assertIs(profiles[("fortios", "system admin")]["measured"], True)
-        unmeasured = [key for key, profile in profiles.items() if profile.get("measured") is False]
-        self.assertEqual(len(unmeasured), 16)
+        self.assertIs(profiles[("fortiadc", "log setting global_remote")]["measured"], False)
+        self.assertIs(profiles[("nxos", "l2-guard")]["measured"], False)
+        for table in ("wlan-tuning", "snmpv2-agent", "aaa-server"):
+            self.assertIs(profiles[("ruckus", table)]["measured"], False)
 
     def test_lettered_legend_covers_every_lettered_marker(self):
         self.assertEqual(sm.lettered_range(sm.used_letters(self.data)), "ᵃ–ᵈ")
@@ -125,10 +127,8 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertTrue(set("ᵃᵇᶜᵈ") <= defined)
 
     def test_generated_documents_pass_the_check_and_keep_the_copies_equal(self):
-        root = self.tree()
-        findings = self.copies(root)
-        readme_clients = [f for f in findings if "Tested MCP clients" in f[1]]
-        self.assertEqual([f for f in findings if f not in readme_clients], [])
+        root = ROOT
+        self.assertEqual(self.copies(root), [])
         readme, verified = (sm.matrix_block((root / name).read_text(encoding="utf-8"), self.data)[0]
                             for name in (sm.README, sm.VERIFIED))
         self.assertEqual(readme, verified)
@@ -151,14 +151,14 @@ class SupportMatrixTest(unittest.TestCase):
                         verified.index("## Admin profiles awaiting live verification"))
 
     def test_host_and_client_tables_mark_history_with_dates(self):
-        hosts = sm.render_hosts(self.data, "1.0.14")
+        hosts = sm.render_hosts(self.data, ACCEPTED_RELEASE)
         rows = [line for line in hosts.splitlines() if line.startswith("| current") or line.startswith("| historical")]
         self.assertTrue(rows)
         for line in rows:
             cells = [cell.strip() for cell in line.split("|")[1:-1]]
             self.assertRegex(cells[2], r"^20[0-9]{2}-[0-9]{2}-[0-9]{2}")
-            self.assertEqual(cells[0] == "current release", cells[1] == "1.0.14", line)
-        self.assertIn("| current release | 1.0.14 | 2026-11-29 | Claude Code | 2.1.332 |", hosts)
+            self.assertEqual(cells[0] == "current release", cells[1] == ACCEPTED_RELEASE, line)
+        self.assertIn("| current release | 1.0.15 | 2026-12-01 | Claude Code | 2.1.333 |", hosts)
         self.assertIn("| historical | 1.0.13 | 2026-11-24 | Codex CLI | 0.172.0 |", hosts)
         self.assertIn("| historical | 1.0.7 | 2026-11-10 (changelog date) | Debian 13 | amd64 | rootless |", hosts)
         for row in self.data["hosts"]["rows"]:
@@ -166,23 +166,29 @@ class SupportMatrixTest(unittest.TestCase):
 
     def test_current_qualification_follows_recorded_evidence(self):
         root = self.check_tree()
-        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.15"\n', encoding="utf-8")
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.16"\n', encoding="utf-8")
+        for name in (sm.README, sm.VERIFIED):
+            shutil.copyfile(ROOT / name, root / name)
         self.assertEqual(sm.qualification_release(root, self.data), ACCEPTED_RELEASE)
-        self.assertEqual(self.copies(root), [])
+        self.assertIn("| historical | 1.0.15 | 2026-12-01 | Claude Code |",
+                      (root / sm.VERIFIED).read_text(encoding="utf-8"))
+        rc, output = self.cli(root, enforce=True)
+        self.assertEqual(rc, 0, output)
+        self.assertIn("0 finding(s)", output)
         data = copy.deepcopy(self.data)
-        data["hosts"]["rows"].append(dict(data["hosts"]["rows"][-1], release="1.0.15"))
-        self.assertEqual(sm.qualification_release(root, data), "1.0.15")
-        self.assertIn(("hosts", "the overview needs one version of Claude Code for 1.0.15"), self.copies(root, data))
+        data["hosts"]["rows"].append(dict(data["hosts"]["rows"][0], release="1.0.16"))
+        self.assertEqual(sm.qualification_release(root, data), "1.0.16")
+        self.assertIn(("hosts", "the overview needs one version of Claude Code for 1.0.16"), self.copies(root, data))
 
     def test_qualification_rejects_a_gap_in_evidence(self):
         root = self.check_tree()
-        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.16"\n', encoding="utf-8")
-        self.assertEqual(sm.qualification_release(root, self.data), "1.0.16")
+        (root / "src/netops/__init__.py").write_text('__version__ = "1.0.17"\n', encoding="utf-8")
+        self.assertEqual(sm.qualification_release(root, self.data), "1.0.17")
         rc, output = self.cli(root, enforce=True)
         self.assertEqual(rc, 1, output)
-        self.assertIn("the overview has no host qualification for 1.0.16", output)
+        self.assertIn("the overview has no host qualification for 1.0.17", output)
         for client in ("Codex CLI", "Claude Code"):
-            self.assertIn(f"the overview needs one version of {client} for 1.0.16", output)
+            self.assertIn(f"the overview needs one version of {client} for 1.0.17", output)
 
     def test_helper_qualification_is_generated_and_checked(self):
         root = self.tree()
@@ -225,7 +231,7 @@ class SupportMatrixTest(unittest.TestCase):
         messages = [message for category, message in self.copies(root) if category == "hosts"]
         self.assertTrue(any("not found" in message for message in messages), messages)
         self.assertTrue(any("Codex CLI 0.172.0" in message for message in messages), messages)
-        self.assertTrue(any("Claude Code 2.1.332" in message for message in messages), messages)
+        self.assertTrue(any("Claude Code 2.1.333" in message for message in messages), messages)
 
     def test_cell_evidence_rules(self):
         data = copy.deepcopy(self.data)
@@ -353,19 +359,19 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertEqual(rc, 0, output)
         self.assertIn("0 finding(s)", output)
         readme = root / sm.README
-        text = readme.read_text(encoding="utf-8").replace("Codex CLI 0.172.0 and Claude Code 2.1.332",
-                                                         "Codex CLI 2.1.332 and Claude Code 0.172.0")
+        text = readme.read_text(encoding="utf-8").replace("Codex CLI 0.172.0 and Claude Code 2.1.333",
+                                                         "Codex CLI 2.1.333 and Claude Code 0.172.0")
         readme.write_text(text, encoding="utf-8")
         for enforce in (False, True):
             rc, output = self.cli(root, enforce=enforce)
             self.assertIn("does not name Codex CLI 0.172.0", output)
-            self.assertIn("does not name Claude Code 2.1.332", output)
+            self.assertIn("does not name Claude Code 2.1.333", output)
             self.assertEqual(rc, int(enforce))
 
     def test_removing_current_hosts_is_rejected_after_regenerating(self):
         data = copy.deepcopy(self.data)
-        data["hosts"]["rows"] = [row for row in data["hosts"]["rows"] if row["release"] != "1.0.14"]
-        self.assert_cli_finding(self.check_tree(data), "the overview has no host qualification for 1.0.14", data)
+        data["hosts"]["rows"] = [row for row in data["hosts"]["rows"] if row["release"] != ACCEPTED_RELEASE]
+        self.assert_cli_finding(self.check_tree(data), f"the overview has no host qualification for {ACCEPTED_RELEASE}", data)
 
     def test_admin_list_disagreement_is_reported(self):
         directory = Path(tempfile.mkdtemp())
@@ -373,10 +379,10 @@ class SupportMatrixTest(unittest.TestCase):
         shutil.copytree(ROOT / "components/netops-admin/src/netops_admin/profiles",
                         directory / "components/netops-admin/src/netops_admin/profiles")
         (directory / "docs").mkdir()
-        # Junos poe and the SRX profiles stay disabled until PoE EX and SRX hardware is measured
         original = (ROOT / sm.VERIFIED).read_text(encoding="utf-8")
-        text = original.replace("- Juniper Junos: `inline-power`, `poe`,", "- Juniper Junos: `inline-power`, `no-such-table`,", 1)
-        self.assertNotEqual(text, original)
+        junos, (start, end) = sm.paragraph_starting(original, "- Juniper Junos:")
+        self.assertIn("`poe`", junos)
+        text = original[:start] + junos.replace("`poe`", "`no-such-table`", 1) + original[end:]
         (directory / sm.VERIFIED).write_text(text, encoding="utf-8")
         profile = directory / "components/netops-admin/src/netops_admin/profiles/junos-security-zone.json"
         data = json.loads(profile.read_text(encoding="utf-8"))

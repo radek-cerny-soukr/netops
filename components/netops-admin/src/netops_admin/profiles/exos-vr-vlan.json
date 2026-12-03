@@ -1,0 +1,51 @@
+{
+  "platform": "exos",
+  "table": "vr-vlan",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "protected_keys": [],
+  "attributes": {
+    "vr": {
+      "type": "text",
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "required_on_create": true,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "max_length": 32
+    },
+    "tag": {
+      "type": "integer",
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "required_on_create": false,
+      "minimum": 2,
+      "maximum": 4094
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "A VLAN created in an existing user local-only VR (create vlan NAME vr VR, optional tag). ExtremeXOS has no command to move a VLAN between VRs. Delete is refused while ports, addresses or other lines name the VLAN. The check account reads show vlan. Changes stay in the running configuration. Undo of a create deletes the VLAN; undo of a delete creates it again in the same VR.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

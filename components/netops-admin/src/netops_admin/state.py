@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 from contextlib import contextmanager
 import json
+from logging import getLogger
 import math
 import os
 import re
@@ -15,7 +16,7 @@ import time
 from pathlib import Path
 
 from netops_admin.config import DEVICE_NAME
-from netops_admin.errors import Rejected, StateUnreadable
+from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable
 from netops_admin.jsontext import parse
 from netops_core.inputs import InputError, read_regular
 
@@ -35,12 +36,14 @@ OPERATION_FIELDS = ("change_id", "request_id", "device", "status")
 OPERATION_STATUSES = ("running", "finished")
 OPERATION_TEXTS = ("result", "reason", "notification", "audit_delivery", "hostname", "kind", "accounts",
                    "created_at", "request_sha256")
-OPERATION_NUMBERS = ("created_at_epoch", "finished_at_epoch", "budget_at_epoch")
+OPERATION_NUMBERS = ("created_at_epoch", "finished_at_epoch", "budget_at_epoch", "requested_at", "device_requested_at")
 OPERATION_LISTS = ("differences", "postcheck_differences", "final_check_differences", "reason_details")
 SAFE_TEXT = re.compile(r"^[\x20-\x7e]{0,200}$")
 MAX_STATE_BYTES = 16 * 1024 * 1024
-PREVIEW_KINDS = ("undo", "unblock", "save")
+PREVIEW_KINDS = ("undo", "unblock", "save", "fortiadc-enc", "poe-cycle", "fortios-maintenance", "fabric-engine-pair")
 PREVIEW_FIELDS = ("device", "kind", "subject", "sha256", "generation")
+APPLY_SUBMISSION_TOOLS = ("admin_apply", "admin_schema_apply", "admin_fabric_engine_pair_apply")
+SUBMISSION_FINGERPRINT_PREFIX = "hmac-sha256:"
 LOCK_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC
 SECRET_TAG_KEY = "secret-tag.key"
 SECRET_TAG_KEY_BYTES = 32
@@ -162,6 +165,26 @@ def _valid_account_fingerprints(document) -> bool:
                     for field in ("accounts", "trust")))
 
 
+def _cisco_inventory_valid(document):
+    return (isinstance(document, dict) and set(document) == {"names", "configured", "enrolled_accounts"}
+            and isinstance(document["enrolled_accounts"], str)
+            and re.fullmatch(r"[a-f0-9]{64}", document["enrolled_accounts"]) is not None
+            and all(isinstance(document[field], list) and all(_text(name) for name in document[field])
+                    and document[field] == sorted(set(document[field])) for field in ("names", "configured")))
+
+
+def _cisco_transition_valid(document, *, before):
+    fingerprint = "configured" if before else "target"
+    if not isinstance(document, dict) or set(document) != {"accounts", "names", fingerprint}:
+        return False
+    names = document["names"]
+    configured = document["configured"] if before else []
+    digests = (document["accounts"],) if before else (document["accounts"], document["target"])
+    return (all(isinstance(group, list) and all(_text(name) for name in group)
+                and group == sorted(set(group)) for group in (names, configured))
+            and all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) for value in digests))
+
+
 def _operation_valid(document, name: str) -> bool:
     steps = document.get("steps", [])
     safeguard = document.get("safeguard", {})
@@ -171,6 +194,8 @@ def _operation_valid(document, name: str) -> bool:
         and document["change_id"] == name and document["status"] in OPERATION_STATUSES
         and _optional(document, OPERATION_TEXTS, _text)
         and _valid_account_fingerprints(document)
+        and ("cisco_before" not in document or _cisco_transition_valid(document["cisco_before"], before=True))
+        and ("cisco_after" not in document or _cisco_transition_valid(document["cisco_after"], before=False))
         and _optional(document, OPERATION_NUMBERS, _number)
         and ("budget_changes" not in document or type(document["budget_changes"]) is int and 1 <= document["budget_changes"] <= 32)
         and _optional(document, OPERATION_LISTS, lambda value: isinstance(value, list))
@@ -289,6 +314,7 @@ def _lock_descriptor(path: Path) -> int:
 class Store:
     def __init__(self, root):
         self.root = Path(root)
+        self.submissions = self.root / "submissions"
         self._held = set()
         try:
             _directory(self.root)
@@ -303,9 +329,7 @@ class Store:
                                    % (getattr(exc, "strerror", None) or type(exc).__name__)]) from None
 
     def secret_tag_key(self) -> bytes:
-        """1.0.14: the HMAC key of the FortiOS secret tags (state.secret_tag_key). It is opened
-        when a FortiOS access needs it, so a lost key stops FortiOS operations only (state_unreadable), never the
-        local state of the other adapters."""
+        """Local HMAC key for FortiOS secret tags and FortiADC preview scope comparisons."""
         return secret_tag_key(self.root, already_used=self._fingerprints_use_secret_tag_key)
 
     def budget_now(self):
@@ -387,6 +411,146 @@ class Store:
         write_atomic(self.requests / ("%s.json" % request_id),
                      {"request_id": request_id, "change_id": change_id, "request_sha256": fingerprint, "device": device})
 
+    def operation_for_request(self, request_id: str, *, scan=True, strict=True):
+        if not isinstance(request_id, str) or not REQUEST_NAME.fullmatch(request_id):
+            return None
+        known = self.request(request_id)
+        if known is not None:
+            path = self.operations / ("%s.json" % known["change_id"])
+            record = self._operation(path)
+            if record is None or record["request_id"] != request_id:
+                raise self.unreadable(path)
+            return record
+        if scan:
+            # The journal entry is durable before the request index is published.
+            records = []
+            for path in sorted(self.operations.glob("*.json")):
+                try:
+                    record = self._operation(path)
+                except StateUnreadable:
+                    if strict:
+                        raise
+                    getLogger(__name__).warning("Skipped an unreadable operation journal during request lookup")
+                    continue
+                if record is not None and record["request_id"] == request_id:
+                    records.append(record)
+            if len(records) > 1:
+                raise self.unreadable(self.requests / ("%s.json" % request_id))
+            return records[0] if records else None
+        return None
+
+    def submission(self, request_id: str):
+        if not isinstance(request_id, str) or not REQUEST_NAME.fullmatch(request_id):
+            return None
+        try:
+            mode = self.submissions.lstat().st_mode
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise self.unreadable(self.submissions) from None
+        if not stat.S_ISDIR(mode):
+            raise self.unreadable(self.submissions)
+        path = self.submissions / ("%s.json" % request_id)
+        receipt = self._document(path, ("tool", "fingerprint"), lambda item: (
+            item.get("request_id") == request_id and ("response" not in item or isinstance(item["response"], dict))))
+        if receipt is not None:
+            fingerprint = receipt["fingerprint"]
+            if not fingerprint.startswith(SUBMISSION_FINGERPRINT_PREFIX):
+                raise StateUnreadable(["the submission receipt for %s lacks an hmac-sha256 fingerprint; "
+                                       "a person must check it" % request_id])
+            if not re.fullmatch(r"[a-f0-9]{64}", fingerprint[len(SUBMISSION_FINGERPRINT_PREFIX):]):
+                raise self.unreadable(path)
+        return receipt
+
+    def save_submission(self, record: dict) -> None:
+        path = self.submissions / ("%s.json" % record["request_id"])
+        try:
+            _directory(self.submissions)
+            write_atomic(path, record)
+        except OSError:
+            raise self.unreadable(path) from None
+
+    def try_submission_lock(self, request_id: str, *, create=True) -> int | None:
+        if not isinstance(request_id, str) or not REQUEST_NAME.fullmatch(request_id):
+            raise Rejected(["invalid request_id"], reason_codes=["submission_input_invalid"])
+        path = self.submissions / (".%s.lock" % request_id)
+        try:
+            if create:
+                _directory(self.submissions)
+            # Serialize opening and unlinking the lock file so no caller can lock an unlinked inode.
+            with _atomic_lock(self.submissions):
+                descriptor = _lock_descriptor(path)
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BaseException:
+                    os.close(descriptor)
+                    raise
+        except BlockingIOError:
+            return None
+        except OSError as exc:
+            if not create and isinstance(exc, FileNotFoundError):
+                raise
+            raise self.unreadable(path) from None
+        return descriptor
+
+    def release_submission_lock(self, request_id: str, descriptor: int) -> None:
+        try:
+            with _atomic_lock(self.submissions):
+                try:
+                    (self.submissions / ("%s.json" % request_id)).lstat()
+                except FileNotFoundError:
+                    (self.submissions / (".%s.lock" % request_id)).unlink(missing_ok=True)
+        except OSError:
+            getLogger(__name__).warning("Could not remove an unused submission lock")
+        finally:
+            os.close(descriptor)
+
+    def submission_status(self, request_id: str):
+        receipt = self.submission(request_id)
+        if receipt is None:
+            return None
+        live = False
+        if "response" not in receipt:
+            try:
+                descriptor = self.try_submission_lock(request_id, create=False)
+            except FileNotFoundError:
+                return None
+            if descriptor is None:
+                live = True
+            else:
+                try:
+                    receipt = self.submission(request_id)
+                finally:
+                    self.release_submission_lock(request_id, descriptor)
+        if receipt is None:
+            return None
+        return receipt, live
+
+    def submission_result(self, request_id: str, format_record):
+        state = self.submission_status(request_id)
+        if state is None:
+            return None
+        receipt, live = state
+        result = {"request_id": request_id, "tool": receipt["tool"]}
+        response = receipt.get("response")
+        reboot_pending = response is not None and response.get("result") == "restarting"
+        if response is not None and not reboot_pending:
+            return dict(result, status="finished", result=response.get("result"), response=response)
+        record = (self.operation_for_request(request_id, scan=not live, strict=False)
+                  if receipt["tool"] in APPLY_SUBMISSION_TOOLS else None)
+        if record is not None:
+            if not live and (reboot_pending or record.get("result") == "restarting"):
+                current = format_record(record)
+                return dict(result, status=current["status"], result=current["result"], response=current,
+                            change_id=record["change_id"])
+            if not live and record["status"] == "finished":
+                return dict(result, status="finished", result=record["result"], response=format_record(record))
+            result.update(change_id=record["change_id"], steps=[step["step"] for step in record.get("steps", [])])
+        if live:
+            return dict(result, status="running", result="accepted")
+        return dict(result, status="interrupted", result="unknown", reason_codes=["operation_interrupted"],
+                    reasons=["The server stopped before saving the response. Inspect the operation journal."])
+
     def _operation(self, path: Path):
         return self._document(path, OPERATION_FIELDS, lambda document: _operation_valid(document, path.stem))
 
@@ -464,6 +628,7 @@ class Store:
     def baseline_document(self, device: str):
         def valid(document):
             return (isinstance(document.get("accounts"), str) and _valid_account_fingerprints(document)
+                    and ("cisco_inventory" not in document or _cisco_inventory_valid(document["cisco_inventory"]))
                     and ("pending_trust_change" not in document
                          or isinstance(document["pending_trust_change"], str)
                          and CHANGE_NAME.fullmatch(document["pending_trust_change"]) is not None))
@@ -509,12 +674,17 @@ class Store:
         _fsync_directory(path.parent)
         return True
 
-    def save_baseline(self, device: str, fingerprint: str, trust=None, *, pending=None) -> None:
+    def save_baseline(self, device: str, fingerprint: str, trust=None, *, pending=None, cisco_inventory=None,
+                      eos_legacy_profiles=None) -> None:
         document = {"device": device, "accounts": fingerprint}
         if trust is not None:
             document.update(trust=trust, fp_version=2)
             if pending is not None:
                 document["pending_trust_change"] = pending
+        if cisco_inventory is not None:
+            document["cisco_inventory"] = cisco_inventory
+        if eos_legacy_profiles is not None:
+            document["eos_legacy_profiles"] = eos_legacy_profiles
         write_atomic(self.baselines / ("%s.json" % device), document)
 
     def clear_baseline(self, device: str) -> None:
@@ -636,8 +806,7 @@ class Store:
     def block(self, device: str, change_id: str, reason: str) -> None:
         write_atomic(self.blocks / ("%s.json" % device), {"device": device, "change_id": change_id, "reason": reason})
 
-    # the last MCP undo or unblock preview this server issued for a device. Its hash
-    # is accepted once, only for that preview; the action takes (removes) the record whether it matches or not.
+    # Keep one preview record per device and kind. Taking it removes it unless the caller keeps it under the same lock.
     def _preview_path(self, device: str, kind: str) -> Path:
         if not isinstance(device, str) or DEVICE_NAME.fullmatch(device) is None or kind not in PREVIEW_KINDS:
             raise Rejected(["the device name or the preview kind cannot name a preview record"])
@@ -651,11 +820,12 @@ class Store:
         with _atomic_lock(path.parent):
             self._removed(path)
 
-    def take_preview(self, device: str, kind: str):
+    def take_preview(self, device: str, kind: str, *, keep=None):
         path = self._preview_path(device, kind)
         with _atomic_lock(path.parent):
-            document = self._document(path, PREVIEW_FIELDS, lambda found: _number(found.get("issued_at")))
-            if document is not None:
+            fields = (*PREVIEW_FIELDS[:-1], "encrypted_tag") if kind == "fortiadc-enc" else PREVIEW_FIELDS
+            document = self._document(path, fields, lambda found: _number(found.get("issued_at")))
+            if document is not None and (keep is None or not keep(document)):
                 self._removed(path)
         return document
 
@@ -685,7 +855,7 @@ class DeviceLock:
         except BlockingIOError:
             os.close(self.descriptor)
             self.descriptor = None
-            raise Rejected(["another operation holds the device lock"]) from None
+            raise DeviceBusy(["another operation holds the device lock"]) from None
         if self.held is not None:
             self.held.add(self.name)
         return self

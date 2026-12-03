@@ -1,0 +1,7 @@
+Session 60
+----------
+Type                     : Local Session
+Source Ports             :
+    RX Only              : Et1/1
+Destination Ports        : Et1/2
+    Encapsulation        : Native

@@ -1,0 +1,27 @@
+Port                          : 11
+Port Restart                  : Disabled
+Allow Egress                  : None
+Vlan                          : netops-poe-iso
+Authentication                : mac-based
+Port State                    : Enabled
+Authentication Mode           : Required (Policy Enabled only)
+Max Supported Users           : 1536 (Policy Enabled only)
+Allowed Users                 : 128 (Policy Enabled only)
+Current Users                 : 0 (Policy Enabled only)
+Auth Failure Vlan             : Disabled
+Auth Service-Unavailable Vlan : Disabled
+------------------------------------------------
+        MAC Mode Port Configuration
+------------------------------------------------
+Re-authentication period      : 3600
+Re-authentication             : Off
+Authentication Delay          : 0 seconds (Default)
+------------------------------------------------
+        Netlogin Clients
+------------------------------------------------
+MAC                IP address       Authenticated     Type    ReAuth-Timer   User          
+-----------------------------------------------
+(B) - Client entry Blackholed in FDB
+
+
+Number of Clients Authenticated  : 0

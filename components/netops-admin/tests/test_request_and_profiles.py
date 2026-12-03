@@ -7,7 +7,7 @@ import re
 import pytest
 from conftest import request_bytes
 
-from netops_admin import fortios_tables, profiles
+from netops_admin import cisco_routing, fortios_tables, profiles
 from netops_admin.errors import Rejected
 from netops_admin.request import MAX_REQUEST_BYTES, parse_request
 from netops_admin.state import Store
@@ -34,7 +34,7 @@ def test_malformed_requests(raw, fragment):
 @pytest.mark.parametrize(("fields", "fragment"), [
     ({"extra": 1}, "unknown ['extra']"),
     ({"op": "replace"}, "op must be one of"),
-    ({"op": "execute"}, "op must be one of"),
+    ({"op": "run"}, "op must be one of"),
     ({"request_id": "short"}, "request_id"),
     ({"request_id": "has space in it"}, "request_id"),
     ({"reason": " "}, "reason must be"),
@@ -60,6 +60,54 @@ def test_missing_field_is_refused():
     with pytest.raises(Rejected) as caught:
         parse_request(json.dumps(body).encode())
     assert "missing ['user_request']" in caught.value.reasons[0]
+
+
+CISCO_CONTEXT_OPERATIONS = {
+    "vrf": "create update delete",
+    "vrf-interface": "update",
+    "acl-network-object": "create update delete",
+    "acl-service-object": "create update delete",
+}
+CISCO_EDGE_OPERATIONS = {
+    "nat-interface": "update",
+    "nat-pat": "create delete",
+    "ipsec-tunnel": "create delete",
+    "ipsec-tunnel-route": "create delete",
+}
+NXOS_OVERLAY_OPERATIONS = {
+    "vxlan-vlan-vni": "update",
+    "vxlan-nve-member": "create delete",
+    "vxlan-vrf-member": "create delete",
+    "evpn-neighbor": "create update delete",
+    "evpn-address-family": "create delete",
+}
+
+CISCO_FORWARDING_OPERATIONS = {
+    "bfd-ospf": "create delete",
+    "bfd-timers": "create update delete",
+    "igmp-snooping": "create update delete",
+    "qos-interface": "create update delete",
+    "qos-policy": "create update delete",
+    "span-session": "create",
+    "static-arp": "create update delete",
+    "static-mac": "create delete",
+}
+NXOS_QUEUE_OPERATIONS = {
+    "qos-queue-interface": "create update delete",
+    "qos-queue-policy": "create update delete",
+}
+
+CISCO_ROUTING_OPERATIONS = {
+    "ospf-process": "create update delete", "ospf-interface": "create update delete",
+    "eigrp-process": "create update delete", "eigrp-interface": "create update delete",
+    "bgp-neighbor": "create update delete", "bgp-network": "create delete",
+    "ip-prefix-list": "create update delete", "route-map": "create update delete",
+    "policy-route-interface": "create update delete", "hsrp": "create update delete",
+    "vrrp": "create update delete", "interface-track": "create delete",
+}
+CISCO_IOS_TRACKING_OPERATIONS = {
+    "ip-sla": "create delete", "ip-sla-track": "create delete", "tracked-static-route": "create update delete",
+}
 
 
 def test_shipped_profiles_load():
@@ -88,6 +136,9 @@ def test_shipped_profiles_load():
                            ("eos", "ospf-process"), ("eos", "ospf-network"), ("eos", "ospf-interface"),
                            ("eos", "ip-prefix-list"), ("eos", "route-map"), ("eos", "bgp-neighbor"),
                            ("eos", "dhcp-pool"), ("eos", "dhcp-relay"),
+                           ("eos", "snmp-host"), ("eos", "snmp-traps"), ("eos", "monitor-session"),
+                           ("eos", "storm-control"), ("eos", "port-qos"), ("eos", "poe-port"),
+                           ("eos", "dhcp-snooping"), ("eos", "vrf"), ("eos", "uplink-port"),
                            ("ios", "interface"), ("ios", "vlan-membership"), ("ios", "vlan"),
                            ("ios", "static-route"), ("ios", "l3-interface"), ("ios", "etherchannel-member"),
                            ("ios", "port-bounce"), ("ios", "poe-cycle"), ("ios", "inline-power"),
@@ -112,9 +163,21 @@ def test_shipped_profiles_load():
                            ("exos", "port-link"), ("exos", "jumbo-frame-size"), ("exos", "sharing"),
                            ("exos", "stpd"), ("exos", "stpd-port"), ("exos", "elrp"),
                            ("exos", "mlag-peer"), ("exos", "mlag-port"),
+                           ("exos", "inline-power-port"), ("exos", "mirror"), ("exos", "port-flood-limit"),
+                           ("exos", "vlan-tag"), ("exos", "virtual-router"), ("exos", "vr-vlan"),
+                           ("exos", "dhcp-snooping"), ("exos", "dhcp-trusted-port"),
+                           ("exos", "account"), ("exos", "radius-server"), ("exos", "tacacs-server"),
+                           ("exos", "snmpv3-user"), ("exos", "snmpv3-group"), ("exos", "snmpv3-target"),
+                           ("exos", "netlogin-mac"), ("exos", "netlogin-port"), ("exos", "lldp-voice"),
                            ("fortiadc", "load-balance pool/pool_member"),
                            ("fortiadc", "system certificate local_cert_group/group_member"),
                            ("fortiadc", "load-balance virtual-server"), ("fortiadc", "load-balance real-server"),
+                           ("fortiadc", "system health-check"), ("fortiadc", "load-balance pool"),
+                           ("fortiadc", "load-balance virtual-server/rollout"), ("fortiadc", "system interface"),
+                           ("fortiadc", "system dns"), ("fortiadc", "system time ntp"),
+                           ("fortiadc", "log setting global_remote"), ("fortiadc", "router static"),
+                           ("fortiadc", "system snmp user"),
+                           ("fortiadc", "system snmp user/lifecycle"),
                            ("nxos", "interface"), ("nxos", "vlan-membership"), ("nxos", "vlan"),
                            ("nxos", "static-route"), ("nxos", "l3-interface"), ("nxos", "dhcp-relay"),
                            ("nxos", "port-bounce"), ("nxos", "port-channel"), ("nxos", "port-channel-member"),
@@ -136,16 +199,56 @@ def test_shipped_profiles_load():
                            ("junos", "nat-source-rule"), ("junos", "nat-destination-pool"),
                            ("junos", "nat-destination-rule"),
                            ("junos", "dhcp-pool"), ("junos", "dhcp-reservation"), ("junos", "dhcp-relay-server"),
-                           ("junos", "dhcp-relay-group"),
+                           ("junos", "dhcp-relay-group"), ("junos", "ipsec-vpn"),
+                           ("junos", "login-user"), ("junos", "radius-server"), ("junos", "tacplus-server"),
+                           ("junos", "authentication-order"), ("junos", "radius-target"), ("junos", "tacplus-target"),
+                           ("junos", "snmp-v3-user-group"), ("junos", "snmp-v3-access"), ("junos", "snmp-v3-target"),
+                           ("junos", "poe-settings"), ("junos", "analyzer"), ("junos", "storm-control-profile"),
+                           ("junos", "storm-control-port"), ("junos", "port-qos"), ("junos", "dot1x-port"),
+                           ("junos", "dhcp-security-group"), ("junos", "uplink-admin-state"), ("junos", "routing-instance"),
                            ("fortios", "system interface"), ("fortios", "router static"),
                            ("fortios", "switch-controller managed-switch/ports"), ("fortios", "port-bounce"),
                            ("fortios", "poe-cycle")}
     # the groups of wave A add only the planned FortiOS tables of the registry; integration of wave A
     # turns the subset into equality
+    base |= cisco_routing.profile_keys()
+    cisco = {(platform, table) for platform in ("ios", "iosxe", "nxos") for table in (
+        "link-profile", "routed-link-profile", "l2-guard", "stp-vlan-priority", "port-discovery",
+        "l2-trust", "l2-vlan-security")}
+    cisco |= {(platform, table) for platform in ("ios", "iosxe", "nxos")
+              for table in ("management-vty", "management-ssh", "snmpv3-host", "snmpv3-user", "local-account")}
+    cisco |= {(platform, table) for platform in ("ios", "iosxe")
+              for table in ("port-authentication", "snmpv3-group")}
+    cisco |= {("nxos", "management-role"), ("nxos", "management-aaa")}
+    cisco.add(("iosxe", "snmp-view"))
+    base |= cisco
+    # E23: the Ruckus Unleashed WLAN tuning, SNMPv2 agent and AAA server profiles (documentation only, not measured)
+    ruckus_e23 = {("ruckus", "wlan-tuning"), ("ruckus", "snmpv2-agent"), ("ruckus", "aaa-server")}
+    base |= ruckus_e23
+    eos_management = {("eos", table) for table in (
+        "account-ssh-key", "boot-image", "config-restore", "local-account",
+        "management-aaa", "management-role", "snmpv3-user",
+    )}
+    base |= eos_management
+    ruckus_management = {("ruckus", "wlan-roaming"), ("ruckus", "snmp-trap"), ("ruckus", "local-user")}
+    base |= ruckus_management
+    base.add(("fabric_engine", "startup-config"))
     added = set(loaded) - base
     assert base <= set(loaded)
-    assert {platform for platform, _table in added} <= {"fortios"}
-    assert {table for _platform, table in added} <= fortios_tables.PLANNED_TABLES | {"system admin"}
+    measured_snmp = {("iosxe", "snmp-view"), ("iosxe", "snmpv3-group")}
+    assert all(loaded[identity].measured for identity in measured_snmp)
+    assert all(not loaded[identity].measured for identity in (cisco - measured_snmp) | ruckus_e23 | eos_management)
+    for identity in ruckus_management:
+        profile = loaded[identity]
+        assert profile.measured
+        record, = profile.measured_evidence
+        assert record.platform == "Ruckus R610 Unleashed"
+        assert record.version == "200.15.6.212 build 27"
+        assert record.date == "2026-12-02"
+        assert record.operations == ("apply", "undo")
+    assert all(loaded[identity].ops == ("update",) for identity in ruckus_e23)
+    assert {platform for platform, _table in added} <= {"fortios", "fabric_engine"}
+    assert {table for platform, table in added if platform == "fortios"} <= fortios_tables.PLANNED_TABLES | {"system admin"}
     assert loaded[("fortiadc", "load-balance pool/pool_member")].versions == ("7.6.7 build0676",)
     assert loaded[("fortiadc", "load-balance pool/pool_member")].exact_versions
     assert loaded[("exos", "ports")].implicit_keys and loaded[("exos", "ports")].ops == ("update",)
@@ -184,6 +287,11 @@ def test_shipped_profiles_load():
                for table in ("interface", "vlan-membership"))
     assert loaded[("junos", "interface")].versions == ("26.2R1.7",) and loaded[("junos", "interface")].exact_versions
     assert loaded[("junos", "interface")].implicit_keys and loaded[("junos", "vlan-membership")].implicit_keys
+    assert loaded[("junos", "authentication-order")].ops == ("update",)
+    for table in ("radius-target", "tacplus-target"):
+        profile = loaded[("junos", table)]
+        assert profile.ops == ("create", "delete")
+        assert profile.attributes["secret-ref"].writes == "secret"
     assert set(loaded[("junos", "interface")].attributes) == {"description", "admin-state", "speed", "auto-negotiation", "mtu"}
     assert loaded[("junos", "vlan-membership")].attributes["access-vlan"].default == "default"
 
@@ -216,7 +324,7 @@ def test_every_shipped_profile_states_measured_explicitly():
     raw = {entry.name: json.loads(entry.read_text(encoding="utf-8"))
            for entry in directory.iterdir() if entry.name.endswith(".json")}
     assert all(isinstance(data.get("measured"), bool) for data in raw.values())
-    assert sum(data["measured"] for data in raw.values()) == 179
+    assert sum(data["measured"] for data in raw.values()) == 237
     assert all(("measured_evidence" in data) == data["measured"] for data in raw.values())
     loaded = profiles.load_profiles()
     for (platform, table), profile in loaded.items():
@@ -244,6 +352,7 @@ def test_every_shipped_profile_states_measured_explicitly():
     assert [(record.platform, record.version, record.date, record.operations) for record in service] == [
         ("FortiGate-60F", "7.6.8 build3744", "2026-11-14", ("apply", "undo", "rollback")),
         ("FortiGate-80F", "8.0.2 build0251", "2026-11-14", ("apply", "undo", "rollback")),
+        ("FortiGate-60F", "7.6.8 build3744", "2026-12-01", ("apply", "undo")),
     ]
 
 
@@ -253,9 +362,11 @@ def test_shipped_evidence_lists_only_the_measured_kind_of_operation():
     assert (trusthost.platform, trusthost.version, trusthost.date, trusthost.operations) == (
         "FortiGate-60F", "7.6.8 build3744", "2026-11-28", ("apply", "undo"))
     address = loaded[("fortios", "firewall address")].measured_evidence
-    # 7.6.8: enrollment probe ended reverted; 8.0.2: only the webhook return was measured
+    # 7.6.8: enrollment probe ended reverted; 8.0.2: only the webhook return was measured; 7.6.8 2026-12-02: apply and
+    # undo of the subnet change of an address policies use (FOS-P08, 1.0.16), rollback not exercised
     later = [(record.version, record.operations) for record in address if record.version.startswith(("7.6.8", "8.0.2"))]
-    assert later == [("7.6.8 build3744", ("rollback",)), ("8.0.2 build0251", ("rollback",))]
+    assert later == [("7.6.8 build3744", ("rollback",)), ("8.0.2 build0251", ("rollback",)),
+                     ("7.6.8 build3744", ("apply", "undo"))]
     for key in (("eos", "interface"), ("eos", "vlan-membership"), ("junos", "interface"),
                 ("junos", "vlan-membership"), ("nxos", "interface"), ("nxos", "vlan-membership")):
         assert all("rollback" not in record.operations for record in loaded[key].measured_evidence), key
@@ -267,7 +378,8 @@ def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
     from importlib import resources
     directory = resources.files("netops_admin") / "profiles"
     names = sorted(entry.name for entry in directory.iterdir() if entry.name.endswith(".json"))
-    assert len(names) == 195  # 188 through 1.0.13, five AF3/AF4 profiles, one PoE cycle and system admin.
+    assert len([name for name in names if not name.startswith("fabric-engine-")]) == 421
+    assert "fabric-engine-startup-config.json" in names
     assert {"fortios-firewall-address6.json", "fortios-firewall-addrgrp6.json",
             "fortios-router-static6.json"} <= set(names)
     for name in names:

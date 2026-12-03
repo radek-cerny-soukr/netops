@@ -474,3 +474,12 @@ GOLDEN_META = {'exos/33.7.1.6-patch1-11/X435-8P-4S/show-configuration/X435-8P-4S
                                                                                                                'serial': '0000Z-00002',
                                                                                                                'sha256': '548a8f70988336a744fbc4145f1925508d3aa186b0290e9ac2278fa364efc1c9',
                                                                                                                'variant': 'normal-existing-zero-active-ports'}}
+
+
+# Fabric Engine ACLI projections recorded on the virtual 9.3.1.0 build.
+FABRIC_ENGINE_GOLDEN_META = {
+    "software-armed.txt": ("show software", 173, "83b8c845257c372ef2e3812b16b90fcfd233e392ed3d80622de324b0140ad9df"),
+    "software-idle.txt": ("show software", 132, "8be6054f45532c18ad9b664364bf612277ebe8abb1e87035f9d5aa7397e0b5f6"),
+    "canceled.txt": ("reset -cancel", 39, "e2545191dc32c3c30a2c205cb477fc885ff01e48bbd6ce30c7ed195b0702f969"),
+    "boot-choice-live.txt": ("show boot config choice", 332, "9194da27f64942725643876ebee853a7fcd2cb7d997ad51d8684e77703551e29"),
+}

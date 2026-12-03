@@ -118,8 +118,8 @@ def test_the_shipped_profiles_hold_the_measured_shape():
     assert dns.attributes["protocol"].pattern.fullmatch("cleartext")
     assert not dns.attributes["protocol"].pattern.fullmatch("dot")
     assert not syslog.attributes["mode"].pattern.fullmatch("reliable")
-    # measured live on FortiOS 7.6.8: FortiOS asks to confirm another port on end, Admin never updates port or mode
-    assert not syslog.attributes["port"].update and not syslog.attributes["mode"].update
+    # FG-39 (measured 2026-12-02 on FortiOS 7.6.8): port and mode change together to the default port of the mode
+    assert syslog.attributes["port"].update and syslog.attributes["mode"].update
     for item in (dhcp, rng, dns, syslog):
         assert not fortios_tables.excluded_names(fortios_tables.hooks(item.table), item.attributes), item.table
 
@@ -725,24 +725,58 @@ def test_syslog_facility_change_and_undo(a1, runtime_for, tmp_path):
     assert runtime.lab.device.tables[SYSLOG].attrs.get("facility", "local7") == "local7"
 
 
-@pytest.mark.parametrize("changes", [{"port": 1514}, {"mode": "legacy-reliable"}])
-def test_the_port_or_mode_of_the_active_syslog_is_refused_before_any_write(a1, runtime_for, tmp_path, changes):
-    # over the lab capture syslogd-enabled.txt (enabled, one server, port 514 and mode udp
-    # by default): another port or transport of the same collector moves the active target. Measured live:
-    # on end FortiOS 7.6.8 asks to confirm a port other than the default of the mode (514 udp, 601
-    # legacy-reliable), a question the Admin write does not answer (change_failed, device blocked). The profile
-    # therefore never updates port or mode, with or without endpoint_impact; the target moves by server with it
+@pytest.mark.parametrize("changes", [{"port": 1514}, {"mode": "legacy-reliable"}, {"port": 601},
+                                     {"mode": "legacy-reliable", "port": 514}, {"mode": "legacy-reliable", "port": 6514}])
+def test_a_syslog_port_other_than_the_default_of_its_mode_is_refused_before_any_write(a1, runtime_for, tmp_path,
+                                                                                     changes):
+    # over the lab capture syslogd-enabled.txt (enabled, one server, port 514 and mode udp by default). Measured live
+    # on FortiOS 7.6.8: on end FortiOS asks to confirm a port other than the default of the mode (514 udp, 601
+    # legacy-reliable), a question the Admin write does not answer; a change never leaves such a port, with or
+    # without endpoint_impact (FG-39)
     runtime = runtime_for(tmp_path, captured(lab(), "syslogd-enabled.txt"))
-    name = next(iter(changes))
     for extra in ({}, {"endpoint_impact": "-"}):
-        preview = execute.preview(runtime, "lab", ask(SYSLOG, "-", "update", changes, **extra))
-        assert preview["result"] == "rejected", preview
-        assert "attribute %s cannot be updated" % name in " ".join(preview["reasons"]), preview
+        preview = rejected(runtime, ask(SYSLOG, "-", "update", changes, **extra), SCOPE)
+        assert "change mode and port together" in " ".join(preview["reasons"]), preview
     assert not runtime.lab.device.applied_blocks
     rejected(runtime, ask(SYSLOG, "-", "update", {"server": "192.0.2.81"}), IMPACT)
     record, before = approved(runtime, ask(SYSLOG, "-", "update", {"server": "192.0.2.81"}, endpoint_impact="-"))
     assert record["plan"]["endpoint_impact"] == "-"
     undone(runtime, record, before)
+
+
+def test_syslog_mode_and_its_default_port_change_together_and_undo(a1, runtime_for, tmp_path):
+    """FG-39, measured on the lab FortiGate-60F 7.6.8 (2026-12-02, fixtures fortios_syslog_mode): set mode
+    legacy-reliable then set port 601 asks nothing, and so does the way back (mode udp, port 514); the active target
+    moves, so endpoint_impact is required."""
+    runtime = runtime_for(tmp_path, syslog_enabled())
+    changes = {"mode": "legacy-reliable", "port": 601}
+    rejected(runtime, ask(SYSLOG, "-", "update", changes), IMPACT)
+    record, before = approved(runtime, ask(SYSLOG, "-", "update", changes, endpoint_impact="-"))
+    commands = record["plan"]["commands"]
+    assert commands[0] == "config log syslogd setting" and commands[-1] == "end"
+    assert [line.split()[1] for line in commands[1:-1]] == ["mode", "port"], commands
+    inverse = record["plan"]["inverse"]
+    assert [line.split()[1] for line in inverse[1:-1]] == ["mode", "port"], inverse
+    assert runtime.lab.device.tables[SYSLOG].attrs["mode"] == "legacy-reliable"
+    assert runtime.lab.device.tables[SYSLOG].attrs["port"] == "601"
+    undone(runtime, record, before)
+    attrs = runtime.lab.device.tables[SYSLOG].attrs
+    assert attrs.get("mode", "udp") == "udp" and attrs.get("port", "514") == "514"
+
+
+def test_a_syslog_mode_change_with_another_format_is_refused(a1, runtime_for, tmp_path):
+    """Measured 2026-12-02: set mode legacy-reliable answers "Format changed to default" and resets format."""
+    device = syslog_enabled()
+    device.tables[SYSLOG].attrs["format"] = "csv"
+    runtime = runtime_for(tmp_path, device)
+    preview = rejected(runtime, ask(SYSLOG, "-", "update", {"mode": "legacy-reliable", "port": 601},
+                                    endpoint_impact="-"), SCOPE)
+    assert "resets format csv to default" in " ".join(preview["reasons"]), preview
+    runtime = runtime_for(tmp_path / "both", syslog_enabled())
+    preview = rejected(runtime, ask(SYSLOG, "-", "update", {"mode": "legacy-reliable", "port": 601, "format": "cef"},
+                                    endpoint_impact="-"), SCOPE)
+    assert "resets format cef to default" in " ".join(preview["reasons"]), preview
+    assert not runtime.lab.device.applied_blocks
 
 
 @pytest.mark.parametrize("changes", [{"facility": "local5"}, {"server": "192.0.2.81"}, {"status": "disable",

@@ -1,0 +1,17 @@
+{
+  "platform": "fabric_engine",
+  "table": "startup-config",
+  "measured": false,
+  "versions": ["9.3.1.0"],
+  "ops": ["save"],
+  "table_scoped_key": true,
+  "exact_versions": true,
+  "key_pattern": "^startup-config$",
+  "protected_keys": [],
+  "attributes": {},
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Saving replaces the selected startup configuration. Admin has no undo for this operation."
+}

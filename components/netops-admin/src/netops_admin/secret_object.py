@@ -29,12 +29,14 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import hmac
 import json
 import re
 import secrets
 import time
 
 from netops_admin import admin_accounts, engine, exec_fortios, fortios, fortios_redact, fortios_secrets, fortios_tables
+from netops_admin import fortios_write_scope
 from netops_admin.errors import Rejected, SnapshotRejected, StateUnreadable
 from netops_admin.profiles import find_profile
 from netops_admin.slots import RESULT_NOT_REMOVED, RESULT_REMOVED, SECRET_CREATE, SECRET_REMOVE
@@ -48,6 +50,18 @@ UNVERIFIED = "secret_readback_unverified"
 TARGET_UNREADABLE = "secret_target_read_unreadable"
 MANUAL = ("the object can be removed only by hand outside NetOps; the operation record stays as it is")
 CONFIRMED_MEANING = "encrypted-value-set"
+COMMUNITY = fortios_redact.SNMP_COMMUNITY
+
+
+def _secret_mark(table):
+    return "plain" if table == COMMUNITY else "enc"
+
+
+def matching_community_tag(snapshot, targeted, key):
+    expected = fortios_redact.community_tag(snapshot, key)
+    observed = fortios_redact.community_tag(targeted, key)
+    if not expected or not observed or not hmac.compare_digest(expected, observed):
+        raise Rejected(["the SNMP community name could not be verified"], reason_codes=[UNVERIFIED])
 
 
 def _modules():
@@ -127,7 +141,7 @@ class Observation:
         self.secret_names = _secret_names(plan)
         public = fortios_redact.public_text(text) if not isinstance(text, fortios_redact.Public) else text
         self.public = public
-        self.snapshot = fortios.load(public, plan["firmware"])
+        self.snapshot = fortios.load(public, plan["firmware"], vdom=plan.get("vdom"))
         self.profile = find_profile("fortios", self.table, plan["firmware"])
         entries = self.snapshot.entries(self.table)
         if entries is None:
@@ -155,6 +169,8 @@ class Observation:
         """The digest of the tags of the secret attributes of the object (None without tags or without the object)."""
         if self.entry is None or self.tags is None:
             return None
+        if self.table == COMMUNITY:
+            return fortios_redact.community_tag(self.public, self.key)
         path = _path(self.table, self.key)
         return _object_secret_identity(self.tags, path, self.secret_names, fortios_tables.secret_attrs(self.table))
 
@@ -165,14 +181,14 @@ class Observation:
 
     def rest(self) -> str:
         """The digest of the configuration without the object and its derived interface."""
-        snapshot = fortios.load(self.public, self.snapshot.firmware)
+        snapshot = fortios.load(self.public, self.snapshot.firmware, vdom=self.snapshot.vdom)
         item = derived(self.table)
         # A create or removal owns the object's child sections as well. Ordinary updates keep them in the rest.
         for table in (self.table, item[0]) if item is not None else (self.table,):
             section = snapshot.root.sub.get(table)
             if section is not None:
                 section.entries.pop(self.key, None)
-        return snapshot.rest_digest(self.table, self.key)
+        return snapshot.rest_digest(self.table, self.key, community_scope=self.table == COMMUNITY)
 
     def rest_secrets(self):
         """The secret_digest of the read without the tags of the object and of its derived interface."""
@@ -186,6 +202,9 @@ class Observation:
         """Every attribute of the whole public snapshot (all sections and VDOMs) outside the own edit of the
         object and of its derived interface whose value holds the name of the object (or of its interface) as a
         whole token, also in a list."""
+        if self.table == COMMUNITY:
+            # The numeric row ID is local to this table and is never the name of an SNMP credential.
+            return []
         folded = self.key.casefold()
         own = {(self.table, self.key)}
         item = derived(self.table)
@@ -273,7 +292,7 @@ def _check_read(access, plan, *, unsupported=None):
     marks = dict(getattr(answer, "marks", None) or {})
     path = _path(plan["table"], plan["key"])
     secret_marks = {name: marks.get((path, name)) for name in fortios_tables.secret_attrs(plan["table"])}
-    return state, secret_marks, _interface_read(access.check_query_status, plan)
+    return state, secret_marks, _interface_read(access.check_query_status, plan), answer
 
 
 def _target_now(access, plan):
@@ -288,7 +307,8 @@ def _target_now(access, plan):
     tags = getattr(text, "_tags", None)
     if attributes is not None and tags is not None and getattr(text, "secret_digest", None) is not None:
         path = _path(plan["table"], plan["key"])
-        secret = _object_secret_identity(tags, path, _secret_names(plan), fortios_tables.secret_attrs(plan["table"]))
+        secret = (fortios_redact.community_tag(text, plan["key"]) if plan["table"] == COMMUNITY else
+                  _object_secret_identity(tags, path, _secret_names(plan), fortios_tables.secret_attrs(plan["table"])))
     return attributes, secret, _interface_read(access.query_status, plan)
 
 
@@ -324,8 +344,11 @@ def bind_create(runtime, device, access, plan) -> None:
     plan["secret_tags"] = bundle.tags(runtime.store.secret_tag_key())
     plan["plan_sha256"] = engine.plan_digest(plan)
     access.secret_bundle = bundle
-    plan["prechecks"].append("the secret is written from the vault on create only; confirmed means that an encrypted"
-                             " value is set (the value itself is proved only by a live test)")
+    if plan["table"] == COMMUNITY:
+        plan["prechecks"].append("both accounts verify the vaulted community name by its keyed tag")
+    else:
+        plan["prechecks"].append("the secret is written from the vault on create only; confirmed means that an encrypted"
+                                 " value is set (the value itself is proved only by a live test)")
 
 
 def _absent_as_before(observation, plan) -> bool:
@@ -425,7 +448,7 @@ def _readback_create(ex, runtime, adapter, access, record, plan, device):
         marks = after.secret_marks()
         source = "check account object or derived interface"
         check_unsupported = []
-        check_state, check_marks, check_interface = _check_read(access, plan, unsupported=check_unsupported)
+        check_state, check_marks, check_interface, check_answer = _check_read(access, plan, unsupported=check_unsupported)
     except Exception as exc:
         ex._step(runtime, record, "readback_failed", "%s (%s)" % (source, type(exc).__name__))
         return ex._finish(runtime, record, "unknown", "readback unavailable after the write: " + source)
@@ -440,13 +463,20 @@ def _readback_create(ex, runtime, adapter, access, record, plan, device):
             problems.append(account + " " + problem)
     if after.rest() != plan["rest_sha256"] or after.rest_secrets() != plan["secret_digest"]:
         problems.append("configuration outside the object changed")
-    unverified = [name for name in marks if marks[name] != ("enc" if name in after.secret_names else None)
-                  or check_marks.get(name) != ("enc" if name in after.secret_names else None)]
+    expected_mark = _secret_mark(plan["table"])
+    unverified = [name for name in marks if marks[name] != (expected_mark if name in after.secret_names else None)
+                  or check_marks.get(name) != (expected_mark if name in after.secret_names else None)]
     identity = after.secret_identity()
+    if plan["table"] == COMMUNITY:
+        check_tag = fortios_redact.community_tag(check_answer, plan["key"])
+        expected_tag = plan["secret_tags"]["name"]
+        if not (identity and check_tag and hmac.compare_digest(expected_tag, identity)
+                and hmac.compare_digest(expected_tag, check_tag)):
+            unverified = ["name"]
     if unverified or identity is None:
         ex._step(runtime, record, "secret_readback_unverified", ", ".join(unverified) or "no tag")
         record["reason_codes"] = [UNVERIFIED]
-        problems.append("encrypted value could not be verified for %s"
+        problems.append("secret value could not be verified for %s"
                         % ", ".join(unverified or fortios_tables.secret_attrs(plan["table"])))
     if problems:
         reason = "readback after the write: " + "; ".join(problems)
@@ -466,7 +496,7 @@ def _readback_create(ex, runtime, adapter, access, record, plan, device):
     record["identity"] = {"secret": identity, "interface": after.derived_identity(),
                           "versions": [{"change_id": record["change_id"], "state": state}]}
     ex._step(runtime, record, "identity_journaled")
-    record["secret_confirmed"] = CONFIRMED_MEANING
+    record["secret_confirmed"] = "keyed-tag-match" if plan["table"] == COMMUNITY else CONFIRMED_MEANING
     return ex._finish(runtime, record, "confirmed", verified_measurement=True)
 
 
@@ -478,9 +508,10 @@ def recover_create(ex, runtime, device, record):
                           reason_code="interrupted_before_mutation")
     plan = ex._stored_plan(runtime, record)
     try:
+        fortios_write_scope.require_plan(device, plan)
         with ex.operation(runtime.access_factory(device)) as access:
             observation = Observation(access.snapshot(), plan)
-            check_state, _marks, check_derived = _check_read(access, plan)
+            check_state, _marks, check_derived, _answer = _check_read(access, plan)
     except Exception as exc:
         ex._step(runtime, record, "recovery_read_failed", type(exc).__name__)
         return ex._finish(runtime, record, "unknown", "interrupted; the device could not be read")
@@ -506,13 +537,14 @@ def _creation_time(record):
     return stamp.replace(tzinfo=datetime.timezone.utc).timestamp() if stamp.tzinfo is None else stamp.timestamp()
 
 
-def _latest_create(runtime, device_name, table, key):
+def _latest_create(runtime, device_name, table, key, vdom):
     """Find the latest confirmed create; a later create supersedes earlier ones even after its removal."""
     found = []
     for record in runtime.store.records():
         plan = record.get("plan") or {}
         if (record.get("kind") == SECRET_CREATE and record.get("device") == device_name
-                and record.get("result") == "confirmed" and plan.get("table") == table and plan.get("key") == key):
+                and record.get("result") == "confirmed" and plan.get("table") == table and plan.get("key") == key
+                and plan.get("vdom") == vdom):
             found.append(record)
     if not found:
         return None
@@ -529,7 +561,7 @@ def _latest_create(runtime, device_name, table, key):
 
 
 def check_update(runtime, access, plan) -> None:
-    creation = _latest_create(runtime, plan["device"], plan["table"], plan["key"])
+    creation = _latest_create(runtime, plan["device"], plan["table"], plan["key"], plan.get("vdom"))
     if creation is not None:
         refs = creation["plan"].get("secret_refs")
         if refs:
@@ -553,7 +585,7 @@ def note_update(runtime, record) -> None:
     if (record.get("result") != "confirmed" or plan.get("platform") != "fortios" or plan.get("op") != "update"
             or not fortios_tables.secret_attrs(plan.get("table"))):
         return
-    creation = _latest_create(runtime, record["device"], plan["table"], plan["key"])
+    creation = _latest_create(runtime, record["device"], plan["table"], plan["key"], plan.get("vdom"))
     if creation is None:
         return
     state = plan["predicted"]["after"]
@@ -609,10 +641,10 @@ def remove_plan(runtime, original, stored, text, request_id, reason, user_reques
         raise Rejected(["%s %s no longer exists" % (stored["table"], stored["key"])], reason_codes=[CHANGED])
     state, unsupported = observation.state()
     if (unsupported or state != expected or observation.secret_identity() != identity.get("secret")
-            or any(mark != ("enc" if name in observation.secret_names else None)
+            or any(mark != (_secret_mark(stored["table"]) if name in observation.secret_names else None)
                    for name, mark in observation.secret_marks().items())
             or observation.derived_identity() != identity.get("interface")):
-        raise Rejected(["%s %s is not the object the operation created (another encrypted value or another state);"
+        raise Rejected(["%s %s is not the object the operation created (another secret or another state);"
                         " %s" % (stored["table"], stored["key"], MANUAL)], reason_codes=[CHANGED])
     rule = _active_rule(stored["table"])
     if rule is not None and (state or {}).get(rule[0], observation.profile.attributes[rule[0]].default) == rule[1]:
@@ -632,10 +664,10 @@ def remove_plan(runtime, original, stored, text, request_id, reason, user_reques
         "reason_characters": len(reason), "user_request_characters": len(user_request),
         "snapshot_sha256": hashlib.sha256(str(observation.public).encode("utf-8")).hexdigest(),
         "rest_sha256": observation.rest(),
-        "prechecks": ["the object keeps the identity of its create (encrypted values and state)",
+        "prechecks": ["the object keeps the identity of its create (secret tags and state)",
                       "no attribute of the configuration names the object or its interface",
                       "the removal has no inverse: the object and its secret do not return"],
-        "commands": fortios_secrets.render(profile, "delete", stored["key"], {}, ()),
+        "commands": fortios.render_delete(profile, stored["key"]),
         "inverse": [], "predicted": {"before": state, "after": None},
         "ignored_attributes": [], "inverse_identity_changes": [], "rollback_evidence": profile.rollback_evidence,
         "plan_sha256": None, "secret_operation": SECRET_REMOVE,
@@ -646,6 +678,9 @@ def remove_plan(runtime, original, stored, text, request_id, reason, user_reques
     }
     if measurement_pin is not None:
         document["lab_measurement_pin"] = measurement_pin
+    if "vdom" in stored:
+        document["vdom"] = stored["vdom"]
+        document["commands"] = fortios_write_scope.wrap(stored["vdom"], document["commands"])
     document["plan_sha256"] = engine.plan_digest(document)
     return document
 
@@ -658,6 +693,7 @@ def _device(runtime, original):
 
 
 def _prepared_remove(ex, runtime, device, access, original, stored, request_id, reason, *, preview, measurement):
+    fortios_write_scope.require_plan(device, stored)
     adapter = ex._adapter("fortios")
     text = access.snapshot()
     accounts = ex._check_accounts(runtime, adapter, access, device, text, preview=preview)
@@ -668,6 +704,8 @@ def _prepared_remove(ex, runtime, device, access, original, stored, request_id, 
     user_request = "undo of operation %s" % original["change_id"]
     plan = remove_plan(runtime, original, stored, text, request_id, reason, user_request,
                        measurement_pin=device.host_key_fingerprint if measurement else None)
+    if plan["table"] == COMMUNITY:
+        adapter.plan_prechecks(access, device, plan, text)
     from netops_admin import enrollment
     enrollment.require(runtime, device, accounts, plan["firmware"])
     target = ex._measurement_target(text, "undo") if measurement else None
@@ -820,7 +858,7 @@ def _execute_remove(ex, runtime, access, record, plan, original, stored, reason)
 def _removal_state(access, record, plan, original, stored, reason):
     """'removed', 'boundary' or None for the reads of both accounts."""
     observation = Observation(access.snapshot(), plan)
-    check_state, _marks, check_derived = _check_read(access, plan)
+    check_state, _marks, check_derived, _answer = _check_read(access, plan)
     if (observation.entry is None and observation.derived is None and check_state is None and check_derived is None
             and observation.rest() == plan["rest_sha256"] and observation.rest_secrets() == plan["secret_digest"]):
         return "removed"

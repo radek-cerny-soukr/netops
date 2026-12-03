@@ -432,6 +432,57 @@
         "ExtremeXOS v33.7.1 Command References, chapter Commands: disable ports"
       ],
       "known_false_positives": "A down link does not establish that a port is unused."
+    },
+    {
+      "id": "exos.mgmt.unsaved-configuration",
+      "version": 1,
+      "check": "exos_saved_configuration",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The running configuration differs from the selected saved configuration.",
+      "remediation": "Review the changes and decide which configuration should be used at the next boot.",
+      "refs": [
+        "ExtremeXOS v33.7.1 Command References, chapter Commands: show configuration difference"
+      ],
+      "known_false_positives": "Intentional changes awaiting review also produce a difference."
+    },
+    {
+      "id": "exos.ports.poe-admin-state",
+      "version": 1,
+      "check": "exos_poe_admin_state",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A port's configured PoE administrative state differs from intent.",
+      "remediation": "Verify the connected equipment and reconcile the configured PoE state with the policy.",
+      "refs": [
+        "ExtremeXOS v33.7.1 Command References, chapter Commands: show inline-power info ports"
+      ],
+      "known_false_positives": "A device drawing no power can still have PoE administratively enabled."
+    },
+    {
+      "id": "exos.l2.lag-membership",
+      "version": 1,
+      "check": "exos_lag_membership",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A declared load-sharing group is missing or has different configured members.",
+      "remediation": "Compare the declared physical members with the intended load-sharing configuration.",
+      "refs": [
+        "ExtremeXOS v33.7.1 Command References, chapter Commands: enable sharing"
+      ],
+      "known_false_positives": "Configured membership is independent of member link state or peer agreement."
     }
   ]
 }

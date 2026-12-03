@@ -107,6 +107,8 @@ def commands(item, inventory):
     if is_read_sequence(profile, query):
         return len(render_read_sequence(profile, query, parameters, inventory)[1])
     render_read_query(profile, query, parameters, inventory)
+    if profile == "fabric_engine":
+        return 2 if query == "version" else 6
     return 1
 
 

@@ -1,0 +1,8 @@
+dev=5 devname=wan1 flag=P scope=0 prefix=64 addr=2001:db8:1::2 preferred=4294967295 valid=4294967295 cstamp=11631 tstamp=11631
+dev=5 devname=wan1 flag=P scope=253 prefix=64 addr=fe80::10 preferred=4294967295 valid=4294967295 cstamp=11631 tstamp=11631
+dev=6 devname=wan2 flag=P scope=253 prefix=64 addr=fe80::11 preferred=4294967295 valid=4294967295 cstamp=11631 tstamp=11631
+dev=18 devname=root flag=P scope=254 prefix=128 addr=::1 preferred=4294967295 valid=4294967295 cstamp=9992 tstamp=9992
+dev=30 devname=host01 flag=P scope=0 prefix=64 addr=2001:db8:2::1 preferred=4294967295 valid=4294967295 cstamp=11634 tstamp=11634
+dev=30 devname=host01 flag=P scope=253 prefix=64 addr=fe80::12 preferred=4294967295 valid=4294967295 cstamp=11634 tstamp=11634
+dev=35 devname=vsys_ha flag=P scope=254 prefix=128 addr=::1 preferred=4294967295 valid=4294967295 cstamp=10795 tstamp=10795
+dev=37 devname=vsys_fgfm flag=P scope=254 prefix=128 addr=::1 preferred=4294967295 valid=4294967295 cstamp=11638 tstamp=11638

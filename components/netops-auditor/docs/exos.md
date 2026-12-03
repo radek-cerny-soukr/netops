@@ -7,6 +7,26 @@ state and the affected object. The existing Telnet, SNMP default-community,
 time-source, syslog destination, and configuration-management checks keep
 their established IDs and semantics.
 
+
+## SSH account permissions
+
+| Rules | Account permissions and required reads |
+| --- | --- |
+| `exos.mgmt.unsaved-configuration` | Read access to `show switch` and `show configuration difference <file> context 0`. |
+| `exos.ports.poe-admin-state` | Read access to `show inline-power info detail ports <port>` for each port in the policy. |
+| All other EXOS rules, including `exos.l2.lag-membership` and `exos.l2.bpdu-guard` | An EXOS administrator-level account for `show configuration`. Live proof of configuration modules also uses `show version` and, when needed, `show switch` for the model. |
+
+Auditor uses read commands with either account level. A read-only EXOS account on the
+X440-G2 can run the operational commands in the first two rows. If `show configuration`
+returns exit status 254 with the reply `This user does not have permissions for this command.`
+and the policy requests at least one of those checks, Auditor evaluates the requested checks
+whose readbacks succeed. It reports an incomplete snapshot (Auditor exit status 3) and marks
+configuration-based rules `not-evaluated`. This path reads no `show version` and makes no
+model or firmware verification for the operational readbacks. Other exit codes or replies
+from a failed configuration read cause a collection error, as does a permission denial when
+the policy requests neither operational check.
+
+## Configuration rules
 | Area | Evidence |
 | --- | --- |
 | Management | HTTP and CLI idle timer switches, explicit or default. Account lockout uses the global and per-account commands in order and leaves an ambiguous administrator exception unevaluated. SSH evaluates the bound policy's ordered source entries when its body is available. |
@@ -14,11 +34,60 @@ their established IDs and semantics.
 | SNMP | Activation is separate from community or USM configuration. The USM check joins users, security groups and management views. Findings use a scope label instead of community names, user names or key material. |
 | Time and logging | Authenticated NTP requires active authentication and a trusted key on each configured server or peer. Syslog severity considers targets, filter and severity, including the `only` modifier. |
 | Discovery and switching | Explicit effective LLDP transmit mode, EDP, STP domain membership and BPDU Restrict, untagged VLAN 1, client DHCP snooping, broadcast limits, and port administrative state. |
+| Configuration and port intent | Selected saved configuration compared with running, configured PoE administrative state, and physical membership of declared load-sharing groups. |
 
 Controls for accounts, SSH source prefixes, external AAA, NTP authentication,
 syslog severity, and port roles use [audit intent](management-policy.md).
 DHCP snooping also requires declared VLAN tags and trusted DHCP ports.
 The existing management policy still selects the expected native VLAN.
+
+## Configuration and port intent
+
+Enable the additional checks with an EXOS policy passed to `auditor collect --policy`.
+
+```json
+{
+  "audit_intent": {
+    "compare_saved": true,
+    "ports": {"5": {"poe_enabled": true}},
+    "lag_members": {"10": ["8", "10"]}
+  }
+}
+```
+
+`exos.mgmt.unsaved-configuration` compares the `Config Selected` file from `show switch` with
+running using `show configuration difference <file> context 0`. A framed difference yields a
+finding. The empty success reply for matching configurations was verified with Auditor collection
+on a physical X440-G2 running ExtremeXOS 33.7.1.6. It was also observed on EXOS-VM 33.6.1.14.
+
+`exos.ports.poe-admin-state` checks the configured state reported by
+`show inline-power info detail ports <port>` against `poe_enabled`. Declare up to 32 PoE ports.
+A port declaration with only `poe_enabled` activates only the PoE check for that port. Add
+`role: edge`, `role: trunk`, or `role: unused` to apply the corresponding port rules.
+The match and mismatch against an enabled port were verified on a physical X440-G2 running
+ExtremeXOS 33.7.1.6 by changing the policy expectation.
+
+The auxiliary commands share one pinned SSH connection. A refused, malformed or
+incomplete readback leaves the affected rule
+`not-evaluated`. With a complete configuration snapshot, complete PoE records can still produce
+findings when another port is unavailable.
+
+`exos.l2.lag-membership` checks the effective `enable sharing` membership in the VLAN module
+of a complete capture or an export with the measured module framing. The captured EXOS-VM,
+X435 and X440-G2 builds print `mcmgr` as the next module after `vlan`.
+Each member list includes its master port, and a member can belong to one declared group.
+On a physical X440-G2 with no load-sharing groups, Auditor evaluated a declared group and
+reported `group-missing`. The match against a configured group is covered by a fixture derived
+from a switch capture.
+
+`exos.l2.bpdu-guard` uses the VLAN and STP modules to check BPDU Restrict for edge ports in
+active STP domains. If the configuration establishes no STP domain for an edge port, the rule
+reports `not-evaluated` with `edge-stp-domain-or-protection-unproven` for the policy.
+
+[Switch Engine configuration comparison reference](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_configuration_difference.shtml),
+[Switch Engine PoE readback reference](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_inline_power_info_ports.shtml).
+
+## Coverage and defaults
 
 Visibility gaps are reported in Auditor coverage. `show configuration`
 prints only settings that differ from the default. A pinned SSH collection

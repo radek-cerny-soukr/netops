@@ -1,0 +1,43 @@
+{
+  "platform": "eos",
+  "table": "port-qos",
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "cEOSLab", "version": "4.36.1F", "date": "2026-12-02", "operations": ["apply", "undo"]}
+  ],
+  "versions": [
+    "4.36.1F"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^Ethernet[1-9][0-9]{0,2}(?:/[1-9][0-9]{0,2}){0,2}$",
+  "protected_keys": [],
+  "attributes": {
+    "trust": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^(cos|dscp|disabled)$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "cos": {
+      "type": "text",
+      "max_length": 1,
+      "pattern": "^[0-7]$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "EOS timed configuration safeguard and a scoped inverse from running-config. qos trust cos|dscp, no qos trust (disabled), default qos trust, qos cos N and no qos cos. Arista AVD eos_cli_config_gen templates (github.com/aristanetworks/avd, j2templates/eos/ethernet-interfaces.j2)"
+}

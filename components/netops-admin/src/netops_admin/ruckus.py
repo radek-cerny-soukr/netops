@@ -20,6 +20,9 @@ import hashlib
 import json
 import re
 
+from netops_admin import ruckus_management_profiles as management
+from netops_admin import ruckus_radio_profiles as radio
+from netops_admin import ruckus_users
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
 from netops_admin.request import canonical_value
 
@@ -61,7 +64,7 @@ AUTH_VALUES = {"open": "open", "802.1x-eap": "dot1x"}
 SECURITY_MODES = ("wpa2", "wpa3")
 SECURITY_GROUP = ("authentication", "encryption", "auth-server", "passphrase-ref")
 # a write-only attribute is never readable on the device and so never part of a stored state
-WRITE_ONLY = ("passphrase-ref",)
+WRITE_ONLY = ("passphrase-ref", *management.WRITE_ONLY)
 PASSPHRASE_REF_PREFIX = "<vault-passphrase:"
 PASSPHRASE_REF = re.compile(r"^WLAN_PSK_[A-Z0-9_]{1,48}$")
 LIMIT_FIELDS = {"max-clients": "Max. Clients", "isolation-ap": "Isolation per AP",
@@ -295,10 +298,14 @@ class Snapshot:
     def __init__(self, text: str, firmware: str | None, composed: bool = True):
         self.group_memberships = None
         self.relays = None
+        self.management = None
         if composed:
             text, marker, groups = text.partition(GROUPS_HEADER)
             if marker:
                 self.group_memberships = _load_group_memberships(groups)
+            text, marker, section = text.partition(management.MGMT_HEADER)
+            if marker:
+                self.management = management.load(section.strip("\n"))
             text, marker, dhcp = text.partition(DHCP_HEADER)
             if marker:
                 self.relays = parse_relays(dhcp)
@@ -356,6 +363,10 @@ class Snapshot:
     def entries(self, table: str):
         if table == RELAY_TABLE:
             return self._relay_entries()
+        if table in radio.TABLES:
+            return radio.entries(self, Entry, table)
+        if table in management.TABLES:
+            return management.entries(self, table, Entry)
         if table != TABLE:
             return None
         entries = {}
@@ -442,6 +453,10 @@ class Snapshot:
         return {name: block["values"]["SSID"] for name, block in self.wlans.items()}
 
     def rest_digest(self, table: str, key: str, safeguard_id=None, *, legacy=False) -> str:
+        if table in radio.TABLES:
+            return radio.rest_digest(self, key, table)
+        if table in management.TABLES:
+            return management.rest_digest(self, table, key)
         rows = []
         if table == RELAY_TABLE:
             # a relay entry is planned against the whole WLAN listing and every other relay entry
@@ -470,6 +485,12 @@ def parse_listing(text: str) -> Snapshot:
 
 
 def absent(snapshot, table: str, key: str) -> list:
+    if table == ruckus_users.TABLE:
+        return ["local user %s is not configured" % key]
+    if table == management.AAA_TABLE:
+        return ["AAA server %s is not a configured RADIUS server" % key]
+    if table == management.SNMP_TABLE:
+        return ["the SNMPv2 agent section is not readable"]
     return ["WLAN %s is not configured" % key]
 
 
@@ -484,6 +505,11 @@ def _description(profile, value: str) -> str:
 
 
 def render_create(profile, key: str, attributes: dict) -> list:
+    if profile.table == ruckus_users.TABLE:
+        return ruckus_users.render_create(key, attributes)
+    if profile.table == management.TRAP_TABLE:
+        return ["config", "system", "snmpv2-trap %s %s <vault-secret:%s>"
+                % (key, attributes["ip-addr"], attributes["community-ref"]), "end", "exit"]
     if profile.table == RELAY_TABLE:
         return render_relay_state(key, attributes, replace=False)
     lines = _context(key) + ["type standard-usage", "ssid %s" % attributes["ssid"],
@@ -543,7 +569,11 @@ def render_relay_state(key: str, state: dict, *, replace: bool = True) -> list:
     return lines + ["end", "exit"]
 
 
-def render_update(profile, key: str, assign: dict, remove: list) -> list:
+def render_update(profile, key: str, assign: dict, remove: list, *, source=None) -> list:
+    if profile.table in radio.TABLES:
+        return radio.render_update(key, assign, remove, profile.table, source=source)
+    if profile.table in management.TABLES:
+        return management.render_update(profile.table, key, assign, remove)
     if profile.table == RELAY_TABLE:
         return []  # the engine renders a relay entry from its whole state (render_relay_state)
     lines = []
@@ -600,6 +630,10 @@ def _g112_lines(assign: dict, remove: list) -> list:
 
 
 def render_delete(profile, key: str) -> list:
+    if profile.table == ruckus_users.TABLE:
+        return ruckus_users.render_delete(key)
+    if profile.table == management.TRAP_TABLE:
+        return ["config", "system", "no snmp-trap", "end", "exit"]
     if profile.table == RELAY_TABLE:
         return ["config", "no dhcp %s" % key, "exit"]
     return ["config", "no wlan %s" % key, "exit"]
@@ -704,9 +738,13 @@ def _security_prechecks(snapshot, key: str, before, after, changes: dict) -> lis
     return reasons
 
 
-def prechecks(snapshot, profile, op: str, key: str, after, before=None, changes=None) -> list:
+def prechecks(snapshot, profile, op: str, key: str, after, before=None, changes=None, undo=False) -> list:
     reasons = []
     changes = changes or {}
+    if profile.table in radio.TABLES:
+        return radio.prechecks(op, changes, before, after)
+    if profile.table in management.TABLES:
+        return management.prechecks(snapshot, profile.table, op, key, before, after, changes, undo=undo)
     if profile.table == RELAY_TABLE:
         if op in ("update", "delete") and snapshot.relay_wlans():
             reasons.append("WLAN %s use a DHCP relay; the relay entry is not changed while one is enabled"
@@ -733,6 +771,10 @@ def inverse_names(before: dict, changes: dict) -> set:
     security leaves (the request need not name it for the inverse to type the whole enterprise line)."""
     if before.get("authentication") == "dot1x" and any(name in changes for name in SECURITY_GROUP):
         return {"authentication", "encryption", "auth-server"}
+    if before.get("status") == "enabled" and changes.get("status") == "disabled" and before.get("contact"):
+        # E23 R26: the inverse of disabling the SNMPv2 agent enables it again by typing its earlier contact, which
+        # leaves both communities as they were
+        return {"contact"}
     return set()
 
 
@@ -756,6 +798,10 @@ def active_impact(before: dict, after: dict, changes: dict) -> bool:
 def undo_changes(plan: dict, before: dict, after: dict, changes: dict) -> dict:
     """The changes of the undo of an update: the state differences plus, when the plan wrote a passphrase or changed the
     security, the whole security group (the passphrase cannot be restored: it is generated, see NEW_PASSPHRASE)."""
+    if (plan["table"] == management.SNMP_TABLE and changes.get("status") == "enabled"
+            and before.get("status") == "enabled" and before.get("contact")):
+        # E23 R26: the undo of disabling enables the agent again by writing its earlier contact
+        changes["contact"] = before["contact"]
     if plan["table"] != TABLE or plan["op"] != "update":
         return changes
     wrote = any(PASSPHRASE_REF_PREFIX in command for command in plan["commands"])

@@ -1,0 +1,10 @@
+  PID USER       VSZ STAT COMMAND
+ 2463 root     29376 S    sshd: /bin/sshd [listener] 2 of 10-100 startups
+ 2979 root     29996 S    /bin/rtmd -d -z /var/run/root_zserv.api -f /migadmin
+ 3626 root     28948 S    /bin/bgpd -d -z /var/run/root_zserv.api -f /migadmin
+ 3641 root     26264 S    /bin/bfdd -d -z /var/run/root_zserv.api -f /migadmin
+ 4413 root     29896 S    sshd-session: admin [priv]
+ 4415 root     30156 S    {sshd-session} sshd-session: admin@pts/0
+ 4416 root      337m S    cli admin 0 admin SSH(192.0.2.66)
+ 4448 root     29896 S    sshd-session: user01      [priv]
+ 4450 root     30156 S    {sshd-session} sshd-session: user01@pts/1

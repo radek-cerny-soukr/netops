@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import re
 
 from netops_helper.query_catalog.model import LITERAL
 from netops_helper.read_policy import LOOKUP_KINDS, READ_QUERIES
@@ -25,19 +24,22 @@ def test_documented_parameter_counts_match_the_catalogue():
     inventory = _with(lambda slot: slot.kind not in LOOKUP_KINDS and slot.inventory not in (None, LITERAL))
     assert f"({inventory} queries have one)" in text
     literal = _with(lambda slot: slot.kind not in LOOKUP_KINDS and slot.inventory in (None, LITERAL))
-    assert re.search(r"not looked up in the inventory \(%d queries\)" % literal, text)
+    assert f"Literal parameters ({literal} queries)" in text
     lookup = _with(lambda slot: slot.kind in LOOKUP_KINDS)
     assert f"({lookup} queries)" in text
 
 
 def test_every_literal_kind_of_the_catalogue_is_named_in_the_exceptions():
     text = GUIDE.read_text(encoding="utf-8")
-    exceptions = text.split("The exceptions below are checked against their own rule instead", 1)[1].split("Any other value is refused", 1)[0]
+    exceptions = text.split("- Literal parameters", 1)[1].split("Any other value is refused", 1)[0]
     kinds = {slot.kind for query in _queries() for slot in (getattr(query, "slots", None) or {}).values()
              if slot.kind not in LOOKUP_KINDS and slot.inventory in (None, LITERAL)}
     names = {"vlan_id": "`vlan_id`", "mac_literal": "`mac_literal`", "wifi_log_lines": "`lines`",
              "wifi_mac_literal": "`mac_literal` (lower-case MAC)", "ip_literal": "`ip_literal`",
-             "acl_policy": "`acl_policy`", "diagnostic_dns_name": "`diagnostic_dns_name`"}
+             "nxos_image_name": "`nxos_image_name`", "acl_policy": "`acl_policy`", "diagnostic_dns_name": "`diagnostic_dns_name`"}
+    names.update({kind: "`" + kind + "`" for kind in (
+        "fabric_engine_account", "fabric_engine_mlt", "fabric_engine_syslog_host", "fabric_engine_vlan",
+    )})
     catalogue = (GUIDE.parents[0].parent / "components/netops-helper/docs/query-catalog.md").read_text()
     assert "literal.junos_log_time" in catalogue and "literal.junos_log_severity" in catalogue
     assert "start-inclusive, end-exclusive" in catalogue

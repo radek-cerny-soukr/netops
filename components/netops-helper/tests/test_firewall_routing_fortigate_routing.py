@@ -38,7 +38,7 @@ NEW = {
 def _fake(monkeypatch, body, rc=0):
     sent = []
 
-    def fake_read(auth, platform, command):
+    def fake_read(auth, platform, command, **_):
         sent.append(command)
         if command == engine._IDENTITY_COMMAND:
             return 0, FORTIOS_STATUS

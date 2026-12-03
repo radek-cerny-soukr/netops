@@ -402,3 +402,56 @@ def junos_ospfv3(table, text):
     if pending:
         unknown.append(pending[1])
     return rows, unknown
+
+
+NXOS_ADDRESS_TABLES = {'ip_interface_addresses': 'ip_address_inventory',
+                       'ip_interface_v6_addresses': 'ipv6_address_inventory'}
+NXOS_ADDRESS_HEADING = re.compile(r'(IP|IPv6) Interface Status for VRF "([^"]+)"(?:\(\d+\))?')
+
+
+def nxos_address_inventory(table, text):
+    """Preserve each address in the NX-OS include-secondary inventory and its reported VRF."""
+    from . import tables as t
+
+    family = 4 if table == 'ip_interface_addresses' else 6
+    vrf = None
+    current = None
+    header = False
+
+    def address_record(candidate):
+        if candidate in ('unassigned', 'unnumbered', '--', 'none'):
+            return []
+        parsed = ipaddress.ip_interface(candidate)
+        if parsed.version != family:
+            raise ValueError('unexpected address family')
+        return t.record(table, **current, address_family=f'ipv{family}', ip=str(parsed.ip), vrf=vrf,
+                        prefix_length=parsed.network.prefixlen if '/' in candidate else None)
+
+    def handle(raw, value):
+        nonlocal vrf, current, header
+        match = NXOS_ADDRESS_HEADING.fullmatch(value)
+        if match and (match[1] == 'IPv6') == (family == 6):
+            vrf, current, header = match[2], None, False
+            return []
+        if vrf and re.fullmatch(r'Interface\s+(?:(?:IP )?Address|IPv6 Address/Link-local Address)\s+Interface Status', value):
+            header = True
+            return []
+        if header and family == 4 and current and re.fullmatch(r'\(\S+\)', value):
+            return []
+        if header and value == 'prot/link/admin' and family == 6:
+            return []
+        match = re.fullmatch(r'(\S+)\s+(\S+)\s+(?:protocol-)?(up|down)/(?:link-)?(?:up|down)/(?:admin-)?(up|down)', value)
+        if match and header:
+            current = None
+            current = {'interface': name(match[1]), 'admin_status': match[4], 'oper_status': match[3]}
+            return address_record(match[2])
+        # Include-secondary and IPv6 link-local continuations have no interface or status columns.
+        match = re.fullmatch(r'([\da-fA-F.:]+(?:/\d+)?)(?:\s+\(secondary\))?', value)
+        if match and current and raw[0].isspace():
+            return address_record(match[1])
+        return None
+
+    rows, unknown = t.scan(text, handle)
+    if not header:
+        unknown.append({'line': 1, 'text': 'NX-OS interface address heading is missing'})
+    return rows, unknown

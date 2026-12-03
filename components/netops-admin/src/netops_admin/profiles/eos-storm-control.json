@@ -1,0 +1,49 @@
+{
+  "platform": "eos",
+  "table": "storm-control",
+  "measured": false,
+  "versions": [
+    "4.36.1F"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^Ethernet[1-9][0-9]{0,2}(?:/[1-9][0-9]{0,2}){0,2}$",
+  "protected_keys": [],
+  "attributes": {
+    "broadcast": {
+      "type": "text",
+      "max_length": 16,
+      "pattern": "^(?:100(?:\\.0{1,2})?|[0-9]{1,2}(?:\\.[0-9]{1,2})?|pps [1-9][0-9]{0,8})$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "multicast": {
+      "type": "text",
+      "max_length": 16,
+      "pattern": "^(?:100(?:\\.0{1,2})?|[0-9]{1,2}(?:\\.[0-9]{1,2})?|pps [1-9][0-9]{0,8})$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "unknown-unicast": {
+      "type": "text",
+      "max_length": 16,
+      "pattern": "^(?:100(?:\\.0{1,2})?|[0-9]{1,2}(?:\\.[0-9]{1,2})?|pps [1-9][0-9]{0,8})$",
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "EOS timed configuration safeguard and a scoped inverse from running-config. storm-control broadcast|multicast|unknown-unicast level [pps] N and no storm-control TYPE. Arista AVD eos_cli_config_gen templates (github.com/aristanetworks/avd, j2templates/eos/ethernet-interfaces.j2)"
+}

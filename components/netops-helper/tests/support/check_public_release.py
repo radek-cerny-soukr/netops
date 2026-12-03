@@ -180,6 +180,10 @@ def _diagnostic_calls_ordered(function: ast.FunctionDef, expected: dict) -> bool
             if name in expected:
                 if name in found or [getattr(arg,"id",None) for arg in call.args]!=expected[name]:
                     return False
+                if name == "diagnostics.authorize" and not any(
+                        keyword.arg == "destination_port" and getattr(keyword.value, "id", None) == "destination_port"
+                        for keyword in call.keywords):
+                    return False
                 found[name]=call.lineno
     return set(found)==set(expected) and list(found[name] for name in expected)==sorted(found.values())
 
@@ -298,6 +302,66 @@ def _startup_diff_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
                 return []
             nodes[name] = statement.value
     return list(nodes.values()) if nodes.keys() == commands.keys() else []
+
+
+def _cisco_projection_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
+    if relative != "src/netops_helper/config_cisco_projection.py":
+        return []
+    expected_default = ast.parse("_NXOS_DEFAULTS_COMMAND = 'show running-config interface {} all'").body[0]
+    expected_branch = ast.parse("if include_defaults is False: return 'show running-config'").body[0]
+    defaults = [node.value for node in tree.body if ast.dump(node) == ast.dump(expected_default)]
+    running = [node.body[0].value for function in tree.body
+               if isinstance(function, ast.FunctionDef) and function.name == "read_command"
+               for node in function.body if ast.dump(node) == ast.dump(expected_branch)]
+    exports = _command_constants(tree, "show running-config")
+    return defaults + running if len(defaults) == len(running) == 1 and len(exports) == 2 else []
+
+
+def _command_constants(tree: ast.Module, prefix: str) -> list[ast.Constant]:
+    return [node for node in ast.walk(tree) if isinstance(node, ast.Constant)
+            and isinstance(node.value, str) and prefix in node.value.lower()]
+
+
+def _adc_ntp_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
+    if relative != "src/netops_helper/adc_monitoring.py":
+        return []
+    commands = [node.value for node in tree.body
+                if isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "COMMANDS"]
+    if len(commands) != 1 or not isinstance(commands[0], ast.Dict):
+        return []
+    recipes = [value for key, value in zip(commands[0].keys, commands[0].values)
+               if isinstance(key, ast.Constant) and key.value == "ntp_status"]
+    expected = ast.parse("('show full-configuration system time ntp', 'diagnose system ntp')", mode="eval").body
+    if len(recipes) != 1 or ast.dump(recipes[0]) != ast.dump(expected):
+        return []
+    ntp = recipes[0].elts[0]
+    return [ntp] if _command_constants(tree, "show full-configuration") == [ntp] else []
+
+
+def _fabric_projection_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
+    if relative != "src/netops_helper/query_catalog/fabric_engine.py":
+        return []
+    expected = {"snapshot": "show running-config | no-more",
+                "snapshot_vlan": "show running-config module vlan | no-more"}
+    for node in tree.body:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "QUERIES"
+                and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "MappingProxyType" and len(node.value.args) == 1
+                and isinstance(node.value.args[0], ast.Dict)):
+            continue
+        catalogue = node.value.args[0]
+        matches = [(key.value, query.args[0]) for key, query in zip(catalogue.keys, catalogue.values, strict=True)
+                 if isinstance(key, ast.Constant) and key.value in expected
+                 and isinstance(query, ast.Call) and isinstance(query.func, ast.Name) and query.func.id == "Query"
+                 and query.args and isinstance(query.args[0], ast.Constant)
+                 and query.args[0].value == expected[key.value]]
+        found = dict(matches)
+        if (len(matches) == len(expected) and found.keys() == expected.keys()
+                and set(found.values()) == set(_command_constants(tree, "show running-config"))):
+            return list(found.values())
+    return []
 
 
 def _phase1_surface_errors(root: Path) -> list[str]:
@@ -511,7 +575,8 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         tree = source_trees[source_path]
         legacy_nodes = _nxos_session_summary_nodes(tree, relative) + _junos_filter_binding_nodes(tree, relative)
         bounded_nodes = ((legacy_nodes if len(legacy_nodes) == 1 else []) + _junos_management_nodes(tree, relative)
-                         + _startup_diff_nodes(tree, relative))
+                         + _startup_diff_nodes(tree, relative) + _cisco_projection_nodes(tree, relative)
+                         + _adc_ntp_nodes(tree, relative) + _fabric_projection_nodes(tree, relative))
         lines = catalog_text.splitlines(keepends=True)
         for node in sorted(bounded_nodes, key=lambda item: (item.lineno, item.col_offset), reverse=True):
             if node.lineno != node.end_lineno:
@@ -521,14 +586,6 @@ def _phase1_surface_errors(root: Path) -> list[str]:
             end = len(line.encode("utf-8")[:node.end_col_offset].decode("utf-8"))
             lines[node.lineno - 1] = line[:start] + " " * (end - start) + line[end:]
         catalog_text = "".join(lines)
-        if relative == "src/netops_helper/adc_monitoring.py":
-            # ADC-HA: one fixed NTP section read; no general configuration export.
-            exports = [node.value for node in ast.walk(source_trees[source_path])
-                       if isinstance(node, ast.Constant) and isinstance(node.value, str)
-                       and "show full-configuration" in node.value.lower()]
-            if exports == ["show full-configuration system time ntp"]:
-                catalog_text = catalog_text.replace("show full-configuration system time ntp",
-                                                    "[bounded NTP configuration]", 1)
         for pattern in forbidden_catalog_patterns:
             count = catalog_text.count(pattern)
             if pattern == "show configuration":

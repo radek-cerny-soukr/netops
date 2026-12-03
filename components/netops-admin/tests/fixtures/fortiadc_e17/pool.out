@@ -1,0 +1,13 @@
+config load-balance pool
+  edit "host02"
+    set health-check-ctrl enable
+    set health-check-list host01
+    set real-server-ssl-profile NONE
+    config  pool_member
+      edit 1
+        set pool_member_cookie rs1
+        set real-server host03
+      next
+    end
+  next
+end

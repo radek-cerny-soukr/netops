@@ -1,0 +1,71 @@
+Port:	4
+	Virtual-router:	VR-Default
+	Type:		UTP 
+	Random Early drop:	Unsupported
+	Admin state:	Enabled with  auto-speed sensing  auto-duplex
+	Link State:	Ready
+	Link Ups:       0        Last: --
+	Link Downs:     0        Last: --
+
+	VLAN cfg: 
+		 Name: Default, Internal Tag = 1, MAC-limit = No-limit, Virtual router:   VR-Default
+		 Name: snoop, 802.1Q Tag = 3994, MAC-limit = No-limit, Virtual router:   VR-Default
+		       Port-specific VLAN ID: 3994
+	STP cfg:
+		s0(enable), Tag=(none), Mode=802.1D, State=DISABLED
+
+	Protocol: 
+		 Name: Default      Protocol: ANY      Match all protocols.
+	Trunking:	Load sharing is not enabled.
+
+	EDP:		Enabled
+
+	EEE:		Disabled
+	ELSM:		Disabled
+	Ethernet OAM:		Disabled
+	MACsec:		Disabled
+	Learning:	Enabled
+	Link-Flap Detection:	Disabled
+	Unicast Flooding:	Enabled
+	Multicast Flooding:	Enabled
+	Broadcast Flooding:	Enabled
+	Jumbo:		Disabled
+	Flow Control:	Rx-Pause: Enabled	Tx-Pause: Disabled
+	Priority Flow Control: Disabled
+	Reflective Relay:	Disabled
+	Link up/down SNMP trap filter setting:	Enabled
+	Egress Port Rate:	No-limit
+	Broadcast Rate:		1000 packets-per-second    Burst Tolerance: Default
+	Multicast Rate:		No-limit
+	Unknown Dest Mac Rate:	3000 packets-per-second    Burst Tolerance: Default
+	QoS Profile:	Qp8 Configured by user
+	Ingress Rate Shaping : 		Unsupported
+	Ingress IPTOS Examination: 	Disabled
+	Ingress 802.1p Examination: 	Enabled
+	Ingress 802.1p Inner Exam: 	Disabled
+	Ingress 802.1p Priority:        0
+	Egress IPTOS Replacement:	Disabled
+	Egress 802.1p Replacement:	Disabled
+	QOS Profile Settings:     QP1  MinBw =       0%  MaxBw =     100%  MaxBuf =   100%  Weight =    1     
+                                  QP8  MinBw =       0%  MaxBw =     100%  MaxBuf =   100%  Weight =    1     
+
+	NetLogin: 			Disabled
+	NetLogin port mode: 		Port based VLANs
+	Smart redundancy: 		Enabled
+	Software redundant port: 	Disabled
+	IPFIX:   Disabled		Metering:  Ingress, All Packets, All Traffic
+		IPv4 Flow Key Mask:	SIP: 255.255.255.255 		DIP: 255.255.255.255 
+		IPv6 Flow Key Mask:	SIP: ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 
+					DIP: ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 
+
+	auto-polarity: 			Enabled
+	Shared packet buffer:		default
+	VMAN CEP egress filtering:	Disabled
+	Isolation:			Off
+	PTP Configured:      		Disabled
+	Time-Stamping Mode:  		None
+
+	Dynamic VLAN Uplink:          	Disabled
+	VM Tracking Dynamic VLANs:    	Disabled
+	Static MAC-based VLANs:       	Disabled
+

@@ -1,0 +1,58 @@
+{
+  "platform": "ruckus",
+  "versions": [
+    "200.15.6.212 build 27"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "table": "snmpv2-agent",
+  "key_pattern": "^agent$",
+  "protected_keys": [],
+  "attributes": {
+    "status": {
+      "type": "text",
+      "max_length": 8,
+      "pattern": "^(enabled|disabled)$",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "contact": {
+      "type": "text",
+      "max_length": 64,
+      "pattern": "^[A-Za-z0-9@._:/+-]{1,64}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "location": {
+      "type": "text",
+      "max_length": 64,
+      "pattern": "^[A-Za-z0-9@._:/+-]{1,64}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "ro-community-ref": {
+      "type": "text",
+      "max_length": 63,
+      "pattern": "^SNMP_COMMUNITY_[A-Z0-9_]{1,48}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Enables or disables the SNMPv2 agent and changes its contact and location in config-sys-snmpv2 ('system', 'snmpv2', 'contact <word>', 'location <word>', 'ro-community <community>', 'rw-community <community>', 'end'; 'no snmpv2' in config-sys), as the Unleashed 200.15 CLI reference documents them. Enabling needs a read-only community from the vault (ro-community-ref), resolved only in the transport and verified in memory against the readback, and replaces the read-write community by a generated value that is never stored. The inverse of enabling is 'no snmpv2' (it keeps the communities of the change); the inverse of disabling types the earlier contact, so an agent without a contact is not disabled. The communities are bound to the plan by an HMAC tag. SNMPv3 and trap receivers are refused. After the write the write account logs in again before the change is confirmed. The Unleashed CLI has no on-device timer, so Admin returns an unverified change itself in the same run (compensation). Verified only against fixtures and the vendor documentation.",
+  "measured": false
+}

@@ -1,0 +1,674 @@
+{
+ "from": "1.0.15",
+ "to": "1.0.16",
+ "changes": [
+  {
+   "tool": "admin_submit",
+   "kind": "added",
+   "reason": "Accept an Admin operation with a persistent request ID so the client can poll for its result after disconnecting."
+  },
+  {
+   "tool": "admin_fabric_engine_pair_preview",
+   "kind": "added",
+   "reason": "Preview an isolated vIST or SMLT change on both Fabric Engine peers under one approval hash. The prechecks can return fabric_engine_management_unverified, fabric_engine_system_id_unverified or fabric_engine_timer_unreadable in reason_codes."
+  },
+  {
+   "tool": "admin_fabric_engine_pair_apply",
+   "kind": "added",
+   "reason": "Run the approved Fabric Engine peer plans under two owned safeguards and verify both operational states. An unexpected failure returns fabric_engine_pair_failed with the pair pending for recovery."
+  },
+  {
+   "tool": "admin_apply",
+   "kind": "definition",
+   "reason": "Describe approved operational actions, Cisco checkpoint prerequisites and IOS XE SNMP view and group writes. Fabric Engine account compensation can return fabric_engine_account_login_unverified, fabric_engine_account_recovery_unverified, fabric_engine_account_still_present or fabric_engine_account_usm_changed in reason_codes.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "c5f02b88f801eb67141a4406af923438124f754925e93430449d4053a20d9dc1"
+    }
+   }
+  },
+  {
+   "tool": "admin_changeset_preview",
+   "kind": "definition",
+   "reason": "List the new operational actions that require standalone approval.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "b5f2149d9eb463a8cff1bf02fc2d9b5d8532d58cd4e77e1c6814d06925915ae4"
+    }
+   }
+  },
+  {
+   "tool": "admin_preview",
+   "kind": "definition",
+   "reason": "Describe scoped FortiOS and FortiADC actions, Cisco maintenance and SNMP planning, and the separately approved Fabric Engine startup save.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "add60c46d2b8d2572a058efc7510842f293237ce509d5ed500bce1a0594d3835"
+    }
+   }
+  },
+  {
+   "tool": "admin_fortios_maintenance",
+   "kind": "added",
+   "reason": "Plan and verify opted-in FortiOS HA failover, restarts and firmware maintenance."
+  },
+  {
+   "tool": "admin_poe_status",
+   "kind": "added",
+   "reason": "Read the current state and draw for a managed FortiSwitch PoE port."
+  },
+  {
+   "tool": "admin_status",
+   "kind": "definition",
+   "reason": "Describe progress and the final response of an Admin submission by request ID.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "1f40ab94c9f10854db661533149e2a3ac49295b04de12d7feb579b354f7ee512"
+    }
+   }
+  },
+  {
+   "tool": "fortios_diagnostics",
+   "kind": "definition",
+   "reason": "Describe the bounded and opt-in FortiOS speedtest recipe.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "84c47c36efc8c2f3f9d88cb7d46ee526b6725c9641ddb7e752f50f463f7b26c8"
+    }
+   }
+  },
+  {
+   "tool": "admin_undo",
+   "kind": "definition",
+   "reason": "Repeat the optional WLAN impact from the approved Ruckus undo preview when applying the undo.",
+   "added_keys": {
+    "/inputSchema/properties/endpoint_impact": {
+     "sha256": "8df079e90ae598d81db07cf8abf57ab17d9efaef8841009037533af591d9bb77"
+    }
+   },
+   "changed_keys": {
+    "/description": {
+     "sha256": "1c39026af143613b3387d4f17b22bf4c822fc814b2f7ad55c69f477c1311d486"
+    }
+   }
+  },
+  {
+   "tool": "admin_undo_preview",
+   "kind": "definition",
+   "reason": "Accept the WLAN name as optional endpoint impact when planning undo of Ruckus WLAN tuning or roaming.",
+   "added_keys": {
+    "/inputSchema/properties/endpoint_impact": {
+     "sha256": "8df079e90ae598d81db07cf8abf57ab17d9efaef8841009037533af591d9bb77"
+    }
+   },
+   "changed_keys": {
+    "/description": {
+     "sha256": "64033adab85725354bdafd5fd515b8b7f103c7e2c90914eade9d54c1870d98d3"
+    }
+   }
+  },
+  {
+   "tool": "config_read",
+   "kind": "definition",
+   "reason": "Describe Cisco interface and VLAN selectors for scoped configuration reads.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "2f10c557394c2534ef8f9097b3236229c769cb280bd533cc4507bb81b933b0ac"
+    }
+   }
+  },
+  {
+   "tool": "fortiswitch_overview",
+   "kind": "definition",
+   "reason": "Document FortiSwitch board temperature sensors returned with the enrolled read-only API token.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "21281e838991d97996e20abe0589f3de50d4454c080987ea2b663d45bbe6f30f"
+    }
+   }
+  },
+  {
+   "tool": "snmp_walk",
+   "kind": "added",
+   "reason": "Walk explicitly supported interface and LLDP subtrees through the enrolled SNMPv3 authPriv endpoint."
+  },
+  {
+   "tool": "switch_read",
+   "kind": "definition",
+   "reason": "Expose the Fabric Engine table selectors in the published switch_read table enum.",
+   "changed_keys": {
+    "/inputSchema/properties/table/enum": {
+     "sha256": "bfff55df464de0f9904b0238bc113c363751309523a65a4dc86533725d5d4332"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "Add Fabric Engine and extend the documented read-only query catalogue and metadata.",
+   "added_keys": {
+    "/queries/arista_eos/chassis_modules": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/arista_eos/supervisor_file_replication": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/arista_eos/supervisor_redundancy": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/boot_switch": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/boot_variables": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/dot11_associations": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/eigrp_neighbors": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/eigrp_topology": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/flash_capacity": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/igmp_groups": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/igmp_snooping_groups": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/igmp_snooping_querier": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/license_detail": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/multicast_routes": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/redundancy_states": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/span_sessions": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_ios/stack_power_detail": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/boot_variables": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/eigrp_neighbors": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/eigrp_topology": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/flash_capacity": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/igmp_groups": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/igmp_snooping_groups": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/igmp_snooping_querier": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/ip_address_inventory": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/ip_address_inventory_vrf": {
+     "sha256": "b415765e90455ee7a897830b5a634aecd95930076eaa785664e2725294b76a6b"
+    },
+    "/queries/cisco_nxos/ipv6_address_inventory": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/ipv6_address_inventory_vrf": {
+     "sha256": "b415765e90455ee7a897830b5a634aecd95930076eaa785664e2725294b76a6b"
+    },
+    "/queries/cisco_nxos/ipv6_nd_state": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/ipv6_nd_state_vrf": {
+     "sha256": "b415765e90455ee7a897830b5a634aecd95930076eaa785664e2725294b76a6b"
+    },
+    "/queries/cisco_nxos/multicast_routes": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/span_sessions": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_nxos/upgrade_impact": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/boot_switch": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/boot_variables": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/eigrp_neighbors": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/eigrp_topology": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/flash_capacity": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/igmp_groups": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/igmp_snooping_groups": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/igmp_snooping_querier": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/license_detail": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/license_summary": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/multicast_routes": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/redundancy_states": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/span_sessions": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/stack_power_detail": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/stackwise_virtual_links": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/extreme_exos/stack_slot_detail": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/extreme_exos/stacking_detail": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/extreme_exos/stacking_ports": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fabric_engine": {
+     "sha256": "c587f54e723c80b9c95528eeb8fc037f586eea5f8f2251559ec24bc8ba929dc4"
+    },
+    "/queries/fortiadc/ipv6_neighbors": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortiadc/traffic_group_detail": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/admin_sessions": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/banned_ip_list": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/bgp_prefix_paths": {
+     "sha256": "c0a5f6dec220496c26c4492ebeb03cda74d30ce1a1a791125865e3648a9185ce"
+    },
+    "/queries/fortinet/certificate_inventory": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/configuration_revisions": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/dns_proxy_status": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/firmware_image_list": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/firmware_partitions": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/firmware_upgrade_matrix": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/fortianalyzer_delivery_stats": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/forticare_contract_expiries": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/fortiguard_service_expiries": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/ipv6_bgp_prefix_paths": {
+     "sha256": "c0a5f6dec220496c26c4492ebeb03cda74d30ce1a1a791125865e3648a9185ce"
+    },
+    "/queries/fortinet/ipv6_interface_addresses": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/lldp_details": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/local_transceivers": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/log_pipeline_stats": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/policy_route_match_ipv4": {
+     "sha256": "876ace76716e758fb067a1688c35161ec5194ad2828d5e7a93fb65c003f05f81"
+    },
+    "/queries/fortinet/switch_module_dom": {
+     "sha256": "eb329aaa2b8b188393987ffeecd02d5afa8e3cd3f57fbbea901a3a2592a7740f"
+    },
+    "/queries/fortinet/switch_poe_unit_temperature": {
+     "sha256": "f72892d2106f0d15281fe126d716ee94efcb1b7480b03e34f1bad81b0dfd47c7"
+    },
+    "/queries/fortinet/syslog_delivery_stats": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fortinet/wifi_client_signal": {
+     "sha256": "35464abb19aa4cdede6b9d6030fb4e5b1f6822d6780abcbf67ded9cf21f43f6b"
+    },
+    "/queries/juniper_junos/mclag_iccp": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/juniper_junos/mclag_interfaces": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/juniper_junos/routing_engine_switchover": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/juniper_junos/virtual_chassis": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/juniper_junos/virtual_chassis_ports": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/juniper_junos_els/mclag_iccp": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/juniper_junos_els/mclag_interfaces": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/juniper_junos_els/routing_engine_switchover": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/query_metadata/arista_eos/chassis_modules": {
+     "sha256": "2205ee9bc73801d6f0c71f910baf639d00443dc476576b294cb1e39c5f1dddcb"
+    },
+    "/query_metadata/arista_eos/supervisor_file_replication": {
+     "sha256": "21aec695ca4e183e146974ef22e39d1d91e2db1922d09623230f7d4a8725b207"
+    },
+    "/query_metadata/arista_eos/supervisor_redundancy": {
+     "sha256": "76294624ceaf870ae45f904c9cd286e63e8f2f960a40b80147ee42ff313187ef"
+    },
+    "/query_metadata/cisco_ios/boot_switch": {
+     "sha256": "f316495c45a07b2cc7e46be7b321336ee1f3d16858db7a7c84e38fffe6dc7a5e"
+    },
+    "/query_metadata/cisco_ios/boot_variables": {
+     "sha256": "27dfc45a58c6e7fbed8d1904c40286366eff415c92cabd2637e2ea000a6ec910"
+    },
+    "/query_metadata/cisco_ios/dot11_associations": {
+     "sha256": "d0302b0ab3e1672c0e679a54f4904d9de3e4e49ce44ca4acebefcbd1cdf97a9a"
+    },
+    "/query_metadata/cisco_ios/eigrp_neighbors": {
+     "sha256": "341739acf93e426d8cba6e68063ab6a21d19a4ca360b82d189cf26597962118c"
+    },
+    "/query_metadata/cisco_ios/eigrp_topology": {
+     "sha256": "4e6f13f9ef8138bece85c1e053076a8996af5af0685424c4fe69fdeacb551990"
+    },
+    "/query_metadata/cisco_ios/flash_capacity": {
+     "sha256": "1ee59aa367c21ff260277d133a45f04aadbc94c5daef667264f91a140a3b454c"
+    },
+    "/query_metadata/cisco_ios/igmp_groups": {
+     "sha256": "fc18da305b6a87a7038a6efb68cf1b534f5aa6e6b401dbcec00231098ab71f03"
+    },
+    "/query_metadata/cisco_ios/igmp_snooping_groups": {
+     "sha256": "ece2ee1974d61ae4926c1e5ee3abcda3f4c04eae988fc443d31bc33615bd2dcd"
+    },
+    "/query_metadata/cisco_ios/igmp_snooping_querier": {
+     "sha256": "12d96e5e4406b9839610aaab9e59b22613244b5ccb00233bbc473b7c32e0b9e1"
+    },
+    "/query_metadata/cisco_ios/license_detail": {
+     "sha256": "d38a5887fc7c26419804ddd1e90996074538e11101db98bb71eff5b629e2dae8"
+    },
+    "/query_metadata/cisco_ios/multicast_routes": {
+     "sha256": "328525c5782c191bd0cc62c1ac47e7dc5bf89fb4eb96f9024836707dd0dc15e5"
+    },
+    "/query_metadata/cisco_ios/redundancy_states": {
+     "sha256": "1d7ebbd1d44cb086f62a774dadf3dc617c0d65c3f7881c27e55a3951a5b7c375"
+    },
+    "/query_metadata/cisco_ios/span_sessions": {
+     "sha256": "a110fdfb2aac76fdccca2b5f29e733939583cb4afe528af948fb46200ffbb2b9"
+    },
+    "/query_metadata/cisco_ios/stack_power_detail": {
+     "sha256": "e77722c304978e70a911db78b523527bb5772d5fa36d28dcdd285abc956b0434"
+    },
+    "/query_metadata/cisco_nxos/boot_variables": {
+     "sha256": "900ef19c12749ff6c76785fa89dd0b759a4072f88281f0053bb108e5179e7c82"
+    },
+    "/query_metadata/cisco_nxos/eigrp_neighbors": {
+     "sha256": "341739acf93e426d8cba6e68063ab6a21d19a4ca360b82d189cf26597962118c"
+    },
+    "/query_metadata/cisco_nxos/eigrp_topology": {
+     "sha256": "4e6f13f9ef8138bece85c1e053076a8996af5af0685424c4fe69fdeacb551990"
+    },
+    "/query_metadata/cisco_nxos/flash_capacity": {
+     "sha256": "f215f8dbbb2da4ddb597baa1f77d59d135f927e73b3e4034f68d81ee71c8158a"
+    },
+    "/query_metadata/cisco_nxos/igmp_groups": {
+     "sha256": "fc18da305b6a87a7038a6efb68cf1b534f5aa6e6b401dbcec00231098ab71f03"
+    },
+    "/query_metadata/cisco_nxos/igmp_snooping_groups": {
+     "sha256": "ece2ee1974d61ae4926c1e5ee3abcda3f4c04eae988fc443d31bc33615bd2dcd"
+    },
+    "/query_metadata/cisco_nxos/igmp_snooping_querier": {
+     "sha256": "12d96e5e4406b9839610aaab9e59b22613244b5ccb00233bbc473b7c32e0b9e1"
+    },
+    "/query_metadata/cisco_nxos/ip_address_inventory": {
+     "sha256": "f6d035cff0e82d618fbb3ebe0ad42d3894d65d70af37888d05f167081c00bd0a"
+    },
+    "/query_metadata/cisco_nxos/ip_address_inventory_vrf": {
+     "sha256": "b46f6af34c4ba286fcfedb734bed7dd15c32f1ddce38afeb7cd5fe1256b973c1"
+    },
+    "/query_metadata/cisco_nxos/ipv6_address_inventory": {
+     "sha256": "ac2d63a6a9326d684651eacd09b736ab049296b50aa6ba95250154d6bc4ffb4a"
+    },
+    "/query_metadata/cisco_nxos/ipv6_address_inventory_vrf": {
+     "sha256": "84aa539c5ba7e07ff92f5b326ea82f0a61bef21fdf71d7af6933737133744a6a"
+    },
+    "/query_metadata/cisco_nxos/ipv6_nd_state": {
+     "sha256": "8a4c0f9c1fc6c044eaf8ad948ee524c6fdef4bdadede04aa448a24b1c0de4196"
+    },
+    "/query_metadata/cisco_nxos/ipv6_nd_state_vrf": {
+     "sha256": "23a70b8000437dde7b10dafe87bcc777548ab2b8d2a7dc585a199419e0992a8f"
+    },
+    "/query_metadata/cisco_nxos/multicast_routes": {
+     "sha256": "328525c5782c191bd0cc62c1ac47e7dc5bf89fb4eb96f9024836707dd0dc15e5"
+    },
+    "/query_metadata/cisco_nxos/span_sessions": {
+     "sha256": "a110fdfb2aac76fdccca2b5f29e733939583cb4afe528af948fb46200ffbb2b9"
+    },
+    "/query_metadata/cisco_nxos/upgrade_impact": {
+     "sha256": "74968fba78ec1ccd9bc988e981ddac8ec3979269fd237c9330908b9d7e1218fc"
+    },
+    "/query_metadata/cisco_xe/boot_switch": {
+     "sha256": "afb47fb64d040fb44114d71baa197692c51afa0b2b5d71e7c86029eebd8c6ef4"
+    },
+    "/query_metadata/cisco_xe/boot_variables": {
+     "sha256": "27dfc45a58c6e7fbed8d1904c40286366eff415c92cabd2637e2ea000a6ec910"
+    },
+    "/query_metadata/cisco_xe/eigrp_neighbors": {
+     "sha256": "341739acf93e426d8cba6e68063ab6a21d19a4ca360b82d189cf26597962118c"
+    },
+    "/query_metadata/cisco_xe/eigrp_topology": {
+     "sha256": "4e6f13f9ef8138bece85c1e053076a8996af5af0685424c4fe69fdeacb551990"
+    },
+    "/query_metadata/cisco_xe/flash_capacity": {
+     "sha256": "1ee59aa367c21ff260277d133a45f04aadbc94c5daef667264f91a140a3b454c"
+    },
+    "/query_metadata/cisco_xe/igmp_groups": {
+     "sha256": "fc18da305b6a87a7038a6efb68cf1b534f5aa6e6b401dbcec00231098ab71f03"
+    },
+    "/query_metadata/cisco_xe/igmp_snooping_groups": {
+     "sha256": "ece2ee1974d61ae4926c1e5ee3abcda3f4c04eae988fc443d31bc33615bd2dcd"
+    },
+    "/query_metadata/cisco_xe/igmp_snooping_querier": {
+     "sha256": "12d96e5e4406b9839610aaab9e59b22613244b5ccb00233bbc473b7c32e0b9e1"
+    },
+    "/query_metadata/cisco_xe/license_detail": {
+     "sha256": "d38a5887fc7c26419804ddd1e90996074538e11101db98bb71eff5b629e2dae8"
+    },
+    "/query_metadata/cisco_xe/license_summary": {
+     "sha256": "9ca687a3560a3ee40cccc2d4ff9e1b9bc7751d465d46d23f65fdd554fae5f11e"
+    },
+    "/query_metadata/cisco_xe/multicast_routes": {
+     "sha256": "328525c5782c191bd0cc62c1ac47e7dc5bf89fb4eb96f9024836707dd0dc15e5"
+    },
+    "/query_metadata/cisco_xe/redundancy_states": {
+     "sha256": "1d7ebbd1d44cb086f62a774dadf3dc617c0d65c3f7881c27e55a3951a5b7c375"
+    },
+    "/query_metadata/cisco_xe/span_sessions": {
+     "sha256": "a110fdfb2aac76fdccca2b5f29e733939583cb4afe528af948fb46200ffbb2b9"
+    },
+    "/query_metadata/cisco_xe/stack_power_detail": {
+     "sha256": "e77722c304978e70a911db78b523527bb5772d5fa36d28dcdd285abc956b0434"
+    },
+    "/query_metadata/cisco_xe/stackwise_virtual_links": {
+     "sha256": "50660738f88664cf385bdeb2bb728e414aa53550a55230a836f8cf0fcd5b35fd"
+    },
+    "/query_metadata/extreme_exos/stack_slot_detail": {
+     "sha256": "c101620a972525c6233e63cf3ed83a7efb4be33d637ba258196ce3e512536db8"
+    },
+    "/query_metadata/extreme_exos/stacking_detail": {
+     "sha256": "c65f557e83b54526bcdc3d061433cdbdd6fd4ea49a945e32291d9087642f0192"
+    },
+    "/query_metadata/extreme_exos/stacking_ports": {
+     "sha256": "43d8727319813bb262aa01b3e9cf123c9285c75add608477e1736966a78dc3f5"
+    },
+    "/query_metadata/fabric_engine": {
+     "sha256": "5fc69e44c4df12e7b9f75c2c28f064c191aa000e6781134b4050f65e3dd5e5b9"
+    },
+    "/query_metadata/fortiadc/ipv6_neighbors": {
+     "sha256": "e962ee915237612fc47bd7a7b6c3307d763b7fb618dcb5489a43c9a4c7da4028"
+    },
+    "/query_metadata/fortiadc/traffic_group_detail": {
+     "sha256": "cd5b442463ee544fb05b3d899d91d19f9ccc9c64ebb2a8e155787e0f1a68e932"
+    },
+    "/query_metadata/fortinet/admin_sessions": {
+     "sha256": "d06e29f4f67b9b2dd53eb528fc5c67688c4d5777b92687e684d59395bfddd154"
+    },
+    "/query_metadata/fortinet/banned_ip_list": {
+     "sha256": "cb4243d26f68e16ae81b52948a30878737800c1c749f150781010b1640cc037d"
+    },
+    "/query_metadata/fortinet/bgp_prefix_paths": {
+     "sha256": "53a33b1bb225822a9984c03cd837babf157122571bf5f269a2b79ca2a6715bc7"
+    },
+    "/query_metadata/fortinet/certificate_inventory": {
+     "sha256": "9ec092dd033e498bd2ca380fb96092afdace33f9b87dedea6bfe990b2699a1ff"
+    },
+    "/query_metadata/fortinet/configuration_revisions": {
+     "sha256": "fbad8084f2f782eb47fe8adc1abbb2f84886ca3490597cee5b4c62923f0c42ce"
+    },
+    "/query_metadata/fortinet/dns_proxy_status": {
+     "sha256": "5cc9ccf1eed2604e708040bc4a3a0a0bb7f1d2484e70c28e3dfe226ebacbb86d"
+    },
+    "/query_metadata/fortinet/firmware_image_list": {
+     "sha256": "7103c7b1a2ce08877cdac4670016cf02ecb48c65369ce108ab9bdedb1bab1134"
+    },
+    "/query_metadata/fortinet/firmware_partitions": {
+     "sha256": "33e6389fea6476b268e36675eba15d3b2f6d79d7c43a7f2b7a5ee3e9bd0097ce"
+    },
+    "/query_metadata/fortinet/firmware_upgrade_matrix": {
+     "sha256": "b5dcdfaadf814ded4132a923b3272b089bd6a6f5a9eaf22790fd02aabe3dd266"
+    },
+    "/query_metadata/fortinet/fortianalyzer_delivery_stats": {
+     "sha256": "3b4d9ade46ddaa3c3086e1b6891ed0689723ed373261cf03758dd77f968d53b3"
+    },
+    "/query_metadata/fortinet/forticare_contract_expiries": {
+     "sha256": "adf1b417c399b649a14c241647d80097e375d03cc3ea4e4f9cc127e0fc05acb1"
+    },
+    "/query_metadata/fortinet/fortiguard_service_expiries": {
+     "sha256": "f0fbed73c027c18f3a59abf0061893d4e2dec90d4763d19b17fe727f5072b82f"
+    },
+    "/query_metadata/fortinet/ipv6_bgp_prefix_paths": {
+     "sha256": "746a86723e6b3570e03e7ee8ccd556e0b3fec51880c44ed64493b414cf27e657"
+    },
+    "/query_metadata/fortinet/ipv6_interface_addresses": {
+     "sha256": "50e2acc7947a02b0674af7fff733f72784680d04e2c15b245990da7a4ce6caa9"
+    },
+    "/query_metadata/fortinet/lldp_details": {
+     "sha256": "50fb028f9067444addeafe4e5d810d6c98ef3747959ee34a4521e18df472ec45"
+    },
+    "/query_metadata/fortinet/local_transceivers": {
+     "sha256": "f983225ed12465e7442b6c455e585beda10880d573e9280e3580b204e4a4da35"
+    },
+    "/query_metadata/fortinet/log_pipeline_stats": {
+     "sha256": "435b05001b3c4eb28d5dfb116eeb74bafdb2b3896022ef6db789d1b8e5e0ac97"
+    },
+    "/query_metadata/fortinet/policy_route_match_ipv4": {
+     "sha256": "af1377238c96b6444da46ec75e19fe320f096d91a75f04237737bb1e50315f6b"
+    },
+    "/query_metadata/fortinet/switch_module_dom": {
+     "sha256": "f98a15a6a484f9490e4b1f6d2e815348482762b3a1e41e86a5d28bdba1accc57"
+    },
+    "/query_metadata/fortinet/switch_poe_unit_temperature": {
+     "sha256": "6127fa87e3764e738a8f50ac1234e859a02cbb229c73aa51313a45dc916cd0ff"
+    },
+    "/query_metadata/fortinet/syslog_delivery_stats": {
+     "sha256": "f986f42fc69a9e230163a4c04980bb1af47eb630fe71bf3201f00e8dab7b231a"
+    },
+    "/query_metadata/fortinet/wifi_client_signal": {
+     "sha256": "7e29bf54a9a3216f16c4ad783af4bb0e2e6e5a994da57baaaa10f70a46da1802"
+    },
+    "/query_metadata/juniper_junos/mclag_iccp": {
+     "sha256": "8f617e78ac542aa2ded992b272444f17d9bf6c31e84b384a6b7c7246cdd32db3"
+    },
+    "/query_metadata/juniper_junos/mclag_interfaces": {
+     "sha256": "17ba4329fa6ece4873b32cd10b3016722f427ce78faa30593b139cf2070913bf"
+    },
+    "/query_metadata/juniper_junos/routing_engine_switchover": {
+     "sha256": "1b57c7ac66a3ae1c17572836d556cbea743f02fe2574b260e8859913d7cc8dcd"
+    },
+    "/query_metadata/juniper_junos/virtual_chassis": {
+     "sha256": "935000dc1830e97d43a35a0c70323c06410200df2864f5b81b71a52a1039de2a"
+    },
+    "/query_metadata/juniper_junos/virtual_chassis_ports": {
+     "sha256": "77979d2aff95994bb939fde54c00d95e3601fd4054f39736824c06201717e056"
+    },
+    "/query_metadata/juniper_junos_els/mclag_iccp": {
+     "sha256": "8f617e78ac542aa2ded992b272444f17d9bf6c31e84b384a6b7c7246cdd32db3"
+    },
+    "/query_metadata/juniper_junos_els/mclag_interfaces": {
+     "sha256": "17ba4329fa6ece4873b32cd10b3016722f427ce78faa30593b139cf2070913bf"
+    },
+    "/query_metadata/juniper_junos_els/routing_engine_switchover": {
+     "sha256": "1b57c7ac66a3ae1c17572836d556cbea743f02fe2574b260e8859913d7cc8dcd"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "d97d3445c26fa211f6f36588f1b3ddcb2ed8100ddd7febef209bf48df63d17fc",
+     "value": "41ceadaf3a463d175af36bb5f46097ca8c22cb81c81df89a84fd4eb4ab4e4c41"
+    },
+    "/query_metadata/fortinet/sdwan_health/description": {
+     "sha256": "c0c9ee1c6fc25fa88594c30ea5e62eb89453a0ee845292558f101a32fd89721e"
+    },
+    "/total": {
+     "sha256": "0e0c8d9c5fa46e66bd8293289e410bbc9e35da10a211a4d5c3e0b64a373db54f",
+     "value": 1289
+    }
+   }
+  }
+ ],
+ "source_registrations": {
+  "gateway": "Filter the tools visible to Auditor delegates and enforce the enrolled collection grant.",
+  "worker": "Publish the audit_collect descriptor to the gateway. On calls, enforce the delegated collection grant and invoke the profile-scoped, pinned FortiOS or Fabric Engine collector."
+ }
+}

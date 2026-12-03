@@ -1,0 +1,6 @@
+                                               Vlan Fdb
+101  self       00:00:5e:00:53:01  Port-1/1           false    -
+101  self       00:00:5e:00:53:02  Port-1/1           false    -
+102  self       00:00:5e:00:53:03  Port-1/1           false    -
+102  self       00:00:5e:00:53:04  Port-1/1           false    -
+4 out of 8 entries in all fdb(s) displayed.

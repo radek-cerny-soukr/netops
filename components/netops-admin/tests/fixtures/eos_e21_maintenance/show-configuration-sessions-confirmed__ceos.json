@@ -1,0 +1,15 @@
+{
+    "sessions": {
+        "sample-session": {
+            "state": "committed",
+            "completedTime": 1796215896.313367,
+            "commitUser": "[unknown]",
+            "description": "",
+            "instances": {}
+        }
+    },
+    "maxSavedSessions": 1,
+    "maxOpenSessions": 5,
+    "mergeOnCommit": false,
+    "saveToStartupConfigOnCommit": false
+}

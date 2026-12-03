@@ -1,0 +1,5 @@
+Compatibility check is done:
+
+Module  bootable          Impact  Install-type  Reason
+------  --------  --------------  ------------  ------
+     1       yes      disruptive         reset  Incompatible image

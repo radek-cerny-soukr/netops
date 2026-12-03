@@ -429,7 +429,8 @@ def test_proxy_refuses_platform_mismatch_before_ssh(env, target, platform):
     ({'include_defaults': True}, 'include_defaults'),
     ({'redaction': 'minimal'}, 'redaction'),
     ({'include_all': False}, 'include_all'),
-    ({'section': 'interface'}, 'section'),
+    ({'section': 'interface'}, 'include_all'),
+    ({'section': 'interface Ethernet0/1', 'include_all': False, 'include_defaults': True}, 'include_defaults'),
 ])
 def test_proxy_refuses_unsupported_options_before_ssh(env, options, field):
     error = _refused(_call(env, 'config_read', _b(**options)))
@@ -437,10 +438,33 @@ def test_proxy_refuses_unsupported_options_before_ssh(env, options, field):
     assert env['wire'].calls == [] and env['paged'] == []
 
 
+def test_xe_projection_selects_exact_interface_and_reports_empty_selection(env):
+    fixtures = Path(__file__).resolve().parents[2] / 'netops-admin/tests/fixtures/ios_xe_switchports'
+    capture = (fixtures / 'trunk.full.conf').read_bytes()
+    wire = _rewire(env, Wire(config=capture))
+    args = _b(section='interface Ethernet0/1', include_all=False)
+    page = _page(_call(env, 'config_read', args))
+    assert page['section_matches'] == 1
+    marker = ' ' + config_cisco_ios.MARKER
+    assert page['untrusted_device_output'].splitlines() == ['interface Ethernet0/1',
+                                                            ' switchport access vlan 3780',
+                                                            marker, marker,
+                                                            ' switchport trunk allowed vlan 3780,3781',
+                                                            ' switchport mode trunk']
+    vlan = _page(_call(env, 'config_read', {**args, 'section': 'vlan 3780'}))
+    assert vlan['section_matches'] == 1
+    assert vlan['untrusted_device_output'].splitlines() == ['vlan 3780', ' name netops-xe-switchports-renamed']
+    empty = _page(_call(env, 'config_read', {**args, 'section': 'interface Ethernet0/77'}))
+    assert empty['section_matches'] == 0
+    assert empty['untrusted_device_output'] == ''
+    assert empty['configuration_complete'] is False
+    assert wire.commands() == ['show version', 'show running-config'] * 3
+
+
 def test_engine_refuses_options_access_and_platform_before_ssh(env):
     auth = _engine_auth(env)
     for options in ({'include_defaults': True}, {'redaction': 'minimal'}, {'include_all': False},
-                    {'section': 'interface', 'include_all': False}):
+                    {'section': 'interfaces', 'include_all': False}):
         with pytest.raises(ValueError, match='config_platform_not_supported'):
             _read(auth, **options)
     for platform in ('fortinet', 'cisco_ios', 'extreme_exos'):

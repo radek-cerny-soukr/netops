@@ -136,14 +136,14 @@ class DistributionReadmeTest(unittest.TestCase):
             self.assertEqual(set(downloads), {version})
             self.assertIn(f'netops-{version}-SHA256SUMS.sigstore.json', document)
             self.assertIn(f'netops-{version}-SHA256SUMS', document)
-        self.assertIn('a 1.0.14 instance', readme)
-        self.assertIn('"upgrade":{"from":"1.0.14","to":"1.0.15"}', guide)
+        self.assertIn('a 1.0.15 instance', readme)
+        self.assertIn('"upgrade":{"from":"1.0.15","to":"1.0.16"}', guide)
         self.assertIn('No inventory or credential changes are required', guide)
         for document in (readme, guide):
-            self.assertIn('For the upgrade from 1.0.14 to 1.0.15, no re-enrollment is required because the Admin enrollment binding inputs are unchanged.', document)
+            self.assertIn('After upgrading from 1.0.15 to 1.0.16, re-enroll every enrolled device outside EOS before its next Admin change. Matching EOS enrollments can carry over temporarily.', document)
         self.assertIn('keyboard-interactive', guide)
         self.assertIn('five seconds', guide)
-        self.assertIn('netops-1015', guide)
+        self.assertIn('netops-1016', guide)
 
     def test_current_release_documents_page_boundary_security_fix(self):
         root = Path(__file__).resolve().parents[1]
@@ -185,22 +185,23 @@ class DistributionReadmeTest(unittest.TestCase):
         published_admin = len(api_compare.server_tools(admin_role, admin_source, read_text=tree.text))
         without_admin = helper + auditor
         guide = (root / 'docs/quickstart-1.0.md').read_text()
+        version = tree.version()
         documented = re.search(
-            rf'It prints `(\d+)`: {helper} Helper, {auditor} Auditor and (\d+) Admin tools\. '
+            rf'NetOps {re.escape(version)} prints `(\d+)`, with {helper} Helper, {auditor} Auditor and (\d+) Admin tools\. '
             rf'On an instance initialized with `init --disable-admin` it prints `{without_admin}`', guide)
         self.assertIsNotNone(documented)
         total, admin = map(int, documented.groups())
         self.assertEqual(admin, published_admin)
         self.assertEqual(total, without_admin + admin)
         self.assertIn(f'the tool count of step 9 is then `{without_admin}` instead of `{total}`', guide)
-        version = re.search(r'__version__ = "([^"]+)"', (root / 'src/netops/__init__.py').read_text())[1]
-        self.assertIn(f'The {version} image prints '
-                      f'`{{"version":"{version}","tools":{{"admin":{admin},"auditor":{auditor},"helper":{helper}}}}}`', guide)
+        self.assertIn('Compare `version` with the version in the signed manifest', guide)
+        self.assertIn(f'NetOps {version} reports '
+                      f'`{{"admin":{admin},"auditor":{auditor},"helper":{helper}}}` under `tools`.', guide)
         tools = (root / 'components/netops-helper/docs/tools.md').read_text()
         self.assertIn(f'It exposes {helper} Helper tool names', tools)
         readme = (root / 'README.md').read_text()
         self.assertIn(f'**{helper} Helper, {auditor} Auditor and {admin} Admin tools**', readme)
-        self.assertEqual((helper, auditor, admin), (38, 8, 14))
+        self.assertEqual((helper, auditor, admin), (39, 8, 19))
 
     def test_normalized_coverage_matrix_and_legend_stay_consistent(self):
         root = Path(__file__).resolve().parents[1]

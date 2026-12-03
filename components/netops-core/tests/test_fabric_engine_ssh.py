@@ -1,0 +1,258 @@
+import sys
+import tempfile
+
+import pytest
+
+from netops_core import fabric_engine as fe, hostkey
+from netops_core import fabric_engine_ssh as transport
+from netops_core.fabric_engine_config import Context, parse_config
+from netops_core.session import SessionError
+from test_fabric_engine import capture
+from test_fortinet_session import PUBLIC_KEY, PIN, _device
+from test_session import password_credential
+
+USER, PRIV = b"example:1>", b"example:1#"
+PAGER = b"--More-- (q = quit) "
+ERASE = b"\x08 \x08" * len(PAGER)
+
+FAKE = r"""
+import os
+from pathlib import Path
+import sys
+import time
+import tty
+
+assert "-tt" in sys.argv and sys.argv[-1].endswith("@192.0.2.10")
+assert "StrictHostKeyChecking=yes" in sys.argv and "GlobalKnownHostsFile=/dev/null" in sys.argv
+assert "ControlMaster=no" in sys.argv and "UpdateHostKeys=no" in sys.argv
+known_hosts = Path(next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("UserKnownHostsFile=")))
+assert known_hosts.read_text() == KEY_LINE and known_hosts.stat().st_mode & 0o777 == 0o600
+tty.setraw(0)
+os.write(1, b"banner is discarded\r\n" + START)
+for command, actions in STEPS:
+    assert sys.stdin.buffer.readline() == command + b"\n"
+    os.write(1, command + b"\r\r\n")
+    for action in actions:
+        if action == "space":
+            assert os.read(0, 1) == b" "
+        elif action == "probe":
+            assert sys.stdin.buffer.readline() == b"\n"
+        elif action == "stall":
+            time.sleep(10)
+        else:
+            os.write(1, action)
+if LOGOUT:
+    assert sys.stdin.buffer.readline() == b"logout\n"
+    Path(sys.argv[sys.argv.index("-E") + 1]).write_text(LOGOUT)
+    sys.exit(255)
+"""
+
+
+def _step(command, body, marker):
+    return command.encode(), [body.replace(b"\n", b"\r\n"), marker, "probe", b"\r\n" + marker]
+
+
+@pytest.fixture
+def fake(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def install(steps, *, start=USER, logout="Received disconnect from 192.0.2.10 port 2222:7: Logged out.\n",
+                **limits):
+        values = dict(START=start, STEPS=steps, LOGOUT=logout, KEY_LINE=f"[192.0.2.10]:2222 {PUBLIC_KEY}\n")
+        client = tmp_path / "ssh"
+        client.write_text(f"#!{sys.executable}\n" + "".join(f"{key} = {value!r}\n" for key, value in values.items())
+                          + FAKE)
+        client.chmod(0o700)
+        return transport.open_session(_device(platform="fabric_engine", host_key_fingerprint=PIN),
+                                      password_credential(), login="ro-sample", **limits)
+
+    return install
+
+
+def test_live_derived_replay_through_core_pty_to_config_parser(fake):
+    query = "show running-config module port"
+    projected = capture("running-port-excerpt")
+    first, rest = projected.split(b"\n", 1)
+    steps = [
+        _step(fe.SYS_INFO, capture("sys-info"), USER),
+        _step(fe.SOFTWARE, capture("software"), USER),
+        _step(query, capture("refused"), USER),
+        _step("enable", b"", PRIV),
+        _step(fe.CLI_INFO, capture("cli-info"), PRIV),
+        _step(fe.BOOT_FLAGS, capture("boot-flags"), PRIV),
+        _step("show cli username ro-sample", capture("accounts"), PRIV),
+        (query.encode(), [first + b"\r\n" + PAGER[:7], PAGER[7:], "space", ERASE[:2],
+                          ERASE[2:] + rest.replace(b"\n", b"\r\n"), PRIV, "probe", b"\r\n" + PRIV]),
+    ]
+    with fake(steps) as shell:
+        assert shell.prompt.mode == "user_exec"
+        assert shell.inspect_identity().build == "FEGNS3.9.3.1.0.GA"
+        refused = shell.run(query)
+        assert refused.rc == 1 and not refused.complete and refused.refusal == "device_cli_error"
+        assert shell.enable().mode == "privileged_exec"
+        assert shell.inspect_capabilities() == fe.Capabilities("ro", "classic", True, False)
+        result = shell.run(query)
+        assert result.rc == 0 and result.complete and result.pages == 1
+        assert result.stdout == projected
+        snapshot = parse_config(result.stdout, origin="running", scope="excerpt", transport_complete=result.complete)
+        port = snapshot.section((Context("gigabitethernet", "1/1"),))
+        assert port.entries[1].verb == "no shutdown"
+
+
+def test_full_live_running_replay_through_core_pty(fake):
+    query = "show running-config"
+    payload = capture("snapshot-03-running")
+    first, rest = payload.split(b"\n", 1)
+    steps = [
+        _step("enable", b"", PRIV),
+        (query.encode(), [first + b"\r\n" + PAGER, "space",
+                          ERASE + rest.replace(b"\n", b"\r\n"), PRIV, "probe", b"\r\n" + PRIV]),
+    ]
+    with fake(steps) as shell:
+        shell.enable()
+        result = shell.run(query)
+
+    assert result.rc == 0 and result.complete and result.pages == 1
+    running = parse_config(result.stdout, origin="running", transport_complete=result.complete)
+    startup = parse_config(capture("snapshot-03-startup"), origin="startup")
+    assert running.issues == startup.issues == running.unparsed == startup.unparsed == ()
+    assert running.comparison_key() == startup.comparison_key() is not None
+
+
+@pytest.mark.parametrize("marker, context", [
+    (b"example:1(config)#", "config"),
+    (b"example:1(config-if)# ", "config-if"),
+    (b"example:1(router-vrf)#", "router-vrf"),
+    (b"example:1(elan:300)#", "elan:300"),
+])
+def test_configuration_prompts_support_only_reads(fake, marker, context):
+    with fake([_step("show software", capture("software"), marker)], start=marker) as shell:
+        assert shell.prompt.mode == "config" and shell.prompt.context == context
+        for invalid in ("enable", "configure terminal", "show software\nlogout", "show software?",
+                        "show software; reload", "show software | reset", "show software >file"):
+            with pytest.raises(SessionError, match="show"):
+                shell.run(invalid)
+        assert shell.run("show software").rc == 0
+
+
+def test_capped_pager_aborts_session_without_sending_input(fake):
+    shell = fake([(b"show software", [PAGER, "stall"])], max_pages=0, logout=None)
+    with pytest.raises(SessionError) as caught:
+        shell.run("show software")
+    assert caught.value.code == "page_limit"
+    shell.close()
+
+
+def test_capture_budget_is_shared_across_pages(fake):
+    shell = fake([(b"show software", [b"x" * 25 + b"\r\n" + PAGER, "space",
+                                     ERASE + b"y" * 25 + b"\r\n" + PRIV])], start=PRIV,
+                 capture_max_bytes=110, logout=None)
+    with pytest.raises(SessionError) as caught:
+        shell.run("show software")
+    assert caught.value.code == "output_limit"
+
+
+def test_live_filtered_fdb_count_is_compatible_with_complete_transport(fake):
+    query = "show vlan mac-address-entry port 1/1"
+    payload = capture("vlan-mac-selected")
+    with fake([_step(query, payload, PRIV)], start=PRIV) as shell:
+        result = shell.run(query)
+        assert result.rc == 0 and result.complete and result.refusal is None and result.pages == 0
+        assert result.stdout == payload
+
+
+@pytest.mark.parametrize("query, fixture", [
+    ("show vlan basic 1", "vlan-basic-selected"),
+    ("show vlan basic", "vlan-basic-all"),
+    ("show ip route", "ip-route-all"),
+    ("show ip route 0.0.0.0", "ip-route-all"),
+])
+def test_live_vlan_and_route_summaries_do_not_control_completion(fake, query, fixture):
+    payload = capture(fixture)
+    with fake([_step(query, payload, PRIV)], start=PRIV) as shell:
+        result = shell.run(query)
+        assert result.rc == 0 and result.complete and result.stdout == payload
+
+
+def test_live_fdb_replay_requires_paging_and_leaves_no_marker(fake):
+    query = "show vlan mac-address-entry"
+    payload = capture("vlan-mac-all")
+    first, rest = payload.split(b"\n", 1)
+    steps = [(query.encode(), [first + b"\r\n" + PAGER, "space",
+                              ERASE + rest.replace(b"\n", b"\r\n"), PRIV, "probe", b"\r\n" + PRIV])]
+    with fake(steps, start=PRIV) as shell:
+        result = shell.run(query)
+        assert result.rc == 0 and result.complete and result.pages == 1 and result.stdout == payload
+
+
+def test_residual_pager_marker_prevents_complete_result(fake):
+    query = "show vlan mac-address-entry"
+    payload = PAGER + b"\n" + capture("vlan-mac-all")
+    with fake([_step(query, payload, PRIV)], start=PRIV) as shell:
+        result = shell.run(query)
+        assert result.rc == 2 and not result.complete and result.refusal is None
+
+
+def test_error_count_heading_is_data_but_live_cli_diagnostic_is_refused(fake):
+    query = "show interfaces gigabitethernet error"
+    payload = b"Error Count     Port\n0               1/1\n"
+    invalid = "show vlan basic 4094"
+    with fake([_step(query, payload, PRIV),
+               _step(invalid, capture("vlan-basic-absent"), PRIV)], start=PRIV) as shell:
+        result = shell.run(query)
+        assert result.rc == 0 and result.complete and result.stdout == payload
+        refused = shell.run(invalid)
+        assert refused.rc == 1 and not refused.complete and refused.refusal == "device_cli_error"
+
+
+def test_repeated_echo_with_carriage_return_cannot_hide_refusal(fake):
+    query = "show software"
+    payload = query.encode() + b"\r" + capture("refused")
+    with fake([_step(query, payload, PRIV)], start=PRIV) as shell:
+        result = shell.run(query)
+        assert result.rc == 1 and not result.complete and result.refusal == "device_cli_error"
+
+
+def test_prompt_shaped_output_does_not_consume_the_following_reply(fake):
+    query = "show software"
+    payload = capture("software")
+    emitted = payload.replace(b"\n", b"\r\n")
+    steps = [(query.encode(), [USER, "probe", b"\r\n" + emitted + USER + b"\r\n" + USER]),
+             _step(query, payload, USER)]
+    with fake(steps) as shell:
+        assert shell.run(query).stdout == USER + b"\n" + payload
+        assert shell.run(query).stdout == payload
+
+
+def test_enable_does_not_answer_a_new_authentication_challenge(fake):
+    shell = fake([(b"enable", [b"Password: ", "stall"])], logout=None)
+    with pytest.raises(SessionError) as caught:
+        shell.enable()
+    assert caught.value.code == "enable_auth_required"
+
+
+def test_timeout_and_unexpected_logout_remain_errors(fake):
+    shell = fake([(b"show software", ["stall"])], idle_timeout_seconds=0.25, logout=None)
+    with pytest.raises(SessionError) as caught:
+        shell.run("show software")
+    assert caught.value.code == "idle_timeout"
+
+    shell = fake([], logout="Connection reset by peer\n")
+    with pytest.raises(SessionError) as caught:
+        shell.logout()
+    assert caught.value.code == "logout_failed"
+
+
+def test_close_is_idempotent_when_logout_disconnects_unexpectedly(fake):
+    shell = fake([], logout="Connection reset by peer\n")
+    shell.close()
+    shell.close()
+    with pytest.raises(SessionError, match="already closed"):
+        shell.run("show software")
+
+
+def test_pin_is_validated_before_spawning():
+    with pytest.raises(hostkey.HostKeyError):
+        transport.open_session(_device(platform="fabric_engine", host_key_fingerprint=None),
+                               password_credential(), spawn=lambda *_: pytest.fail("SSH started"))

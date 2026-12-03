@@ -1,0 +1,5 @@
+Software image: (not set)
+Console speed: (not set)
+Memory test iterations: (not set)
+Checksum: (not set)
+Checksum algorithm: sha1

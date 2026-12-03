@@ -1,18 +1,27 @@
-"""Fixed read-only disk/NTP recipes measured on FortiADC 7.6.7 build0676."""
+"""Fixed read-only monitoring recipes measured on FortiADC 7.6.7 build 0676."""
 from __future__ import annotations
 
 import re
 import shlex
 
-RECIPES = frozenset({'disk_usage', 'ntp_status'})
+ADMIN_SESSIONS = 'admin_sessions'
+RECIPES = frozenset({'disk_usage', 'ntp_status', ADMIN_SESSIONS})
 NTP_TIMEOUT = 60
 STATUS = 'get system status'
 COMMANDS = {
     'disk_usage': ('diagnose hardware get sysinfo df', 'get log setting local'),
     'ntp_status': ('show full-configuration system time ntp', 'diagnose system ntp'),
+    ADMIN_SESSIONS: ('diagnose system ps',),
 }
 REFUSED = re.compile(r'(?mi)^\s*(?:Command fail\.|Parsing error|permission denied|unknown action)')
 SECRET_LINE = re.compile(r'(?im)^.*(?:\bENC\b|\b(?:set\s+)?(?:key|password|secret|passwd|psk|community)\s*(?::|\s)).*$')
+PROCESS_HEADER = 'PID USER VSZ STAT COMMAND'
+PROCESS_ROW = re.compile(r'\s*(\d{1,10})\s+\S+\s+\d+[kKmMgGtT]?\s+(\S+)\s+(.+)')
+SSH_PROCESS = re.compile(r'(?:\{sshd-session\} )?sshd-session: (.+)')
+SSH_USER = r'[A-Za-z0-9][A-Za-z0-9_.@-]{0,62}'
+SSH_LOGIN = re.compile(rf'({SSH_USER})@(pts/[0-9]{{1,10}}|notty)')
+SSH_PRIVILEGE_PROCESS = re.compile(rf'{SSH_USER}\s+\[priv\]')
+SSH_PREAUTH = re.compile(rf'(?:{SSH_USER}\s+)?\[(?:accepted|net|preauth)\]')
 
 
 def safe_text(text):
@@ -126,13 +135,65 @@ def ntp_summary(config, status, runtime):
 
 
 
-def run(shell, recipe, timeout):
+def admin_sessions(text, helper_login=None):
+    """Project authenticated SSH process titles and discard all other process arguments."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    complete = bool(lines) and ' '.join(lines[0].split()) == PROCESS_HEADER
+    records = []
+    running_terminals = []
+    preauth_count = 0
+    seen = set()
+    for line in lines[1:]:
+        process = PROCESS_ROW.fullmatch(line)
+        if process is None:
+            complete = False
+            continue
+        ssh = SSH_PROCESS.fullmatch(process[3])
+        if ssh is None or SSH_PRIVILEGE_PROCESS.fullmatch(ssh[1]):
+            continue
+        if SSH_PREAUTH.fullmatch(ssh[1]):
+            preauth_count += 1
+            continue
+        login = SSH_LOGIN.fullmatch(ssh[1])
+        pid = int(process[1])
+        if login is None or pid in seen:
+            complete = False
+            continue
+        record = {'pid': pid, 'username': login[1], 'terminal': login[2]}
+        records.append(record)
+        seen.add(pid)
+        if login[1] == helper_login and login[2].startswith('pts/') and process[2].startswith('R'):
+            running_terminals.append(record)
+    # The Helper uses a PTY, so an otherwise valid scan must include a terminal.
+    complete = complete and any(row['terminal'] != 'notty' for row in records)
+    # On the measured build the terminal handling `diagnose system ps` is listed as running.
+    # The table has no PPID or current-terminal field. Mark a PID only when the running terminal is unique.
+    self_identified = complete and len(running_terminals) == 1
+    if self_identified:
+        running_terminals[0]['self'] = True
+    return {'status': 'complete' if complete else 'incomplete', 'transport': 'ssh', 'records': records,
+            'preauth_count': preauth_count, 'self_identified': self_identified}
+
+
+def run(shell, recipe, timeout, *, helper_login=None):
     from .config_fortiadc import verify_identity
+    from .fortiadc_diagnostics import diagnose_refused
 
     if recipe not in RECIPES:
         raise ValueError('unknown FortiADC monitoring recipe')
     status = safe_text(shell.command(STATUS, timeout))
     identity = verify_identity(status)[0]
+    if recipe == ADMIN_SESSIONS:
+        command = COMMANDS[recipe][0]
+        processes = shell.exec_text(command, timeout)
+        first = processes.lstrip().partition('\n')[0]
+        if REFUSED.match(first):
+            denied = first.lower().startswith('permission denied') or diagnose_refused(command, processes)
+            return {'identity': identity, 'state': 'permission_denied' if denied else 'device_refused', 'raw': ''}
+        summary = admin_sessions(processes, helper_login)
+        raw = '\n'.join(f"{row['pid']} {row['username']} {row['terminal']}" for row in summary['records'])
+        return {'identity': identity, 'state': 'data' if summary['status'] == 'complete' else 'incomplete',
+                'raw': raw, ADMIN_SESSIONS: summary}
     outputs = [safe_text(shell.command(command, timeout)) for command in COMMANDS[recipe]]
     raw = '\n'.join([status, *outputs])
     if any(REFUSED.search(text) for text in (outputs if recipe == 'disk_usage' else outputs[:1])):

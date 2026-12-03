@@ -1,0 +1,8 @@
+
+Engine-ID	: 80:00:07:7c:03:88:7e:25:f5:56:67 'H'
+User Name	: e19-snmp
+Security Name	: e19-snmp
+Authentication	: HMAC-SHA
+Privacy		: AES128
+Storage Type	: NonVolatile
+Row Status	: Active

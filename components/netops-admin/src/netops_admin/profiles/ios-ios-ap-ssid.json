@@ -1,0 +1,51 @@
+{
+  "platform": "ios",
+  "table": "ios-ap-ssid",
+  "versions": [
+    "15.3(3)JF"
+  ],
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "vlan": {
+      "type": "integer",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "minimum": 1,
+      "maximum": 4094
+    },
+    "open-authentication": {
+      "type": "text",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^enabled$",
+      "max_length": 32
+    },
+    "broadcast": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "pattern": "^(?:enabled|disabled)$",
+      "default": "disabled",
+      "max_length": 32
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco Admin safeguard and scoped inverse return prior configuration. The write-account snapshot verifies the changed state.",
+  "measured": false
+}

@@ -1,0 +1,77 @@
+{
+  "platform": "exos",
+  "table": "snmpv3-user",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "protected_keys": [],
+  "attributes": {
+    "authentication": {
+      "type": "text",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "pattern": "^sha$",
+      "max_length": 3
+    },
+    "privacy": {
+      "type": "text",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "pattern": "^aes-128$",
+      "max_length": 7
+    },
+    "auth-password-ref": {
+      "type": "secret-ref",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": false,
+      "writes": "auth-password",
+      "length": [
+        8,
+        32
+      ],
+      "alphabet": "exos-word"
+    },
+    "privacy-password-ref": {
+      "type": "secret-ref",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": false,
+      "writes": "privacy-password",
+      "length": [
+        8,
+        32
+      ],
+      "alphabet": "exos-word"
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "An SNMPv3 USM user with SHA authentication and AES-128 privacy, both passwords from vault entries (configure snmpv3 add user NAME authentication sha A privacy aes 128 P, saved as encrypted keys). It is removed only by the undo of its create (configure snmpv3 delete user NAME), and only while no group or target-params of the configuration names it. The check account reads show snmpv3 user NAME. Changes stay in the running configuration.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

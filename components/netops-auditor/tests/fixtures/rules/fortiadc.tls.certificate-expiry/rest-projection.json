@@ -1,0 +1,221 @@
+{
+  "system_certificate_local": {
+    "payload": [
+      {
+        "mkey": "object-01",
+        "validfrom": "2019-02-27 15:50:09 PST",
+        "validto": "2056-01-18 19:14:07 PST",
+        "status": "OK"
+      },
+      {
+        "mkey": "object-02",
+        "validfrom": "2026-12-01 13:30:37 PST",
+        "validto": "2036-11-28 13:30:37 PST",
+        "status": "OK"
+      },
+      {
+        "mkey": "object-03",
+        "validfrom": "2016-12-05 14:19:08 PST",
+        "validto": "2036-11-30 14:19:08 PST",
+        "status": "OK"
+      },
+      {
+        "mkey": "object-04",
+        "validfrom": "2017-03-14 12:14:27 PDT",
+        "validto": "2027-03-12 11:14:27 PST",
+        "status": "OK"
+      },
+      {
+        "mkey": "object-05",
+        "validfrom": "2026-11-01 05:00:31 PST",
+        "validto": "2029-02-03 05:00:31 PST",
+        "status": "OK"
+      }
+    ]
+  },
+  "system_certificate_intermediate_ca": {
+    "payload": []
+  },
+  "system_certificate_ca": {
+    "payload": [
+      {
+        "mkey": "object-06",
+        "validfrom": "2016-06-06 13:27:39 PDT",
+        "validto": "2056-05-27 13:27:39 PDT",
+        "status": "OK"
+      }
+    ]
+  },
+  "system_certificate_local_cert_group": {
+    "payload": [
+      {
+        "mkey": "object-07",
+        "member_count": 1
+      },
+      {
+        "mkey": "object-08",
+        "member_count": 1
+      },
+      {
+        "mkey": "object-09",
+        "member_count": 1
+      }
+    ]
+  },
+  "system_certificate_local_cert_group_child_group_member?pkey=object-07": {
+    "payload": [
+      {
+        "mkey": "object-10",
+        "local_cert": "object-01",
+        "extra_local_cert": "",
+        "intermediate_cag": "",
+        "extra_intermediate_cag": ""
+      }
+    ]
+  },
+  "system_certificate_local_cert_group_child_group_member?pkey=object-08": {
+    "payload": [
+      {
+        "mkey": "object-10",
+        "local_cert": "object-04",
+        "extra_local_cert": "",
+        "intermediate_cag": "",
+        "extra_intermediate_cag": ""
+      }
+    ]
+  },
+  "system_certificate_local_cert_group_child_group_member?pkey=object-09": {
+    "payload": [
+      {
+        "mkey": "object-10",
+        "local_cert": "object-05",
+        "extra_local_cert": "",
+        "intermediate_cag": "",
+        "extra_intermediate_cag": ""
+      }
+    ]
+  },
+  "system_certificate_intermediate_ca_group": {
+    "payload": []
+  },
+  "system_certificate_certificate_verify": {
+    "payload": []
+  },
+  "load_balance_client_ssl_profile": {
+    "payload": [
+      {
+        "mkey": "object-11",
+        "local_certificate_group": "object-07",
+        "forward_proxy_local_signing_ca": "",
+        "forward_proxy_intermediate_ca_group": "",
+        "backend_certificate_verify": "",
+        "client_certificate_verify": ""
+      },
+      {
+        "mkey": "object-12",
+        "local_certificate_group": "object-07",
+        "forward_proxy_local_signing_ca": "",
+        "forward_proxy_intermediate_ca_group": "",
+        "backend_certificate_verify": "",
+        "client_certificate_verify": ""
+      },
+      {
+        "mkey": "object-13",
+        "local_certificate_group": "",
+        "forward_proxy_local_signing_ca": "object-03",
+        "forward_proxy_intermediate_ca_group": "",
+        "backend_certificate_verify": "",
+        "client_certificate_verify": ""
+      },
+      {
+        "mkey": "object-14",
+        "local_certificate_group": "object-08",
+        "forward_proxy_local_signing_ca": "",
+        "forward_proxy_intermediate_ca_group": "",
+        "backend_certificate_verify": "",
+        "client_certificate_verify": ""
+      },
+      {
+        "mkey": "object-15",
+        "local_certificate_group": "object-09",
+        "forward_proxy_local_signing_ca": "",
+        "forward_proxy_intermediate_ca_group": "",
+        "backend_certificate_verify": "",
+        "client_certificate_verify": ""
+      }
+    ]
+  },
+  "load_balance_real_server_ssl_profile": {
+    "payload": [
+      {
+        "mkey": "object-16",
+        "local_cert": "",
+        "cert_verify": ""
+      },
+      {
+        "mkey": "object-17",
+        "local_cert": "",
+        "cert_verify": ""
+      },
+      {
+        "mkey": "object-18",
+        "local_cert": "",
+        "cert_verify": ""
+      },
+      {
+        "mkey": "object-19",
+        "local_cert": "",
+        "cert_verify": ""
+      },
+      {
+        "mkey": "object-20",
+        "local_cert": "",
+        "cert_verify": ""
+      },
+      {
+        "mkey": "object-21",
+        "local_cert": "",
+        "cert_verify": ""
+      },
+      {
+        "mkey": "object-22",
+        "local_cert": "",
+        "cert_verify": ""
+      },
+      {
+        "mkey": "object-23",
+        "local_cert": "",
+        "cert_verify": ""
+      },
+      {
+        "mkey": "object-24",
+        "local_cert": "",
+        "cert_verify": ""
+      }
+    ]
+  },
+  "load_balance_virtual_server": {
+    "payload": [
+      {
+        "mkey": "object-25",
+        "client_ssl_profile": ""
+      },
+      {
+        "mkey": "object-26",
+        "client_ssl_profile": "object-11"
+      },
+      {
+        "mkey": "object-27",
+        "client_ssl_profile": ""
+      },
+      {
+        "mkey": "object-28",
+        "client_ssl_profile": ""
+      },
+      {
+        "mkey": "object-29",
+        "client_ssl_profile": "object-15"
+      }
+    ]
+  }
+}

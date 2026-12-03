@@ -5,7 +5,7 @@ import re
 
 from .triage_health import (REASONS, firmware_fields, firmware_support, missing_read, Unparsed, UnsupportedPlatform,
                             _lines, _utc)
-from .triage_routing import _INTERFACE_NAME, route_lookup, vdom_mode
+from .triage_routing import _INTERFACE_NAME, policy_routes, route_lookup, vdom_mode
 
 # Tested identity: not a gate; another model or build runs with firmware_support "untested" and a warning
 # (the iprope lookup parser reports an unknown shape as unparsed). VDOMs disabled stays a real scope limit.
@@ -16,7 +16,7 @@ PROTOCOLS = {"tcp": 6, "udp": 17, "icmp": 1}
 VERDICTS = frozenset({"allowed_and_session_seen", "allowed_no_session", "denied_by_policy", "no_route", "incomplete"})
 SESSION_REPORTED = 5
 NOT_SIMULATED = (
-    "policy route and SD-WAN rule selection of the egress interface",
+    "policy route and SD-WAN selection for attributes outside the kernel tuple lookup",
     "firewall policy schedule, user or device identity, internet service and other conditions the lookup does not report",
     "NAT of a flow without a session (the policy lookup does not report NAT)",
     "traffic to the FortiGate itself (local-in policy) and IPv6",
@@ -102,11 +102,18 @@ def policy_lookup(text):
             found = re.fullmatch(r"(sec_default_action|firewall policy id|firewall proxy-policy id|"
                                  r"matched policy_type|policy_action): (\S+)", line)
             if not found:
+                found = re.fullmatch(r"(webf_profile|webf_action): (.{1,128})", line)
+            if not found:
                 raise Unparsed()
             key, value = found.groups()
         if key in keyed:
             raise Unparsed()
         keyed[key] = value
+    webfilter = {key for key in keyed if key.startswith("webf_")}
+    if webfilter:
+        if webfilter != {"webf_profile", "webf_action"} or keyed["webf_action"] != "allow":
+            raise Unparsed()
+        del keyed["webf_profile"], keyed["webf_action"]
     for key in ("firewall policy id", "firewall proxy-policy id"):
         if not re.fullmatch(r"0|[1-9]\d{0,9}", keyed.get(key, "x")):
             raise Unparsed()
@@ -191,6 +198,31 @@ def _interfaces(route):
     return [hop["interface"] for hop in (route or {}).get("next_hops", ()) if hop["fib"]]
 
 
+def policy_route_selection(text, flow):
+    lines = [line.strip() for line in _lines(text) if line.strip()]
+    tuple_header = (
+        f'dst={flow["dst"]} src={flow["src"]} smac=00:00:00:00:00:00 iif='
+    )
+    tuple_tail = (
+        f' protocol={PROTOCOLS[flow["proto"]]} sport={flow["source_port"]} dport={flow["port"]} vrf=-1'
+    )
+    header = re.fullmatch(re.escape(tuple_header) + r"([1-9][0-9]{0,9})" + re.escape(tuple_tail),
+                          " ".join(lines[0].split())) if lines else None
+    if header is None:
+        raise Unparsed()
+    ingress_index = int(header[1])
+    if lines[1:] == ["No matching policy routes in kernel"]:
+        return {"state": "no_match", "ingress_index": ingress_index}
+    if len(lines) != 3 or not re.fullmatch(r"id=[0-9a-f]{8} type=SDWAN", lines[1]):
+        raise Unparsed()
+    member = re.fullmatch(r"seq-num=([1-9][0-9]{0,8}) oif=([1-9][0-9]{0,9})\(([^()]+)\)flags=0x0",
+                          lines[2])
+    if member is None or not _INTERFACE_NAME.fullmatch(member[3]):
+        raise Unparsed()
+    return {"state": "selected", "type": "sdwan", "seq_num": int(member[1]),
+            "ingress_index": ingress_index, "interface": member[3], "interface_index": int(member[2])}
+
+
 def _read(read, query, parameters, moment, missing, sources, key, parse):
     answer = read(query, parameters)
     if not answer.get("ok"):
@@ -207,7 +239,7 @@ def _read(read, query, parameters, moment, missing, sources, key, parse):
         return None
 
 
-def run(read, clock, flow, alias, read_sessions=None):
+def run(read, clock, flow, alias, read_sessions=None, *, policy_route_evidence=False, policy_route_match=False):
     """`read(query, parameters)` returns the helper's read answer; `read_sessions(interface)` the session text
     or a reason string, `None` when the target does not enrol the session recipe."""
     started = clock()
@@ -231,7 +263,9 @@ def run(read, clock, flow, alias, read_sessions=None):
             checked.append(key)
     if "route_dst" in parsed and parsed["route_dst"] is None:
         findings.append({"id": "F-FLOW-NO-ROUTE-DST", "layer": "routing", "object": "route:" + dst,
-                         "fact": "% Network not in table (the routing table only; policy routes were not evaluated)",
+                         "fact": ("% Network not in table for the destination in the routing table"
+                                  if policy_route_match else
+                                  "% Network not in table (the routing table only; policy routes were not evaluated)"),
                          "sources": [sources["route_dst"]]})
         next_steps.append({"tool": "ssh_read",
                            "arguments": {"target": alias, "platform": "fortinet", "query": "routing_table"},
@@ -243,8 +277,49 @@ def run(read, clock, flow, alias, read_sessions=None):
                          "sources": [sources["route_src"]]})
     ingress = _interfaces(parsed.get("route_src"))
     egress = sorted(set(name for name in _interfaces(parsed.get("route_dst")) if name is not None))
+    egress_evidence = {"route": parsed.get("route_dst"), "interfaces": egress}
+    possible_override = False
+    tuple_unevaluated = False
+    if policy_route_evidence:
+        key = "policy_route_candidates"
+        evidence = _read(read, "policy_routes_ipv4", None, clock(), missing, sources, key,
+                         lambda text: policy_routes(text, dst, include_tuple_criteria=True))
+        if evidence is None:
+            egress_evidence[key] = {"state": "incomplete"}
+        else:
+            candidates = evidence["value"]
+            possible_override = bool(candidates["covering"] or candidates["unevaluated"])
+            tuple_unevaluated = bool(candidates["tuple_unevaluated"])
+            egress_evidence[key] = {"state": "candidates" if possible_override else "no_destination_candidate",
+                                    **candidates}
+            checked.append(key)
     device = ingress[0] if (ingress and len(set(ingress)) == 1 and ingress[0] is not None
                             and _INTERFACE_NAME.fullmatch(ingress[0])) else None
+    selection = None
+    if policy_route_match:
+        key = "policy_route_lookup"
+        if device is not None and sport is not None and proto in ("tcp", "udp"):
+            item = _read(read, "policy_route_match_ipv4",
+                         {"dst_ip": dst, "src_ip": src, "device": device, "protocol": str(PROTOCOLS[proto]),
+                          "dst_port": str(port), "src_port": str(sport)},
+                         clock(), missing, sources, key, lambda text: policy_route_selection(text, flow))
+            if item is not None:
+                selection = {**item["value"], "source": sources[key]}
+                checked.append(key)
+            egress_evidence[key] = selection or {"state": "incomplete"}
+        else:
+            reason = "forwarding_selection_unverified"
+            egress_evidence[key] = {"state": "not_run", "reason": reason}
+            if not policy_route_evidence:
+                missing.append({"step": key, "reason": reason})
+    if possible_override and (selection is None or (selection["state"] == "no_match" and tuple_unevaluated)):
+        missing.append({"step": "policy_route_candidates", "reason": "forwarding_selection_unverified"})
+    kernel_selected = selection is not None and selection["state"] == "selected"
+    if kernel_selected and selection["interface"] not in egress:
+        missing.append({"step": "policy_lookup", "reason": "egress_differs_from_policy_route"})
+    elif kernel_selected and set(_interfaces(parsed.get("route_dst"))) != {selection["interface"]}:
+        missing.append({"step": "policy_lookup", "reason": "forwarding_selection_unverified"})
+    route_possible = parsed.get("route_dst", False) is not None
     policy = None
     unknown_port_sessions = False
     session = {"state": "not_run"}
@@ -255,10 +330,10 @@ def run(read, clock, flow, alias, read_sessions=None):
         missing.append({"step": "policy_lookup", "reason": "ingress_unknown"})
     elif device is None:
         missing.append({"step": "policy_lookup", "reason": "ingress_not_unique"})
-    elif device is not None and parsed.get("route_dst", False) is not None and sport is None:
+    elif route_possible and sport is None:
         missing.append({"step": "policy_lookup", "reason": "source_port_unknown"})
         unknown_port_sessions = "route_dst" in parsed  # sessions only when both routes were derived
-    elif device is not None and parsed.get("route_dst", False) is not None:
+    elif route_possible:
         item = _read(read, "policy_lookup_ipv4",
                      {"src_ip": src, "src_port": str(sport), "dst_ip": dst, "dst_port": str(port),
                       "protocol": str(PROTOCOLS[proto]), "device": device, "pol_type": "policy"},
@@ -336,7 +411,8 @@ def run(read, clock, flow, alias, read_sessions=None):
         verdict = "allowed_and_session_seen" if session["matching"] else "allowed_no_session"
     else:
         verdict = "incomplete"
-    route_dst = parsed.get("route_dst")
+    translations = [{"policy_id": row["policy_id"], "source_port": row["source_port"], **row["nat"]}
+                    for row in session.get("sessions", ()) if row["nat"] is not None]
     result = {
         "ok": session["state"] not in {"restore_unverified", "scope_refused"},
         "identity": ident,
@@ -349,11 +425,12 @@ def run(read, clock, flow, alias, read_sessions=None):
                     "policy_lookup_source_port": sport if proto != "icmp" else None},
         "chain": {
             "ingress": {"route": parsed.get("route_src"), "interface": device},
-            "egress": {"route": route_dst, "interfaces": egress},
+            "egress": egress_evidence,
             "policy": None if policy is None else {"matched": policy["matched"], "policy_id": policy["policy_id"],
                                                    "action": policy["action"], "implicit": policy["implicit"],
                                                    "nat": "not_reported_by_lookup"},
             "session": session,
+            "nat": {"state": "observed" if translations else "unknown", "translations": translations},
         },
         "findings": findings,
         "missing": missing,

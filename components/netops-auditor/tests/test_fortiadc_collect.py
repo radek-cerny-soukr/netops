@@ -6,8 +6,10 @@ import base64
 import hashlib
 import json
 import re
+import ssl
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 
 import pytest
 
@@ -77,6 +79,26 @@ def test_rules_version_and_context_digest_equal_those_of_run(tmp_path, monkeypat
                                           session=session)
     assert snapshot.metadata.audit_context.sha256 == hashlib.sha256(snapshot.text.encode()).hexdigest()
     assert snapshot.metadata.audit_context.live is True
+
+
+def test_incomplete_legacy_snapshot_without_metadata_skips_policy_parsing(tmp_path, monkeypatch, capsys):
+    fake.install(tmp_path, monkeypatch, answers())
+    collected = cli._collected
+    policy = cli._policy
+
+    def legacy_snapshot(*args, **kwargs):
+        snapshot, events = collected(*args, **kwargs)
+        return replace(snapshot, metadata=None), events
+
+    def gated_policy(*args, **kwargs):
+        assert "tree" in kwargs and kwargs["tree"] is None
+        return policy(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "_collected", legacy_snapshot)
+    monkeypatch.setattr(cli, "_policy", gated_policy)
+    code, out, _err, runs, _events = run_collect(tmp_path, capsys, required=("unavailable section",))
+    assert code == cli.EXIT_INCOMPLETE and runs
+    assert {item["rule_id"] for item in json.loads(out)["findings"]} == {cli.COMPLETENESS_RULE % "fortiadc"}
 
 
 def test_system_administrator_has_the_full_scope(tmp_path, monkeypatch, capsys):
@@ -539,3 +561,157 @@ def test_review_ssh_commands_come_from_the_ordered_step_table(tmp_path, monkeypa
     _code, out, _err, runs, _events = run_collect(tmp_path, capsys)
     assert fake.commands(log) == [status.command, export.command]
     assert len(runs) == 1 and json.loads(out)["platform"] == "fortiadc"
+
+
+@pytest.mark.parametrize("scenario", [
+    "within-window", "outside-window", "expired", "invalid-date", "group-count",
+    "wrong-pin", "identity-mismatch", "unavailable", "default-window", "connection-refused",
+    "tls-error", "printable-names", "missing-certificate", "missing-profile",
+])
+def test_certificate_expiry_collection(tmp_path, monkeypatch, capsys, scenario):
+    from datetime import datetime, timezone
+    from io import BytesIO
+    from pathlib import Path
+    from types import SimpleNamespace
+    from urllib.parse import parse_qs, urlsplit
+
+    from netops_core import fortiadc_https
+    from netops_auditor import checks_fortiadc
+
+    fixture = Path(__file__).with_name("fixtures") / "rules" / checks_fortiadc.CERTIFICATE_RULE / "rest-projection.json"
+    replies = json.loads(fixture.read_text())
+    firmware = "FortiADC-KVM v7.6.7,build0676,250101 (GA.F)"
+    if scenario == "identity-mismatch":
+        firmware = firmware.replace("build0676", "build0677")
+    replies["platform/info"] = {"payload": {"firmwareVersion": firmware}}
+    replies["user/login"] = {"token": "canary-session-token"}
+    replies["user/logout"] = {}
+    local = replies["system_certificate_local"]["payload"]
+    # Derived cases keep the capture's service bindings and exercise exact policy boundaries.
+    if scenario == "expired":
+        local[4]["validto"] = "2027-03-10 11:14:27 PST"
+    if scenario == "invalid-date":
+        local[0]["validto"] = "unrecognized date"
+    if scenario == "group-count":
+        replies["system_certificate_local_cert_group"]["payload"][0]["member_count"] += 1
+    member_endpoint = "system_certificate_local_cert_group_child_group_member?pkey="
+    member = replies[member_endpoint + "object-08"]["payload"][0]
+    profile = replies["load_balance_client_ssl_profile"]["payload"][3]
+    if scenario == "printable-names":
+        local[3]["mkey"] = member["local_cert"] = ".certifikát 04"
+        group_name = ".group &+08"
+        replies["system_certificate_local_cert_group"]["payload"][1]["mkey"] = group_name
+        profile["local_certificate_group"] = group_name
+        replies[member_endpoint + group_name] = replies.pop(member_endpoint + "object-08")
+    if scenario == "missing-certificate":
+        member["extra_local_cert"] = "missing-certificate"
+    if scenario == "missing-profile":
+        replies["load_balance_virtual_server"]["payload"].append(
+            {"mkey": "unresolved-virtual-server", "client_ssl_profile": "missing-profile"})
+    evidence = b"fixture-management-certificate"
+    pin = hashlib.sha256(evidence).hexdigest()
+    calls = []
+
+    class Response(BytesIO):
+        status = 200
+        length = 0
+
+        def getheaders(self):
+            return []
+
+    class Connection:
+        sock = None
+
+        def __init__(self, address, port, **_kwargs):
+            assert (address, port) == (fake.HOST, 443)
+
+        def connect(self):
+            if scenario == "connection-refused":
+                raise ConnectionRefusedError("fixture port 443 unavailable")
+            if scenario == "tls-error":
+                raise ssl.SSLError("fixture TLS handshake error")
+            self.sock = SimpleNamespace(getpeercert=lambda binary_form: evidence)
+
+        def close(self):
+            self.sock = None
+
+        def request(self, method, path, body, headers):
+            route = urlsplit(path)
+            endpoint = route.path.removeprefix("/api/")
+            if endpoint == "user/login":
+                assert method == "POST"
+                assert json.loads(body) == {"username": fake.LOGIN, "password": fake.PASSWORD}
+            else:
+                assert method == "GET"
+                assert headers["Authorization"] == "Bearer canary-session-token"
+            parameters = parse_qs(route.query)
+            if endpoint not in {"user/login", "user/logout"}:
+                assert parameters["vdom"] == ["global"]
+            key = endpoint + "?pkey=" + parameters["pkey"][0] if "pkey" in parameters else endpoint
+            self.reply = replies[key]
+            calls.append(endpoint)
+
+        def getresponse(self):
+            return Response(json.dumps(self.reply).encode())
+
+    monkeypatch.setattr(fortiadc_https.http.client, "HTTPSConnection", Connection)
+    observed = datetime(2027, 3, 10, 19, 14, 27, tzinfo=timezone.utc)
+    monkeypatch.setattr(collect, "_clock", lambda _now: lambda: observed)
+    log = fake.install(tmp_path, monkeypatch, answers())
+    days = 1 if scenario == "outside-window" else 2
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({"version": 1, "platform": "fortiadc",
+                                  "certificate_expiry_warning_days": days}))
+    extra = () if scenario in ("default-window", "unavailable") else ("--policy", str(policy))
+    pin = "0" * 64 if scenario == "wrong-pin" else None if scenario == "unavailable" else pin
+    code, out, err, runs, _ = run_collect(tmp_path, capsys, extra=extra, tls_fingerprint=pin)
+    report = json.loads(out)
+    rule_id = checks_fortiadc.CERTIFICATE_RULE
+    status = report["rule_status"][rule_id]
+    findings = [item for item in report["findings"] if item["rule_id"] == rule_id]
+    assert fake.commands(log) == ["get system status", "show full-configuration"]
+    assert fake.PASSWORD not in out + err and "canary-session-token" not in out + err
+    assert "object-04" not in out + err
+
+    if scenario in ("connection-refused", "tls-error"):
+        assert code == cli.EXIT_INCOMPLETE
+        assert len(runs) == 1
+        assert report["rule_status"]["fortiadc.lb.pool-no-health-check"]["status"] == "evaluated"
+        assert "fixture port 443 unavailable" not in out + err and "fixture TLS handshake error" not in out + err
+    if scenario in ("invalid-date", "group-count", "wrong-pin", "identity-mismatch", "unavailable",
+                    "connection-refused", "tls-error"):
+        reason = "certificate-validity-unavailable" if scenario == "unavailable" else "certificate-inventory-unverified"
+        assert status == {"status": "not-evaluated", "reason": reason, "required": scenario != "unavailable"}
+        assert not findings
+        if scenario in ("wrong-pin", "unavailable", "connection-refused", "tls-error"):
+            assert calls == []
+        return
+
+    assert status == {"status": "evaluated", "reason": "", "required": True}
+    assert (calls[0], calls[-1]) == ("user/login", "user/logout")
+    if scenario == "outside-window":
+        assert findings == []
+        return
+    by_expired = {item["evidence"]["expired"]: item["evidence"] for item in findings}
+    near = by_expired[False]
+    assert near["expires_at"] == "2027-03-12T19:14:27+00:00"
+    assert near["warning_days"] == (30 if scenario == "default-window" else days)
+    assert near["binding_count"] == 2
+    assert "client-ssl-profile/id-" in near["bindings"]
+    if scenario == "printable-names":
+        assert ".certifikát 04" not in out + err and ".group &+08" not in out + err
+        assert checks_fortiadc.object_id("local-cert-group", group_name) in near["bindings"]
+    if scenario == "expired":
+        expired = by_expired[True]
+        assert expired["expires_at"] == observed.isoformat()
+        assert expired["binding_count"] == 3
+        assert "virtual-server/id-" in expired["bindings"]
+
+
+@pytest.mark.parametrize("days", [True, -1, 3651, "30"])
+def test_certificate_warning_policy_refuses_invalid_threshold(days):
+    from netops_auditor.management import PolicyError, validate_policy
+
+    with pytest.raises(PolicyError, match="certificate_expiry_warning_days"):
+        validate_policy({"version": 1, "platform": "fortiadc",
+                         "certificate_expiry_warning_days": days}, "fortiadc")

@@ -15,13 +15,14 @@ import pytest
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime
 
-from netops_admin import changeset, cli, fortios_tables, profiles, slots
+from netops_admin import changeset, cisco_routing, cli, fortios_tables, profiles, slots
 from netops_admin.errors import Rejected
 from netops_admin.fortios_tables import RegistryError, TableHooks
 from netops_core import fortios as l1_fortios
 
 DOCS = Path(__file__).resolve().parents[3] / "docs" / "admin-configuration.md"
 USERS, SNMP, NTP, NTPSERVER = "user local", "system snmp user", "system ntp", "system ntp/ntpserver"
+SNMP_COMMUNITY = "system snmp community"
 TESTED = "7.6.8 build3744"
 
 
@@ -44,8 +45,13 @@ def test_the_1_0_13_tables_are_changeset_steps():
         assert set(fortios_tables.all_tables()) == fortios_tables.PLANNED_TABLES | {"system admin"}
         # the tables of 1.0.13 are steps; vault-backed profiles use a separate undo
         af34 = {"vpn ipsec phase1-interface", "wireless-controller vap", "user local", "user group", "system snmp user"}
+        sdwan = {"system sdwan", "system sdwan/members", "system sdwan/health-check", "system sdwan/service"}
+        management = {"system admin", "system accprofile", "system api-user"}
+        separate = {"system snmp sysinfo", SNMP_COMMUNITY, "webfilter urlfilter/entries",
+                    "wireless-controller wtp", "wireless-controller wtp-profile"}
         for table in fortios_tables.all_tables():
-            assert fortios_tables.changeset_step(table) is (table not in af34 | {"system ntp", "system ntp/ntpserver", "system admin"}), table
+            assert fortios_tables.changeset_step(table) is (
+                table not in af34 | sdwan | management | separate | {NTP, NTPSERVER}), table
         # a table outside the registry is decided by its profile and operation kind
         assert fortios_tables.changeset_step("firewall address") is None
         assert fortios_tables.changeset_step(None) is None
@@ -173,8 +179,11 @@ def test_secret_ref_fields_and_platform_are_bound_to_the_type():
         profiles.parse_profile(secret_profile(attributes={"comment": text}))
     with pytest.raises(profiles.ProfileError, match="must end with -ref"):
         profiles.parse_profile(secret_profile(attributes={"passwd": secret_attribute("passwd", writes="passw")}))
-    with pytest.raises(profiles.ProfileError, match="only on FortiOS"):
-        profiles.parse_profile(secret_profile(platform="exos"))
+    with pytest.raises(profiles.ProfileError, match="require a supported vault-backed profile"):
+        profiles.parse_profile(secret_profile(platform="eos"))
+    exos_profile = profiles.parse_profile(secret_profile(platform="exos"))
+    with pytest.raises(RegistryError, match="exos_aaa declares none"):
+        fortios_tables.check_secret_profiles({("exos", exos_profile.table): exos_profile})
     with pytest.raises(profiles.ProfileError, match="fixed or volatile"):
         profiles.parse_profile(dict(secret_profile(), volatile=["passwd"]))
 
@@ -218,9 +227,13 @@ def test_the_registry_and_the_profiles_agree_on_the_secret_attributes(monkeypatc
     # the loader applies the check to the shipped profiles: a secret-ref exactly where a table registers one (AF3/AF4)
     fortios_tables.reset()
     secret_tables = {profile.table for profile in profiles.load_profiles().values()
-                     if any(item.type == "secret-ref" for item in profile.attributes.values())}
-    assert secret_tables == {table for table in fortios_tables.all_tables() if fortios_tables.secret_attrs(table)}
-    assert secret_tables == {"vpn ipsec phase1-interface", "wireless-controller vap", "user local", SNMP}
+                     if profile.platform in ("fortios", "exos")
+                     and any(item.type == "secret-ref" for item in profile.attributes.values())}
+    from netops_admin import exos_aaa
+    assert secret_tables == ({table for table in fortios_tables.all_tables() if fortios_tables.secret_attrs(table)}
+                             | set(exos_aaa.SECRET_TABLES))
+    assert secret_tables == {"vpn ipsec phase1-interface", "wireless-controller vap", "user local", SNMP, SNMP_COMMUNITY,
+                             *exos_aaa.SECRET_TABLES}
 
 
 def test_the_loader_refuses_a_shipped_secret_ref_without_its_table(monkeypatch):
@@ -249,6 +262,14 @@ def test_the_loader_refuses_mismatched_and_double_declared_secret_attributes(
     document["attributes"] = {name: document["attributes"][name] for name in attributes}
     directory = tmp_path / "profiles"
     directory.mkdir()
+    shipped = profiles.resources.files("netops_admin") / "profiles"
+    routing = cisco_routing.profile_keys()
+    for entry in shipped.iterdir():
+        if entry.name.endswith(".json"):
+            content = entry.read_bytes()
+            candidate = json.loads(content)
+            if (candidate["platform"], candidate["table"]) in routing:
+                (directory / entry.name).write_bytes(content)
     (directory / "fortios-secret-test.json").write_text(json.dumps(document), encoding="utf-8")
     monkeypatch.setattr(profiles.resources, "files", lambda package: tmp_path)
     monkeypatch.setattr(fortios_tables, "_registry", fortios_tables.build({
@@ -261,7 +282,8 @@ def test_the_loader_refuses_mismatched_and_double_declared_secret_attributes(
 # ------------------------------------------------------------------------------------------ slots and changeset
 
 def test_the_reason_code_catalogue_names_its_owner_and_the_changeset_codes():
-    owners = {"AF1", "AF2", "AF3", "AF4", "AF5", "AF6", "AF7", "M0", "U1b"}
+    owners = {"AF1", "AF2", "AF3", "AF4", "AF5", "AF6", "AF7", "B3", "M0", "U1b", "E15",
+              "EOS identity", "EOS SNMPv3", "EOS maintenance"}
     assert set(slots.REASON_CODES.values()) == owners
     assert all(re.fullmatch(r"[a-z][a-z0-9_]*[a-z0-9]", code) for code in (*slots.REASON_CODES, *slots.DETAIL_CODES))
     assert len(changeset.CODES) == 11 and len(set(changeset.CODES)) == 11
@@ -278,9 +300,9 @@ def test_kinds_results_and_step_exclusions():
     assert slots.SECRET_KINDS == ("secret-create", "secret-remove")
     assert slots.SECRET_REMOVE_RESULTS == ("removed", "not_removed")
     assert set(slots.ONESHOT_ACTIONS) == set(profiles.ACTIONS)
-    assert {"save", "clear", "port-bounce", "poe-cycle", "secret-create", "secret-remove"} <= \
+    assert {"save", "clear", "port-bounce", "poe-cycle", "system-reboot", "secret-create", "secret-remove"} <= \
         set(changeset.STEP_UNSUPPORTED_KINDS)
-    assert changeset.STEP_UNSUPPORTED_OPS == ("save", "clear")
+    assert changeset.STEP_UNSUPPORTED_OPS == ("save", "clear", "execute", "failover", "reboot", "checkpoint", "upgrade")
     assert changeset.step_request_id("m1-segment-2026", 2) == "m1-segment-2026:02"
     for good in ("abcde", "m1-segment-202611251200", "A.b_c-9", "x" * 60):
         assert changeset.ID_PATTERN.fullmatch(good)
@@ -423,24 +445,16 @@ def test_every_code_founded_by_a_reg_is_documented():
         assert "`%s`" % code in text
 
 
-def test_the_documentation_distinguishes_unconfirmed_changes_and_future_audit():
-    from netops_admin import exec_fortiadc
-
+def test_the_documentation_describes_fortiadc_audit_and_unconfirmed_secret_changes():
     if not DOCS.is_file():
         pytest.skip("the monorepo documentation is not part of this tree")
     text = DOCS.read_text(encoding="utf-8")
-    fortiadc = text.split("**Not covered on FortiADC:**", 1)[1].split("\n\n#", 1)[0]
-    if not exec_fortiadc.AUDIT_RULES:
-        assert "`not-evaluated`" in fortiadc.split("\n\n", 1)[0]
-        assert "After U1b is integrated" in fortiadc
-    else:
-        # U1b integrated: the section describes the audit Admin runs, not a planned one
-        assert "After U1b is integrated" not in fortiadc and "AUDIT_RULES = False" not in fortiadc
-        audit = fortiadc.split("**Configuration audit before and after a change.**", 1)[1].split("\n\n", 1)[0]
-        for phrase in ("`fortiadc_audit_unreadable`", "`audit finding`", "`audit unavailable`", "`audit incomplete`",
-                       "`fortiadc.session-clear`", "`factory-provenance-unproven`", "`audit_passed`",
-                       "`compensation_recovery_pending`"):
-            assert phrase in audit, phrase
+    fortiadc = text.split("## FortiADC pool member\n", 1)[1].split("\n## ", 1)[0]
+    audit = fortiadc.split("**Configuration audit before and after a change.**", 1)[1].split("\n\n", 1)[0]
+    for phrase in ("`fortiadc_audit_unreadable`", "`audit finding`", "`audit unavailable`", "`audit incomplete`",
+                   "`fortiadc.session-clear`", "`not-evaluated`", "`factory-provenance-unproven`", "`audit_passed`",
+                   "`compensation_recovery_pending`"):
+        assert phrase in audit, phrase
     row = next(line for line in text.splitlines() if line.startswith("| `secret_readback_unverified`"))
     assert "`unknown`" in row and "confirmed creation and a verified object identity" in row
 

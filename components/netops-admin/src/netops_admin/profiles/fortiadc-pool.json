@@ -1,0 +1,46 @@
+{
+  "platform": "fortiadc",
+  "table": "load-balance pool",
+  "versions": [
+    "7.6.7 build0676"
+  ],
+  "exact_versions": true,
+  "table_scoped_key": true,
+  "ops": [
+    "create",
+    "update"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+  "protected_keys": [],
+  "attributes": {
+    "health-check-ctrl": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^(enable|disable)$",
+      "max_length": 7,
+      "default": "disable",
+      "undo_to_default": true
+    },
+    "health-check-list": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$",
+      "max_length": 63
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin verifies the result with a separate check account and uses a compensating inverse on failure.",
+  "measured": false,
+  "undo_ops": [
+    "delete"
+  ]
+}

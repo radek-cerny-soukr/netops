@@ -21,13 +21,15 @@ TRUSTED = PREFIX + "mgmt.trusted-hosts-open"
 PLAIN = PREFIX + "mgmt.plaintext-admin-access"
 TLS = PREFIX + "tls.legacy-versions"
 FACTORY = PREFIX + "tls.factory-certificate"
+EXPIRY = PREFIX + "tls.certificate-expiry"
 NOHC = PREFIX + "lb.pool-no-health-check"
 SINGLE = PREFIX + "lb.pool-single-member"
 VERSION_GATE = PREFIX + "scope.unsupported-version"
 VDOM_GATE = PREFIX + "scope.vdom-unsupported"
 # Removed in 1.0.14 (§54): another FortiADC version or build is evaluated without a notice.
 UNTESTED = PREFIX + "scope.untested-version"
-ALL_RULES = {TRUSTED, PLAIN, TLS, FACTORY, NOHC, SINGLE}
+CONFIG_RULES = {TRUSTED, PLAIN, TLS, FACTORY, NOHC, SINGLE}
+ALL_RULES = CONFIG_RULES | {EXPIRY}
 # Rules that a scope gate turns unsupported: the content rules.
 GATED = ALL_RULES
 
@@ -83,8 +85,9 @@ def test_catalog_lists_gates_and_rules():
 def test_complete_snapshot_with_explicit_safe_values_is_evaluated_clean():
     findings, states = audit(GOOD)
     assert findings == ()
-    assert states_of(states, NOT_EVALUATED) == {FACTORY}
-    assert states_of(states, EVALUATED) == (ALL_RULES - {FACTORY}) | {VERSION_GATE, VDOM_GATE}
+    assert states_of(states, NOT_EVALUATED) == {FACTORY, EXPIRY}
+    assert states[EXPIRY] == (NOT_EVALUATED, "certificate-validity-unavailable")
+    assert states_of(states, EVALUATED) == (CONFIG_RULES - {FACTORY}) | {VERSION_GATE, VDOM_GATE}
 
 
 def test_user_policy_cannot_supply_a_context():
@@ -212,7 +215,7 @@ def test_missing_default_or_marked_value_is_not_evaluated_never_clean(rule, old,
     findings, states = audit(GOOD.replace(old, new))
     assert findings == ()
     assert states[rule][0] == NOT_EVALUATED and states[rule][1]
-    others = ALL_RULES - {rule, FACTORY}
+    others = CONFIG_RULES - {rule, FACTORY}
     assert all(states[name][0] == EVALUATED for name in others)
 
 
@@ -228,7 +231,7 @@ def test_incomplete_area_blocks_clean_but_unrelated_limitation_does_not():
     assert states[PLAIN][0] == NOT_EVALUATED and states[PLAIN][1] == "visibility:networking"
     assert states[TRUSTED][0] == EVALUATED and states[SINGLE][0] == EVALUATED
     _, states = audit(GOOD, complete=False, limits=["user"])
-    assert states_of(states, NOT_EVALUATED) == {FACTORY}
+    assert states_of(states, NOT_EVALUATED) == {FACTORY, EXPIRY}
     _, states = audit(GOOD, complete=False, limits=["access-profile-unverified"])
     assert states_of(states, NOT_EVALUATED) == ALL_RULES
 
@@ -264,7 +267,7 @@ def test_certificate_group_name_without_provenance_is_never_a_finding(name):
     assert findings == ()
     assert states[FACTORY][0] == NOT_EVALUATED
     assert states[FACTORY][1].startswith("factory-provenance-unproven:csp1=" + name)
-    assert states_of(states, EVALUATED) >= ALL_RULES - {FACTORY}
+    assert states_of(states, EVALUATED) >= CONFIG_RULES - {FACTORY}
 
 
 def test_certificate_rule_without_binding_is_still_not_evaluated():
@@ -272,7 +275,7 @@ def test_certificate_rule_without_binding_is_still_not_evaluated():
     assert states[FACTORY] == (NOT_EVALUATED, "factory-provenance-unproven")
 
 
-@pytest.mark.parametrize("rule", sorted(ALL_RULES - {FACTORY}))
+@pytest.mark.parametrize("rule", sorted(CONFIG_RULES - {FACTORY}))
 def test_catalog_fixtures_positive_finds_negative_is_quiet(rule):
     positive = (FIXTURES / rule / "positive.conf").read_text()
     negative = (FIXTURES / rule / "negative.conf").read_text()
@@ -587,7 +590,7 @@ def test_records_of_the_removed_untested_version_rule_after_the_upgrade(tmp_path
     from netops_auditor.suppressions import load_for_tenant
 
     rules = [rule.id for rule in load_catalog("fortiadc")]
-    assert UNTESTED not in rules and len(rules) == 8
+    assert UNTESTED not in rules and len(rules) == 9
     fingerprint = fingerprint_of(UNTESTED, 1, "lab", "adc-1", "system")
     path = tmp_path / "suppressions.json"
     path.write_text(json.dumps({"version": 2, "tenant": "lab", "suppressions": [{

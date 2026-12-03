@@ -665,6 +665,53 @@ HIGH_VOLUME["ios_xe"].update({
 })
 
 
+
+_CISCO_OPERATIONAL_COMMANDS = {
+    "eigrp_neighbors": "show ip eigrp neighbors",
+    "eigrp_topology": "show ip eigrp topology",
+    "igmp_groups": "show ip igmp groups",
+    "igmp_snooping_groups": "show ip igmp snooping groups",
+    "igmp_snooping_querier": "show ip igmp snooping querier",
+    "multicast_routes": "show ip mroute",
+    "span_sessions": "show monitor session all",
+}
+_IOS_OPERATIONAL_COMMANDS = {
+    "boot_variables": "show bootvar",
+    "boot_switch": "show boot",
+    "flash_capacity": "show file systems",
+    "license_detail": "show license detail",
+    "redundancy_states": "show redundancy states",
+    "stack_power_detail": "show stack-power detail",
+}
+for _profile in ("ios", "ios_xe", "nxos"):
+    EXPECTED[_profile].update({name: (cmd, {}) for name, cmd in _CISCO_OPERATIONAL_COMMANDS.items()})
+    HIGH_VOLUME[_profile].update(_CISCO_OPERATIONAL_COMMANDS)
+for _profile in ("ios", "ios_xe"):
+    EXPECTED[_profile].update({name: (cmd, {}) for name, cmd in _IOS_OPERATIONAL_COMMANDS.items()})
+    HIGH_VOLUME[_profile].update({"license_detail", "stack_power_detail"})
+EXPECTED["ios"]["dot11_associations"] = ("show dot11 associations", {})
+HIGH_VOLUME["ios"].add("dot11_associations")
+EXPECTED["ios_xe"].update({
+    "stackwise_virtual_links": ("show stackwise-virtual link", {}),
+    "license_summary": ("show license summary", {}),
+})
+HIGH_VOLUME["ios_xe"].add("license_summary")
+EXPECTED["nxos"].update({
+    "boot_variables": ("show boot", {}),
+    "flash_capacity": ("dir bootflash:", {}),
+    "upgrade_impact": ("show install all impact nxos bootflash:{image}", {"image": (None, "nxos_image_name")}),
+})
+HIGH_VOLUME["nxos"].update({"flash_capacity", "upgrade_impact"})
+for _name, _command in {
+    "ip_address_inventory": "show ip interface brief include-secondary",
+    "ipv6_address_inventory": "show ipv6 interface brief include-secondary",
+    "ipv6_nd_state": "show ipv6 icmp adjacency",
+}.items():
+    EXPECTED["nxos"][_name] = (_command, {})
+    EXPECTED["nxos"][_name + "_vrf"] = (_command + " vrf {vrf}", {"vrf": ("vrfs", "vrf")})
+    HIGH_VOLUME["nxos"].update({_name, _name + "_vrf"})
+
+
 def test_exact_commands_slots_and_volume() -> None:
     assert set(CATALOGUES) == set(EXPECTED) == set(HIGH_VOLUME)
     for platform, catalogue in CATALOGUES.items():
@@ -722,6 +769,10 @@ def test_commands_are_bounded_show_only_and_shell_safe() -> None:
             if platform == "nxos" and name in {"log_history", "logging_info"}:
                 assert command == EXPECTED["nxos"][name][0]
                 assert set(query.slots) - query.filter_slots == ({"count"} if name == "log_history" else set())
+                continue
+            if name == "flash_capacity":
+                assert command == ("dir bootflash:" if platform == "nxos" else "show file systems")
+                assert not query.slots
                 continue
             if platform == "nxos" and name == "configuration_sessions":
                 assert command == "show configuration session summary" and not query.slots

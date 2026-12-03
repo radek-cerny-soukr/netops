@@ -24,7 +24,7 @@ import hashlib
 import json
 import re
 
-from netops_core import tested
+from netops_core import exos_config, tested
 
 from .config_exos import MARKER
 
@@ -59,7 +59,6 @@ _TYPE = re.compile(r'System Type:[ \t]*([A-Za-z0-9][A-Za-z0-9_.+-]{0,63})[ \t]*'
 _BOOTED = re.compile(r'Image Booted:[ \t]*(primary|secondary)[ \t]*')
 _PATCH = re.compile(r'[ \t]+(patch[0-9]+-[0-9]+)[ \t]*')
 _CONFIG_NAME = r'[A-Za-z0-9][A-Za-z0-9_-]{0,31}'
-_HUNK = re.compile(r'@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@')
 
 
 def live_comparison(base, other):
@@ -94,44 +93,11 @@ def comparison_source(switch, base):
     return hostname, selected, booted, saved
 
 
-def comparison_command(saved):
-    """Build the native comparison from the verified snapshot source."""
-    return COMMAND + ' difference ' + saved.removesuffix('.cfg') + ' context 0'
-
-
 def diff_counts(text, saved):
-    """Validate the context-free native diff. Hunk bodies may contain fragments of secrets."""
-    if text == '':
-        return 0, 0
-    if not text.endswith('\n') or _CONTROL.search(text):
-        raise ValueError('unverified ExtremeXOS difference')
-    lines = iter(text.splitlines())
-    if (not next(lines, '').startswith('--- ' + saved + ' ') or next(lines, None) != '' or
-            not next(lines, '').startswith('+++ Running ')):
-        raise ValueError('unverified ExtremeXOS difference')
-    removed = added = 0
-    for line in lines:
-        if not line.strip():
-            continue
-        hunk = _HUNK.fullmatch(line)
-        if hunk is None:
-            raise ValueError('unverified ExtremeXOS difference')
-        old, new = (1 if value is None else int(value) for value in hunk.groups())
-        if old + new == 0:
-            raise ValueError('unverified ExtremeXOS difference')
-        removed += old
-        added += new
-        for _ in range(old + new):
-            body = next(lines, '')
-            if body.startswith('-') and old:
-                old -= 1
-            elif body.startswith('+') and new:
-                new -= 1
-            else:
-                raise ValueError('unverified ExtremeXOS difference')
-    if removed + added == 0:
-        raise ValueError('unverified ExtremeXOS difference')
-    return removed, added
+    """Count verified changes without exposing their contents."""
+    changes = exos_config.difference_lines(text, saved)
+    removed = sum(line.startswith('-') for line in changes)
+    return removed, len(changes) - removed
 
 
 def read_command(section, include_all, include_defaults, redaction='full', view='running'):

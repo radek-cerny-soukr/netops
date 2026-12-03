@@ -27,10 +27,8 @@ class ReviewNtp(LabNtp):
             return ""
         if command == "show system global | grep timezone" and self.fault == "default-zone":
             return ""
-        if command == "show full-configuration system global | grep timezone":
+        if command == fortios_ntp.ZONE:
             return "" if self.stitches and self.fault == "clock-unreadable" else ZONE_REPLY
-        if command == fortios_ntp.ZONE and self.stitches and self.fault == "clock-unreadable":
-            return ""
         if command == fortios_ntp.EVENTS and self.stitches and not self.injected:
             if self.fault in {"spent", "fired-before-write"}:
                 self.advance(300)
@@ -239,8 +237,9 @@ def test_r6_recover_names_the_interruption_in_the_result(run_ntp, monkeypatch):
 
 def test_r7_reads_default_timezone_from_full_configuration(run_ntp):
     # Shows the clock read (command and parser) with the simulated pending oracle; not the product pending evidence.
+    # show full-configuration prints the time zone also at its default, so the read needs no default-zone fallback.
+    assert fortios_ntp.ZONE == "show full-configuration system global"
     device = ReviewNtp()
-    device.fault = "default-zone"
     runtime = run_ntp(device)
     assert apply(runtime)["result"] == "confirmed"
 

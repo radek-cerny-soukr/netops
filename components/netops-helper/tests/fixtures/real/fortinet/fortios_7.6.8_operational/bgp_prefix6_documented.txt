@@ -1,0 +1,10 @@
+VRF 0 BGP routing table entry for 2001:db8:1::0/64
+Paths: (1 available, best #1, table Default-IP-Routing-Table, graceful shutdown)
+  Not advertised to any peer
+  Original VRF 0
+  Local
+    2001:db8:2::10 (metric 1000) from 2001:db8:2::10 (192.0.2.1)
+      Origin incomplete distance 200 metric 0, localpref 276, valid, internal, best
+      Community: gshut
+      Advertised Path ID: 1
+      Last update: Fri Sep 26 15:41:04 2025

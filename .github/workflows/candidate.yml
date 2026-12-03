@@ -3,7 +3,7 @@ name: Release candidate
 on:
   push:
     branches:
-      - release/1.0.15-candidate
+      - release/1.0.16-candidate
   workflow_dispatch:
 
 permissions:
@@ -15,10 +15,12 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/radek-cerny-soukr/netops
-  VERSION: 1.0.15
+  VERSION: 1.0.16
   BUILDKIT_IMAGE: moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
   SYFT_VERSION: 1.54.1
   GRYPE_VERSION: 0.120.1
+  SYFT_IMAGE: docker.io/anchore/syft@sha256:3eb5379ba7b409c3f4069b686110527af0c47df993fa5c10d13e7cf34f49b1aa # v1.54.1
+  GRYPE_IMAGE: docker.io/anchore/grype@sha256:e4a44ef45d285b829ce6efe2642980329661bd2d18eab5fc539138d4adaebbbe # v0.120.1
 
 jobs:
   tooling:
@@ -31,7 +33,9 @@ jobs:
           - release/acceptance/tests
           - release/sign/tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Successful Actions jobs observed 2026-11-02 to 2026-12-01; see JOB_MAX_SECONDS
+    # in release/tests/test_unit_shards.py for the timeout measurement table.
+    timeout-minutes: 10 # 351 s across test directories
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -106,7 +110,7 @@ jobs:
             syft_sha256: dfdf0537610113edbefe1f1fc6548bc957b2d77439636ec824fcf0e10d46d054
             grype_sha256: 29f47391dc283aa79fcc38e65224cd61f64dec0ecfd0db7074128ebf8ff23514
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 75 # 2694 s across architectures
     permissions:
       contents: read
       packages: write
@@ -127,17 +131,8 @@ jobs:
           GRYPE_SHA256: ${{ matrix.grype_sha256 }}
         run: |
           set -euo pipefail
-          tools="$RUNNER_TEMP/tools"
-          mkdir -p "$tools"
-          fetch() {
-            archive="$RUNNER_TEMP/$1.tar.gz"
-            curl -fsSL --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 300 --connect-timeout 20 --max-time 120 -o "$archive" "https://github.com/anchore/$1/releases/download/v$2/$1_$2_linux_${ARCH}.tar.gz"
-            echo "$3  $archive" | sha256sum -c -
-            tar -xzf "$archive" -C "$tools" "$1"
-          }
-          fetch syft "$SYFT_VERSION" "$SYFT_SHA256"
-          fetch grype "$GRYPE_VERSION" "$GRYPE_SHA256"
-          echo "$tools" >> "$GITHUB_PATH"
+          bash release/install_anchore_tool.sh syft "$SYFT_VERSION" "$SYFT_SHA256" "$SYFT_IMAGE"
+          bash release/install_anchore_tool.sh grype "$GRYPE_VERSION" "$GRYPE_SHA256" "$GRYPE_IMAGE"
 
       - name: Build and push the image by digest
         env:
@@ -215,7 +210,7 @@ jobs:
   index:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 2 # 45 s
     outputs:
       index_digest: ${{ steps.manifest.outputs.index_digest }}
     permissions:
@@ -295,7 +290,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 13 # 443 s across architectures
     permissions:
       contents: read
     env:
@@ -415,31 +410,28 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-          # Core and Helper: local AMD time x GitHub/AMD factor (as in ci.yml) x 1.291
-          # (uniform arm64/amd64 ratio) x 1.1 = seconds; limit = seconds x 1.5 rounded up.
-          # Whole-job budgets account for measurements and historical runner speeds.
+          # Keep whole-job Actions samples across both architectures and 1.0.16
+          # projections within 60% of the budget (see test_unit_shards.py).
+          # Projections use local AMD timings from the Admin shard rerun and Helper freeze.
+          # TIMEOUT_FLOORS in test_unit_shards.py keep extra room for slower GitHub runners.
           - role: core
-            timeout: 5 # 182 s
-          # Helper: whole engine (amd64, helper) job of candidate run 46386904856 (1.0.14).
+            timeout: 3 # 105 s
           - role: helper
-            timeout: 35 # 1392 s
+            timeout: 45 # 1612 s Actions, 1185 s projected (968 s measured)
           - role: auditor
-            timeout: 10 # 364 s
-          # Admin: local AMD seconds of the shard from the unpartitioned 1.0.14 run (Admin 1:
-          # its longer pytest lane) projected with the fit to run 46246383194 for the slower
-          # architecture: amd64 334 s + 1.08 x local, arm64 112 s + 1.355 x local.
+            timeout: 18 # 615 s Release candidate 47082913489 (amd64)
           - role: admin-1
-            timeout: 15 # 590 s
+            timeout: 65 # 1696 s Release candidate 47082913489 (arm64); >=2500 s estimated after cancellation in 47148915945 (amd64)
           - role: admin-2
-            timeout: 21 # 812 s
+            timeout: 45 # 1580 s Release candidate 47148915945 (amd64)
           - role: admin-3
-            timeout: 21 # 828 s
+            timeout: 45 # 1205 s Release candidate 47082913489 (arm64)
           - role: admin-4
-            timeout: 21 # 812 s
+            timeout: 53 # 1903 s Release candidate 47148915945 (amd64)
           - role: admin-5
-            timeout: 22 # 850 s
+            timeout: 50 # 1731 s Release candidate 47082913489 (amd64)
           - role: admin-6
-            timeout: 21 # 826 s
+            timeout: 45 # 1588 s Release candidate 47120080143 (arm64)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
     permissions:
@@ -521,7 +513,7 @@ jobs:
       matrix:
         arch: [amd64, arm64]
     runs-on: ubuntu-24.04
-    timeout-minutes: 2 # Minimum budget for checkout and artifact service latency.
+    timeout-minutes: 2 # 19 s; minimum for checkout and artifact service latency.
     env:
       ARCH: ${{ matrix.arch }}
       INDEX_DIGEST: ${{ needs.index.outputs.index_digest }}

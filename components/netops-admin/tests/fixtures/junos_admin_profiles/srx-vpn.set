@@ -1,0 +1,13 @@
+set security ipsec vpn sample-tunnel bind-interface st0.0
+set security ipsec vpn sample-tunnel ike gateway sample-gateway
+set security ipsec vpn sample-tunnel ike ipsec-policy sample-policy
+set security ipsec vpn sample-tunnel ike proxy-identity local 192.0.2.0/24
+set security ipsec vpn sample-tunnel ike proxy-identity remote 198.51.100.0/24
+set security ipsec vpn sample-tunnel ike proxy-identity service any
+set security ipsec vpn sample-tunnel establish-tunnels immediately
+set security ike gateway sample-gateway address 203.0.113.1
+set security ipsec policy sample-policy proposals sample-proposal
+set security policies from-zone sample-zone to-zone sample-zone policy sample-permit then permit
+set security zones security-zone sample-zone interfaces st0.0
+set interfaces st0 unit 0 family inet
+set routing-options static route 198.51.100.0/24 next-hop st0.0

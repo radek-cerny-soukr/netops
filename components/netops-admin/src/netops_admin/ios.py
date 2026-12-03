@@ -19,7 +19,9 @@ from dataclasses import dataclass
 
 from netops_core.port_protection import IOS_PORT_NAMES as SHORT_NAMES
 
+from netops_admin import cisco_routing
 from netops_admin import ios_acl, ios_services
+from netops_admin import cisco_identity, cisco_management_auth, cisco_port_auth, cisco_port_settings
 from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
                                  SnapshotRejected)
 
@@ -307,6 +309,12 @@ class Snapshot:
         return False
 
     def rest_digest(self, table: str, key: str, safeguard_id=None) -> str:
+        if cisco_routing.registered(self.platform, table):
+            return cisco_routing.digest(self.platform, self, table, key)
+        if cisco_identity.supports(self.platform, table):
+            return cisco_identity.rest_digest(self.platform, self, table, key, VOLATILE_HEADER)
+        if table in cisco_port_settings.TABLES:
+            return cisco_port_settings.rest_digest(self.platform, self, table, key, VOLATILE_HEADER)
         kept, inside = [], False
         if table in ios_acl.TABLES:
             kept = [line for line in ios_acl.without_object(self.lines, table, key)
@@ -589,6 +597,8 @@ def prechecks(snapshot, profile, op: str, key: str, after, *, before=None) -> li
 def snapshot_after(text: str, plan) -> str:
     """The running configuration with the planned state of the interface lines (for the audit prediction)."""
     key, table, state = plan["key"], plan["table"], plan["predicted"]["after"] or {}
+    if cisco_routing.registered(plan["platform"], table):
+        return cisco_routing.snapshot_after(load(text, plan["firmware"]), plan)
     if table in ios_acl.TABLES:
         return ios_acl.snapshot_after(load(text, plan["firmware"]), plan)
     if table in DHCP_TABLES:
@@ -731,8 +741,22 @@ def cli_error(text: str):
     IOS performs anyway; "Command Rejected : Et0/1 is already part of channel-group 41,..." (measured xe etherchannel, capital
     R) refuses an EtherChannel line. "%No Rollback Confirmed Change pending" (no space) is information. A second revert timer
     is refused with "%Rollback Confirmed Change is already activated on a config"."""
-    for line in text.replace("\r", "").split("\n")[1:]:
+    typed, *answer = text.replace("\r", "").split("\n")
+    command = typed.strip()
+    moves_vrf = re.fullmatch(r"(?:no )?(?:ip )?vrf forwarding(?: [A-Za-z0-9_-]+)?", command)
+    removes_vrf = re.fullmatch(r"no (ip vrf|vrf definition) ([A-Za-z][A-Za-z0-9_-]{0,31})", command)
+    removal_notice = None
+    if removes_vrf:
+        families = "IPv4" if removes_vrf[1] == "ip vrf" else "IPv4 and IPv6"
+        removal_notice = f"% {families} addresses from all interfaces in VRF {removes_vrf[2]} have been removed"
+    for line in answer:
         stripped = line.strip()
+        if stripped == removal_notice:
+            continue
+        if moves_vrf and re.fullmatch(
+                r"% Interface \S+ IPv4 disabled and address\(es\) removed due to"
+                r"(?: (?:enabling|disabling) VRF \S+)?", stripped):
+            continue
         if stripped.startswith(("Command rejected", "Command Rejected", "Error:", "% ")) or stripped.startswith(ALREADY_ACTIVE) or stripped.startswith("%Archive") \
                 or stripped.startswith(("%Rollback", "%Configuration of multiple subinterfaces")):
             return stripped[:100]
@@ -817,6 +841,10 @@ def version(text: str) -> dict:
     return {"xe": match.group("xe") is not None or XE_HEADER.search(text) is not None,
             "image": match.group("image"), "version": match.group("version"),
             "switch": match.group("image").startswith(SWITCH_IMAGES)}
+
+
+def is_iol_l2(identity: dict) -> bool:
+    return identity["xe"] and identity["image"].startswith("X86_64BI_LINUX_L2-")
 
 
 def archive(text: str) -> dict:
@@ -2281,7 +2309,8 @@ def dhcp_readback(text, table, key):
 
 
 # ---- 1.0.12 ios targeted clear/xe targeted clear: scoped operational clear over privileged EXEC ----
-CLEAR_TABLES = ("port-counters", "fdb", "iparp", "neighbor-discovery")
+CLEAR_TABLES = ("port-counters", "fdb", "iparp", "neighbor-discovery", cisco_port_auth.REAUTH,
+                cisco_management_auth.CLEAR)
 WIRELESS_CLIENT = "wireless-client"
 WIRELESS_FIRMWARE = ("17.3.5b",)
 CLEAR_FIRMWARE = {
@@ -2289,6 +2318,8 @@ CLEAR_FIRMWARE = {
     "fdb": ("15.2(20200924:215240)",),
     "iparp": ("17.18.2",),
     "neighbor-discovery": (),
+    cisco_port_auth.REAUTH: (),
+    cisco_management_auth.CLEAR: (),
 }
 CLEAR_MAC = re.compile(r"[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}", re.IGNORECASE)
 CLEAR_MAC_INPUT = re.compile(r"(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|"
@@ -2337,6 +2368,10 @@ def clear_mac_address(value):
 
 
 def clear_target(table: str, key: str, changes: dict) -> ClearTarget:
+    if table == cisco_port_auth.REAUTH:
+        return cisco_port_auth.target(key, changes)
+    if table == cisco_management_auth.CLEAR:
+        return cisco_management_auth.target(key, changes)
     if table == WIRELESS_CLIENT:
         mac = clear_mac_address(key)
         if not changes and mac and int(mac[:2], 16) % 2 == 0 and mac != "0000.0000.0000":

@@ -1,0 +1,23 @@
+Virus Definitions
+---------
+Version: 93.08389 signed
+Contract Expiry Date: Tue Nov 23 2027
+Last Updated using scheduled update on Wed Dec  2 08:17:43 2026
+Last Update Attempt: Wed Dec  2 08:17:43 2026
+Result: Updates Installed
+
+Attack Extended Definitions
+---------
+Version: 38.00351 signed
+Contract Expiry Date: Tue Nov 23 2027
+Last Updated using scheduled update on Tue Dec  1 19:35:11 2026
+Last Update Attempt: Wed Dec  2 08:17:43 2026
+Result: No Updates
+
+FMWP Definitions
+---------
+Version: 0.00000
+Contract Expiry Date: Tue Nov 23 2027
+Last Updated using scheduled update on Tue Sep 24 18:32:40 2024
+Last Update Attempt: Fri May  8 09:22:12 2026
+Result: Unauthorized

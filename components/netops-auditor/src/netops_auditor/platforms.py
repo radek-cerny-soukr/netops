@@ -5,9 +5,9 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from types import MappingProxyType
 
-from . import l1_cli, l1_exos, l1_fortios, l1_junos
+from . import l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_junos
 
-TAXONOMY = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "ports"})
+TAXONOMY = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "l3", "ports", "fabric"})
 VISIBLE = "visible"
 HIDDEN = "hidden"
 UNPROVEN = "unproven"
@@ -18,8 +18,8 @@ REASONS = {
     VISIBLE: frozenset({"content", "verified-profile", "auxiliary-output"}),
     HIDDEN: frozenset({"access-denied", "permission-denied"}),
     UNPROVEN: frozenset({"visibility-unproven", "inheritance-unresolved", "admin-visibility-unproven"}),
-    INCOMPLETE: frozenset({"pager", "timeout", "output-limit", "truncated", "invalid-utf8",
-                           "authentication-failed", "transport-error"}),
+    INCOMPLETE: frozenset({"pager", "timeout", "output-limit", "truncated", "invalid-utf8", "admin-profile-mismatch",
+                           "authentication-failed", "transport-error", "command-rejected"}),
     NOT_SUPPORTED: frozenset({"command-unavailable", "platform-not-supported"}),
 }
 
@@ -90,6 +90,8 @@ PLATFORMS = MappingProxyType({
     "cisco-ios": Platform(l1_cli, "checks_cisco_ios", ("file", "ssh"), ("cisco_ios", "cisco_xe")),
     "cisco-nxos": Platform(l1_cli, "checks_cisco_nxos", ("file", "ssh"), ("cisco_nxos",)),
     "exos": Platform(l1_exos, "checks_exos", ("file", "ssh"), ()),
+    "fabric-engine": Platform(l1_fabric_engine, "checks_fabric_engine", ("file", "ssh"),
+                              ("fabric_engine", "voss")),
     "fortiadc": Platform(l1_fortios, "checks_fortiadc", ("ssh",), (), "fortiadc_audit"),
     "fortios": Platform(l1_fortios, "checks_fortios", ("file", "ssh", "fortios-rest"), (), "fortios_audit"),
     "juniper-junos": Platform(l1_junos, "checks_juniper_junos", ("file", "ssh"),

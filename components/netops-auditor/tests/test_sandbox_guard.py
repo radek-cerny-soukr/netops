@@ -65,6 +65,12 @@ def test_writes_inside_tmp_path_pass(tmp_path):
     staged = tmp_path / ".state.tmp"
     staged.write_bytes(b"{}")
     os.replace(staged, target)
+    directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.link(target.name, "linked.json", src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        os.close(directory)
+    assert (target.parent / "linked.json").read_bytes() == b"{}"
     shutil.copy2(target, tmp_path / "copy.json")
     descriptor = os.open(tmp_path / "raw", os.O_WRONLY | os.O_CREAT, 0o600)
     os.fchmod(descriptor, 0o600)

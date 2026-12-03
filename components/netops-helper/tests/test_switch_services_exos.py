@@ -140,7 +140,7 @@ def test_switch_read_sends_scope_and_returns_real_rows(monkeypatch, table, query
     assert sent[-1] == ('show fdb vlan 1' if table == 'mac_entry' else 'show iparp vlan 1')
 
 
-# Positive captures from the lab X440 with the R/W ai-login account and temporary
+# Positive captures from the lab X440 with a lab R/W account and temporary
 # test objects (verification): policy x04test on port 12, VLAN x07test with a DHCP pool.
 ADMIN_CASES = {
     'access_lists': ('access_list', {}, ('x04test', 'ingress', '12')),

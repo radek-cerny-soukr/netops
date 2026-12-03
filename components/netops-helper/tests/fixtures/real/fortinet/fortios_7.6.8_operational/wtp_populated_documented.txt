@@ -1,0 +1,5 @@
+----------------WTP 1----------------
+WTP vd: root
+id: FAPEXAMPLE0000001
+connection state: Connected
+----------------Total 1 WTPs----------------

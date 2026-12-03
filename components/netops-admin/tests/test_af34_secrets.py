@@ -19,12 +19,14 @@ from types import SimpleNamespace
 
 import pytest
 from fake_fortios_af34 import GROUP, LOCAL, PHASE1, SNMP, VAP, FakeFortiOSAF34, FakeFortiOSAF34Webhook
+from fake_fortios_e15 import FakeFortiOSE15
 from test_execute import request
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
 from netops_admin import access, engine, execute, fortios, fortios_redact, fortios_secrets, fortios_tables, mcp_server, \
     profiles, secret_object
 from netops_admin import fortios_tab_wifi
+from netops_admin.config import E15_TABLES
 from netops_admin.errors import Rejected
 
 REQUESTS = itertools.count(1)
@@ -86,6 +88,9 @@ def lab(runtime_for, tmp_path, monkeypatch):  # noqa: F811
     def make(device=None, entries=None, path=None):
         device = device or FakeFortiOSAF34()
         runtime = runtime_for(path or tmp_path, device)
+        # the opt-in tables of E15 (1.0.16) are enabled for the tests that build on this lab
+        current = runtime.config.devices["lab"]
+        runtime.config = replace(runtime.config, devices={"lab": replace(current, opt_in=(*current.opt_in, *E15_TABLES))})
         runtime.vault = dict(VAULT if entries is None else entries)
         vault_for(monkeypatch, device, runtime.vault)
         runtime.simulate_unmeasured_profiles = True  # the live acceptance measures them
@@ -329,8 +334,45 @@ def test_fortios_768_secret_readback_and_undo(lab, tmp_path, table, key, changes
     assert record["result"] == "confirmed", record["reason"]
     assert record["secret_confirmed"] == "encrypted-value-set"
     ready = removal(runtime, record)
+    assert ready["commands"] == [f"config {table}", f'    delete "{key}"', "end"]
     assert execute.undo(runtime, record["change_id"], "remove", ready["plan_sha256"])["result"] == "removed"
     no_canary(runtime, tmp_path, record, ready)
+
+
+SECRET_DELETE_CASES = {
+    PHASE1: (GATEWAY, {**PHASE1_CHANGES, "dhgrp": "14"}, f'"{GATEWAY}"'),
+    LOCAL: ("undo-user", {"type": "password", "status": "disable", "passwd-ref": "USER_PW_AF34"}, '"undo-user"'),
+    SNMP: ("undo-snmp", {"status": "disable", "security-level": "auth-priv", "auth-proto": "sha256",
+                          "priv-proto": "aes256", "auth-pwd-ref": "SNMP_AUTH_AF34", "priv-pwd-ref": "SNMP_PRIV_AF34"},
+           '"undo-snmp"'),
+    VAP: ("undo-vap", {"ssid": "AF3-TEST", "security": "wpa2-only-personal", "passphrase-ref": "WIFI_PSK_AF34"},
+          '"undo-vap"'),
+    fortios_redact.SNMP_COMMUNITY: ("927", {"name-ref": "SNMP_COMMUNITY", "status": "disable"}, "927"),
+}
+
+
+@pytest.mark.parametrize("table", [name for name, hooks in fortios_tables.registry().items() if hooks.secret_attrs])
+def test_secret_table_undo_renders_the_correct_delete_key(lab, tmp_path, monkeypatch, table):
+    key, changes, rendered_key = SECRET_DELETE_CASES[table]
+    device = FakeFortiOSE15() if table == fortios_redact.SNMP_COMMUNITY else FG60FReadback()
+    runtime = lab(device, entries={**VAULT, "SNMP_COMMUNITY": "v2c-CANARY-2D8Qph65jz"})
+    runtime.config = replace(runtime.config, mcp_undo=True)
+    monkeypatch.setattr(mcp_server, "_CONFIGURATION", runtime.config)
+    monkeypatch.setattr(mcp_server, "build_runtime", lambda config: runtime)
+    request = dict(device="lab", table=table, key=key, op="create", changes=changes, request_id="secret-table-undo",
+                   reason="Create a test object", user_request="Create an object with a vault reference")
+    preview = mcp_server.admin_preview(**request)
+    assert preview["result"] == "ready", preview
+    result = mcp_server.admin_apply(**request, expected_plan_sha256=preview["plan_sha256"])
+    assert result["result"] == "confirmed", result
+    reason = "Remove the test object"
+    back = mcp_server.admin_undo_preview(result["change_id"], reason)
+    assert back["result"] == "ready", back
+    assert back["commands"] == [f"config {table}", f"    delete {rendered_key}", "end"]
+    returned = mcp_server.admin_undo(result["change_id"], reason, back["plan_sha256"])
+    assert returned["result"] == "removed", returned
+    assert key not in runtime.lab.device.tables[table].objects
+    no_canary(runtime, tmp_path, preview, result, back, returned)
 
 
 def test_secret_readback_reports_the_attribute_without_either_value(lab):
@@ -426,6 +468,8 @@ def test_an_update_of_comments_and_its_undo_never_carry_the_secret_and_renew_the
     assert back["result"] == "ready", back
     returned = execute.undo(runtime, updated["change_id"], "return the comment", back["plan_sha256"])
     assert returned["result"] == "confirmed", steps(returned)
+    for ordinary in (updated, returned):
+        assert ordinary["plan"]["safeguard_id"] == ordinary["change_id"]
     assert "psksecret" not in json.dumps([returned["plan"]["commands"], returned["plan"]["inverse"]])
     assert runtime.lab.device.tables[PHASE1].objects[GATEWAY]["attrs"]["psksecret"] == cipher
     versions = runtime.store.operation(record["change_id"])["identity"]["versions"]
@@ -494,11 +538,13 @@ def test_the_undo_removes_the_gateway_and_its_interface_then_is_done(lab, tmp_pa
     _preview, record = created(runtime)
     ready = removal(runtime, record)
     assert ready["result"] == "ready" and ready["kind"] == "secret-remove", ready
+    assert ready["return_mechanism"] == "irreversible" and ready["safeguard_seconds"] is None
     assert ready["request_id"] == "undo-%s" % record["change_id"] and ready["commands"] == [
         "config " + PHASE1, '    delete "%s"' % GATEWAY, "end"]
     removed = execute.undo(runtime, record["change_id"], "remove the gateway", ready["plan_sha256"])
     assert removed["result"] == "removed", steps(removed)
     assert removed["kind"] == "secret-remove" and removed["plan"]["inverse"] == []
+    assert removed["plan"]["safeguard_id"] is None and "safeguard" not in removed
     assert steps(removed)[:3] == ["removal_boundary", "change_start", "change_applied"]
     device = runtime.lab.device
     assert GATEWAY not in device.tables[PHASE1].objects and GATEWAY not in device.derived
@@ -606,6 +652,7 @@ def test_a_wpa3_vap_on_the_simulator_uses_the_vault_and_verifies_its_undo(lab, t
     assert not secret_refs.keys() & preview["predicted"]["after"].keys()
     ready = removal(runtime, record)
     assert ready["result"] == "ready", ready
+    assert ready["commands"] == [f"config {VAP}", '    delete "af34-sae"', "end"]
     assert execute.undo(runtime, record["change_id"], "remove", ready["plan_sha256"])["result"] == "removed"
     assert "af34-sae" not in runtime.lab.device.derived
     no_canary(runtime, tmp_path, preview, record, ready)
@@ -696,6 +743,7 @@ def test_an_snmp_user_is_created_disabled_and_an_enabled_one_is_active(lab, tmp_
     assert execute.undo(runtime, on["change_id"], "disable again", back["plan_sha256"])["result"] == "confirmed"
     ready = removal(runtime, record)
     assert ready["result"] == "ready", ready
+    assert ready["commands"] == [f"config {SNMP}", '    delete "af34-snmp"', "end"]
     assert execute.undo(runtime, record["change_id"], "remove", ready["plan_sha256"])["result"] == "removed"
     no_canary(runtime, tmp_path, ready)
 

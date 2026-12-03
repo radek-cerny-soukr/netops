@@ -1,0 +1,30 @@
+{
+  "platform": "fabric_engine",
+  "table": "isis",
+  "versions": [
+    "9.3.1.0"
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^global$",
+  "protected_keys": [],
+  "attributes": {
+    "configured": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^(yes|no)$",
+      "max_length": 3
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The delayed reset guards the global state change. Admin checks state and adjacency recovery before canceling and requires an isolated fabric and the exact device confirmation.",
+  "measured": false,
+  "table_scoped_key": true
+}

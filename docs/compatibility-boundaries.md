@@ -34,8 +34,19 @@ These historical measurements use the NetOps 1.0.5 rule catalogue and release pa
 
 - **ExtremeXOS `$(` in an inverse command (Admin).** ExtremeXOS X440-G2 33.7.1.6-patch1-11 rewrites `$(x)` to `$x` when the UPM safeguard runs, with or without a backslash, so escaping does not stop it. Admin therefore refuses on ExtremeXOS every plan whose inverse command contains `$(` before the first write. Measured on that X440-G2 build: `$5`, `$x`, `${x}` and parentheses were restored literally, direct CLI writes keep `$(` literally.
 - **FortiOS administrator rules under a read-only collector (Auditor).** On FortiOS a read-only account sees only itself in `system admin`. `fortios.mgmt.default-admin-account` and `fortios.mgmt.admin-no-trusthost` therefore stay `not-evaluated` with `admin-visibility-unproven` and `auditor run` ends with exit code 3; the complete evaluation needs a collector account with the `super_admin` profile (see [Account model](account-model.md)). Measured by `tests/test_rule_sections.py` (`test_an_admin_list_without_a_super_admin_is_not_evaluated`, `test_a_run_over_a_read_only_view_is_incomplete`), which run the rules on a snapshot without a `super_admin` administrator.
-- **FortiADC Auditor coverage.** The FortiADC catalog has 8 rules. NetOps 1.0.12 and 1.0.13 had a ninth, informational rule `fortiadc.scope.untested-version`; NetOps 1.0.14 removed it, so a FortiADC model, version or build outside the tested identity (FortiADC-KVM 7.6.7 build 0676) is evaluated like the tested one and no finding reports it. The measurements below ran before that rule existed and refer to the same 8 rules. On the measured FortiADC-KVM 7.6.7 build0676, `show` evaluated 2 of 8 rules and left `visibility:access-profile-unverified` actionable gaps, so exits 3. The measured `full` export evaluated 6 of 8: `fortiadc.tls.factory-certificate` stays `factory-provenance-unproven`, an inherent gap that no export can close, and `fortiadc.mgmt.plaintext-admin-access` has `visibility:networking`, which follows from the access profile of the collector account. Every visibility gap is actionable, so on the measured device `auditor run` exits 3 until the collector has the `read` right for `networking` (and for the other areas); with a complete read-only profile only the factory certificate remains and the run exits 0 (covered by `tests/v1/test_fortiadc_profile_coverage.py`, which uses the helper fixture with `read` on all areas and a synthetic snapshot). Both reports retain `evaluation_complete: false` and list gaps in `coverage`, so zero findings does not establish complete coverage. Other required gaps, including identity and export visibility, exit 3. The original rule statuses were measured on 1 November 2026; exit behavior follows their classification. On 9 November 2026 the export with defaults of the same device read by a system administrator (`is-system-admin yes`, enrolled as `admin-bounded`) evaluated 7 of 8 rules: the only gap was the inherent `factory-provenance-unproven` and `auditor run` exited 0 in JSON, SARIF and text; the `show` export of that account exited 3 with `default-undocumented` gaps. The joined pages of both exports had exactly the declared size and SHA-256 (220,487 and 16,576 bytes).
+- **FortiADC Auditor coverage.** The FortiADC catalog has eight configuration rules and one live certificate expiry rule. Certificate validity is available through the pinned management HTTPS API, as measured on virtual FortiADC-KVM 7.6.7 build 0676. Physical appliance coverage is unverified. [FortiADC certificate rule](../components/netops-auditor/docs/tools.md#fortiadc-snapshots)
+- **FortiADC configuration measurements.** NetOps 1.0.12 and 1.0.13 had a ninth, informational rule `fortiadc.scope.untested-version`; NetOps 1.0.14 removed it, so a FortiADC model, version or build outside the tested identity (FortiADC-KVM 7.6.7 build 0676) is evaluated like the tested one and no finding reports it. The measurements below ran before that rule existed and refer to the same 8 rules. On the measured FortiADC-KVM 7.6.7 build0676, `show` evaluated 2 of 8 rules and left `visibility:access-profile-unverified` actionable gaps, so exits 3. The measured `full` export evaluated 6 of 8: `fortiadc.tls.factory-certificate` stays `factory-provenance-unproven`, an inherent gap that no export can close, and `fortiadc.mgmt.plaintext-admin-access` has `visibility:networking`, which follows from the access profile of the collector account. Every visibility gap is actionable, so on the measured device `auditor run` exits 3 until the collector has the `read` right for `networking` (and for the other areas); with a complete read-only profile only the factory certificate remains and the run exits 0 (covered by `tests/v1/test_fortiadc_profile_coverage.py`, which uses the helper fixture with `read` on all areas and a synthetic snapshot). Both reports retain `evaluation_complete: false` and list gaps in `coverage`, so zero findings does not establish complete coverage. Other required gaps, including identity and export visibility, exit 3. The original rule statuses were measured on 1 November 2026; exit behavior follows their classification. On 9 November 2026 the export with defaults of the same device read by a system administrator (`is-system-admin yes`, enrolled as `admin-bounded`) evaluated 7 of 8 rules: the only gap was the inherent `factory-provenance-unproven` and `auditor run` exited 0 in JSON, SARIF and text; the `show` export of that account exited 3 with `default-undocumented` gaps. The joined pages of both exports had exactly the declared size and SHA-256 (220,487 and 16,576 bytes).
 - **Upgrade audit record.** (a) After an interrupted converting start the record carries the time of the completing start, not of the conversion. (b) A stop between writing the record and removing `gateway/upgrade-pending.json` can produce a duplicate record with `"resumed": true`. (c) With syslog audit the record exists only at the receiver, not in `audit export`. Case (a) is covered by `test_interrupted_converting_start_is_recorded_by_next_start` (`tests/v1/test_upgrade_previous_release.py`: the converting start is killed before its record, the next start writes it with `"resumed": true`). Case (b) follows from the documented order of operations (record first, removal of the file after it) and is not covered by a test. Case (c) follows from `audit export` holding only records not yet delivered. Details in the [quickstart](quickstart-1.0.md).
+
+## FortiADC compatibility in 1.0.16
+
+- **Diagnostic coverage.** Source-selected ping and traceroute, IPv6 Neighbor Discovery and administrator SSH terminals were verified on standalone FortiADC-KVM 7.6.7 build 0676. Physical appliances remain unverified. The administrator-session read covers SSH terminals. [Helper measurements](../components/netops-helper/docs/vendor-cli-references/fortinet-fortiadc.md#operational-reads-in-1016)
+- **Traffic-group floating IPs.** `get system traffic-group-status detail` returned empty on standalone FortiADC-KVM 7.6.7 build 0676. Helper's detail parser uses the vendor example for populated results. A live Active-Active-VRRP pair requires two licensed nodes. Verification covers the virtual standalone lab and fixtures. Physical verification is pending. [FortiADC traffic-group reference](https://docs.fortinet.com/document/fortiadc/7.6.7/cli-reference/593476/get-system-traffic-group-status)
+
+- **Interface descriptions.** FortiADC-KVM 7.6.7 build 0676 rejects `set alias` and `set description` in `config system interface` with CLI error `-284`. The Admin profile manages interface status and access services. Physical verification is pending. [FortiADC Admin profiles](admin-configuration.md#health-checks-pool-rollout-and-management-configuration)
+
+- **On-device timed rollback.** Standalone FortiADC-KVM 7.6.7 build 0676 refused the six automation and scheduler reads tested for timed rollback. Admin can compensate during the operation or through recovery when the management path is available. An on-device timer remains unverified. [FortiADC timed rollback measurements](verified-support.md#adc-c16)
+- **Hardware sensors.** FortiADC-KVM provides no physical-appliance sensor evidence. Temperature, fan and power-supply readings require a physical FortiADC model with those sensors. Physical sensor coverage remains unverified.
 
 ## Known limitations
 
@@ -51,6 +62,7 @@ These historical measurements use the NetOps 1.0.5 rule catalogue and release pa
 - There is no supported provisioning path for the schema registry/library files of Helper `schema_read`, the extra input files of Auditor `--suppressions`, `merge-sarif` and `schema-check`, or file-based Admin offline and schema workflows.
 - `ftp_list` is refused before any device contact, and no configuration enables it. Its engine checks the requested path against the target's `sftp_roots` only lexically, as a canonical absolute path equal to a root or below it; unlike `sftp_stat`, it does not let the server resolve the path, so a symbolic link below a root that leads out of it would not be refused.
 - FortiExtender modem queries, Catalyst 9800, SRX diagnostics and the physical PoE or DOM cases identified in the support matrix have automated coverage only. FortiGate optics are not part of 1.0.13. The matrix lists the measured hardware and software-image scope.
+- FortiOS optical and sensor reads have no live positive result for a populated SFP module. `switch_module_dom` and `local_transceivers` were verified live only on empty slots (FortiSwitch 224E-POE 8.0.1, FortiGate 80F 8.0.2); the module temperature and optical power are covered by vendor-format replays. `switch_poe_unit_temperature` has no live positive unit temperature: the positive value is covered only by a replay of a vendor-format output of a 108E-POE, the live 224E-POE does not print the line, and its board sensors come from `fortiswitch_overview`. `wifi_client_signal` was verified live only for a station that was not associated. The learned MAC addresses per port of the FortiGate hardware switch have no qualified CLI source on the 60F (7.6.8) or 80F (8.0.2): the kernel bridge table of the hardware switch is empty, and the NPU diagnostics list ports without a forwarding table. Helper therefore offers no such read.
 - The process-profile acceptance check samples at a nominal 50 ms interval and can miss short-lived processes; see the [1.0.1 release notes](../release/notes-1.0.1.md) for the exact attribution rule.
 
 ## Disclaimer
@@ -63,3 +75,54 @@ NetOps is open-source software provided **"as is", without warranty of any kind*
 - **Not a vendor product.** NetOps is not a product of Fortinet, Extreme Networks, Cisco, Arista, Juniper, Ruckus or any other vendor whose devices or software it supports, nor of the vendors of the MCP clients and models named in this documentation. These vendors bear no responsibility for defects or errors in NetOps or for its effects on their devices, and they provide no support for it. Product and company names are trademarks of their respective owners and are used only to describe compatibility.
 - **No certification.** Published tests, qualification results and supported-platform lists describe their documented scope and observations. They are not a guarantee, certification or fitness-for-purpose statement for your deployment.
 - **Forks and redistributions.** Anyone may fork or redistribute NetOps under the MIT license, including commercially. Such versions are not provided, endorsed or supported by the author, and they create no obligation on the author's part toward their users.
+
+
+### Switch hardware-specific observations
+
+Helper replays selected vendor formats for EXOS stack, EOS modular supervisor,
+and Junos redundancy reads. For Junos non-ELS tables, coverage varies by source.
+Vendor samples cover EX4200 VLANs, MX bridge-domain and MAC rows, and selected
+STP rows. SRX240 and the complete EX MAC path have synthetic coverage. The
+published EX MAC excerpt exercises incomplete coverage. Physical verification
+is pending. See the [Helper source and enrollment requirements](../components/netops-helper/docs/tools.md#non-els-junos-switch-tables).
+
+Zyxel GS1900 V2.80 offers only MD5 and SHA authentication for SNMPv3 users.
+Helper requires SHA-256 authentication with AES privacy and has no fallback to
+weaker authentication. This firmware is unsupported for Helper SNMPv3 reads,
+including port, PVID/VLAN, MAC, LLDP, and PoE observations.
+See the [GS1900 V2.80 user guide](https://download.zyxel.com/GS1900-48/user_guide/GS1900-48_V2.80_Ed1.pdf#page=227).
+
+### Virtual Cisco Admin measurements
+
+- IOSvL2 in GNS3 kept the one-minute configuration revert timer active and
+  the probe description present for five minutes after the write. A manual
+  return restored the starting configuration. Admin requires evidence of
+  automatic return to enroll the device. When it verifies a forced return,
+  it reports `revert_timer_forced` and blocks subsequent writes.
+- On the routed IOL XE 17.18.2 image, the tested Ethernet interface rejected
+  user-settable link MTU. It accepted a scoped `ip mtu` setting and restored
+  the original value after the probe. The routed link profile's `mtu` field
+  controls link MTU.
+- The routed IOL XE 17.18.2 image rejects the IOS XE `monitor capture` query.
+  Embedded Packet Capture requires hardware or an image that provides the CLI.
+- IOSv 15.9(3)M12 has a 90-second enrollment verification reserve after the
+  programmed timer duration. This covers the measured delay of reading the
+  restored configuration and checking that the timer is absent.
+
+## Extreme Networks Fabric Engine
+
+Virtual 9.3.1.0 qualification covers a guarded change and restore for one
+standalone VLAN, independent verification, timer cancellation, separate
+startup save and loading a staged configuration at virtual cold start.
+Live Admin dispatch also covers sysName, SPBM LSDB traps and global IS-IS.
+Local accounts and SNMPv3 users are outside the configuration archive and
+hashes. Both unsaved entries remained listed after timer expiry and reboot.
+Admin compensates account failures by removing the scoped entry and verifying
+its absence. Paired vIST and SMLT qualification covers the virtual control
+plane and uses a memberless MLT for SMLT.
+Physical 9.3.3.0, SMLT forwarding and failover with member ports and a
+dual-homed client, and automatic rollback of configuration changes after
+timer expiry remain unverified. In one measured timer expiry the switch stayed
+unreachable over SSH until a separate cold start. Auxiliary files have separate
+recovery procedures.
+[Fabric Engine qualification](verified-support.md#fabric-engine)

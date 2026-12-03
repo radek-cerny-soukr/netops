@@ -86,7 +86,16 @@ def test_a_table_of_sixty_five_characters_is_refused_naming_the_limit():
 
 
 def test_an_unknown_op_is_refused_listing_the_ops():
-    assert refusal(request_bytes(op="replace")) == ["op must be one of create, update, delete, move, clear, save"]
+    assert refusal(request_bytes(op="replace")) == [
+        "op must be one of create, update, delete, move, clear, save, failover, reboot, execute, checkpoint, upgrade",
+    ]
+
+
+def test_execute_is_accepted_only_for_fortiadc_operations():
+    assert refusal(request_bytes(table="firewall address", op="execute")) == [
+        "op must be one of create, update, delete, move, clear, save, failover, reboot, checkpoint, upgrade",
+    ]
+    assert parse_request(request_bytes(table="reboot", op="execute", key="adc", changes={})).op == "execute"
 
 
 def test_changes_that_are_not_an_object_are_refused_by_name():

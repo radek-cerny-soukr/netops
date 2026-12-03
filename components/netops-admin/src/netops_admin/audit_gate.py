@@ -2,19 +2,25 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 
-from netops_auditor import checks_exos, checks_fortiadc, checks_fortios, l1_exos, l1_fortios, management
+from netops_auditor import (
+    checks_exos, checks_fabric_engine, checks_fortiadc, checks_fortios,
+    l1_exos, l1_fabric_engine, l1_fortios, management,
+)
 from netops_auditor.engine import EVALUATED, NOT_EVALUATED, SECTION_MISSING, evaluate as evaluate_rules, load_catalog
+from netops_auditor.platforms import AuditContext
 from netops_auditor.state import evaluation_complete
 
 from netops_admin import exos
 from netops_admin.errors import Rejected
 
-PARSERS = {"fortios": l1_fortios, "exos": l1_exos, "fortiadc": l1_fortios}
+PARSERS = {"fortios": l1_fortios, "exos": l1_exos, "fortiadc": l1_fortios, "fabric_engine": l1_fabric_engine}
 # These platforms use the port protection policy in Admin prechecks and have no Auditor rule catalog.
 WITHOUT_RULES = management.PORT_PROTECTION_PLATFORMS
 # importing the check modules registers their rules, also when this module is imported on its own
-CHECKS = (checks_exos, checks_fortios, checks_fortiadc)
+CHECKS = (checks_exos, checks_fortios, checks_fortiadc, checks_fabric_engine)
+FABRIC_ENGINE = "fabric_engine"
 # the FortiADC rules read the live export of the write account and its snapshot context; a text
 # without the context of exactly that text is never evaluated
 FORTIADC = "fortiadc"
@@ -69,7 +75,11 @@ def tolerated(before, rule, item) -> bool:
         # the provenance of a factory certificate is learned from no export; its reason carries the bindings of the
         # SSL profiles, which change outside Admin, so no equality with the side before is asked
         return True
-    if item["status"] != NOT_EVALUATED or not (reason == NOT_VISIBLE or reason.startswith(SECTION_MISSING + ": ")):
+    fabric_engine_gap = (rule.startswith("fabric-engine.") and reason == checks_fabric_engine.UNKNOWN
+                         and not item.get("required_by_policy"))
+    if item["status"] != NOT_EVALUATED or not (
+        reason == NOT_VISIBLE or reason.startswith(SECTION_MISSING + ": ") or fabric_engine_gap
+    ):
         return False
     return before == BASELINE or unevaluated(before).get(rule) == reason
 
@@ -81,6 +91,30 @@ def _recorded_reason(rule, reason) -> str:
 
 def _sha256(text) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+@dataclass(frozen=True)
+class FabricEngineSnapshot:
+    sha256: str
+    model: str
+    build: str | None
+
+
+def fabric_engine_snapshot(text, identity):
+    """Bind the defaults of a verified identity to this exact ACLI read or prediction."""
+    return FabricEngineSnapshot(_sha256(text), identity.model, identity.build)
+
+
+def _fabric_engine_tree(text, context):
+    if not isinstance(context, FabricEngineSnapshot) or context.sha256 != _sha256(text):
+        raise Rejected(["The Fabric Engine audit snapshot has no matching identity context"],
+                       reason_codes=["fabric_engine_audit_unreadable"])
+    defaults = (l1_fabric_engine.VM_DEFAULTS
+                if (context.model, context.build) == l1_fabric_engine.VM_BUILD else {})
+    tree = l1_fabric_engine.parse(text, verified=True, defaults=defaults)
+    if not tree.snapshot.complete:
+        raise Incomplete(["The Fabric Engine audit snapshot is incomplete"], {"configuration": "truncated"})
+    return tree
 
 
 def _with_context(platform, text, policy, context):
@@ -122,6 +156,14 @@ def _without_rules(platform, policy) -> bool:
     return True
 
 
+def _configuration_rules(platform):
+    rules = load_catalog("fabric-engine" if platform == FABRIC_ENGINE else platform)
+    if platform == FORTIADC:
+        # The Admin gate compares configuration snapshots and has no HTTPS certificate inventory.
+        return tuple(rule for rule in rules if rule.id != checks_fortiadc.CERTIFICATE_RULE)
+    return rules
+
+
 def rule_status(platform: str, text: str, device: str, policy=None, table=None, before=None, context=None) -> tuple:
     if _without_rules(platform, policy):
         return [], {}
@@ -129,15 +171,22 @@ def rule_status(platform: str, text: str, device: str, policy=None, table=None, 
     if parser is None:
         raise Rejected(["the auditor holds no rules for %s" % platform])
     rules_policy = _with_context(platform, text, policy, context)
-    tree = parser.parse(text)
-    rules = load_catalog(platform)
-    found, states = evaluate_rules(tree, TENANT, device, rules, rules_policy)
+    fabric = platform == FABRIC_ENGINE
+    tree = _fabric_engine_tree(text, context) if fabric else parser.parse(text)
+    rules = _configuration_rules(platform)
+    context = AuditContext(management_policy=policy) if fabric else None
+    found, states = evaluate_rules(tree, TENANT, device, rules, rules_policy, context=context)
     required, prefix = _required(policy, table), "%s.management." % platform
     statuses = {}
     for rule in rules:
         state, reason = states[rule.id]
         name = rule.id[len(prefix):] if rule.id.startswith(prefix) else None
         statuses[rule.id] = {"status": state, "reason": reason, "required": name is None or name in required}
+        if fabric:
+            statuses[rule.id]["required"] = reason != management.POLICY_NOT_CONFIGURED
+            statuses[rule.id]["required_by_policy"] = bool(
+                (policy or {}).get({"fabric-engine.ports.protected-disabled": "protected_ports",
+                                    "fabric-engine.mgmt.management-vlan": "management_vlans"}.get(rule.id)))
     checked = {rule: dict(item, required=item["required"] and (rule.startswith(prefix)
                                                                or not tolerated(before, rule, item)))
                for rule, item in statuses.items()}
@@ -203,9 +252,8 @@ def new_blocking(platform: str, before, after_text: str, device: str, policy=Non
 def evaluate(platform, text, policy, table, before=None, context=None):
     if _without_rules(platform, policy):
         return {}
-    if platform == FORTIADC:
-        # no management coverage: the Auditor holds no FortiADC policy; the coverage is the state of
-        # each of the eight rules
+    if platform in (FORTIADC, FABRIC_ENGINE):
+        # These catalogs report coverage directly for each rule.
         _found, statuses = rule_status(platform, text, TENANT, policy, table, before, context=context)
         return {rule: item["status"] for rule, item in statuses.items()}
     tree = PARSERS[platform].parse(text)
@@ -216,6 +264,24 @@ def evaluate(platform, text, policy, table, before=None, context=None):
                          {name: coverage.get(name, "not-evaluated") for name in missing})
     rule_status(platform, text, TENANT, policy, table, before)
     return coverage
+
+
+def _member_refusal(policy, port, after):
+    """Why the VLAN allowlist of a link aggregation member refuses the membership state of its master, or None."""
+    if port in policy.get("protected_ports", []):
+        return "the port is protected by the audit policy"
+    allowed = policy.get("port_vlans", {}).get(port)
+    if allowed is None:
+        return "the port has no explicit VLAN allowlist"
+    tagged, untagged = set(after.get("tagged", "").split()), after.get("untagged")
+    outside = sorted(tagged - set(allowed["tagged"]))
+    if outside:
+        return "tagged VLAN %s outside its allowlist" % ", ".join(outside)
+    if untagged and untagged not in allowed["untagged"]:
+        return "native VLAN %s outside its allowlist" % untagged
+    if not untagged and allowed["untagged"]:
+        return "the allowlist expects a native VLAN"
+    return None
 
 
 def check_policy(plan, policy, text, prior=None):
@@ -244,6 +310,13 @@ def check_policy(plan, policy, text, prior=None):
         ports = set(" ".join(members.values()).split())
         if ports.intersection(policy.get("protected_ports", [])):
             raise Rejected(["the requested object is protected by the audit policy"])
+    if plan["platform"] == "exos" and table == "vlan-tag" and policy.get("protected_ports"):
+        # a new tag changes the traffic of every port of the VLAN and of their link aggregations
+        from netops_admin import exos_vlan_vr
+        snapshot = exos.Snapshot(text, plan["firmware"])
+        ports = exos_vlan_vr.affected_ports(snapshot, exos_vlan_vr.vlan_ports(snapshot, key))
+        if ports.intersection(policy.get("protected_ports", [])):
+            raise Rejected(["the requested object is protected by the audit policy"])
     if plan["platform"] == "exos" and table == "vlan":
         before, after = plan["predicted"]["before"], plan["predicted"]["after"]
         if exos.changed_vlan_ports(before, after).intersection(policy.get("protected_ports", [])):
@@ -262,9 +335,16 @@ def check_policy(plan, policy, text, prior=None):
         if key not in policy.get("port_vlans", {}):
             raise Rejected(["the selected port has no explicit VLAN allowlist"])
         before, after = plan["predicted"]["before"], plan["predicted"]["after"]
+        # the master of a link aggregation changes every port of its group: each member must allow the new state
+        for member in plan.get("lag_members", ()):
+            reason = _member_refusal(policy, member, after)
+            if reason:
+                raise Rejected(["the audit policy of link aggregation member port %s refuses the change: %s"
+                                % (member, reason)])
         changed = set(before.get("tagged", "").split()) ^ set(after.get("tagged", "").split())
-        if before["untagged"] != after["untagged"]:
-            changed |= {before["untagged"], after["untagged"]}
+        # a tagged-only trunk has no native VLAN (1.0.16)
+        if before.get("untagged") != after.get("untagged"):
+            changed |= {name for name in (before.get("untagged"), after.get("untagged")) if name}
         if {v.casefold() for v in changed} & {v.casefold() for v in policy.get("management_vlans", [])}:
             raise Rejected(["the change touches a management VLAN"])
     for finding in rule_status(plan["platform"], text, plan["device"], policy, table, prior)[0]:
@@ -276,4 +356,4 @@ def check_policy(plan, policy, text, prior=None):
 def rule_count(platform: str) -> int:
     if platform in WITHOUT_RULES:
         return 0
-    return len(load_catalog(platform))
+    return len(_configuration_rules(platform))

@@ -53,7 +53,7 @@ def test_cli_refusal_is_failed_without_caching_and_valid_next_read_works(wire, m
 
 
 @pytest.mark.parametrize("query_name", [
-    None, "conserve_state", "cpu_cores", "fortiguard_communication",
+    "performance", "conserve_state", "cpu_cores", "fortiguard_communication",
 ])
 @pytest.mark.parametrize("output", [
     "Command fail. Return code -7622\n",
@@ -65,11 +65,7 @@ def test_fortios_cli_refusal_after_a_verified_identity_is_failed_without_caching
 ):
     events = []
     monkeypatch.setattr(engine, "record", lambda event, **fields: events.append(fields))
-    query = query_name or next(
-        name for name, item in sorted(READ_QUERIES["fortinet"].items())
-        if not item.slots and item.command != engine._IDENTITY_COMMAND
-    )
-    target = _target("fortinet", query)
+    target = _target("fortinet", query_name)
     state = {"body": "x" * 2000 + "\n" + output + PASSWORD}
     sent = []
 
@@ -80,7 +76,7 @@ def test_fortios_cli_refusal_after_a_verified_identity_is_failed_without_caching
         return 0, state["body"]
 
     monkeypatch.setattr(engine, "read_from_device", fake_read)
-    answer = engine.ssh_read(target, "fortinet", query, {}, 0, 1000)
+    answer = engine.ssh_read(target, "fortinet", query_name, {}, 0, 1000)
     assert answer["ok"] is False
     assert answer["rc"] == 0
     assert answer["error_code"] == "device_cli_error"
@@ -89,7 +85,7 @@ def test_fortios_cli_refusal_after_a_verified_identity_is_failed_without_caching
     assert events[-1]["status"] == "failed"
     assert not engine._SSH_PAGE_CACHE
     state["body"] = "Version: valid\n"
-    answer = engine.ssh_read(target, "fortinet", query, {}, 0, 1000)
+    answer = engine.ssh_read(target, "fortinet", query_name, {}, 0, 1000)
     assert answer["ok"] is True
     assert events[-1]["status"] == "ok"
 
@@ -219,19 +215,19 @@ REFUSAL_CRLF = (
 def _wifi_answer(monkeypatch, query, output):
     target = _target("fortinet", query)
     params = {}
-    if query == "wifi_client_detail":
+    if query in {"wifi_client_detail", "wifi_client_signal"}:
         target = replace(target, read_inventory={"wireless_clients": ("00:00:5e:00:53:01",)})
         params = {"mac": "00:00:5e:00:53:01"}
     monkeypatch.setattr(
         engine, "read_from_device",
-        lambda auth, platform, command: (0, FORTIOS_STATUS if command == engine._IDENTITY_COMMAND else output),
+        lambda auth, platform, command, **_: (0, FORTIOS_STATUS if command == engine._IDENTITY_COMMAND else output),
     )
     return engine.ssh_read(target, "fortinet", query, params, 0, 1000)
 
 
 def test_wifi_queries_match_catalog_metadata():
     assert WIFI_QUERIES == sorted(
-        ["wifi_clients", "wifi_client_detail", "wifi_access_points", "wifi_ap_detail", "wifi_ssid_mapping"]
+        ["wifi_clients", "wifi_client_detail", "wifi_client_signal", "wifi_access_points", "wifi_ap_detail", "wifi_ssid_mapping"]
     )
     assert tuple(WIFI_QUERIES) == tuple(sorted(inventory.FORTIOS_READ_ONLY_REFUSED_QUERIES))
     for name in WIFI_QUERIES:
@@ -247,7 +243,11 @@ def test_wifi_permission_refusal(wire, monkeypatch, query, output):
     assert "wifi read-write" in answer["error"]
     assert "admin-bounded" in answer["error"]
     assert "enabled_queries" in answer["error"]
-    assert "Return code -61" in answer["untrusted_device_output"]
+    if query in {"wifi_client_signal", "wifi_access_points"}:
+        assert answer["reason"] == "administrator_profile_required"
+        assert "untrusted_device_output" not in answer
+    else:
+        assert "Return code -61" in answer["untrusted_device_output"]
 
 
 @pytest.mark.parametrize("output", [

@@ -637,7 +637,9 @@ def test_doctor_reads_with_the_check_session_and_reports_the_limits(tmp_path):
     assert checks["write account and host key"]["status"] == "ok" and checks["check account"]["status"] == "ok"
     assert checks["firmware"]["detail"] == "200.15.6.212 build 27"
     assert checks["audit policy"]["status"] == "cannot verify" and checks["enrollment"]["status"] == "missing"
-    assert report["operations"] == {"wlan": "create update delete", "dhcp-relay": "create update delete"}  # WIRELESS-DHCP R23
+    assert report["operations"] == {"wlan": "create update delete", "dhcp-relay": "create update delete",
+                                    "wlan-tuning": "update", "wlan-roaming": "update", "snmpv2-agent": "update",
+                                    "aaa-server": "update", "local-user": "create update", "snmp-trap": "create"}
     assert target.sent == []
 
 

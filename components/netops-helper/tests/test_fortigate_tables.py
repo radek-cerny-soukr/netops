@@ -1,15 +1,18 @@
 """FortiGate-local 2026-11-10 captures through the authorized engine path."""
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from conftest import _target, FORTIOS_STATUS
-from netops_helper import engine, tables, fortigate_tables as fg
+from netops_helper import engine, proxy, tables, fortigate_tables as fg
 from netops_helper.auth import PolicyScopeError
 
 REAL = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.2_build0251/local_20261110'
 LOCAL_20261127 = REAL.parents[1] / 'fortigate_local_tables_20261127'
+IPV6_FIXTURE = REAL.parents[1] / 'fortigate60f_7.6.8_ipv6_addresses' / 'addresses.txt'
+BRIDGE_FIXTURES = REAL.parents[1] / 'fortios_local_bridge_source'
 
 
 def test_vdom_vlan_projection_refuses_duplicate_set_vdom():
@@ -36,6 +39,28 @@ def setup_engine(monkeypatch, query, text, inventory=None):
     monkeypatch.setattr(engine, 'read_from_device', read)
     return auth, calls
 
+
+def test_fortios_ipv6_addresses_via_engine(monkeypatch):
+    query = 'ipv6_interface_addresses'
+    auth, calls = setup_engine(monkeypatch, query, IPV6_FIXTURE.read_text())
+    result = engine.switch_read(auth, 'ip_interface_v6', interface='wan1')
+    assert calls == ['get system status', 'diagnose ipv6 address list']
+    assert result['status'] == 'ok' and result['coverage']['complete']
+    assert [(row['ip'], row['prefix_length']) for row in result['records']] == [
+        ('2001:db8:1::2', 64), ('fe80::10', 64),
+    ]
+    assert all(row['address_family'] == 'ipv6' and row['admin_status'] is None and row['oper_status'] is None
+               for row in result['records'])
+
+
+def test_fortios_ipv6_unknown_line_prevents_complete_coverage(monkeypatch):
+    query = 'ipv6_interface_addresses'
+    body = IPV6_FIXTURE.read_text()
+    auth, _ = setup_engine(monkeypatch, query, body.replace('prefix=64', 'prefix=129', 1))
+    result = engine.switch_read(auth, 'ip_interface_v6')
+    assert len(result['records']) == 7
+    assert len(result['unparsed']) == 1
+    assert not result['coverage']['complete']
 
 @pytest.mark.parametrize('table,query,name,count', [
     ('interface', 'physical_interfaces', 'physical', 11),
@@ -91,12 +116,20 @@ def test_refused_disabled_and_unknown_output(monkeypatch, table, query):
     assert parsed['status'] == 'unparsed' and parsed['unparsed']
 
 
-def test_empty_local_bridge_and_unqualified_populated_layout(monkeypatch):
-    auth, calls = setup_engine(monkeypatch,'bridge_mac_table',fixture('bridge_empty'),{'switches':('internal',)})
-    result = engine.switch_read(auth,'mac_entry')
-    assert result['status'] == 'empty' and result['bridges'] == ['internal']
+@pytest.mark.parametrize('model', ['60f', '80f'])
+def test_hardware_switch_zero_size_kernel_fdb_is_unavailable(monkeypatch, model):
+    body = (BRIDGE_FIXTURES / f'bridge_{model}.out').read_text()
+    auth, calls = setup_engine(monkeypatch, 'bridge_mac_table', body, {'switches': ('internal',)})
+    args = proxy.Proxy._validate_tool_arguments('switch_read', {'target': auth.alias, 'table': 'mac_entry'})
+    scope = SimpleNamespace(egress={'tcp_ports': [22], 'tcp_port_ranges': []},
+                            catalog_platform=lambda: 'fortinet', enabled_queries=auth.enabled_queries,
+                            device_types=(), read_inventory=auth.read_inventory)
+    proxy.Proxy._authorize_tool('switch_read', args, SimpleNamespace(port=22), scope)
+    result = engine.switch_read(auth, args['table'])
+    assert result['status'] == 'unsupported' and result['bridges'] == ['internal']
+    assert result['reason'] == 'source_limit' and not result['coverage']['complete']
     assert calls == ['get system status','diagnose netlink brctl name host internal']
-    result = tables.parse('fortinet','mac_entry','bridge_mac_table',fixture('bridge_empty')+'NEW ROW\n')
+    result = tables.parse('fortinet', 'mac_entry', 'bridge_mac_table', body + 'NEW ROW\n')
     assert result['status'] == 'unparsed' and not result['coverage']['complete']
     calls.clear()
     result = engine.switch_read(replace(auth,read_inventory={}), 'mac_entry')
@@ -121,8 +154,6 @@ def test_measured_local_stp(monkeypatch, capture, expected):
 
 @pytest.mark.parametrize('table,query,capture,command,inventory', [
     ('ospf_neighbor', 'ospf_neighbors', 'ospf-neighbors-empty', 'get router info ospf neighbor all', {}),
-    ('mac_entry', 'bridge_mac_table', 'local-fdb-empty', 'diagnose netlink brctl name host internal',
-     {'switches': ('internal',)}),
 ])
 def test_measured_empty_local_tables(monkeypatch, table, query, capture, command, inventory):
     text = (LOCAL_20261127 / f'{capture}.out').read_text()
@@ -133,14 +164,17 @@ def test_measured_empty_local_tables(monkeypatch, table, query, capture, command
     assert calls == ['get system status', command]
 
 
-def test_multiple_bridges_preserve_refusal(monkeypatch):
-    auth, _ = setup_engine(monkeypatch,'bridge_mac_table',fixture('bridge_empty'),{'switches':('internal','other')})
-    def read(query,table,parameters):
-        return tables.parse('fortinet',table,query,fixture('bridge_empty') if parameters['switch']=='internal' else 'Command fail. Return code -61\n',
-                            status=None if parameters['switch']=='internal' else 'permission_denied')
-    result = fg.read_mac(auth,read)
-    assert result['status'] == 'permission_denied' and not result['coverage']['complete']
-    assert len(result['sources']) == 2
+@pytest.mark.parametrize('switches', [('internal', 'other'), ('other', 'internal')])
+def test_multiple_bridges_preserve_refusal(monkeypatch, switches):
+    body = (BRIDGE_FIXTURES / 'bridge_60f.out').read_text()
+    auth, _ = setup_engine(monkeypatch, 'bridge_mac_table', body, {'switches': switches})
+    replies = {'get system status': FORTIOS_STATUS, 'diagnose netlink brctl name host internal': body,
+               'diagnose netlink brctl name host other': "command parse error before 'brctl'\nCommand fail. Return code -61\n"}
+    monkeypatch.setattr(engine, 'read_from_device', lambda a, p, command: (0, replies[command]))
+    result = engine.switch_read(auth, 'mac_entry')
+    assert not result['coverage']['complete']
+    assert result['status'] == 'permission_denied' and 'reason' not in result
+    assert sorted(source['status'] for source in result['sources']) == ['permission_denied', 'unsupported']
 
 
 def test_incomplete_blocks_and_bad_vlan_stay_unknown():

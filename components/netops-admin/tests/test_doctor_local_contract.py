@@ -8,7 +8,8 @@ class LocalDoctorTest(unittest.TestCase):
     def test_local_does_not_select_adapter_or_contact_device(self):
         for platform in ('fortios', 'exos', 'fortiadc'):
             for schema in (None, object()):
-                device = SimpleNamespace(name='lab', platform=platform, schema=schema, protected={}, protected_device=False)
+                device = SimpleNamespace(name='lab', platform=platform, schema=schema, protected={},
+                                         protected_device=False, opt_in=())
                 runtime = SimpleNamespace(config=SimpleNamespace(devices={'lab': device}, lab_measurement={}),
                                           access_factory=lambda d: self.fail('remote access'))
                 with patch.object(readiness.execute, '_adapter', side_effect=AssertionError('adapter')), patch.object(readiness, '_local', side_effect=lambda report, runtime, device: report.add('local', readiness.OK)), patch.object(readiness, 'configuration_summary', return_value={}):

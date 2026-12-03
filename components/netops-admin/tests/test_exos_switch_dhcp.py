@@ -9,7 +9,7 @@ from netops_admin.errors import Rejected
 from test_execute_exos import make_runtime, request, steps
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_dhcp"
-DIFF = "show configuration difference primary"
+DIFF = "show configuration difference primary context 256"
 SCENARIOS = {
     "ntp-server": ("VR-Mgmt/192.0.2.24", "show ntp server", "ntp",
                    "configure ntp server add 192.0.2.24 vr VR-Mgmt",
@@ -404,6 +404,22 @@ def test_save_ignores_only_the_live_timestamp_header(tmp_path):
     assert first["predicted"]["before"]["changed_lines"] == len(contents.splitlines())
     transport.check_diff = (0, transport.diff.replace("local1", "local2"))
     assert execute.preview(runtime, "sw", change)["reason_codes"] == ["exos_save_check_denied"]
+
+
+def test_save_preview_ignores_confirmed_ssh_user_key_order(tmp_path):
+    fixtures = Path(__file__).parents[2] / "netops-core/tests/fixtures/exos-ssh-key-order"
+
+    wire = ServiceExos("x440", "ntp-server")
+    wire.diff = (fixtures / "saved-diff.txt").read_text().replace("startup.cfg", "primary.cfg")
+    runtime = make_runtime(tmp_path, wire)
+    change = request(table="startup-config", key="startup-config", op="save", changes={})
+
+    result = execute.preview(runtime, "sw", change)
+
+    assert result["result"] == "ready"
+    assert result["predicted"]["before"] == {"selected": "primary.cfg", "prompt_dirty": False,
+                                               "unsaved_changes": False, "changed_lines": 0, "diff": []}
+    assert wire.saves == 0
 
 
 def test_service_on_untested_firmware_still_previews(tmp_path):

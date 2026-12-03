@@ -1,0 +1,8 @@
+Directory of flash:/
+
+       -rwx   958914742           Jun 10  2025  EOS-4.32.2F.swi
+       -rwx  1012345678           Nov 20  2026  EOS-4.34.2F.swi
+       -rwx        2950           Nov 30  2026  startup-config
+       drwx        4096           Nov 30  2026  persist
+
+3957878784 bytes total (1786314752 bytes free)

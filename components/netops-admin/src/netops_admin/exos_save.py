@@ -6,6 +6,7 @@ import re
 from netops_admin import exos
 from netops_admin.errors import Rejected
 from netops_core import tested
+from netops_core.exos_config import comparison_command, difference_lines
 
 TABLE = "startup-config"
 KIND = "exos-save"
@@ -19,6 +20,7 @@ RUNNING_HEADER = re.compile(r"^\+\+\+ Running Configuration\s+\w{3} \w{3} +\d{1,
 # Match credential-bearing syntax, leaving ordinary commands and key references visible.
 # Patterns operate on the stripped CLI line but do not normalize its internal spacing.
 SECRET_LINES = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in (
+    ("ssh user key", r"^create\s+sshd2\s+user-key\s+\S+\s+\S"),
     ("snmp community", r"^configure\s+snmp(?:v3)?\s+(?:add|delete)\s+"
                        r"(?:community\s+\S|trapreceiver\s+\S+\s+community\s+\S)"),
     ("snmpv3 key", r"^configure\s+snmpv3\s+add\s+user\s+.+?\s+authentication\s+(?:md5|sha\d*)\s+\S"),
@@ -76,16 +78,34 @@ def _selected(access, *, check=False):
 
 
 def _diff(access, selected, *, check=False):
-    text = _read(access, "show configuration difference " + selected, check=check).strip("\r\n")
+    def read(command):
+        return _read(access, command, check=check)
+
+    return comparison(read, selected)
+
+
+def comparison(read, selected):
     # Each SSH query timestamps the running-file header independently. Keep all configuration and hunk lines.
-    return "\n".join("+++ Running Configuration" if RUNNING_HEADER.fullmatch(line) else line
-                     for line in text.splitlines())
+    text = read(comparison_command(selected))
+    diff = "\n".join("+++ Running Configuration" if RUNNING_HEADER.fullmatch(line) else line
+                     for line in text.strip("\r\n").splitlines())
+    if not diff:
+        return "", ()
+    try:
+        changes = difference_lines(text, selected + ".cfg", allow_untimed_header=True)
+    except ValueError:
+        # Older firmware also returns bare changed lines. Use the existing preview
+        # rules for anything outside the verified unified diff format.
+        changes = None
+    return ("" if changes == () else diff), changes
 
 
-def _preview_lines(diff):
+def _preview_lines(diff, changes):
+    if changes is None:
+        changes = (line for line in diff.splitlines() if line[:1] in ("+", "-"))
     lines = []
-    for line in diff.splitlines():
-        if line[:1] not in ("+", "-") or line.startswith(("--- ", "+++ ")):
+    for line in changes:
+        if line.startswith(("--- ", "+++ ")):
             continue
         value = line[1:].strip()
         kind = next((kind for kind, pattern in SECRET_LINES if pattern.search(value)), None)
@@ -99,8 +119,8 @@ def _read_pending(access, spec):
     from netops_admin.access import AccessError
 
     selected = _selected(access)
-    diff = _diff(access, selected)
-    lines, count = _preview_lines(diff)
+    diff, changes = _diff(access, selected)
+    lines, count = _preview_lines(diff, changes)
     try:
         dirty = b"*" in access.login_prefix(spec)
     except AccessError as exc:
@@ -113,7 +133,7 @@ def _read_pending(access, spec):
 
 
 def _independent(access, selected, diff):
-    if _selected(access, check=True) != selected or _diff(access, selected, check=True) != diff:
+    if _selected(access, check=True) != selected or _diff(access, selected, check=True)[0] != diff:
         raise _reject("exos_save_check_denied", "The check account could not independently confirm the selected file and its diff")
 
 
@@ -153,6 +173,6 @@ def readback(access, spec, plan):
     selected = plan["predicted"]["after"]["selected"].removesuffix(".cfg")
     _independent(access, selected, "")
     if (b"*" in access.login_prefix(spec) or _selected(access) != selected
-            or _diff(access, selected).strip() or _digest(access.snapshot()) != plan["snapshot_sha256"]):
+            or _diff(access, selected)[0].strip() or _digest(access.snapshot()) != plan["snapshot_sha256"]):
         raise _reject("exos_save_diff_mismatch", "ExtremeXOS save did not produce the expected clean state")
     return plan["predicted"]["after"]

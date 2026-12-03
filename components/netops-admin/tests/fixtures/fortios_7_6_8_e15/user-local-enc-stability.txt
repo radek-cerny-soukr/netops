@@ -1,0 +1,27 @@
+FortiGate-60F # show user local E15-user1   (passwd line: ciphertext-1)
+config user local
+    edit "E15-user1"
+        set status disable
+        set type password
+    next
+end
+FortiGate-60F # show user local E15-user1   (passwd line: ciphertext-1)
+config user local
+    edit "E15-user1"
+        set status disable
+        set type password
+    next
+end
+FortiGate-60F # show user local E15-user1   (passwd line: ciphertext-1)
+config user local
+    edit "E15-user1"
+        set type password
+    next
+end
+FortiGate-60F # show user local E15-user1   (passwd line: ciphertext-1)
+config user local
+    edit "E15-user1"
+        set status disable
+        set type password
+    next
+end

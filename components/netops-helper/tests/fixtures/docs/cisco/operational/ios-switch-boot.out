@@ -1,0 +1,7 @@
+BOOT path-list        :flash:/image
+Config file           :flash:/config.text
+Private Config file   :flash:/private-config.text
+Enable Break          :no
+Manual Boot           :yes
+HELPER path-list      :
+Auto upgrade          :yes

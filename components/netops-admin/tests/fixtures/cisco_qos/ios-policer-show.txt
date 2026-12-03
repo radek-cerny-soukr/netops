@@ -1,0 +1,5 @@
+  Policy Map ExampleRate
+    Class class-default
+     police cir 8000 bc 1500
+       conform-action transmit
+       exceed-action drop

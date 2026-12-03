@@ -1,0 +1,6 @@
+config terminal
+# SSH CONFIGURATION
+ssh
+# VLAN CONFIGURATION
+# NTP CONFIGURATION
+end

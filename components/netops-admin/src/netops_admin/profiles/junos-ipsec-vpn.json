@@ -1,0 +1,36 @@
+{
+  "platform": "junos",
+  "table": "ipsec-vpn",
+  "versions": ["22.4R1"],
+  "exact_versions": true,
+  "ops": ["update"],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": false,
+  "attributes": {
+    "establish-tunnels": {
+      "type": "text",
+      "pattern": "^(immediately|on-traffic)$",
+      "max_length": 11,
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    },
+    "df-bit": {
+      "type": "text",
+      "pattern": "^(clear|copy|set)$",
+      "max_length": 5,
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    }
+  },
+  "rollback_evidence": "Junos commit confirmed restores earlier settings if checks fail. Undo restores the managed VPN leaves."
+}

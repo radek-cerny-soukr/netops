@@ -1,0 +1,4 @@
+server-intf:	a
+client-intf:	b
+port:	162
+proto:	TCP

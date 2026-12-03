@@ -1,0 +1,61 @@
+{
+  "platform": "fortios",
+  "versions": [
+    "8.0.2 build0251"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "protected_keys": [],
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "undo_ops": [
+    "update"
+  ],
+  "measured": false,
+  "table": "wireless-controller wtp-profile",
+  "key_pattern": "^[A-Za-z0-9_.-]{1,35}$",
+  "attributes": {
+    "radio-1-vaps": {
+      "type": "text",
+      "max_length": 575,
+      "pattern": "^[A-Za-z0-9_.-]{1,35}( [A-Za-z0-9_.-]{1,35}){0,15}$",
+      "unset": true,
+      "update": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "radio-2-vaps": {
+      "type": "text",
+      "max_length": 575,
+      "pattern": "^[A-Za-z0-9_.-]{1,35}( [A-Za-z0-9_.-]{1,35}){0,15}$",
+      "unset": true,
+      "update": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "radio-3-vaps": {
+      "type": "text",
+      "max_length": 575,
+      "pattern": "^[A-Za-z0-9_.-]{1,35}( [A-Za-z0-9_.-]{1,35}){0,15}$",
+      "unset": true,
+      "update": true,
+      "referenced_update": true,
+      "required_on_create": false
+    },
+    "radio-4-vaps": {
+      "type": "text",
+      "max_length": 575,
+      "pattern": "^[A-Za-z0-9_.-]{1,35}( [A-Za-z0-9_.-]{1,35}){0,15}$",
+      "unset": true,
+      "update": true,
+      "referenced_update": true,
+      "required_on_create": false
+    }
+  },
+  "rollback_evidence": "Restore the ordered VAP list on the selected manual radio with scoped configuration readback."
+}

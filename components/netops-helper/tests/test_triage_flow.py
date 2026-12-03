@@ -296,6 +296,8 @@ def test_allowed_flow_with_a_session_reads_the_documented_calls_and_reports_the_
     assert chain["policy"] == {"matched": True, "policy_id": 3, "action": "accept", "implicit": False,
                                "nat": "not_reported_by_lookup"}
     assert chain["session"]["matching"] == 1 and chain["session"]["sessions"][0]["nat"]["action"] == "snat"
+    assert chain["nat"]["state"] == "observed"
+    assert chain["nat"]["translations"][0]["source_port"] == 40000
     assert ids(result["findings"]) == ["F-FLOW-POLICY-ACCEPT", "F-FLOW-SESSION"]
     assert result["vantage"] == {"kind": "device_cli_lookup", "device": "fw-1", "packets_sent": False,
                                  "ingress_interface": "LAN-test", "ingress_inferred_from": "route to src",
@@ -309,6 +311,7 @@ def test_allowed_flow_with_a_session_reads_the_documented_calls_and_reports_the_
 def test_allowed_flow_without_a_session_is_allowed_no_session_only_after_a_complete_read():
     result, _, _ = run(outputs(), sessions=NONE)
     assert result["verdict"] == "allowed_no_session" and result["chain"]["session"]["matching"] == 0
+    assert result["chain"]["nat"] == {"state": "unknown", "translations": []}
     assert ids(result["findings"]) == ["F-FLOW-POLICY-ACCEPT"]
 
 
@@ -551,6 +554,149 @@ def _enrolled(*queries, inventory=None):
 
 
 QUERIES = ("system_status", "route_lookup", "policy_lookup_ipv4")
+
+
+@pytest.mark.parametrize("covering", [False, True])
+def test_fortios_flow_keeps_destination_rule_candidates_separate_from_selection(
+        audit_log, monkeypatch, covering):
+    from test_triage_routing import live as routing_capture
+
+    values = outputs()
+    policy_routes = routing_capture("proute")
+    if not covering:
+        policy_routes = policy_routes.replace("destination(1): 0.0.0.0-255.255.255.255",
+                                              "destination(1): 198.51.100.0-198.51.100.255")
+
+    def device(auth, platform, command, **_):
+        if command == "diagnose firewall proute list":
+            return 0, policy_routes
+        return 0, values[COMMANDS[command]]
+
+    monkeypatch.setattr(engine, "read_from_device", device)
+    raw = SESSION_BLOCK.replace("40640", "40000") + "total session: 1\n"
+    _patched_session_read(monkeypatch, raw)
+    auth = replace(_session_auth(), enabled_queries=(*QUERIES, "policy_routes_ipv4"))
+    result = engine.triage_flow(auth, SRC, DST, 443, "tcp", 40000)
+    candidates = result["chain"]["egress"]["policy_route_candidates"]
+    assert candidates["entries"] > 0
+    assert result["chain"]["session"]["matching"] == 1
+    assert result["chain"]["nat"]["state"] == "observed"
+    if covering:
+        assert candidates["state"] == "candidates"
+        assert result["verdict"] == "incomplete"
+        assert result["missing"] == [{"step": "policy_route_candidates",
+                                      "reason": "forwarding_selection_unverified"}]
+    else:
+        assert candidates["state"] == "no_destination_candidate"
+        assert result["verdict"] == "allowed_and_session_seen"
+        assert result["missing"] == []
+
+
+@pytest.mark.parametrize(("case", "state", "verdict", "reason"), [
+    ("different", "selected", "incomplete", "egress_differs_from_policy_route"),
+    ("no_route", "selected", "incomplete", "egress_differs_from_policy_route"),
+    ("same", "selected", "allowed_no_session", None),
+    ("ecmp", "selected", "incomplete", "forwarding_selection_unverified"),
+    ("no_match", "no_match", "allowed_no_session", None),
+    ("application", "no_match", "incomplete", "forwarding_selection_unverified"),
+    ("user", "no_match", "incomplete", "forwarding_selection_unverified"),
+    ("group", "no_match", "incomplete", "forwarding_selection_unverified"),
+    ("source_mac", "no_match", "incomplete", "forwarding_selection_unverified"),
+    ("source_mac_in_source", "no_match", "incomplete", "forwarding_selection_unverified"),
+    ("tos", "no_match", "incomplete", "forwarding_selection_unverified"),
+    ("no_port_no_candidate", "not_run", "incomplete", None),
+    ("no_port_with_candidate", "not_run", "incomplete", "forwarding_selection_unverified"),
+    ("wrong_tuple", "incomplete", "incomplete", "unparsed"),
+    ("webfilter", "selected", "allowed_no_session", None),
+    ("bad_action", "selected", "incomplete", "unparsed"),
+])
+def test_kernel_policy_route_selection_through_proxy_and_engine(monkeypatch, case, state, verdict, reason):
+    from test_triage_routing import live as routing_capture
+
+    captures = FIXTURES / "real/fortinet/fortios_8.0.2_policy_route_match"
+    src = "198.51.100.200"
+    dst = "192.0.2.124" if state == "no_match" or case == "wrong_tuple" else "192.0.2.123"
+    command = f"diagnose ip proute match {dst} {src} LAN-test 6 443 34567"
+    policy = f"diagnose firewall iprope lookup {src} 34567 {dst} 443 6 LAN-test policy"
+    route = live("route_dst_internet")
+    if case in {"same", "webfilter", "bad_action", "ecmp"}:
+        route = route.replace("wan1", "port3")
+    if case in {"same", "webfilter", "bad_action"}:
+        route = "\n".join(route.splitlines()[:4]) + "\n"
+    if case == "no_route":
+        route = NO_ROUTE
+    candidates = routing_capture("proute")
+    if case == "tos":
+        candidates = candidates.replace("tos=0x00 tos_mask=0x00", "tos=0xb8 tos_mask=0xfc")
+    criterion = {"application": "internet service app(1): Application(1000)", "user": "user(1): user1",
+                 "group": "user group(1): group1", "source_mac": "source mac(1): 00:00:5e:00:53:01"}.get(case)
+    if criterion:
+        # Derived from the captured runtime listing to exercise criteria outside the lookup tuple.
+        candidates = candidates.replace("hit_count=7225", criterion + "\nhit_count=7225")
+    if case == "source_mac_in_source":
+        candidates = candidates.replace("source(1): 0.0.0.0-255.255.255.255", "source(1): 00:00:5e:00:53:01")
+    if case in {"no_port_no_candidate", "wrong_tuple"}:
+        candidates = candidates.splitlines()[0] + "\n"
+    policy_text = (captures / "policy.out").read_text()
+    if case == "webfilter":
+        policy_text = policy_text.replace("webf_profile: default", "webf_profile: policy profile")
+    if case == "bad_action":
+        policy_text = policy_text.replace("policy_action: accept", "policy_action: accept xyz")
+    fixture_name = "no_match" if state == "no_match" else "match"
+    reads = {"get system status": live("status"),
+             f"get router info routing-table details {src}": live("route_src_lan"),
+             f"get router info routing-table details {dst}": route,
+             "diagnose firewall proute list": candidates,
+             command: (captures / (fixture_name + ".out")).read_text(),
+             policy: policy_text}
+    sent = []
+
+    def device(auth, platform, cli, **options):
+        sent.append(cli)
+        return 0, reads[cli]
+
+    monkeypatch.setattr(engine, "read_from_device", device)
+    monkeypatch.setattr(engine, "record", lambda *a, **k: None)
+    _patched_session_read(monkeypatch, live("session_none_pty"))
+    auth = replace(_session_auth(), enabled_queries=(*QUERIES, "policy_route_match_ipv4", "policy_routes_ipv4"))
+    flow = {"target": auth.alias, "src": src, "dst": dst, "proto": "tcp", "port": 443}
+    if state != "not_run":
+        flow["source_port"] = 34567
+    args = proxy_module.Proxy._validate_tool_arguments("triage_flow", flow)
+    scope = SimpleNamespace(egress={}, catalog_platform=lambda: "fortinet",
+                            enabled_queries=auth.enabled_queries, read_inventory={})
+    proxy_module.Proxy._authorize_tool("triage_flow", args, None, scope)
+    result = engine.triage_flow(auth, **{key: value for key, value in args.items() if key != "target"})
+    assert sent.count(command) == (state != "not_run")
+    evidence = result["chain"]["egress"]["policy_route_lookup"]
+    assert evidence["state"] == state
+    assert result["verdict"] == verdict
+    assert [item["reason"] for item in result["missing"]
+            if item["reason"] != "source_port_unknown"] == ([reason] if reason else [])
+    if state == "selected":
+        assert evidence["interface"] == "port3" and evidence["seq_num"] == 3981
+        assert evidence["source"]["query"] == "policy_route_match_ipv4"
+    if state in {"selected", "no_match"}:
+        assert evidence["ingress_index"] == 14
+    if case in {"no_route", "bad_action"} or state == "not_run":
+        assert result["chain"]["policy"] is None
+    else:
+        assert result["chain"]["policy"]["action"] == "accept"
+    assert result["chain"]["nat"] == {"state": "unknown", "translations": []}
+
+
+def test_fortios_flow_nat_uses_only_sessions_matching_the_original_tuple(audit_log, monkeypatch):
+    values = outputs()
+    monkeypatch.setattr(engine, "read_from_device",
+                        lambda a, p, command, **_: (0, values[COMMANDS[command]]))
+    matching = NOOP_BLOCK.replace("40640", "40000")
+    different_port = SESSION_BLOCK
+    different_destination = SESSION_BLOCK.replace("40640", "40000").replace(DST, "203.0.113.84")
+    _patched_session_read(monkeypatch, matching + different_port + different_destination + "total session: 3\n")
+    result = engine.triage_flow(_session_auth(), SRC, DST, 443, "tcp", 40000)
+    assert result["chain"]["session"]["matching"] == 1
+    assert result["verdict"] == "incomplete"
+    assert result["chain"]["nat"] == {"state": "unknown", "translations": []}
 
 
 def test_engine_reads_with_values_that_are_not_in_the_inventory_and_audits_the_flow(audit_log, monkeypatch):
@@ -814,6 +960,24 @@ def test_proxy_charges_the_planned_reads(monkeypatch):
     proxy._consume_rate_limit("fg", limit, proxy_module.TRIAGE_READS["triage_flow"])
     assert len(proxy.rate_history["fg"]) == 30
     assert proxy_module.TRIAGE_FLOW_READS == t.PLANNED_READS == 5
+
+
+def test_proxy_charges_the_optional_fortios_policy_route_read(monkeypatch):
+    proxy = proxy_module.Proxy()
+    monkeypatch.setattr(proxy_module.time, "monotonic", lambda: 100.0)
+    section = SimpleNamespace(catalog_platform=lambda: "fortinet", enabled_queries=QUERIES)
+    args = {"src": SRC, "dst": DST, "port": 443, "proto": "tcp", "source_port": 40000}
+    limit = {"requests": 30, "window_seconds": 60}
+    assert proxy._rate_cost("triage_flow", None, section, args) == 5
+    section.enabled_queries = (*QUERIES, "policy_routes_ipv4")
+    cost = proxy._rate_cost("triage_flow", None, section, args)
+    assert cost == 6
+    proxy.rate_history["fg"] = deque([90.0] * 25)
+    with pytest.raises(proxy_module.RateLimitError):
+        proxy._consume_rate_limit("fg", limit, cost)
+    proxy.rate_history["fg"] = deque([90.0] * 24)
+    proxy._consume_rate_limit("fg", limit, cost)
+    assert len(proxy.rate_history["fg"]) == 30
 
 
 @pytest.mark.parametrize("error,code", [(TimeoutError("synthetic"), "timeout"),

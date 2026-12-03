@@ -1,0 +1,339 @@
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-v"
+
+new entry 'e14r2-v' added
+
+FortiGate-60F (e14r2-v) # set vdom "root"
+
+
+FortiGate-60F (e14r2-v) # set interface "dmz"
+
+
+FortiGate-60F (e14r2-v) # set vlanid 3901
+
+
+FortiGate-60F (e14r2-v) # set role undefined
+
+
+FortiGate-60F (e14r2-v) # set ip 192.0.2.1    255.255.255.248
+
+
+FortiGate-60F (e14r2-v) # set allowaccess ping
+
+
+FortiGate-60F (e14r2-v) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-v
+
+config system interface
+    edit "e14r2-v"
+        set vdom "root"
+        set ip 192.0.2.1    255.255.255.248
+        set allowaccess ping
+        set device-identification enable
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3901
+    next
+end
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-v"
+
+
+FortiGate-60F (e14r2-v) # set role dmz
+
+
+FortiGate-60F (e14r2-v) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-v
+
+config system interface
+    edit "e14r2-v"
+        set vdom "root"
+        set ip 192.0.2.1    255.255.255.248
+        set allowaccess ping
+        set role dmz
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3901
+    next
+end
+
+FortiGate-60F # show firewall address "e14r2-v address"
+
+entry is not found in table
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-v"
+
+
+FortiGate-60F (e14r2-v) # set role undefined
+
+
+FortiGate-60F (e14r2-v) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-v
+
+config system interface
+    edit "e14r2-v"
+        set vdom "root"
+        set ip 192.0.2.1    255.255.255.248
+        set allowaccess ping
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3901
+    next
+end
+
+FortiGate-60F # show firewall address "e14r2-v address"
+
+entry is not found in table
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-v"
+
+
+FortiGate-60F (e14r2-v) # set role wan
+
+
+FortiGate-60F (e14r2-v) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-v
+
+config system interface
+    edit "e14r2-v"
+        set vdom "root"
+        set ip 192.0.2.1    255.255.255.248
+        set allowaccess ping
+        set role wan
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3901
+    next
+end
+
+FortiGate-60F # show firewall address "e14r2-v address"
+
+entry is not found in table
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-v"
+
+
+FortiGate-60F (e14r2-v) # set role undefined
+
+
+FortiGate-60F (e14r2-v) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-v
+
+config system interface
+    edit "e14r2-v"
+        set vdom "root"
+        set ip 192.0.2.1    255.255.255.248
+        set allowaccess ping
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3901
+    next
+end
+
+FortiGate-60F # show firewall address "e14r2-v address"
+
+entry is not found in table
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-v"
+
+
+FortiGate-60F (e14r2-v) # set device-identification enable
+
+
+FortiGate-60F (e14r2-v) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-v
+
+config system interface
+    edit "e14r2-v"
+        set vdom "root"
+        set ip 192.0.2.1    255.255.255.248
+        set allowaccess ping
+        set device-identification enable
+        set device-user-identification disable
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3901
+    next
+end
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # delete "e14r2-v"
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-v
+
+entry is not found in table
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-w"
+
+new entry 'e14r2-w' added
+
+FortiGate-60F (e14r2-w) # set vdom "root"
+
+
+FortiGate-60F (e14r2-w) # set interface "dmz"
+
+
+FortiGate-60F (e14r2-w) # set vlanid 3902
+
+
+FortiGate-60F (e14r2-w) # set role undefined
+
+
+FortiGate-60F (e14r2-w) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-w"
+
+
+FortiGate-60F (e14r2-w) # set role lan
+
+
+FortiGate-60F (e14r2-w) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-w
+
+config system interface
+    edit "e14r2-w"
+        set vdom "root"
+        set device-identification enable
+        set role lan
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3902
+    next
+end
+
+FortiGate-60F # show firewall address "e14r2-w address"
+
+config firewall address
+    edit "e14r2-w address"
+        set uuid d9d3ea42-edee-51f1-ece9-00005e005301
+        set type interface-subnet
+        set subnet 0.0.0.0 255.255.255.255
+        set interface "e14r2-w"
+    next
+end
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # edit "e14r2-w"
+
+
+FortiGate-60F (e14r2-w) # set role undefined
+
+
+FortiGate-60F (e14r2-w) # next
+
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-w
+
+config system interface
+    edit "e14r2-w"
+        set vdom "root"
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3902
+    next
+end
+
+FortiGate-60F # config system interface
+
+
+FortiGate-60F (interface) # delete "e14r2-w"
+
+The entry is used by other 1 entries
+Command fail. Return code -23
+
+FortiGate-60F (interface) # end
+
+
+FortiGate-60F # show system interface e14r2-w
+
+config system interface
+    edit "e14r2-w"
+        set vdom "root"
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3902
+    next
+end
+
+FortiGate-60F # show firewall address | grep -c edit
+
+21
+
+FortiGate-60F # show system interface | grep -c edit
+
+32
+
+FortiGate-60F # 

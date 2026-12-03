@@ -1,0 +1,10 @@
+Virtual domain configuration: multiple
+
+config system vdom-property
+    edit "root"
+    next
+    edit "office"
+    next
+    edit "guest"
+    next
+end

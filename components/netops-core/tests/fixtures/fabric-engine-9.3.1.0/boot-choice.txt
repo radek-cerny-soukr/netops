@@ -1,0 +1,2 @@
+choice primary config-file "/intflash/config.cfg"
+choice primary backup-config-file "/intflash/config.cfg"

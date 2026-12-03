@@ -198,6 +198,16 @@ for line in sys.stdin:
         commands.write(line)
     command = line.rstrip("\n")
     answer = ANSWERS.get(command, FALLBACK)
+    if isinstance(answer, list):
+        answer = answer.pop(0)
+    if isinstance(answer, dict) and "deadline" in answer:
+        sys.stdout.write(line + answer["deadline"])
+        sys.stdout.flush()
+        if sys.stdin.read(1) != "\x03":
+            sys.exit(1)
+        sys.stdout.write("^C\n" + PROMPT)
+        sys.stdout.flush()
+        continue
     if isinstance(answer, dict):
         sys.stdout.write(line + answer["partial"])
         sys.stdout.flush()
@@ -259,6 +269,8 @@ def _plain_query(platform: str) -> tuple[str, str]:
     if platform in {"cisco_ios", "cisco_xe", "cisco_nxos"}:
         # Generic wire fixtures need a raw read without a management output projection.
         return "clock", READ_QUERIES[platform]["clock"].command
+    if platform == "fortinet":
+        return "system_status", READ_QUERIES[platform]["system_status"].command
     for name, query in sorted(READ_QUERIES[platform].items()):
         if not query.slots:
             return name, query.command

@@ -93,7 +93,7 @@ def main():
     init.add_argument("--audit-budget", type=int, default=268435456)
     init.add_argument("--disable-admin", action="store_true")
     configure = commands.add_parser("configure")
-    configure.add_argument("role", choices=("helper", "admin", "auditor", "syslog"))
+    configure.add_argument("role", choices=("helper", "admin", "auditor", "auditor-delegation", "syslog"))
     for role in ("admin", "auditor"):
         tool = commands.add_parser(role, add_help=False)
         tool.add_argument("--help", action="store_true", dest="role_help")

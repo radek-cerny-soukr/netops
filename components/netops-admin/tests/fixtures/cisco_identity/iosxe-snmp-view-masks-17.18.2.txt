@@ -1,0 +1,2 @@
+example-new system.0 FE excluded nonvolatile active
+example-new ifEntry.0.1 FF:BF included nonvolatile active

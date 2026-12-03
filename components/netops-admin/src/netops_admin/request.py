@@ -8,10 +8,11 @@ from dataclasses import dataclass
 
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
-from netops_admin.profiles import LIST_TYPES, OPS
+from netops_admin.junos_access_profiles import DHCP as JUNOS_DHCP_SECURITY
+from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, OPS
 from netops_auditor import l1_fortios
 
-REQUEST_OPS = (*OPS, "clear", "save")
+REQUEST_OPS = (*OPS, "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
 MAX_REQUEST_BYTES = 16384
 MAX_KEY_LENGTH = 128
 MAX_CHANGES = 16
@@ -83,6 +84,18 @@ def inverse_profile_changes(op, before, after):
                       if before.get(name) != after.get(name)}
 
 
+def endpoint_impact_scope(table, key):
+    return key.partition("@")[0] if table == JUNOS_DHCP_SECURITY else key
+
+
+def fabric_engine_restore_request(device, candidate, reason, user_request, request_id):
+    """Create the local operator request. The runtime binds the sealed archive to its preview separately."""
+    request = parse_request(json.dumps(dict(device=device, table="fabric-engine-restore", op="update",
+                                            key=candidate, changes={}, reason=reason, user_request=user_request,
+                                            request_id=request_id)).encode("utf-8"))
+    return request
+
+
 def profile_undo_request(profile, op, key, changes, *, before, device, impact, change_id, reason):
     from netops_admin import fortios_tables
 
@@ -94,6 +107,9 @@ def profile_undo_request(profile, op, key, changes, *, before, device, impact, c
             for other in values.get(value, ()):
                 changes.setdefault(other, before.get(other))
     policy = (profile.platform, profile.table) == ("fortios", "firewall policy")
+    if profile.table == JUNOS_DHCP_SECURITY and impact == key:
+        # Older journals recorded the group key. Bind their undo preview to the entire VLAN.
+        impact = endpoint_impact_scope(profile.table, key)
     registered = profile.platform == "fortios" and fortios_tables.hooks(profile.table) is not None
     if op == "create" and registered and fortios_tables.hooks(profile.table).restore is not None:
         # the recreation of a deleted object names the measured defaults its create needs
@@ -155,8 +171,14 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
     if device is not None and (not isinstance(device, str) or not DEVICE.fullmatch(device)):
         raise Rejected(["device must be an inventory alias"])
     table = _text(data["table"], "table", 64)
-    if data["op"] not in REQUEST_OPS:
-        raise Rejected(["op must be one of %s" % ", ".join(REQUEST_OPS)])
+    ops = REQUEST_OPS
+    if data["op"] == "execute":
+        from netops_admin import fortiadc_ha_action, fortiadc_maintenance
+
+        if table not in fortiadc_ha_action.TABLES | fortiadc_maintenance.TABLES:
+            ops = tuple(op for op in REQUEST_OPS if op != "execute")
+    if data["op"] not in ops:
+        raise Rejected(["op must be one of %s" % ", ".join(ops)])
     key = _text(data["key"], "key", MAX_KEY_LENGTH)
     changes = data["changes"]
     if table == BATCH:
@@ -190,8 +212,10 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
     if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise Rejected(["request_id must match %s" % REQUEST_ID.pattern])
     impact = data.get("endpoint_impact")
-    if impact is not None and (not isinstance(impact, str) or impact != key):
-        raise Rejected(["endpoint_impact must explicitly name the affected object (the request key)"])
+    if impact is not None and (not isinstance(impact, str) or impact != endpoint_impact_scope(table, key)):
+        target = "the entire VLAN (the VLAN part of VLAN@GROUP)" if table == JUNOS_DHCP_SECURITY else (
+            "the affected object (the request key)")
+        raise Rejected(["endpoint_impact must explicitly name " + target])
     return Request(
         device=device, table=table, op=data["op"], key=key, changes=dict(changes),
         reason=_text(data["reason"], "reason", MAX_REASON),
@@ -351,6 +375,8 @@ def canonical_value(attribute, value, platform: str) -> str:
                 network = ipaddress.IPv4Network("%s/%s" % tuple(parts), strict=True)
         except ValueError:
             raise Rejected(["attribute %s must be an IPv4 network without host bits" % name]) from None
+        if platform == "fortiadc":
+            return network.with_prefixlen
         return "%s %s" % (network.network_address, network.netmask)
     if not value:
         raise Rejected(["attribute %s: use null to remove the value, not an empty string" % name])

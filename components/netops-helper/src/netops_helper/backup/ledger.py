@@ -17,13 +17,16 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _CHANGE_ID = re.compile(r"[0-9a-f]{32}")
 _FIELDS = {"start": {"op"}, "change": set(), "step": {"step"}, "result": {"status", "result"},
            "certificate-import": {"status"}, "administrative": {"action"}, "delivery": set(),
+           "exos-maintenance": {"action", "status"}, "exos-restore": {"action", "status"},
+           "poe-status": {"result", "reason_code"},
            "preview-rejected": {"platform", "table", "op", "reason_code"},
            "changeset-preview": {"changeset_id", "phase", "result"},
            "changeset-start": {"changeset_id", "phase", "run"},
            "changeset-step": {"changeset_id", "phase", "run", "state"},
            "changeset-result": {"changeset_id", "phase", "run", "result"}}
 _CHANGESET_WIDE = {"changeset-preview", "changeset-start", "changeset-result"}
-_OPERATION_EVENTS = {"start", "change", "step", "result", "administrative", "certificate-import"}
+_EXOS_OPERATIONS = {"exos-maintenance", "exos-restore"}
+_OPERATION_EVENTS = {"start", "change", "step", "result", "administrative", "certificate-import"} | _EXOS_OPERATIONS
 _BASE_EVENT = {"event", "at", "device", "change_id"}
 
 
@@ -229,6 +232,16 @@ def _intervals(events, end):
                 finished.append((start, at, change))
         elif kind in ("administrative", "certificate-import"):
             finished.append((at, at, change))
+        elif kind in _EXOS_OPERATIONS:
+            action = event.get("action")
+            status = event.get("status")
+            if not action or status not in {"started", "confirmed", "restarting", "unknown", "refused", "incomplete"}:
+                return None, "audit_unreadable"
+            operation = (kind, action)
+            if status == "started":
+                active.setdefault(operation, at)
+            else:
+                finished.append((active.pop(operation, at), at, None))
     if any(start <= end for start in active.values()):
         return None, "operation_unfinished"
     return (finished, boundaries), None

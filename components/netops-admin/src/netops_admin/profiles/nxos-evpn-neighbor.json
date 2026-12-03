@@ -1,0 +1,51 @@
+{
+  "platform": "nxos",
+  "table": "evpn-neighbor",
+  "versions": [
+    "9.3(12)"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[1-9][0-9]{0,9}:[0-9.]{7,15}$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "remote-as": {
+      "type": "text",
+      "max_length": 63,
+      "pattern": "^[1-9][0-9]{0,9}$",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true
+    },
+    "send-community": {
+      "type": "text",
+      "max_length": 63,
+      "pattern": "^enabled$",
+      "required_on_create": true,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "update-source": {
+      "type": "text",
+      "max_length": 16,
+      "pattern": "^loopback[0-9]{1,6}$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": true
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "measured": false,
+  "rollback_evidence": "Scoped Cisco configuration inverse and guarded readback of running and operational state."
+}

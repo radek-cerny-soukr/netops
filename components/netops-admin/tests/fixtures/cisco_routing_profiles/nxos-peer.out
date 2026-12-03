@@ -1,0 +1,15 @@
+BGP neighbor is 198.51.100.6, remote AS 65151, ebgp link, Peer index 4
+  BGP state = Established, up for 1d05h
+  Neighbor vrf: default
+  Received 87 messages, 0 notifications, 0 bytes in queue
+  Sent 82 messages, 0 notifications, 0(0) bytes in queue
+  Connections established 1, dropped 0
+  Neighbor capabilities:
+    Route refresh capability (new): advertised received
+    Address family IPv4 Unicast: advertised received
+  Message statistics:
+                         Sent       Rcvd
+    Updates:                2          2
+    Route Refresh:          0          0
+  For address family: IPv4 Unicast
+    2 accepted prefixes (2 paths), consuming 432 bytes of memory

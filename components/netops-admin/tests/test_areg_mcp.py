@@ -53,7 +53,11 @@ def served(tmp_path, monkeypatch):
     device = FakeFortiOS()
     runtime = make_runtime(tmp_path, device)
     monkeypatch.setattr(mcp_server, "_CONFIGURATION", runtime.config)
-    monkeypatch.setattr(mcp_server, "build_runtime", lambda config: runtime)
+    def build_runtime(config):
+        runtime.config = config
+        return runtime
+
+    monkeypatch.setattr(mcp_server, "build_runtime", build_runtime)
     return runtime
 
 

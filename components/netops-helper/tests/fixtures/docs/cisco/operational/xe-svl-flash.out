@@ -1,0 +1,9 @@
+File Systems:
+Size(b) Free(b) Type Flags Prefixes
+* 11250098176 8731799552 disk rw bootflash: flash:
+11250171904 7888437248 disk rw bootflash-1-0:
+944993665024 896891006976 disk rw disk0:
+944994516992 896892141568 disk rw disk0-1-0:
+1651314688 0 disk rw stby-crashinfo:
+11250098176 7888244736 disk rw stby-bootflash:
+944993665024 896891629568 disk rw stby-disk0:

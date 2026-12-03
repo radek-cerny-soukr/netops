@@ -1,0 +1,6 @@
+EIGRP-IPv4 VR(test) Topology Table for AS(1)/ID(10.1.1.1)
+Codes: P - Passive, A - Active, U - Update, Q - Query, R - Reply,
+       r - reply Status, s - sia Status
+
+P 192.0.2.0/24, 1 successors, FD is 131072000
+        via Connected, Ethernet0/1

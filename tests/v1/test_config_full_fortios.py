@@ -20,6 +20,19 @@ def render(raw, firmware=FW, size=7):
 
 
 class FortiOSFullConfiguration(TestCase):
+    def test_scoped_commands_use_a_fixed_allowlist(self):
+        for section in ('router bgp', 'router ospf', 'system dhcp server', 'firewall vip',
+                        'system ntp', 'system dns', 'log syslogd setting', 'system snmp sysinfo',
+                        'system snmp community', 'system snmp user', 'system ha', 'system sdwan',
+                        'system dns-database', 'firewall addrgrp', 'vpn ipsec phase2-interface'):
+            with self.subTest(section=section):
+                self.assertEqual(f.minimal_read_command(section, False), 'show ' + section)
+                self.assertEqual(f.read_command(section, False, True), 'show full-configuration ' + section)
+                with self.assertRaises(ValueError):
+                    f.minimal_read_command(section, True)
+                with self.assertRaises(ValueError):
+                    f.read_command(section + ' | grep .', False, False)
+
     def test_real_reference_policy_retains_network_values_and_hides_credentials(self):
         raw = ('config system interface\n edit "wan1"\n set ip 192.0.2.1 255.255.255.0\n'
                ' set allowaccess ping https ssh\n set status up\n set password "PRIVATE-PASSWORD"\n'

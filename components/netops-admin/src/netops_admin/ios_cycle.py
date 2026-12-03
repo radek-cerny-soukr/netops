@@ -284,7 +284,7 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
     except Exception as exc:
         step(runtime, record, "%s_state_unreadable" % prefix, type(exc).__name__)
         reason = TIME_LIMIT if deadline.left() <= 0 else "check identity unavailable"
-        return settle(runtime, access, record, plan, reason, timer_end)
+        return settle(runtime, access, record, plan, reason, timer_end, failure=exc)
     record["cycle"] = {"before": before}
     step(runtime, record, "%s_before" % prefix, _shown(before))
     observed = before["status"] if action == BOUNCE else before["oper"]
@@ -312,9 +312,10 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
         step(runtime, record, "change_failed", "%s after %d lines" % (type(exc).__name__,
                                                                       getattr(exc, "accepted_lines", 0)))
         return settle(runtime, access, record, plan,
-                      TIME_LIMIT if deadline.left() <= 0 else "change failed", timer_end)
+                      TIME_LIMIT if deadline.left() <= 0 else "change failed", timer_end, failure=exc)
     cause = "administrator table"
     try:
+        execute.fresh_ssh_readback(access)
         off_text = deadline.read(access, lambda target: target.snapshot())
         if adapter.accounts_check(access, device, off_text) != record["accounts"]:
             raise Rejected(["the administrator accounts changed during the operation"])
@@ -323,11 +324,11 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
     except Rejected as exc:
         cause = getattr(exc, "category", cause)
         step(runtime, record, "postcheck_failed", cause)
-        return settle(runtime, access, record, plan, TIME_LIMIT if deadline.left() <= 0 else cause, timer_end)
+        return settle(runtime, access, record, plan, TIME_LIMIT if deadline.left() <= 0 else cause, timer_end, failure=exc)
     except Exception as exc:
         step(runtime, record, "postcheck_failed", type(exc).__name__)
         return settle(runtime, access, record, plan,
-                      TIME_LIMIT if deadline.left() <= 0 else "postcheck unavailable", timer_end)
+                      TIME_LIMIT if deadline.left() <= 0 else "postcheck unavailable", timer_end, failure=exc)
     if verdict["result"] != "match":
         step(runtime, record, "postcheck_failed", "%d differences" % len(verdict["differences"]))
         record["postcheck_differences"] = verdict["differences"]
@@ -343,10 +344,10 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
                                         fortios.SAFEGUARD_PREFIX + record["change_id"][:12] + "-")
     except audit_gate.Incomplete as exc:
         step(runtime, record, "audit_incomplete", exc.summary)
-        return settle(runtime, access, record, plan, "audit incomplete", due)
+        return settle(runtime, access, record, plan, "audit incomplete", due, failure=exc)
     except Exception as exc:
         step(runtime, record, "audit_failed", type(exc).__name__)
-        return settle(runtime, access, record, plan, "audit unavailable", due)
+        return settle(runtime, access, record, plan, "audit unavailable", due, failure=exc)
     if found:
         record["audit_findings"] = found
         step(runtime, record, "audit_failed", "%d new findings" % len(found))
@@ -359,7 +360,7 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
     except Exception as exc:
         step(runtime, record, "check_identity_failed", type(exc).__name__)
         return settle(runtime, access, record, plan,
-                      TIME_LIMIT if deadline.left() <= 0 else "check identity unavailable", timer_end)
+                      TIME_LIMIT if deadline.left() <= 0 else "check identity unavailable", timer_end, failure=exc)
     record["cycle"]["off"] = off
     if not met:
         step(runtime, record, "check_identity_failed", "not off: %s" % _shown(off))
@@ -377,14 +378,15 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
         step(runtime, record, "%s_enable_failed" % prefix, "%s after %d lines"
              % (type(exc).__name__, getattr(exc, "accepted_lines", 0)))
         return settle(runtime, access, record, plan,
-                      TIME_LIMIT if deadline.left() <= 0 else "change failed", timer_end)
+                      TIME_LIMIT if deadline.left() <= 0 else "change failed", timer_end, failure=exc)
     try:
+        execute.fresh_ssh_readback(access)
         returned = engine.verify(plan, deadline.read(access, lambda target: target.snapshot()).encode("utf-8"),
                                  expect="before")
     except Exception as exc:
         step(runtime, record, "%s_enable_check_failed" % prefix, type(exc).__name__)
         return settle(runtime, access, record, plan,
-                      TIME_LIMIT if deadline.left() <= 0 else "postcheck unavailable", timer_end)
+                      TIME_LIMIT if deadline.left() <= 0 else "postcheck unavailable", timer_end, failure=exc)
     if returned["result"] != "match":
         step(runtime, record, "%s_enable_check_failed" % prefix, "%d differences" % len(returned["differences"]))
         record["postcheck_differences"] = returned["differences"]
@@ -396,7 +398,7 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
     except Exception as exc:
         step(runtime, record, "check_identity_failed", type(exc).__name__)
         return settle(runtime, access, record, plan,
-                      TIME_LIMIT if deadline.left() <= 0 else "check identity unavailable", timer_end)
+                      TIME_LIMIT if deadline.left() <= 0 else "check identity unavailable", timer_end, failure=exc)
     record["cycle"]["after"] = on
     if not _on(action, before, on, xe=device.platform == "iosxe"):
         step(runtime, record, "check_identity_failed", "not on: %s" % _shown(on))

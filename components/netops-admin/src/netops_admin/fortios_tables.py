@@ -42,7 +42,8 @@ from netops_admin.errors import Rejected
 
 # The tables with a vault secret and the firewall user group
 MODULES = ("fortios_tab_services", "fortios_tab_policy", "fortios_tab_ipv6", "fortios_tab_vpn", "fortios_tab_wifi",
-           "fortios_tab_users", "fortios_tab_snmp", "fortios_tab_ntp", "fortios_tab_admin")
+           "fortios_tab_users", "fortios_tab_snmp", "fortios_tab_ntp", "fortios_tab_admin", "fortios_path_profiles",
+           "fortios_tab_webfilter")
 KINDS = ("object", "singleton", "nested")
 SINGLETON_KEY = "-"
 # the undo flag of the prechecks when the configuration outside the object equals the one the original operation was
@@ -56,6 +57,12 @@ PLANNED_TABLES = frozenset((
     "firewall address6", "firewall addrgrp6", "router static6", "system ntp", "system ntp/ntpserver",
     # Vault-backed attributes and derived objects
     "vpn ipsec phase1-interface", "wireless-controller vap", "user local", "user group", "system snmp user",
+    # SD-WAN members, rules and health checks below the system sdwan singleton (fortios_path_profiles)
+    "system sdwan", "system sdwan/members", "system sdwan/health-check", "system sdwan/service",
+    "wireless-controller wtp", "wireless-controller wtp-profile",
+    # E15 (1.0.16): the SNMP agent and the web filter URL entries
+    "system snmp sysinfo", "system snmp community", "webfilter urlfilter/entries",
+    "system accprofile", "system api-user",
 ))
 PREVIEW_CODES = ("fortios_service_preview_required", "fortios_object_preview_required")
 READBACK_CODES = (None, "fortios_service_readback_unreadable")
@@ -212,13 +219,15 @@ def build(modules: dict) -> dict:
 def registry() -> dict:
     global _registry
     if _registry is None:
-        from netops_admin import (fortios_tab_admin, fortios_tab_ipv6, fortios_tab_ntp, fortios_tab_policy, fortios_tab_services, fortios_tab_snmp,
-                                  fortios_tab_users, fortios_tab_vpn, fortios_tab_wifi)
+        from netops_admin import (fortios_path_profiles, fortios_tab_admin, fortios_tab_ipv6, fortios_tab_ntp, fortios_tab_policy,
+                                  fortios_tab_services, fortios_tab_snmp, fortios_tab_users, fortios_tab_vpn, fortios_tab_webfilter,
+                                  fortios_tab_wifi)
         modules = {"fortios_tab_services": fortios_tab_services, "fortios_tab_policy": fortios_tab_policy,
                    "fortios_tab_ipv6": fortios_tab_ipv6, "fortios_tab_vpn": fortios_tab_vpn,
                    "fortios_tab_wifi": fortios_tab_wifi, "fortios_tab_users": fortios_tab_users,
                    "fortios_tab_snmp": fortios_tab_snmp, "fortios_tab_ntp": fortios_tab_ntp,
-                   "fortios_tab_admin": fortios_tab_admin}
+                   "fortios_tab_admin": fortios_tab_admin, "fortios_path_profiles": fortios_path_profiles,
+                   "fortios_tab_webfilter": fortios_tab_webfilter}
         _registry = build({name: modules[name].TABLES for name in MODULES})
     return _registry
 
@@ -263,10 +272,38 @@ def _secret_writes(profile) -> tuple:
 
 
 def check_secret_profiles(profiles: dict) -> None:
-    """The secret_attrs of a registered table equal the writes of the secret-ref attributes of its
-    profile, in both directions; a secret-ref outside a registered FortiOS table is refused (no shared code writes it)."""
+    """Check secret-ref write slots against the owning platform's registry."""
+    from netops_admin import cisco_accounts, cisco_port_settings, cisco_snmp_profile, eos_snmp_user, exos_aaa, fortiadc_snmp, junos_aaa
+
     for (platform, table), profile in profiles.items():
         writes = _secret_writes(profile)
+        if platform == "exos":
+            declared = tuple(sorted(exos_aaa.SECRET_TABLES.get(table, ())))
+            if writes != declared:
+                raise RegistryError("profile exos %r: its secret-ref attributes write %s, exos_aaa declares %s"
+                                    % (table, ", ".join(writes) or "none", ", ".join(declared) or "none"))
+            continue
+        if platform in cisco_port_settings.PLATFORMS and table == cisco_snmp_profile.USER:
+            if writes != tuple(sorted(cisco_snmp_profile.USER_SLOTS)):
+                raise RegistryError("Cisco SNMPv3 users require both secret slots")
+            continue
+        if (platform, table) == ("fortiadc", fortiadc_snmp.TABLE):
+            if writes != tuple(sorted(fortiadc_snmp.SLOTS)):
+                raise RegistryError("FortiADC SNMPv3 users require both secret slots")
+            continue
+        if (platform, table) == ("eos", eos_snmp_user.TABLE):
+            if writes != tuple(sorted(eos_snmp_user.SLOTS)):
+                raise RegistryError("EOS SNMPv3 users require both secret slots")
+            continue
+        if cisco_accounts.supports(platform, table):
+            slot = cisco_accounts.secret_slot(platform, table, "update")
+            if writes != ((slot,) if slot else ()):
+                raise RegistryError("local identity profile disagrees with its secret slots")
+            continue
+        if platform == "junos" and table in junos_aaa.TARGETS:
+            if writes != ("secret",):
+                raise RegistryError("Junos AAA targets require one secret slot")
+            continue
         item = hooks(table) if platform == "fortios" else None
         if item is None:
             if writes:

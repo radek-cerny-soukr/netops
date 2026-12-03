@@ -5,14 +5,19 @@ import json
 import re
 from dataclasses import dataclass
 
+from netops_admin import cisco_accounts, cisco_identity, cisco_port_settings, cisco_snmp_profile, fortios_scoped_actions
+from netops_admin import ruckus_management_profiles, ruckus_radio_profiles, ruckus_users
 from netops_admin.endpoint_neighbors import SWITCH_CLASS
 from importlib import resources
 
 from netops_admin.errors import Rejected
 from netops_core import tested
 
-PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus")
+from netops_admin import eos_identity, eos_snmp_user
+
+PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine")
 OPS = ("create", "update", "delete", "move")
+RUNTIME_TABLES = {"fortios": fortios_scoped_actions.TABLES}
 # ipv4-interface: an interface address with its mask, host bits set (FortiOS system interface ip)
 LIST_TYPES = ("name-list", "mac-address-list")
 # ipv6-network, ipv6-address: a compressed IPv6 prefix without host bits and a compressed IPv6 address
@@ -24,8 +29,13 @@ ATTRIBUTE_TYPES = ("ipv4-network", "ipv4-address", "ipv4-interface", "mac-addres
 # the values a secret may take: printable ASCII 0x21-0x7E without the characters FortiOS CLI quoting would escape
 # (", \, ?); wpa-passphrase also takes exactly 64 hexadecimal digits (a WPA2 PSK); otherwise secret_value_unsupported
 SECRET_ALPHABETS = {
+    "junos-token": re.compile(r"[A-Za-z0-9][A-Za-z0-9._~+@!#%^&*:=/-]*"),
+    "cisco-token": re.compile(r"[A-Za-z0-9_-]+"),
+    "eos-ed25519-key": eos_identity.PUBLIC_KEY,
     "fortios-printable": re.compile(r'[!#-/0-9:->@-\[\]-~]+'),
     "wpa-passphrase": re.compile(r'[!#-/0-9:->@-\[\]-~]{8,63}|[0-9A-Fa-f]{64}'),
+    # ExtremeXOS CLI word: no space, quote, backslash, ? (help), # or $ (comment and script expansion forms)
+    "exos-word": re.compile(r'[A-Za-z0-9_.,:;@%+=~^*!-]+'),
 }
 PROFILE_FIELDS = frozenset((
     "platform", "table", "versions", "ops", "key_pattern", "protected_keys", "attributes",
@@ -49,15 +59,44 @@ LAB_EVIDENCE_FIELDS = frozenset(("change_id", "device", "plan_sha256", "lab"))
 EVIDENCE_OPERATIONS = ("apply", "undo", "rollback")
 EVIDENCE_DATE = re.compile(r"20[0-9]{2}-[0-9]{2}(-[0-9]{2})?")
 EXOS_EVIDENCE_BUILD = re.compile(r"([0-9]+(?:\.[0-9]+){3})-patch[0-9]+(?:-[0-9]+)?")
-# Tables whose object is its key alone and have empty attributes: an ExtremeXOS NTP server, DNS server or DNS suffix and
+# Tables whose object is its key alone and have empty attributes: an ExtremeXOS NTP server, DNS server or DNS suffix,
+# local-only virtual router or trusted DHCP server port and
 # an IOS/IOS XE DHCP exclusion range or DHCP relay address. Their state is the presence of the key, so the check account
 # proves only that the key exists after a create and is gone after a delete (for example EXOS show dns-client lists
 # the suffix); there is no attribute value to compare.
-KEY_ONLY_TABLES = {"exos": ("ntp-server", "dns-server", "dns-suffix"), "ios": ("dhcp-exclusion", "dhcp-relay"),
+KEY_ONLY_TABLES = {"exos": ("ntp-server", "dns-server", "dns-suffix", "virtual-router", "dhcp-trusted-port",
+                            "netlogin-port"),
+                   "ios": ("dhcp-exclusion", "dhcp-relay"),
                    "iosxe": ("dhcp-exclusion", "dhcp-relay")}
 # a table changed only by its own operation (never by admin_apply or admin_preview)
 # EOS has the PoE cycle and the port bounce
+# Maintenance outside the profile tables, each with its own command and plan_sha256 approval and without an Admin undo
+# (the return is the same command with the earlier value, shown by the preview); a restart and a change of the boot
+# image need the operator proof of a separate console (exos_maintenance.console_checked).
+MAINTENANCE = {"exos": {"exos-restore": ("restore",), "exos-maintenance": ("status", "download", "select-image", "restart")}}
+MAINTENANCE_EVIDENCE = {
+    "exos-restore": "use configuration NAME selects the verified saved file as the boot configuration; the write and "
+                    "the check account read Config Selected back; return: use configuration with the file selected "
+                    "before; the running configuration changes only with a restart.",
+    "exos-maintenance": "download image into the partition that did not boot, use image PARTITION and reboot; the "
+                        "write and the check account read show switch back; a restart is verified only by a later "
+                        "status (Image and Config Booted equal the selected ones).",
+}
 ACTIONS = {"poe-cycle": ("exos", "eos", "fortios", "junos", "ios", "iosxe"), "port-bounce": ("exos", "eos", "fortios", "junos", "nxos", "ios", "iosxe")}
+CISCO_EXEC_ACTIONS = {"checkpoint": "cisco-checkpoint", "upgrade": "cisco-upgrade"}
+
+
+# E23 Ruckus Unleashed tables and the attributes their modules read and write
+E23_ATTRIBUTES = {
+    ruckus_radio_profiles.TABLE: frozenset(ruckus_radio_profiles.FIELDS),
+    ruckus_management_profiles.SNMP_TABLE: frozenset(("status", "contact", "location", "ro-community-ref")),
+    ruckus_management_profiles.AAA_TABLE: frozenset(("type", "ip-addr", "port")),
+}
+RUCKUS_PROFILE_CONTRACTS = {
+    ruckus_radio_profiles.ROAMING_TABLE: (("update",), (), frozenset(ruckus_radio_profiles.ROAMING_FIELDS)),
+    ruckus_users.TABLE: (("create", "update"), ("delete",), frozenset(("full-name", "role", "password-ref"))),
+    ruckus_management_profiles.TRAP_TABLE: (("create",), ("delete",), frozenset(("ip-addr", "community-ref"))),
+}
 
 
 class ProfileError(Exception):
@@ -139,7 +178,7 @@ def _strings(value, label):
     return tuple(value)
 
 
-def _attribute(name, data):
+def _attribute(name, data, *, secret_update=False):
     _require(isinstance(data, dict), "attribute %s must be an object" % name)
     unknown = set(data) - ATTRIBUTE_FIELDS
     _require(not unknown, "attribute %s has unknown fields: %s" % (name, sorted(unknown)))
@@ -176,7 +215,7 @@ def _attribute(name, data):
     _require(isinstance(undo_to_default, bool), "attribute %s: undo_to_default must be true or false" % name)
     _require(not undo_to_default or (default is not None and not data["unset"]),
              "attribute %s: undo_to_default needs a default and excludes unset" % name)
-    writes, length, alphabet = _secret_ref(name, kind, data)
+    writes, length, alphabet = _secret_ref(name, kind, data, secret_update=secret_update)
     return Attribute(
         name=name, type=kind, default=default,
         required_on_create=data["required_on_create"], update=data["update"], unset=data["unset"],
@@ -187,9 +226,8 @@ def _attribute(name, data):
     )
 
 
-def _secret_ref(name, kind, data):
-    """A secret is written only on create from a vault reference; it is never updated (rotation
-    is secret_change_unsupported), unset, defaulted, referenced or restricted by value lists."""
+def _secret_ref(name, kind, data, *, secret_update=False):
+    """A secret is written from a vault reference with an explicit profile write path."""
     fields = ("writes", "length", "alphabet")
     if kind != SECRET_REF:
         _require(all(field not in data for field in fields), "attribute %s: %s are only for secret-ref"
@@ -203,7 +241,7 @@ def _secret_ref(name, kind, data):
              and 1 <= length[0] <= length[1] <= 128, "secret-ref attribute %s needs length [minimum, maximum]" % name)
     _require(data.get("alphabet") in SECRET_ALPHABETS, "secret-ref attribute %s needs an alphabet of %s"
              % (name, sorted(SECRET_ALPHABETS)))
-    _require(not data["update"] and not data["unset"] and not data["referenced_update"]
+    _require((secret_update or not data["update"]) and not data["unset"] and not data["referenced_update"]
              and data.get("default") is None and not data.get("undo_to_default", False)
              and not data.get("forbidden_values") and data.get("pattern") is None,
              "secret-ref attribute %s is written on create only: no update, unset, default or value rules" % name)
@@ -216,7 +254,8 @@ def secret_value_valid(attribute: Attribute, value) -> bool:
     if attribute.type != SECRET_REF or not isinstance(value, str):
         return False
     minimum, maximum = attribute.length
-    return minimum <= len(value) <= maximum and SECRET_ALPHABETS[attribute.alphabet].fullmatch(value) is not None
+    return (minimum <= len(value) <= maximum and SECRET_ALPHABETS[attribute.alphabet].fullmatch(value) is not None
+            and (attribute.alphabet != "eos-ed25519-key" or eos_identity.public_key(value)))
 
 
 def _evidence_date(date) -> bool:
@@ -303,7 +342,7 @@ def parse_profile(data) -> Profile:
     versions = _strings(data["versions"], "versions")
     _require(versions, "a profile needs at least one tested version")
     ops = _strings(data["ops"], "ops")
-    save_profile = data["platform"] in ("eos", "nxos", "ios", "iosxe") and data["table"] == "startup-config"
+    save_profile = data["platform"] in ("eos", "nxos", "ios", "iosxe", "fabric_engine") and data["table"] == "startup-config"
     if save_profile:
         _require(ops == ("save",), "startup-config has only the save operation")
     else:
@@ -319,10 +358,17 @@ def parse_profile(data) -> Profile:
     attribute_free = (save_profile or (data["platform"], data["table"]) == ("eos", "syslog-host")
                       or (data["platform"] in ("ios", "iosxe") and data["table"] in ("ntp-server", "syslog-host")))
     key_only = data["table"] in KEY_ONLY_TABLES.get(data["platform"], ())
-    _require(isinstance(attributes_data, dict) and (not attributes_data if attribute_free else attributes_data or key_only),
+    _require(isinstance(attributes_data, dict) and (not attributes_data if attribute_free else
+             attributes_data or key_only or data["platform"] == "fabric_engine"),
              "attribute-free operations need empty attributes" if attribute_free else
              "attributes must be a non-empty object")
-    attributes = {name: _attribute(name, value) for name, value in attributes_data.items()}
+    account = cisco_accounts.supports(data["platform"], data["table"]) and data["table"] in (
+        cisco_accounts.USER, eos_identity.KEY)
+    account_slot = cisco_accounts.secret_slot(data["platform"], data["table"], "update")
+    eos_snmp = (data["platform"], data["table"]) == ("eos", eos_snmp_user.TABLE)
+    attributes = {name: _attribute(name, value, secret_update=(data["platform"] in ("exos", "fabric_engine")
+                                                              or eos_snmp or account and name == account_slot + "-ref"))
+                  for name, value in attributes_data.items()}
     fixed = data["fixed"]
     _require(isinstance(fixed, dict) and all(isinstance(v, str) for v in fixed.values()),
              "fixed must map attribute names to strings")
@@ -348,8 +394,25 @@ def parse_profile(data) -> Profile:
     provisional = data.get("provisional", False)
     _require(all(isinstance(flag, bool) for flag in (exact, scoped, provisional)),
              "exact_versions, table_scoped_key and provisional must be true or false")
-    _require(data["platform"] == "fortios" or all(item.type != SECRET_REF for item in attributes.values()),
-             "secret-ref attributes exist only on FortiOS")
+    from netops_admin import fortiadc_snmp, junos_aaa
+
+    junos_target = data["platform"] == "junos" and data["table"] in junos_aaa.TARGETS
+    cisco_snmp = data["platform"] in cisco_port_settings.PLATFORMS and data["table"] == cisco_snmp_profile.USER
+    adc_snmp = (data["platform"], data["table"]) == ("fortiadc", fortiadc_snmp.TABLE)
+    _require(data["platform"] in ("fortios", "exos", "fabric_engine") or cisco_snmp or adc_snmp or eos_snmp or account or junos_target
+             or all(item.type != SECRET_REF for item in attributes.values()),
+             "secret-ref attributes require a supported vault-backed profile")
+    if junos_target:
+        _require({item.writes for item in attributes.values() if item.type == SECRET_REF} == {"secret"},
+                 "Junos AAA targets require one secret slot")
+    if cisco_snmp or adc_snmp or eos_snmp:
+        slots = (eos_snmp_user.SLOTS if eos_snmp else
+                 fortiadc_snmp.SLOTS if adc_snmp else cisco_snmp_profile.USER_SLOTS)
+        _require({item.writes for item in attributes.values() if item.type == SECRET_REF}
+                 == set(slots), "SNMPv3 users require both secret slots")
+    if account:
+        _require({item.writes for item in attributes.values() if item.type == SECRET_REF}
+                 == {account_slot}, "local identity profiles require their dedicated credential slot")
     _require(not any(item.type == SECRET_REF for item in attributes.values())
              or not (set(volatile) | set(fixed)) & {item.writes for item in attributes.values()},
              "the device attribute of a secret-ref cannot also be fixed or volatile")
@@ -414,14 +477,71 @@ def load_profiles() -> dict:
                 fortios_tables.check_profile(profile)
             except Rejected as exc:
                 raise ProfileError("%s: %s" % (entry.name, "; ".join(exc.reasons))) from None
+        if profile.platform in cisco_port_settings.PLATFORMS and profile.table in cisco_port_settings.TABLES:
+            _require(profile.ops == ("update",) and profile.table_scoped_key and
+                     set(profile.attributes) == cisco_port_settings.attributes(profile.platform, profile.table),
+                     "%s: Cisco port profile and adapter disagree" % entry.name)
+        if profile.platform in cisco_port_settings.PLATFORMS and profile.table in cisco_identity.TABLES:
+            _require(cisco_identity.supports(profile.platform, profile.table) and profile.table_scoped_key,
+                     "%s: Cisco identity profile and adapter disagree" % entry.name)
+        if profile.platform == "ruckus" and profile.table in E23_ATTRIBUTES:
+            _require(profile.ops == ("update",) and profile.table_scoped_key and not profile.measured
+                     and set(profile.attributes) == E23_ATTRIBUTES[profile.table],
+                     "%s: Ruckus E23 profile and adapter disagree" % entry.name)
+        if profile.platform == "ruckus" and profile.table in RUCKUS_PROFILE_CONTRACTS:
+            ops, undo_ops, attributes = RUCKUS_PROFILE_CONTRACTS[profile.table]
+            _require((profile.ops, profile.undo_ops, set(profile.attributes)) == (ops, undo_ops, attributes)
+                     and profile.table_scoped_key, "%s: Ruckus profile and adapter disagree" % entry.name)
         identity = (profile.platform, profile.table)
         if identity in profiles:
             raise ProfileError("two profiles for %s %s" % identity)
         profiles[identity] = profile
+    from netops_admin import cisco_routing
+    missing = cisco_routing.profile_keys() - profiles.keys()
+    if missing:
+        raise ProfileError("missing scoped Cisco profiles: %s" % sorted(missing))
     # the secret_attrs of the registry equal the secret-ref writes, in both directions (RegistryError)
-    from netops_admin import fortios_tables
+    from netops_admin import fortios_tables, junos_aaa
     fortios_tables.check_secret_profiles(profiles)
+    from netops_admin import junos
+
+    for table, obj in {**junos.ADMIN_PROFILES, junos.srx.VPN: junos.srx.VPN_OBJECT}.items():
+        profile = profiles.get(("junos", table))
+        expected = set(obj.leaves) | ({junos_aaa.REF} if table in junos_aaa.TARGETS else set())
+        if profile is None or profile.attributes.keys() != expected or profile.implicit_keys != obj.implicit:
+            raise ProfileError("Junos profile %s disagrees with its configuration leaves" % table)
+    fabric_profiles = {table: profile for (platform, table), profile in profiles.items()
+                       if platform == "fabric_engine" and table != "startup-config"}
+    advertised = {}
+    for domain in fabric_engine_domains():
+        if not domain.ADMIN_LIVE_OPERATIONS.keys() <= domain.ADMIN_PROFILES:
+            raise ProfileError("Fabric Engine live operations require a registered domain profile")
+        for table in domain.ADMIN_PROFILES:
+            if table in advertised:
+                raise ProfileError("multiple Fabric Engine domain adapters for %s" % table)
+            advertised[table] = domain.ADMIN_LIVE_OPERATIONS.get(table, ())
+    if set(fabric_profiles) != set(advertised) or any(
+        not set(ops) <= set(fabric_profiles[table].ops) for table, ops in advertised.items()
+    ):
+        raise ProfileError("Fabric Engine profiles and their domain registrations disagree")
     return profiles
+
+
+def fabric_engine_domains():
+    """Load the registered adapters after the shared profile types are defined."""
+    from . import fabric_engine_accounts, fabric_engine_fabric, fabric_engine_l2
+    from . import fabric_engine_l3, fabric_engine_services
+
+    yield from (fabric_engine_l2, fabric_engine_l3, fabric_engine_fabric,
+                fabric_engine_services, fabric_engine_accounts)
+
+
+def fabric_engine_domain(table):
+    """A domain advertises its profile tables as keys in ADMIN_PROFILES."""
+    matches = [domain for domain in fabric_engine_domains() if table in getattr(domain, "ADMIN_PROFILES", ())]
+    if len(matches) > 1:
+        raise ProfileError("multiple Fabric Engine domain adapters for %s" % table)
+    return matches[0] if matches else None
 
 
 def find_profile(platform: str, table: str, firmware: str) -> Profile:
@@ -436,7 +556,7 @@ def find_profile(platform: str, table: str, firmware: str) -> Profile:
 
 PLATFORM_NAMES = {"fortios": "FortiOS", "exos": "ExtremeXOS", "eos": "Arista EOS", "ios": "Cisco IOS",
                   "iosxe": "Cisco IOS XE", "fortiadc": "FortiADC", "nxos": "Cisco NX-OS", "junos": "Junos",
-                  "ruckus": "Ruckus Unleashed"}
+                  "ruckus": "Ruckus Unleashed", "fabric_engine": "Extreme Networks Fabric Engine"}
 
 
 def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False) -> dict:

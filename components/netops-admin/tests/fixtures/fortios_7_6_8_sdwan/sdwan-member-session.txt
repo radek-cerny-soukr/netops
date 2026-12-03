@@ -1,0 +1,368 @@
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+new entry 'e14r3-s' added
+FortiGate-60F # set vdom "root"
+FortiGate-60F # set interface "dmz"
+FortiGate-60F # set vlanid 3903
+FortiGate-60F # set role undefined
+FortiGate-60F # set ip 192.0.2.17    255.255.255.248
+FortiGate-60F # set allowaccess ping
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # show system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set device-identification enable
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3903
+    next
+end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # edit 1
+new entry '1' added
+FortiGate-60F # set interface "e14r3-s"
+FortiGate-60F # set gateway 192.0.2.22
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set interface "e14r3-s"
+            set gateway 192.0.2.22
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "mail.example.com"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+end
+FortiGate-60F # show system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set device-identification enable
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3903
+    next
+end
+FortiGate-60F # get router info routing-table all
+Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP
+       O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2
+       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area
+       V - BGP VPNv4
+       * - candidate default
+Routing table for VRF=0
+S*      0.0.0.0/0 [5/0] via 203.0.113.1, wan1, [1/0]
+                  [5/0] via 203.0.113.254, wan2, [1/0]
+S       203.0.113.252/32 [10/0] is directly connected, wan2, [1/0]
+C       203.0.113.251/24 is directly connected, fortilink
+C       203.0.113.250/24 is directly connected, _default
+C       203.0.113.249/24 is directly connected, quarantine
+C       203.0.113.248/24 is directly connected, rspan
+C       203.0.113.247/24 is directly connected, nac_segment
+S       203.0.113.246/24 [10/0] via 203.0.113.1, wan1, [1/0]
+C       203.0.113.245/24 is directly connected, PVE-MGMT
+C       203.0.113.0/24 is directly connected, wan1
+C       203.0.113.244/24 is directly connected, wan2
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # edit 1
+FortiGate-60F # set priority 7
+FortiGate-60F # set cost 20
+FortiGate-60F # set status disable
+FortiGate-60F # set comment "e14r3 m2"
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set interface "e14r3-s"
+            set gateway 192.0.2.22
+            set cost 20
+            set priority 7
+            set status disable
+            set comment "e14r3 m2"
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "mail.example.com"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # edit 1
+FortiGate-60F # unset priority
+FortiGate-60F # unset cost
+FortiGate-60F # unset status
+FortiGate-60F # unset comment
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # edit 2
+new entry '2' added
+FortiGate-60F # set interface "e14r3-s"
+FortiGate-60F # next
+Duplicated with entry 1
+object check operator error, -15, discard the setting
+Command fail. Return code -15
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # config system interface
+FortiGate-60F # delete "e14r3-s"
+The entry is used by other 1 entries
+Command fail. Return code -23
+FortiGate-60F # end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # delete 1
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "mail.example.com"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+end

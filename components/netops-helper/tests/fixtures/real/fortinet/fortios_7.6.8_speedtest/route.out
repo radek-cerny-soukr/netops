@@ -1,0 +1,4 @@
+Routing table for VRF=0
+Routing entry for 198.51.100.240/32
+  Known via "static", distance 10, metric 0, best
+  * directly connected, wan2

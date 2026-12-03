@@ -327,6 +327,20 @@ Every template was run on the lab images with the read-only account; the stored 
 | `ikev2_sa` | `show crypto ikev2 sa` | refused to the read-only account, answered to admin | - | live |
 | `ipsec_sa` | `show crypto ipsec sa` | refused to the read-only account, answered to admin | - | live |
 | `qos_queues` | `show mls qos interface {interface} statistics` | not supported by the image | - | docs-only |
+| `boot_variables` | `show bootvar` | - | - | docs-only |
+| `flash_capacity` | `show file systems` | - | - | docs-only |
+| `license_detail` | `show license detail` | - | - | docs-only |
+| `redundancy_states` | `show redundancy states` | - | - | docs-only |
+| `stack_power_detail` | `show stack-power detail` | - | - | docs-only |
+| `eigrp_neighbors` | `show ip eigrp neighbors` | - | - | docs-only |
+| `eigrp_topology` | `show ip eigrp topology` | - | - | docs-only |
+| `multicast_routes` | `show ip mroute` | - | - | docs-only |
+| `igmp_groups` | `show ip igmp groups` | - | - | docs-only |
+| `igmp_snooping_groups` | `show ip igmp snooping groups` | - | - | docs-only |
+| `igmp_snooping_querier` | `show ip igmp snooping querier` | - | - | docs-only |
+| `span_sessions` | `show monitor session all` | - | - | docs-only |
+| `boot_switch` | `show boot` | - | - | docs-only |
+| `dot11_associations` | `show dot11 associations` | - | - | docs-only |
 
 <!-- lab-measurements:end -->
 
@@ -499,6 +513,21 @@ Every template was run on the lab images with the read-only account; the stored 
 | `c9800_chassis_rmi` | `show chassis rmi` | - | docs-only |
 | `qfp_drops` | `show platform hardware qfp active statistics drop` | - | docs-only |
 | `qfp_utilization` | `show platform hardware qfp active datapath utilization` | - | docs-only |
+| `boot_variables` | `show bootvar` | - | docs-only |
+| `flash_capacity` | `show file systems` | - | docs-only |
+| `license_detail` | `show license detail` | - | docs-only |
+| `redundancy_states` | `show redundancy states` | - | docs-only |
+| `stack_power_detail` | `show stack-power detail` | - | docs-only |
+| `eigrp_neighbors` | `show ip eigrp neighbors` | - | docs-only |
+| `eigrp_topology` | `show ip eigrp topology` | - | docs-only |
+| `multicast_routes` | `show ip mroute` | - | docs-only |
+| `igmp_groups` | `show ip igmp groups` | - | docs-only |
+| `igmp_snooping_groups` | `show ip igmp snooping groups` | - | docs-only |
+| `igmp_snooping_querier` | `show ip igmp snooping querier` | - | docs-only |
+| `span_sessions` | `show monitor session all` | - | docs-only |
+| `boot_switch` | `show boot` | - | docs-only |
+| `license_summary` | `show license summary` | - | docs-only |
+| `stackwise_virtual_links` | `show stackwise-virtual link` | - | docs-only |
 
 <!-- lab-measurements:end cisco_xe -->
 
@@ -664,6 +693,22 @@ Every template was run on the lab images with the read-only account; the stored 
 | `evpn_bgp_summary` | `show bgp l2vpn evpn summary` | feature off or not supported by the image | docs-only |
 | `evpn_bgp_prefix` | `show bgp l2vpn evpn {prefix}` | feature off or not supported by the image | docs-only |
 | `evpn_mac_ip` | `show l2route evpn mac-ip all` | ok, 5 lines | live |
+| `eigrp_neighbors` | `show ip eigrp neighbors` | - | docs-only |
+| `eigrp_topology` | `show ip eigrp topology` | - | docs-only |
+| `multicast_routes` | `show ip mroute` | - | docs-only |
+| `igmp_groups` | `show ip igmp groups` | - | docs-only |
+| `igmp_snooping_groups` | `show ip igmp snooping groups` | - | docs-only |
+| `igmp_snooping_querier` | `show ip igmp snooping querier` | - | docs-only |
+| `span_sessions` | `show monitor session all` | - | docs-only |
+| `boot_variables` | `show boot` | - | docs-only |
+| `flash_capacity` | `dir bootflash:` | - | docs-only |
+| `upgrade_impact` | `show install all impact nxos bootflash:{image}` | - | docs-only |
+| `ip_address_inventory` | `show ip interface brief include-secondary` | - | docs-only |
+| `ip_address_inventory_vrf` | `show ip interface brief include-secondary vrf {vrf}` | - | docs-only |
+| `ipv6_address_inventory` | `show ipv6 interface brief include-secondary` | - | docs-only |
+| `ipv6_address_inventory_vrf` | `show ipv6 interface brief include-secondary vrf {vrf}` | - | docs-only |
+| `ipv6_nd_state` | `show ipv6 icmp adjacency` | - | docs-only |
+| `ipv6_nd_state_vrf` | `show ipv6 icmp adjacency vrf {vrf}` | - | docs-only |
 
 <!-- lab-measurements:end cisco_nxos -->
 
@@ -819,3 +864,93 @@ include the IOL XE router and IOL-L2 switch. The IOS XE table above has a router
 |---|---|---|---|
 | `cisco_xe` | `qfp_drops` | `show platform hardware qfp active statistics drop` | [Troubleshoot Interface Packet Drops on IOS XE Routers](https://www.cisco.com/c/en/us/support/docs/routers/asr-1000-series-ios-xe-sd-wan/224129-troubleshoot-interface-packet-drops-in.html) |
 | `cisco_xe` | `qfp_utilization` | `show platform hardware qfp active datapath utilization` | [Throughput Issues on ASR 1000 Series Router](https://www.cisco.com/c/en/us/support/docs/routers/asr-1000-series-aggregation-services-routers/200674-Throughput-issues-on-ASR1000-Series-rout.html) |
+
+## Boot, redundancy, multicast and monitoring
+
+- [Cisco IOS Boot Variable Command Reference](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/fundamentals/command/cf_command_ref/show_through_show_fm_summary.html)
+- [Cisco IOS File System Command Reference](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/fundamentals/command/cf_command_ref.pdf)
+- [Catalyst 2960-X Boot Environment](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960x/software/15-2_4_e/command_reference/b_1524e_consolidated_2960x_cr/b_1524e_consolidated_2960x_cr_chapter_01011.html)
+- [Cisco IOS Software Activation Commands](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/csa/command/csa-cr-book/csa-s1.html)
+- [Cisco ASR Software License Solution](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/csa/configuration/xe-16/csa-xe-16-book/csa-sw-licse-sol.html)
+- [Smart Licensing Using Policy Commands](https://www.cisco.com/c/en/us/td/docs/routers/sl_using_policy/b-sl-using-policy/cmd_ref.html)
+- [Catalyst 9300 Boot Variables During Upgrade](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-12/release_notes/ol-17-12-9300/upgrading_the_switch_software.html)
+- [Catalyst 6500 Redundancy State](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst6500/ios/12-2ZY/command/reference/cmdref/show4.pdf)
+- [Catalyst 3750-X StackPower Commands](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3750x/software/15-2_4_e/command_reference/CR_3750X/cli2.html)
+- [Catalyst 9300 Redundancy and Stack Manager Commands](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-14/command_reference/b_1714_9300_cr/stack_manager_and_high_availability_commands.html)
+- [Catalyst 3650 StackPower Commands](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3650/software/release/16-1/command_reference/b_161_consolidated_3650_cr/b_161_consolidated_3650_cr_chapter_0100.pdf)
+- [Catalyst 9500 StackWise Virtual Link Status](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9500/software/release/17-10/configuration_guide/ha/b_1710_ha_9500_cg/configuring_cisco_stackwise_virtual.html)
+- [Nexus 9000 Boot Variables and POAP](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/fundamentals/configuration/guide/b-cisco-nexus-9000-series-nx-os-fundamentals-configuration-guide-93x.pdf)
+- [Nexus 3000 Bootflash Capacity](https://www.cisco.com/c/en/us/support/docs/switches/nexus-3000-series-switches/215781-nexus-3000-3100-and-3500-nx-os-compact.html)
+- [Nexus 9000 Upgrade Compatibility Check](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/104x/upgrade/cisco-nexus-9000-series-nx-os-software-upgrade-and-downgrade-guide-104x/m-upgrading-or-downgrading-the-cisco-nexus-9000-series-nx-os-software.html)
+- [Cisco IOS IPv4 EIGRP Monitoring Commands](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/iproute_eigrp/command/ire-cr-book/ire-s1.html)
+- [Nexus 6000 IPv4 EIGRP Show Commands](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus6000/sw/command/reference/unicast/n6k-ucast-cr/n6k-eigrp_cmds_show.html)
+- [Cisco IOS Multicast CLI Troubleshooting](https://www.cisco.com/c/en/us/support/docs/ip/ip-multicast/13726-57.html)
+- [Cisco IOS Multicast Verification Output](https://www.cisco.com/en/US/docs/ios/ipmulti/configuration/guide/imc_verify_op.html)
+- [Catalyst 3560 IGMP Snooping and Querier](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3560/software/release/15-0_1_se/command/reference/cr_3560/cli2.html)
+- [Catalyst 3850 IP Multicast Commands](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/software/release/16-4/command_reference/b_164_3850_cr/b_164_3850_cr_chapter_0111.html)
+- [Nexus 7000 Multicast Show Commands](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus7000/sw/multicast/command/reference/n7k_mcr_cmd_ref/mcr_cmds_show.html)
+- [Nexus 6000 IGMP Snooping Show Commands](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus6000/sw/command/reference/multicast/n6k-mcast-cr.pdf)
+- [Cisco ACI IGMP Snooping Querier Output](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/aci/apic/sw/1-x/nxos/cli/b_inxos_command_ref.pdf)
+- [Nexus 9000 IGMP Snooping Verification](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/92x/multicast/b-cisco-nexus-9000-series-nx-os-multicast-routing-configuration-guide-92x/b-cisco-nexus-9000-series-nx-os-multicast-routing-configuration-guide-92x_chapter_0110.html)
+- [Catalyst 2960-XR SPAN Show Commands](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960xr/software/15-2_7_e/command_reference/b_1527e_2960xr_cr/network_management_commands.html)
+- [Catalyst 3850 SPAN Show Commands](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3850/software/release/16-12/command_reference/b_1612_3850_cr/network_management_commands.html)
+- [Nexus 9000 SPAN Show Commands](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/command-reference/show/b_n9k_show_commands_103x/m_m_showcmds.html)
+- [Nexus 5500 SPAN Session Output](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus5500/sw/command/reference/sysmgmt/n5500-sysmgmt-cr/n5500-sm_cmds_show.html)
+- [Autonomous Aironet Association Table](https://www.cisco.com/c/en/us/support/docs/wireless-mobility/service-set-identifier-ssid/210516-SSIDs-and-VLANs-configuration-on-Autonom.html)
+- [Nexus 9000 ICMPv6 Adjacency CLI Output](https://developer.cisco.com/docs/cisco-nexus-9000-series-nx-api-cli-reference/latest/ipv6-commands/)
+
+| Profile | Query | Command | Source |
+|---|---|---|---|
+| `cisco_ios`, `cisco_xe` | `boot_variables` | `show bootvar` | [Cisco IOS boot variables](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/fundamentals/command/cf_command_ref/show_through_show_fm_summary.html) |
+| `cisco_ios`, `cisco_xe` | `boot_switch` | `show boot` | [Catalyst boot environment](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960x/software/15-2_4_e/command_reference/b_1524e_consolidated_2960x_cr/b_1524e_consolidated_2960x_cr_chapter_01011.html) |
+| `cisco_ios`, `cisco_xe` | `flash_capacity` | `show file systems` | [Cisco IOS file system commands](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/fundamentals/command/cf_command_ref.pdf) |
+| `cisco_ios`, `cisco_xe` | `license_detail` | `show license detail` | [Cisco IOS software activation](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/csa/command/csa-cr-book/csa-s1.html) |
+| `cisco_xe` | `license_summary` | `show license summary` | [Smart Licensing Using Policy commands](https://www.cisco.com/c/en/us/td/docs/routers/sl_using_policy/b-sl-using-policy/cmd_ref.html) |
+| `cisco_ios`, `cisco_xe` | `redundancy_states` | `show redundancy states` | [Catalyst 6500 redundancy state](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst6500/ios/12-2ZY/command/reference/cmdref/show4.pdf) |
+| `cisco_ios`, `cisco_xe` | `stack_power_detail` | `show stack-power detail` | [Catalyst 3750-X StackPower](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3750x/software/15-2_4_e/command_reference/CR_3750X/cli2.html) |
+| `cisco_xe` | `stackwise_virtual_links` | `show stackwise-virtual link` | [Catalyst 9500 StackWise Virtual](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9500/software/release/17-10/configuration_guide/ha/b_1710_ha_9500_cg/configuring_cisco_stackwise_virtual.html) |
+| `cisco_ios` | `dot11_associations` | `show dot11 associations` | [Autonomous Aironet associations](https://www.cisco.com/c/en/us/support/docs/wireless-mobility/service-set-identifier-ssid/210516-SSIDs-and-VLANs-configuration-on-Autonom.html) |
+| `cisco_ios`, `cisco_xe` | `eigrp_neighbors` | `show ip eigrp neighbors` | [Cisco IOS EIGRP monitoring](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/iproute_eigrp/command/ire-cr-book/ire-s1.html) |
+| `cisco_ios`, `cisco_xe` | `eigrp_topology` | `show ip eigrp topology` | [Cisco IOS EIGRP monitoring](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/iproute_eigrp/command/ire-cr-book/ire-s1.html) |
+| `cisco_ios`, `cisco_xe` | `multicast_routes` | `show ip mroute` | [Cisco IOS multicast troubleshooting](https://www.cisco.com/c/en/us/support/docs/ip/ip-multicast/13726-57.html) |
+| `cisco_ios`, `cisco_xe` | `igmp_groups` | `show ip igmp groups` | [Cisco IOS multicast verification](https://www.cisco.com/en/US/docs/ios/ipmulti/configuration/guide/imc_verify_op.html) |
+| `cisco_ios`, `cisco_xe` | `igmp_snooping_groups` | `show ip igmp snooping groups` | [Catalyst 3560 IGMP snooping](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3560/software/release/15-0_1_se/command/reference/cr_3560/cli2.html) |
+| `cisco_ios`, `cisco_xe` | `igmp_snooping_querier` | `show ip igmp snooping querier` | [Catalyst 3560 IGMP snooping](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst3560/software/release/15-0_1_se/command/reference/cr_3560/cli2.html) |
+| `cisco_ios`, `cisco_xe` | `span_sessions` | `show monitor session all` | [Catalyst 2960-XR SPAN](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960xr/software/15-2_7_e/command_reference/b_1527e_2960xr_cr/network_management_commands.html) |
+| `cisco_nxos` | `boot_variables` | `show boot` | [Nexus 9000 boot variables](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/fundamentals/configuration/guide/b-cisco-nexus-9000-series-nx-os-fundamentals-configuration-guide-93x.pdf) |
+| `cisco_nxos` | `flash_capacity` | `dir bootflash:` | [Nexus 3000 bootflash capacity](https://www.cisco.com/c/en/us/support/docs/switches/nexus-3000-series-switches/215781-nexus-3000-3100-and-3500-nx-os-compact.html) |
+| `cisco_nxos` | `upgrade_impact` | `show install all impact nxos bootflash:{image}` | [Nexus 9000 upgrade compatibility check](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/104x/upgrade/cisco-nexus-9000-series-nx-os-software-upgrade-and-downgrade-guide-104x/m-upgrading-or-downgrading-the-cisco-nexus-9000-series-nx-os-software.html) |
+| `cisco_nxos` | `eigrp_neighbors` | `show ip eigrp neighbors` | [Nexus 6000 EIGRP show commands](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus6000/sw/command/reference/unicast/n6k-ucast-cr/n6k-eigrp_cmds_show.html) |
+| `cisco_nxos` | `eigrp_topology` | `show ip eigrp topology` | [Nexus 6000 EIGRP show commands](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus6000/sw/command/reference/unicast/n6k-ucast-cr/n6k-eigrp_cmds_show.html) |
+| `cisco_nxos` | `multicast_routes` | `show ip mroute` | [Nexus 7000 multicast show commands](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus7000/sw/multicast/command/reference/n7k_mcr_cmd_ref/mcr_cmds_show.html) |
+| `cisco_nxos` | `igmp_groups` | `show ip igmp groups` | [Nexus 7000 multicast show commands](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus7000/sw/multicast/command/reference/n7k_mcr_cmd_ref/mcr_cmds_show.html) |
+| `cisco_nxos` | `igmp_snooping_groups` | `show ip igmp snooping groups` | [Nexus 6000 IGMP snooping](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus6000/sw/command/reference/multicast/n6k-mcast-cr.pdf) |
+| `cisco_nxos` | `igmp_snooping_querier` | `show ip igmp snooping querier` | [Nexus 9000 IGMP snooping verification](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/92x/multicast/b-cisco-nexus-9000-series-nx-os-multicast-routing-configuration-guide-92x/b-cisco-nexus-9000-series-nx-os-multicast-routing-configuration-guide-92x_chapter_0110.html) |
+| `cisco_nxos` | `span_sessions` | `show monitor session all` | [Nexus 9000 SPAN show commands](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/103x/command-reference/show/b_n9k_show_commands_103x/m_m_showcmds.html) |
+| `cisco_nxos` | `ip_address_inventory` | `show ip interface brief include-secondary` | [Nexus 9000 show commands (I)](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/106x/command-reference/show/b_n9k_show_commands_1063/m_i_showcmds.html) |
+| `cisco_nxos` | `ip_address_inventory_vrf` | `show ip interface brief include-secondary vrf {vrf}` | [Nexus 9000 show commands (I)](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/106x/command-reference/show/b_n9k_show_commands_1063/m_i_showcmds.html) |
+| `cisco_nxos` | `ipv6_address_inventory` | `show ipv6 interface brief include-secondary` | [Nexus 9000 show commands (I)](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/106x/command-reference/show/b_n9k_show_commands_1063/m_i_showcmds.html) |
+| `cisco_nxos` | `ipv6_address_inventory_vrf` | `show ipv6 interface brief include-secondary vrf {vrf}` | [Nexus 9000 show commands (I)](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/106x/command-reference/show/b_n9k_show_commands_1063/m_i_showcmds.html) |
+| `cisco_nxos` | `ipv6_nd_state` | `show ipv6 icmp adjacency` | [Nexus 9000 ICMPv6 adjacency output](https://developer.cisco.com/docs/cisco-nexus-9000-series-nx-api-cli-reference/latest/ipv6-commands/) |
+| `cisco_nxos` | `ipv6_nd_state_vrf` | `show ipv6 icmp adjacency vrf {vrf}` | [Nexus 9000 ICMPv6 adjacency output](https://developer.cisco.com/docs/cisco-nexus-9000-series-nx-api-cli-reference/latest/ipv6-commands/) |
+
+Live reads of 2026-12-02 on IOSv 15.9(3)M12, IOSvL2 15.2, IOL XE and IOL-L2 XE
+17.18.2 and Nexus 9000v 9.3(12) confirmed the exact commands and their empty,
+unset and refused answers; see [Helper tools](../tools.md) and the
+[capture record](../../tests/fixtures/live_20261202/PROVENANCE.md).
+
+### NX-OS installer status and impact
+
+`show install all status` reports the current operation or the last installation result. The Admin upgrade
+preview runs `show install all impact nxos bootflash:{image}` only with `changes.impact-check=run` and requires
+an idle installer first. The Helper `upgrade_impact` query also requires explicit enrollment. On a timeout, reread `show install all status` before retrying.
+[NX-OS 9.3(x) troubleshooting guide](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/troubleshooting/guide/b-cisco-nexus-9000-nx-os-troubleshooting-guide-93x.pdf#page=26)
+[NX-OS 10.1(x) show command reference](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/101x/command-reference/show/b_n9k_show_commands_101x/m_i_showcmds.html)
+
+Cisco documents an NX-API ISSU `abort` operation with an image and install type. The 9.3(x) and 10.6(x) CLI
+references omit `install all abort`, and the NX-API example gives no recovery procedure for a hung standalone
+impact check. For a persistent busy state, collect `show install all status` and `show install log` and contact
+Cisco TAC. Arrange a maintenance-window reload if needed and verify the status after the device returns.
+[NX-OS 9.3(x) install command syntax](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/nexus9000/sw/93x/command/reference/config/b_N9K_Config_Commands_93x/b_N9K_Config_Commands_93x_chapter_01001.html)
+[NX-OS 10.6(x) install command syntax](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/106x/command-reference/config/b_n9k_config_commands_1063/m_i_cmds.pdf#page=67)
+[Cisco NX-API ISSU operations](https://developer.cisco.com/docs/cisco-nexus-3000-and-9000-series-nx-api-rest-sdk-user-guide-and-api-reference/latest/issu-commands/)

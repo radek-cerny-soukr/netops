@@ -222,3 +222,14 @@ def unseal(source, output):
     except (OSError, RuntimeError):
         raise backup._reject("backup_storage_failed", "Could not create a private EOS restore file") from None
     return dict(result="confirmed", metadata=metadata, **backup._metrics(config))
+
+
+def restore_preflight(source, running_text, accounts, *, unsaved, management_addresses):
+    """E42: check an encrypted EOS backup against the switch and plan its session-based restore (eos_maintenance).
+    This helper plans only. The Admin config-restore operation uses its path checks before staging the archive."""
+    from . import eos_maintenance
+
+    backup._private_directory(source.parent)
+    metadata, config = _read_archive(source, backup._key())
+    return eos_maintenance.restore_preflight(config.decode("utf-8"), metadata, running_text, accounts, unsaved=unsaved,
+                                           management_addresses=management_addresses)

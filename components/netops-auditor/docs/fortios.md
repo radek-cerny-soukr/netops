@@ -10,6 +10,9 @@ visible `super_admin` object is evidence for the administrator table in that sco
 administrator may only see its own entry. The administrator checks report
 `admin-visibility-unproven` when an observed table does not establish coverage. Safeguard
 checks can report individual visible objects while recording a coverage gap.
+When an administrator's `accprofile` differs between the snapshot and either targeted
+`system admin` readback, the affected administrator rules report `admin-profile-mismatch`.
+This check is verified only with fixtures. A physical test is pending.
 
 | Check | Evidence |
 |---|---|
@@ -34,6 +37,60 @@ stays `not-evaluated` with that reason instead of reporting a missing server end
 For NTP, the downloadable CLI schema lists `ntpsync disable` as its parameter default;
 the FortiGate 60F 7.6.8 readback verifies the FortiGuard baseline used here
 (`ntpsync enable`, `type fortiguard`, `authentication disable`).
+
+## Access profile for collection
+
+Auditor needs a FortiOS administrator with `cli-get` and `cli-show` and an access profile
+that grants `read` to the tables its rules use. It sends no configuration command. The profile
+determines the coverage:
+
+| Access profile | Coverage |
+|---|---|
+| `super_admin` | All rules. The administrator table shows the `super_admin` accounts that establish its visibility. |
+| Custom profile with `read` for every group | All rules except the administrator table. FortiOS shows such an account only its own administrator entry. `fortios.mgmt.default-admin-account`, `fortios.mgmt.admin-no-trusthost` and `fortios.aaa.external-login` report `admin-visibility-unproven`, and `fortios.mgmt.netops-safeguard-leftover` reports `visibility-unproven`. |
+| Custom profile without some groups | The rules whose tables the profile withholds report `not-evaluated` with `permission-denied` or `command-rejected` (see below). The other rules are evaluated. |
+
+One restricted profile was tested. It withheld `secfabgrp`, `authgrp`, `loggrp` and the
+`sysgrp` administrator permission at the same time and kept `read` for the other groups. The
+following table is the result of that combination. It does not show which of the withheld
+permissions hides which table, because no permission was withheld on its own.
+
+| Withheld together | Tables refused | Rules reported `not-evaluated` |
+|---|---|---|
+| `secfabgrp`, `authgrp`, `loggrp` and the `sysgrp` administrator permission | `system admin`, `system accprofile`, `system api-user`, `system automation-*`, `user group`, `user radius`, `user tacacs+`, `user ldap`, `log syslogd*`, `log eventfilter`, `log fortianalyzer setting` | `fortios.mgmt.default-admin-account`, `fortios.mgmt.admin-no-trusthost`, `fortios.aaa.external-login`, `fortios.mgmt.netops-safeguard-leftover`, `fortios.auth.ldap-without-tls`, `fortios.logging.no-syslog-target`, `fortios.logging.syslog-level`, `fortios.logging.event-disabled`, `fortios.logging.faz-unencrypted` |
+
+`show` omits the tables that the access profile withholds without an error. Auditor therefore
+reads each rule's primary table separately in the same SSH session:
+
+- Sections with targeted readbacks use `show full-configuration <table>`. Auditor compares the
+  object structure and field presence with the same table in `show`. A full readback can
+  include default fields omitted by `show`. Missing objects or fields and invalid framing
+  produce `truncated`, with documented empty-table cases such as an absent default-only
+  section accepted when the original snapshot permits it. The administrator comparison
+  separately reports `admin-profile-mismatch` when `accprofile` differs.
+- Other primary tables use `show <table> | grep -c config`, which returns only a line count.
+  The probe checks only that the session may read the table. It does not check that `show`
+  contains the table or that the table is complete. A refused probe or a reply other than a
+  positive number is a gap. A table that is missing from `show` although its probe succeeded is
+  evaluated as on an offline snapshot: each rule applies its own handling of an absent table.
+- Models without SSL VPN refuse `vpn ssl settings` for every profile. For
+  `fortios.vpn.ssl-legacy-tls`, Auditor therefore probes the IPsec phase 1 table, which belongs
+  to the same `vpngrp` permission. That probe does not read the SSL VPN settings.
+
+A rule whose targeted readback or probe is refused or incomplete reports `not-evaluated` with
+that reason and draws no conclusion from that table. Such a required rule leaves the run with
+exit code 3. The collection continues.
+
+FortiOS 7.6.8 answers a table outside the access profile with `command parse error before '<word>'`
+and `Command fail. Return code -61`. It gives the same answer for a path the model does not
+have, for example `vpn ssl settings` on a FortiGate 60F. The reply therefore does not name the
+cause. Auditor records a refused read as `incomplete` with `command-rejected`. It records
+`hidden` with `permission-denied` only when `get system status` reports a model, version and
+build on which a `super_admin` session read that path. The only such release is FortiGate 60F,
+FortiOS 7.6.8 build 3744, for every table Auditor reads.
+
+The profile rows were verified with Auditor collection on a physical FortiGate 60F running
+FortiOS 7.6.8. Withholding a single permission group was not tested.
 
 ## CLI references
 

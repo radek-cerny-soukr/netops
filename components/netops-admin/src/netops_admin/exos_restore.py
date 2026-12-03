@@ -1,0 +1,158 @@
+"""ExtremeXOS restore of an approved saved configuration: verification, comparison, boot choice, restart (X36).
+
+ExtremeXOS boots the configuration file that ``show switch`` names as ``Config Selected``; ``use configuration
+<name>`` changes only that choice (``Config Booted`` and the running configuration stay as they are until a
+restart).  A restore therefore has three parts, each read back:
+
+1. Verification of the saved file: it must be listed by ``ls``; Admin reads it over pinned SFTP and requires a
+   complete native configuration (backup_exos.identity) of the same platform as ``System Type``.  With a sealed
+   backup (``--backup``) the file must be byte for byte the authenticated backup.  Transferring a backup onto the
+   switch is an operator step (backup-exos-unseal and a copy of that private file to the switch); Admin does not
+   upload configuration files.
+2. Comparison with the running configuration: ``show configuration difference <name> context 256`` with credential lines
+   redacted (the same preview rules as the save, exos_save).
+3. Boot choice: ``use configuration <name>``; the readback by the write and the check account requires
+   ``Config Selected: <name>.cfg`` with ``Config Booted`` unchanged.  The return is the same command with the file
+   selected before, shown as ``return``.
+
+A restart (``--restart``) is the only step that loads the file into the running configuration.  It needs
+``--console-verified-at`` (exos_maintenance.console_checked) and the restart preflight (no unsaved changes, no other
+session, no scheduled reboot) before the boot choice and again right before the restart.  A refusal at that second
+point is ``incomplete`` (``boot_choice`` names the choice already made, ``restart: refused``), never ``confirmed``.
+The restart result follows the same transport checks as maintenance and is recorded as ``exos-restore`` in the
+audit. Use ``admin exos-maintenance --action status`` to compare Boot Count and the booted configuration.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from hmac import compare_digest
+import json
+import re
+
+from netops_admin import backup_exos, exos_maintenance, exos_save
+from netops_admin.errors import Rejected
+from netops_core.sftp import EXOS_CONFIG_FILE
+
+KIND = "exos-restore"
+
+
+def _reject(code, message):
+    return Rejected([message], reason_codes=[code])
+
+
+def _digest(value):
+    data = value if isinstance(value, bytes) else json.dumps(value, sort_keys=True).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def difference(access, name):
+    """The running configuration against the saved file, with the per-session header time left out."""
+    diff, changes = exos_save.comparison(lambda command: exos_maintenance._read(access, command), name)
+    lines, count = exos_save._preview_lines(diff, changes)
+    return diff, lines, count
+
+
+def _saved_file(access, device, filename, state, backup):
+    """The verified saved file: its SHA-256 and size; it must belong to this switch model (and be the backup)."""
+    data = backup_exos.read_saved(device.address, device.port, access.credential, access._host_key(), filename,
+                                  device.legacy_ssh)
+    try:
+        platform, version = backup_exos.identity(data)
+    except Rejected:
+        raise _reject("exos_restore_file_invalid", "the saved file is no complete ExtremeXOS configuration") from None
+    # measured: the platform attribute of a saved X440-G2 file equals System Type (X440G2-12p-10G4)
+    if platform.casefold() != state["system_type"].casefold():
+        raise _reject("exos_restore_model_mismatch", "the saved file was created on another switch model")
+    if backup is not None and not compare_digest(_digest(backup_exos.sealed_configuration(backup)), _digest(data)):
+        raise _reject("exos_restore_backup_mismatch", "the saved file is not the sealed backup")
+    return {"sha256": _digest(data), "bytes": len(data), "platform": platform, "version": version}
+
+
+def run(runtime, device, filename, *, backup=None, restart=False, console_verified_at=None, confirm=None,
+        progress=None):
+    """Preview (no confirmation) or apply the restore of one saved configuration file."""
+    from netops_admin import execute
+    from netops_admin.access import operation
+
+    if device.platform != "exos" or not isinstance(filename, str) or not EXOS_CONFIG_FILE.fullmatch(filename):
+        raise _reject("exos_restore_request_invalid", "restore needs an ExtremeXOS device and a saved NAME.cfg")
+    if confirm is not None and not re.fullmatch(r"[a-f0-9]{64}", confirm):
+        raise _reject("exos_restore_request_invalid", "the confirmation is not a plan_sha256")
+    if restart:
+        exos_maintenance.console_checked(console_verified_at)
+    name = filename[:-len(".cfg")]
+    with runtime.store.lock(device.name), execute._target_lock(device):
+        if confirm is not None:
+            execute._write_preflight(runtime, device)
+        access = runtime.access_factory(device)
+        with operation(access):
+            state = exos_maintenance.read_state(access)
+            if filename not in state["files"]:
+                raise _reject("exos_restore_file_missing", "the switch does not list the saved file %s" % filename)
+            saved = _saved_file(access, device, filename, state, backup)
+            diff, lines, count = difference(access, name)
+            selected, booted = state["config_selected"], state["config_booted"]
+            spec = exos_maintenance._spec(access)
+            if restart:
+                exos_maintenance.restart_preflight(access, spec, state)
+            commands = [] if selected == filename else ["use configuration " + name]
+            plan = {"device": device.name, "platform": "exos", "action": "restore", "file": filename,
+                    "file_sha256": saved["sha256"], "config_selected": selected, "config_booted": booted,
+                    "diff_sha256": _digest(diff.encode()), "commands": commands, "restart": bool(restart),
+                    "console_verified_at": console_verified_at if restart else None,
+                    "image_selected": state["image_selected"], "versions": state["versions"]}
+            if restart:
+                plan["boot_count"] = state.get("boot_count")
+            digest = _digest(plan)
+            result = {"device": device.name, "file": filename, "saved": saved,
+                      "difference": {"changed_lines": count, "lines": lines, "identical": not diff.strip()},
+                      "state": exos_maintenance.public_state(state), "plan": plan, "plan_sha256": digest,
+                      "return": None if not commands else {"file": selected, "command": "use configuration "
+                                                           + selected[:-len(".cfg")]},
+                      "firmware_support": exos_maintenance._support(device, state,
+                                                                    "restart" if restart else "restore")}
+            if confirm is None:
+                return {"result": "ready", **result}
+            if not compare_digest(confirm, digest):
+                raise _reject("plan_changed", "the switch, the saved file or the request changed since the preview")
+            if not commands and not restart:
+                return {**result, "result": "confirmed", "changed": False}
+            if restart:
+                exos_maintenance._audit(runtime, device, "restart", digest, "started", event=KIND)
+            outcome = {"result": "confirmed", "changed": bool(commands)}
+            if commands:
+
+                def verify(after):
+                    if after["config_selected"] != filename or after["config_booted"] != booted:
+                        raise _reject("exos_maintenance_readback_mismatch",
+                                      "Config Selected is not the approved file")
+
+                outcome = exos_maintenance._write(runtime, device, access, "restore", digest, commands, spec, verify)
+                outcome["changed"] = True
+                if outcome["result"] != "confirmed":
+                    if restart:
+                        exos_maintenance._audit(runtime, device, "restart", digest, outcome["result"],
+                                                outcome["reason_codes"][0], event=KIND)
+                    return {**result, **outcome}
+            if restart:
+                try:
+                    exos_maintenance.restart_preflight(access, spec, exos_maintenance.read_state(access))
+                except Rejected as exc:
+                    exos_maintenance._audit(runtime, device, "restart", digest, "refused",
+                                            exc.reason_codes[0] if exc.reason_codes else None)
+                    exos_maintenance._audit(runtime, device, "restart", digest, "incomplete",
+                                            exc.reason_codes[0] if exc.reason_codes else None, event=KIND)
+                    # The boot choice may already be done and read back, but the requested restart was refused (no
+                    # restart was sent): the operation is incomplete, never confirmed.  "boot_choice" says what holds.
+                    return {**result, **outcome, "result": "incomplete",
+                            "boot_choice": "confirmed" if commands else "unchanged", "restart": "refused",
+                            "reason_codes": exc.reason_codes}
+                outcome = exos_maintenance._restart(runtime, device, access, digest, spec, progress=progress)
+                exos_maintenance._audit(runtime, device, "restart", digest, outcome["result"],
+                                        next(iter(outcome.get("reason_codes", ())), None), event=KIND,
+                                        reboot_answer_acknowledged=outcome["reboot_answer_acknowledged"])
+                outcome["changed"] = bool(commands)
+                if commands:
+                    outcome["boot_choice"] = "confirmed"
+            return {**result, **outcome}

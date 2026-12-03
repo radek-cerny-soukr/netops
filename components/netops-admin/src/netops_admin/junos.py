@@ -28,6 +28,14 @@ from netops_admin import junos_dhcp as dhcp
 from netops_admin import junos_g140
 from netops_admin import junos_routing as routing
 from netops_admin import junos_srx as srx
+from netops_admin import junos_access_profiles as admin_access
+from netops_admin import junos_management_profiles as admin_management
+from netops_admin import junos_platform_profiles as admin_platform
+
+ADMIN_PROFILES = {**admin_management.OBJECTS, **admin_access.OBJECTS, **admin_platform.OBJECTS}
+ADMIN_MODULES = {table: module for module in (admin_management, admin_access, admin_platform)
+                 for table in module.OBJECTS}
+
 from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
                                  SnapshotRejected)
 
@@ -502,6 +510,8 @@ class Snapshot:
     # ---- tables ----
 
     def entries(self, table: str):
+        if table in ADMIN_PROFILES:
+            return ADMIN_PROFILES[table].entries(self.lines)
         if table == "vlan":
             return self._vlan_entries()
         if table in routing.TABLES:
@@ -721,6 +731,8 @@ class Snapshot:
 
     def own_lines(self, table, key) -> set:
         """The set lines of the snapshot that the planned object owns (left out of the rest digest)."""
+        if table in ADMIN_PROFILES:
+            return ADMIN_PROFILES[table].own(self.lines, key)
         if table == "vlan":
             name = self.vlan_name(key)
             if name is None:
@@ -806,7 +818,7 @@ def absent(snapshot, table: str, key: str) -> list:
 
 
 def render_create(profile, key: str, attributes: dict) -> list:
-    if profile.table in G145_TABLES + G139_TABLES + routing.TABLES + fltr.TABLES + srx.TABLES + dhcp.TABLES:
+    if profile.table in G145_TABLES + G139_TABLES + routing.TABLES + fltr.TABLES + srx.TABLES + dhcp.TABLES + tuple(ADMIN_PROFILES):
         # rendered from the whole state (render_state)
         return []
     if profile.table == "vlan":
@@ -815,7 +827,7 @@ def render_create(profile, key: str, attributes: dict) -> list:
 
 
 def render_delete(profile, key: str) -> list:
-    if profile.table in ("vlan",) + G145_TABLES + G139_TABLES + routing.TABLES + fltr.TABLES + srx.TABLES + dhcp.TABLES:
+    if profile.table in ("vlan",) + G145_TABLES + G139_TABLES + routing.TABLES + fltr.TABLES + srx.TABLES + dhcp.TABLES + tuple(ADMIN_PROFILES):
         # the name is in the plan state; build_plan renders the delete from the state (render_state)
         return []
     raise Rejected(["Junos %s objects are only updated" % profile.table])
@@ -937,7 +949,7 @@ def render_update(profile, key: str, assign: dict, remove: list) -> list:
 
 ROUTE_TABLE, IRB_TABLE, VRRP_TABLE = "static-route", "irb", "vrrp"
 G139_TABLES = (ROUTE_TABLE, IRB_TABLE, VRRP_TABLE)
-STATE_TABLES = G139_TABLES + ("vlan", "vlan-membership", "system", "ntp-server", "syslog-host", *routing.TABLES, *fltr.TABLES, *srx.TABLES, *dhcp.TABLES)
+STATE_TABLES = G139_TABLES + ("vlan", "vlan-membership", "system", "ntp-server", "syslog-host", *routing.TABLES, *fltr.TABLES, *srx.TABLES, *dhcp.TABLES, *ADMIN_PROFILES)
 
 
 def _configured_members(state) -> list:
@@ -1055,8 +1067,16 @@ def render_state(snapshot, table, key, before, after, restore=None, *, increment
     if table in fltr.TABLES:
         # a filter with several terms prints more rows than one CLI screen: the unpaged compare of junos dynamic routing
         return _session(fltr.render(table, key, before, after), compare=junos_g140.COMPARE)
+    if table in ADMIN_PROFILES:
+        obj = ADMIN_PROFILES[table]
+        edits = obj.edits(key, before, after, lines=snapshot.lines)
+        if table == admin_access.DHCP:
+            remove = "delete " + obj.path(key) + " overrides"
+            edits = [remove if line == remove + " trusted" else line for line in edits]
+        return _session(edits, compare=BATCH_COMPARE)
     if table in srx.TABLES:
-        return _session(srx.render(snapshot, table, key, before, after, restore))
+        compare = BATCH_COMPARE if table == srx.VPN else COMPARE
+        return _session(srx.render(snapshot, table, key, before, after, restore), compare=compare)
     if table in dhcp.TABLES:
         return _session(dhcp.render(table, key, before, after))
     if table in G145_TABLES:
@@ -1205,7 +1225,7 @@ def prechecks(snapshot, profile, op: str, key: str, after) -> list:
 
 def notes(snapshot, table, op, key, before, after) -> list:
     """Preview texts of a state plan: the origin of inherited statements and what a VLAN change keeps."""
-    if table in routing.TABLES + srx.TABLES + dhcp.TABLES:
+    if table in routing.TABLES + srx.TABLES + dhcp.TABLES + tuple(ADMIN_PROFILES):
         return []
     if table in fltr.TABLES:
         return fltr.notes(table, after)
@@ -2137,6 +2157,11 @@ def users(text: str) -> int:
     rows = answer_rows(text)
     header = next((index for index, row in enumerate(rows) if row.split()[:2] == ["USER", "TTY"]), None)
     if header is None:
+        # Some Junos replies omit the column header when no interactive users are logged in.
+        if len(rows) == 1 and re.fullmatch(
+                r"\s*\d{1,2}:\d{2}(?:AM|PM)?\s+up\s+[^\r\n]+,\s+0 users,\s+load averages:"
+                r"\s+\d+\.\d+,\s+\d+\.\d+,\s+\d+\.\d+", rows[0], re.I):
+            return 0
         raise Rejected(["the session list is not readable"])
     return len(rows) - header - 1
 

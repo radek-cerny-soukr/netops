@@ -1,0 +1,33 @@
+{
+  "platform": "nxos",
+  "table": "qos-policy",
+  "versions": [
+    "9.3(12)"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+  "table_scoped_key": true,
+  "protected_keys": [],
+  "attributes": {
+    "rate": {
+      "type": "integer",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "minimum": 8000,
+      "maximum": 999999999
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco configuration safeguard and scoped inverse restore the prior running configuration. The write snapshot and check account verify the change.",
+  "measured": false
+}

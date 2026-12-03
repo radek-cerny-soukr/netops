@@ -1,0 +1,32 @@
+{
+  "platform": "exos",
+  "table": "dhcp-trusted-port",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[1-9][0-9]{0,2}$",
+  "protected_keys": [],
+  "attributes": {},
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "A port trusted for DHCP server answers (configure trusted-ports N trust-for dhcp-server, unconfigure for the inverse). The check account first reads the VLAN of the port (show ports N information detail) and then the trusted ports from show ip-security dhcp-snooping vlan of that VLAN, because the view of a VLAN lists only the trusted ports that are its members; a port without a VLAN is unreadable. Changes stay in the running configuration.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

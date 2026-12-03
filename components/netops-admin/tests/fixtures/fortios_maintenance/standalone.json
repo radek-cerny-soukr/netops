@@ -1,0 +1,11 @@
+{
+  "diagnose hardware sysinfo conserve": "memory conserve mode:                        off\ntotal RAM:                                         1933 MB\nmemory used:                                       1260 MB   65% of total RAM\nmemory freeable:                                    244 MB   12% of total RAM\nmemory used + freeable threshold extreme:          1836 MB   95% of total RAM\nmemory used threshold red:                         1701 MB   88% of total RAM\nmemory used threshold green:                       1585 MB   82% of total RAM\n",
+  "diagnose sys flash list": "Partition  Image                                     TotalSize(KB)  Used(KB)  Use%  Active\n1          FGT60F-7.06-FW-build3704-260601                  253920    160784   63%  No\n2          FGT60F-7.06-FW-build3744-260929                  253920    180772   71%  Yes\n3          ETDB-93.08389                                   3021708    289716   10%  No\nImage was built at Sep 29 2026 17:45:29 for b3744\n",
+  "diagnose sys ha checksum show": "is_manage_primary()=1, is_root_primary()=1\ndebugzone\nglobal: 76 09 dd cc 2f a2 8c e1 46 be 74 b0 9d 3a b9 f6\nroot: 76 9d 83 d5 02 ce bb f5 49 f0 f1 0d 1c 53 42 59\nall: 1b 5e 06 58 07 df f0 33 b1 74 5d 19 ed 43 e0 4e\n\nchecksum\nglobal: 76 09 dd cc 2f a2 8c e1 46 be 74 b0 9d 3a b9 f6\nroot: 76 9d 83 d5 02 ce bb f5 49 f0 f1 0d 1c 53 42 59\nall: 1b 5e 06 58 07 df f0 33 b1 74 5d 19 ed 43 e0 4e\n",
+  "execute federated-upgrade status": "Global devices:\nLocal devices:\nIncludes this FortiGate: no\nLocal status: disabled\n",
+  "get system global | grep cfg-save": "cfg-save            : automatic\n",
+  "get system global | grep revision-backup-on-logout": "revision-backup-on-logout: disable\n",
+  "get system performance status | grep Uptime": "Uptime: 1 days,  15 hours,  1 minutes\n",
+  "get system status": "Version: FortiGate-60F v7.6.8,build3744,260929 (GA.M)\nFirmware Signature: certified\nSerial-Number: FGTEXAMPLE0000001\nHostname: FortiGate-60F\nCurrent HA mode: standalone\n",
+  "show system federated-upgrade": "config system federated-upgrade\n    set status disabled\nend\n"
+}

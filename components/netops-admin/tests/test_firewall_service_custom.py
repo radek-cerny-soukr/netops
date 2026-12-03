@@ -48,7 +48,7 @@ def test_profile_is_measured_exact_and_opt_in():
         assert profile.measured is True
         assert profile.versions == ("7.6.8 build3744", "8.0.2 build0251")
         assert profile.fixed == {
-            "protocol": "TCP/UDP/UDP-Lite/SCTP", "category": "", "helper": "auto",
+            "category": "", "helper": "auto",
             "check-reset-range": "default", "color": "0", "fabric-object": "disable",
             "iprange": "0.0.0.0", "fqdn": "", "udplite-portrange": "", "sctp-portrange": "",
             "tcp-halfclose-timer": "0", "tcp-halfopen-timer": "0", "tcp-timewait-timer": "0",
@@ -56,8 +56,11 @@ def test_profile_is_measured_exact_and_opt_in():
         }
         assert profile.volatile == ("uuid",)
         assert profile.inverse_identity_changes == {"delete": ("uuid",)}
-        assert set(profile.attributes) == {"tcp-portrange", "udp-portrange", "comment"}
+        assert set(profile.attributes) == {"tcp-portrange", "udp-portrange", "comment", "protocol", "icmptype",
+                                           "icmpcode", "protocol-number"}
         assert all(profile.attributes[name].default is None for name in ("tcp-portrange", "udp-portrange"))
+        assert profile.attributes["protocol"].default == "TCP/UDP/UDP-Lite/SCTP"
+        assert not profile.attributes["protocol"].update
         assert profile.attributes["comment"].default == ""
         assert profile.attributes["comment"].unset
         assert not profile.attributes["tcp-portrange"].referenced_update
@@ -82,7 +85,8 @@ def test_measured_defaults_normalize_like_abbreviated_show(firmware):
     assert engine.normalize(profile, full) == engine.normalize(profile, abbreviated) == ({"tcp-portrange": "8443"}, [])
     assert engine.normalize(profile, dict(full, comment="x"))[0]["comment"] == "x"
     assert engine.normalize(profile, dict(full, helper="ftp"))[1] == ["helper ftp"]
-    assert engine.normalize(profile, dict(full, protocol="ICMP"))[1] == ["protocol ICMP"]
+    assert engine.normalize(profile, dict(full, protocol="TCP/UDP/UDP-Lite/SCTP")) == ({"tcp-portrange": "8443"}, [])
+    assert engine.normalize(profile, dict(full, protocol="ICMP"))[0]["protocol"] == "ICMP"
     assert not {"visibility", "proxy", "app-service-type"} & set(profile.fixed)
 
 
@@ -198,10 +202,12 @@ def test_configured_protection_also_applies(tmp_path):
     ({"tcp-portrange": "70000"}, "is not one port range"),
     ({"tcp-portrange": "9000-8000"}, "is not one port range"),
     ({"udp-portrange": "53:0"}, "is not one port range"),
-    ({"tcp-portrange": "80 443"}, "must match"),
+    ({"tcp-portrange": "80  443"}, "must match"),
+    ({"tcp-portrange": " ".join(str(port) for port in range(1, 18))}, "must match"),
     ({"tcp-portrange": "80,443"}, "must match"),
     ({"comment": "no ports"}, "needs tcp-portrange or udp-portrange"),
-    ({"tcp-portrange": "8443", "protocol": "ICMP"}, "attribute protocol is not in the profile"),
+    ({"tcp-portrange": "8443", "protocol": "ICMP"}, "protocol ICMP does not take tcp-portrange"),
+    ({"tcp-portrange": "8443", "protocol": "ICMP6"}, "must match"),
 ])
 def test_invalid_port_ranges_are_refused(tmp_path, changes, fragment):
     device = FakeFortiOS()
@@ -219,10 +225,10 @@ def test_removing_the_last_port_range_is_refused(tmp_path):
 
 def test_existing_service_outside_the_profile_is_refused(tmp_path):
     device = FakeFortiOS()
-    device.services["ICMP-X"] = {"uuid": device._uuid(), "protocol": "ICMP"}
-    device.services["MULTI"] = {"uuid": device._uuid(), "tcp-portrange": "80 443"}
+    device.services["ICMP-X"] = {"uuid": device._uuid(), "protocol": "ICMP6"}
+    device.services["MULTI"] = {"uuid": device._uuid(), "tcp-portrange": "80 0"}
     device.services["CAT"] = {"uuid": device._uuid(), "category": "Web Access", "tcp-portrange": "81"}
-    assert "outside the profile: protocol ICMP" in rejected(
+    assert "protocol ICMP6 is outside the profile" in rejected(
         tmp_path, device, service(key="ICMP-X", op="update", changes={"comment": "x"}))
     assert "is not one port range" in rejected(
         tmp_path, device, service(key="MULTI", op="delete", changes={}, request_id="req-svc-multi-1"))

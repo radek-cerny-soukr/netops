@@ -1,0 +1,948 @@
+FortiGate-60F # config system sdwan
+FortiGate-60F # config health-check
+FortiGate-60F # edit "Default_Gmail"
+FortiGate-60F # set server "198.51.100.53"
+FortiGate-60F # next
+Warning: health-check Default_Gmail does not have members. It may not work as expected.
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set gateway 192.0.2.22
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "198.51.100.53"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config health-check
+FortiGate-60F # edit "Default_Gmail"
+FortiGate-60F # set server "mail.example.com" "198.51.100.53"
+FortiGate-60F # next
+Warning: health-check Default_Gmail does not have members. It may not work as expected.
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set gateway 192.0.2.22
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "mail.example.com" "198.51.100.53"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config health-check
+FortiGate-60F # edit "Default_Gmail"
+FortiGate-60F # set server "mail.example.com"
+FortiGate-60F # next
+Warning: health-check Default_Gmail does not have members. It may not work as expected.
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config health-check
+FortiGate-60F # edit "Default_Gmail"
+FortiGate-60F # set members 1
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set gateway 192.0.2.22
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "mail.example.com"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            set members 1
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # delete 1
+The entry is used by other 1 entries
+Command fail. Return code -23
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set gateway 192.0.2.22
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "mail.example.com"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            set members 1
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config health-check
+FortiGate-60F # edit "Default_Gmail"
+FortiGate-60F # unset members
+FortiGate-60F # next
+Warning: health-check Default_Gmail does not have members. It may not work as expected.
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config service
+FortiGate-60F # edit 1
+new entry '1' added
+FortiGate-60F # set name "e14r3-r"
+FortiGate-60F # set dst "all"
+FortiGate-60F # set src "all"
+FortiGate-60F # set priority-members 1
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set gateway 192.0.2.22
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "mail.example.com"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+    config service
+        edit 1
+            set name "e14r3-r"
+            set dst "all"
+            set src "all"
+            set priority-members 1
+        next
+    end
+end
+FortiGate-60F # show full-configuration system sdwan
+config system sdwan
+    set status enable
+    set load-balance-mode source-ip-based
+    set single-advpn-per-underlay-pair disable
+    set speedtest-bypass-routing disable
+    set duplication-max-num 2
+    set duplication-max-discrepancy 250
+    set neighbor-hold-down disable
+    set neighbor-hold-down-time 0
+    set app-perf-log-period 0
+    set neighbor-hold-boot-time 0
+    set fail-detect disable
+    config zone
+        edit "virtual-wan-link"
+            set advpn-select disable
+            set service-sla-tie-break cfg-order
+            set minimum-sla-meet-members 1
+        next
+    end
+    config members
+        edit 1
+            set interface ''
+            set zone "virtual-wan-link"
+            set gateway 192.0.2.22
+            set preferred-source 0.0.0.0
+            set source 0.0.0.0
+            set gateway6 ::
+            set source6 ::
+            set cost 0
+            set priority 1
+            set priority6 1024
+            set priority-in-sla 0
+            set priority-out-sla 0
+            set status enable
+            set comment ''
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set fortiguard disable
+            set probe-packets enable
+            set addr-mode ipv4
+            set system-dns enable
+            set detect-mode active
+            set ha-priority 1
+            set dns-request-domain "www.example.com"
+            set dns-match-ip 0.0.0.0
+            set interval 1000
+            set probe-timeout 1000
+            set failtime 5
+            set recoverytime 10
+            set probe-count 30
+            set diffservcode 000000
+            set update-cascade-interface enable
+            set update-static-route enable
+            set embed-measured-health disable
+            set sla-id-redistribute 0
+            set sla-fail-log-period 0
+            set sla-pass-log-period 0
+            set threshold-warning-packetloss 0
+            set threshold-alert-packetloss 0
+            set threshold-warning-latency 0
+            set threshold-alert-latency 0
+            set threshold-warning-jitter 0
+            set threshold-alert-jitter 0
+            set vrf 0
+            set source 0.0.0.0
+            unset class-id
+            set packet-loss-weight 0
+            set latency-weight 0
+            set jitter-weight 0
+            set bandwidth-weight 0
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                    set priority-in-sla 0
+                    set priority-out-sla 0
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set fortiguard disable
+            set probe-packets enable
+            set addr-mode ipv4
+            set server "office.example.com"
+            set detect-mode active
+            set protocol https
+            set port 0
+            set ha-priority 1
+            set http-get "/"
+            set http-agent "Chrome/ Safari/"
+            set http-match ''
+            set interval 120000
+            set probe-timeout 120000
+            set failtime 5
+            set recoverytime 10
+            set probe-count 30
+            set diffservcode 000000
+            set update-cascade-interface enable
+            set update-static-route enable
+            set embed-measured-health disable
+            set sla-id-redistribute 0
+            set sla-fail-log-period 0
+            set sla-pass-log-period 0
+            set threshold-warning-packetloss 0
+            set threshold-alert-packetloss 0
+            set threshold-warning-latency 0
+            set threshold-alert-latency 0
+            set threshold-warning-jitter 0
+            set threshold-alert-jitter 0
+            set vrf 0
+            set source 0.0.0.0
+            unset class-id
+            set packet-loss-weight 0
+            set latency-weight 0
+            set jitter-weight 0
+            set bandwidth-weight 0
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                    set priority-in-sla 0
+                    set priority-out-sla 0
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set fortiguard disable
+            set probe-packets enable
+            set addr-mode ipv4
+            set server "mail.example.com"
+            set detect-mode active
+            set protocol ping
+            set ha-priority 1
+            set interval 1000
+            set probe-timeout 1000
+            set failtime 5
+            set recoverytime 10
+            set probe-count 30
+            set diffservcode 000000
+            set update-cascade-interface enable
+            set update-static-route enable
+            set embed-measured-health disable
+            set sla-id-redistribute 0
+            set sla-fail-log-period 0
+            set sla-pass-log-period 0
+            set threshold-warning-packetloss 0
+            set threshold-alert-packetloss 0
+            set threshold-warning-latency 0
+            set threshold-alert-latency 0
+            set threshold-warning-jitter 0
+            set threshold-alert-jitter 0
+            set vrf 0
+            set source 0.0.0.0
+            unset class-id
+            set packet-loss-weight 0
+            set latency-weight 0
+            set jitter-weight 0
+            set bandwidth-weight 0
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                    set priority-in-sla 0
+                    set priority-out-sla 0
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set fortiguard disable
+            set probe-packets enable
+            set addr-mode ipv4
+            set server "search.example.com"
+            set detect-mode active
+            set protocol https
+            set port 0
+            set ha-priority 1
+            set http-get "/"
+            set http-agent "Chrome/ Safari/"
+            set http-match ''
+            set interval 120000
+            set probe-timeout 120000
+            set failtime 5
+            set recoverytime 10
+            set probe-count 30
+            set diffservcode 000000
+            set update-cascade-interface enable
+            set update-static-route enable
+            set embed-measured-health disable
+            set sla-id-redistribute 0
+            set sla-fail-log-period 0
+            set sla-pass-log-period 0
+            set threshold-warning-packetloss 0
+            set threshold-alert-packetloss 0
+            set threshold-warning-latency 0
+            set threshold-alert-latency 0
+            set threshold-warning-jitter 0
+            set threshold-alert-jitter 0
+            set vrf 0
+            set source 0.0.0.0
+            unset class-id
+            set packet-loss-weight 0
+            set latency-weight 0
+            set jitter-weight 0
+            set bandwidth-weight 0
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                    set priority-in-sla 0
+                    set priority-out-sla 0
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set fortiguard disable
+            set probe-packets enable
+            set addr-mode ipv4
+            set server "guard.example.com"
+            set detect-mode active
+            set protocol https
+            set port 0
+            set ha-priority 1
+            set http-get "/"
+            set http-agent "Chrome/ Safari/"
+            set http-match ''
+            set interval 120000
+            set probe-timeout 120000
+            set failtime 5
+            set recoverytime 10
+            set probe-count 30
+            set diffservcode 000000
+            set update-cascade-interface enable
+            set update-static-route enable
+            set embed-measured-health disable
+            set sla-id-redistribute 0
+            set sla-fail-log-period 0
+            set sla-pass-log-period 0
+            set threshold-warning-packetloss 0
+            set threshold-alert-packetloss 0
+            set threshold-warning-latency 0
+            set threshold-alert-latency 0
+            set threshold-warning-jitter 0
+            set threshold-alert-jitter 0
+            set vrf 0
+            set source 0.0.0.0
+            unset class-id
+            set packet-loss-weight 0
+            set latency-weight 0
+            set jitter-weight 0
+            set bandwidth-weight 0
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                    set priority-in-sla 0
+                    set priority-out-sla 0
+                next
+            end
+        next
+    end
+    config service
+        edit 1
+            set name "e14r3-r"
+            set addr-mode ipv4
+            set load-balance disable
+            set input-device-negate disable
+            set mode manual
+            set shortcut-priority auto
+            set role standalone
+            set standalone-action disable
+            set tos 0x00
+            set tos-mask 0x00
+            set protocol 0
+            set start-src-port 1
+            set end-src-port 65535
+            set dst "all"
+            set dst-negate disable
+            set src "all"
+            set src-negate disable
+            set internet-service disable
+            set hold-down-time 0
+            set dscp-forward disable
+            set dscp-reverse disable
+            set priority-members 1
+            set status enable
+            set gateway disable
+            set default disable
+            set fib-best-match-force disable
+            set tie-break zone
+            set use-shortcut-sla enable
+            set agent-exclusive disable
+            set shortcut enable
+            set comment ''
+        next
+    end
+end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config service
+FortiGate-60F # edit 1
+FortiGate-60F # set priority-members 0
+entry not found in datasource
+value parse error before '0'
+Command fail. Return code -3
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # delete 1
+The entry is used by other 1 entries
+Command fail. Return code -23
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config service
+FortiGate-60F # edit 1
+FortiGate-60F # set status disable
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # show system sdwan
+config system sdwan
+    set status enable
+    config zone
+        edit "virtual-wan-link"
+        next
+    end
+    config members
+        edit 1
+            set gateway 192.0.2.22
+        next
+    end
+    config health-check
+        edit "Default_DNS"
+            set system-dns enable
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Office_365"
+            set server "office.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_Gmail"
+            set server "mail.example.com"
+            set interval 1000
+            set probe-timeout 1000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 2
+                next
+            end
+        next
+        edit "Default_Google Search"
+            set server "search.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+        edit "Default_FortiGuard"
+            set server "guard.example.com"
+            set protocol https
+            set interval 120000
+            set probe-timeout 120000
+            set recoverytime 10
+            config sla
+                edit 1
+                    set link-cost-factor latency jitter packet-loss
+                    set latency-threshold 250
+                    set jitter-threshold 50
+                    set packetloss-threshold 5
+                next
+            end
+        next
+    end
+    config service
+        edit 1
+            set name "e14r3-r"
+            set dst "all"
+            set src "all"
+            set priority-members 1
+            set status disable
+        next
+    end
+end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config service
+FortiGate-60F # delete 1
+FortiGate-60F # end
+FortiGate-60F # end
+FortiGate-60F # config system sdwan
+FortiGate-60F # config members
+FortiGate-60F # delete 1
+FortiGate-60F # end
+FortiGate-60F # end
+Warning: please configure at least one member.

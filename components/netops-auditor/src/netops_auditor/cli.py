@@ -252,8 +252,13 @@ def _rule_status(platform, rules, states, policy, context=None) -> dict:
     for rule in rules:
         state, reason = states[rule.id]
         name = rule.id[len(prefix):] if rule.id.startswith(prefix) else None
+        optional_source = (rule.id == checks_fortiadc.CERTIFICATE_RULE
+                           and reason == checks_fortiadc.CERTIFICATE_UNAVAILABLE
+                           and checks_fortiadc.CERTIFICATE_WARNING_FIELD not in (policy or {}))
+        optional_policy = platform == collect.PLATFORM_FABRIC_ENGINE and reason == management.POLICY_NOT_CONFIGURED
         result[rule.id] = {"status": state, "reason": reason,
-                           "required": (name is None or name in required) and is_required(rule, context)}
+                           "required": (name is None or name in required) and not (optional_source or optional_policy)
+                           and is_required(rule, context)}
     return result
 
 
@@ -757,7 +762,7 @@ def _credential(record, section, path):
     return credential
 
 
-def _gathered(record, section, credential, max_response_bytes) -> tuple:
+def _gathered(record, section, credential, max_response_bytes, *, exos_intent=None, authorize=None, delegated=False) -> tuple:
     key = platforms.catalog_key(record.platform)
     # --max-response-bytes applies to every remote channel; without it each keeps its own default.
     limit = {} if max_response_bytes is None else {"max_response_bytes": max_response_bytes}
@@ -777,8 +782,16 @@ def _gathered(record, section, credential, max_response_bytes) -> tuple:
         )
         return snapshot, (event,)
     options = dict(limit)
-    if key in collect.EXEC_PLATFORMS:
+    if authorize is not None:
+        options["before_open"] = authorize
+    if exos_intent:
+        options["exos_intent"] = exos_intent
+    if key in collect.EXEC_PLATFORMS or key == collect.PLATFORM_FABRIC_ENGINE:
         options["inventory_platform"] = record.platform
+    if key == collect.PLATFORM_FABRIC_ENGINE:
+        options["delegated"] = delegated
+    if key == collect.PLATFORM_FORTIADC and section.tls_fingerprint is not None:
+        options["fortiadc_tls_fingerprint"] = section.tls_fingerprint
     snapshot, events = collect.collect_ssh(
         record.name,
         key,
@@ -793,12 +806,14 @@ def _gathered(record, section, credential, max_response_bytes) -> tuple:
     return snapshot, tuple(events)
 
 
-def _traced(args, record, events) -> str:
+def _traced(args, record, events, *, authorize=None) -> str:
     if not args.store or not events:
         return ""
     try:
+        if authorize is not None:
+            authorize()
         with Store(_store_path(args.store, False)) as store:
-            store.record_channel_events(args.tenant, record.name, events, run_id=None)
+            store.record_channel_events(args.tenant, record.name, events, run_id=None, before_commit=authorize)
     except (Failure, StoreError) as error:
         return "; the channel events stayed unrecorded: %s" % error
     except sqlite3.Error as error:
@@ -806,11 +821,12 @@ def _traced(args, record, events) -> str:
     return ""
 
 
-def _collected(args, record, section, credential) -> tuple:
+def _collected(args, record, section, credential, *, exos_intent=None, authorize=None, delegated=False) -> tuple:
     try:
-        return _gathered(record, section, credential, args.max_response_bytes)
+        return _gathered(record, section, credential, args.max_response_bytes,
+                         exos_intent=exos_intent, authorize=authorize, delegated=delegated)
     except collect.CollectError as error:
-        raise Failure("channel %s: %s%s" % (section.channel, error, _traced(args, record, error.events)))
+        raise Failure("channel %s: %s%s" % (section.channel, error, _traced(args, record, error.events, authorize=authorize)))
 
 
 def _completeness(tenant, record, section, snapshot):
@@ -819,7 +835,7 @@ def _completeness(tenant, record, section, snapshot):
     # command; the marker is reported without parsing them, also with required sections.
     validated_fortiadc = (snapshot.platform == collect.PLATFORM_FORTIADC and metadata is not None
                           and (metadata.tree is not None or metadata.integrity_reason))
-    incomplete_raw = (snapshot.platform in (collect.PLATFORM_EXOS, collect.PLATFORM_FORTIADC)
+    incomplete_raw = (snapshot.platform in (collect.PLATFORM_EXOS, collect.PLATFORM_FORTIADC, collect.PLATFORM_FABRIC_ENGINE)
                       and metadata is not None and metadata.integrity_reason)
     try:
         if incomplete_raw:
@@ -828,12 +844,15 @@ def _completeness(tenant, record, section, snapshot):
             present = platforms.optional_collector(snapshot.platform).present_sections(metadata.tree)
             missing = tuple(dict.fromkeys(name for name in section.required_sections
                                           if " ".join(name.split()) not in present))
+        elif snapshot.platform == collect.PLATFORM_FABRIC_ENGINE and metadata is not None and metadata.tree is not None:
+            present = metadata.tree
+            missing = tuple(dict.fromkeys(name for name in section.required_sections if present.section(name) is None))
         else:
             missing = collect.missing_sections(snapshot.text, section.required_sections, snapshot.platform)
         if metadata is not None:
             missing = tuple(name for name in missing if name not in metadata.sections
                             or metadata.visibility(name).state == platforms.INCOMPLETE)
-            if metadata.complete:
+            if metadata.complete and snapshot.platform != collect.PLATFORM_FABRIC_ENGINE:
                 parser = PLATFORMS[snapshot.platform].parser
                 families = getattr(parser, "SECTIONS", ())
                 missing = tuple(name for name in missing if name not in families)
@@ -862,8 +881,10 @@ def _completeness(tenant, record, section, snapshot):
     )
 
 
-def _recorded(args, record, snapshot, rules_version, findings, events, rule_status, seen) -> tuple:
+def _recorded(args, record, snapshot, rules_version, findings, events, rule_status, seen, *, authorize=None) -> tuple:
     path = _store_path(args.store, False)
+    if authorize is not None:
+        authorize()
     try:
         with Store(path) as store:
             seen["run_id"], accepted = _written(
@@ -876,6 +897,7 @@ def _recorded(args, record, snapshot, rules_version, findings, events, rule_stat
                     admit=_policy_scope(rules_version),
                     observe=_history(store, args.tenant, record.name, seen),
                     events=events,
+                    **({"before_commit": authorize} if authorize is not None else {}),
                 ),
             )
     except StoreError as error:
@@ -886,7 +908,7 @@ def _recorded(args, record, snapshot, rules_version, findings, events, rule_stat
 
 
 def _collection(snapshot, record, credential) -> dict:
-    return {
+    result = {
         "channel": snapshot.channel,
         "source": snapshot.source,
         "profile": snapshot.profile,
@@ -894,25 +916,57 @@ def _collection(snapshot, record, credential) -> dict:
         "snapshot_sha256": snapshot.sha256,
         "legacy_ssh": record.legacy_ssh if record.legacy_ssh else LEGACY_NONE,
     }
+    if snapshot.platform == collect.PLATFORM_FABRIC_ENGINE and snapshot.metadata is not None:
+        result.update(snapshot.metadata.auxiliary.get("identity", {}))
+        result["sections"] = {
+            name: {"state": visible.state, "reason": visible.reason}
+            for name, visible in snapshot.metadata.sections.items()
+        }
+    return result
 
 
 def _command_collect(args) -> int:
+    report, accepted, _ = collection_report(args)
+    sys.stdout.write(_render(report, args.as_json, _text_report))
+    if accepted is not None:
+        sys.stderr.write("baseline: accepted %d of %d findings\n" % (accepted, report["summary"]["total"]))
+    return _exit_code(report)
+
+
+_INSTANCE_COLLECTION = object()
+
+
+def collection_report(args, *, delegated_catalog=_INSTANCE_COLLECTION, authorize=None) -> tuple:
+    delegated = delegated_catalog is not _INSTANCE_COLLECTION
     _checked_options(args)
     _checked_budget(args.max_response_bytes)
     record, section = _inventory_record(args.inventory, args.device)
     platform = _catalog_platform(record)
+    if delegated and platform != delegated_catalog:
+        raise Failure("delegated device does not match the configured catalog")
     rules, rules_version = _load_rules(platform)
     suppression_items = suppressions_for_device(_load_suppressions(args.suppressions, args.tenant), record.name)
+    loaded_policy = None
+    if platform == collect.PLATFORM_EXOS and section.channel == inventory.CHANNEL_SSH:
+        loaded_policy = _load_policy(args, platform)
     credential = _credential(record, section, args.vault)
-    snapshot, events = _collected(args, record, section, credential)
+    if delegated:
+        collect.check_delegated_target(record, section, credential)
+    snapshot, events = _collected(args, record, section, credential,
+                                  exos_intent=loaded_policy[1] if loaded_policy else None,
+                                  authorize=authorize, delegated=delegated)
     seen = {}
     try:
         gate = _completeness(args.tenant, record, section, snapshot)
+        if delegated and gate is not None:
+            raise Failure("delegated snapshot is incomplete")
         policy_tree = {}
-        if platform == collect.PLATFORM_FORTIADC:
+        if platform == collect.PLATFORM_FORTIADC or (
+            platform == collect.PLATFORM_FABRIC_ENGINE and snapshot.metadata is not None
+        ):
             policy_tree["tree"] = None if gate is not None else snapshot.metadata.tree
         policy, coverage, intent = _policy(args, platform, snapshot.text, snapshot.source, gate is not None,
-                                           **policy_tree)
+                                           loaded=loaded_policy, **policy_tree)
         context = platforms.AuditContext(intent, snapshot.metadata, snapshot.channel != collect.CHANNEL_FILE, policy)
         if policy:
             rules_version += ":" + management.policy_digest(policy)
@@ -922,28 +976,47 @@ def _command_collect(args) -> int:
             policy = checks_fortiadc.attach(policy, live)
         if gate is not None:
             findings, states = (gate,), {rule.id: (NOT_EVALUATED, COMPLETENESS_REASON) for rule in rules}
+            if (platform == collect.PLATFORM_EXOS and snapshot.metadata is not None
+                    and snapshot.metadata.integrity_reason == "permission-denied"):
+                # Only checks whose evidence comes entirely from independent operational reads.
+                readback_rules = [rule for rule in rules
+                                  if rule.check in ("exos_saved_configuration", "exos_poe_admin_state")]
+                hits, readback_states = _audit(platform, snapshot.text, args.tenant, record.name,
+                                               readback_rules, policy, context)
+                findings += hits
+                states.update(readback_states)
         else:
             findings, states = _audit(platform, snapshot.text, args.tenant, record.name, rules, policy, context)
         rule_status = _rule_status(platform, rules, states, policy, context)
         previous, baseline, accepted = (), frozenset(), None
         if args.store:
             previous, baseline, accepted = _recorded(
-                args, record, snapshot, rules_version, findings, events, rule_status, seen
+                args, record, snapshot, rules_version, findings, events, rule_status, seen, authorize=authorize
             )
     except Failure as error:
         if "run_id" in seen:
             raise
-        raise Failure("%s%s" % (error, _traced(args, record, events))) from None
+        raise Failure("%s%s" % (error, _traced(args, record, events, authorize=authorize))) from None
     result = classify(findings, baseline, suppression_items, previous, datetime.now(timezone.utc), rule_status)
     report = _report(
         args.tenant, record.name, platform, snapshot.sha256, rules_version, findings, result, rule_status
     )
     report[COLLECTION_KEY] = _collection(snapshot, record, credential)
     report["rule_coverage"] = coverage
-    sys.stdout.write(_render(report, args.as_json, _text_report))
-    if accepted is not None:
-        sys.stderr.write("baseline: accepted %d of %d findings\n" % (accepted, len(findings)))
-    return _exit_code(report)
+    return report, accepted, seen.get("run_id")
+
+
+def collect_for_delegate(inventory_path, vault_path, store_path, tenant, catalog, device, *, authorize=None):
+    args = _parser().parse_args([
+        "collect", "--inventory", str(inventory_path), "--vault", str(vault_path),
+        "--store", str(store_path), "--tenant", tenant, "--device=" + device,
+    ])
+    report, _, run_id = collection_report(args, delegated_catalog=catalog, authorize=authorize)
+    # A complete capture can commit with rule coverage gaps from restricted access.
+    if run_id is None or _exit_code(report) not in (EXIT_OK, EXIT_INCOMPLETE):
+        raise Failure("delegated collection could not confirm a committed run")
+    return {"ok": True, "device": device, "run_id": run_id,
+            "evaluation_complete": report["evaluation_complete"], "coverage": report["coverage"]}
 
 
 def _write_regular(path, data: bytes) -> None:
@@ -1016,12 +1089,16 @@ def main(argv=None) -> int:
 _UNPARSED = object()
 
 
-def _policy(args, platform, text, source, incomplete=False, *, tree=_UNPARSED):
+def _load_policy(args, platform):
     path = getattr(args, "policy", None)
     try:
-        policy, intent = management.load_audit_policy(path, platform) if path else (None, {})
+        return management.load_audit_policy(path, platform) if path else (None, {})
     except (OSError, ValueError, UnicodeError) as exc:
         raise Failure("policy %s cannot be loaded: %s" % (path, exc)) from None
+
+
+def _policy(args, platform, text, source, incomplete=False, *, tree=_UNPARSED, loaded=None):
+    policy, intent = loaded if loaded is not None else _load_policy(args, platform)
     if tree is _UNPARSED:
         try:
             tree = PLATFORMS[platform].parser.parse(text)

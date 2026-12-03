@@ -1,0 +1,4 @@
+config terminal
+# VLAN CONFIGURATION
+# MSTP CONFIGURATION
+end

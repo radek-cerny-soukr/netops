@@ -1,0 +1,8 @@
+Ethernet-switching table: 57 entries, 17 learned
+  VLAN              MAC address       Type         Age Interfaces
+  F2                *                 Flood          - All-members
+  F2                00:00:5e:00:53:01 Learn          0 xe-0/0/44.0
+  F2                00:00:5e:00:53:02 Static         - Router
+  Linux             *                 Flood          - All-members
+  Linux             00:00:5e:00:53:02 Static         - Router
+  Linux             00:00:5e:00:53:03 Learn          0 xe-0/0/47.0

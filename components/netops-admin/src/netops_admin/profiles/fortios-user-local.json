@@ -33,7 +33,7 @@
       "required_on_create": false,
       "update": true,
       "unset": false,
-      "referenced_update": false,
+      "referenced_update": true,
       "default": "enable"
     },
     "passwd-ref": {

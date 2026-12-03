@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
@@ -259,6 +260,55 @@ class Privacy(unittest.TestCase):
                        "fe80::1", "runner.example", "github.com", "Build 1.2.3.4.5 and 33.7.1.6."):
             with self.subTest(sample=sample):
                 self.assertEqual(gate.privacy_text(self.rules, "README.md", sample), [])
+
+    def test_public_image_registry_and_vendor_documentation_are_accepted(self):
+        for relative, text in (
+            (".github/workflows/candidate.yml", "image: docker.io/anchore/syft@sha256:" + "a" * 64),
+            ("docs/compatibility-boundaries.md", "https://download.zyxel.com/GS1900-48/guide.pdf"),
+            ("docs/admin-configuration.md",
+             "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/$/restoreGUID-x"),
+        ):
+            with self.subTest(relative=relative):
+                self.assertEqual(gate.privacy_text(self.rules, relative, text), [])
+
+    def test_fortinet_lldp_exception_matches_only_the_field_key(self):
+        relative = "components/netops-helper/tests/fixtures/real/fortinet/fortios_7.6.8_operational/lldp.txt"
+        field = "lldp.neighbor.0.created.local"
+        field_line = field + ": <anonymized>"
+        self.assertEqual(gate.privacy_text(self.rules, relative, field_line), [])
+
+        for path, text in (
+            ("docs/example.txt", field_line),
+            (relative, "# " + field_line),
+            (relative, field + ":<anonymized>"),
+            (relative, "router.local: <anonymized>"),
+            (relative, "lab.0.firma.cz: <anonymized>"),
+            (relative, field + ": router.local"),
+            ("docs/example.md", "router.local: <anonymized>"),
+            ("docs/example.txt", "https://lab.firma.cz/"),
+        ):
+            with self.subTest(path=path, text=text):
+                self.assertEqual(gate.privacy_text(self.rules, path, text), ["network or domain material in " + path])
+
+    def test_fortinet_lldp_exception_covers_json_captures_of_the_same_field_keys(self):
+        relative = "components/netops-helper/tests/fixtures/real/fortinet/fortios_8.0.2_operational/captures.json"
+        fields = ("lldp.neighbor.0.created.local", "lldp.neighbor.1.expire.local", "lldp.neighbor.0.updated.local",
+                  "lldp.neighbor.0.updated.last.local")
+        output = "".join(field + ": 2026-12-01 23:19:12 +0100\n" for field in fields)
+        capture = json.dumps({"lldp_details": {"command": "diagnose lldp rx neighbor details", "output": output}},
+                             indent=2)
+        self.assertEqual(gate.privacy_text(self.rules, relative, capture), [])
+
+        for path, value in (
+            ("components/netops-helper/tests/fixtures/real/fortinet/fortios_8.0.2_operational/other.json", output),
+            (relative, "x " + output),
+            (relative, fields[0] + ": router.local\n"),
+            (relative, "lldp.neighbor.0.system.name.local: a\n"),
+            (relative, "lab.0.firma.cz: a\n"),
+        ):
+            with self.subTest(path=path, value=value):
+                text = json.dumps({"lldp_details": {"output": value}}, indent=2)
+                self.assertEqual(gate.privacy_text(self.rules, path, text), ["network or domain material in " + path])
 
     def test_protocol_constants_and_derived_solicited_node_groups_are_accepted(self):
         # constants of the Admin fixtures and tests that are not site material
@@ -520,18 +570,23 @@ class BuildInputs(unittest.TestCase):
                 self.check_optional_build_ca((ROOT / name).read_text(), steps)
 
     def check_optional_build_ca(self, text, steps):
+        import re
+
         lines = text.splitlines()
         mount = "RUN --mount=type=secret,id=extra_ca,required=false --mount=type=tmpfs,target=/run/netops-ca \\"
         bundle = ("    if [ -s /run/secrets/extra_ca ]; then cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra_ca"
                   " > /run/netops-ca/ca.pem && export PIP_CERT=/run/netops-ca/ca.pem"
                   " SSL_CERT_FILE=/run/netops-ca/ca.pem; fi \\")
-        downloads = [index for index, line in enumerate(lines)
-                     if "apk " in line or ("pip install" in line and "--no-index" not in line)]
+        runs = re.findall(r"^RUN [^\n]*(?:(?<=\\)\n[^\n]*)*", text, re.MULTILINE)
+        downloads = [run for run in runs
+                     if re.search(r"\bapk (?:add|upgrade|fetch)\b", run)
+                     or ("pip install" in run and "--no-index" not in run)]
         self.assertEqual(len(downloads), steps)
-        for index in downloads:
-            with self.subTest(line=lines[index]):
-                self.assertEqual(lines[index - 2:index], [mount, bundle])
-                self.assertTrue(lines[index].startswith("    && "))
+        for run in downloads:
+            run_lines = run.splitlines()
+            with self.subTest(run=run_lines[0]):
+                self.assertEqual(run_lines[:2], [mount, bundle])
+                self.assertTrue(run_lines[2].startswith("    && "))
         self.assertEqual(text.count("extra_ca"), 3 * len(downloads))
         self.assertEqual(text.count("/run/netops-ca/ca.pem"), 3 * len(downloads))
         for line in lines:

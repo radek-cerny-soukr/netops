@@ -26,6 +26,10 @@ UNKNOWN = "unknown"
 STATUSES = (TESTED, UNTESTED, UNKNOWN)
 UNKNOWN_MESSAGE = "the %s version of the device could not be read; tested versions: %s."
 
+# Exact virtual-image identity for the Core ACLI evidence. Downstream operations
+# keep their own tested entries.
+FABRIC_ENGINE_CORE_BUILDS = (("5520-24T", "FEGNS3.9.3.1.0.GA"),)
+
 
 def _entry(item):
     """A tested entry is a version string or a (model, version) pair."""

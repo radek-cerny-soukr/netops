@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -12,11 +13,15 @@ gates = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gates)
 
 @pytest.fixture
-def tree(tmp_path) -> Path:
+def tree(tmp_path) -> Iterator[Path]:
     copy = tmp_path / "netops-admin"
-    shutil.copytree(ROOT / "src", copy / "src")
-    shutil.copy2(ROOT / "pyproject.toml", copy / "pyproject.toml")
-    return copy
+    copy.mkdir()
+    try:
+        shutil.copytree(ROOT / "src", copy / "src")
+        shutil.copy2(ROOT / "pyproject.toml", copy / "pyproject.toml")
+        yield copy
+    finally:
+        shutil.rmtree(copy)
 
 @pytest.mark.parametrize(("line", "fragment"), [
     ("import socket\n", "imports socket"),
@@ -129,6 +134,15 @@ def test_exos_backup_admits_only_the_pinned_sftp_download(tree):
                for error in _new_import_errors(tree, "backup_exos.py", "from netops_core import sftp"))
 
 
+def test_fabric_engine_transport_imports_stay_in_access_and_backup(tree):
+    read_startup = "from netops_core.sftp import read_fabric_engine_configuration"
+    assert _new_import_errors(tree, "backup_fabric_engine.py", read_startup) == []
+    assert _new_import_errors(tree, "fabric_engine_restore.py", read_startup)
+    assert _new_import_errors(tree, "fabric_engine_pair.py", "from netops_core import fabric_engine_ssh")
+    assert _new_import_errors(tree, "exec_fabric_engine.py", "from netops_core.fabric_engine_ssh import open_session")
+    assert _new_import_errors(tree, "profiles.py", "from importlib import import_module")
+
+
 def test_eos_backup_only_admits_the_reviewed_ssh_transport(tree):
     ssh = "from netops_core import hostkey, ssh"
     assert _new_import_errors(tree, "backup_eos.py", ssh) == []
@@ -152,6 +166,28 @@ def test_fortinet_dialog_imports_framing_only_and_config_imports_pin_validation_
     assert _new_import_errors(tree, "config.py", validation) == []
     assert any("imports scan" in error for error in _new_import_errors(
         tree, "config.py", "from netops_core.hostkey import scan"))
+
+
+def test_fortiadc_reboot_port_probe_stays_on_device_access(tree):
+    statement = "from socket import create_connection"
+    assert _new_import_errors(tree, "access.py", statement) == []
+    for module in ("cli.py", "fortiadc_maintenance.py"):
+        assert any("imports create_connection from socket" in error
+                   for error in _new_import_errors(tree, module, statement))
+
+
+def test_fortiadc_snmp_only_admits_the_reviewed_read_probe(tree):
+    module = "fortiadc_snmp.py"
+    read = "from pysnmp.hlapi.v3arch.asyncio import get_cmd"
+    assert _new_import_errors(tree, module, read) == []
+    assert _new_import_errors(tree, "access.py", read)
+    assert _new_import_errors(tree, module, "from pysnmp.hlapi.v3arch.asyncio import set_cmd")
+    assert _new_import_errors(tree, module, "import socket")
+
+
+def test_junos_aaa_admits_only_os_randomness_for_sealing(tree):
+    assert _new_import_errors(tree, "junos_aaa.py", "from os import urandom") == []
+    assert _new_import_errors(tree, "junos_aaa.py", "from os import open")
 
 
 def test_same_named_eos_backup_in_subpackage_has_no_import_exception(tree):
@@ -194,10 +230,14 @@ def test_nxos_backup_only_admits_the_reviewed_imports(tree):
 
 
 @pytest.fixture
-def component(tmp_path) -> Path:
+def component(tmp_path) -> Iterator[Path]:
     copy = tmp_path / "netops-admin"
-    shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
-    return copy
+    copy.mkdir()
+    try:
+        shutil.copytree(ROOT, copy, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+        yield copy
+    finally:
+        shutil.rmtree(copy)
 
 def test_private_material_in_a_released_file_is_reported(component):
     address = ".".join(("10", "1", "2", "3"))

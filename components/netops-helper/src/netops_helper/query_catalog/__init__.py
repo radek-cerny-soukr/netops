@@ -8,6 +8,7 @@ from typing import Mapping
 from .arista import QUERIES as ARISTA_EOS_QUERIES
 from .cisco import IOS_QUERIES, IOS_XE_QUERIES, NXOS_QUERIES
 from .extreme import QUERIES as EXTREME_EXOS_QUERIES
+from .fabric_engine import QUERIES as FABRIC_ENGINE_QUERIES
 from .fortiadc import QUERIES as FORTIADC_QUERIES
 from .fortinet import QUERIES as FORTINET_QUERIES
 from .junos import ELS_QUERIES as JUNIPER_JUNOS_ELS_QUERIES
@@ -21,6 +22,7 @@ READ_QUERIES: Mapping[str, Mapping[str, Query]] = MappingProxyType({
     "linux": LINUX_QUERIES,
     "fortinet": FORTINET_QUERIES,
     "extreme_exos": EXTREME_EXOS_QUERIES,
+    "fabric_engine": FABRIC_ENGINE_QUERIES,
     "cisco_ios": IOS_QUERIES,
     "cisco_xe": IOS_XE_QUERIES,
     "cisco_nxos": NXOS_QUERIES,

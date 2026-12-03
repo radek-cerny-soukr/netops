@@ -14,8 +14,35 @@
   "provisional": false,
   "measured": true,
   "measured_evidence": [
-    {"platform": "FortiGate-60F", "version": "7.6.8 build3744", "date": "2026-11-14", "operations": ["apply", "undo", "rollback"]},
-    {"platform": "FortiGate-80F", "version": "8.0.2 build0251", "date": "2026-11-14", "operations": ["apply", "undo", "rollback"]}
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-11-14",
+      "operations": [
+        "apply",
+        "undo",
+        "rollback"
+      ]
+    },
+    {
+      "platform": "FortiGate-80F",
+      "version": "8.0.2 build0251",
+      "date": "2026-11-14",
+      "operations": [
+        "apply",
+        "undo",
+        "rollback"
+      ]
+    },
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-12-01",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
   ],
   "key_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,78}$",
   "protected_keys": [
@@ -110,8 +137,8 @@
   "attributes": {
     "tcp-portrange": {
       "type": "text",
-      "max_length": 23,
-      "pattern": "^[0-9]{1,5}(-[0-9]{1,5})?(:[0-9]{1,5}(-[0-9]{1,5})?)?$",
+      "max_length": 383,
+      "pattern": "^[0-9]{1,5}(-[0-9]{1,5})?(:[0-9]{1,5}(-[0-9]{1,5})?)?( [0-9]{1,5}(-[0-9]{1,5})?(:[0-9]{1,5}(-[0-9]{1,5})?)?){0,15}$",
       "required_on_create": false,
       "update": true,
       "unset": true,
@@ -119,8 +146,8 @@
     },
     "udp-portrange": {
       "type": "text",
-      "max_length": 23,
-      "pattern": "^[0-9]{1,5}(-[0-9]{1,5})?(:[0-9]{1,5}(-[0-9]{1,5})?)?$",
+      "max_length": 383,
+      "pattern": "^[0-9]{1,5}(-[0-9]{1,5})?(:[0-9]{1,5}(-[0-9]{1,5})?)?( [0-9]{1,5}(-[0-9]{1,5})?(:[0-9]{1,5}(-[0-9]{1,5})?)?){0,15}$",
       "required_on_create": false,
       "update": true,
       "unset": true,
@@ -134,10 +161,48 @@
       "unset": true,
       "referenced_update": true,
       "default": ""
+    },
+    "protocol": {
+      "type": "text",
+      "default": "TCP/UDP/UDP-Lite/SCTP",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "max_length": 21,
+      "pattern": "^(TCP/UDP/UDP-Lite/SCTP|ICMP|IP)$"
+    },
+    "icmptype": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255,
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "icmpcode": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255,
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "protocol-number": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 254,
+      "default": "0",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "undo_to_default": false
     }
   },
   "fixed": {
-    "protocol": "TCP/UDP/UDP-Lite/SCTP",
     "category": "",
     "helper": "auto",
     "check-reset-range": "default",
@@ -163,5 +228,5 @@
       "uuid"
     ]
   },
-  "rollback_evidence": "Create, update (for example tcp-portrange and comment), comment unset and delete of a custom service run under the timed safeguard: the cli-script safeguard on FortiOS 7.6.x and 8.0.0, from 8.0.1 the webhook safeguard through /api/v2/cmdb/firewall.service/custom with mkey name (GET, POST, PUT, DELETE with fwgrp read-write). Undo returns each change; a deleted service is recreated with a new uuid (from 8.0.1 through the REST POST inverse). With the check account lost after change_applied the safeguard returns an update (PUT) or a create (DELETE) after trigger-datetime. A comment unset and an empty comment are equivalent; PUT with an empty comment clears it. The default protocol is TCP/UDP/UDP-Lite/SCTP; Admin reads the abbreviated show output, so proxy disable (8.0.x) and app-service-type disable (7.6.x) do not appear as configuration outside the profile. Refused before any write: the delete and a port-range change of a service referenced by a service group (FortiOS answers -23 for a referenced delete), and update and delete of the protected HTTPS."
+  "rollback_evidence": "Create, update (for example tcp-portrange and comment), comment unset and delete of a custom service run under the timed safeguard: the cli-script safeguard on FortiOS 7.6.x and 8.0.0, from 8.0.1 the webhook safeguard through /api/v2/cmdb/firewall.service/custom with mkey name (GET, POST, PUT, DELETE with fwgrp read-write). Undo returns each change; a deleted service is recreated with a new uuid (from 8.0.1 through the REST POST inverse). With the check account lost after change_applied the safeguard returns an update (PUT) or a create (DELETE) after trigger-datetime. A comment unset and an empty comment are equivalent; PUT with an empty comment clears it. The default protocol is TCP/UDP/UDP-Lite/SCTP; Admin reads the abbreviated show output, so proxy disable (8.0.x) and app-service-type disable (7.6.x) do not appear as configuration outside the profile. Refused before any write: the delete and a port-range change of a service referenced by a service group (FortiOS answers -23 for a referenced delete), and update and delete of the protected HTTPS. Protocol ICMP (icmptype, icmpcode), protocol IP (protocol-number) and more than one port range per protocol (set tcp-portrange \"80\" \"443\", each range quoted on its own; one quoted \"80 443\" keeps only 80) were applied and undone under the same cli-script safeguard on FortiOS 7.6.8; the safeguard firing (rollback) was not exercised for these shapes, so their evidence lists apply and undo only; protocol is set first and never updated (a protocol change is a delete and a create). From 8.0.1 the REST inverse of these shapes is not verified and they are refused before any write."
 }

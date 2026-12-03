@@ -1,0 +1,9 @@
+Current Boot Variables:
+  sup-1
+NXOS variable = bootflash:/nxos.9.2.1.125.bin
+Boot POAP Disabled
+
+Boot Variables on next reload:
+  sup-1
+NXOS variable = bootflash:/nxos.9.2.1.125.bin
+Boot POAP Disabled

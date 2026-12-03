@@ -1,0 +1,78 @@
+{
+  "platform": "exos",
+  "table": "tacacs-server",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^(primary|secondary)$",
+  "protected_keys": [],
+  "attributes": {
+    "server": {
+      "type": "ipv4-address",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true
+    },
+    "port": {
+      "type": "integer",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "client-ip": {
+      "type": "ipv4-address",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true
+    },
+    "vr": {
+      "type": "text",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "pattern": "^VR-(Default|Mgmt)$",
+      "max_length": 10
+    },
+    "shared-secret-ref": {
+      "type": "secret-ref",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": false,
+      "writes": "shared-secret",
+      "length": [
+        16,
+        64
+      ],
+      "alphabet": "exos-word"
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "A TACACS+ server with its shared secret from the vault entry shared-secret-ref (configure tacacs INDEX server ... and configure tacacs INDEX shared-secret S, saved encrypted). It is removed only by the undo of its create (unconfigure tacacs server INDEX). With TACACS+ enabled a change needs endpoint_impact. The check account reads show tacacs; Admin replaces the encrypted secret value it prints with <redacted-secret> right after the read and keeps only the parsed server state; new logins of the write and check accounts precede the confirmation. Changes stay in the running configuration.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

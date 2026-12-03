@@ -1,0 +1,5 @@
+IGMP Connected Group Membership for Context "default" - 2 total entries
+Type: S - Static, D - Dynamic, L - Local, T - SSM Translated
+Group Address Type Interface Uptime Expires Last Reporter
+224.0.1.39 L GigabitEthernet2/8 00:00:04 00:04:15 198.51.100.2
+224.0.1.40 L GigabitEthernet2/8 00:00:02 00:04:17 198.51.100.2

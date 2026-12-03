@@ -1,0 +1,13 @@
+Stack Topology is a Ring
+Slot Port Select Node MAC Address  Port State  Flags Speed
+---- ---- ------ ----------------- ----------- ----- -----
+*1   1    27     00:00:5e:00:53:01 Operational C-      10G
+*1   2    28     00:00:5e:00:53:01 Operational CB      10G
+ 2   1    27     00:00:5e:00:53:02 Operational CB      10G
+ 2   2    28     00:00:5e:00:53:02 Operational C-      10G
+ 3   1    15     00:00:5e:00:53:03 Operational C-      10G
+ 3   2    16     00:00:5e:00:53:03 Operational C-      10G
+ 4   1    15     00:00:5e:00:53:04 Operational C-      10G
+ 4   2    16     00:00:5e:00:53:04 Operational C-      10G
+* - Indicates this node
+Flags:  (C) Control path is active, (B) Port is Blocked

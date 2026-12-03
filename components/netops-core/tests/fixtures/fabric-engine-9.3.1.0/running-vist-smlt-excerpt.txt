@@ -1,0 +1,14 @@
+router isis
+ spbm 1 smlt-virtual-bmac 00:00:5e:00:53:11
+ spbm 1 smlt-peer-system-id 02ff.0000.0020
+ exit
+mlt 63 enable
+vlan create 3993 name "Example" type port-mstprstp 0
+vlan i-sid 3993 399333
+interface Vlan 3993
+ ip address 198.51.100.1 255.255.255.0 1
+ exit
+virtual-ist  peer-ip 198.51.100.2 vlan 3993
+interface mlt 63
+ smlt
+ exit

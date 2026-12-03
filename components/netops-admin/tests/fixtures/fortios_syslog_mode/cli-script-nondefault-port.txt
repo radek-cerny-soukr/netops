@@ -1,0 +1,39 @@
+FortiGate-60F # show system automation-action e14r2-m-a
+
+config system automation-action
+    edit "e14r2-m-a"
+        set action-type cli-script
+        set script "config log syslogd setting
+set port 5515
+end"
+        set accprofile "super_admin"
+    next
+end
+FortiGate-60F # show system automation-trigger e14r2-m-t
+
+config system automation-trigger
+    edit "e14r2-m-t"
+        set trigger-type scheduled
+        set trigger-frequency once
+        set trigger-datetime 2026-12-02 02:00:00
+    next
+end
+FortiGate-60F # get system status | grep "System time"
+
+System time: Wed Dec  2 02:01:21 2026
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set port 5515
+end
+FortiGate-60F # execute log filter category event
+
+FortiGate-60F # execute log filter field subtype system
+
+FortiGate-60F # execute log display
+
+0 logs found.
+0 logs returned.
+FortiGate-60F # 

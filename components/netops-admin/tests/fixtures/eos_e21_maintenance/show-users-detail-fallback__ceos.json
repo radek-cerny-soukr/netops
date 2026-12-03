@@ -1,0 +1,11 @@
+{
+  "vtys": {
+    "vty1": {
+      "authMethod": "local",
+      "service": "sshd",
+      "sessionStartTime": 1,
+      "state": "established",
+      "username": "sample-writer"
+    }
+  }
+}

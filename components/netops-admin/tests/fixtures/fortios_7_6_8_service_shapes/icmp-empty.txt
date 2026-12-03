@@ -1,0 +1,8 @@
+config firewall service custom
+    edit "svc-icmp-empty"
+        set uuid 4d2d82b6-edde-51f1-c250-00005e005302
+        set protocol ICMP
+        unset icmptype
+        unset icmpcode
+    next
+end

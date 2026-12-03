@@ -23,7 +23,7 @@
       "type": "text",
       "required_on_create": false,
       "update": true,
-      "unset": false,
+      "unset": true,
       "referenced_update": true,
       "max_length": 32,
       "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$"
@@ -33,10 +33,35 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Tagged or untagged port membership of an existing VLAN under the timed UPM safeguard with the inverse membership lines. The check account reads the VLAN and its ports after the change and after undo; undo restores the earlier membership and the configuration of the state before.",
+  "rollback_evidence": "Tagged or untagged port membership of an existing VLAN under the timed UPM safeguard with the inverse membership lines; a port may also be a tagged-only trunk without a native VLAN (null untagged), but never without any VLAN. The check account reads the VLAN and its ports after the change and after undo; undo restores the earlier membership and the configuration of the state before.",
   "measured": true,
   "measured_evidence": [
-    {"platform": "ExtremeXOS", "version": "33.7.1.6-patch1-11", "date": "2026-11-19", "operations": ["apply", "undo"]},
-    {"platform": "ExtremeXOS", "version": "33.6.1.14", "date": "2026-11-19", "operations": ["apply", "undo"]}
+    {
+      "platform": "ExtremeXOS",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-11-19",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    },
+    {
+      "platform": "ExtremeXOS",
+      "version": "33.6.1.14",
+      "date": "2026-11-19",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    },
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
   ]
 }

@@ -1,0 +1,13 @@
+config system snmp user
+  edit "user01"
+    set security-level authpriv
+    set auth-proto sha256
+    set auth-pwd ENC fixture-value-auth
+    set priv-pwd ENC fixture-value-priv
+config  host
+      edit 1
+        set ip 192.0.2.88/32
+      next
+    end
+  next
+end

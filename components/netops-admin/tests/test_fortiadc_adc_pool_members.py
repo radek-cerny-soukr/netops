@@ -56,9 +56,23 @@ class Wire:
         return exec_fortiadc.snapshot(self)
 
     def fortiadc_audit_read(self):
-        # U1b: the real 7.6.7 export, whose system administrator `admin` is the write account of this wire
         self.audit_reads = getattr(self, "audit_reads", 0) + 1
-        return fortiadc_audit_fixture.read(self.credential.login)
+        text = fortiadc_audit_fixture.export(self.credential.login)
+        sections = {section: "show " + section for section in (VS, RS, fortiadc_plan.POOLS)}
+        if exec_fortiadc.CERT_GROUP_QUERY in self.answers:
+            sections[fortiadc.CERT_GROUP] = exec_fortiadc.CERT_GROUP_QUERY
+        for section, query in sections.items():
+            listing = fortiadc_plan.listing(self.answers[query], query)
+            lines = text.splitlines(keepends=True)
+            start = lines.index("config " + section + "\n")
+            depth = 1
+            for end in range(start + 1, len(lines)):
+                line = lines[end].strip()
+                depth += line.startswith("config ") - (line == "end")
+                if depth == 0:
+                    break
+            text = "".join(lines[:start] + [listing + "\n"] + lines[end + 1:])
+        return fortiadc_audit_fixture.read(self.credential.login, text)
 
     def query(self, command):
         return self.answers[command]
@@ -138,6 +152,37 @@ def test_topology_new_real_server_round_trip(tmp_path, name, changes, fields, an
     wire = Wire([server_steps(RS, name, *fields), ["config " + RS, 'delete "%s"' % name, "end"]],
                 after={"show " + RS: capture(answer)})
     confirm_and_return(tmp_path, wire, request(op="create", table=RS, key=name, changes=changes), "show " + RS)
+
+
+@pytest.mark.parametrize("name, field, before_value, after_value, before_fixture, after_fixture", [
+    (TARGET, "ip", "192.0.2.11", "192.0.2.12", "real-ip", "real-ip-update"),
+    (FQDN, "fqdn", "backend.adc-pool-members.example", "replacement.example", "real-fqdn", None),
+])
+def test_existing_real_server_address_round_trip(
+    tmp_path, name, field, before_value, after_value, before_fixture, after_fixture,
+):
+    observation = "show " + RS
+    before = capture(before_fixture)
+    if after_fixture is None:
+        # Replay the measured FQDN listing with only the requested value changed.
+        after = before.replace("set fqdn " + before_value, "set fqdn " + after_value)
+        assert after != before
+        old_command = f'set fqdn "{before_value}"'
+        new_command = f'set fqdn "{after_value}"'
+    else:
+        after = capture(after_fixture)
+        old_command = f"set ip {before_value}"
+        new_command = f"set ip {after_value}"
+    wire = Wire(
+        [server_steps(RS, name, new_command), server_steps(RS, name, old_command)],
+        before={observation: before},
+        after={observation: after},
+    )
+    result = confirm_and_return(
+        tmp_path, wire, request(table=RS, key=name, changes={field: after_value}), observation,
+    )
+    assert result["predicted"]["before"][field] == before_value
+    assert result["predicted"]["after"][field] == after_value
 
 
 def test_topology_rejects_mismatched_address_type_and_refuses_deletion_while_referenced():

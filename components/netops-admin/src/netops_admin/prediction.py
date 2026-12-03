@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from netops_auditor import l1_fortios
 
-from . import engine, eos, exos, exos_acl, exos_g44, exos_services, fortios, fortios_tables, ios, junos, membership, nxos
+from . import cisco_identity, cisco_port_settings, engine, eos, exos, exos_acl, exos_g44, exos_services, fortios, fortios_tables, fortios_write_scope, ios, junos, membership, nxos
 from .profiles import find_profile
 from .request import list_items
 
@@ -46,6 +46,10 @@ def snapshot_after(text, plan):
         return schema_runtime.snapshot_after(text, plan)
     state = plan["predicted"]["after"]
     key, table = plan["key"], plan["table"]
+    if plan["platform"] in cisco_port_settings.PLATFORMS and table in cisco_port_settings.TABLES:
+        return cisco_port_settings.snapshot_after(text, plan)
+    if cisco_identity.supports(plan["platform"], table):
+        return cisco_identity.snapshot_after(text, plan)
     if plan["platform"] == "eos":
         return eos.snapshot_after(text, plan)
     if plan["platform"] == "nxos":
@@ -55,13 +59,20 @@ def snapshot_after(text, plan):
     if plan["platform"] == "junos":
         return junos.snapshot_after(text, plan)
     if plan["platform"] == "fortios":
-        snapshot = fortios.load(text, plan["firmware"])
+        vdom = plan.get("vdom")
+        snapshot = fortios.load(text, plan["firmware"], vdom=vdom)
+        header = text.splitlines()[0]
+        if vdom is not None:
+            header += "\n" + fortios_write_scope.MARKER + vdom
         tree = snapshot.root
+        if fortios.rename_plan(plan):
+            fortios.predict_rename(tree, plan["predicted"]["before"][fortios.RENAME], state[fortios.RENAME])
+            return header + "\n" + "\n".join(fortios_text(tree)) + "\n"
         registered = fortios_tables.hooks(table)
         singleton = registered is not None and registered.kind == "singleton"
         if registered is not None and registered.predict is not None:
             registered.predict(tree, plan)
-            return text.splitlines()[0] + "\n" + "\n".join(fortios_text(tree)) + "\n"
+            return header + "\n" + "\n".join(fortios_text(tree)) + "\n"
         if singleton:
             # the section of a singleton holds the attributes itself (key "-"), as rest_digest and readback; a
             # singleton the whole show omits at its defaults gets its section for the change from the defaults
@@ -105,7 +116,7 @@ def snapshot_after(text, plan):
                 tree.sub.pop(table, None)
         if "policy_order" in plan:
             section.entries = {item: section.entries[item] for item in plan["policy_order"]["after"]}
-        return text.splitlines()[0] + "\n" + "\n".join(fortios_text(tree)) + "\n"
+        return header + "\n" + "\n".join(fortios_text(tree)) + "\n"
     snapshot = exos.load(text, plan["firmware"])
     if "ports" in plan:
         snapshot.inventory = frozenset(plan["ports"])
@@ -119,8 +130,8 @@ def snapshot_after(text, plan):
         return "\n".join(membership.modular(snapshot, kept, added, module="acl")) + "\n"
     if table == "vlan" and exos.plan_kind(plan["predicted"]["before"], state) is not None:
         return exos.predicted_text(snapshot, plan, text)
-    if table in exos_services.TABLES:
-        return exos_services.prediction(snapshot, table, key, state)
+    if table in exos.SCOPED_TABLES:
+        return exos.scoped_module(table).prediction(snapshot, table, key, state)
     if table in exos_g44.TABLES:
         return exos_g44.prediction(snapshot, table, key, state, plan["predicted"]["before"])
     if table in exos.DHCP_TABLES:

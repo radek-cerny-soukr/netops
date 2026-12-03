@@ -1,0 +1,9 @@
+Session ID based cache stats:
+	Total SSL session cache lookups: 0
+	SSL session cache hit count: 0
+	SSL session cache miss count: 0
+Session reuse stats (including Ticket based reuse):
+	Total SSL session reuse lookups: 5
+	SSL session reuse success count: 5
+	SSL session reuse timeout count: 0
+	SSL Session reuse success rate: 100.00%

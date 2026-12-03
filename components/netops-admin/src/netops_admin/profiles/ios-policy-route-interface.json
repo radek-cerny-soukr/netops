@@ -1,0 +1,19 @@
+{
+  "platform": "ios",
+  "table": "policy-route-interface",
+  "versions": ["15.9(3)M12"],
+  "exact_versions": true,
+  "ops": ["create", "update", "delete"],
+  "key_pattern": "^(?:[A-Za-z][A-Za-z-]*[0-9]+(?:/[0-9]+){0,3}(?:\\.[0-9]+)?)$",
+  "protected_keys": [],
+  "table_scoped_key": true,
+  "attributes": {
+    "route-map": {"type": "text", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$", "max_length": 32, "required_on_create": true, "update": true, "unset": false, "referenced_update": true}
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco configuration safeguard and scoped inverse return the prior running state. The check account reads operational views and the running snapshot verifies the exact configured values.",
+  "measured": false
+}

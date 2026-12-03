@@ -1,0 +1,51 @@
+{
+  "platform": "exos",
+  "table": "lldp-voice",
+  "versions": [
+    "33.7.1.6"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^[1-9][0-9]{0,2}$",
+  "protected_keys": [],
+  "attributes": {
+    "vlan": {
+      "type": "text",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+      "max_length": 32
+    },
+    "dscp": {
+      "type": "integer",
+      "update": false,
+      "unset": false,
+      "referenced_update": false,
+      "required_on_create": true,
+      "minimum": 0,
+      "maximum": 63
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The LLDP-MED voice VLAN advertisement of a port (MED capabilities TLV and network policy application voice vlan V dscp D); the port must be a tagged member of V, every change needs endpoint_impact and delete sends both no-advertise forms. The check account reads show lldp ports N detailed. The timed safeguard and the undo send the inverse lines. Changes stay in the running configuration.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "X440-G2",
+      "version": "33.7.1.6-patch1-11",
+      "date": "2026-12-02",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

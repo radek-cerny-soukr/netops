@@ -1,0 +1,5 @@
+IP Multicast Routing Table for VRF "default"
+
+(*, 232.0.0.0/8), uptime: 13:01:27, pim ip
+  Incoming interface: Null (iod: 0), RPF nbr: 0.0.0.0
+  Outgoing interface list: (count: 0)

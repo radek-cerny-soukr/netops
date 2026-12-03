@@ -1,0 +1,4 @@
+software releases in /intflash/release/
+FEGNS3.9.3.1.0.GA             (Primary Release)             (Signed Release)
+Auto Commit     : enabled
+Commit Timeout  : 10 minutes

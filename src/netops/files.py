@@ -21,20 +21,22 @@ def _at(dir_fd, *names):
         return {}
     return {name: dir_fd for name in names or ("dir_fd",)}
 
-def check_regular(fd, owner=None):
+def check_regular(fd, owner=None, *, reader_group=None):
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise operation_error("file-regular")
     if owner is not None and info.st_uid != owner:
         raise operation_error("file-owner")
-    if info.st_mode & 0o077:
+    if reader_group is None and info.st_mode & 0o077:
+        raise operation_error("file-mode")
+    if reader_group is not None and (info.st_gid != reader_group or stat.S_IMODE(info.st_mode) != 0o440):
         raise operation_error("file-mode")
     return info
 
-def read_private(path, maximum=MAX_MESSAGE, owner=None, *, dir_fd=None):
+def read_private(path, maximum=MAX_MESSAGE, owner=None, *, dir_fd=None, reader_group=None):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, **_at(dir_fd))
     try:
-        before = check_regular(fd, owner)
+        before = check_regular(fd, owner, reader_group=reader_group)
         if not before.st_mode & stat.S_IRUSR:
             raise operation_error("file-mode")
         if before.st_size > maximum:
@@ -47,7 +49,7 @@ def read_private(path, maximum=MAX_MESSAGE, owner=None, *, dir_fd=None):
                 break
             chunks.append(part)
             remaining -= len(part)
-        after = check_regular(fd, owner)
+        after = check_regular(fd, owner, reader_group=reader_group)
         if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
             raise operation_error("file-changed")
         data = b"".join(chunks)
@@ -64,19 +66,23 @@ def sync_directory(path):
     finally:
         os.close(fd)
 
-def write_private(path, data, owner=None, replace=False, *, dir_fd=None):
+def write_private(path, data, owner=None, replace=False, *, dir_fd=None, reader_group=None,
+                  staging_directory=None):
     path = Path(path)
     if dir_fd is None:
-        descriptor, temporary = tempfile.mkstemp(prefix=".netops-", dir=path.parent)
+        descriptor, temporary = tempfile.mkstemp(prefix=".netops-", dir=staging_directory or path.parent)
     else:
-        if path.name != str(path):
+        if staging_directory is not None or path.name != str(path):
             raise ValueError("expected a file name in the open directory")
         temporary = ".netops-" + secrets.token_hex(16)
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC,
                              0o600, dir_fd=dir_fd)
     try:
         os.fchmod(descriptor, 0o600)
-        if owner is not None:
+        if reader_group is not None:
+            os.fchown(descriptor, owner, reader_group)
+            os.fchmod(descriptor, 0o440)
+        elif owner is not None:
             os.fchown(descriptor, owner, owner)
         view = memoryview(data)
         while view:
@@ -92,7 +98,7 @@ def write_private(path, data, owner=None, replace=False, *, dir_fd=None):
                 pass
             else:
                 try:
-                    check_regular(old, owner)
+                    check_regular(old, owner, reader_group=reader_group)
                 finally:
                     os.close(old)
             os.replace(temporary, path, **_at(dir_fd, "src_dir_fd", "dst_dir_fd"))
@@ -110,5 +116,7 @@ def write_private(path, data, owner=None, replace=False, *, dir_fd=None):
             pass
         if dir_fd is None:
             sync_directory(path.parent)
+            if staging_directory is not None:
+                sync_directory(staging_directory)
         else:
             os.fsync(dir_fd)

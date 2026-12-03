@@ -202,7 +202,7 @@ def run(runtime, adapter, access, record, plan, device, due, requested=None) -> 
         before = deadline.read(access, _state, action, port)
     except Exception as exc:
         step(runtime, record, "%s_state_unreadable" % prefix, type(exc).__name__)
-        return settle(runtime, access, record, plan, "check identity unavailable", timer_end)
+        return settle(runtime, access, record, plan, "check identity unavailable", timer_end, failure=exc)
     record["cycle"] = {"before": before}
     step(runtime, record, "%s_before" % prefix, _shown(before))
     planned = plan["cycle_state"]["link" if action == BOUNCE else "poe"]
@@ -225,16 +225,20 @@ def run(runtime, adapter, access, record, plan, device, due, requested=None) -> 
     except Exception as exc:
         step(runtime, record, "change_failed", "%s after %d lines" % (type(exc).__name__,
                                                                       getattr(exc, "accepted_lines", 0)))
-        return settle(runtime, access, record, plan, "change failed", timer_end)
+        return settle(runtime, access, record, plan, "change failed", timer_end, failure=exc)
     answered = runtime.monotonic()
+    execute.fresh_ssh_readback(access)
+    failure = None
     try:
         problems = adapter.safeguard_rearmed(access, record)
     except Exception as exc:
+        failure = exc
         problems = ["the timer after the change is unreadable (%s)" % type(exc).__name__]
     runtime.store.save(record)
     if problems:
         step(runtime, record, "safeguard_rearm_unverified", problems[0])
-        return settle(runtime, access, record, plan, "safeguard not verified after the change", timer_end)
+        return settle(runtime, access, record, plan, "safeguard not verified after the change", timer_end,
+                      failure=failure)
     step(runtime, record, "safeguard_rearmed", record["safeguard"].get("device_expiry"))
     timer_end = execute._restarted_end(adapter, device, record, sent if requested is None else requested, sent, answered)
     deadline = execute._Deadline(runtime, timer_end - runtime.monotonic(), TIME_LIMIT)
@@ -248,10 +252,10 @@ def run(runtime, adapter, access, record, plan, device, due, requested=None) -> 
     except Rejected as exc:
         cause = getattr(exc, "category", cause)
         step(runtime, record, "postcheck_failed", cause)
-        return settle(runtime, access, record, plan, cause, timer_end)
+        return settle(runtime, access, record, plan, cause, timer_end, failure=exc)
     except Exception as exc:
         step(runtime, record, "postcheck_failed", type(exc).__name__)
-        return settle(runtime, access, record, plan, "postcheck unavailable", timer_end)
+        return settle(runtime, access, record, plan, "postcheck unavailable", timer_end, failure=exc)
     if verdict["result"] != "match":
         step(runtime, record, "postcheck_failed", "%d differences" % len(verdict["differences"]))
         record["postcheck_differences"] = verdict["differences"]
@@ -267,10 +271,10 @@ def run(runtime, adapter, access, record, plan, device, due, requested=None) -> 
                                         fortios.SAFEGUARD_PREFIX + record["change_id"][:12] + "-")
     except audit_gate.Incomplete as exc:
         step(runtime, record, "audit_incomplete", exc.summary)
-        return settle(runtime, access, record, plan, "audit incomplete", timer_end)
+        return settle(runtime, access, record, plan, "audit incomplete", timer_end, failure=exc)
     except Exception as exc:
         step(runtime, record, "audit_failed", type(exc).__name__)
-        return settle(runtime, access, record, plan, "audit unavailable", timer_end)
+        return settle(runtime, access, record, plan, "audit unavailable", timer_end, failure=exc)
     if found:
         record["audit_findings"] = found
         step(runtime, record, "audit_failed", "%d new findings" % len(found))
@@ -282,7 +286,7 @@ def run(runtime, adapter, access, record, plan, device, due, requested=None) -> 
         off, met = _observe(runtime, deadline, access, action, port, lambda state: _off(action, state), OFF_WAIT_SECONDS)
     except Exception as exc:
         step(runtime, record, "check_identity_failed", type(exc).__name__)
-        return settle(runtime, access, record, plan, "check identity unavailable", timer_end)
+        return settle(runtime, access, record, plan, "check identity unavailable", timer_end, failure=exc)
     record["cycle"]["off"] = off
     if not met:
         step(runtime, record, "check_identity_failed", "not off: %s" % _shown(off))
@@ -297,7 +301,7 @@ def run(runtime, adapter, access, record, plan, device, due, requested=None) -> 
         returned = adapter.revert_now(access, record, spec)
     except Exception as exc:
         step(runtime, record, "%s_enable_failed" % prefix, type(exc).__name__)
-        return settle(runtime, access, record, plan, "change failed", timer_end)
+        return settle(runtime, access, record, plan, "change failed", timer_end, failure=exc)
     if not returned:
         step(runtime, record, "%s_enable_failed" % prefix, "the return was not proven")
         return settle(runtime, access, record, plan, "change failed", timer_end)

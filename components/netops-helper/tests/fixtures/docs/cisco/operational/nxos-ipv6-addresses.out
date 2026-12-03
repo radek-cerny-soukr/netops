@@ -1,0 +1,7 @@
+IPv6 Interface Status for VRF "default"(1)
+Interface        IPv6 Address/Link-local Address           Interface Status
+                                                           prot/link/admin
+Vlan1002         2001:db8:1::1                                 up/up/up
+                 fe80::2
+Vlan1502         2001:db8:2::2                                 up/up/up
+                 fe80::2

@@ -1,0 +1,30 @@
+{
+  "platform": "fabric_engine",
+  "table": "smlt",
+  "versions": [
+    "9.3.1.0"
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^[1-9][0-9]{0,2}$",
+  "protected_keys": [],
+  "attributes": {
+    "configured": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^(yes|no)$",
+      "max_length": 3
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Requires a pre-existing isolated MLT on both peers and an established vIST. Any static member ports must be administratively shut down on both peers.",
+  "measured": false,
+  "table_scoped_key": true
+}

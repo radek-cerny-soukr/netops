@@ -1,0 +1,17 @@
+# Fabric Engine ACLI fixtures
+
+`vm-9.3.1.json` indexes sanitized ACLI bodies by capture name. Measured on 2026-12-02 UTC, Fabric Engine 9.3.1.0, image FEGNS3.9.3.1.0.GA reporting model 5520-24T. The captures use a pinned interactive PTY. Login mode changed with `enable`. A space advanced each pager, or the recorded command used a fixed per-command filter.
+
+Device and account names, addresses, MACs, nicknames and timestamps are anonymized. The retained synthetic device names include `switch-b` and `node-1` through `node-3`. Configuration excerpts preserve framing and selected headings. The SNMP and SSH session fixtures omit sensitive row contents. Log message bodies were withheld. The account role examples are projected from the local-account view and use example names. A port without a neighbor returned an explicit zero count. The ordinary LLDP and IS-IS tables also had live virtual neighbors.
+
+`derived.json` contains documentation-derived examples with a primary source URL per capture. PoE delivery, hardware DOM and LACP membership across vIST peers have documentation-derived rows for parser testing. The 9.3.3.0 hardware test is outstanding.
+
+`fabric3-9.3.1.json` contains live ACLI captures from a three-member virtual Fabric Engine (9.3.1.0, image FEGNS3.9.3.1.0.GA) on 2026-12-02 UTC. Auto-sense formed an IS-IS triangle, with two physical links bundled into MLT512 between node-1 and node-2. The captures use pinned interactive SSH and command-local pagination suppression. Node aliases, MAC and management addresses, nicknames and execution timestamps were anonymized. IS-IS and both FIBs were read on all three nodes. LLDP verifies the two physical links in the bundle. The FIB and onboarding I-SID are live. The remote C-MAC, BGP peer, OSPF neighbor and vIST tables were empty, and LACP on the bundle was down.
+
+A read-only recapture on Fabric Engine 9.3.1.0 on 2026-12-02 confirmed the multicast FIB column alignment and the BGP summary with local AS 0, decision state Idle and zero neighbors. The anonymized multicast hostnames are space-padded to preserve the measured outgoing, incoming and area columns. The overflow, shifted-column, reordered BGP and malformed FDB regressions derive their inputs from these measured captures.
+
+`fabric3-services-9.3.1.json` contains live ACLI captures from a three-member virtual Fabric Engine 9.3.1.0 (FEGNS3.9.3.1.0.GA) on 2026-12-02 UTC. Test VLAN 3991 and I-SID 399101 carry data on the SPBM fabric. The C-VLAN FDB records learned C-MACs with their B-MACs and egress interfaces. The before, during and after captures show IS-IS, unicast FIB, Ethernet state and bidirectional IPv4 probes while the two links on node-1 forming MLT512 were disabled and restored. The after capture shows restored MLT512 adjacency while the unicast FIB still selected the alternate path on both peers. The recovered capture shows MLT512 selected again after the two physical links were brought back sequentially. Node names, MAC addresses, nicknames and execution timestamps are anonymized.
+
+The routing capture in the same file uses the test VLAN as a point of attachment for the two peers. Both BGP and OSPF converged and installed independent host routes advertised from loopback interfaces. BGP and OSPF router IDs are anonymized.
+
+The active vIST captures record both peers at Up and MLT 63 with LOC & REM. The empty SMLT had administrative mode smlt, current mode norm, and no LACP partner. MLT512 remained from Auto-sense.

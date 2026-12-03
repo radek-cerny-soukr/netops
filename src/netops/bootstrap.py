@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 from .files import PENDING_UPGRADE, RUNTIME, STATE, TARGET_LOCK_GID, TARGET_LOCK_ROLES, UIDS
+from .auditor_delegation import CONFIG_NAME as AUDITOR_GRANTS, migrate as migrate_auditor_grants
 from .launcher import stop_requested
 
 LIBC = ctypes.CDLL(None, use_errno=True)
@@ -69,7 +70,7 @@ def prepare():
     state_info = STATE.lstat()
     if not stat.S_ISDIR(state_info.st_mode):
         raise ValueError("State must be a real directory")
-    if any(item.name not in UIDS for item in STATE.iterdir()):
+    if any(item.name not in UIDS and item.name != AUDITOR_GRANTS for item in STATE.iterdir()):
         raise ValueError("State contains data outside the NetOps 1.x layout; 0.x volumes are not migrated or modified")
     for top in (STATE, RUNTIME):
         info = top.lstat()
@@ -128,6 +129,7 @@ def serve():
             upgraded_from = pending["from"]
             upgrade_resumed = True
             sys.stderr.write("netops: the converting first start from " + upgraded_from + " stopped before its audit record; this start records the upgrade\n")
+    migrate_auditor_grants(STATE)
     roles = ["helper", "auditor"] + (["admin"] if settings["admin_enabled"] else [])
     children = []
     try:

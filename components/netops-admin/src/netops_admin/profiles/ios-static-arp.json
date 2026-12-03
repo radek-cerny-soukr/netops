@@ -1,0 +1,34 @@
+{
+  "platform": "ios",
+  "table": "static-arp",
+  "versions": [
+    "15.9(3)M12",
+    "15.2(20200924:215240)"
+  ],
+  "exact_versions": true,
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[0-9.]{7,15}$",
+  "table_scoped_key": true,
+  "protected_keys": [],
+  "attributes": {
+    "mac": {
+      "type": "text",
+      "required_on_create": true,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^[0-9a-f]{4}(?:\\.[0-9a-f]{4}){2}$",
+      "max_length": 14
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The Cisco configuration safeguard and scoped inverse restore the prior running configuration. The write snapshot and check account verify the change.",
+  "measured": false
+}

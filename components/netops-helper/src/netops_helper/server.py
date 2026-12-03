@@ -20,7 +20,7 @@ from fastmcp.dependencies import CurrentContext
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from . import __version__, progress, registry
+from . import __version__, progress, registry, snmp_table
 from .auth import TargetAuth
 from .engine import (
     dns_probe as engine_dns_probe,
@@ -28,6 +28,7 @@ from .engine import (
     icmp_probe as engine_icmp_probe,
     sftp_stat as engine_sftp_stat,
     snmp_get as engine_snmp_get,
+    snmp_walk as engine_snmp_walk,
     ssh_read as engine_ssh_read,
     switch_read as engine_switch_read,
     locate_endpoint as engine_locate_endpoint,
@@ -52,6 +53,7 @@ from .engine import (
     triage_slb as engine_triage_slb,
 )
 from .read_policy import public_query_catalog, public_query_metadata, normalize_platform
+from .tables import BINDINGS as SWITCH_TABLE_BINDINGS
 from .tables import FIELDS as SWITCH_TABLE_FIELDS
 from .overview import model as overview
 
@@ -60,7 +62,7 @@ PageOffset = Annotated[int, Field(strict=True, ge=0, le=8_000_000)]
 PageBytes = Annotated[int, Field(strict=True, ge=1_000, le=48_000)]
 RecordLimit = Annotated[int, Field(strict=True, ge=1, le=500)]
 RogueSignal = Annotated[int, Field(strict=True, ge=-150, le=0)]
-SwitchTable = Literal[tuple(SWITCH_TABLE_FIELDS)]
+SwitchTable = Literal[tuple(dict.fromkeys((*SWITCH_TABLE_FIELDS, *SWITCH_TABLE_BINDINGS["fabric_engine"])))]
 # Same token rule as page_metadata.BASELINE_PATTERN; the bound is max_length, not a counted repetition.
 CounterBaseline = Annotated[str, Field(pattern=r"^nb1\.[A-Za-z0-9_-]{8,}$", max_length=32_004)]
 CounterSummary = Literal["counts", "changes"]
@@ -565,7 +567,15 @@ def fortios_diagnostics(
     diagnostic_names DNS name as address; source_address alone (no ports or protocol) sets an IPv4 source
     address of the FortiGate, for example a WAN address, instead of the automatic source.
 
-    For FortiADC traceroute pass timeout=60: the default 10 seconds may return only the traceroute header.
+    FortiOS speedtest sends one three-second TCP iperf3 stream at a 1 Mbit/s target rate to an enrolled
+    IPv4 server and destination_port. Provide an enrolled WAN interface and its enrolled source_address.
+    Timeout is 5-10 seconds and count stays 3.
+
+    FortiADC ping and traceroute take an enrolled IPv4 destination. In ping, interface supplies its primary
+    IPv4 address as the source. In traceroute, interface binds the outgoing device with -i. An optional
+    enrolled source_address must be a configured primary IPv4 address, on the given interface when both
+    are supplied. Empty interface without source_address uses automatic source selection.
+    For FortiADC traceroute, timeout is 1–60 seconds. A deadline can return a partial trace.
     FortiADC nslookup defaults to 10 seconds to allow a cold DNS cache lookup.
     For FortiADC health_check_verify pass timeout of about 5*count+5 seconds (1-60); count 2 took about 7 seconds.
     FortiADC log recipes are system_event_logs, waf_attack_logs, health_check_event_logs, admin_event_logs,
@@ -580,6 +590,11 @@ def fortios_diagnostics(
     ntp_status reads configured servers, system time and runtime synchronization via diagnose system ntp;
     FortiADC ntp_status defaults to a 60-second timeout because the clock status can take longer than ten seconds.
     offset_ms remains null when its grammar has not been verified. Incomplete runtime output gives sync_status unknown.
+    FortiADC admin_sessions takes empty address/interface and no filters. It reports authenticated
+    administrator SSH sessions with terminals or notty exec channels. The Helper marks its own terminal
+    with self=true when it can identify a unique running terminal for its login. preauth_count counts
+    unauthenticated SSH processes. A profile without diagnose reports permission_denied
+    with reason diagnose_not_permitted.
     FortiADC packet_capture captures packet headers (no payload) on one enrolled interface for count packets or
     until timeout: address is one enrolled IPv4 host (client, virtual server or backend), source_address an
     optional second enrolled host (client with virtual server, or the appliance with a backend) and
@@ -678,7 +693,7 @@ def firewall_policy_hits(target: str, unused_only: bool = False, limit: RecordLi
 @mcp.tool
 @_refusals
 def fortiswitch_overview(target: str, auth_context: str = "") -> dict[str, Any]:
-    """List the FortiSwitch units managed through FortiLink in the root VDOM (serial, connection status and state, IP, version, join time, uptime, health) with an enrolled RO API token; no serial is needed. When the health read fails, connection data is returned with health_missing."""
+    """List the FortiSwitch units managed through FortiLink in the root VDOM (serial, connection status and state, IP, version, join time, uptime, health, board temperature sensors) with an enrolled RO API token; no serial is needed. When the health read fails, connection data is returned with health_missing."""
     return engine_fortiswitch_overview(_auth(target, auth_context))
 
 
@@ -717,6 +732,19 @@ async def snmp_get(
 
 @mcp.tool
 @_refusals
+async def snmp_walk(
+    target: str,
+    subtree: Annotated[str, Field(strict=True, min_length=13, max_length=200)],
+    port: Annotated[int, Field(strict=True, ge=1, le=65535)] = 161,
+    max_rows: Annotated[int, Field(strict=True, ge=1, le=snmp_table.MAX_ROWS)] = snmp_table.DEFAULT_ROWS,
+    auth_context: str = "",
+) -> dict[str, Any]:
+    """Read IF-MIB ifTable, ifXTable or LLDP-MIB lldpRemTable (or a numeric subtree) using SNMPv3 authPriv GETBULK."""
+    return await engine_snmp_walk(_auth(target, auth_context), subtree, port, max_rows)
+
+
+@mcp.tool
+@_refusals
 async def sftp_stat(target: str, remote_path: str, auth_context: str = "") -> dict[str, Any]:
     """Return SFTP file metadata under a configured read root."""
     return await engine_sftp_stat(_auth(target, auth_context), remote_path)
@@ -749,6 +777,8 @@ def config_read(target: str, platform: str, section: str, include_all: bool = Fa
                 redaction_context: list[str] | None = None, approve_baseline: bool = False) -> dict[str, Any]:
     """Read opted-in redacted configuration. Full mode reports visibility limits.
 
+    On Cisco, use section="interface", "interface NAME", "vlan" or "vlan ID" with full redaction
+    and include_all=False. NX-OS can include defaults for a named Ethernet interface.
     Unleashed accepts section="all", include_all=True, redaction="full" for allowlisted show config snapshots.
     FortiOS can return recent comparable snapshot IDs. For FortiADC, full captures with defaults can return
     encrypted history IDs when configured. Approve an unfiltered snapshot with its content_sha256 to persist

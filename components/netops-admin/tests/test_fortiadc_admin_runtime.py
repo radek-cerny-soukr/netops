@@ -193,7 +193,7 @@ def test_preview_changes_nothing_and_names_the_return_mechanism(tmp_path):
     assert result["return_mechanism"] == exec_fortiadc.RETURN_MECHANISM
     # the eight rules ran on the export read before the change; only the inherent factory gap stays
     assert result["audit_unevaluated"] == {"fortiadc.tls.factory-certificate": "factory-provenance-unproven"}
-    assert result["audit_findings_before"] == 2 and device.audit_reads == 1
+    assert result["audit_findings_before"] == 3 and device.audit_reads == 1
     assert any("healthy enabled member" in check for check in result["prechecks"])
     assert len(result["plan_sha256"]) == 64
     assert device.applied_blocks == [] and runtime.store.records() == []
@@ -209,7 +209,7 @@ def test_apply_with_the_previewed_hash_is_confirmed_journaled_and_audited(tmp_pa
     assert device.pools["pool-a"][1]["status"] == "disable"
     assert steps(record)[:3] == ["foreign_sessions_unreadable", "compensation_armed", "change_start"]
     assert steps(record)[-3:] == ["audit_passed", "check_identity_passed", "confirm_start"]
-    assert record["steps"][-3]["detail"] == ("8 rules, 2 findings before, none new; 1 not evaluated before and"
+    assert record["steps"][-3]["detail"] == ("8 rules, 3 findings before, none new; 1 not evaluated before and"
                                              " after: factory-provenance-unproven")
     assert record["safeguard"]["fire_at"] == "none" and record["safeguard"]["name"].startswith("compensation-")
     assert device.check_queries[-1] == "show load-balance pool pool-a"
@@ -270,6 +270,22 @@ def test_undo_of_an_add_removes_the_member(tmp_path):
         "real-server": "rs-new", "pool-member-service-port": 8080, "status": "disable"}))
     assert execute.undo(runtime, add["change_id"], "not needed")["result"] == "confirmed"
     assert device.pools == before
+
+
+def test_undo_of_a_staged_member_can_empty_an_unused_pool(tmp_path):
+    device = FakeADC()
+    device.pools["empty-pool"] = {}
+    runtime = make_runtime(tmp_path, device)
+    add = approved_apply(runtime, "adc", request(op="create", key="empty-pool:1", changes={
+        "real-server": "rs-new", "status": "disable"}))
+    assert add["result"] == "confirmed"
+    device.virtual_servers["vs-new"] = {"load-balance-pool": "empty-pool", "status": "disable"}
+    preview = execute.preview_undo(runtime, add["change_id"], "return staged pool")
+    assert preview["result"] == "rejected"
+    assert len(device.applied_blocks) == 1
+    del device.virtual_servers["vs-new"]
+    assert execute.undo(runtime, add["change_id"], "return staged pool")["result"] == "confirmed"
+    assert device.pools["empty-pool"] == {}
 
 
 def test_undo_of_a_remove_recreates_the_member_with_its_settings(tmp_path):
@@ -492,13 +508,20 @@ def test_doctor_reads_identity_rights_and_enrollment(tmp_path):
     assert found["check account"]["detail"] == "reads system status hostname"
     # doctor evaluates the eight rules on the export of the write account
     assert found["audit policy"]["status"] == readiness.OK
-    assert found["audit policy"]["detail"] == ("2 findings on the current configuration; 1 not evaluated before and"
+    assert found["audit policy"]["detail"] == ("3 findings on the current configuration; 1 not evaluated before and"
                                                " after: factory-provenance-unproven")
     assert device.audit_reads == 1
     assert report["firmware"] == "7.6.7 build0676"
     assert report["operations"] == {TABLE: "create update delete",
                                     fortiadc_plan.REAL_SERVERS: "create update",
-                                    fortiadc_plan.VIRTUAL_SERVERS: "update"}
+                                    fortiadc_plan.VIRTUAL_SERVERS: "update",
+                                    "system health-check": "create update",
+                                    "load-balance pool": "create update",
+                                    "load-balance virtual-server/rollout": "create update",
+                                    "system interface": "update", "router static": "create delete",
+                                    "system dns": "update", "system time ntp": "update",
+                                    "log setting global_remote": "create update", "system snmp user": "update",
+                                    "system snmp user/lifecycle": "create delete"}
     assert device.applied_blocks == []
 
 

@@ -15,6 +15,7 @@ import hashlib
 import ipaddress
 import re
 
+from netops_admin import cisco_identity, cisco_port_settings, cisco_routing
 from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
                                  SnapshotRejected)
 from netops_admin.ios import vlan_numbers, vlan_text
@@ -278,6 +279,13 @@ class Snapshot:
         """The configuration without the volatile header, the planned lines of the interface and the scheduler job
         and schedule of the own safeguard (they exist while the operation runs and are removed afterwards)."""
         own = safeguard_label(safeguard_id) if safeguard_id else None
+        if cisco_routing.registered("nxos", table):
+            skip = tuple(block.header for block in self.scheduler.get(own, ()))
+            return cisco_routing.digest("nxos", self, table, key, skip)
+        if cisco_identity.supports(PLATFORM, table):
+            return cisco_identity.rest_digest(PLATFORM, self, table, key, VOLATILE_HEADER, safeguard=own)
+        if table in cisco_port_settings.TABLES:
+            return cisco_port_settings.rest_digest(PLATFORM, self, table, key, VOLATILE_HEADER, safeguard=own)
         if table in SERVICE_TABLES:
             return hashlib.sha256("\n".join(_service_rest_lines(self, table, key, own)).encode()).hexdigest()
         if table in STATE_TABLES:
@@ -848,6 +856,8 @@ def prechecks(snapshot, profile, op: str, key: str, after) -> list:
 def snapshot_after(text: str, plan) -> str:
     """The running configuration with the planned state of the interface lines (for the audit prediction)."""
     key, table, state = plan["key"], plan["table"], plan["predicted"]["after"] or {}
+    if cisco_routing.registered(plan["platform"], table):
+        return cisco_routing.snapshot_after(load(text, plan["firmware"]), plan)
     if table in LINK_TABLES:
         snapshot = load(text, plan["firmware"])
         lines = [line for line in snapshot.lines if line.startswith(VOLATILE_HEADER)]

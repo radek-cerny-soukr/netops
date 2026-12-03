@@ -1,0 +1,7 @@
+config terminal
+# VLAN CONFIGURATION
+vlan create 3999 name "test-vlan" type port-mstprstp 0
+interface gigabitethernet 1/1
+ no shutdown
+exit
+end

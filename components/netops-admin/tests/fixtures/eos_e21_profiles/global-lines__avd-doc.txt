@@ -1,0 +1,4 @@
+snmp-server user netops-trap NETOPS-TRAP v3 localized 00000000000000000000 auth sha <REDIGOVANO> priv aes <REDIGOVANO>
+snmp-server host 192.0.2.61 version 3 priv netops-trap
+vrf instance BLUE
+   description lab blue

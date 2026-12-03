@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import socket
 from unittest.mock import Mock
 import pty
 import sys
@@ -11,7 +12,7 @@ import time
 
 import pytest
 
-from netops_core import session as session_module
+from netops_core import session as session_module, ssh
 from netops_core.legacy_ssh import LegacySshError
 from netops_core.session import TTY_OPTION, Session, SessionError, argv
 from netops_core.ssh import CONFIG_FILE, OPTIONS, PASSWORD_OPTIONS
@@ -169,6 +170,32 @@ def test_a_legacy_profile_reaches_the_session_behind_the_base_options():
         handle.close()
 
 
+def test_terminal_session_can_reuse_a_pinned_command_connection():
+    spawn = PtySpawn()
+    credential = key_credential()
+    with ssh.command_session() as control, socket.socket(socket.AF_UNIX) as server:
+        control.options(HOST, PORT, LOGIN, HOST_KEY_LINE, None, credential)
+        server.bind(str(control.socket))
+        try:
+            with session(spawn, credential, session=control):
+                line = spawn.argv()
+                assert line[1:3] == ["-S", str(control.socket)]
+                assert TTY_OPTION in line
+                assert line.index("ProxyCommand=/bin/false") < line.index("ProxyCommand=none")
+        finally:
+            control.socket.unlink()
+
+
+def test_terminal_session_refuses_a_lost_command_connection_before_spawning():
+    spawn = PtySpawn()
+    credential = key_credential()
+    with ssh.command_session() as control:
+        control.options(HOST, PORT, LOGIN, HOST_KEY_LINE, None, credential)
+        with pytest.raises(SessionError, match="SSH command session closed"):
+            session(spawn, credential, session=control)
+    assert spawn.calls == []
+
+
 def test_a_profile_that_is_not_written_down_is_refused_before_anything_starts():
     spawn = PtySpawn()
     with pytest.raises(LegacySshError) as caught:
@@ -241,6 +268,7 @@ def test_a_timeout_names_the_patterns_and_the_bytes_but_never_the_content():
     try:
         with pytest.raises(SessionError) as caught:
             handle.expect(["never-shows", "also-never-shows"], 1.5)
+        assert caught.value.code == "timeout"
         said = str(caught.value)
         assert "2 awaited pattern(s)" in said
         assert "byte(s) seen" in said
@@ -258,6 +286,7 @@ def test_a_session_that_ends_without_the_pattern_says_so_without_the_content():
     try:
         with pytest.raises(SessionError) as caught:
             handle.expect(["never-shows"], 10)
+        assert caught.value.code == "disconnected"
         assert "ended before any of the 1 awaited pattern(s)" in str(caught.value)
         assert NOISE not in str(caught.value)
         assert caught.value.transcript_bytes >= 0
@@ -523,6 +552,18 @@ def test_terminal_interrupt_rejects_a_closed_session():
     terminal.host=HOST
     with pytest.raises(SessionError):
         terminal.interrupt()
+
+
+def test_terminal_eof_reports_a_short_write(monkeypatch):
+    terminal = Session.__new__(Session)
+    terminal.host, terminal._fd, terminal._closed = HOST, 37, False
+    proxy = Mock(wraps=os)
+    proxy.write.return_value = 0
+    monkeypatch.setattr(session_module, "os", proxy)
+    with pytest.raises(SessionError, match="terminal EOF could not be sent"):
+        terminal.end_input()
+    proxy.write.assert_called_once_with(37, b"\x04")
+
 
 def test_send_completes_positive_partial_writes(monkeypatch):
     connection = Session.__new__(Session)

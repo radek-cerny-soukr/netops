@@ -1,0 +1,31 @@
+{
+  "platform": "eos",
+  "table": "management-aaa",
+  "measured": false,
+  "versions": [
+    "4.36.1F"
+  ],
+  "ops": [
+    "update"
+  ],
+  "table_scoped_key": true,
+  "key_pattern": "^default$",
+  "protected_keys": [],
+  "attributes": {
+    "login-method": {
+      "type": "text",
+      "max_length": 56,
+      "pattern": "^(?:local|group (?:[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|tacacs\\+) local)$",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The timed session restores the previous login order before confirmation. Both enrolled logins are verified, including use of the requested remote group.",
+  "implicit_keys": true
+}

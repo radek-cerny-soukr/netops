@@ -426,7 +426,7 @@ def test_check_account_that_cannot_answer_is_unreadable_not_ok(tmp_path):
 
 def test_srx_tables_are_listed_by_the_doctor_and_reason_codes_are_declared():
     assert set(junos_srx.TABLES) == {"security-zone", "address-book-address", "address-book-set", "security-policy",
-                                     "nat-source-rule", "nat-destination-pool", "nat-destination-rule"}
+                                     "nat-source-rule", "nat-destination-pool", "nat-destination-rule", "ipsec-vpn"}
     assert exec_junos.exec_junos_srx.capability is not None
 
 

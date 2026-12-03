@@ -1,0 +1,9 @@
+{
+  "accounts": "6bcd9f976376b3b73e4887ccdc552b172fe84b734f61a92e7707070759c7752a",
+  "certificate": {
+    "binding": "2ba7004d9cbc605416773ad0dc7b63bb3bd962dd83d4b28f138d0ba55f8e25bc",
+    "change_id": "00000000000000000000000000000000",
+    "firmware": "4.36.1F",
+    "protocol": "netops-enrollment/1"
+  }
+}

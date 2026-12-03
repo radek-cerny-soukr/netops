@@ -96,6 +96,26 @@ class FakeADC(FakeFortiADC):
                         # a new member without a cookie gets rsN (measured 7.6.7 build0676, verification)
                         member.setdefault("pool_member_cookie", "rs%d" % number)
 
+    def audit_export(self):
+        from fortiadc_audit_fixture import _insert
+
+        text = super().audit_export()
+        pools = []
+        for name, members in self.pools.items():
+            lines = self._pool_lines(name, members)
+            lines[1:1] = ["        set health-check-ctrl enable", "        set health-check-list LB_HLTHCK_HTTP"]
+            pools.extend(lines)
+        real = [f'edit "{name}"\n    set ip 192.0.2.1\nnext' for name in self.real_servers]
+        virtual = []
+        for name, attributes in self.virtual_servers.items():
+            virtual.extend([f'edit "{name}"', *("    set %s %s" % item for item in attributes.items()), "next"])
+        for section, rows in (("load-balance pool", pools), ("load-balance real-server", real),
+                              ("load-balance virtual-server", virtual)):
+            if "config " + section + "\n" in text:
+                # The measured audit export also contains other objects and rule inputs.
+                text = _insert(text, section, "\n".join(rows) + "\n")
+        return text.replace("    set hostname FortiADC-KVM\n", f"    set hostname {self.hostname}\n", 1)
+
     def check_query(self, command):
         self.check_queries.append(command)
         if VS_STAT.fullmatch(command):

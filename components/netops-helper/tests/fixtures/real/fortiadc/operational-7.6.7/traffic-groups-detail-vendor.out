@@ -1,0 +1,11 @@
+Traffic group: default
+Current device node: 0
+Next device node: 1
+Preempt: no
+Floating IP addresses: vlan101 192.0.2.110
+
+Traffic group: example
+Current device node: 0
+Next device node: 1
+Preempt: yes
+Floating IP addresses: port5 198.51.100.76

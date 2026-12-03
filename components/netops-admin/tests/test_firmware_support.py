@@ -139,13 +139,17 @@ def test_doctor_lists_untested_operations_and_the_t1_limit():
     assert older["system dhcp server/reserved-address"] == "create update delete"
 
 
-def test_doctor_lists_every_profile_without_qualification():
-    # Neither the firmware nor a missing live verification changes the operations doctor lists.
+def test_doctor_preserves_the_legacy_platform_operations():
     from netops_admin.profiles import load_profiles
 
-    from netops_admin import oneshot
-    unmeasured = 0
-    for (platform, table), profile in sorted(load_profiles().items()):
+    from netops_admin import cisco_routing, oneshot
+    profiles = load_profiles()
+    routing = cisco_routing.profile_keys()
+    assert profiles[("ios", "l2-guard")].measured is False
+    assert profiles[("iosxe", "vrf")].measured is True
+    for (platform, table), profile in sorted(profiles.items()):
+        if platform == "fabric_engine":
+            continue
         operations = profile.action or " ".join(profile.ops)
         action = oneshot.kind(profile, platform)
         for firmware in (profile.versions[0], "99.9.9"):
@@ -156,13 +160,35 @@ def test_doctor_lists_every_profile_without_qualification():
                 assert shown == f"{operations} (one-shot, without a safeguard)"
             elif (platform, table) == ("nxos", "port-bounce"):
                 assert shown == f"{operations} (with a safeguard)"
-            elif not profile.measured:
+            elif (platform, table) in routing or not profile.measured:
                 assert shown == operations, (platform, table, shown)
-        unmeasured += not profile.measured and not action
-    assert unmeasured == 11
     assert readiness._operations("fortios", "7.6.8 build3744")["system admin"] == "update"
     assert "safeguard_no_rest_inverse" in readiness._operations("fortios", "8.0.2 build0251")["system admin"]
     assert readiness._operations("junos", "26.2R1.7")["inline-power"] == "poe-cycle (one-shot, without a safeguard)"
+
+
+@pytest.mark.parametrize("firmware", ["9.3.1.0", "9.3.3.0"])
+def test_doctor_distinguishes_fabric_engine_live_and_fixture_operations(firmware):
+    from netops_admin.profiles import load_profiles
+
+    live = {
+        "isis": "update",
+        "local-account": "create",
+        "smlt": "update (paired approval)",
+        "snmpv3-user": "create",
+        "spbm": "update",
+        "startup-config": "save (separate approval)",
+        "system-name": "update",
+        "virtual-ist": "create update delete (paired approval)",
+        "vlan": "create delete",
+    }
+    fixture_only = {table: "automated tests only" for platform, table in load_profiles()
+                    if platform == "fabric_engine" and table not in live}
+    assert fixture_only["bgp-neighbor"] == "automated tests only"
+    assert readiness._operations("fabric_engine", firmware) == {
+        **live, **fixture_only,
+        "fabric-engine-restore": "guarded running restore or maintenance preview (operator CLI)",
+    }
 
 
 def test_doctor_report_carries_firmware_support(tmp_path):

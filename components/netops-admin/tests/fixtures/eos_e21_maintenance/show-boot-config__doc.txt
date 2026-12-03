@@ -1,0 +1,4 @@
+Software image: flash:/EOS-4.32.2F.swi
+Console speed: (not set)
+Aboot password (encrypted): (not set)
+Memory test iterations: (not set)

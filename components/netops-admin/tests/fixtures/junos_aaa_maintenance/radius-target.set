@@ -1,0 +1,3 @@
+set system radius-server 192.0.2.41 secret [REDACTED]
+set system radius-server 192.0.2.41 timeout 1
+set system radius-server 192.0.2.41 retry 1

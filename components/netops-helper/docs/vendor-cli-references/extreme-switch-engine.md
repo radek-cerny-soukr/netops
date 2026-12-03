@@ -73,6 +73,9 @@ The fixed `no-refresh` token requests a one-shot display. It is part of the revi
 | `stp_detail` | `show stpd detail` | none | high-volume | E-STPD |
 | `stacking` | `show stacking` | none | normal | E-INDEX |
 | `stacking_support` | `show stacking-support` | none | normal | E-INDEX |
+| `stacking_detail` | `show stacking detail` | none | high-volume | E-STACK-GUIDE |
+| `stacking_ports` | `show stacking stack-ports` | none | normal | E-STACK-GUIDE |
+| `stack_slot_detail` | `show slot detail` | none | high-volume | E-STACK-SLOT |
 | `inline_power` | `show inline-power` | none | normal | E-INDEX |
 | `inline_power_port` | `show inline-power info ports {interface}` | `interfaces.extreme_physical_port` | normal | E-INDEX |
 | `access_list_counters` | `show access-list counter` | none | high-volume | E-INDEX |
@@ -153,7 +156,7 @@ The ExtremeXOS 33.7.1 read profile uses exact documented grammar for stacking, s
 
 Measured refusals from the same session, recorded as facts rather than candidates:
 
-- `show stacking configuration` is answered with `%% Unrecognized command` on 33.7.1; only `show stacking` and `show stacking-support` exist there.
+- `show stacking configuration` returned `%% Unrecognized command` in the earlier 33.7.1 session.
 - `show accounts` is refused for a user-level account. That is a property of the read-only boundary, not of the catalogue, and the command stays out.
 - `show ip-security dhcp-snooping entries` is answered with `%% Incomplete command`; the binding database can only be asked for one VLAN, and Phase 1 has no VLAN inventory type.
 - `show log configuration` was first left out as configuration and log content. NetOps 1.0.7 adds it and the two fixed buffer templates (see below), and NetOps 1.0.12 adds `log_history`, one fixed template whose source (`memory-buffer` or `nvram`), severity and time window are validated literals; `show log` with `match`, `events` or any other variant stays refused by the show-family policy.
@@ -191,7 +194,6 @@ The ExtremeXOS 33.6.1.14 virtual-image profile differs from the 33.7.1 hardware 
 No command in this section is callable. It records useful gaps that need exact 33.7.1 syntax review plus live read-only AAA and wire testing before a future whitelist change.
 
 - VLAN tags, lists and broad selectors remain excluded. The separately documented `vlan_details` addition accepts only an enrolled VLAN name; fixed slot-free `vlan_detail` reads all VLANs without accepting a selector.
-- The stack summaries `show stacking` and `show stacking-support` are accepted since they were measured; the rest of the stack, fabric, and chassis detail stays deferred because command availability and output differ by model and deployment mode, and `show stacking configuration` does not exist on 33.7.1.
 - Broader DHCP-snooping queries remain excluded; `dhcp_snooping_entries` below is limited to one enrolled VLAN name.
 - Additional dynamic-routing detail is deferred until each protocol command has a bounded summary form, feature/license constraints, and read-only behavior verified on supported hardware.
 - Any command that enters a refresh loop, prompts interactively, or requires a session-wide display setting remains deferred even if its visible output is operational.
@@ -234,6 +236,8 @@ All links are first-party Extreme Networks Switch Engine command-reference pages
 | E-LLDP | Switch Engine v33.7.1 Command References: `show lldp neighbors` | `lldp_neighbors`, `lldp_interface`, `lldp_interface_details` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_lldp_neighbors.shtml |
 | E-VLAN | Switch Engine v33.7.1 Command References: `show vlan` | `vlan_summary`, `vlan_details`, `vlan_detail` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_vlan.shtml |
 | E-LACP | Switch Engine v33.7.1 Command References: `show lacp` | `lacp` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_lacp.shtml |
+| E-STACK-GUIDE | Switch Engine 33.7.1 User Guide, stack verification | `stacking_detail`, `stacking_ports` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20User%20Guide/content/documents/Switch_Operating_Systems/Switch_Engine/User_Guide/verifying_the_configuration.shtml |
+| E-STACK-SLOT | ExtremeXOS 32.7.1 Command Reference, slot output | `stack_slot_detail` | https://documentation.extremenetworks.com/exos_commands_32.7.1/GUID-DFA267A2-C724-4E67-B4B2-78A41D75020E.shtml |
 | E-STPD | Switch Engine v33.7.1 command set, Common EXOS/Switch Engine reference: `show stpd` | `stp_summary`, `stp_detail` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Common_EXOS_Switch_Engine/33.4.1/show_stpd.shtml |
 
 ## Scoped diagnostic queries
@@ -305,3 +309,21 @@ The slot-free `vlan_detail` (`show vlan detail`) follow-up was captured read-onl
 - [E-SWITCH-ROUTING-PING](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/ping.shtml)
 - [E-SWITCH-ROUTING-TRACE](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/traceroute.shtml)
 - [E-SWITCH-ROUTING-VRRP](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_vrrp.shtml)
+
+## SummitStack detail reads
+
+- The fixed `stacking_detail` and `stacking_ports` commands are documented in the
+  [Switch Engine 33.7.1 stack verification guide](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20User%20Guide/content/documents/Switch_Operating_Systems/Switch_Engine/User_Guide/verifying_the_configuration.shtml).
+- The fixed `stack_slot_detail` syntax is documented in
+  [Troubleshooting a Stack for Switch Engine 33.7.1](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20User%20Guide/content/documents/Switch_Operating_Systems/Switch_Engine/User_Guide/troubleshooting_a_stack.shtml).
+  The parser replays the output layout from the
+  [ExtremeXOS slot detail reference](https://documentation.extremenetworks.com/exos_commands_32.7.1/GUID-DFA267A2-C724-4E67-B4B2-78A41D75020E.shtml).
+
+The stack summaries `show stacking` and `show stacking-support` have separate
+live evidence on the cited platforms. The detail queries have fixture coverage.
+Physical verification is pending.
+On a standalone EXOS-VM 33.6.1.14 (live, 2026-12-02) `show stacking stack-ports`
+prints `Method is not implemented on this platform.` with exit status 250 and
+returns `unsupported`. `show slot detail` is not recognized and returns
+`unsupported`. `show stacking detail` ends with exit status 250 and no output,
+which Helper reports as a failed read without records.

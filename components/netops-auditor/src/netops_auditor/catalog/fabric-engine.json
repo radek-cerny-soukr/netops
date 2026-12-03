@@ -1,0 +1,388 @@
+{
+  "rules": [
+    {
+      "id": "fabric-engine.mgmt.telnet-enabled",
+      "version": 1,
+      "check": "fabric_engine_telnet",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Telnet daemon is enabled",
+      "remediation": "Disable Telnet and use SSH for ACLI.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/enable_remote_access_services.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.mgmt.ssh-disabled",
+      "version": 1,
+      "check": "fabric_engine_ssh",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "SSH daemon is disabled in the file",
+      "remediation": "Review the enabled remote management services.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/enable_remote_access_services.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.mgmt.http-enabled",
+      "version": 1,
+      "check": "fabric_engine_http",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Web management permits cleartext HTTP",
+      "remediation": "Enable the web server secure-only setting or disable the web server.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuring_the_web_server_using_cli.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.mgmt.idle-timeout",
+      "version": 1,
+      "check": "fabric_engine_idle_timeout",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "ACLI idle timeout is disabled",
+      "remediation": "Set an appropriate CLI idle timeout.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/cli_passwords.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.snmp.v1v2c-community",
+      "version": 1,
+      "check": "fabric_engine_snmp_legacy",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Legacy SNMP community is configured",
+      "remediation": "Remove legacy communities after migrating clients to authenticated and encrypted SNMPv3.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/creating_a_community.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.snmp.v3-auth-priv",
+      "version": 1,
+      "check": "fabric_engine_snmp_auth_priv",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "SNMPv3 notification target lacks authentication or privacy",
+      "remediation": "Require authPriv for SNMPv3 notifications.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuring_an_snmp_host.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.time.no-ntp-source",
+      "version": 1,
+      "check": "fabric_engine_ntp_source",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "NTP client is disabled or lacks a configured source",
+      "remediation": "Enable the NTP client and configure its time sources.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonadding_an_ntp_server_using_cli.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.time.ntp-auth",
+      "version": 1,
+      "check": "fabric_engine_ntp_auth",
+      "severity": "low",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An NTP source has authentication explicitly disabled",
+      "remediation": "Configure a nonzero authentication key for the peer.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonadding_an_ntp_server_using_cli.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.time.ntp-unsynchronized",
+      "version": 1,
+      "check": "fabric_engine_ntp_sync",
+      "severity": "low",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "The NTP client is not synchronized",
+      "remediation": "Review NTP reachability and client state.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonntpenablegloballycli.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.logging.no-syslog-target",
+      "version": 1,
+      "check": "fabric_engine_syslog",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Syslog forwarding is disabled or lacks an enabled target",
+      "remediation": "Enable syslog forwarding and configure an enabled target.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configure_a_unix_system_log_and_syslog_host.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.ports.protected-disabled",
+      "version": 1,
+      "check": "fabric_engine_protected_ports",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "A protected physical port is administratively disabled",
+      "remediation": "Check the port against the protected-port policy.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuring_the_vlan_feature_on_a_port.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.ports.unused-up",
+      "version": 1,
+      "check": "fabric_engine_unused_ports",
+      "severity": "low",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An unused port is administratively enabled",
+      "remediation": "Disable unused ports as appropriate for the site.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuring_the_vlan_feature_on_a_port.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.l2.static-pvid",
+      "version": 1,
+      "check": "fabric_engine_native_vlan",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Static ingress PVID differs from policy",
+      "remediation": "Review the static PVID on the affected port.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuring_the_vlan_feature_on_a_port.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.mgmt.management-vlan",
+      "version": 1,
+      "check": "fabric_engine_management_vlan",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An enabled management VLAN is outside the policy",
+      "remediation": "Review the enabled VLAN management binding against the allowed VLAN IDs.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/enable_remote_access_services.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.aaa.login-role",
+      "version": 1,
+      "check": "fabric_engine_login_role",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "The live login role differs from policy",
+      "remediation": "Review the role assigned to the enrolled account.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/cli_passwords.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.l3.routing-disabled",
+      "version": 1,
+      "check": "fabric_engine_routing",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Global IP routing is disabled",
+      "remediation": "Review the global routing setting against the policy.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuring_spbm_parameters.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.fabric.spbm-bvid",
+      "version": 1,
+      "check": "fabric_engine_spbm",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "SPBM primary or B-VLAN type conflicts with local configuration",
+      "remediation": "Check the primary B-VID and ensure each referenced VLAN is a backbone VLAN.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuring_spbm_parameters.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.fabric.isid-binding",
+      "version": 1,
+      "check": "fabric_engine_isid",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Local I-SID binding is outside the valid range or uses a B-VLAN",
+      "remediation": "Check I-SID values and bind Ethernet service I-SIDs to customer VLANs.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommon_displaying_c_vlan_and_switched_uni_i_sid_information.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.fabric.vist-smlt",
+      "version": 1,
+      "check": "fabric_engine_vist_smlt",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Local vIST configuration conflicts with SMLT or backbone VLAN usage",
+      "remediation": "Review the local vIST VLAN and its use by SMLT.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonconfiguringsmltparametersforspbm.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.fabric.vist-down",
+      "version": 1,
+      "check": "fabric_engine_vist_status",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Required vIST is not operational",
+      "remediation": "Verify the vIST peer and its underlying VLAN reachability.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonconfiguringsmltparametersforspbm.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.aaa.lockout",
+      "version": 1,
+      "check": "fabric_engine_lockout",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Classic login lockout is shorter than required",
+      "remediation": "Set an appropriate timed lockout for the role.",
+      "refs": [
+        "https://documentation.extremenetworks.com/VOSS%20v9.2%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/changing_passwords_18BDE297_v11.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.l2.mlt-membership",
+      "version": 1,
+      "check": "fabric_engine_mlt_members",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Static MLT membership differs from policy",
+      "remediation": "Review the configured physical members of the MLT.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommonmltandsmltconfigurationconsiderations.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.l3.static-route-disabled",
+      "version": 1,
+      "check": "fabric_engine_static_routes",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "A required IPv4 static route is administratively disabled",
+      "remediation": "Review the route's administrative state and VRF.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/configuringstaticroutes.shtml"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fabric-engine.mgmt.access-acl",
+      "version": 1,
+      "check": "fabric_engine_ssh_sources",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "SSH access policy is disabled or permits sources outside the allowlist",
+      "remediation": "Review the ordered SSH access policy against the approved management source prefixes.",
+      "refs": [
+        "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/access_policies_for_services_9D874A9F_v8.shtml"
+      ],
+      "sections": []
+    }
+  ]
+}

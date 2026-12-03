@@ -1,0 +1,29 @@
+LLDP transmit interval           : 30 seconds
+LLDP transmit hold multiplier    : 4  (used TTL = 120 seconds)
+LLDP transmit delay              : 2 seconds
+LLDP SNMP notification interval  : 5 seconds
+LLDP reinitialize delay          : 2 seconds
+LLDP-MED fast start repeat count : 3
+LLDP Port Configuration:
+Port    Rx        Tx        SNMP          --- Optional enabled transmit TLVs --
+        Mode      Mode      Notification  LLDP   802.1  802.3  MED   AvEx  DCBX
+===============================================================================
+11      Enabled   Enabled   --            -ND--  ---    ----   C-P-  ----  --
+  VLAN: netops-poe-iso                    -----  ---    ----   ----  ----
+  VLAN: e19-voice                         -----  ---    ----   ----  ----
+  MED Policy: Application=voice
+              VLAN=e19-voice, DSCP=46
+===============================================================================
+Notification: (L) lldpRemTablesChange, (M) lldpXMedTopologyChangeDetected
+LLDP Flags  : (P) Port Description, (N) System Name, (D) System Description
+              (C) System Capabilities, (M) Mgmt Address
+802.1 Flags : (P) Port VLAN ID, (p) Port & Protocol VLAN ID, (N) VLAN Name
+802.3 Flags : (M) MAC/PHY Configuration/Status, (P) Power via MDI
+              (+) Power via MDI with DLL Classification for PoE+,
+              (L) Link Aggregation, (F) Frame Size
+MED Flags   : (C) MED Capabilities, (P) Network Policy,
+              (L) Location Identification, (p) Extended Power-via-MDI
+AvEx Flags  : (P) PoE Conservation Request, (C) Call Server, (F) File Server
+              (Q) 802.1Q Framing
+DCBX Flags  : (I) IEEE 802.1Qaz DCBX, (B) Baseline v1.01 DCBX
+rc=0

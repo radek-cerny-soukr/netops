@@ -1,0 +1,31 @@
+TACACS+ Configuration
+
+Admin Status                :  disabled
+Authorization               :  disabled
+Authorization priv-lvl      :  optional
+Fallback Authentication     :  local
+Accounting                  :  disabled
+
+Server Connect Timeout      :  3 sec
+Primary Server              :
+    Server name     :  
+    IP address      :  192.0.2.66
+    Server IP Port  :  49
+    Client VLAN Name:  (Not configured)
+    Client address  :  192.0.2.111 (VR-Default)
+    Shared secret   :  #$QUFBQUFBQUFBQUFBQUFBQQ==
+
+    Authentication:
+    Requests     :  0                   Responses    :  0               
+    Password     :  0               
+    Passed       :  0                   Failed       :  0               
+
+    Authorization:
+    Requests     :  0                   Responses    :  0               
+    Passed       :  0                   Failed       :  0               
+
+Secondary Server            :  none
+
+Acct Server Connect Timeout :  3 sec
+Primary Accounting Server   :  none
+Secondary Accounting Server :  none

@@ -63,6 +63,8 @@ def _withdrawn(block) -> list:
 
 
 class FakeRuckus:
+    PROMPTS = {"enable": "", "config": "(config)", "wlan": "(config-wlan)", "dhcp": "(config-dhcp)"}
+
     def __init__(self, selected=("netops-wireless-wlans-test",), hostile=None):
         self.credential = SimpleNamespace(login="admin", kind="password")
         self.check_credential = SimpleNamespace(login="admin", kind="password")
@@ -180,10 +182,11 @@ class FakeRuckus:
             if getattr(spec, "resolve", None):
                 text = spec.resolve(text, self)
             self.sent.append(text)
+            if getattr(self, "line_sent", None) is not None:
+                self.line_sent(number)  # like DeviceAccess: after the send, before the answer
             answer = self._line(text, mode, pending, name)
             mode, pending, name = answer[1], answer[2], answer[3]
-            data = ("%s\n%s\nruckus%s# " % (text, answer[0], {"enable": "", "config": "(config)",
-                                                              "wlan": "(config-wlan)", "dhcp": "(config-dhcp)"}[mode])).encode()
+            data = ("%s\n%s\nruckus%s# " % (text, answer[0], self.PROMPTS[mode])).encode()
             marker = spec.error(data.decode())
             if marker is not None:
                 raise AccessError("line %d was refused by the device: %s" % (number, marker), accepted)

@@ -80,6 +80,10 @@ def step_input(document, index, body, *, legacy=False):
         raise refuse("changeset_input_invalid", "Invalid fields in this step", index=index)
     if not {"device", "table", "op", "key", "changes"} <= set(body) <= REQUEST_FIELDS.difference(STEP_SHARED_FIELDS):
         raise refuse("changeset_input_invalid", "Invalid fields in this step", index=index)
+    if body["op"] == "reboot" or body["table"] == "system-reboot":
+        raise refuse("changeset_step_unsupported", "Junos reboot requires a standalone operation", index=index)
+    if body["op"] in STEP_UNSUPPORTED_OPS:
+        raise refuse("changeset_step_unsupported", "An operational request cannot be a changeset step", index=index)
     if body["table"] == BATCH and isinstance(body["changes"], list):
         # The ordinary batch parser rejects operational requests before it can report the indexed exclusion.
         for nested, item in enumerate(body["changes"], 1):
@@ -96,6 +100,10 @@ def step_input(document, index, body, *, legacy=False):
 def eligibility(runtime, device, request, index):
     # Use the cycle dispatch of Admin MCP to find the one-shot actions that a changeset excludes.
     from netops_admin.mcp_server import _cycle
+
+    if device.platform == "fabric_engine":
+        raise refuse("changeset_step_not_returnable",
+                     "Fabric Engine requires standalone safeguard and persistence approvals", index=index)
 
     batch = isinstance(request, ProfileBatch)
     for i, item in enumerate(request.changes if batch else (request,), 1):
@@ -138,7 +146,8 @@ def inverse(device, request, plan, before_text):
         predicted = prediction.snapshot_after(before_text, plan)
         returned = engine.build_plan(
             device.platform, predicted.encode("utf-8"), opposite, plan["firmware"], device.protected,
-            ports=plan.get("ports"), undo=True, device=device.name, undo_plan=plan, manual_policy_uuid=manual_policy_uuid)
+            ports=plan.get("ports"), undo=True, device=device.name, undo_plan=plan, manual_policy_uuid=manual_policy_uuid,
+            vdom=plan.get("vdom"))
         if returned["predicted"]["after"] != plan["predicted"]["before"]:
             raise Rejected(["the inverse would not restore the original object state"])
         commands_fit = [returned]

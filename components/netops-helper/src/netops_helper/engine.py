@@ -8,6 +8,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from functools import cache, wraps
+from itertools import accumulate
 import inspect
 import ftplib
 import fcntl
@@ -44,7 +45,7 @@ from netops_core import sftp as core_sftp
 from netops_core import ssh as core_ssh
 from netops_core.inputs import InputError, read_regular
 
-from . import junos_poe
+from . import junos_poe, junos_redundancy
 from . import fortiadc_diagnostics, progress
 from .audit import AuditPostOperationError, AuditPreflightError, record
 from .auth import (
@@ -140,6 +141,7 @@ _SSH_TRANSPORTS = {
     "linux": _TRANSPORT_EXEC,
     "fortinet": _TRANSPORT_EXEC,
     "extreme_exos": _TRANSPORT_EXEC,
+    "fabric_engine": _TRANSPORT_PTY,
     "cisco_ios": _TRANSPORT_EXEC,
     "cisco_xe": _TRANSPORT_EXEC,
     "cisco_nxos": _TRANSPORT_EXEC,
@@ -698,7 +700,7 @@ def _fortinet_needs_refusal_text(platform, command):
     # These catalogue families interpret specific CLI refusals. Core's run()
     # marks such a command as refused and discards its body.
     if platform == "fortiadc":
-        return command in fortiadc_diagnostics.INTERFACE_EXEC_WORDS
+        return command in fortiadc_diagnostics.INTERFACE_EXEC_WORDS or command == "diagnose netlink neighbor6 list"
     # A managed switch without PSE ports answers its PoE summary with `switch:<serial> is not PoE capable`
     # before the refusal line (FortiOS 7.6.8); the overview reports that as not applicable.
     return command.startswith(("diagnose wireless-controller ", "diagnose switch-controller switch-info mclag ",
@@ -1032,9 +1034,10 @@ def _adapter_platform(adapter, platform):
 
 def _ios_capture_consumer(command, stdout_consumer, platform='cisco_ios') -> bool:
     """Allow only fixed adapter capture commands and a bounded configuration consumer."""
-    from . import configuration
+    from . import config_cisco_projection, configuration
     adapter = _ios_family_adapter(platform)
-    return (command in (adapter.COMMAND, getattr(adapter, 'STARTUP_COMMAND', adapter.COMMAND))
+    return ((command in (adapter.COMMAND, getattr(adapter, 'STARTUP_COMMAND', adapter.COMMAND))
+             or platform == 'cisco_nxos' and config_cisco_projection.nxos_defaults_command(command))
             and getattr(stdout_consumer, '__module__', None) == configuration.__name__
             and getattr(stdout_consumer, '__qualname__', None) == 'bounded_consumer.<locals>.feed')
 
@@ -1131,6 +1134,8 @@ def read_from_device(
         if normalized not in ("fortiadc", "fortinet") or stdout_consumer is not None:
             raise ValueError("prompt reads require a supported CLI catalogue query")
         return _prompt_read(auth, normalized, command)
+    if normalized == "fabric_engine":
+        raise ValueError("Fabric Engine reads require an authorized catalogue query")
     if _SSH_TRANSPORTS[normalized] == _TRANSPORT_PTY:
         return _pty_read(auth, normalized, command)
     options = {"stdout_consumer": stdout_consumer} if stdout_consumer is not None else {}
@@ -1280,6 +1285,11 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
         holder = _READ_SCOPE.get()
         if platform == "fortinet" and holder is not None and holder.get("fortios_firmware"):
             holder["fortios_identity"] = core_platforms.version_record(status)
+        if platform == "fortinet" and holder is not None and holder.get("fortios_form_identity"):
+            try:
+                holder["fortios_form_identity"] = core_platforms.version_record(status)
+            except core_platforms.VersionRecordError:
+                holder["fortios_form_identity"] = None
         return _IDENTITY_COMMAND, rc, _redact_output(status, auth)
     finally:
         _IDENTITY_PROBE.reset(token)
@@ -1358,6 +1368,8 @@ def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool =
             holder["junos_identity"] = normalization.parse_identity(platform, status)
             if command == LOG_HISTORY_COMMAND:
                 holder["junos_log_clock"] = _triage_read(auth, platform, "uptime")
+        if holder is not None and holder.get("junos_redundancy"):
+            holder["junos_simulated"] = junos_redundancy.is_simulated(status)
         if holder is not None and holder.get("xe_log_history"):
             holder["xe_log_clock"] = _triage_read(auth, platform, "clock")
         if holder is not None and (source := holder.get("exos_log_history")):
@@ -1383,6 +1395,8 @@ def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool =
         if platform == "fortinet":
             found = _session_scope(auth, status, command == identity_command)
             if command != identity_command and fortios_vdom.contextual(found):
+                if command in _VDOM_UNVERIFIED_OPERATIONAL_COMMANDS:
+                    raise fortios_vdom.VdomRefused("vdom_operational_scope_unverified", found)
                 return _context_read(auth, platform, found, (command,))
         if command == identity_command:
             return rc, status
@@ -1395,6 +1409,10 @@ _SEQUENCE_STEP_TIMEOUT_SECONDS = 30
 _VDOM_ADMIN_REFUSED_COMMANDS = frozenset(READ_QUERIES["fortinet"][query].command
                                          for query in fortios_vdom.VDOM_ADMIN_REFUSED_QUERIES
                                          if query in READ_QUERIES["fortinet"])
+
+_VDOM_UNVERIFIED_OPERATIONAL_COMMANDS = frozenset(
+    READ_QUERIES["fortinet"][query].command for query in fortios_vdom.OWNER_UNVERIFIED_READS
+)
 
 
 def _login_vdom_context(shell: Any, vdom: str) -> bool:
@@ -1945,7 +1963,7 @@ def _audit_fields(arguments: dict[str, Any], result: dict[str, Any],
             value in {"ping","traceroute","sniffer","sessions","flow","nslookup","http_probe","health_check_verify","logs"}
             or (ssh_platform == "fortiadc" and (value in fortiadc_diagnostics.RECIPES
                                                 or value in fortiadc_diagnostics.STATE_RECIPES
-                                                or value in {"disk_usage", "ntp_status",
+                                                or value in {"disk_usage", "ntp_status", "admin_sessions",
                                                              fortiadc_diagnostics.PACKET_CAPTURE}))
         )
         fields["recipe"] = value if valid else INVALID_AUDIT_VALUE
@@ -2215,6 +2233,12 @@ def _ssh_read_state(
     normalized = auth.require_ssh_query(platform, query)
     _check_planned_source(normalized, query, parameters)
     inventory = _read_inventory(auth) if inventory is None else inventory
+    if normalized == "fabric_engine":
+        from .query_catalog.fabric_engine import SNAPSHOT_QUERIES
+
+        if query in SNAPSHOT_QUERIES and (auth.account_role != "admin-bounded"
+                                           or "read" not in auth.read_inventory.get("config_access", ())):
+            raise PolicyScopeError("Fabric Engine snapshots require admin-bounded config_access read")
     if normalized in JUNOS_PROFILES and query in JUNOS_CONFIG_READS:
         if "read" not in auth.read_inventory.get("config_access", ()):
             raise PolicyScopeError("Junos configuration reads require config_access read")
@@ -2474,13 +2498,16 @@ def _ssh_read(
     max_bytes: int,
     content_sha256: str | None = None,
 ) -> dict[str, Any]:
+    from . import fortios_bgp_paths, fortios_monitoring
+
     if not isinstance(platform, str) or not isinstance(query, str):
         raise ValueError("platform and query must be strings")
     offset, max_bytes = _validate_pagination(offset, max_bytes)
     normalized, command, cache_key = _ssh_read_state(auth, platform, query, parameters)
     entry = READ_QUERIES[normalized].get(query)
     extender_modem = normalized == "fortinet" and query == health_rules.EXTENDER_MODEM_QUERY
-    empty_allowed = entry is not None and entry.empty_allowed
+    fortios_monitor = normalized == "fortinet" and query in fortios_monitoring.QUERIES
+    empty_allowed = fortios_monitor or entry is not None and entry.empty_allowed
     nxos_overlay = normalized == "cisco_nxos" and query in NXOS_OVERLAY_QUERIES
     nxos_management = normalized == "cisco_nxos" and query in NXOS_MANAGEMENT_QUERIES
     nxos_log = normalized == "cisco_nxos" and query in {NXOS_LOG_HISTORY, "log_messages"}
@@ -2500,6 +2527,7 @@ def _ssh_read(
     identity_response = None
     junos_security = normalized in JUNOS_PROFILES and query in JUNOS_SECURITY_QUERIES
     junos_platform = normalized in JUNOS_PROFILES and query in JUNOS_PLATFORM_QUERIES
+    junos_els_redundancy = normalized == "juniper_junos_els" and query in junos_redundancy.SIMULATION_REFUSALS
     ios_qos_nat_vpn = normalized in {"cisco_ios", "cisco_xe"} and query in IOS_QOS_NAT_VPN_QUERIES
     qfp_read = normalized == "cisco_xe" and query in {"qfp_drops", "qfp_utilization"}
     # The QFP parser classifies a blank capture as incomplete.
@@ -2539,11 +2567,14 @@ def _ssh_read(
         pagination_source = "cached"
     else:
         try:
-            with _scope_capture() as holder:
+            membership = _membership_commands(auth, normalized, query, None) if query == "lldp_details" else ()
+            with _scope_capture(membership) as holder:
                 if normalized == "cisco_ios" and empty_allowed:
                     holder["ios_empty_allowed"] = True
                 if junos_security or junos_platform:
                     holder["junos_firmware"] = True
+                if junos_els_redundancy:
+                    holder["junos_redundancy"] = True
                 if ios_qos_nat_vpn:
                     holder["ios_qos_nat_vpn"] = True
                 if ios_management:
@@ -2558,6 +2589,9 @@ def _ssh_read(
                     holder["fortios_firmware"] = True
                 if ios_security:
                     holder["ios_security_read"] = True
+                if normalized == "fortinet" and query in (
+                        fortios_monitoring.UNAVAILABLE_FORM_QUERIES | {"firmware_upgrade_matrix"}):
+                    holder["fortios_form_identity"] = True
                 try:
                     if adc_summary:
                         rc, output, failed_command = _verified_fortiadc_interface_summary(auth, commands)
@@ -2649,6 +2683,7 @@ def _ssh_read(
                 "ok": False, "target": auth.alias, "platform": normalized,
                 "query": query, "transport": transport,
                 "error_code": exc.code, "error": str(exc), **labels,
+                **({"status": "incomplete", "complete": False} if exc.code == "vdom_operational_scope_unverified" else {}),
             }
         except _ProductIdentityError as exc:
             return {
@@ -2681,6 +2716,38 @@ def _ssh_read(
                 **({"status": status} if status else {}),
                 **({"status": "incomplete", "complete": False} if extender_modem else {}),
             }
+        if normalized == "fortinet" and query == "sdwan_health" and rc in (0, None) and not holder.get("unexpected_stderr"):
+            from .triage_health import SDWAN_NOT_RUNNING
+
+            if output.strip() in SDWAN_NOT_RUNNING:
+                labels.update(status="not_applicable")
+        if normalized == "fortinet" and query in fortios_monitoring.ADMIN_REQUIRED:
+            body = strip_terminal_controls(output)
+            if fortios_monitoring.REFUSED_61.search(body) and fortios_monitoring.syntax_unavailable(
+                    command, body, holder.get("fortios_form_identity")):
+                return {
+                    "ok": False, "target": auth.alias, "platform": normalized, "query": query,
+                    "transport": transport, "rc": rc, **labels,
+                    "status": "unsupported", "complete": False, "error_code": "device_cli_error",
+                    "reason": "command_not_available_on_firmware",
+                    "error": "FortiOS rejected this command form (-61) on a firmware build where it is measured "
+                             "to be absent for every account profile.",
+                }
+            if fortios_monitoring.REFUSED_61.search(body):
+                return {
+                    "ok": False, "target": auth.alias, "platform": normalized, "query": query,
+                    "transport": transport, "rc": rc, **labels,
+                    "status": "permission_denied", "complete": False, "error_code": "permission_denied",
+                    "reason": "administrator_profile_required",
+                    "error": (fortios_monitoring.WIFI_PERMISSION_ADVICE if entry.requires_device_permission
+                              else "FortiOS refused this read (-61). It was verified with the super_admin profile."),
+                }
+            if query == "wifi_access_points" and rc in (0, None) and not holder.get("unexpected_stderr"):
+                scope = holder.get("scope")
+                vdom = scope["vdom"] if fortios_vdom.contextual(scope) else None
+                count = wifi_parse.fortios_wtp_count(body, vdom)
+                if count is not None:
+                    labels.update(status="ok" if count else "empty", access_point_count=count)
         if extender_modem:
             # This command can contain subscriber identifiers anywhere in the reply, including refusal text.
             # Only the typed projection is exposed. Do not cache or page the original bytes.
@@ -2696,6 +2763,37 @@ def _ssh_read(
                 **({"error_code": "device_cli_error", "error": "The FortiExtender modem query was refused"}
                    if refused else {}),
             }
+        if fortios_monitor:
+            body = strip_terminal_controls(output)
+            state = normalization.output_status(body, rc=rc, profile=normalized, command=command)
+            refused = _cli_refused(normalized, body, command=command)
+            if refused or state not in {"ok", "empty"} or holder.get("unexpected_stderr"):
+                return {
+                    "ok": False, "target": auth.alias, "platform": normalized, "query": query,
+                    "transport": transport, "rc": rc, **labels,
+                    "status": state if state not in {"ok", "empty"} else "unparsed", "complete": False,
+                    "error_code": "permission_denied" if state == "permission_denied" else "device_cli_error",
+                    "error": "FortiOS operational read did not return a verified reply",
+                }
+            try:
+                owner_args = {"parameters": parameters}
+                if query == "firmware_upgrade_matrix":
+                    owner_args["identity"] = holder.get("fortios_form_identity")
+                if fortios_vdom.contextual(holder.get("scope")):
+                    owner_args.update(vdom=holder["scope"]["vdom"], vdom_index=holder.get("index"))
+                if query == "lldp_details" and fortios_vdom.contextual(holder.get("scope")):
+                    extras = holder.get("extras", ())
+                    if len(extras) != 1 or normalization.output_status(extras[0]) != "ok":
+                        raise fortios_vdom.VdomRefused("vdom_membership_unverified", holder["scope"])
+                    owner_args["owners"] = fortios_vdom.memberships(extras[0])
+                output, metadata = fortios_monitoring.project(query, _redact_output(body, auth), **owner_args)
+            except fortios_vdom.VdomRefused as exc:
+                return {
+                    "ok": False, "target": auth.alias, "platform": normalized, "query": query,
+                    "transport": transport, "rc": rc, "status": "incomplete", "complete": False,
+                    "error_code": exc.code, "error": str(exc), **labels,
+                }
+            labels.update(metadata)
         if empty_allowed and holder.get("unexpected_stderr") and (not xe_log or not output.strip()):
             stderr_failure = {
                 "ok": False, "target": auth.alias, "platform": normalized,
@@ -2704,6 +2802,9 @@ def _ssh_read(
                 **(labels if ios_qos_nat_vpn else {}),
                 **({"complete": False} if xe_logs_or_details or nxos_operational or exos_log else {}),
             }
+        if (holder.get("junos_simulated") and not holder.get("unexpected_stderr")
+                and junos_redundancy.simulation_refused(query, rc, output)):
+            labels["status"] = "not_applicable"
         if normalized == "extreme_exos" and query in {"radius", "tacacs", "accounts", "netlogin", "netlogin_port", "management", "snmp_targets"}:
             from .exos_services import redact_credentials
             output = redact_credentials(output)
@@ -2793,6 +2894,9 @@ def _ssh_read(
                        if query == LOG_HISTORY_QUERY and state == "permission_denied" else {}),
                 }
         else:
+            if normalized in {"cisco_ios", "cisco_xe", "cisco_nxos"} and query in {"boot_variables", "boot_switch"}:
+                from .cisco_system_state import redact_boot_urls
+                output = redact_boot_urls(output)
             cleaned = _redact_output(output, auth, extra_secrets=community_secrets)
         if query == FILTER_BINDING_QUERY:
             from .tables import junos_firewall_bindings
@@ -2822,7 +2926,9 @@ def _ssh_read(
         if "other_vdom_records" in read_scope:
             # Multi-VDOM VLAN projection: only the VLAN interfaces whose own `set vdom` names this VDOM.
             labels.update(data_scope="vdom", other_vdom_records=read_scope["other_vdom_records"])
-        if nxos_operational and (rc not in (0, None) or _cli_refused(normalized, cleaned, command=command)):
+        # A failed installer precheck exits non-zero after printing only its start line (measured 9.3(12)).
+        nxos_impact = normalized == "cisco_nxos" and query == "upgrade_impact"
+        if (nxos_operational or nxos_impact) and (rc not in (0, None) or _cli_refused(normalized, cleaned, command=command)):
             state = normalization.output_status(cleaned, rc=rc, profile=normalized, command=command)
             return {
                 "ok": False, "target": auth.alias, "platform": normalized, "query": query,
@@ -2897,6 +3003,7 @@ def _ssh_read(
         and re.search(r"(?m)^[ \t]*Error code: err_route[ \t]*\r?$", cleaned) is not None
     )
     mclag = normalized == "fortinet" and query in MCLAG_QUERIES
+    junos_unavailable = junos_els_redundancy and labels.get("status") == "not_applicable"
     wifi_permission_denied = (
         normalized == "fortinet" and entry is not None
         and entry.requires_device_permission == "wifi read-write"
@@ -2929,7 +3036,7 @@ def _ssh_read(
         nxos_management and (rc not in (0, None) or management_state in {"permission_denied", "unsupported"})
     ) or (ios_management and not empty_output and rc not in (0, None))
     if (management_failed or forwarding_failed or exos_250_error
-            or (refused and not (mclag and mclag_not_supported(query, cleaned)))
+            or (refused and not (junos_unavailable or (mclag and mclag_not_supported(query, cleaned))))
             or lookup_route_failed or traceroute_failed or adc_interface_failed):
         with _SSH_CACHE_LOCK:
             _SSH_PAGE_CACHE.pop(cache_key, None)
@@ -2940,7 +3047,7 @@ def _ssh_read(
                                                    or adc_interface_denied)
                            else "incomplete_output" if adc_interface_failed and not refused
                            else "invalid_argument" if xe_invalid_source else "device_cli_error"),
-            "error": ("Wi-Fi diagnostics need an admin-bounded account with wifi read-write and cli-diagnose; or remove wifi_* from the target's enabled_queries" if wifi_permission_denied else
+            "error": (fortios_monitoring.WIFI_PERMISSION_ADVICE if wifi_permission_denied else
                       fortios_vdom.ADVICE["diagnose_not_permitted"] if diagnose_denied else
                       "The FortiADC read-only profile was denied access to this interface command" if adc_interface_denied else
                       _fortiadc_diagnose_advice() if adc_diagnose_denied else
@@ -2981,6 +3088,17 @@ def _ssh_read(
             }
     if empty_output and stderr_failure is not None:
         return stderr_failure
+    if empty_output and rc not in (0, None) and not exos_empty_250 and junos_labels.get("status") != "not_applicable":
+        # empty_allowed means an empty successful read; a failed command without output is not an empty log.
+        with _SSH_CACHE_LOCK:
+            _SSH_PAGE_CACHE.pop(cache_key, None)
+        return {
+            "ok": False, "target": auth.alias, "platform": normalized,
+            "query": query, "transport": transport, "rc": rc,
+            "error_code": "device_cli_error",
+            "error": "The device command failed without output; no result was read", **labels,
+            **({"complete": False} if nxos_overlay else {}),
+        }
     fortinet_refused = normalized in _IDENTITY_PLATFORMS and rc == 1
     # Let the overlay adapter report incomplete coverage for blank captures.
     if empty_output and not empty_allowed and not fortinet_refused and not (nxos_overlay or c9800_read):
@@ -2993,17 +3111,6 @@ def _ssh_read(
             "error": "The device returned no output for this query; no result was read", **labels,
             **({"complete": False} if adc_interface_read or xe_probe or xe_logs_or_details or nxos_overlay or nxos_operational else {}),
         }
-    if empty_output and rc not in (0, None) and not exos_empty_250 and junos_labels.get("status") != "not_applicable":
-        # empty_allowed means an empty successful read; a failed command without output is not an empty log.
-        with _SSH_CACHE_LOCK:
-            _SSH_PAGE_CACHE.pop(cache_key, None)
-        return {
-            "ok": False, "target": auth.alias, "platform": normalized,
-            "query": query, "transport": transport, "rc": rc,
-            "error_code": "device_cli_error",
-            "error": "The device command failed without output; no result was read", **labels,
-            **({"complete": False} if nxos_overlay else {}),
-        }
     if normalized == "ruckus_unleashed" and not offset:
         model, version = (wifi_parse.ruckus_identity(cleaned) if query == "system_info"
                           else _read_ruckus_identity(auth))
@@ -3011,6 +3118,13 @@ def _ssh_read(
     if not offset and normalized in normalization.IDENTITY_PROFILES and query == "version":
         identity_response = _normalized_identity(auth, normalized, rc, cleaned)
     page = _page_text(cleaned, offset, max_bytes, whole_lines=True)
+    if fortios_monitor:
+        page["complete"] = page["complete"] and labels["coverage"]["complete"]
+    bgp_paths = {}
+    if normalized == "fortinet" and query in fortios_bgp_paths.QUERIES and not offset and page["complete"]:
+        summary = fortios_bgp_paths.summarize(cleaned, parameters["prefix"])
+        bgp_paths["bgp_paths"] = summary
+        page["complete"] = summary["complete"]
     if junos_platform:
         coverage = junos_labels.get("log_history")
         if coverage is not None and not coverage["complete"]:
@@ -3034,6 +3148,8 @@ def _ssh_read(
     capture_state = (normalization.output_status(cleaned, rc=0 if exos_empty_250 else rc,
                                                  profile=normalized, command=command)
                      if normalized in normalization.IDENTITY_PROFILES else None)
+    if junos_unavailable:
+        capture_state = "not_applicable"
     if trace_summary is not None:
         if (capture_state == "ok" and (trace_summary["destination_reached"] or trace_summary["hop_limit_reached"])
                 and _junos_traceroute_rows_complete(cleaned)):
@@ -3166,12 +3282,26 @@ def _ssh_read(
         diagnostic = ios_xe_qfp_diagnostic(query, cleaned, capture_state,
                                           full_page=not offset and page["next_offset"] is None)
         qfp_payload = {"normalized": diagnostic, "complete": diagnostic["coverage"]["complete"]}
+    from . import eos_chassis, exos_stack
+    chassis_parsers = {
+        "arista_eos": eos_chassis.PARSERS, "extreme_exos": exos_stack.PARSERS,
+        "juniper_junos": junos_redundancy.PARSERS, "juniper_junos_els": junos_redundancy.PARSERS,
+    }
+    chassis_payload = {}
+    if chassis_parser := chassis_parsers.get(normalized, {}).get(query):
+        chassis_payload = _chassis_page(chassis_parser, cleaned, capture_state, page)
+    adc_traffic_groups = {}
+    if normalized == "fortiadc" and query == "traffic_group_detail":
+        detail = fortiadc_diagnostics.traffic_group_detail(
+            cleaned, complete=page["complete"] and not offset and rc in (0, None))
+        page["complete"] = detail["complete"]
+        adc_traffic_groups["traffic_groups"] = detail
     overlay_failed = nxos_overlay and rc not in (0, None)
     result = {
         "ok": not overlay_failed, "target": auth.alias, "platform": normalized, "query": query,
         "transport": transport, "rc": rc, **labels, **junos_labels,
-        "pagination_source": pagination_source, **page, **interface_payload, **c9800_payload,
-        **qfp_payload,
+        "pagination_source": pagination_source, **page, **interface_payload, **c9800_payload, **bgp_paths,
+        **qfp_payload, **chassis_payload, **adc_traffic_groups,
         **({"status": capture_state} if ios_management else {}),
         **({"error_code": "device_cli_error", "error": "The device command exited unsuccessfully",
             "complete": False} if overlay_failed else {}),
@@ -3231,7 +3361,8 @@ def _ssh_read(
         **xe_summary,
         **firmware,
     }
-    if stderr_failure is not None and result.get("normalized", {}).get("status", capture_state) == "empty":
+    if (stderr_failure is not None
+            and result.get("normalized", {}).get("status", chassis_payload.get("status", capture_state)) == "empty"):
         return stderr_failure
     if page["next_offset"] is not None:
         if offset == 0:
@@ -3246,6 +3377,31 @@ def _ssh_read(
         with _SSH_CACHE_LOCK:
             _SSH_PAGE_CACHE.pop(cache_key, None)
     return result
+
+
+def _chassis_page(parse, text, capture_state, page):
+    rows = []
+    status = capture_state
+    paged = page["offset"] != 0 or page["next_offset"] is not None
+    if capture_state in {"ok", "truncated"}:
+        record_lines = []
+        rows, recognized = parse(text, record_lines)
+        if capture_state == "ok":
+            status = ("ok" if rows else "empty") if recognized else "unparsed"
+        if paged:
+            # Parse the redacted snapshot so a page can start inside a multi-line
+            # record. Return each record on the page containing its first line.
+            start = page["offset"]
+            stop = start + page["returned_bytes"]
+            line_starts = list(accumulate((len(line.encode("utf-8")) for line in text.splitlines(keepends=True)),
+                                          initial=0))
+            rows = [row for row, line in zip(rows, record_lines, strict=True)
+                    if start <= line_starts[line - 1] < stop]
+    if paged and status in {"ok", "empty"}:
+        status = "incomplete"
+    complete = status in {"ok", "empty"}
+    return {"chassis": {"records": rows, "status": status, "complete": complete},
+            "status": status, "complete": complete}
 
 
 def _eos_health_routing_payload(query, output, parameters, capture_state, page, line_limit, unreadable_logs):
@@ -3820,12 +3976,196 @@ def _adc_certificate_inventory(auth, platform, query, parameters, offset, max_by
     return result
 
 
+def _fabric_engine_capture(auth, query, command, parameters):
+    """Use one pinned ACLI session with device identity and same-account capability evidence."""
+    from netops_core import fabric_engine, fabric_engine_ssh
+    from . import fabric_engine_reads
+    from .query_catalog.fabric_engine import SNAPSHOT_QUERIES
+
+    profile = fabric_engine.PLATFORM
+    envelope = normalization.response_envelope(profile, "incomplete", [], identity_coverage=False)
+    identity = None
+    text, rows, unknown = "", [], []
+    rc = None
+    failure = {}
+    attempted = query
+
+    def send(shell, name, acl, *, redact=True, parameters=None):
+        nonlocal attempted
+        attempted = name
+        _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
+        _charge_command()
+        answer = shell.run(acl)
+        output = answer.stdout.decode("utf-8", errors="replace").replace("\x07", "")
+        state = fabric_engine_reads.read_state(answer, name, output, parameters or {})
+        if redact:
+            safe, projection = fabric_engine_reads.project(name, output, state)
+            evidence_state = "incomplete" if state == "ok" and projection.get("details_withheld") else state
+            evidence(name, acl, answer, _redact_output(safe, auth), evidence_state)
+        return answer, output, state
+
+    def evidence(name, acl, answer, safe, state):
+        source = normalization.source_record(name, safe, state)
+        source.update(command=_redact_output(acl, auth), transport="pty", pager_pages=answer.pages,
+                      started_at=answer.started_at, finished_at=answer.finished_at)
+        envelope["sources"].append(source)
+
+    try:
+        auth.require_tcp_port(auth.port)
+        address = _resolve_target_ipv4(auth)[0]
+        device = SimpleNamespace(platform=profile, host_key_fingerprint=auth.host_key_fingerprint,
+                                 host_key=auth.host_key, legacy_ssh=auth.legacy_ssh)
+        with ExitStack() as stack:
+            stack.enter_context(_paced_connection(address, auth.port, profile))
+            timeout = _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
+            shell = stack.enter_context(fabric_engine_ssh.open_session(
+                device, DeviceCredential(auth), address=address, port=auth.port, login=auth.login,
+                connect_timeout_seconds=min(timeout, 20.0), timeout_seconds=timeout,
+                idle_timeout_seconds=min(timeout, 10.0), capture_max_bytes=_SSH_CAPTURE_MAX_BYTES,
+            ))
+            if (budget := _active_read_budget()) is not None:
+                budget.sessions += 1
+            version, description, version_status = send(shell, "version", fabric_engine.SYS_INFO)
+            identity = fabric_engine.identity(description) if version_status == "ok" else None
+            if identity is None:
+                envelope.update(status="unparsed" if version_status == "ok" else version_status)
+                envelope["warnings"].append("identity_unverified")
+            elif query == "version":
+                safe, projection = fabric_engine_reads.project("version", description, version_status)
+                text, rc = _redact_output(safe, auth), version.rc
+                _, _, coverage, state = fabric_engine_reads.analyze(query, text, version_status, {}, projection)
+                envelope.update(status=state, coverage=coverage)
+            else:
+                attempted = "enable"
+                _charge_command()
+                if shell.enable().mode != "privileged_exec":
+                    raise core_session.SessionError("Fabric Engine did not enter privileged EXEC", code="enable_refused")
+                _, flags, flags_state = send(shell, "boot_flags", fabric_engine.BOOT_FLAGS)
+                try:
+                    account_command = fabric_engine.account_query(auth.login)
+                except ValueError:
+                    accounts, accounts_state = "", "unsupported"
+                else:
+                    _, accounts, accounts_state = send(shell, "account", account_command)
+                capabilities = fabric_engine.capabilities(None, flags if flags_state == "ok" else None,
+                                                          login=auth.login,
+                                                          accounts=accounts if accounts_state == "ok" else None)
+                envelope["capabilities"] = {"role": capabilities.role, "security_mode": capabilities.security_mode}
+                if capabilities.security_mode not in {"classic", "unknown"} or capabilities.role in {
+                    "admin", "priv", "operator", "security", "auditor"
+                }:
+                    envelope.update(status="unsupported")
+                    envelope["warnings"].append("enhanced_security_mode_unsupported")
+                elif auth.account_role == "read-only" and capabilities.role not in {"ro", None}:
+                    envelope.update(status="permission_denied")
+                    envelope["warnings"].append("enrolled_read_only_role_mismatch")
+                elif query in SNAPSHOT_QUERIES and (capabilities.security_mode != "classic"
+                                                    or capabilities.role not in {"rw", "rwa"}):
+                    envelope["warnings"].append("snapshot_role_or_mode_unverified")
+                elif capabilities.role is None:
+                    envelope["warnings"].append("account_role_unverified")
+                else:
+                    answer, output, state = send(shell, query, command, redact=False, parameters=parameters)
+                    rc = answer.rc
+                    safe, projection = fabric_engine_reads.project(query, output, state)
+                    text = _redact_output(safe, auth)
+                    if len(text.encode("utf-8")) > _SSH_CAPTURE_MAX_BYTES:
+                        text, state = "", "truncated"
+                    rows, unknown, coverage, state = fabric_engine_reads.analyze(query, text, state, parameters, projection)
+                    envelope.update(status=state, coverage=coverage)
+                    evidence(query, command, answer, text, state)
+                    if capabilities.security_mode == "unknown":
+                        envelope["warnings"].append("security_mode_unverified")
+                        envelope["coverage"]["authorization_verified"] = False
+                    else:
+                        envelope["coverage"]["authorization_verified"] = True
+                    if query == "software" and state == "ok":
+                        identity = fabric_engine.identity(description, output)
+            if identity is not None and query != "software":
+                _, software, software_status = send(shell, "software", fabric_engine.SOFTWARE)
+                if software_status == "ok":
+                    identity = fabric_engine.identity(description, software)
+                else:
+                    envelope["warnings"].append("software_source_" + software_status)
+            attempted = "logout"
+    except (*_TRANSPORT_EXCEPTIONS, TimeoutError) as exc:
+        code = getattr(exc, "code", None)
+        mapped = _transport_error_code(exc)
+        state = ("incomplete" if code == "incomplete_output" else
+                 "permission_denied" if code in {"enable_auth_required", "enable_refused"} else _transport_status(exc))
+        envelope["sources"].append(normalization.source_record(attempted, "", state))
+        if attempted in {"software", "logout"} and (text or envelope["status"] in {"empty", "not_applicable"}):
+            envelope["warnings"].append(attempted + "_source_" + state)
+        else:
+            envelope["status"] = state
+            failure = {"error_code": code} if state in {"incomplete", "permission_denied"} else _transport_failure(mapped, auth)
+    if identity is not None:
+        envelope["identity"] = {
+            "hostname": None, "model": _redact_output(identity.model, auth), "serial_number": None,
+            "os_version": identity.version, "uptime": None,
+            "build": _redact_output(identity.build, auth) if identity.build else None,
+        }
+        envelope["firmware_support"] = identity.firmware_support()
+        if query == "version":
+            if identity.build is None and envelope["status"] == "ok":
+                envelope["status"] = "incomplete"
+            envelope["coverage"].update(
+                complete=envelope["status"] == "ok",
+                parsed_fields=["model", "os_version"] + (["build"] if identity.build else []),
+                missing_fields=[] if identity.build else ["build"],
+            )
+    return text, rc, rows, unknown, envelope, failure
+
+
+def _fabric_engine_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256):
+    profile, command, key = _ssh_read_state(auth, "fabric_engine", query, parameters)
+    offset, max_bytes = _validate_pagination(offset, max_bytes)
+    if offset:
+        if not _named_snapshot(content_sha256):
+            raise _pagination_refused(_SSH_SNAPSHOT_UNNAMED)
+        key = (*key, content_sha256)
+        with _SSH_CACHE_LOCK:
+            capture = _SSH_PAGE_CACHE.get(key)
+        cached = _load_continuation(key, auth)
+        if cached is None or capture is None:
+            raise _pagination_refused(_SSH_SNAPSHOT_EXPIRED)
+        rc, text = cached
+        envelope, failure = capture[4], capture[6] or {}
+    else:
+        text, rc, _, _, envelope, failure = _fabric_engine_capture(auth, query, command, parameters or {})
+    page = _page_text(text, offset, max_bytes, whole_lines=True)
+    if page["next_offset"] is not None and not offset:
+        _store_cached_ssh_output((*key, page["content_sha256"]), rc, text, auth.redaction_secrets,
+                                 normalized=envelope, labels=failure)
+    state = envelope["status"]
+    page["complete"] = page["complete"] and envelope["coverage"]["complete"]
+    return {"ok": state in {"ok", "empty", "not_applicable"}, "target": auth.alias, "platform": profile,
+            "query": query, "transport": "pty", "device_output_trust": "untrusted", "status": state,
+            "rc": rc, "normalized": envelope, "pagination_source": "cached" if offset else "fresh",
+            **page, **failure}
+
+
+def _fabric_engine_table(auth, table, query, command, parameters):
+    if query is None:
+        envelope = normalization.response_envelope("fabric_engine", "unsupported", [], identity_coverage=False)
+        return {"ok": False, "table": table, "records": [], "unparsed": [], **envelope}
+    _, _, rows, unknown, envelope, failure = _fabric_engine_capture(auth, query, command, parameters)
+    return {"ok": envelope["status"] in {"ok", "empty", "not_applicable"}, "table": table,
+            "records": rows, "unparsed": unknown, **envelope, **failure}
+
+
 @_audit_device_call
 def ssh_read(
     auth: TargetAuth, platform: str, query: str, parameters: dict[str, str] | None,
     offset: int, max_bytes: int, content_sha256: str | None = None,
 ) -> dict[str, Any]:
     from .read_policy import is_private_table_query
+    if normalize_platform(platform) == "fabric_engine":
+        token = _SSH_READ_DEADLINE.set(time.monotonic() + _SSH_READ_CALL_SECONDS)
+        try:
+            return _fabric_engine_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256)
+        finally:
+            _SSH_READ_DEADLINE.reset(token)
     if is_private_table_query(normalize_platform(platform), query):
         raise PolicyScopeError("the query is reserved for its qualified normalized table")
     if platform == "fortiadc" and query == "certificate_inventory":
@@ -4215,21 +4555,21 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
                         policy_id: int | None = None, sniffer_filter: str | None = None,
                         start_line: int | None = None) -> dict[str, Any]:
     from . import fortios_diagnostics as diagnostics
+    from . import adc_monitoring
     if timeout is None:
         timeout = 10
         if auth.ssh_platform == "fortiadc" and recipe == "ntp_status":
-            from .adc_monitoring import NTP_TIMEOUT
-            timeout = NTP_TIMEOUT
+            timeout = adc_monitoring.NTP_TIMEOUT
     fortios_filters = {"log_category": log_category, "log_subtype": log_subtype, "log_action": log_action,
            "policy_id": policy_id, "sniffer_filter": sniffer_filter}
     if auth.ssh_platform == "fortiadc" and any(value is not None for value in fortios_filters.values()):
         raise ValueError("log_category, log_subtype, log_action, policy_id and sniffer_filter apply only to a "
                          "FortiOS target")
     if auth.ssh_platform == "fortiadc":
-        if recipe in ("disk_usage", "ntp_status"):
+        if recipe in adc_monitoring.RECIPES:
             if any(value is not None for value in (vdom, health_check, source_address, source_port,
                                                    destination_port, protocol, since, until, start_line)):
-                raise ValueError("disk/NTP reads do not accept filters")
+                raise ValueError("FortiADC monitoring reads do not accept filters")
             return _fortiadc_monitoring(auth, recipe, address, interface, count, timeout, max_bytes)
         if recipe == fortiadc_diagnostics.PACKET_CAPTURE:  # adc objects ADC-firewall routing
             if any(value is not None for value in (vdom, health_check, source_port, protocol, since, until,
@@ -4246,12 +4586,11 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
                 auth, recipe, address, interface, count, timeout, max_bytes, vdom, since, until,
                 source_address=source_address, start_line=start_line,
             )
-        if source_address is not None:
-            raise ValueError("a TCP or UDP tuple applies only to a FortiOS target")
         if start_line is not None:
             raise ValueError("start_line applies only to the FortiADC log recipes")
         diagnostics.log_window(recipe, since, until)
-        return _fortiadc_diagnostics(auth, recipe, address, interface, count, timeout, max_bytes, vdom, health_check)
+        return _fortiadc_diagnostics(auth, recipe, address, interface, count, timeout, max_bytes, vdom, health_check,
+                                     source_address=source_address)
     if start_line is not None:
         raise ValueError("start_line applies only to the FortiADC log recipes")
     if health_check is not None:
@@ -4260,7 +4599,8 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
                          source_address=source_address, source_port=source_port,
                          destination_port=destination_port, protocol=protocol, **fortios_filters)
     window = diagnostics.log_window(recipe, since, until)
-    diagnostics.authorize(auth, recipe, address, interface, vdom, source_address=source_address)
+    diagnostics.authorize(auth, recipe, address, interface, vdom, source_address=source_address,
+                          destination_port=destination_port)
     support: list[dict[str, Any]] = []  # firmware_support of the run: filled once the identity is read
     from netops_core.target_lock import target_lock
     with target_lock(auth.host_key_fingerprint):
@@ -4287,8 +4627,12 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
                          "sessions": "'diagnose sys session filter' on the device; if a filter is set, run "
                                      "'diagnose sys session filter clear'",
                          "logs": "'execute log filter dump' on the device",
+                         "speedtest": "'diagnose traffictest show' on the device",
                          }.get(recipe, "'execute " + recipe + "6" * (":" in address) + "-options view-settings' on "
                                        "the device")
+                if recipe == diagnostics.SPEEDTEST and error.speedtest_previous is not None:
+                    previous = ", ".join(f"{name}={value!r}" for name, value in error.speedtest_previous.items())
+                    check += ". The previous settings were " + previous
                 raise ValueError("bounded FortiOS diagnostic failed; the session was closed and the diagnostic "
                                  "state restoration could not be verified: check " + check) from None
             # A transport failure that escapes the recipe left no diagnostic state behind, or its
@@ -4335,6 +4679,17 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
     cleaned = redact(raw, auth.secrets, cut_bytes=max_bytes)
     extra = {}
     omitted = False
+    ok = True
+    if recipe == diagnostics.SPEEDTEST:
+        measurement = None if timed_out else diagnostics.speedtest_result(
+            strip_terminal_controls(cleaned), address, source_address, destination_port)
+        ok = measurement is not None
+        extra = {
+            "speedtest": {"protocol": "tcp", "requested_seconds": diagnostics.SPEEDTEST_SECONDS,
+                          "target_bits_per_second": diagnostics.SPEEDTEST_KBPS * 1000, "measurement": measurement},
+            "termination_verified": ok,
+            **({"error_code": "timeout" if timed_out else "speedtest_result_unverified"} if not ok else {}),
+        }
     if recipe == "sessions":
         cleaned, complete, dropped = diagnostics.session_projection(cleaned, count)
         extra = {"complete": complete, "sessions_omitted": dropped}
@@ -4368,7 +4723,7 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
                                       "runs, and " + start}
     data = cleaned.encode("utf-8")
     returned = cleaned.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
-    return {"ok": True, "target": auth.alias, "recipe": recipe, "vdom": domain,
+    return {"ok": ok, "target": auth.alias, "recipe": recipe, "vdom": domain,
             "content_sha256": digest_text(cleaned),
             "identity": identity, "deadline_reached": timed_out,
             "cleanup": "verified", "total_bytes": len(data), "returned_bytes": len(returned.encode("utf-8")),
@@ -4392,28 +4747,37 @@ def _fortiadc_monitoring(auth, recipe, address, interface, count, timeout, max_b
             with _fortinet_operation(auth, finish=True) as reader:
                 session = reader.session("fortiadc", capture_max_bytes=65536)
                 result = adc_monitoring.run(
-                    _FortiosDiagnosticShell(session, "fortiadc", answer_refusal_raises=False), recipe, timeout)
+                    _FortiosDiagnosticShell(session, "fortiadc", answer_refusal_raises=False), recipe, timeout,
+                    helper_login=auth.login)
         except Exception as error:
             code = _transport_cause(error)
             if code is None:
                 raise ValueError("bounded FortiADC monitoring read failed; the session was closed") from None
             return _diagnostic_transport_failure(auth, recipe, code, platform="fortiadc")
-    text = redact(result["raw"], auth.secrets)
-    returned = text.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
-    truncated = returned != text
+    # cut_bytes makes redact protect the output prefix. The caller still applies the byte limit.
+    text = redact(result["raw"], auth.secrets, cut_bytes=max_bytes)
+    data = text.encode("utf-8")
+    returned = data[:max_bytes].decode("utf-8", "ignore")
+    truncated = len(data) > max_bytes
     state = "incomplete" if truncated else result["state"]
     answer = {"ok": state == "data", "target": auth.alias, "platform": "fortiadc", "recipe": recipe,
               "state": state, "complete": state == "data", "cleanup": "not_required",
               "identity": list(result["identity"]), "count_applied": False,
-              "content_sha256": digest_text(text), "total_bytes": len(text.encode("utf-8")),
+              "content_sha256": digest_text(text), "total_bytes": len(data),
               "returned_bytes": len(returned.encode("utf-8")), "truncated": truncated,
               "untrusted_device_output": returned,
               **_config_firmware_fields(config_fortiadc, result["identity"])}
+    if state == "permission_denied" and recipe == adc_monitoring.ADMIN_SESSIONS:
+        answer.update(error_code="permission_denied", reason="diagnose_not_permitted",
+                      error="FortiADC administrator SSH sessions require a system administrator account.")
     # Never provide derived values from a clipped response or an unredacted device field.
     if not truncated:
-        for field in ("disk", "ntp"):
+        for field in ("disk", "ntp", adc_monitoring.ADMIN_SESSIONS):
             if field in result:
-                answer[field] = json.loads(redact(json.dumps(result[field]), auth.secrets))
+                try:
+                    answer[field] = json.loads(redact(json.dumps(result[field]), auth.secrets))
+                except json.JSONDecodeError:
+                    answer.update(ok=False, state="incomplete", complete=False)
     return answer
 
 
@@ -4471,17 +4835,27 @@ def _fortiadc_capture(auth, address, interface, count, timeout, max_bytes, sourc
     return answer
 
 
-def _fortiadc_diagnostics(auth, recipe, address, interface, count, timeout, max_bytes, vdom, health_check):
+def _fortiadc_diagnostics(auth, recipe, address, interface, count, timeout, max_bytes, vdom, health_check,
+                          *, source_address=None):
     from . import config_fortiadc, fortios_diagnostics as diagnostics
-    diagnostics.adc_validate(recipe, address, interface, count, timeout, max_bytes, vdom, health_check)
-    diagnostics.adc_authorize(auth, recipe, address, health_check)
+    diagnostics.adc_validate(recipe, address, interface, count, timeout, max_bytes, vdom, health_check,
+                             source_address=source_address)
+    diagnostics.adc_authorize(auth, recipe, address, health_check, interface=interface, source_address=source_address)
+    source_selected = bool(interface) or source_address is not None
     from netops_core.target_lock import target_lock
     with target_lock(auth.host_key_fingerprint):
         try:
             with _fortinet_operation(auth, finish=True) as reader:
                 session = reader.session("fortiadc", capture_max_bytes=131072)
                 shell = _FortiosDiagnosticShell(session, "fortiadc")
-                raw, timed_out, identity = diagnostics.adc_run(shell, recipe, address, timeout, count, health_check)
+                raw, timed_out, identity = diagnostics.adc_run(shell, recipe, address, timeout, count, health_check,
+                                                               interface=interface, source_address=source_address)
+        except (diagnostics.SourceNotLocal, diagnostics.PermissionRefused, diagnostics.OptionRefused,
+                diagnostics.RestoreUnverified) as error:
+            codes = {diagnostics.SourceNotLocal: "source_not_local", diagnostics.PermissionRefused: "permission_denied",
+                     diagnostics.OptionRefused: "option_refused", diagnostics.RestoreUnverified: "cleanup_unverified"}
+            return {"ok": False, "target": auth.alias, "platform": "fortiadc", "recipe": recipe,
+                    "error_code": codes[type(error)], "error": str(error)}
         except Exception as error:
             code = _transport_cause(error)
             if code is None:
@@ -4497,7 +4871,8 @@ def _fortiadc_diagnostics(auth, recipe, address, interface, count, timeout, max_
             **({"count_applied": False, "http_requests": 1} if recipe == "http_probe" else {}),
             "content_sha256": digest_text(cleaned), "identity": identity,
             "deadline_reached": timed_out, "complete": not timed_out and not truncated,
-            "cleanup": "not_required", "total_bytes": len(cleaned.encode("utf-8")),
+            "cleanup": "verified" if recipe == "ping" and source_selected else "not_required",
+            "total_bytes": len(cleaned.encode("utf-8")),
             "returned_bytes": len(returned.encode("utf-8")), "truncated": truncated,
             **_firmware_fields(config_fortiadc.firmware_support(identity, "fortios_diagnostics " + recipe + " for FortiADC")),
             "untrusted_device_output": returned}
@@ -5084,7 +5459,10 @@ def triage_flow(auth: TargetAuth, src: str, dst: str, port: int, proto: str,
         return _flow_session_text(auth, flow, interface)
 
     result = _run_triage(auth, lambda checked: triage.run(checked, lambda: datetime.now(timezone.utc),
-                                                       flow, auth.alias, read_sessions), read, "triage_flow")
+                                                       flow, auth.alias, read_sessions,
+                                                       policy_route_evidence="policy_routes_ipv4" in auth.enabled_queries,
+                                                       policy_route_match="policy_route_match_ipv4" in auth.enabled_queries),
+                         read, "triage_flow")
     return {"target": auth.alias, **result}
 
 
@@ -5961,6 +6339,13 @@ def tls_probe(auth: TargetAuth, port: int, server_name: str | None) -> dict[str,
 
 
 @_audit_device_call
+async def snmp_walk(auth: TargetAuth, subtree: str, port: int, max_rows: int) -> dict[str, Any]:
+    from . import snmp_table
+
+    return await snmp_table.walk(auth, subtree, port, max_rows, _resolve_target_ipv4)
+
+
+@_audit_device_call
 async def snmp_get(auth: TargetAuth, oids: list[str], port: int) -> dict[str, Any]:
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ValueError("port must be between 1 and 65535")
@@ -6485,7 +6870,7 @@ def _raise_transport(exc: BaseException) -> None:
 
 def _minimal_config_read(auth, section, include_all, snapshot_id, offset, limit, view):
     from . import configuration, config_fortios
-    command = configuration.read_command(section, include_all)
+    command = config_fortios.minimal_read_command(section, include_all)
     configuration.page_arguments(offset, limit)
     with configuration.capture(auth.configuration_limits, target=configuration.scope(auth, 'fortios')):
         forbidden = auth.redaction_secrets
@@ -6887,6 +7272,8 @@ def _exos_dirty(auth, hostname):
 
 
 def _exos_live_diff(auth, base, offset, secret_offset):
+    from netops_core import exos_config
+
     from . import config_exos_adapter as adapter
 
     if offset or secret_offset:
@@ -6901,11 +7288,12 @@ def _exos_live_diff(auth, base, offset, secret_offset):
     except ValueError:
         return {'ok': False, 'target': auth.alias, 'platform': adapter.PLATFORM,
                 'comparison_complete': False, 'reason': 'saved_configuration_unverified'}
-    command = adapter.comparison_command(saved)
+    command = exos_config.comparison_command(saved)
     response = {'ok': True, 'target': auth.alias, 'platform': adapter.PLATFORM, 'view': 'running',
                 'origin': 'device', 'saved_configuration': saved, 'selected_configuration': selected,
                 'booted_configuration': booted, 'firmware': dict(zip(('model', 'version', 'build'), firmware)),
                 **_config_firmware_fields(adapter, firmware)}
+
     missing = []
     try:
         if saved not in (selected, booted):
@@ -7149,13 +7537,14 @@ def _ios_identity(auth, platform='cisco_ios'):
 
 def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redaction, include_defaults, view,
                  platform='cisco_ios', *, comparison_view=None, persist=False):
-    from . import configuration
+    from . import config_cisco_projection, configuration
     adapter = _ios_family_adapter(platform)
     platform = _adapter_platform(adapter, platform)
     redactor = _ios_family_redactor(platform)
-    # The only admitted option set (section all, include_all true, no defaults, redaction full);
-    # everything else, including a request with the ``all`` option, is refused before any SSH.
     command = adapter.read_command(section, include_all, include_defaults, redaction)
+    projecting = platform in config_cisco_projection.PLATFORMS and section != 'all'
+    if projecting and comparison_view is not None:
+        raise ValueError(configuration.INCOMPARABLE)
     if comparison_view == 'startup':
         command = adapter.STARTUP_COMMAND
     configuration.page_arguments(offset, limit)
@@ -7192,13 +7581,19 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
                     raise ValueError('configuration stream-incomplete; output withheld')
                 capture = adapter.ComparisonRedactor(forbidden, section, limits=auth.configuration_limits,
                                                      command=command, expected_lines=expected_lines)
+            elif projecting and include_defaults:
+                capture = adapter.InterfaceDefaultsRedactor(forbidden, limits=auth.configuration_limits,
+                                                            command=command)
+            elif projecting:
+                capture = redactor(forbidden, 'all', limits=auth.configuration_limits, projection=True)
             elif comparison_view is not None and platform == 'cisco_ios':
                 capture = redactor(forbidden, section, limits=auth.configuration_limits, comparison=True)
             elif comparison_view is not None and platform == 'arista_eos':
                 from .config_indented import EosComparisonRedactor
                 capture = EosComparisonRedactor(forbidden, section, limits=auth.configuration_limits, command=command)
             elif platform == 'cisco_xe':
-                capture = redactor(forbidden, section, limits=auth.configuration_limits, comparison_view=comparison_view)
+                capture = redactor(forbidden, section, limits=auth.configuration_limits,
+                                   comparison_view=comparison_view)
             else:
                 capture = redactor(forbidden, section, limits=auth.configuration_limits)
             if comparison_view is not None:
@@ -7239,13 +7634,18 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
                 # count; like EXOS, a full-profile snapshot keeps none (config_diff compares only the visible text).
                 hidden = configuration.HiddenRecords()
                 metadata = adapter.assess(metadata, capture.summary())
+                if projecting:
+                    text, metadata['section_matches'] = config_cisco_projection.select(text, platform, section, forbidden)
+                    metadata['configuration_complete'] = False
+                    metadata['visibility_limitations'].append('requested-section-only')
                 # The stored, hashed and paged text is what the client receives after proxy and worker.
                 text = configuration.response_content(text, forbidden)
                 identity = configuration.store(auth, text, hidden, count, section, firmware,
                                                platform=platform, profile=adapter.PROFILE,
                                                include_defaults=include_defaults, metadata=metadata)
             except configuration.ConfigurationRedactionError as exc:
-                raise ValueError('configuration ' + exc.reason + exc.location + '; output withheld') from None
+                location = '' if projecting else exc.location
+                raise ValueError('configuration ' + exc.reason + location + '; output withheld') from None
             except configuration.ConfigurationRefusedError:
                 raise ValueError('configuration device-refused during capture; output withheld') from None
             except ValueError:
@@ -7267,7 +7667,8 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
                         'view': metadata.get('comparison_view', 'running'),
                         'snapshot_id': identity, 'snapshot_sha256': configuration.content_digest(text),
                         'redaction_profile': adapter.PROFILE, 'redacted_count': count,
-                        'redaction': 'full', 'include_defaults': include_defaults, 'capture_complete': True,
+                        'redaction': 'full', 'include_defaults': include_defaults,
+                        'capture_complete': not projecting or platform != 'cisco_nxos',
                         'section': section, 'command': command, **metadata,
                         'firmware': dict(zip(('model', 'version', 'build'), firmware)),
                         **_config_firmware_fields(adapter, firmware), **view_fields}
@@ -7924,6 +8325,8 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
     from . import fortigate_tables, tables
     from .read_policy import is_private_table_query
     profile, command, _ = _ssh_read_state(auth, platform, query, parameters)
+    if profile == "fabric_engine":
+        return _fabric_engine_table(auth, table, query, command, parameters or {})
     entry = READ_QUERIES[profile].get(query)
     private_junos = profile == 'juniper_junos' and is_private_table_query(profile, query)
     if private_junos and query not in tables.PRIVATE_BINDINGS.get((profile, table), ()):
@@ -7941,6 +8344,9 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
                 rc, output = _verified_read(auth, profile, command)
             except fortios_vdom.VdomRefused as exc:
                 return _vdom_refused_table(profile, table, query, exc)
+        if profile in {'cisco_ios', 'cisco_xe', 'cisco_nxos'} and query in {'boot_variables', 'boot_switch'}:
+            from .cisco_system_state import redact_boot_urls
+            output = redact_boot_urls(output)
         cleaned = _redact_output(output, auth)
         if len(cleaned.encode('utf-8')) > _SSH_CAPTURE_MAX_BYTES:
             return tables.parse(profile, table, query, '', status='truncated')
@@ -7948,6 +8354,10 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
             cleaned = _fortiswitch_configuration_output(profile, query, parameters, cleaned, holder, table=table)
         except fortios_vdom.VdomRefused as exc:
             return _vdom_refused_table(profile, table, query, exc)
+        if profile == 'fortiadc' and _fortiadc_diagnose_refused(command, cleaned):
+            result = tables.parse(profile, table, query, '', status='permission_denied')
+            return dict(result, error_code='permission_denied', reason='diagnose_not_permitted',
+                        error=_fortiadc_diagnose_advice())
         state = normalization.output_status(cleaned, rc=rc, profile=profile, command=command)
         if (state in ('ok', 'empty') and _PLANNED_SOURCES.get() is not None and profile == 'fortinet'
                 and (table, query) in {('lldp_neighbor', 'managed_switch_lldp'),
@@ -8049,6 +8459,14 @@ def _read_planned_ssh(auth, arguments):
     from .sources import identity_query
 
     profile, query = arguments["platform"], arguments["query"]
+    if profile == "fabric_engine":
+        parameters = arguments.get("parameters") or {}
+        _, command, _ = _ssh_read_state(auth, profile, query, parameters)
+        text, rc, _, _, details, failure = _fabric_engine_capture(auth, query, command, parameters)
+        result = {"ok": details["status"] in {"ok", "empty", "not_applicable"},
+                  "status": details["status"], "text": text, "rc": rc, "normalized": details, **failure}
+        _record_planned_scope(profile, query, parameters, result)
+        return result
     spec = ReadSpec(query, query, (), parameters=arguments.get("parameters") or {})
     scope = {}
     identity = identity_query(profile)
@@ -8200,6 +8618,24 @@ def _switch_table_data(auth: TargetAuth, table: str, vlan_id: str | None = None,
     """
     from . import ip_interfaces, tables, port_vlan
     profile = auth.ssh_platform
+    if profile == "fabric_engine":
+        if baseline is not None or summary is not None:
+            raise ValueError("Fabric Engine reads return current counters without a baseline or summary")
+        query, parameters, filters = tables.request(profile, table, vlan_id, mac, ip, auth.device_types,
+                                                    interface, managed_switch, vr, vrf, address_family,
+                                                    enabled_queries=auth.enabled_queries)
+        if query is None:
+            return {"target": auth.alias, **_fabric_engine_table(auth, table, None, None, {})}
+        result = normalized_query(auth, profile, query, table, parameters)
+        prefix_lookup = filters.pop("prefix_lookup", None)
+        result["records"] = [row for row in result["records"] if all(row.get(k) == v for k, v in filters.items())]
+        if prefix_lookup is not None:
+            result["records"] = tables.longest_prefix(result["records"], prefix_lookup)
+        if filters or prefix_lookup is not None:
+            result["coverage"]["parsed_records"] = len(result["records"])
+        if result["status"] == "ok" and not result["records"]:
+            result["status"] = "empty"
+        return {"target": auth.alias, **result}
     counters_key = previous = None
     if table == "interface_errors":
         from . import port_errors
@@ -8256,6 +8692,11 @@ def _switch_table_data(auth: TargetAuth, table: str, vlan_id: str | None = None,
         result = port_vlan.read(auth, lambda q, t, p=None: normalized_query(auth, profile, q, t, p), interface)
     else:
         result = normalized_query(auth, profile, query, table, parameters)
+    if (profile == 'cisco_nxos' and table == 'redundancy_status' and result['coverage']['complete']
+            and result['records'] and 'reset_reason' in auth.enabled_queries):
+        from .cisco_system_state import add_reset_history
+        history = normalized_query(auth, profile, 'reset_reason', 'supervisor_reset_history')
+        result = add_reset_history(result, history)
     if table == 'interface' and profile == 'extreme_exos':
         result = port_vlan.join_interfaces(auth, result, lambda q, t: normalized_query(auth, profile, q, t))
     if table == 'vlan':
@@ -8306,6 +8747,9 @@ def _switch_table_data(auth: TargetAuth, table: str, vlan_id: str | None = None,
             result['warnings'].append('vlan_tag_join_not_enabled')
     # The filter is applied after the full capture has been classified. A bad
     # line outside the matching rows must still make coverage incomplete.
+    if profile == 'cisco_nxos' and table == 'ip_interface_v6' and 'vlan_id' in filters:
+        selected_vlan = filters.pop('vlan_id')
+        result['records'] = [row for row in result['records'] if tables.vlan(row['interface']) == selected_vlan]
     result['records'] = [row for row in result['records'] if all(row.get(k) == v for k, v in filters.items())]
     if table == 'route' and ip is not None and query is not None and '{address}' not in READ_QUERIES[profile][query].command:
         result['records'] = tables.longest_prefix(result['records'], tables.literal(ip)[1])

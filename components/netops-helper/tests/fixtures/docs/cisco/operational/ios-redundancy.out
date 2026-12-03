@@ -1,0 +1,11 @@
+        my state = 13 -ACTIVE
+      peer state = 1  -DISABLED
+             Mode = Simplex
+             Unit = Primary
+           Unit ID = 1
+
+Redundancy Mode (Operational) = Route Processor Redundancy
+Redundancy Mode (Configured)  = Route Processor Redundancy
+       Split Mode = Disabled
+     Manual Swact = Disabled   Reason: Simplex mode
+   Communications = Down       Reason: Simplex mode

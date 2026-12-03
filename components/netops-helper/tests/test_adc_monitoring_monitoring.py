@@ -34,6 +34,8 @@ class Shell:
             raise value
         return value
 
+    exec_text = command
+
 
 def test_measured_disk_capacity_rotation_and_duplicate_mounts():
     result = m.run(Shell(), 'disk_usage', 10)
@@ -207,7 +209,16 @@ def test_mcp_ntp_status_uses_the_recipe_default_when_timeout_is_omitted(wire_mon
     assert wire_monitor.timeouts == dict.fromkeys([m.STATUS, *m.COMMANDS['ntp_status']], 60)
 
 
-def test_source_gate_accepts_only_the_exact_ntp_section(tmp_path):
+NTP_SECTION = 'show full-configuration system time ntp'
+
+
+@pytest.mark.parametrize('replacement, extra_code', [
+    ('show full-configuration system', ''),
+    (NTP_SECTION + ' extra', ''),
+    (NTP_SECTION + '; show full-configuration', ''),
+    (NTP_SECTION, "\nEXTRA = 'show full-' 'configuration'\n"),
+])
+def test_source_gate_accepts_only_the_exact_ntp_section(tmp_path, replacement, extra_code):
     import shutil
     from test_phase1_gate_source import _load_gate
     source = Path(__file__).parents[1] / 'src'
@@ -215,7 +226,6 @@ def test_source_gate_accepts_only_the_exact_ntp_section(tmp_path):
     gate = _load_gate()
     assert gate._phase1_surface_errors(tmp_path) == []
     monitor = tmp_path / 'src/netops_helper/adc_monitoring.py'
-    monitor.write_text(monitor.read_text().replace('show full-configuration system time ntp',
-                                                  'show full-configuration system'))
+    monitor.write_text(monitor.read_text().replace(NTP_SECTION, replacement) + extra_code)
     assert any('adc_monitoring.py' in error and 'configuration export pattern' in error
                for error in gate._phase1_surface_errors(tmp_path))

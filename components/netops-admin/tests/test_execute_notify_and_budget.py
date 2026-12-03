@@ -928,11 +928,14 @@ def test_admission_counts_every_operation_of_a_transaction_against_the_budget_on
 
     monkeypatch.setattr(runtime.store, "admission", crowded)
     blocks = len(fake.applied_blocks)
+    window = runtime.store.budget_now() - 3600
+    rejections = runtime.store.rejections_since(window)
     operations = [schema_op(changes={"comment": word}) for word in ("second", "third", "fourth")]
     with pytest.raises(BudgetExhausted) as caught:
         approved_apply(runtime, "lab", transaction(operations, "schema-req-00003"))
     assert caught.value.reasons == [HOUR_EXHAUSTED]
     assert len(fake.applied_blocks) == blocks
+    assert runtime.store.rejections_since(window) == rejections
 
 
 def test_a_schema_create_binds_the_generated_identity_it_saw_after_the_change(tmp_path, monkeypatch):

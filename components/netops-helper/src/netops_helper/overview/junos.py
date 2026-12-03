@@ -5,7 +5,7 @@ import re
 
 from netops_core import tested
 
-from .. import junos_poe, normalization, port_errors, tables, triage_health
+from .. import junos_poe, junos_redundancy, normalization, port_errors, tables, triage_health
 from ..query_catalog.junos import TESTED_JUNOS_PLATFORM
 from .model import DeviceFacts, ReadSpec, missing, refused_lines
 
@@ -383,10 +383,10 @@ def assemble(scope, reads):
         if cluster.reason == "unparsed":
             answered[cluster.spec.id] = "empty"
     version = reads["version"]
-    simulated = version.status == "ok" and _SIMULATION.search(version.text or "") is not None
+    simulated = version.status == "ok" and junos_redundancy.is_simulated(version.text or "")
     virtual_chassis = reads.get("virtual_chassis")
     if (simulated and virtual_chassis is not None and virtual_chassis.rc == 0
-            and refused_lines(virtual_chassis) == _NO_VIRTUAL_CHASSIS):
+            and refused_lines(virtual_chassis) == [junos_redundancy.NO_VIRTUAL_CHASSIS]):
         # The standalone vJunos-switch runs no VC control process; its member ports are not read. On a
         # physical switch the same message can be a stopped process of a configured stack, so it stays unparsed.
         answered["virtual_chassis"] = "not_applicable"
@@ -397,7 +397,3 @@ def assemble(scope, reads):
         answered["environment"] = "not_applicable"
     facts.answered_reads = answered
     return facts
-
-
-_NO_VIRTUAL_CHASSIS = ["error: the virtual-chassis-control subsystem is not running"]
-_SIMULATION = re.compile(r"(?m)^JUNOS Simulation Package \[")

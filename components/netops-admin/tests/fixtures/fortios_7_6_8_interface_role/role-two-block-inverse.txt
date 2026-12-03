@@ -1,0 +1,57 @@
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+new entry 'e14r3-s' added
+FortiGate-60F # set vdom "root"
+FortiGate-60F # set interface "dmz"
+FortiGate-60F # set vlanid 3903
+FortiGate-60F # set role undefined
+FortiGate-60F # set ip 192.0.2.17    255.255.255.248
+FortiGate-60F # set allowaccess ping
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # show system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set device-identification enable
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3903
+    next
+end
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set role dmz
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set role undefined
+FortiGate-60F # next
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set device-identification enable
+FortiGate-60F # set device-user-identification enable
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # show system interface e14r3-s
+config system interface
+    edit "e14r3-s"
+        set vdom "root"
+        set ip 192.0.2.17    255.255.255.248
+        set allowaccess ping
+        set device-identification enable
+        set snmp-index 26
+        set interface "dmz"
+        set vlanid 3903
+    next
+end
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set role wan
+FortiGate-60F # next
+FortiGate-60F # end
+FortiGate-60F # config system interface
+FortiGate-60F # edit "e14r3-s"
+FortiGate-60F # set role undefined

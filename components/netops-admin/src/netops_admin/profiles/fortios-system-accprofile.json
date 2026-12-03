@@ -1,0 +1,137 @@
+{
+  "platform": "fortios",
+  "table": "system accprofile",
+  "versions": [
+    "7.6.8 build3744"
+  ],
+  "exact_versions": true,
+  "provisional": true,
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "FortiGate-60F",
+      "version": "7.6.8 build3744",
+      "date": "2026-12-02",
+      "operations": ["apply", "undo", "rollback"]
+    }
+  ],
+  "ops": [
+    "create",
+    "update",
+    "delete"
+  ],
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,34}$",
+  "table_scoped_key": true,
+  "protected_keys": [
+    "super_admin",
+    "super_admin_readonly",
+    "prof_admin"
+  ],
+  "attributes": {
+    "secfabgrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "ftviewgrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "authgrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "sysgrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "netgrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "loggrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "fwgrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "vpngrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "utmgrp": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    },
+    "wifi": {
+      "type": "text",
+      "max_length": 10,
+      "pattern": "^(none|read|read-write)$",
+      "default": "none",
+      "required_on_create": false,
+      "update": true,
+      "unset": true,
+      "referenced_update": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The timed FortiOS CLI safeguard restores the prior state of an unreferenced administrator access profile. A new write session reads the target and the independent read-only session reads administrator and access profile inventories."
+}

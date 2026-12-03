@@ -1,0 +1,2 @@
+Directory of flash:/
+315926315008 bytes total (241442861056 bytes free) on flash:

@@ -60,6 +60,9 @@ class Device:
 
 
 def targeted(body, command):
+    if command.endswith(" | grep -c config"):
+        # FortiOS 7.6.8 counts the matching lines (fixtures/fortios-delegated/ltd-replies.txt).
+        return b"1\n"
     section = command.removeprefix("show ").removeprefix("full-configuration ").encode()
     match = re.search(rb"^config " + re.escape(section) + rb"\n.*?^end\n", body, re.M | re.S)
     block = match[0] if match else b""

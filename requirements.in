@@ -3,6 +3,7 @@ mcp==2.3.0
 httpx==0.28.1
 pysnmp==7.1.34
 icmplib==3.0.4
+jsonschema==4.26.0
 cryptography==50.0.2
 starlette==1.10.0
 uvicorn==0.54.0

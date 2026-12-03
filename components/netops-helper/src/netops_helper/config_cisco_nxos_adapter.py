@@ -22,6 +22,7 @@ from netops_core import tested
 from netops_core.nxos_config import IDENTITY_MAX_BYTES, firmware_record, line_count, version_identity
 
 from .config_indented import NXOS_MARKER, NxosStreamRedactor
+from . import config_cisco_projection
 from .configuration import ConfigurationRefusedError
 
 PLATFORM = 'cisco_nxos'
@@ -46,6 +47,19 @@ _TIMESTAMPS = ('!Running configuration last done at:', '!Startup config saved at
 _DIFF_OLD_RANGE = re.compile(r'\*\*\* ([0-9]{1,8})(?:,([0-9]{1,8}))? \*\*\*\*')
 _DIFF_NEW_RANGE = re.compile(r'--- ([0-9]{1,8})(?:,([0-9]{1,8}))? ----')
 _PAGER = re.compile(r'--\s*More\s*--', re.I)
+
+
+class InterfaceDefaultsRedactor(NxosStreamRedactor):
+    """Verify the frame of the scoped NX-OS defaults read before consuming its body."""
+
+    def __init__(self, forbidden, *, limits, command):
+        super().__init__(forbidden, 'all', limits=limits, projection=True)
+        self._header = '!Command: ' + command
+
+    def _preamble(self, line, end):
+        if line.rstrip(' ') != self._header:
+            raise self._failure('stream-incomplete')
+        return True
 
 
 class ComparisonRedactor(NxosStreamRedactor):
@@ -133,7 +147,9 @@ def native_diff_status(output):
 
 
 def read_command(section, include_all, include_defaults, redaction='full', view='running'):
-    """The capture command for the only admitted option set; anything else is refused before SSH."""
+    """Authorize full running configuration or a structural projection, with scoped Ethernet defaults."""
+    if section != 'all':
+        return config_cisco_projection.read_command(PLATFORM, section, include_all, include_defaults, redaction, view)
     if (type(section) is not str or section != 'all' or include_all is not True or
             include_defaults is not False or redaction != 'full' or view != 'running'):
         raise ValueError('config_platform_not_supported: cisco_nxos supports only redaction full, '

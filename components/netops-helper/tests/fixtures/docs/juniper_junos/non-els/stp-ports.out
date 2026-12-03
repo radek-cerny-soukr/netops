@@ -1,0 +1,5 @@
+Spanning tree interface parameters for instance 0
+Interface Port ID Designated Designated Port State Role
+                  port ID    bridge ID  Cost
+et-0/0/3   128:1010 128:1011 8192.00005e005301 1000 FWD ROOT
+xe-0/0/9:0 128:1012 128:1010 16384.00005e005302 1000 BLK ALT

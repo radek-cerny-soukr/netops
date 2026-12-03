@@ -212,10 +212,13 @@ def test_schema_mcp_shares_the_server_operation_lock(schema_served):
 
 # 109-15 and 109-16 over MCP
 
-def test_ten_tools_include_the_undo_preview_and_the_bound_undo_and_unblock():
+def test_base_tools_include_bound_undo_unblock_and_submission():
     # Execution access: admin_undo and admin_unblock exist, each bound to the hash of its approved preview
-    assert len(mcp_server.TOOL_NAMES) == 10
-    assert {"admin_undo_preview", "admin_undo", "admin_unblock_preview", "admin_unblock"} <= set(mcp_server.TOOL_NAMES)
+    assert len(mcp_server.TOOL_NAMES) == 15
+    assert "admin_poe_status" in mcp_server.TOOL_NAMES
+    assert {"admin_undo_preview", "admin_undo", "admin_unblock_preview", "admin_unblock", "admin_submit",
+            "admin_fortios_maintenance", "admin_fabric_engine_pair_preview",
+            "admin_fabric_engine_pair_apply"} <= set(mcp_server.TOOL_NAMES)
     assert "admin_undo_preview" in mcp_server.INSTRUCTIONS
     assert "approved" in mcp_server.INSTRUCTIONS and "a person runs" in mcp_server.INSTRUCTIONS
     assert "never confirms the operation" in mcp_server.INSTRUCTIONS
@@ -273,7 +276,10 @@ def test_profile_and_schema_apply_take_the_plan_hash_of_their_preview():
         assert "expected_plan_sha256" in schemas[tool]["properties"]
         assert "expected_plan_sha256" not in schemas[tool].get("required", [])
     assert "expected_plan_sha256" not in schemas["admin_schema_preview"]["properties"]
-    assert set(schemas["admin_undo_preview"]["properties"]) == {"change_id", "reason"}
+    assert set(schemas["admin_undo_preview"]["properties"]) == {"change_id", "reason", "endpoint_impact"}
+    for tool in ("admin_undo_preview", "admin_undo"):
+        assert "endpoint_impact" in schemas[tool]["properties"]
+        assert "endpoint_impact" not in schemas[tool].get("required", [])
 
 
 def test_undo_preview_is_read_only_and_names_the_undo(served, tmp_path):

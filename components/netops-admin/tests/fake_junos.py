@@ -690,8 +690,11 @@ class FakeJunos:
             raise AccessError("check account unavailable")
         if self.check_override is not None and command in self.check_override:
             return self.check_override[command]
-        if command == "show version":
+        if command in ("show version", "show version | no-more"):
             return self.version_text()
+        if command == "show system storage | no-more":
+            return ("Filesystem Size Used Avail Capacity Mounted on\n"
+                    "/dev/disk 2G 1G 1G 50% /\n")
         if command == 'show system connections | match "Local Address|ESTABLISHED" | no-more':
             return self.query(command)
         answer = self._interface_query(command)

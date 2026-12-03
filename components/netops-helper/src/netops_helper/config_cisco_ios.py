@@ -87,7 +87,10 @@ _NO_STARTUP = re.compile(r'(?:startup-config is not present|Non-volatile configu
 # Global statements.
 _VERSION = re.compile(r'version [0-9]{1,3}(?:\.[0-9]{1,3}){1,3}[ ]*')
 _HOSTNAME = re.compile(r'hostname ' + _HOST + r'[ ]*')
-_INTERFACE = re.compile(r'interface [A-Za-z0-9][\x21\x23-\x5b\x5d-\x7e]{0,63}[ ]*')
+_INTERFACE_HEADER = r'interface [A-Za-z0-9][\x21\x23-\x5b\x5d-\x7e]{0,63}'
+_INTERFACE_QUALIFIER = r' (?:point-to-point|multipoint|type (?:tunnel|ethernet|serial))'
+_INTERFACE = re.compile(_INTERFACE_HEADER + r'[ ]*')
+_PROJECTED_INTERFACE = re.compile(_INTERFACE_HEADER + rf'(?:{_INTERFACE_QUALIFIER})?[ ]*')
 _VLAN = re.compile(r'vlan ([1-9][0-9]{0,3})[ ]*')
 _CRYPTO = re.compile(r'(?:crypto|key)(?:[ \t]|$)')
 _BANNER_WORD = re.compile(r'banner(?:[ \t]|$)')
@@ -194,7 +197,7 @@ def _banner_delimiter(line):
 class StreamRedactor:
     """Incremental IOS consumer: ``feed(bytes)`` ... ``finish()`` -> (Content, HiddenRecords, count)."""
 
-    def __init__(self, forbidden, section, *, limits=None, comparison=False, comparison_view=None):
+    def __init__(self, forbidden, section, *, limits=None, comparison=False, comparison_view=None, projection=False):
         if type(section) is not str or section != 'all':
             raise ValueError('invalid configuration section')
         self.limits = ConfigurationLimits() if limits is None else limits
@@ -207,6 +210,9 @@ class StreamRedactor:
         self._builder = ContentBuilder(self.limits.all_bytes, forbidden, serialized_markers=True)
         self._hidden = HiddenRecords()
         self._decoder = codecs.getincrementaldecoder('utf-8')('strict')
+        self._projection = projection
+        self._interface_header = _PROJECTED_INTERFACE if projection else _INTERFACE
+        self._marker = MARKER
         self._state = 'open'
         self._raw_bytes = 0
         self._cr_held = False
@@ -378,6 +384,8 @@ class StreamRedactor:
         self._error_line = self._line_number
         if _PAGER.search(line):
             raise ValueError('pager prompt in configuration stream')
+        if self._projection and self._block is None:
+            self._marker = ' ' + MARKER if line.startswith((' ', '\t')) else MARKER
         if self._comparison_view is not None:
             if self._comparison_frame(line):
                 self._line_memory = 0
@@ -390,13 +398,13 @@ class StreamRedactor:
         elif self._block == 'macro':
             self._controls(line)
             self._grow(line, end)
-            self._emit(MARKER + end)
+            self._emit(self._marker + end)
             if line == '@':
                 self._block = None
         elif self._block == 'continuation':
             self._controls(line)
             self._grow(line, end)
-            self._emit(MARKER + end)
+            self._emit(self._marker + end)
             state = self._quote_state(line, self._in_quote)
             if state is None:
                 self._block = None
@@ -461,7 +469,7 @@ class StreamRedactor:
         raw = self._delimiter if _RAW_DELIMITER.fullmatch(self._delimiter) else None
         self._controls(line, raw)
         self._grow(line, end)
-        self._emit(MARKER + end)
+        self._emit(self._marker + end)
         if self._delimiter in line:
             self._block = self._delimiter = None
 
@@ -596,7 +604,7 @@ class StreamRedactor:
             if self._comparison:
                 self._comparison_fields.add(line.split(' ', 1)[0])
             self._keep(line, end)
-        elif _INTERFACE.fullmatch(line):
+        elif self._interface_header.fullmatch(line):
             self._context = 'interface' if self._keep(line, end) else 'unknown'
         elif (match := _VLAN.fullmatch(line)) and _vlan_id(match.group(1)):
             self._context = 'vlan' if self._keep(line, end) else 'unknown'
@@ -621,7 +629,7 @@ class StreamRedactor:
                 self._hide(_SUBLINE, end)
         elif self._context == 'crypto':
             self._grow(line, end)  # body of the current crypto/key record
-            self._emit(MARKER + end)
+            self._emit(self._marker + end)
         else:
             self._hide(_MODE, end)
 
@@ -631,7 +639,7 @@ class StreamRedactor:
         if any(secret in data for secret in self._secrets):
             self.credential_count += 1
             self._hidden_record(_CREDENTIAL)
-            self._emit(MARKER + end)
+            self._emit(self._marker + end)
             return False
         if any(marker in data for marker in self._builder.forbidden):
             self._hide(_RESERVED, end)
@@ -646,7 +654,7 @@ class StreamRedactor:
         if label not in self._labels:
             self._labels.append(label)
         self._hidden_record(label)
-        self._emit(MARKER + end)
+        self._emit(self._marker + end)
 
     def _hidden_record(self, label):
         if len(self._hidden) >= MAX_HIDDEN_RECORDS:

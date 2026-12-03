@@ -1,0 +1,12 @@
+ Member Link                  : ae1
+  Current State Machine's State: mcae active state
+  Configuration Consistency Check    : Failed (redundancy group id mismatch)
+  Local Status                 : active
+  Local State                  : up
+  Peer Status                  : standby
+  Peer State                   : up
+      Logical Interface        : ae1.0
+      Topology Type            : bridge
+      Local State              : up
+      Peer State               : up
+      Peer Ip/MCP/State        : 192.0.2.1 ae0.0 up

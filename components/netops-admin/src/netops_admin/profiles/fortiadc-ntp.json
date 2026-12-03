@@ -1,0 +1,32 @@
+{
+  "platform": "fortiadc",
+  "table": "system time ntp",
+  "versions": [
+    "7.6.7 build0676"
+  ],
+  "exact_versions": true,
+  "table_scoped_key": true,
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^ntp$",
+  "protected_keys": [],
+  "attributes": {
+    "ntpserver": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": true,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$",
+      "max_length": 253
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin verifies the result with a separate check account and uses a compensating inverse on failure.",
+  "measured": false,
+  "implicit_keys": true
+}

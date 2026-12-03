@@ -88,7 +88,9 @@ def test_live_grouping_syntax_protects_lag_members_and_allows_an_unrelated_port(
     assert membership.prechecks(snapshot, "10", before, dict(before, untagged="staging")) == []
     text = text.replace("ports 10", "ports 12")
     snapshot = exos.Snapshot(text, "33.7.1.6")
-    assert "aggregation" in membership.prechecks(snapshot, "12", before, dict(before, untagged="staging"))[0]
+    assert membership.prechecks(snapshot, "12", before, dict(before, untagged="staging")) == []
+    snapshot = exos.Snapshot(text.replace("ports 12", "ports 13"), "33.7.1.6")
+    assert "aggregation" in membership.prechecks(snapshot, "13", before, dict(before, untagged="staging"))[0]
 
 
 def test_large_member_list_is_bounded_in_the_exported_audit():

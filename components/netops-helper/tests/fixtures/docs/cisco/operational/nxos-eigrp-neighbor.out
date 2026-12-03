@@ -1,0 +1,4 @@
+IP-EIGRP neighbors for process 65535 VRF default
+H   Address                 Interface       Hold  Uptime  SRTT   RTO  Q  Seq
+                                            (sec)         (ms)       Cnt Num
+7   192.0.2.3             Po2001          12   03:44:02  20   200   0   10331

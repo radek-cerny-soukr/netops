@@ -1,0 +1,30 @@
+{
+  "platform": "fabric_engine",
+  "table": "system-name",
+  "versions": [
+    "9.3.1.0"
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^global$",
+  "protected_keys": [],
+  "attributes": {
+    "name": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,19}$",
+      "max_length": 20
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The delayed reset guards the system name change. The inverse restores the previous name and prompt, and both directions verify the pinned prompt transition.",
+  "measured": false,
+  "table_scoped_key": true
+}

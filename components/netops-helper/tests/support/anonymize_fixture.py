@@ -244,7 +244,9 @@ class Anonymizer:
         for kind in ("serial", "name", "ssid", "user", "desc"):
             alternation = self._alternation(kind)
             if alternation:
-                parts.append((kind, r"(?<![A-Za-z0-9_-])(?i:" + alternation + r")(?![A-Za-z0-9_-])"))
+                # A serial is a unique token; FortiOS glues it to a prefix ("0-FP231K..."), so a hyphen may precede it.
+                before = r"(?<![A-Za-z0-9_])" if kind == "serial" else r"(?<![A-Za-z0-9_-])"
+                parts.append((kind, before + r"(?i:" + alternation + r")(?![A-Za-z0-9_-])"))
         cut = self._alternation("desc", cut=True)
         if cut:       # a cut display string is glued to the next column: "Uplink-S>VR-Default"
             parts.append(("cut", r"(?<![A-Za-z0-9_-])(?:" + cut + ")"))
@@ -531,7 +533,8 @@ class Anonymizer:
             found.append("ipv4 " + match[0])
         for kind in ("name", "serial", "ssid", "user", "desc"):
             for value in self.literals[kind]:
-                if value and value.lower() not in self.models and re.search(r"(?<![A-Za-z0-9_-])" + re.escape(value) + r"(?![A-Za-z0-9_-])", text, re.I):
+                before = r"(?<![A-Za-z0-9_])" if kind == "serial" else r"(?<![A-Za-z0-9_-])"
+                if value and value.lower() not in self.models and re.search(before + re.escape(value) + r"(?![A-Za-z0-9_-])", text, re.I):
                     found.append(f"{kind} {value}")
         return found
 

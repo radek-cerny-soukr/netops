@@ -176,11 +176,12 @@ def target(host_key=PUBLIC_KEY, pin=KEY_PIN):
 
 
 def write_inputs(tmp_path, *, login=LOGIN, password=PASSWORD, host_key=PUBLIC_KEY, pin=KEY_PIN,
-                 required=("system admin",)):
+                 required=("system admin",), tls_fingerprint=None):
     inventory = {"version": 2, "devices": [{
         "name": "adc-a", "platform": "fortiadc", "address": HOST, "port": 22, "role": "perimeter",
         "credential": "adc-audit", "host_key_fingerprint": pin, "legacy_ssh": None, "host_key": host_key,
-        "auditor": {"channel": "ssh", "source": None, "required_sections": list(required), "tls_fingerprint": None},
+        "auditor": {"channel": "ssh", "source": None, "required_sections": list(required),
+                    "tls_fingerprint": tls_fingerprint},
         "helper": None,
     }]}
     if host_key is None:

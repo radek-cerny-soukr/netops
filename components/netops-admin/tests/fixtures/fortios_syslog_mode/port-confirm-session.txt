@@ -1,0 +1,226 @@
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set status enable
+
+
+FortiGate-60F (setting) # set server "192.0.2.55"
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set port 5514
+
+
+FortiGate-60F (setting) # end
+
+Port 5514 is different from default port 514.
+Confirm to use port 5514 instead?
+Do you want to continue? (y/n)y^J
+
+Port set to 5514
+
+FortiGate-60F # 
+
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set port 5514
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set facility local6
+
+
+FortiGate-60F (setting) # end
+
+Port 5514 is different from default port 514.
+Confirm to use port 5514 instead?
+Do you want to continue? (y/n)n^J
+
+Port set to 514
+
+FortiGate-60F # 
+
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set facility local6
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set port 5514
+
+
+FortiGate-60F (setting) # end
+
+Port 5514 is different from default port 514.
+Confirm to use port 5514 instead?
+Do you want to continue? (y/n)y^J
+
+Port set to 5514
+
+FortiGate-60F # 
+
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set port 5514
+    set facility local6
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set facility local7
+
+
+FortiGate-60F (setting) # end
+
+Port 5514 is different from default port 514.
+Confirm to use port 5514 instead?
+Do you want to continue? (y/n)y^J
+
+Port set to 5514
+
+FortiGate-60F # 
+
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set port 5514
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set port 514
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode legacy-reliable
+
+Format changed to default
+
+FortiGate-60F (setting) # end
+
+Port 514 is different from default port 601.
+Confirm to use port 514 instead?
+Do you want to continue? (y/n)y^J
+
+Port set to 514
+
+FortiGate-60F # 
+
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set mode legacy-reliable
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode udp
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode legacy-reliable
+
+Format changed to default
+
+FortiGate-60F (setting) # set port 514
+
+
+FortiGate-60F (setting) # end
+
+Port 514 is different from default port 601.
+Confirm to use port 514 instead?
+Do you want to continue? (y/n)y^J
+
+Port set to 514
+
+FortiGate-60F # 
+
+FortiGate-60F # show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+    set mode legacy-reliable
+end
+
+FortiGate-60F # config log syslogd setting
+
+
+FortiGate-60F (setting) # set mode udp
+
+
+FortiGate-60F (setting) # end
+
+
+FortiGate-60F # 
+
+show log syslogd setting
+
+config log syslogd setting
+    set status enable
+    set server "192.0.2.55"
+end
+
+FortiGate-60F # 

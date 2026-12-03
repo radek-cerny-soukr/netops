@@ -54,6 +54,7 @@ CALLS = {
     "wifi_rogue": LINUX,
     "schema_read": {**LINUX, "path": "system interface"},
     "snmp_get": {**LINUX, "oids": ["1.3.6.1.2.1.1.1.0"]},
+    "snmp_walk": {**LINUX, "subtree": "1.3.6.1.2.1.2.2"},
     "sftp_stat": {**LINUX, "remote_path": PATH},
     "ftp_list": {**LINUX, "remote_path": PATH},
     "triage_slb": {**LINUX, "virtual_server": "fixture"},
@@ -62,7 +63,7 @@ POLICY_REFUSALS = {
     "dns_probe", "icmp_probe", "tls_probe", "locate_endpoint", "vpc_compare", "fortios_diagnostics",
     "triage_nxos_path", "triage_flow", "triage_routing", "triage_vpn", "wifi_triage",
     "wifi_clients", "wifi_aps_live", "fortiswitch_overview", "firewall_policy_hits",
-    "wifi_rogue", "schema_read", "snmp_get", "sftp_stat", "triage_slb", "triage_port",
+    "wifi_rogue", "schema_read", "snmp_get", "snmp_walk", "sftp_stat", "triage_slb", "triage_port",
 }
 IMPORTS = (
     "netops_helper.inventory", "netops_helper.backup.backup", "netops_helper.backup.drift",
@@ -89,6 +90,7 @@ async def first_call(name):
     from netops_core.audit import Recorder
     from netops_core.ssh import Result
     from netops_helper import audit, engine, proxy, server
+    from netops_helper.history import store
 
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
         directory = Path(directory)
@@ -110,6 +112,8 @@ async def first_call(name):
             "NETOPS_HISTORY_DIR": str(directory / "history"),
             "NETOPS_CONFIG_HISTORY_DIR": str(directory / "config"),
         }))
+        # Exercise successful backup independently of the size of the test container's tmpfs.
+        stack.enter_context(patch.object(store, "_filesystem", return_value=(2**32, 2**31)))
         stack.enter_context(patch.object(worker, "STATE", directory))
         stack.enter_context(patch.object(proxy, "INVENTORY", state / "inventory.json"))
         stack.enter_context(patch.object(audit, "_RECORDER", Recorder(directory / "audit.jsonl", "helper")))

@@ -1,0 +1,2 @@
+Vlan      Group                    Type        Version     Port List
+104       224.1.4.2                igmp        v2          Gi0/1, Gi0/2

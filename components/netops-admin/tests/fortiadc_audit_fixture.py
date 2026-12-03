@@ -20,7 +20,16 @@ STATUS = ("Version: FortiADC-KVM v7.6.7,build0676,260101 (GA)\nHostname: adc-lab
 
 @lru_cache(maxsize=1)
 def _real():
-    return EXPORT.read_text(encoding="utf-8")
+    text = EXPORT.read_text(encoding="utf-8")
+    # Redaction gave distinct script keys a common placeholder in the measured export.
+    # Restore their distinctness using fixture-only labels.
+    start = text.index("config system health-check-script\n")
+    end = text.index("\nend\n", start)
+    lines = text[start:end].splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.strip() == "edit <UNVERIFIED:unclassified-field>":
+            lines[index] = line.replace("<UNVERIFIED:unclassified-field>", f"script-{index}")
+    return text[:start] + "".join(lines) + text[end:]
 
 
 def _insert(text, block, entry):

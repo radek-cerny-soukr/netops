@@ -97,6 +97,9 @@ NOT_SECRET = frozenset((
     "keepalive", "key-id", "key-type", "keylife", "keylife-type", "keylifekbs", "keylifeseconds",
     "fortitoken-cloud-region",
     "keyword", "keyword-match", "keyboard-layout", "vnc-keyboard-layout",
+    # the time of the last password change of a local user (FortiOS 7.6.8 shows it once a password is set); a
+    # timestamp, never the password, and without it no update of such a user could be planned (E15, measured)
+    "passwd-time",
 ))
 SECTION_ATTRIBUTES = {
     "system snmp community": frozenset(("name",)),
@@ -256,6 +259,14 @@ def _tag(key, path, name, value) -> str:
     return hmac.new(key, ("%s|%s|%s" % (path, name, value)).encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
 
+SNMP_COMMUNITY = "system snmp community"
+
+
+def community_tag(public, community_id):
+    """The keyed tag of the decoded community name, carried only on a redacted device read."""
+    return getattr(public, "_community_tags", {}).get(community_id)
+
+
 def _mark(values, *, quoted_command=False) -> str:
     """``enc`` for ``ENC <value>``, ``plain`` for a value without ENC; any other form of a secret attribute (no value,
     ENC with no or more than one word, ENC inside a token) is unreadable (rule 6) and refused."""
@@ -394,7 +405,10 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
         return text, dict(text.marks or {}), dict(getattr(text, "_tags", {}))
     if not isinstance(text, str):
         raise SecretUnredacted()
+    from netops_admin import fortios_write_scope
+
     out, marks, tags, frames, bound = [], {}, {}, [], {}
+    community_tags = {}
     for line in _logical(text):
         stripped = line.strip()
         if stripped.startswith("\ufeff#config-version="):
@@ -417,6 +431,10 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
                            else stripped[:header.end()])
             elif _NUMERIC_HEADER.fullmatch(stripped):
                 out.append(line)
+            elif (len(out) == 1 and (previous := _version_header(out[0].strip())) is not None
+                  and previous["vdom"] != "0" and stripped.startswith(fortios_write_scope.MARKER)
+                  and fortios_write_scope.valid_name(stripped.removeprefix(fortios_write_scope.MARKER))):
+                out.append(stripped)
             continue
         if not stripped:
             out.append(line)
@@ -499,6 +517,12 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
             marks[(path, name)] = _mark(values, quoted_command=quoted_command)
             if key is not None:
                 tags[(path, name)] = _tag(key, path, name, line[match.end():])
+                if (section == SNMP_COMMUNITY and not levels and name == "name"
+                        and marks[(path, name)] == "plain" and len(values) == 1
+                        and len(frames) == 2 and frames[-1][0] == "edit"):
+                    from netops_admin.fortios_secrets import value_tag
+
+                    community_tags[frames[-1][1]] = value_tag(key, name, values[0])
             # one placeholder for every form: a change between a plain and an ENC value of
             # the same attribute changes its mark and its tag (secret_digest), never the public text or its hash
             out.append("%sset %s %s" % (indent, name, PLACEHOLDER))
@@ -514,6 +538,7 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
     public = Public("\n".join(out) + ("\n" if text.endswith("\n") else ""))
     public.marks = dict(marks)
     public._tags = dict(tags)
+    public._community_tags = community_tags
     public.firmware = firmware if firmware is not None else _header_firmware(text)
     public.secret_digest = secret_digest(tags, marks, firmware=public.firmware) if key is not None else None
     return public, marks, tags

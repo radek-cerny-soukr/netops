@@ -1,0 +1,14 @@
+{
+  "poe": {
+    "source": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommondisplaypoeportstatus.shtml",
+    "text": "POE Port Status\nPORT STATUS STATUS CLASSIFICATION (Watts) PRIORITY POE POE TYPE\n1/1 Enable DeliveringPower Class4 30 High Disable Disable 802.3at\n"
+  },
+  "optics": {
+    "source": "https://documentation.extremenetworks.com/FABRICENGINE/SW/902/FabricEngineUserGuide/GUID-44650D4B-065B-4153-A077-30CBE6B5AFB3.shtml",
+    "text": "Pluggable Optical Module Info\nPORT                  DDM\nNUM    TYPE           SUPPORTED          VENDOR NAME        PART NUMBER        SKU\n1/1    10GBASE-SR     Yes                Example Optics     SAMPLE-SR          --\n"
+  },
+  "mlt_peers": {
+    "source": "https://documentation.extremenetworks.com/VOSS%20v9.2%20User%20Guide/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/viewing_mlt_port_members.shtml",
+    "text": "Mlt Info\nMLTID IFINDEX NAME    TYPE  ADMIN CURRENT PORT MEMBERS VLAN IDS\n44     6170    Pair44  trunk norm  norm    1/5          100\nDESIGNATED LACP LACP\nMLTID IFINDEX PORTS ADMIN OPER\n44  6170  1/5  enable up\nWHICH PORTS\nWHERE LOCAL REMOTE PROGRAMMED\nMLTID NAME CREATED PORT MEMBERS PORT MEMBERS IN DATA PATH\n44 Pair44 LOCAL 1/5 1/7 LOCAL\n"
+  }
+}

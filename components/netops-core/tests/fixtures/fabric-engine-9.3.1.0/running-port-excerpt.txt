@@ -1,0 +1,5 @@
+config terminal
+interface GigabitEthernet 1/1
+no shutdown
+exit
+end

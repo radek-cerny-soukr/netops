@@ -1,0 +1,2 @@
+username             local          device                         vdom     profile               remote                 started
+user01               ssh            wan1:192.0.2.100:22        root     super_admin           203.0.113.254:40888    2026-12-02 09:02:28

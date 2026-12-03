@@ -1,0 +1,172 @@
+{
+ "arista_eos/chassis_modules/ceos_4.36.1F_fixed_system": {
+  "command": "show module",
+  "output": "\n> show module\n% Unavailable command (not supported on this hardware platform) at line 1\n",
+  "rc": 1
+ },
+ "arista_eos/supervisor_file_replication/ceos_4.36.1F_fixed_system": {
+  "command": "show redundancy file-replication",
+  "output": "7 files unsynchronized, 0 files synchronized, 0 files failed, 7 files total.\n\nFile                                       Status             Last Synchronized\n------------------------------------------ ------------------ -----------------\nfile:/persist/local/PortSecAllowedAddr     Unsynchronized     Never            \nfile:/persist/secure                       Unsynchronized     Never            \nfile:/persist/sys                          Unsynchronized     Never            \nflash:/.assetTags                          Unsynchronized     Never            \nflash:/persist/DhcpPdRoutes.db             Unsynchronized     Never            \nflash:/startup-config                      Unsynchronized     Never            \nflash:/zerotouch-config                    Unsynchronized     Never            \n\n",
+  "rc": 0
+ },
+ "arista_eos/supervisor_redundancy/ceos_4.36.1F_fixed_system": {
+  "command": "show redundancy status",
+  "output": "\n> show redundancy status\n% Unavailable command (not supported on this hardware platform) at line 1\n",
+  "rc": 1
+ },
+ "cisco_ios/boot_switch/iosvl2_15.2.20200924_unset": {
+  "command": "show boot",
+  "output": "\nBOOT variable does not exist\nCONFIG_FILE variable does not exist\nConfiguration register is 0x101\n\nIOSv GRUB info:\n\nGRUB multiboot info:\n  IOMEM percent       '25'\n  Config Register     '0x101'\n  Boot loader         'GRUB 2.00'\n  Command line        '/vios_l2-adventerprisek9-m'\n  Memory size         766Mb, low 639K, high 785268K\n  Multiboot info      0x0573D2B0, flags 0x00001A47\n  Boot device         0x8000FFFF\n  Memory map          0x0573D50E (168 bytes)\n    0x00000000 .. 0x0009FBFF (     639K, available)\n    0x0009FC00 .. 0x0009FFFF (       1K, reserved)\n    0x000F0000 .. 0x000FFFFF (      64K, reserved)\n    0x00100000 .. 0x2FFDCFFF (  785268K, available)\n    0x2FFDD000 .. 0x2FFFFFFF (     140K, reserved)\n    0xFEFFC000 .. 0xFEFFFFFF (      16K, reserved)\n    0xFFFC0000 .. 0xFFFFFFFF (     256K, reserved)\nLinker:\n  _initdata_start     0x6443450\n  _data1_start        0x701A0C0\n  _initdata_end       0x701A0AC\n\nRouter memory: 766Mb, 803460096 bytes\n",
+  "rc": 0
+ },
+ "cisco_ios/boot_variables/iosv_15.9.3M12_unset": {
+  "command": "show bootvar",
+  "output": "\n\n\nBOOT variable does not exist\nCONFIG_FILE variable does not exist\nBOOTLDR variable does not exist\nWARM_REBOOT variable does not exist\nConfiguration register is 0x0\n\nIOSv GRUB info:\n\nGRUB multiboot info:\n  IOMEM percent       '25'\n  Boot loader         'GRUB 2.00'\n  Command line        '/vios-adventerprisek9-m'\n  Memory size         510Mb, low 639K, high 523124K\n  Multiboot info      0x06A728F0, flags 0x00001A47\n  Boot device         0x8000FFFF\n  Memory map          0x06A72B4E (168 bytes)\n    0x00000000 .. 0x0009FBFF (     639K, available)\n    0x0009FC00 .. 0x0009FFFF (       1K, reserved)\n    0x000F0000 .. 0x000FFFFF (      64K, reserved)\n    0x00100000 .. 0x1FFDCFFF (  523124K, available)\n    0x1FFDD000 .. 0x1FFFFFFF (     140K, reserved)\n    0xFEFFC000 .. 0xFEFFFFFF (      16K, reserved)\n    0xFFFC0000 .. 0xFFFFFFFF (     256K, reserved)\nLinker:\n  _initdata_start     0x7DF9DF4\n  _data1_start        0x8BC2140\n  _initdata_end       0x8BC2128\n\nRouter memory: 510Mb, 535024640 bytes\n",
+  "rc": 0
+ },
+ "cisco_ios/eigrp_neighbors/iosv_15.9.3M12_not_configured": {
+  "command": "show ip eigrp neighbors",
+  "output": "\n\n",
+  "rc": 0
+ },
+ "cisco_ios/flash_capacity/iosv_15.9.3M12_privilege1": {
+  "command": "show file systems",
+  "output": "\n\n\nLine has invalid autocommand \"show file systems\"",
+  "rc": 0
+ },
+ "cisco_ios/flash_capacity/iosv_15.9.3M12_privilege15": {
+  "command": "show file systems",
+  "output": "\n\n\nFile Systems:\n\n       Size(b)       Free(b)      Type  Flags  Prefixes\n*   2142715904    1987416064      disk     rw   flash0: flash:#\n             -             -      disk     rw   flash1:\n             -             -      disk     rw   flash2:\n             -             -      disk     rw   flash3:\n             -             -    opaque     rw   archive:\n             -             -    opaque     rw   system:\n        262144        249669     nvram     rw   nvram:\n             -             -    opaque     rw   tmpsys:\n             -             -   network     rw   snmp:\n             -             -    opaque     rw   null:\n             -             -   network     rw   tftp:\n             -             -    opaque     ro   xmodem:\n             -             -    opaque     ro   ymodem:\n             -             -    opaque     wo   syslog:\n             -             -   network     rw   rcp:\n             -             -   network     rw   pram:\n             -             -   network     rw   ftp:\n             -             -   network     rw   http:\n             -             -   network     rw   scp:\n             -             -    opaque     ro   tar:\n             -             -   network     rw   https:\n             -             -    opaque     ro   cns:\n             -             -    opaque     rw   security:\n",
+  "rc": 0
+ },
+ "cisco_ios/igmp_snooping_groups/iosvl2_15.2.20200924_none": {
+  "command": "show ip igmp snooping groups",
+  "output": "Vlan      Group                    Version     Port List\n---------------------------------------------------------\n",
+  "rc": 0
+ },
+ "cisco_ios/igmp_snooping_querier/iosvl2_15.2.20200924_none": {
+  "command": "show ip igmp snooping querier",
+  "output": "\nVlan      IP Address               IGMP Version   Port             \n-------------------------------------------------------------\n",
+  "rc": 0
+ },
+ "cisco_ios/multicast_routes/iosv_15.9.3M12_forwarding_disabled": {
+  "command": "show ip mroute",
+  "output": "\n\n\nIP Multicast Forwarding is not enabled.\nIP Multicast Routing Table\nFlags: D - Dense, S - Sparse, B - Bidir Group, s - SSM Group, C - Connected,\n       L - Local, P - Pruned, R - RP-bit set, F - Register flag,\n       T - SPT-bit set, J - Join SPT, M - MSDP created entry, E - Extranet,\n       X - Proxy Join Timer Running, A - Candidate for MSDP Advertisement,\n       U - URD, I - Received Source Specific Host Report, \n       Z - Multicast Tunnel, z - MDT-data group sender, \n       Y - Joined MDT-data group, y - Sending to MDT-data group, \n       G - Received BGP C-Mroute, g - Sent BGP C-Mroute, \n       N - Received BGP Shared-Tree Prune, n - BGP C-Mroute suppressed, \n       Q - Received BGP S-A Route, q - Sent BGP S-A Route, \n       V - RD & Vector, v - Vector, p - PIM Joins on route, \n       x - VxLAN group\nOutgoing interface flags: H - Hardware switched, A - Assert winner, p - PIM Join\n Timers: Uptime/Expires\n Interface state: Interface, Next-Hop or VCD, State/Mode\n",
+  "rc": 0
+ },
+ "cisco_ios/redundancy_states/iosv_15.9.3M12_simplex": {
+  "command": "show redundancy states",
+  "output": "\n\n       my state = 13 -ACTIVE \n     peer state = 1  -DISABLED \n           Mode = Simplex\n        Unit ID = 0\n\n     Maintenance Mode = Disabled\n    Manual Swact = disabled (system is simplex (no peer unit))\n Communications = Down      Reason: Simplex mode\n\n   client count = 9\n client_notification_TMR = 120000 milliseconds\n          keep_alive TMR = 4000 milliseconds\n        keep_alive count = 0 \n    keep_alive threshold = 7 \n           RF debug mask = 0x0   \n",
+  "rc": 0
+ },
+ "cisco_ios/span_sessions/iosvl2_15.2.20200924_none": {
+  "command": "show monitor session all",
+  "output": "\n No SPAN configuration is present in the system. \n",
+  "rc": 0
+ },
+ "cisco_nxos/boot_variables/nexus9300v_9.3.12_network_admin": {
+  "command": "show boot",
+  "output": "Current Boot Variables:\nsup-1\nNXOS variable = bootflash:/nxos.9.3.12.bin\nBoot POAP Disabled\n\nBoot Variables on next reload:\nsup-1\nNXOS variable = bootflash:/nxos.9.3.12.bin\nBoot POAP Disabled\n",
+  "rc": 0
+ },
+ "cisco_nxos/boot_variables/nexus9300v_9.3.12_network_operator": {
+  "command": "show boot",
+  "output": "% Permission denied for the role\n\nCmd exec error.\n",
+  "rc": 30
+ },
+ "cisco_nxos/eigrp_neighbors/nexus9300v_9.3.12_feature_off": {
+  "command": "show ip eigrp neighbors",
+  "output": "Syntax error while parsing 'show ip eigrp neighbors'\n\n\nCmd exec error.\n",
+  "rc": 16
+ },
+ "cisco_nxos/flash_capacity/nexus9300v_9.3.12_live": {
+  "command": "dir bootflash:",
+  "output": "       4096    Nov 08 22:15:28 2026  .rpmstore/\n       4096    Nov 08 22:15:54 2026  .swtam/\n       6922    Nov 08 22:20:04 2026  20261108_221807_poap_1803_init.log\n       4794    Nov 27 19:05:01 2026  acfg_base_running_cfg_vdc1\n          0    Nov 08 22:15:47 2026  bootflash_sync_list\n       4096    Nov 08 22:15:57 2026  eem_snapshots/\n       4096    Nov 08 22:15:53 2026  evt_log_snapshot/\n       1908    Nov 16 01:12:22 2026  job_id_26256_.stdop\n 1973237248    Jun 28 06:19:12 2023  nxos.9.3.12.bin\n          0    Nov 08 22:20:16 2026  platform-sdk.cmd\n       4096    Nov 08 22:16:40 2026  scripts/\n      50057    Nov 08 22:18:41 2026  ts-pack-pnp.ts\n       4096    Nov 08 22:16:22 2026  virtual-instance/\n\nUsage for bootflash://sup-local\n 1991225344 bytes used\n 2262593536 bytes free\n 4253818880 bytes total\n",
+  "rc": 0
+ },
+ "cisco_nxos/igmp_snooping_querier/nexus9300v_9.3.12_none": {
+  "command": "show ip igmp snooping querier",
+  "output": "Vlan  IPv4 Address     Version   Expires     Port\n",
+  "rc": 0
+ },
+ "cisco_nxos/multicast_routes/nexus9300v_9.3.12_initializing": {
+  "command": "show ip mroute",
+  "output": "IP Multicast Routing Table for VRF \"default\"\n(initializing - suppressing notifications & MFDM updates, time-left: 00:00:26)\n\n",
+  "rc": 0
+ },
+ "cisco_nxos/multicast_routes/nexus9300v_9.3.12_none": {
+  "command": "show ip mroute",
+  "output": "IP Multicast Routing Table for VRF \"default\"\n\n",
+  "rc": 0
+ },
+ "cisco_nxos/redundancy_status/nexus9300v_9.3.12_single_supervisor": {
+  "command": "show redundancy status",
+  "output": "Redundancy mode\n---------------\n      administrative:\tHA\n         operational:\tNone\n\nThis supervisor (sup-27)\n-----------------------\n    Redundancy state:\tActive\n    Supervisor state:\tActive\n      Internal state:\tActive with no standby\n\nOther supervisor (sup-28)\n------------------------\n    Redundancy state:\tN/A\n\n    Supervisor state:\tN/A\n      Internal state:\tN/A\n\nSystem start time:          Wed Dec  2 01:57:03 2026\n\nSystem uptime:              0 days, 0 hours, 0 minutes, 51 seconds\nKernel uptime:              0 days, 0 hours, 6 minutes, 42 seconds\nActive supervisor uptime:   0 days, 0 hours, 0 minutes, 51 seconds\n",
+  "rc": 0
+ },
+ "cisco_nxos/reset_reason/nexus9300v_9.3.12_single_supervisor": {
+  "command": "show system reset-reason",
+  "output": "----- reset reason for module 27 (from Supervisor in slot 27) ---\n1) No time\n    Reason: Unknown\n    Service: \n    Version: \n2) No time\n    Reason: Unknown\n    Service: \n    Version: \n3) No time\n    Reason: Unknown\n    Service: \n    Version: \n4) No time\n    Reason: Unknown\n    Service: \n    Version: \n----- reset reason for module 28 (from Supervisor in slot 27) ---\n1) No time\n    Reason: Unknown\n    Service: \n    Version: \n2) No time\n    Reason: Unknown\n    Service: \n    Version: \n3) No time\n    Reason: Unknown\n    Service: \n    Version: \n4) No time\n    Reason: Unknown\n    Service: \n    Version: \n",
+  "rc": 0
+ },
+ "cisco_nxos/span_sessions/nexus9300v_9.3.12_none": {
+  "command": "show monitor session all",
+  "output": "Note: There are no sessions configured\n",
+  "rc": 0
+ },
+ "cisco_nxos/upgrade_impact/nexus9300v_9.3.12_modules_not_ready": {
+  "command": "show install all impact nxos bootflash:nxos.9.3.12.bin",
+  "output": "Installer will perform impact only check. Please wait. \n",
+  "rc": 1
+ },
+ "cisco_nxos/upgrade_impact/nexus9300v_9.3.12_network_operator": {
+  "command": "show install all impact nxos bootflash:nxos.9.3.12.bin",
+  "output": "% Permission denied for the role\n\nCmd exec error.\n",
+  "rc": 30
+ },
+ "cisco_nxos/upgrade_impact/nexus9300v_9.3.12_same_image": {
+  "command": "show install all impact nxos bootflash:nxos.9.3.12.bin",
+  "output": "Installer will perform impact only check. Please wait. \n\nVerifying image bootflash:/nxos.9.3.12.bin for boot variable \"nxos\".\n[#                   ]   0%\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b[####################] 100% -- SUCCESS\n\nVerifying image type.\n[#                   ]   0%\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b[####################] 100% -- SUCCESS\n\nPreparing \"bios\" version info using image bootflash:/nxos.9.3.12.bin.\n[#                   ]   0%\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b[####################] 100% -- SUCCESS\n\nPreparing \"nxos\" version info using image bootflash:/nxos.9.3.12.bin.\n[#                   ]   0%\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b[####################] 100% -- SUCCESS\n\nPerforming module support checks.\n\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b[####################] 100% -- SUCCESS\n\nNotifying services about system upgrade.\n\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b\b[####################] 100% -- SUCCESS\n\n\n\nCompatibility check is done:\nModule  bootable          Impact  Install-type  Reason\n------  --------  --------------  ------------  ------\n     1       yes      disruptive          none  default upgrade is not hitless\n    27       yes      disruptive          none  default upgrade is not hitless\n\n\n\nImages will be upgraded according to following table:\nModule       Image                  Running-Version(pri:alt)           New-Version  Upg-Required\n------  ----------  ----------------------------------------  --------------------  ------------\n     1       lcn9k                                   9.3(12)               9.3(12)            no\n     1        bios                                                                            no\n    27        nxos                                   9.3(12)               9.3(12)            no\n    27        bios                                                                            no\n\n\n",
+  "rc": 0
+ },
+ "cisco_xe/boot_variables/iol_xe_17.18.2_unset": {
+  "command": "show bootvar",
+  "output": "\n\n\nBOOT variable does not exist\nCONFIG_FILE variable does not exist\nBOOTLDR variable does not exist\nConfiguration register is 0x0\n",
+  "rc": 0
+ },
+ "cisco_xe/flash_capacity/iol_xe_17.18.2_privilege15": {
+  "command": "show file systems",
+  "output": "\n\n\nFile Systems:\n\n               Size(b)               Free(b)      Type  Flags  Prefixes\n                 65536                 48432     nvram     rw   nvram:\n                     -                     -    opaque     rw   system:\n                     -                     -    opaque     rw   tmpsys:\n*           2147479552            2147479552      disk     rw   unix:\n                     -                     -    opaque     rw   null:\n                     -                     -    opaque     ro   tar:\n                     -                     -   network     rw   tftp:\n                     -                     -    opaque     wo   syslog:\n                     -                     -      disk     rw   disk0:\n                     -                     -      disk     rw   disk1:\n                     -                     -   network     rw   rcp:\n                     -                     -   network     rw   ftp:\n                     -                     -   network     rw   http:\n                     -                     -   network     rw   scp:\n                     -                     -   network     rw   sftp:\n                     -                     -   network     rw   https:\n                     -                     -    opaque     ro   cns:\n",
+  "rc": 0
+ },
+ "cisco_xe/igmp_snooping_groups/iol_l2_xe_17.18.2_none": {
+  "command": "show ip igmp snooping groups",
+  "output": "\n\nFlags: I -- IGMP snooping, S -- Static, P -- PIM snooping, A -- ASM mode\n       E -- EVPN sync\n\nVlan      Group/source             Type        Version     Port List\n-----------------------------------------------------------------------\n",
+  "rc": 0
+ },
+ "cisco_xe/multicast_routes/iol_xe_17.18.2_forwarding_disabled": {
+  "command": "show ip mroute",
+  "output": "\n\n\nIP Multicast Routing Table\nFlags: D - Dense, S - Sparse, B - Bidir Group, s - SSM Group, C - Connected,\n       L - Local, P - Pruned, R - RP-bit set, F - Register flag,\n       T - SPT-bit set, J - Join SPT, M - MSDP created entry, E - Extranet,\n       X - Proxy Join Timer Running, A - Candidate for MSDP Advertisement,\n       U - URD, I - Received Source Specific Host Report, \n       Z - Multicast Tunnel, z - MDT-data group sender, \n       Y - Joined MDT-data group, y - Sending to MDT-data group, \n       G - Received BGP C-Mroute, g - Sent BGP C-Mroute, \n       N - Received BGP Shared-Tree Prune, n - BGP C-Mroute suppressed, \n       Q - Received BGP S-A Route, q - Sent BGP S-A Route, \n       V - RD & Vector, v - Vector, p - PIM Joins on route, \n       x - VxLAN group, c - PFP-SA cache created entry, \n       * - determined by Assert, # - iif-starg configured on rpf intf, \n       e - encap-helper tunnel flag, l - LISP decap ref count contributor\nOutgoing interface flags: H - Hardware switched, A - Assert winner, p - PIM Join\n                          t - LISP transit group\n Timers: Uptime/Expires\n Interface state: Interface, Next-Hop or VCD, State/Mode\n\nIP Multicast Forwarding is not enabled.\n",
+  "rc": 0
+ },
+ "cisco_xe/span_sessions/iol_l2_xe_17.18.2_none": {
+  "command": "show monitor session all",
+  "output": "\n\n\n No SPAN configuration is present in the system. \n",
+  "rc": 0
+ },
+ "extreme_exos/stack_slot_detail/exos_vm_33.6.1.14_standalone": {
+  "command": "show slot detail",
+  "output": "%% Unrecognized command:  \"show slot detail\"\n%% Invalid input detected.\n",
+  "rc": 254
+ },
+ "extreme_exos/stacking_detail/exos_vm_33.6.1.14_standalone": {
+  "command": "show stacking detail",
+  "output": "",
+  "rc": 250
+ },
+ "extreme_exos/stacking_ports/exos_vm_33.6.1.14_standalone": {
+  "command": "show stacking stack-ports",
+  "output": "Method is not implemented on this platform.\n\n",
+  "rc": 250
+ }
+}

@@ -1,0 +1,34 @@
+example-switch:1#show running-config
+Command Execution Time: 0.1 seconds
+config terminal
+# VLAN CONFIGURATION
+vlan create 101 type port-mstprstp 0
+vlan members add 101 1/1 portmember
+interface Vlan 101
+ vrf tenant
+ ip address 192.0.2.1 255.255.255.0 1
+exit
+interface GigabitEthernet 1/1
+ description "example  link"
+ no shutdown
+exit
+interface GigabitEthernet 1/1/2
+exit
+router isis
+ spbm 1
+exit
+i-sid 300 elan
+ c-vid 10 port 1/1
+exit
+mlt 5
+interface mlt 5
+ flex-uni enable
+exit
+ip vrf tenant vrfid 1
+router vrf tenant
+ ipvpn
+ i-sid 13990001
+ ipvpn enable
+exit
+end
+example-switch:1#

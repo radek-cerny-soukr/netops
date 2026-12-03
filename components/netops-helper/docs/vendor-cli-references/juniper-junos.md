@@ -128,7 +128,7 @@ Compatibility is scoped to vJunos-switch 26.2R1.7 and its documented read-only r
 | `juniper_junos_els` | 28 with exit status 0, `virtual_chassis` `device_cli_error` |
 
 - `arp_interface`, `ipv6_neighbors_interface`, `ospf_neighbors_interface` and `ospfv3_neighbors_interface` take a logical interface. Asked for the physical `ge-0/0/0` they are refused by the proxy before any connection (MCP error `-32009`); enrolled as `irb.10` they answered. Enroll the unit (`ge-0/0/0.0`, `irb.10`), not the port, for these four.
-- `show virtual-chassis` on a switch that is not a virtual chassis member answers `error: the virtual-chassis-control subsystem is not running` with exit status 0 (measured before NetOps 1.0). Helper reports it as `device_cli_error`, not as a successful read.
+- `show virtual-chassis` can answer `error: the virtual-chassis-control subsystem is not running` with exit status 0. For a live ELS identity with the Junos Simulation Package marker, the exact response means `not_applicable`. For physical hardware the same response remains `device_cli_error` because a configured Virtual Chassis can have a stopped control process.
 - Junos answers a refusal with exit status 0: `configure` gives `error: unknown command: configure`, `show configuration system login` gives `error: permission denied: system`, an unknown command `error: syntax error, expecting <command>: ...` (measured before NetOps 1.0). Helper reports these `error:` lines as `device_cli_error`, not as successful reads.
 
 The rows added in NetOps 1.0.7 were run, with every other template, on a vJunos-switch 26.2R1.7 lab node on 2026-11-09 (outputs in `tests/fixtures/real/juniper_junos_els/vjunosswitch_26.2R1.7`, generated tables below). `verified: docs-only` are the four templates the virtual platform refuses: Virtual Chassis (`virtual_chassis`, `virtual_chassis_ports`: `virtual-chassis-control` subsystem not running) and PoE (`poe_interfaces`, `poe_controller`: PoE subsystem not running). Measured but empty or "not configured" on the image, so only their empty answer is verified: `dot1x_interfaces`, `dhcp_security_bindings`, `bfd_sessions` (0 sessions), `interface_optics`, `lacp_interfaces` (an aggregate whose member is down prints nothing) and `bgp_summary` (`BGP is not running`, no licence key); the populated layouts of the last two come from the Juniper CLI reference pages cited above (`tests/fixtures/docs/juniper_junos*/bgp_summary.txt`, `lacp_interfaces.txt`). VRRP, NTP, RSTP and an aggregate were configured temporarily during the capture and removed afterwards. MX bridge-domain was outside the 1.0.7 catalogue.
@@ -211,6 +211,11 @@ The queue, class-of-service, VLAN, STP and IGMP reads were measured with a lab a
 | `ospf_interfaces` | `show ospf interface brief \| no-more` | ok, 3 lines | live |
 | `lldp_neighbors_detail` | `show lldp neighbors detail \| no-more` | ok, 59 lines | live |
 | `interfaces_descriptions` | `show interfaces descriptions \| no-more` | empty | live |
+| `routing_engine_switchover` | `show system switchover \| no-more` | - | docs-only |
+| `mclag_iccp` | `show iccp \| no-more` | - | docs-only |
+| `mclag_interfaces` | `show interfaces mc-ae \| no-more` | - | docs-only |
+| `virtual_chassis` | `show virtual-chassis status \| no-more` | feature off or not supported by the image | docs-only |
+| `virtual_chassis_ports` | `show virtual-chassis vc-port \| no-more` | feature off or not supported by the image | docs-only |
 | `routing_engine` | `show chassis routing-engine \| no-more` | ok, 36 lines | live |
 | `fpc` | `show chassis fpc \| no-more` | ok, 14 lines | live |
 | `storage` | `show system storage \| no-more` | ok, 4 lines | live |
@@ -264,8 +269,6 @@ The queue, class-of-service, VLAN, STP and IGMP reads were measured with a lab a
 | `vlans` | `show vlans brief \| no-more` | ok, 9 lines | live |
 | `mac_table` | `show ethernet-switching table \| no-more` | ok, 20 lines | live |
 | `stp_bridge` | `show spanning-tree bridge \| no-more` | ok, 16 lines | live |
-| `virtual_chassis` | `show virtual-chassis status \| no-more` | feature off or not supported by the image | docs-only |
-| `virtual_chassis_ports` | `show virtual-chassis vc-port \| no-more` | feature off or not supported by the image | docs-only |
 | `ethernet_switching_interfaces` | `show ethernet-switching interface \| no-more` | ok, 15 lines | live |
 | `ethernet_switching_interface` | `show ethernet-switching interface {interface} detail \| no-more` | ok, 41 lines | live |
 | `mac_table_interface` | `show ethernet-switching table interface {interface} \| no-more` | ok, 33 lines | live |
@@ -295,3 +298,24 @@ The queue, class-of-service, VLAN, STP and IGMP reads were measured with a lab a
 - `radius_servers` · [System RADIUS servers](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/statement/radius-server-edit-system.html)
 - `tacacs_servers` · [Junos system hierarchy](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/topic-map/hierarchy-edit-system.html)
 - `log_history` · [Display log file](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-log.html), [Junos syslog formats](https://www.juniper.net/documentation/us/en/software/junos/network-mgmt/topics/topic-map/system-logging.html)
+
+## Redundancy and replication reads
+
+- `routing_engine_switchover` follows
+  [show system switchover](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-system-switchover.html)
+  on the backup Routing Engine.
+- `mclag_iccp` follows
+  [show iccp](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-iccp-qfx-series.html).
+- `mclag_interfaces` follows
+  [show interfaces mc-ae](https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-intefaces-mc-ae-qfx-series.html).
+
+On 2026-12-01, Helper reads with the built-in read-only class on vJunos-switch 26.2R1.7 (EX9214, ELS) verified these results:
+
+| Query | Device response | Helper status |
+| --- | --- | --- |
+| `virtual_chassis`, `virtual_chassis_ports` | Virtual Chassis control subsystem absent | `not_applicable` |
+| `routing_engine_switchover` | CLI lacks the `switchover` command | `not_applicable` |
+| `mclag_iccp` | Internal client registration without peers or configured redundancy groups | `empty` |
+| `mclag_interfaces` | LACP subsystem inactive because the configuration does not need it | `not_applicable` |
+
+These are live results for the standalone ELS image. Virtual Chassis with members, GRES on a backup Routing Engine, and MC-LAG with peers use vendor fixtures. The qualified non-ELS VLAN, MAC, and STP sources use separate vendor and synthetic fixtures for their supported models.

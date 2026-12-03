@@ -121,7 +121,20 @@ def _covers(value, address):
         raise Unparsed() from None
 
 
-def policy_routes(text, address):
+def _policy_route_tuple_criterion(line, header):
+    if header:
+        # dscp_tag is an egress rewrite. tos_mask controls matching on packet TOS/DSCP.
+        if any(int(mask, 16) != 0 for mask in re.findall(r"\btos_mask=(0x[0-9a-f]+)\b", line, re.I)):
+            return True
+        return bool(re.search(r"\b(?:app(?:[-_]\w+)?|(?:src[-_])?mac|users?|user[-_]groups?|groups?|"
+                              r"identity|isdb(?:[-_]app)?|dscp[-_]match)=(?!0(?:x0+)?\b)\S+", line, re.I))
+    source = re.fullmatch(r"source(?: wildcard)?\(\d+\):(.*)", line)
+    if source:
+        return any(not re.fullmatch(rf"{_IPV4}(?:[-/]{_IPV4})?", value) for value in source[1].split())
+    return not re.match(r"(?:path\(\d+\):|destination(?: wildcard)?\(\d+\):|hit_count=)", line)
+
+
+def policy_routes(text, address, *, include_tuple_criteria=False):
     target = ipaddress.IPv4Address(address)
     entries = []
     for line in _lines(text):
@@ -140,10 +153,12 @@ def policy_routes(text, address):
                             "oif": [name or number for number, name in
                                     re.findall(r"\boif=(\d+)(?:\(([^()]*)\))?", stripped)],
                             "gateway": gateway.group(1) if gateway else None,
-                            "destination": None, "evaluable": True})
+                            "destination": None, "evaluable": True, "tuple_criterion": False})
         elif not entries:
             raise Unparsed()
         entry = entries[-1]
+        if include_tuple_criteria and _policy_route_tuple_criterion(stripped, bool(head)):
+            entry["tuple_criterion"] = True
         if not head and re.match(r"path\(\d+\):", stripped):
             entry["oif"] += [name or number for number, name in
                              re.findall(r"\boif=(\d+)(?:\(([^()]*)\))?", stripped)]
@@ -165,12 +180,19 @@ def policy_routes(text, address):
     total = len(entries)
     covering = []
     unevaluated = []
+    tuple_unevaluated = []
     for entry in entries:
         if not entry["evaluable"] or entry["destination"] is None:
             unevaluated.append(entry["id"])
+            tuple_unevaluated.append(entry["id"])
         elif entry["destination"]:
             covering.append({key: entry[key] for key in ("id", "service", "oif", "gateway")})
-    return {"entries": total, "covering": covering, "unevaluated": unevaluated}
+            if entry["tuple_criterion"]:
+                tuple_unevaluated.append(entry["id"])
+    result = {"entries": total, "covering": covering, "unevaluated": unevaluated}
+    if include_tuple_criteria:
+        result["tuple_unevaluated"] = tuple_unevaluated
+    return result
 
 
 _MAC = r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}"

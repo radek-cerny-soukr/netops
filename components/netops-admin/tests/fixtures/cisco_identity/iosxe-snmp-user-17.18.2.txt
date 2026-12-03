@@ -1,0 +1,5 @@
+User name: example-monitor
+storage-type: nonvolatile	 active
+Authentication Protocol: SHA
+Privacy Protocol: AES128
+Group-name: ExampleReaders

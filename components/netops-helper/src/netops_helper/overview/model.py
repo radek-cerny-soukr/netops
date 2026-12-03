@@ -31,7 +31,7 @@ REASONS = frozenset({
 })
 IDENTITY_QUERIES = {
     "linux": "kernel", "fortinet": "system_status", "fortiadc": "system_status",
-    "ruckus_unleashed": "system_info",
+    "ruckus_unleashed": "system_info", "fabric_engine": "version",
     **dict.fromkeys(("extreme_exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
                      "juniper_junos", "juniper_junos_els"), "version"),
 }

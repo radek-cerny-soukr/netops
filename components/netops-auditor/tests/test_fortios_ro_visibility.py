@@ -101,11 +101,36 @@ def test_scope_mismatch_and_cli_refusal_leave_proven_safeguards():
     assert [hit.rule_id for hit in hits] == [LEGACY[2]]
 
 
-def test_missing_admin_retains_the_legacy_reason():
+@pytest.mark.parametrize("command", ["show system admin", "show full-configuration system admin"])
+def test_same_admin_rows_with_conflicting_profile_leave_coverage_unproven(command):
+    # Keep the captured row and field shape while replaying a different profile in the targeted read.
+    admin = fixture("admin-full.conf")
+    readback = admin.replace('"super_admin"', '"example_read"')
+    assert readback != admin
+    snapshot, _ = collect_replay(admin, {command: readback})
+    assert snapshot.metadata.visibility(fortios_audit.ADMIN) == platforms.SectionVisibility(
+        platforms.INCOMPLETE, "admin-profile-mismatch"
+    )
+    _, states = evaluate_legacy(snapshot.metadata.tree, snapshot.metadata)
+    assert states[LEGACY[0]] == (engine.NOT_EVALUATED, "admin-profile-mismatch")
+
+
+def test_api_user_profile_differences_do_not_change_admin_table_coverage():
+    admin = fixture("admin-full.conf")
+    api_user = 'config system api-user\n    edit "example"\n        set accprofile "{}"\n    next\nend\n'
+    snapshot, _ = collect_replay(admin + api_user.format("profile_one"), {
+        "show full-configuration system api-user": api_user.format("profile_two"),
+    })
+    assert snapshot.metadata.visibility(fortios_audit.ADMIN) == fortios_audit.VERIFIED
+    assert snapshot.metadata.visibility("system api-user") == fortios_audit.VERIFIED
+
+
+def test_a_denied_admin_readback_names_the_denial():
+    # A live read that the device refused gives the cause instead of a missing section.
     text = 'config system global\n    set hostname "fw-example"\nend\n'
     snapshot, _ = collect_replay(text, {"show system admin": "Permission denied\n"})
     _, states = evaluate_legacy(snapshot.metadata.tree, snapshot.metadata)
-    assert all(states[key] == (engine.NOT_EVALUATED, "section-missing: system admin") for key in LEGACY[:2])
+    assert all(states[key] == (engine.NOT_EVALUATED, "permission-denied") for key in LEGACY[:2])
 
 
 def test_offline_cli_preserves_missing_admin_section(tmp_path, capsys):

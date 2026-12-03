@@ -25,6 +25,7 @@ ALLOWED_DOMAINS = (
     "cyclonedx.org",
     "debian.org",
     "docker.com",
+    "docker.io",  # Docker Hub's public image registry
     "example.com",
     "example.net",
     "example.org",
@@ -43,11 +44,15 @@ ALLOWED_DOMAINS = (
     "python.org",
     "openssh.org",
     "readthedocs.io",
+    "ruckusnetworks.com",  # vendor documentation (Unleashed CLI reference cited by fixtures and docs)
     "sigstore.dev",
+    "zyxel.com",  # vendor documentation
 )
 ALLOWED_LITERALS = frozenset(
     ("33.7.1.6",
         "33.6.1.14",
+        # Fabric Engine firmware, plus the ExtremeXOS and VSP versions used as identity controls.
+        "9.3.1.0", "9.3.3.0", "33.7.1.0", "4.1.0.0",
         "1.3.6.1",
         "aa:bb:cc:dd:ee:ff", "1.0.1.9", "2.0.0.6", "255.255.255.255", "31.7.3.37", "32.6.2.68",
         "5.2.1.1", "169.254.0.0", "00:00:00:00:00:00",
@@ -58,6 +63,7 @@ ALLOWED_LITERALS = frozenset(
         "224.0.0.5", "224.0.0.13", "224.0.0.18", "224.0.1.39", "224.0.1.40", "224.0.1.129",
         # the broadcast MAC, which EOS also prints as the all-ones VARP MAC mask (a constant like 00:00:00:00:00:00)
         "ff:ff:ff:ff:ff:ff",
+        "239.255.255.250",  # SSDP discovery group
         # Ruckus Unleashed firmware version of the measured Admin profiles (like the EXOS versions above)
         "200.15.6.212",
         # non-contiguous IOS wildcard mask of the measured IOS XE ACL fixture (a mask, not an address)
@@ -72,6 +78,13 @@ BRIDGE_ID_PATTERN = re.compile(r"[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}:((?:[0-9A-Fa-f]{2
 EXOS_REAL_FIXTURES = re.compile(r"components/netops-helper/tests/fixtures/real/exos/[^/]+/")
 EXOS_PROCESS_ROW = re.compile(r"[A-Za-z][\w.-]*[ \t]+(\d+(?:\.\d+){3})[ \t]+\d+[ \t]+[A-Z]")
 EXOS_EVENT_NAME = re.compile(r"<(?:Crit|Erro|Warn|Noti|Info|Summ|Verb|Data):[A-Za-z0-9_.]+>")
+# FortiOS LLDP timestamps use indexed field keys ending in .local (`updated.last.local` in 7.6, `updated.local` in
+# 8.0). The key is skipped only where a device line starts: at the start of a line of the text fixture, or in a JSON
+# capture after a `\n` escape or the opening quote of the output string. Its value is still checked.
+FORTIOS_LLDP_FIXTURE = re.compile(
+    r"components/netops-helper/tests/fixtures/real/fortinet/fortios_[^/]+/(?:lldp\.txt|captures\.json)")
+FORTIOS_LLDP_LOCAL_FIELD = re.compile(
+    r"(?:^|(?<=\\n)|(?<=\"))lldp\.neighbor\.[0-9]+\.(?:created|expire|updated(?:\.last)?)\.local: ")
 DOCUMENTATION_MAC_PREFIX = "00:00:5e:00:53:"
 # RFC 7042 2.1.2 documentation range of multicast MAC addresses (01-00-5E-90-10-00 to 01-00-5E-90-10-FF)
 DOCUMENTATION_MULTICAST_MAC_PREFIX = "01:00:5e:90:10:"
@@ -246,6 +259,7 @@ def _address_errors(relative: str, text: str, domains: bool) -> list[str]:
     errors: list[str] = []
     negative_literals = _negative_diagnostic_literals(relative, text) | _exos_process_versions(relative, text)
     exos_events = EXOS_REAL_FIXTURES.match(relative) is not None
+    fortios_lldp = domains and FORTIOS_LLDP_FIXTURE.fullmatch(relative) is not None
     for number, line in enumerate(text.splitlines(), start=1):
         for match in IPV4_PATTERN.finditer(line):
             if (number, match.start(1), match.end(1)) in negative_literals:
@@ -277,6 +291,8 @@ def _address_errors(relative: str, text: str, domains: bool) -> list[str]:
             )
         if exos_events:
             line = EXOS_EVENT_NAME.sub(lambda event: " " * len(event.group(0)), line)
+        if fortios_lldp:
+            line = FORTIOS_LLDP_LOCAL_FIELD.sub(lambda field: " " * len(field.group(0)), line)
         for match in DOMAIN_PATTERN.finditer(line) if domains else ():
             if not _documented_domain(match.group(1)):
                 errors.append(

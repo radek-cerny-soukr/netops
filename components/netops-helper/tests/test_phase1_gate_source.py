@@ -39,6 +39,35 @@ def _session_source(tmp_path, relative):
     return target, original
 
 
+@pytest.mark.parametrize(("old", "new"), [
+    ('"snapshot_vlan": Query', '"other": Query'),
+    ("show running-config | no-more", "show running-config verbose | no-more"),
+])
+def test_fabric_snapshot_gate_requires_exact_redacted_queries(tmp_path, old, new):
+    source, original = _session_source(tmp_path, "query_catalog/fabric_engine.py")
+    gate = _load_gate()
+    pattern = "query_catalog/fabric_engine.py: show running-config"
+    assert not any(pattern in error for error in gate._phase1_surface_errors(tmp_path))
+    assert old in original
+    source.write_text(original.replace(old, new, 1))
+    assert any(pattern in error for error in gate._phase1_surface_errors(tmp_path))
+
+
+def test_cisco_projection_gate_only_accepts_the_fixed_commands(tmp_path):
+    gate = _load_gate()
+    relative = "config_cisco_projection.py"
+    target, original = _session_source(tmp_path, relative)
+    assert gate._phase1_surface_errors(tmp_path) == []
+    for changed in (
+        original.replace("'show running-config interface {} all'", "'show running-config all'"),
+        original.replace("if include_defaults is False:", "if include_defaults is True:"),
+        original + "\nEXTRA = 'show running-config'\n",
+        original + "\nEXTRA = 'show running-' 'config'\n",
+    ):
+        target.write_text(changed)
+        assert any(f"{relative}: show running-config" in error for error in gate._phase1_surface_errors(tmp_path))
+
+
 @pytest.mark.parametrize("relative, name, command, pattern", [
     ("config_arista_eos_adapter.py", "STARTUP_COMMAND", "show startup-config", "show startup-config"),
     ("config_arista_eos_adapter.py", "DIFF_COMMAND", "show running-config diffs", "show running-config"),

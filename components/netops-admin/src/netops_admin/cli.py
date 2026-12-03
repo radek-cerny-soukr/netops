@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from netops_admin import __version__, changeset, ios
+from netops_admin import __version__, changeset, fortios_maintenance, ios, junos_aaa
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
@@ -59,6 +59,7 @@ def _ports(value):
 
 
 def _emit(document) -> None:
+    document = junos_aaa.public_document(document)
     sys.stdout.write(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n")
 
 
@@ -95,15 +96,19 @@ def _operate(args, *, require_export=True) -> int:
 
     config = load_config(args.config)
     if args.command == "status":
-        store = execute.Store(config.state_dir)
-        change_id = args.change_id
-        if change_id is None and args.request_id:
-            known = store.request(args.request_id)
-            change_id = None if known is None else known["change_id"]
-        record = None if change_id is None else store.operation(change_id)
+        runtime = build_runtime(config, require_export=require_export)
+        store = runtime.store
+        if args.change_id is None and args.request_id:
+            submitted = store.submission_result(args.request_id, lambda record: execute.status_record(runtime, record))
+            if submitted is not None:
+                _emit(submitted)
+                return 0
+            record = store.operation_for_request(args.request_id, strict=False)
+        else:
+            record = None if args.change_id is None else store.operation(args.change_id)
         if record is None:
             raise Rejected(["no operation matches"])
-        _emit(execute.refresh_delivery(execute.Runtime(config, None), record))
+        _emit(execute.status_record(runtime, record))
         return 0
 
     runtime = build_runtime(config) if require_export else build_runtime(config, require_export=False)
@@ -126,6 +131,8 @@ def _operate(args, *, require_export=True) -> int:
         from netops_admin import enrollment
         if args.oneshot:
             record = enrollment.run(runtime, args.device, args.probe, oneshot=True)
+        elif args.fabric_engine:
+            record = enrollment.run(runtime, args.device, args.probe, fabric_engine=True)
         else:
             record = enrollment.run(runtime, args.device, args.probe)
         _emit(record)
@@ -139,6 +146,10 @@ def _operate(args, *, require_export=True) -> int:
     if args.command == "recover":
         settled = execute.recover(runtime, args.device)
         _emit({"device": args.device, "settled": settled})
+        if any(record.get("kind") in (execute.FABRIC_ENGINE_KIND, execute.FABRIC_ENGINE_RESTART_KIND)
+               and record.get("status") == "running"
+               for record in settled):
+            return EXIT_NOT_CONFIRMED
         if any(execute.blocks(r.get("result"), r.get("reason")) and r.get("device_blocked") is not False for r in settled):
             return EXIT_CONFIRMED_BLOCKED
         return EXIT_NOT_CONFIRMED if any(r.get("result") == "unknown" and (r.get("plan") or {}).get("oneshot")
@@ -189,16 +200,19 @@ def _operate(args, *, require_export=True) -> int:
         # confirmed, but a powered device did not return to delivering within the wait
         return EXIT_NOT_CONFIRMED if record.get("reason") else 0
     if args.command == "undo" and args.preview:
-        result = execute.preview_undo(runtime, args.change_id, args.reason, issue=True, allow_lab=True)
+        result = execute.preview_undo(runtime, args.change_id, args.reason, issue=True, allow_lab=True,
+                                      endpoint_impact=args.endpoint_impact)
         _emit(result)
         return 0 if result["result"] == "ready" else EXIT_REJECTED
     if args.command == "undo":
         record = execute.undo(runtime, args.change_id, args.reason, expected_plan_sha256=args.expect_plan_sha256,
-                              allow_lab=True)
+                              allow_lab=True, endpoint_impact=args.endpoint_impact)
     else:
         record = execute.apply(runtime, args.device, parse_request(_read(args.request)),
                                expected_plan_sha256=args.expect_plan_sha256, allow_lab=True)
     _emit(dict(record, lab_measurement=True) if record.get("profile_measurement") else record)
+    if record.get("result") == "restarting":
+        return 0
     if record.get("result") != "confirmed":
         return EXIT_NOT_CONFIRMED
     return EXIT_CONFIRMED_BLOCKED if record.get("reason") in execute.BLOCKING_REASONS else 0
@@ -253,6 +267,45 @@ def _changeset(args, *, require_export=True) -> int:
     return changeset.exit_code(args.changeset_command, document)
 
 
+def _fabric_engine_files(args, *, require_export):
+    from . import backup_fabric_engine, execute, fabric_engine_restore
+    from .config import load_config
+    from .request import fabric_engine_restore_request
+
+    if args.command == "backup-fabric-engine-inspect":
+        _emit(backup_fabric_engine.inspect(args.input))
+        return 0
+    if args.command == "backup-fabric-engine-unseal":
+        _emit(fabric_engine_restore.prepare_startup(args.input, args.output))
+        return 0
+    config = load_config(args.config)
+    device = config.devices.get(args.device)
+    if device is None or device.platform != "fabric_engine":
+        raise Rejected(["A configured Fabric Engine device is required"])
+    runtime = build_runtime(config, require_export=require_export)
+    if args.command == "fabric-engine-restore":
+        if args.verify:
+            if args.restart:
+                raise Rejected(["Use recover to verify an Admin restart restore after startup"])
+            with runtime.store.lock(device.name), execute._target_lock(device):
+                access = runtime.access_factory(device)
+                result = fabric_engine_restore.verify_configuration(device, access.credential, args.input, args.candidate)
+        else:
+            request = fabric_engine_restore_request(device.name, args.candidate, args.reason, args.user_request,
+                                                    args.request_id)
+            result = execute.fabric_engine_restore(runtime, device, args.input, request, expected_plan=args.confirm,
+                                                   console_verified_at=args.console_verified_at, restart=args.restart)
+    else:
+        with runtime.store.lock(device.name), execute._target_lock(device):
+            access = runtime.access_factory(device)
+            if args.preview:
+                result = {"result": "ready", **backup_fabric_engine.capture(device, access.credential).metadata()}
+            else:
+                result = backup_fabric_engine.run(device, access.credential, args.directory, args.keep)
+    _emit(result)
+    return 0 if result["result"] in ("ready", "confirmed", "matched") else EXIT_NOT_CONFIRMED
+
+
 def main(argv=None, *, require_export=True) -> int:
     parser = argparse.ArgumentParser(
         prog="netops-admin",
@@ -266,6 +319,7 @@ def main(argv=None, *, require_export=True) -> int:
     plan.add_argument("--snapshot", required=True, type=Path)
     plan.add_argument("--request", required=True, type=Path)
     plan.add_argument("--firmware")
+    plan.add_argument("--vdom", help="FortiOS: select one named VDOM from a multi-VDOM snapshot")
     plan.add_argument("--policy", type=Path)
     plan.add_argument("--ports", help="ExtremeXOS: the ports the switch lists in show ports no-refresh, e.g. 1-12")
     schema_plan = commands.add_parser("schema-plan", help="plan a bounded transaction against a pinned schema and rollback calibration")
@@ -370,6 +424,32 @@ def main(argv=None, *, require_export=True) -> int:
     unseal_exos = commands.add_parser("backup-exos-unseal", help="extract an authenticated ExtremeXOS backup to a private .cfg file")
     unseal_exos.add_argument("--input", required=True, type=Path)
     unseal_exos.add_argument("--output", required=True, type=Path)
+    export_fabric = commands.add_parser("backup-fabric-engine",
+                                        help="preview or seal Fabric Engine running and startup configurations")
+    export_fabric.add_argument("--config", required=True, type=Path)
+    export_fabric.add_argument("--device", required=True)
+    export_fabric.add_argument("--directory", type=Path)
+    export_fabric.add_argument("--keep", type=int, default=7)
+    export_fabric.add_argument("--preview", action="store_true")
+    inspect_fabric = commands.add_parser("backup-fabric-engine-inspect", help="inspect a redacted Fabric Engine backup")
+    inspect_fabric.add_argument("--input", required=True, type=Path)
+    unseal_fabric = commands.add_parser("backup-fabric-engine-unseal", help="extract a plaintext Fabric Engine startup file")
+    unseal_fabric.add_argument("--input", required=True, type=Path)
+    unseal_fabric.add_argument("--output", required=True, type=Path, help="new .cfg file in a separate private directory")
+    restore_fabric = commands.add_parser("fabric-engine-restore", help="preview, activate or verify a Fabric Engine restore")
+    restore_fabric.add_argument("--config", required=True, type=Path)
+    restore_fabric.add_argument("--device", required=True)
+    restore_fabric.add_argument("--input", required=True, type=Path, help="sealed backup")
+    restore_fabric.add_argument("--candidate", required=True, help="staged intflash .cfg path")
+    restore_fabric.add_argument("--request-id", default="restore-preview")
+    restore_fabric.add_argument("--reason", default="Preview Fabric Engine restore")
+    restore_fabric.add_argument("--user-request", default="Preview Fabric Engine restore")
+    restore_fabric.add_argument("--console-verified-at", help="UTC time when the separate console last responded")
+    restore_fabric.add_argument("--restart", action="store_true",
+                                help="select the staged startup file and restart the switch, interrupting service")
+    restore_mode = restore_fabric.add_mutually_exclusive_group()
+    restore_mode.add_argument("--verify", action="store_true")
+    restore_mode.add_argument("--confirm", help="approved plan_sha256")
     export_junos = commands.add_parser("backup-junos", help="preview or export an encrypted Junos configuration (optionally saving the rescue configuration)")
     export_junos.add_argument("--host", required=True)
     export_junos.add_argument("--port", type=int, default=22)
@@ -390,17 +470,42 @@ def main(argv=None, *, require_export=True) -> int:
     restore_junos.add_argument("--input", required=True, type=Path, help="sealed Junos backup artifact")
     restore_junos.add_argument("--minutes", type=int, default=10, help="commit confirmed timer (2-60 minutes)")
     restore_junos.add_argument("--confirm", help="plan_sha256 from the preview; reads NETOPS_BACKUP_KEY and NETOPS_BACKUP_PASSWORD")
+    maintenance = commands.add_parser("ruckus-maintenance", help="preview or run a Ruckus Unleashed restore, plan an upgrade, or verify the return of every AP")
+    maintenance.add_argument("action", choices=("restore", "upgrade", "verify"))
+    maintenance.add_argument("--config", required=True, type=Path)
+    maintenance.add_argument("--device", required=True)
+    maintenance.add_argument("--scope", choices=("all", "failover", "policy"), help="restore: what the backup replaces")
+    maintenance.add_argument("--server", help="restore: IPv4 address of the host that serves the backup file")
+    maintenance.add_argument("--file", dest="file_name", help="restore: file name of the backup on that host")
+    maintenance.add_argument("--backup", type=Path, help="restore: local copy of the served backup file")
+    maintenance.add_argument("--current-backup", type=Path, help="backup of the current configuration (web interface)")
+    maintenance.add_argument("--image", type=Path, help="upgrade: local firmware image")
+    maintenance.add_argument("--target", help="upgrade: target version such as 200.15.6.212.27")
+    maintenance.add_argument("--plan", type=Path, help="verify: plan JSON of the preview")
+    maintenance.add_argument("--wait", type=int, default=0, help="verify: seconds to wait for the return of every AP")
+    maintenance.add_argument("--execute", action="store_true", help="restore only: run the restore (explicit opt-in)")
+    maintenance.add_argument("--confirm", help="plan_sha256 of the preview, required with --execute")
+    fortios_ops = commands.add_parser("fortios-maintenance", help="plan and verify FortiOS failover, restart and firmware")
+    fortios_ops.add_argument("action", choices=fortios_maintenance.ACTIONS)
+    fortios_ops.add_argument("--config", type=Path, required=True)
+    fortios_ops.add_argument("--device", required=True)
+    fortios_ops.add_argument("--request", type=Path, help="maintenance request JSON")
+    fortios_ops.add_argument("--execute", action="store_true", help="run the approved action")
+    fortios_ops.add_argument("--confirm", help="approved plan_sha256 for --execute or verify")
+    fortios_ops.add_argument("--change-id", help="recorded maintenance change for verify")
     enroll = commands.add_parser("enroll", help="operator: test actual on-device rollback before enabling writes")
     enroll.add_argument("--config", required=True, type=Path)
     enroll.add_argument("--device", required=True)
     enrollment_scope = enroll.add_mutually_exclusive_group(required=True)
     enrollment_scope.add_argument("--oneshot", action="store_true",
                                   help="verify FortiSwitch one-shot access without an on-device rollback probe")
+    enrollment_scope.add_argument("--fabric-engine", action="store_true",
+                                  help="verify Fabric Engine identity and both pinned ACLI roles without changing the device")
     enrollment_scope.add_argument("--probe", help="unused IPv4 subnet for FortiOS, unused VLAN tag for EXOS, "
                         "an unused Ethernet interface for EOS, IOS, IOS XE and NX-OS (its description is set and returned), "
                         "POOL:MEMBER:REAL_SERVER:PORT (an unused member number, created disabled) or "
                         "certificate/GROUP:MEMBER:REPLACEMENT (an existing test certificate group member) for FortiADC")
-    look = commands.add_parser("status", help="show the journal record of an operation")
+    look = commands.add_parser("status", help="show the journal record and check for the return of a restarting Junos device")
     look.add_argument("--config", required=True, type=Path)
     look.add_argument("--change-id")
     look.add_argument("--request-id")
@@ -421,7 +526,8 @@ def main(argv=None, *, require_export=True) -> int:
     back.add_argument("--config", required=True, type=Path)
     back.add_argument("--change-id", required=True)
     back.add_argument("--reason", required=True)
-    back.add_argument("--expect-plan-sha256", help="hash from the approved undo preview, required for a profile batch")
+    back.add_argument("--expect-plan-sha256", help="hash from the approved undo preview when the operation requires it")
+    back.add_argument("--endpoint-impact", help="accept the client impact of undoing Ruckus WLAN tuning or roaming")
     back.add_argument("--preview", action="store_true",
                       help="run the planning checks of the undo and print its plan, without any change; the undo checks again")
     cycle = commands.add_parser("poe-cycle", help="ExtremeXOS, Arista EOS, FortiOS, Junos and Cisco IOS/IOS XE: "
@@ -458,6 +564,30 @@ def main(argv=None, *, require_export=True) -> int:
     cert_import.add_argument("--certificate", type=Path, required=True)
     cert_import.add_argument("--key", type=Path, required=True)
     cert_import.add_argument("--confirm", help="approved plan_sha256 from the import preview")
+    restore_exos = commands.add_parser("exos-restore", help="preview or select a verified saved ExtremeXOS "
+                                       "configuration as the boot configuration, optionally with a restart")
+    restore_exos.add_argument("--config", type=Path, required=True)
+    restore_exos.add_argument("--device", required=True)
+    restore_exos.add_argument("--file", required=True, help="saved configuration file on the switch, NAME.cfg")
+    restore_exos.add_argument("--backup", type=Path, help="sealed backup-exos artifact the saved file must equal; "
+                              "reads NETOPS_BACKUP_KEY")
+    restore_exos.add_argument("--restart", action="store_true", help="restart the switch into the selected file")
+    restore_exos.add_argument("--console-verified-at", help="UTC time YYYY-MM-DDTHH:MM:SSZ when a separate console of "
+                              "the switch was last proven to answer; required with --restart")
+    restore_exos.add_argument("--confirm", help="plan_sha256 from the preview")
+    maintain_exos = commands.add_parser("exos-maintenance", help="ExtremeXOS boot state, image download into the "
+                                        "inactive partition, boot image choice and restart")
+    maintain_exos.add_argument("--config", type=Path, required=True)
+    maintain_exos.add_argument("--device", required=True)
+    maintain_exos.add_argument("--action", required=True, choices=("status", "download", "select-image", "restart"))
+    maintain_exos.add_argument("--server", help="download: TFTP server name or address")
+    maintain_exos.add_argument("--image", help="download: image file name NAME.xos")
+    maintain_exos.add_argument("--vr", default="VR-Mgmt", help="download: virtual router of the server path")
+    maintain_exos.add_argument("--version", help="download: the version the image installs")
+    maintain_exos.add_argument("--partition", choices=("primary", "secondary"), help="select-image: the partition")
+    maintain_exos.add_argument("--console-verified-at", help="UTC time YYYY-MM-DDTHH:MM:SSZ when a separate console "
+                               "of the switch was last proven to answer; required by select-image and restart")
+    maintain_exos.add_argument("--confirm", help="plan_sha256 from the preview")
     if changeset.implementation() is not None:
         _changeset_parser(commands)
     args = parser.parse_args(argv)
@@ -474,6 +604,46 @@ def main(argv=None, *, require_export=True) -> int:
                                                         restore=True)
             _emit({"result": "confirmed", "active": sorted(config.lab_measurement)})
             return 0
+        if args.command in ("backup-fabric-engine", "backup-fabric-engine-inspect", "backup-fabric-engine-unseal",
+                            "fabric-engine-restore"):
+            if args.command == "backup-fabric-engine" and not args.preview and args.directory is None:
+                raise Rejected(["--directory is required when writing a Fabric Engine backup"])
+            if args.command == "fabric-engine-restore" and args.confirm and args.request_id == "restore-preview":
+                raise Rejected(["--request-id is required to activate a Fabric Engine restore"])
+            return _fabric_engine_files(args, require_export=require_export)
+        if args.command in ("exos-restore", "exos-maintenance"):
+            from netops_admin import exos_maintenance, exos_restore
+            from netops_admin.config import load_config
+            config = load_config(args.config)
+            device = config.devices.get(args.device)
+            if device is None:
+                raise Rejected(["unknown Admin device"])
+            runtime = build_runtime(config, require_export=require_export)
+            if args.confirm:
+                runtime.store.audit_lab_measurement(runtime.audit, config.lab_measurement)
+            next_update = 0
+
+            def progress(elapsed, limit):
+                nonlocal next_update
+                if elapsed >= next_update:
+                    next_update = int(elapsed) + 30
+                    print("Waiting for the switch to disconnect after reboot (%d/%d s)." % (elapsed, limit),
+                          file=sys.stderr, flush=True)
+
+            if args.command == "exos-restore":
+                result = exos_restore.run(runtime, device, args.file, backup=args.backup, restart=args.restart,
+                                          console_verified_at=args.console_verified_at, confirm=args.confirm,
+                                          progress=progress)
+            else:
+                result = exos_maintenance.run(runtime, device, args.action, server=args.server, image=args.image,
+                                              vr=args.vr, version=args.version, partition=args.partition,
+                                              console_verified_at=args.console_verified_at, confirm=args.confirm,
+                                              progress=progress)
+            _emit(result)
+            # restarting (not yet verified) and incomplete (a restore whose requested restart was refused) are no
+            # success: only a preview, a read and a confirmed write exit 0
+            return {"ready": 0, "read": 0, "confirmed": 0, "unknown": EXIT_UNKNOWN,
+                    "incomplete": EXIT_NOT_CONFIRMED}.get(result["result"], EXIT_NOT_CONFIRMED)
         if args.command == "certificate-import":
             from netops_admin import fortiadc_certificate_import
             from netops_admin.config import load_config
@@ -558,6 +728,40 @@ def main(argv=None, *, require_export=True) -> int:
             _emit(result)
             return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED,
                     "unknown": EXIT_UNKNOWN, "revert-failed": EXIT_UNKNOWN}.get(result["result"], EXIT_NOT_CONFIRMED)
+        if args.command == "fortios-maintenance":
+            from netops_admin.config import load_config
+
+            if ((args.execute or args.action == "verify") != bool(args.confirm)
+                    or args.execute and args.action in ("status", "verify")
+                    or (args.action == "verify") != bool(args.change_id)):
+                raise Rejected(["Supply --confirm with --execute or verify, and --change-id for verify"],
+                               reason_codes=["fortios_maint_request_invalid"])
+            request = _json(args.request, "maintenance request") if args.request else None
+            result = fortios_maintenance.run(build_runtime(load_config(args.config)), args.device, args.action,
+                                             request, expected_plan_sha256=args.confirm, change_id=args.change_id)
+            _emit(result)
+            return 0 if result["result"] in ("ready", "confirmed", "restarting", "switching") else EXIT_UNKNOWN
+        if args.command == "ruckus-maintenance":
+            from netops_admin import ruckus_maintenance
+            from netops_admin.access import DeviceAccess
+            from netops_admin.config import load_config
+            config = load_config(args.config)
+            device = config.devices.get(args.device)
+            if device is None or device.platform != "ruckus":
+                raise Rejected(["device %s is not a Ruckus Unleashed device of the configuration" % args.device])
+            audit = None
+            if args.execute:
+                # the restore runs outside the change engine: its start and outcome go to the Admin audit
+                from netops_admin.audit import AuditLog
+                audit = AuditLog(config.audit_file)
+                audit.check_writable()
+            result = ruckus_maintenance.run(
+                DeviceAccess(device), args.device, args.action, scope=args.scope, server=args.server,
+                file_name=args.file_name, backup=args.backup, current_backup=args.current_backup, image=args.image,
+                target=args.target, plan=_json(args.plan, "maintenance plan") if args.plan else None,
+                execute=args.execute, confirm=args.confirm, wait=args.wait, audit=audit)
+            _emit(result)
+            return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED}.get(result["result"], EXIT_UNKNOWN)
         if args.command == "backup-exos-unseal":
             from netops_admin import backup_exos
             _emit(backup_exos.unseal(args.input, args.output))
@@ -587,7 +791,8 @@ def main(argv=None, *, require_export=True) -> int:
         if args.command == "plan":
             request = parse_request(_read(args.request))
             document = build_plan(args.platform, _read(args.snapshot), request,
-                                  firmware=args.firmware, protected=_policy(args.policy), ports=_ports(args.ports))
+                                  firmware=args.firmware, protected=_policy(args.policy), ports=_ports(args.ports),
+                                  vdom=args.vdom)
             _emit(document)
             return 0
         # a file has no live session and no secret tags; a FortiOS plan is compared over the

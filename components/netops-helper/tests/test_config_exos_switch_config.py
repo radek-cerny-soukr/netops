@@ -14,7 +14,7 @@ from test_proxy import _rewrite
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'real' / 'exos' / 'switch-config-20261118'
 DIFF = (FIXTURES / 'vm-dirty.out').read_bytes()
-COMMAND = 'show configuration difference primary context 0'
+COMMAND = 'show configuration difference primary context 256'
 
 
 @pytest.fixture(autouse=True)
@@ -85,12 +85,37 @@ def test_running_vs_saved_public(env, output, dirty, rc, changed, missing):
     assert wire.commands == ['show version', 'show switch', COMMAND]
 
 
+@pytest.mark.parametrize('case, count', [('order', 0), ('binding', 1), ('outside-ssh', 2), ('no-context', 2)])
+def test_running_vs_saved_compares_ssh_user_key_content_independently_of_order(env, case, count):
+    _access(env)
+    wire = _wire(env, Wire(version=EXOSVM_VERSION, switch=(FIXTURES / 'vm-switch.out').read_text()))
+    fixtures = Path(__file__).parents[2] / 'netops-core/tests/fixtures/exos-ssh-key-order'
+    filename = 'saved-diff-context-zero.txt' if case == 'no-context' else 'saved-diff.txt'
+    diff = (fixtures / filename).read_bytes().replace(b'startup.cfg', b'primary.cfg')
+    if case == 'outside-ssh':
+        diff = diff.replace(b'# Module exsshd configuration.', b'# Module upm configuration.')
+    if case == 'binding':
+        diff = diff.replace(b'+configure sshd2 user-key example-key01 add user operator01',
+                            b'+configure sshd2 user-key example-key01 add user operator04')
+    wire.identity[COMMAND] = diff
+    _prompt(env, _standalone_prompt(False))
+
+    data = _compare()['structuredContent']
+
+    assert data['comparison_complete'] is True and data['dirty'] is False
+    assert data['content_changed'] is bool(count)
+    assert data['removed_lines'] == data['added_lines'] == count
+    assert data['hidden_changed_lines'] == 2 * count
+    assert wire.commands == ['show version', 'show switch', COMMAND]
+    assert 'example-key01' not in str(data) and 'operator04' not in str(data)
+
+
 @pytest.mark.parametrize('base,configuration', [('saved', 'primary'), ('saved:secondary', 'secondary')])
 def test_running_vs_saved_after_factory_default(env, base, configuration):
     _access(env)
     switch = (FIXTURES / 'vm-factory-default-switch.out').read_text()
     wire = _wire(env, Wire(version=EXOSVM_VERSION, switch=switch))
-    command = f'show configuration difference {configuration} context 0'
+    command = f'show configuration difference {configuration} context 256'
     wire.identity.update({'ls': b'primary.cfg\nsecondary.cfg\n', command: b''})
     _prompt(env, _standalone_prompt(False))
 

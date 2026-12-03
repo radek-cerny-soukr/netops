@@ -1,0 +1,7 @@
+config firewall service custom
+    edit "svc-ip"
+        set uuid 4e6dac46-edde-51f1-c8a6-00005e005303
+        set protocol IP
+        set protocol-number 47
+    next
+end

@@ -1,0 +1,6 @@
+config firewall service custom
+    edit "svc-multi"
+        set uuid 46e940de-edde-51f1-5443-00005e005305
+        set tcp-portrange 80 443
+    next
+end

@@ -1,9 +1,9 @@
 """FortiOS account and trusthost fingerprints across admission and recovery."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from netops_admin import audit, fortios, fortios_tab_admin
+from netops_admin import audit, cisco_accounts, fortios, fortios_tab_admin, fortios_write_scope
 from netops_admin.errors import Rejected
 
 
@@ -17,6 +17,15 @@ class Fingerprints:
 def observe(runtime, adapter, access, device, text):
     if device.platform == "fortios":
         return Fingerprints(*adapter.accounts_check(access, device, text, tag_key=runtime.store.secret_tag_key()))
+    if device.platform in ("ios", "iosxe", "nxos", "eos"):
+        baseline = runtime.store.baseline_document(device.name)
+        expected = cisco_accounts.inventory(device, baseline)
+        present = cisco_accounts.names(cisco_accounts.load(device.platform, text, device.firmware))
+        if present != expected and baseline:
+            fingerprint = adapter.accounts_check(access, replace(device, accounts=tuple(present)), text)
+            if cisco_accounts.transition(runtime, device, baseline, fingerprint, present) is not None:
+                return fingerprint
+        return adapter.accounts_check(access, replace(device, accounts=tuple(expected)), text)
     return adapter.accounts_check(access, device, text)
 
 
@@ -48,7 +57,12 @@ def verify(runtime, plan, snapshot, expect):
 
     if is_plan(plan):
         return engine.verify(plan, snapshot, expect=expect, trusthost_key=runtime.store.secret_tag_key())
-    return engine.verify(plan, snapshot, expect=expect)
+    verdict = engine.verify(plan, snapshot, expect=expect)
+    if (expect == "before" and cisco_accounts.FIELD in plan and verdict["object_matches"]
+            and not cisco_accounts.verify_before(runtime, plan, snapshot)):
+        return dict(verdict, result="mismatch", object_matches=False,
+                    differences=[*verdict["differences"], "the original Cisco identity credential or scope differs"])
+    return verdict
 
 
 def check_write_state(runtime, adapter, access, device, record, plan):
@@ -76,6 +90,7 @@ def bind_plan(access, device, plan, observed, clock, monotonic):
 
 
 def require_device(device, plan):
+    fortios_write_scope.require_plan(device, plan)
     # Journals written before trusthost approvals bound the SSH pin have no such field.
     pin = plan.get("host_key_fingerprint")
     if pin is not None and pin != device.host_key_fingerprint:
@@ -142,6 +157,10 @@ def may_confirm(record):
 
 
 def save_baseline(runtime, device_name, observed, *, pending=None):
+    if not isinstance(observed, Fingerprints):
+        known = runtime.store.baseline_document(device_name)
+        if known and known.get("cisco_inventory") and match(known, observed):
+            return
     runtime.store.save_baseline(device_name, account_hash(observed),
                                 observed.trust if isinstance(observed, Fingerprints) else None, pending=pending)
 
@@ -169,6 +188,17 @@ def check_baseline(runtime, device, observed, *, preview=False, reconcile=True):
                 if known["accounts"] == plan["accounts_fp"] and known["trust"] == plan["trust_after"]:
                     finalize(runtime, record)
         return
+    if reconcile and device.platform in ("ios", "iosxe", "nxos", "eos"):
+        changed = cisco_accounts.transition(runtime, device, known, observed)
+        if changed is not None:
+            if not preview:
+                cisco_accounts.finalize(runtime, device, changed)
+            return
+    if device.platform == "eos" and "cisco_inventory" not in known:
+        from netops_admin import enrollment
+
+        if enrollment.eos_legacy_enrollment(runtime, device, known, observed, getattr(observed, "firmware", None)):
+            return
     if reconcile and isinstance(observed, Fingerprints) and known.get("fp_version") == 2:
         if pending is not None:
             records = [runtime.store.operation(pending)]

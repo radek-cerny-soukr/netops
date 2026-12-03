@@ -88,7 +88,7 @@ def _assert_unpublished_tools(setup):
     assert hidden == registry.NEW_TOOLS and not registry.published()
     tools = asyncio.run(setup.bridge.tools(server.mcp))
     names = {tool["name"] for tool in tools}
-    assert not names & hidden and len(names) == 32
+    assert names == set(proxy.TOOL_ARGUMENT_SCHEMAS) - hidden
     for tool in sorted(hidden):
         with pytest.raises(Exception):
             asyncio.run(server.mcp.call_tool(tool, {}))

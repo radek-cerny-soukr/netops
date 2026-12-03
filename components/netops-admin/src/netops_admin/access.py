@@ -2,43 +2,76 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager, nullcontext
 import errno
+from logging import getLogger
 import re
 import time
 from socket import SOCK_STREAM, getaddrinfo
 
 from netops_auditor import collect, fortiadc_audit
-from netops_core import hostkey, platforms, prompt, session, ssh, vault, schema
+from netops_core import fabric_engine_ssh, hostkey, platforms, prompt, session, ssh, vault, schema
 from netops_core import fortios as core_fortios
-from netops_admin import fortinet_cli, fortios, fortios_redact, schema_runtime
+from netops_admin import fortinet_cli, fortios, fortios_redact, fortios_write_scope, schema_runtime
 from netops_admin.errors import Rejected
 from netops_core.validation import unprintable_character
 
 QUERY_TIMEOUT_SECONDS = 60.0
+NXOS_IMPACT_TIMEOUT_SECONDS = 300.0
 # vJunos under load answered ssh exec reads in more than 60 s (verification; the measurement of verification saw 121 s until
 # the SSH banner), the same limit as a collected snapshot
 JUNOS_QUERY_TIMEOUT_SECONDS = 180.0
+SHARED_SSH_IDLE_SECONDS = 20
+SHARED_SSH_PLATFORMS = ("junos", "eos", "ios", "iosxe")
+JUNOS_SSH_REPLACEMENTS = 3
+SSH_REFUSAL_PROBE_SECONDS = 4.0
 SNAPSHOT_TIMEOUT_SECONDS = 180.0
 LINE_TIMEOUT_SECONDS = 30.0
 LOGIN_TIMEOUT_SECONDS = 30.0
 PASSWORD_PROMPT = b"password:"
+# a "linger" step waits for a pattern that never matches: only the end of the session or the time ends it
+LINGER_NEVER = re.compile(rb"(?!)")
+LINGER_MAX_SECONDS = 300
 # the shortest part of the administrator password removed from the device answer to it (a shorter password: whole)
 PASSWORD_FRAGMENT_BYTES = 4
 EOS_SNAPSHOT = "show running-config"
 NXOS_SNAPSHOT = "show running-config"
 IOS_SNAPSHOT = "show running-config"
 JUNOS_SNAPSHOT = "show configuration | display set"
+JUNOS_AAA_QUERY = re.compile(r"show configuration system (?:radius|tacplus)-server(?: |$)")
+JUNOS_ENCRYPTED_VALUE = re.compile(r"""\$[0-9][A-Za-z0-9]*\$[^\s"'<>]+""")
+JUNOS_AAA_SECRET = re.compile(r"(?m)^([ \t]*set system (?:radius|tacplus)-server \S+ secret[ \t]+)[^\r\n]*")
 FORTINET = ("fortios", "fortiadc")
 FORTIOS_GUARD_ENTRY = re.compile(
     r'show (?:full-configuration )?system (?:automation-(?:action|trigger|stitch)|api-user|accprofile) "?'
     + re.escape(fortios.SAFEGUARD_PREFIX) + r'[0-9a-f]{12}-[a-z]+"?'
 )
+FORTIOS_MAINTENANCE_FIELD = re.compile(
+    r"show full-configuration (switch-controller managed-switch|wireless-controller wtp(?:-profile)?|wireless-controller global)"
+    r"(?: [A-Za-z0-9][A-Za-z0-9._-]{0,95})? \| grep (firmware-provision(?:-latest)?|image-download|wtp-profile|vaps)"
+)
+FORTIOS_MAINTENANCE_FIELDS = {
+    "switch-controller managed-switch": {"firmware-provision", "firmware-provision-latest"},
+    "wireless-controller wtp": {"wtp-profile", "image-download"},
+    "wireless-controller global": {"image-download"},
+    "wireless-controller wtp-profile": {"vaps"},
+}
 HOSTNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_LOGGER = getLogger(__name__)
 
 
 class AccessError(Exception):
     def __init__(self, message, accepted_lines=0):
         super().__init__(message)
         self.accepted_lines = accepted_lines
+
+
+class SSHConnectionRefused(AccessError):
+    default_code = "ssh_connection_refused"
+
+    def __init__(self):
+        super().__init__("The device refused the SSH connection during setup.")
+
+    def rejection(self):
+        return Rejected([str(self)], reason_codes=[self.default_code])
 
 
 # The full FortiADC configuration export for the auditor rules, read with the write account in
@@ -73,6 +106,14 @@ def operation(access):
     return access.operation() if isinstance(access, DeviceAccess) else nullcontext(access)
 
 
+def fresh_ssh_readback(access):
+    if isinstance(access, DeviceAccess):
+        try:
+            access.fresh_ssh_readback()
+        except Exception as exc:
+            _LOGGER.warning("SSH readback reset failed (%s)", type(exc).__name__)
+
+
 def fortios_version_record(status):
     try:
         model, version, build = platforms.version_record(status)
@@ -83,8 +124,209 @@ def fortios_version_record(status):
     return model, version, build
 
 
+_FABRIC_STARTUP = re.compile(r"more /intflash/(?:shared/)?[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.cfg")
+_FABRIC_MODE_PROMPT = re.compile(rb"(?m)^" + fabric_engine_ssh._PROMPT.pattern + rb"\Z")
+_FABRIC_RESET_QUESTION = re.compile(
+    rb"(?m)^[\x07 \t]*Are you sure you want to perform a scheduled reset\? \(y/n\) \?[ \t]{0,8}\Z"
+)
+
+
+class FabricEngineAdminShell:
+    """Keep the original pinned ACLI channel across mode changes and timing-sensitive writes."""
+
+    def __init__(self, shell, *, startup_reader=None):
+        self.shell = shell
+        self.login = shell.login
+        self._startup_reader = startup_reader
+
+    def enable(self):
+        return self.shell.enable()
+
+    def run(self, command):
+        if _FABRIC_STARTUP.fullmatch(command):
+            return self.shell._run(command)
+        return self.shell.run(command)
+
+    def read_startup(self, path):
+        from .fabric_engine_save import read
+
+        if self._startup_reader is not None:
+            try:
+                return self._startup_reader(path)
+            except (Rejected, AccessError, OSError, UnicodeDecodeError):
+                # The ACLI channel is still usable if SFTP is disabled on this target.
+                pass
+        return read(self, "more " + path)
+
+    def _send(self, command, mode, *, question=None, response="y", preamble=b"", host=None, hidden=()):
+        shell, transport = self.shell, fabric_engine_ssh
+        terminal = shell._terminal
+        prior = shell._prompt_raw
+        marker = _FABRIC_MODE_PROMPT
+        deadline = time.monotonic() + terminal.timeout_seconds
+        budget = terminal.max_transcript_bytes
+        if not shell._operation.acquire(blocking=False):
+            raise session.SessionError("Fabric Engine ACLI already has a command in progress", code="busy")
+        try:
+            started = ssh._moment(shell._clock)
+            echoed = command.encode("ascii")
+            terminal.send(command)
+            responses = ((question, response),) if question is not None else hidden
+            answered = 0
+            masked_echo = b""
+            for expected, reply in responses:
+                kind, data = shell._expect_step((marker, expected), deadline, budget)
+                budget -= len(data)
+                if kind == 0:
+                    break
+                before = data[:expected.search(data).start()]
+                if hidden and answered:
+                    unexpected = before.strip() not in (b"", masked_echo)
+                else:
+                    unexpected = transport._body([before], echoed, prior).strip() not in (b"", preamble)
+                if unexpected:
+                    raise session.SessionError("Unexpected output before a Fabric Engine response",
+                                               code="unexpected_prompt")
+                terminal.send(reply)
+                echoed = b"" if hidden else reply.encode("ascii")
+                if hidden:
+                    masked_echo = b"*" * len(reply)
+                answered += 1
+            else:
+                _, data = shell._expect_step((marker,), deadline, budget)
+            found = marker.search(data)
+            observed = transport.parse_prompt(found[0])
+            body = transport._body([data[:found.start()]], echoed, prior)
+            refusal = "device_cli_error" if transport._REFUSAL.search(body) else None
+            if observed.slot != shell.prompt.slot or observed.host != (shell.prompt.host if refusal else host or shell.prompt.host):
+                raise session.SessionError("Fabric Engine ACLI prompt identity changed", code="unexpected_prompt")
+            if hidden and answered:
+                if any(reply.encode("ascii") in body for _, reply in hidden):
+                    refusal = "device_cli_error"
+                # The final frame can include an ACLI execution banner and masked echo.
+                # The profile verifies the operational effect from a separate session.
+                body = b""
+            if refusal is None and (observed.mode != mode or answered != len(responses)):
+                raise session.SessionError("Fabric Engine ACLI mode or confirmation did not verify", code="unexpected_prompt")
+            shell._accept(found[0])
+            finished = max(started, ssh._moment(shell._clock))
+            return transport.Result(int(refusal is not None), body, "", started, finished,
+                                    prompt=observed, refusal=refusal, complete=refusal is None)
+        except session.SessionError:
+            terminal.close()
+            if hidden:
+                raise session.SessionError("Fabric Engine credential exchange did not complete", code="unexpected_prompt") from None
+            raise
+        except BaseException:
+            terminal.close()
+            raise
+        finally:
+            shell._operation.release()
+
+    def _enter_config(self):
+        if self.shell.prompt.mode == "privileged_exec":
+            result = self._send("configure terminal", "config")
+            if result.rc or self.shell.prompt.context != "config":
+                raise session.SessionError("Fabric Engine could not enter global configuration", code="unexpected_prompt")
+
+    def run_config(self, command, *, confirmation):
+        return self._run_profile_command(command, confirmation=confirmation)
+
+    def _run_profile_command(self, command, *, confirmation=None, host=None, hidden=()):
+        from .exec_fabric_engine import _require_config_commands
+        from .fabric_engine_fabric import ISIS_CONFIRMATION, ISIS_DISABLE_WARNING
+
+        _require_config_commands((command,), domain=True)
+        self._enter_config()
+        if command == "exit" and self.shell.prompt.context == "config":
+            raise session.SessionError("Fabric Engine profile tried to leave global configuration", code="unexpected_prompt")
+        question = (self._question(confirmation.question) if confirmation else None)
+        preamble = ISIS_DISABLE_WARNING if confirmation == ISIS_CONFIRMATION and command == confirmation.command else b""
+        result = self._send(command, "config", question=question,
+                            response=confirmation.response if confirmation else "y", preamble=preamble,
+                            host=host, hidden=hidden)
+        if command == "exit" and not result.rc and self.shell.prompt.context != "config":
+            raise session.SessionError("Fabric Engine profile did not return to global configuration", code="unexpected_prompt")
+        return result
+
+    @staticmethod
+    def _question(text):
+        return re.compile(rb"(?m)^[\x07 \t]*" + re.escape(text.encode("ascii")) + rb"[ \t]{0,8}\Z")
+
+    def run_interactive_config(self, command, plan, *, undo, credentials, confirmation):
+        from .fabric_engine_l2 import Plan
+
+        if isinstance(plan, Plan):
+            previous, following = plan.prompt_transition[::(-1 if undo else 1)]
+            if self.shell.prompt.host != previous:
+                raise session.SessionError("Fabric Engine original prompt does not match the plan", code="unexpected_prompt")
+            return self._run_profile_command(command, host=following, confirmation=confirmation)
+        hidden = ()
+        if not undo:
+            prompts = (tuple((plan.credential_slot, text) for text in plan.credential_prompts)
+                       if hasattr(plan, "credential_slot") else plan.credential_prompts)
+            hidden = tuple((self._question(text), credentials[slot]) for slot, text in prompts)
+        return self._run_profile_command(command, confirmation=confirmation, hidden=hidden)
+
+    def recover_config(self, command):
+        from .fabric_engine_fabric import ISIS_ENABLE
+
+        if command != ISIS_ENABLE:
+            raise session.SessionError("Unsupported Fabric Engine recovery command", code="invalid_command")
+        if self.shell.prompt.mode == "config":
+            self.finish_config()
+        return self.run_config(command, confirmation=None)
+
+    def finish_config(self):
+        if self.shell.prompt.mode == "config" and not self.shell._terminal._closed:
+            if self._send("end", "privileged_exec").rc:
+                raise session.SessionError("Fabric Engine did not leave configuration mode", code="unexpected_prompt")
+
+    def arm_reset(self, minutes):
+        if type(minutes) is not int or not 1 <= minutes <= 59:
+            raise session.SessionError("Invalid Fabric Engine reset interval", code="invalid_command")
+        return self._send(f"reset -in {minutes}", "privileged_exec", question=_FABRIC_RESET_QUESTION)
+
+    def configure(self, commands):
+        from .exec_fabric_engine import _require_config_commands
+
+        _require_config_commands(commands)
+        result = self._send("configure terminal", "config")
+        if result.rc:
+            return result
+        for command in commands:
+            result = self._send(command, "config")
+            if result.rc:
+                self._send("end", "privileged_exec")
+                return result
+        return self._send("end", "privileged_exec")
+
+    def execute(self, command):
+        from . import exec_fabric_engine, fabric_engine_save
+
+        if command not in (exec_fabric_engine.CANCEL, fabric_engine_save.COMMAND):
+            raise session.SessionError("Invalid Fabric Engine EXEC write", code="invalid_command")
+        return self._send(command, "privileged_exec")
+
+    def select_primary_startup(self, path):
+        from netops_core.sftp import FABRIC_ENGINE_CONFIG_PATH
+
+        if not FABRIC_ENGINE_CONFIG_PATH.fullmatch(path):
+            raise session.SessionError("Invalid Fabric Engine startup path", code="invalid_command")
+        result = self._send("configure terminal", "config")
+        if result.rc:
+            return result
+        selected = self._send("boot config choice primary config-file " + path, "config")
+        finished = self._send("end", "privileged_exec")
+        return selected if selected.rc else finished
+
+    def boot_selected_startup(self):
+        return self._send("boot -y", "privileged_exec")
+
+
 class DeviceAccess:
     _fortinet_shells = None
+    _ssh_connections = None
     read_seconds = None
     # An absolute budget shared by the individual SSH queries in a bounded readback.
     read_time_left = None
@@ -121,6 +363,47 @@ class DeviceAccess:
         self._host_key_lines = {}
         self.last_stderr = ""
 
+    @contextmanager
+    def fabric_engine_shell(self, *, check=False):
+        from .backup_fabric_engine import read_startup
+
+        credential = self.check_credential if check else self.credential
+        address = (self.device.check_address or self.device.address) if check else self.device.address
+        try:
+            # Fabric Engine can pause while re-enabling IS-IS after vIST configuration.
+            shell = fabric_engine_ssh.open_session(self.device, credential, address=address,
+                                                   timeout_seconds=QUERY_TIMEOUT_SECONDS,
+                                                   idle_timeout_seconds=15.0 if check else 45.0)
+        except (hostkey.HostKeyError, session.SessionError, ssh.SshError, OSError) as exc:
+            raise AccessError("Fabric Engine pinned ACLI session failed (%s)" % getattr(exc, "code", "unavailable")) from None
+        try:
+            startup_reader = None if check else lambda path: read_startup(self.device, credential, path).data.decode("utf-8")
+            yield FabricEngineAdminShell(shell, startup_reader=startup_reader)
+        finally:
+            shell.close()
+
+    def fabric_engine_account_login(self, login, password):
+        from netops_core.vault import Credential
+
+        credential = Credential("Fabric Engine verification", "password", password, login)
+        try:
+            with fabric_engine_ssh.open_session(self.device, credential) as shell:
+                return shell.enable().mode == "privileged_exec" and shell.inspect_capabilities().role == "ro"
+        except (hostkey.HostKeyError, session.SessionError, ssh.SshError, OSError):
+            return False
+
+    def fabric_engine_account_login_refused(self, login, password):
+        from netops_core.vault import Credential
+
+        credential = Credential("Fabric Engine removal verification", "password", password, login)
+        try:
+            with fabric_engine_ssh.open_session(self.device, credential, connect_timeout_seconds=8):
+                return False
+        except session.SessionError as exc:
+            return exc.code == "credential_refused"
+        except (hostkey.HostKeyError, ssh.SshError, OSError):
+            return False
+
     @property
     def _is_fortinet(self):
         device = getattr(self, "device", None)
@@ -128,6 +411,18 @@ class DeviceAccess:
 
     @contextmanager
     def operation(self):
+        if self.device.platform in SHARED_SSH_PLATFORMS and self._ssh_connections is None:
+            ssh._abandoned_removed()
+            self._ssh_stack = ExitStack()
+            self._ssh_connections = {}
+            self._ssh_reopen = set()
+            self._ssh_replacements_left = JUNOS_SSH_REPLACEMENTS
+            try:
+                yield self
+            finally:
+                self._close_ssh_connections()
+                self._ssh_connections = None
+            return
         if not self._is_fortinet or self._fortinet_shells is not None:
             yield self
             return
@@ -139,6 +434,44 @@ class DeviceAccess:
                 yield self
             finally:
                 self._fortinet_shells = None
+
+    def _ssh_connection(self, credential, address):
+        if self._ssh_connections is None:
+            return None
+        key = (address, credential.login)
+        connection = self._ssh_connections.get(key)
+        if key in self._ssh_connections and connection is None:
+            return None
+        if connection is not None:
+            if connection.target is None or connection.connected:
+                return connection
+            if self.device.platform == "junos":
+                if self._ssh_replacements_left == 0:
+                    return connection
+                self._ssh_replacements_left -= 1
+            elif key in self._ssh_reopen:
+                # Some servers close a working transport after its last channel.
+                self._ssh_connections[key] = None
+                return None
+            else:
+                self._ssh_reopen.add(key)
+        connection = self._ssh_stack.enter_context(ssh.command_session(persist_seconds=SHARED_SSH_IDLE_SECONDS))
+        self._ssh_connections[key] = connection
+        return connection
+
+    def fresh_ssh_readback(self):
+        # Verify that both accounts can still log in after the change, then reuse their new connections.
+        if self._ssh_connections is not None:
+            self._close_ssh_connections()
+
+    def _close_ssh_connections(self):
+        try:
+            self._ssh_stack.close()
+        except Exception as exc:
+            _LOGGER.warning("SSH connection cleanup failed (%s)", type(exc).__name__)
+        finally:
+            self._ssh_connections.clear()
+            self._ssh_reopen.clear()
 
     @contextmanager
     def _fortinet(self, credential, address=None):
@@ -191,15 +524,29 @@ class DeviceAccess:
                 raise AccessError("the independent FortiOS session could not be verified")
             yield opened
 
-    def fresh_fortios_query(self, command, *, check=False):
+    def space_fortios_login(self, *, check=False, fresh=False, deadline=None):
+        credential = self.check_credential if check else self.credential
+        if not fresh and credential.login in (self._fortinet_shells or {}):
+            return
+        now = time.monotonic()
+        starts = [began for began, _ in getattr(self, "_fortinet_login_times", {}).values()]
+        wait = max(0, 20 - (now - max(starts, default=now - 20)))
+        if deadline is not None and now + wait + LOGIN_TIMEOUT_SECONDS >= deadline:
+            raise AccessError("no time left for a new FortiOS SSH session")
+        if wait:
+            time.sleep(wait)
+
+    def fresh_fortios_query(self, command, *, check=False, allow_missing=False):
         credential, address = (self.check_credential, self.device.check_address or self.device.address) if check else (
             self.credential, self.device.address)
         with session.fortinet_session(self.device, credential, address=address,
                                       connect_timeout_seconds=LOGIN_TIMEOUT_SECONDS) as shell:
-            result = self._fortinet_read(shell, command, QUERY_TIMEOUT_SECONDS)
-            if result.rc:
-                raise AccessError("the new FortiOS session could not read the administrator slots")
-            return prompt.cleaned(result.stdout.decode("utf-8"), "fortios")
+            result = self._fortinet_read(shell, command, QUERY_TIMEOUT_SECONDS, keep_refusal=allow_missing)
+            answer = prompt.cleaned(fortios_redact.decode_config(result.stdout), "fortios")
+            if result.rc and not (allow_missing and fortios._answers_not_found(answer)):
+                raise AccessError("the new FortiOS session could not read the administrator configuration" if allow_missing
+                                  else "the new FortiOS session could not read the administrator slots")
+            return fortios_redact.public_text(answer, self.secret_tag_key)
 
     def renew_lost_session(self) -> bool:
         """Forget the held write session of this operation when it was lost (closed), so the next command of the
@@ -216,6 +563,10 @@ class DeviceAccess:
             return False
         shell = self._fortinet_shells.get(self.credential.login)
         return shell is not None and shell._closed
+
+    def fortiadc_session_logins(self):
+        return tuple(login for login, shell in (self._fortinet_shells or {}).items()
+                     if shell is not None and not shell._closed)
 
     def fortiadc_audit_read(self):
         """One validated read of the FortiADC configuration export with the write account.
@@ -277,7 +628,7 @@ class DeviceAccess:
 
     def _host_key(self, address=None) -> str:
         address = address or self.device.address
-        if self._is_fortinet:
+        if self._is_fortinet or (self.device.platform in SHARED_SSH_PLATFORMS and getattr(self.device, "host_key", None)):
             try:
                 return hostkey.pinned_line(address, self.device.port, self.device.host_key_fingerprint,
                                            getattr(self.device, "host_key", None))
@@ -286,10 +637,22 @@ class DeviceAccess:
         if address not in self._host_key_lines:
             try:
                 self._host_key_lines[address] = hostkey.scan(
-                    address, self.device.port, self.device.host_key_fingerprint, QUERY_TIMEOUT_SECONDS,
+                    address, self.device.port, self.device.host_key_fingerprint, self._read_limit(QUERY_TIMEOUT_SECONDS),
                     legacy=self.device.legacy_ssh,
                 )
             except hostkey.HostKeyError as exc:
+                if isinstance(exc, hostkey.HostKeyUnavailable) and self.device.platform in SHARED_SSH_PLATFORMS:
+                    diagnostic = exc.diagnostic
+                    if not diagnostic:
+                        seconds = SSH_REFUSAL_PROBE_SECONDS
+                        if self.read_time_left is not None:
+                            seconds = min(seconds, self.read_time_left() - 2)
+                        if seconds >= 1:
+                            diagnostic = hostkey.unavailable_said(address, self.device.port, seconds,
+                                                                  legacy=self.device.legacy_ssh)
+                    if diagnostic and ssh.reason(diagnostic) in ("the device refused the connection",
+                                                                 "the device closed the connection"):
+                        raise SSHConnectionRefused() from None
                 raise AccessError("host key check failed: %s" % exc) from None
         return self._host_key_lines[address]
 
@@ -366,6 +729,12 @@ class DeviceAccess:
         # and decoding here, using the write-account PTY for both commands.
         try:
             with self._fortinet(self.credential) as shell:
+                if getattr(self.device, "vdom", None) is not None:
+                    text = self._vdom_snapshot(shell)
+                    if raw:
+                        return text
+                    public = fortios_redact.public_text(text, self.secret_tag_key)
+                    return (public, text) if for_audit else public
                 console = self._fortinet_read(shell, "get system console", SNAPSHOT_TIMEOUT_SECONDS)
                 answer = prompt.cleaned(console.stdout.decode("utf-8", "replace"), "fortios")
                 field = collect._field(answer, "output")
@@ -388,6 +757,76 @@ class DeviceAccess:
             raise AccessError("snapshot collection failed: %s" % exc) from None
         except session.SessionError as exc:
             raise AccessError("snapshot collection failed: %s" % exc) from None
+
+    @contextmanager
+    def _fortios_context(self, shell, domain):
+        home = shell.context
+        if home is not None:
+            shell.close()
+            raise fortios_write_scope.refuse("the FortiOS session did not start at the top-level prompt")
+
+        def enter(command, expected):
+            answer = fortinet_cli.dialog(shell, command, QUERY_TIMEOUT_SECONDS, confirmation=True)
+            if (answer.rc or answer.continuation or answer.confirmation or answer.context != expected
+                    or (expected == domain and domain is not None and b"new entry" in answer.stdout.lower())):
+                shell.close()
+                raise fortios_write_scope.refuse("the requested FortiOS CLI context could not be verified")
+
+        commands = fortios_write_scope.prefix(domain)
+        enter(commands[0], "global" if domain is None else "vdom")
+        try:
+            if domain is not None:
+                enter(commands[1], domain)
+            yield
+        finally:
+            if not shell._closed:
+                enter("end", home)
+
+    def _scoped_show(self, shell, command):
+        result = self._fortinet_read(shell, command, SNAPSHOT_TIMEOUT_SECONDS)
+        if result.rc or not result.stdout.strip():
+            raise fortios_write_scope.refuse("FortiOS refused a read required to verify the VDOM scope")
+        return prompt.cleaned(fortios_redact.decode_config(result.stdout), "fortios")
+
+    def _require_vdom(self, shell, domain):
+        status = self._scoped_show(shell, fortios_write_scope.STATUS)
+        fortios_write_scope.require_live_mode(status)
+        with self._fortios_context(shell, None):
+            fortios_write_scope.require_inventory(self._scoped_show(shell, fortios_write_scope.INVENTORY), domain)
+        return status
+
+    def _vdom_snapshot(self, shell):
+        domain = self.device.vdom
+        status = self._require_vdom(shell, domain)
+        identity = fortios_version_record(status)
+        if identity is None:
+            raise fortios_write_scope.refuse("the FortiOS VDOM firmware identity is unreadable")
+        model, version, build = identity
+        hardware = model.removeprefix("FortiGate-").upper()
+        model_code = ("FG" if hardware.startswith("VM") else "FGT") + hardware
+        header = f"#config-version={model_code}-{version}-FW-build{build}-0:opmode=0:vdom=1"
+        with self._fortios_context(shell, None):
+            console = self._scoped_show(shell, "get system console")
+            if collect._field(console, "output") != "standard":
+                raise AccessError("set console output to standard first")
+            config = self._scoped_show(shell, fortios_write_scope.GLOBAL_CONFIG)
+            globals_ = [fortios_write_scope.live_global_config(config)]
+            for table in sorted(fortios_write_scope.GLOBAL_TABLES - {"system global"}):
+                globals_.append(self._scoped_show(shell, "show " + table))
+        with self._fortios_context(shell, domain):
+            scoped = self._scoped_show(shell, "show")
+        return fortios_write_scope.compose(header, domain, scoped, "\n".join(globals_))
+
+    def _profile_read(self, shell, command, limit, keep_refusal):
+        domain = getattr(self.device, "vdom", None)
+        if domain is None or command == "get system status":
+            return self._fortinet_read(shell, command, limit, keep_refusal=keep_refusal)
+        selected = fortios_write_scope.query_domain(command, domain)
+        if selected is not None:
+            with self._fortinet(self.credential) as writer:
+                self._require_vdom(writer, selected)
+        with self._fortios_context(shell, selected):
+            return self._fortinet_read(shell, command, limit, keep_refusal=keep_refusal)
 
     def query(self, command: str) -> str:
         return self._query(self.credential, command)
@@ -415,6 +854,15 @@ class DeviceAccess:
             raise OSError(errno.EINVAL, "the address holds a control character")
         return {entry[4][0] for entry in getaddrinfo(address, None, type=SOCK_STREAM)}
 
+    def login_query_status(self, login: str, password: str, command: str) -> tuple:
+        """Exit status and answer of one command in a new SSH session of another account of the switch (the fresh
+        login of an ExtremeXOS account Admin manages, exos_aaa); the password comes from the vault entry of the plan
+        and exists only in this credential object, never in an answer or an error."""
+        if self.device.platform != "exos":
+            raise AccessError("a login of a managed account exists only on ExtremeXOS")
+        credential = vault.Credential(name="managed-account", kind="password", value=password, login=login)
+        return self._query(credential, command, any_status=True, with_status=True)
+
     def check_query(self, command: str) -> str:
         return self._query(self.check_credential, command, any_status=True,
                            address=self.device.check_address or self.device.address)
@@ -422,6 +870,11 @@ class DeviceAccess:
     def check_query_status(self, command: str) -> tuple:
         return self._query(self.check_credential, command, any_status=True, with_status=True,
                            address=self.device.check_address or self.device.address)
+
+    def cisco_password_query(self, login, password, command):
+        """Verify a newly written local account using a fresh, pinned SSH connection."""
+        credential = vault.Credential("cisco-local-readback", "password", password, login=login)
+        return self._query(credential, command, any_status=True, with_status=True)
 
     def own_query(self, command: str, check: bool = False) -> str:
         if check:
@@ -448,32 +901,52 @@ class DeviceAccess:
         if self.device.platform == "ruckus":
             return self._ruckus_query(credential, address, command, with_status)
         limit = JUNOS_QUERY_TIMEOUT_SECONDS if self.device.platform == "junos" else QUERY_TIMEOUT_SECONDS
+        if self.device.platform == "nxos" and command.startswith("show install all impact nxos "):
+            limit = NXOS_IMPACT_TIMEOUT_SECONDS
         limit = limit if self.read_seconds is None else min(limit, self.read_seconds)
-        if self.read_time_left is not None:
-            limit = min(limit, self.read_time_left())
-            if limit <= 0:
-                raise AccessError("no time left for the device read")
+        limit = self._read_limit(limit)
         guarded = self._is_fortinet and self.device.platform == "fortios" and FORTIOS_GUARD_ENTRY.fullmatch(command)
+        connection = None
         try:
             if self._is_fortinet:
                 with self._fortinet(credential, address) as shell:
                     try:
-                        result = self._fortinet_read(shell, command, limit, keep_refusal=any_status or guarded)
+                        result = self._profile_read(shell, command, limit, keep_refusal=any_status or guarded)
                     except (session.SessionError, ssh.SshError, OSError, AccessError) as exc:
                         if self.device.platform == "fortiadc" and credential is self.credential and shell._closed:
                             raise AuditSessionLost(collect.fortiadc_failure(exc, False)) from None
                         raise
             else:
+                options = {}
+                connection = self._ssh_connection(credential, address)
+                if self.device.platform in SHARED_SSH_PLATFORMS:
+                    options = {"session": connection, "separate_client_log": True}
+                key = self._host_key(address)
                 result = ssh.run_command(
-                    address, self.device.port, None, credential, self._host_key(address), command,
-                    legacy_ssh=self.device.legacy_ssh, timeout_seconds=limit,
+                    address, self.device.port, None, credential, key, command,
+                    legacy_ssh=self.device.legacy_ssh, timeout_seconds=self._read_limit(limit), **options,
                 )
+                if connection is not None and self.device.platform != "junos":
+                    self._ssh_reopen.add((address, credential.login))
         except (ssh.SshError, session.SessionError) as exc:
-            raise AccessError("query failed: %s" % exc) from None
+            if isinstance(exc, ssh.SshError) and self.device.platform in SHARED_SSH_PLATFORMS:
+                if exc.connection_refused:
+                    raise SSHConnectionRefused() from None
+                if (exc.channel_refused and connection is not None and self.device.platform != "junos"
+                        and (address, credential.login) in self._ssh_reopen):
+                    # The SSH server rejected opening the channel, before it could receive the command.
+                    connection.close()
+                    self._ssh_connections[address, credential.login] = None
+                    return self._query(credential, command, any_status, address=address, with_stderr=with_stderr,
+                                       with_status=with_status, raw=raw)
+            detail = str(exc)
+            if self.device.platform == "junos":
+                detail = JUNOS_ENCRYPTED_VALUE.sub("<redacted>", detail)
+            raise AccessError("query failed: %s" % detail) from None
         config = self.device.platform == "fortios" and _fortios_show(command)
         decode = fortios_redact.decode_config if config else lambda data: data.decode("utf-8", "replace")
         stdout = decode(result.stdout)
-        absent_guard = guarded and _fortios_missing(stdout)
+        absent_guard = guarded and fortios.guard_entry_not_found(stdout)
         if result.rc != 0 and not (any_status or absent_guard):
             raise AccessError("query ended with exit status %s" % result.rc)
         text = prompt.cleaned(stdout, self.device.platform)
@@ -481,8 +954,20 @@ class DeviceAccess:
         error_text = prompt.cleaned(decode(raw_stderr), self.device.platform)
         if config and not raw:
             # Every FortiOS show passes the input boundary, including the error channel.
+            scoped = FORTIOS_MAINTENANCE_FIELD.fullmatch(command)
+            if result.rc == 0 and scoped and scoped[2] in FORTIOS_MAINTENANCE_FIELDS[scoped[1]]:
+                # The device's grep omits config frames. Supply the section from
+                # the allow-listed command so its selected lines can be redacted.
+                text = f"config {scoped[1]}\n{text}\nend\n"
             text = fortios_redact.public_text(text, self.secret_tag_key)
             error_text = fortios_redact.public_text(error_text)
+        if self.device.platform == "junos":
+            # Scoped AAA reads use only server settings. The full snapshot stays in memory for configuration hashes.
+            if JUNOS_AAA_QUERY.match(command):
+                text = JUNOS_ENCRYPTED_VALUE.sub("<redacted>", text)
+                text = JUNOS_AAA_SECRET.sub(r"\1<redacted>", text)
+                error_text = JUNOS_AAA_SECRET.sub(r"\1<redacted>", error_text)
+            error_text = JUNOS_ENCRYPTED_VALUE.sub("<redacted>", error_text)
         self.last_stderr = error_text
         if not with_stderr:
             return (result.rc, text) if with_status else text
@@ -493,9 +978,30 @@ class DeviceAccess:
         joined = "\n".join(part for part in (text, error_text) if part.strip())
         return (result.rc, joined) if with_status else joined
 
+    def _read_limit(self, limit):
+        if self.read_time_left is not None:
+            limit = min(limit, self.read_time_left())
+            if limit <= 0:
+                raise AccessError("no time left for the device read")
+        return limit
+
+    def check_ruckus_user_password(self, name, password):
+        """Verify the new account in a separate pinned session without entering privileged mode."""
+        from netops_admin import exec_ruckus
+
+        address = self.device.address
+        credential = vault.Credential("ruckus-local-check", "password", password, login=name)
+        try:
+            with session.Session(address, self.device.port, None, credential, self._host_key(address),
+                                 legacy_ssh=self.device.legacy_ssh, timeout_seconds=LOGIN_TIMEOUT_SECONDS) as shell:
+                return exec_ruckus.authenticate_local_user(shell, credential, LOGIN_TIMEOUT_SECONDS)
+        except session.SessionError:
+            return False
+
     def _ruckus_query(self, credential, address, command, with_status=False):
         """One read in a fresh interactive session (Unleashed has no exec channel): login, enable, the command."""
         from netops_admin import exec_ruckus
+        user_listing = command.casefold().split()[:2] == ["show", "user"]
         seconds = QUERY_TIMEOUT_SECONDS if self.read_seconds is None else min(QUERY_TIMEOUT_SECONDS, self.read_seconds)
         try:
             with session.Session(address, self.device.port, None, credential, self._host_key(address),
@@ -504,18 +1010,30 @@ class DeviceAccess:
                 shell.send(command)
                 _index, data = shell.expect([exec_ruckus.ENABLE_PROMPT], seconds)
         except session.SessionError as exc:
+            if user_listing:
+                raise AccessError("Ruckus user listing did not return a complete answer") from None
             raise AccessError("query failed: %s" % exc) from None
         text = data.decode("utf-8", "replace")
+        if user_listing:
+            text = exec_ruckus.ruckus_users.redact_passwords(text)
         return (0, text) if with_status else text
 
-    def _session(self, *, check=False):
+    def _session(self, *, check=False, keepalive=False):
         if self._is_fortinet:
             raise AccessError("Fortinet interactive SSH needs the operation session")
         address = (self.device.check_address or self.device.address) if check else self.device.address
         credential = self.check_credential if check else self.credential
+        # Keep Cisco IOS configuration and timer checks in their existing interactive sessions.
+        control = ((self._ssh_connections or {}).get((address, credential.login))
+                   if self.device.platform in ("junos", "eos") else None)
+        if control is not None:
+            control = self._ssh_connection(credential, address)
+        options = {"session": control} if control is not None else {}
+        if keepalive:
+            options["keepalive"] = True
         return session.Session(
             address, self.device.port, None, credential, self._host_key(address) if check else self._host_key(),
-            legacy_ssh=self.device.legacy_ssh, timeout_seconds=LOGIN_TIMEOUT_SECONDS,
+            legacy_ssh=self.device.legacy_ssh, timeout_seconds=LOGIN_TIMEOUT_SECONDS, **options,
         )
 
     def _login(self, shell, spec, *, check=False) -> bytes:
@@ -588,11 +1106,70 @@ class DeviceAccess:
                     text = data.decode("utf-8", "replace")
                     if spec.error(text) is not None:
                         raise AccessError("interactive query was refused")
+                    if self.device.platform == "nxos":
+                        # The terminal read includes both the echoed command and the matched prompt anchor.
+                        text = text.removesuffix(spec.anchor.decode("ascii"))
+                        echo, separator, body = text.lstrip("\r\n").partition("\n")
+                        if separator and echo.strip() == command:
+                            text = body
                     return text
 
                 return inspect(read)
         except session.SessionError as exc:
             raise AccessError("interactive query failed: %s" % exc) from None
+
+    def eos_stage_restore(self, label, configuration, spec):
+        """Load a private EOS configuration into a pending session and read it back in memory."""
+        if self.device.platform != "eos" or not re.fullmatch(r"netops-restore-[0-9a-f]{12}", label):
+            raise AccessError("invalid EOS restore session")
+        phase = "login"
+        try:
+            with self._session() as shell:
+                self._login(shell, spec)
+
+                def send_command(command, *, configuration_output=False, end_session=False):
+                    shell.send(command)
+                    _, data = shell.expect([spec.anchor], LINE_TIMEOUT_SECONDS)
+                    _, prompt_tail = shell.expect(list(spec.ends), LINE_TIMEOUT_SECONDS)
+                    if end_session and prompt_tail not in spec.ends:
+                        raise AccessError("EOS did not leave the restore candidate")
+                    text = data.decode("utf-8", "replace")
+                    # A candidate read and leaving the pending session can both print informational ! lines.
+                    refused = (re.search(r"(?m)^[ \t]*% ", text)
+                               if configuration_output or end_session else spec.error(text))
+                    if refused is not None:
+                        raise AccessError("EOS refused the restore session step " + phase)
+                    return data.removesuffix(spec.anchor)
+
+                phase = "terminal length"
+                send_command("terminal length 0")
+                phase = "open candidate"
+                send_command("configure session " + label)
+                phase = "clean candidate"
+                send_command("rollback clean-config")
+                phase = "copy terminal"
+                shell.send("copy terminal: session-config")
+                shell.expect([re.compile(rb"when done enter one or more control-d[^\n]*\n")], LINE_TIMEOUT_SECONDS)
+                due = time.monotonic() + SNAPSHOT_TIMEOUT_SECONDS
+                for line in configuration.split("\n"):
+                    remaining = due - time.monotonic()
+                    if remaining <= 0:
+                        raise AccessError("EOS restore transfer timed out")
+                    shell.send(line)
+                    shell.expect([b"\n"], min(remaining, LINE_TIMEOUT_SECONDS))
+                shell.end_input()
+                _, answer = shell.expect([spec.anchor], LINE_TIMEOUT_SECONDS)
+                shell.expect(list(spec.ends), LINE_TIMEOUT_SECONDS)
+                if (b"Copy completed successfully." not in answer
+                        or spec.error(answer.decode("utf-8", "replace")) is not None):
+                    raise AccessError("EOS did not acknowledge the restore transfer")
+                phase = "read candidate"
+                candidate = send_command("show session-config", configuration_output=True).decode("utf-8", "strict")
+                phase = "leave candidate"
+                send_command("exit", end_session=True)
+                return candidate
+        except (session.SessionError, UnicodeError):
+            raise AccessError("the EOS restore transfer did not complete during " + phase) from None
 
     def secret_value(self, name: str) -> str:
         """The value of one vault entry that is not a login credential (a Ruckus WLAN passphrase reference). Only
@@ -605,25 +1182,49 @@ class DeviceAccess:
             raise Rejected(["the vault entry %s is not a secret entry (kind api-token)" % name])
         return entry.use()
 
-    def apply(self, steps: list, spec) -> int:
+    def apply(self, steps: list, spec, *, linger_progress=None) -> int:
         if not all(_usable_anchor(anchor) for anchor in [spec.anchor] + _alternatives(spec)):
             raise AccessError("the device hostname is not usable as a prompt anchor")
         if self._is_fortinet:
             return self._fortinet_apply(steps, spec)
         anchors = [spec.anchor] + _alternatives(spec)
         prompts = anchors + ([spec.continuation] if spec.continuation else [])
-        if any(_step(step)[0] == "password" for step in steps) and getattr(self.credential, "kind", None) != "password":
+        prepared = [_step(step) for step in steps]
+        if any(kind == "password" for kind, _, _ in prepared) and getattr(self.credential, "kind", None) != "password":
             raise AccessError("the administrator password prompt needs a password write credential")
+        # A reboot may leave an idle TCP connection open past the boot. Probe only sessions that wait for disconnect.
+        session_options = {"keepalive": True} if any(kind == "linger" for kind, _, _ in prepared) else {}
         accepted, frames, answers = 0, [], []
         self.last_answers = answers
         guard, sent, answered = self.line_guard, self.line_sent, self.line_answered
         secret_values = set()
         answer_secrets = getattr(spec, "answer_secrets", None)
+        answer_filter = getattr(spec, "answer_filter", None)
+
+        def redact(text):
+            text = _hide_values(text, secret_values)
+            return answer_filter(text) if answer_filter is not None else text
+
+        sensitive_answers = getattr(spec, "sensitive_answers", False)
+        sensitive_errors = sensitive_answers or getattr(spec, "sensitive_errors", False)
         try:
-            with self._session() as shell:
+            with self._session(**session_options) as shell:
                 self._login(shell, spec)
-                for number, step in enumerate(steps, 1):
-                    kind, text, pattern = _step(step)
+                for number, (kind, text, pattern) in enumerate(prepared, 1):
+                    if kind == "linger":
+                        # Send nothing. Only a disconnect completes the step. The SSH client can also
+                        # close its terminal after a transport failure, leaving its diagnosis at EOF.
+                        try:
+                            if linger_progress is None:
+                                shell.expect([LINGER_NEVER], pattern)
+                            else:
+                                shell.expect([LINGER_NEVER], pattern,
+                                             on_wait=lambda elapsed: linger_progress(elapsed, pattern))
+                        except session.SessionError as exc:
+                            if exc.code != "disconnected" or not _linger_disconnect(exc.final):
+                                raise
+                        accepted += 1
+                        continue
                     if guard is not None and not guard():
                         raise AccessError("line %d was not sent: the safeguard of the device has too little time left"
                                           % number, accepted)
@@ -632,7 +1233,11 @@ class DeviceAccess:
                     resolve = getattr(spec, "resolve", None)
                     if resolve is not None:
                         # wireless dhcp: a vault reference in the line becomes its secret only here, in the transport
-                        typed = resolve(typed, self)
+                        try:
+                            typed = resolve(typed, self)
+                        except AccessError as exc:
+                            # the line was not sent; the lines before it were (their count, not 0)
+                            raise AccessError(str(exc), accepted) from None
                     if answer_secrets is not None:
                         secret_values.update(answer_secrets(typed))
                     shell.send(typed)
@@ -645,23 +1250,33 @@ class DeviceAccess:
                     if kind == "ask":
                         _index, data = shell.expect([pattern], seconds)
                     else:
-                        index, data = shell.expect(([PASSWORD_PROMPT] if kind == "password" else []) + prompts,
-                                                   seconds)
+                        confirmation = getattr(spec, "command_confirmation", None)
+                        confirm = confirmation is not None and confirmation[0] == text
+                        prefix = [PASSWORD_PROMPT] if kind == "password" else [confirmation[1]] if confirm else []
+                        index, data = shell.expect(prefix + prompts, seconds)
                         if kind == "password" and index == 0:
                             shell.send(self.credential.use())
                             index, answer = shell.expect(prompts, seconds)
                             data += answer
-                        elif kind == "password":
+                        elif confirm and index == 0:
+                            if spec.error(data.decode("utf-8", "replace")) is not None:
+                                raise AccessError("the device refused the command before confirmation", accepted)
+                            if guard is not None and not guard():
+                                raise AccessError("the safeguard has too little time left to confirm the command", accepted)
+                            shell.send("")
+                            index, answer = shell.expect(prompts, seconds)
+                            data += answer
+                        elif prefix:
                             index -= 1
                         if index < len(anchors):
                             _tail_index, tail = shell.expect(list(spec.ends), seconds)
                             data += tail
                     answer = data.decode("utf-8", "replace")
-                    answers.append(_hide_values(answer, secret_values))
+                    answers.append("<redacted>" if sensitive_answers else redact(answer))
                     # A Ruckus passphrase can contain the same word as a CLI acceptance marker.
                     marker = spec.error(answer)
                     if marker is not None:
-                        detail = _hide_values(_answer(spec, answer, marker), secret_values)
+                        detail = "sensitive command refused" if sensitive_errors else redact(_answer(spec, answer, marker))
                         raise AccessError("line %d%s was refused by the device: %s"
                                           % (number, _where(frames), detail), accepted)
                     _leave(frames, text)
@@ -669,7 +1284,7 @@ class DeviceAccess:
                     if answered is not None:
                         answered(number, answers[-1])
         except session.SessionError as exc:
-            reason = _hide_values(str(exc), secret_values)
+            reason = "sensitive session interrupted" if sensitive_errors else redact(str(exc))
             raise AccessError("interactive session failed after %d lines: %s" % (accepted, reason), accepted) from None
         return accepted
 
@@ -677,6 +1292,38 @@ class DeviceAccess:
         if not fortinet_cli.has_hostname(shell, _login_anchor(spec)):
             shell.close()
             raise AccessError("the Fortinet prompt does not match the device hostname")
+
+    def fortios_maintenance_command(self, command, *, question=None, required=False, sent=None, seconds=30):
+        """Send a maintenance line, acknowledging only its expected FortiOS dialog."""
+        with self._fortinet(self.credential) as shell:
+            original = shell.context
+            reply = fortinet_cli.dialog(shell, command, seconds, confirmation=True,
+                                        sent=sent if question is None else None)
+            if reply.rc or reply.continuation:
+                shell.close()
+                raise AccessError("FortiOS refused the maintenance line")
+            if reply.confirmation:
+                if question is None or re.search(question, reply.stdout.decode("utf-8", "replace"), re.MULTILINE) is None:
+                    shell.close()
+                    raise AccessError("FortiOS presented an unexpected maintenance question")
+                reply = fortinet_cli.dialog(shell, "y", seconds, confirmation=True, prompt_for=command, sent=sent,
+                                            capture_interrupted=True)
+            elif required:
+                shell.close()
+                raise AccessError("FortiOS did not present the expected maintenance question")
+            if reply.confirmation:
+                # The only affirmative answer is the first, command-specific
+                # question. An image authenticity warning must be denied.
+                if not reply.interrupted:
+                    fortinet_cli.dialog(shell, "n", seconds, confirmation=True, prompt_for=command,
+                                        capture_interrupted=True)
+                return "unsigned", ""
+            if reply.interrupted and not reply.rc:
+                return "interrupted", reply.stdout.decode("utf-8", "replace")
+            if reply.rc or reply.continuation or reply.context != original:
+                shell.close()
+                raise AccessError("FortiOS did not return to the expected maintenance context")
+            return "accepted", reply.stdout.decode("utf-8", "replace")
 
     def _fortinet_password(self, shell, command, seconds, *, typed=None, required=False):
         # both dialogs await the prompt of the command (a `next` returns to the table), never the one of the password
@@ -729,6 +1376,14 @@ class DeviceAccess:
         try:
             with self._fortinet(self.credential) as shell:
                 self._verify_fortinet_hostname(shell, spec)
+                domain = getattr(self.device, "vdom", None)
+                if domain is not None:
+                    in_vdom = fortios_write_scope.is_scoped_block(wire, domain, fortios_write_scope.VDOM_TABLES)
+                    if not in_vdom and not fortios_write_scope.is_scoped_block(
+                            wire, None, fortios_write_scope.AUTOMATION):
+                        raise fortios_write_scope.refuse("the FortiOS write lacks its approved CLI scope")
+                    if in_vdom:
+                        self._require_vdom(shell, domain)
                 original = shell.context
                 try:
                     for number, (kind, text, _) in enumerate(prepared, 1):
@@ -752,6 +1407,8 @@ class DeviceAccess:
                                 reply = fortinet_cli.dialog(shell, "y", seconds, confirmation=True, prompt_for=command)
                         else:
                             reply = fortinet_cli.dialog(shell, wire[number - 1], seconds, typed=spec.typed,
+                                                        **({"confirmation": True} if domain is not None and
+                                                           number == 2 and text == f'edit "{domain}"' else {}),
                                                         sent=self.line_sent if number == 1 else None)
                         data = b"\n" + reply.stdout
                         answer = data.decode("utf-8", "replace")
@@ -768,6 +1425,10 @@ class DeviceAccess:
                         if self.device.platform == "fortios":
                             if continuing or text.startswith('set script "'):
                                 quotes = core_fortios._quote_state(("\n" if continuing else "") + text, *quotes)
+                            if (domain is not None and number == 2 and text == f'edit "{domain}"'
+                                    and b"new entry" in reply.stdout.lower()):
+                                shell.close()
+                                raise AccessError("the approved FortiOS VDOM disappeared before the write", accepted)
                             if reply.continuation != quotes[0] or not _scope_transition(
                                     frames, text, original, reply.context, continuing):
                                 shell.close()
@@ -793,6 +1454,81 @@ class DeviceAccess:
             reason = redacted(str(exc).encode("utf-8"), password)
             raise AccessError("interactive session failed after %d lines: %s" % (accepted, reason), accepted) from None
         return accepted
+
+    def fortiadc_confirm_action(self, command, spec):
+        """Send the affirmative reply only for the fixed, approved FortiADC dialog."""
+        from netops_admin import fortiadc_ha_action as ha, fortiadc_maintenance as maintenance
+
+        if self.device.platform != "fortiadc" or command not in (maintenance.REBOOT_COMMAND, ha.SET, ha.UNSET):
+            raise AccessError("unsupported FortiADC confirmation command")
+        reboot = command == maintenance.REBOOT_COMMAND
+        ready = {maintenance.REBOOT_COMMAND: "This operation will reboot the system !",
+                 ha.SET: "This operation will force this device to failover to standby!"}
+        sent = False
+
+        def answered():
+            nonlocal sent
+            sent = True
+
+        with self._fortinet(self.credential) as shell:
+            self._verify_fortinet_hostname(shell, spec)
+            original = shell.context
+            if self.line_guard is not None and not self.line_guard():
+                raise AccessError("FortiADC action dispatch was refused before sending")
+            reply = fortinet_cli.dialog(shell, command, LINE_TIMEOUT_SECONDS, confirmation=True, role_change=not reboot)
+            if reply.confirmation and not reply.rc:
+                lines = [line.strip() for line in reply.stdout.decode("utf-8", "replace").splitlines() if line.strip()]
+                if command not in ready or lines != [ready[command]]:
+                    shell.close()
+                    raise AccessError("the FortiADC confirmation did not name the requested action")
+                try:
+                    reply = fortinet_cli.dialog(shell, "y", LINE_TIMEOUT_SECONDS, confirmation=True,
+                                                prompt_for=command, sent=answered, role_change=not reboot)
+                except session.SessionError:
+                    if reboot and sent:
+                        # Reboot closes the terminal. The caller still has to verify a new boot on the same chassis.
+                        return
+                    raise
+            text = reply.stdout.decode("utf-8", "replace").strip()
+            expected = "System is rebooting..." if reboot else (
+                "HA failover-standby is set." if command == ha.SET else "HA failover-standby is unset.")
+            if (reply.rc or reply.continuation or reply.password or reply.confirmation or text != expected
+                    or reply.context != original or (reboot and not sent)):
+                raise AccessError("FortiADC action acknowledgement could not be verified")
+
+    def fortiadc_ha_query(self, command):
+        """Read across a potential HA role-prefix transition on the same pinned terminal."""
+        from netops_admin import fortiadc, fortiadc_ha_action as ha
+
+        if self.device.platform != "fortiadc" or command not in (fortiadc.HA_STATUS, ha.SYSTEM, ha.STATUS):
+            raise AccessError("unsupported FortiADC HA status command")
+        with self._fortinet(self.credential) as shell:
+            original = shell.context
+            reply = fortinet_cli.dialog(shell, command, QUERY_TIMEOUT_SECONDS, role_change=True)
+            if reply.rc or reply.continuation or reply.context != original:
+                raise AccessError("FortiADC HA query did not return to its original context")
+            return reply.stdout.decode("utf-8", "replace")
+
+    def fortiadc_reboot_return(self, sleep):
+        """Allow the reboot to finish and at most one new pinned SSH login."""
+        from socket import create_connection
+
+        if self.device.platform != "fortiadc" or self._fortinet_shells is None:
+            raise AccessError("FortiADC reboot requires a held operation")
+        shell = self._fortinet_shells.pop(self.credential.login, None)
+        if shell is not None:
+            shell.close()
+        sleep(60)
+        for attempt in range(16):
+            try:
+                with create_connection((self.device.address, self.device.port), timeout=3):
+                    break
+            except OSError:
+                if attempt == 15:
+                    raise AccessError("FortiADC SSH port did not return after reboot") from None
+                sleep(15)
+        # Allow the daemon to start accepting logins after the successful TCP probe.
+        sleep(10)
 
     def _abort_block(self, shell, original, spec) -> bool:
         """firewall commit: a line the device refused inside a config or edit block leaves FortiOS in that block. `abort`
@@ -962,6 +1698,23 @@ def _usable_anchor(anchor: bytes) -> bool:
     return bool(HOSTNAME.fullmatch(text[1:] if text.startswith("@") else text))
 
 
+def _linger_disconnect(final):
+    # OpenSSH can report EPIPE when it tries to send its final disconnect on the lost connection.
+    if final == "client_loop: send disconnect: Broken pipe":
+        return True
+    # Linger enables SSH keepalives. OpenSSH closes this session after its probes stop getting replies.
+    if re.fullmatch(r"Timeout, server \S+ not responding\.", final):
+        return True
+    reason = ssh.reason(final)
+    if reason == "the device closed the connection":
+        return True
+    # A bare EOF may follow arbitrary CLI output. OpenSSH's fatal errors also end the PTY,
+    # but a client failure is no evidence that the peer closed the connection.
+    return reason in ("", ssh.UNKNOWN_REASON) and not final.startswith((
+        "ssh:", "client_loop:", "ssh_dispatch_run_fatal:", "Timeout, server ", "Read from ", "Write failed:",
+    ))
+
+
 def _step(step):
     if isinstance(step, str):
         return "line", step, None
@@ -971,6 +1724,9 @@ def _step(step):
         return "password", step[1], None
     if step[0] == "ask" and len(step) == 3:
         return "ask", step[1], step[2]
+    if step[0] == "linger" and len(step) == 2 and isinstance(step[1], (int, float)) and not isinstance(step[1], bool) \
+            and 0 < step[1] <= LINGER_MAX_SECONDS:
+        return "linger", None, step[1]
     raise AccessError("unknown session step")
 
 
@@ -997,8 +1753,8 @@ class SchemaAccess:
             raise Rejected(["schema live VDOM is outside the declared binding"])
         try:
             # the VDOM inventory is parsed from the public answer only
-            answer=self._context(None,"show full-configuration system vdom-property")
-            table=core_fortios.parse(self._body(answer)).section("system vdom-property")
+            answer=self._context(None,fortios_write_scope.INVENTORY)
+            table=fortios_write_scope.inventory(self._body(answer))
         except Exception:
             raise Rejected(["schema live VDOM inventory cannot be established"]) from None
         if table is None or domain not in table.entries:

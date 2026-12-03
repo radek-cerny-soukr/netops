@@ -652,3 +652,49 @@ QFP_QUERIES = {
                              "Show QFP rate and utilization over the 5-second, 1-, 5- and 60-minute windows."),
 }
 IOS_XE_QUERIES.update(QFP_QUERIES)
+
+
+# Cisco operational reads for boot, redundant hardware, multicast and monitoring.
+_IOS_SYSTEM_READS = {
+    "boot_variables": Query("show bootvar", NO_SLOTS, "Show boot variables and the configuration register."),
+    "flash_capacity": Query("show file systems", NO_SLOTS, "Show filesystem capacity and free space, including local flash."),
+    "license_detail": Query("show license detail", NO_SLOTS, "Show traditional feature license state and remaining validity.", high_volume=True),
+    "redundancy_states": Query("show redundancy states", NO_SLOTS, "Show processor redundancy mode, local and peer states, and communications."),
+    "stack_power_detail": Query("show stack-power detail", NO_SLOTS, "Show StackPower budgets, member power and port state.", high_volume=True, group="switch"),
+}
+_CISCO_MULTICAST_READS = {
+    "eigrp_neighbors": Query("show ip eigrp neighbors", NO_SLOTS, "Show IPv4 EIGRP neighbors, timers and retransmission queue. An empty output means no EIGRP neighbors were reported.", high_volume=True, empty_allowed=True),
+    "eigrp_topology": Query("show ip eigrp topology", NO_SLOTS, "Show IPv4 EIGRP topology prefixes, state and feasible distances. An empty output means no EIGRP topology entries were reported.", high_volume=True, empty_allowed=True),
+    "multicast_routes": Query("show ip mroute", NO_SLOTS, "Show IPv4 multicast routes, RPF neighbors and outgoing interfaces.", high_volume=True),
+    "igmp_groups": Query("show ip igmp groups", NO_SLOTS, "Show IPv4 IGMP group membership and last reporters. An empty output means no IGMP group membership was reported.", high_volume=True, empty_allowed=True),
+    "igmp_snooping_groups": Query("show ip igmp snooping groups", NO_SLOTS, "Show IGMP snooping membership and ports by VLAN. An empty output means no snooping groups were reported.", high_volume=True, empty_allowed=True, group="switch"),
+    "igmp_snooping_querier": Query("show ip igmp snooping querier", NO_SLOTS, "Show the IGMP snooping querier and receiving port by VLAN. An empty output means no snooping queriers were reported.", high_volume=True, empty_allowed=True, group="switch"),
+    "span_sessions": Query("show monitor session all", NO_SLOTS, "Show SPAN sessions, their sources and destinations. An empty output means no SPAN sessions were reported.", high_volume=True, empty_allowed=True, group="switch"),
+}
+CISCO_OPERATIONAL_READS = {
+    "cisco_ios": {
+        **_IOS_SYSTEM_READS, **_CISCO_MULTICAST_READS,
+        "boot_switch": Query("show boot", NO_SLOTS, "Show the Catalyst boot path and manual boot setting.", group="switch"),
+        "dot11_associations": Query("show dot11 associations", NO_SLOTS, "Show radio, SSID and client association state on an autonomous Aironet AP. An empty output means no associations were reported.", high_volume=True, empty_allowed=True),
+    },
+    "cisco_xe": {
+        **{name: replace(query) for name, query in {**_IOS_SYSTEM_READS, **_CISCO_MULTICAST_READS}.items()},
+        "boot_switch": Query("show boot", NO_SLOTS, "Show current and next-reload boot images and manual boot on a Catalyst switch.", group="switch"),
+        "license_summary": Query("show license summary", NO_SLOTS, "Show entitlement count and state under Smart Licensing.", high_volume=True),
+        "stackwise_virtual_links": Query("show stackwise-virtual link", NO_SLOTS, "Show reported StackWise Virtual link and protocol state per member and port.", group="switch"),
+    },
+    "cisco_nxos": {
+        **_CISCO_MULTICAST_READS,
+        "boot_variables": Query("show boot", NO_SLOTS, "Show current and next-reload boot images per supervisor."),
+        "flash_capacity": Query("dir bootflash:", NO_SLOTS, "List bootflash directory entries and used, free and total byte counts. The command displays directory metadata only.", high_volume=True),
+        "upgrade_impact": Query("show install all impact nxos bootflash:{image}", {"image": Slot(None, "nxos_image_name")}, "Explicit target opt-in only. Run installer prechecks on a staged local .bin image. Module checks and service notifications can take minutes and consume CPU. Cleanup and lock release after SSH interruption are unverified.", high_volume=True),
+        "ip_address_inventory": Query("show ip interface brief include-secondary", NO_SLOTS, "List primary and secondary IPv4 interface addresses.", high_volume=True),
+        "ip_address_inventory_vrf": Query("show ip interface brief include-secondary vrf {vrf}", _VRF, "List primary and secondary IPv4 interface addresses in one enrolled VRF.", high_volume=True),
+        "ipv6_address_inventory": Query("show ipv6 interface brief include-secondary", NO_SLOTS, "List IPv6 interface addresses, including link-local and additional addresses.", high_volume=True),
+        "ipv6_address_inventory_vrf": Query("show ipv6 interface brief include-secondary vrf {vrf}", _VRF, "List IPv6 interface addresses in one enrolled VRF.", high_volume=True),
+        "ipv6_nd_state": Query("show ipv6 icmp adjacency", NO_SLOTS, "Show dynamic IPv6 neighbor discovery state in the default VRF.", high_volume=True),
+        "ipv6_nd_state_vrf": Query("show ipv6 icmp adjacency vrf {vrf}", _VRF, "Show dynamic IPv6 neighbor discovery state in one enrolled VRF.", high_volume=True),
+    },
+}
+for _profile, _catalog in (("cisco_ios", IOS_QUERIES), ("cisco_xe", IOS_XE_QUERIES), ("cisco_nxos", NXOS_QUERIES)):
+    _catalog.update(CISCO_OPERATIONAL_READS[_profile])

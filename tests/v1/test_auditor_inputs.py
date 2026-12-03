@@ -156,12 +156,15 @@ class AuditorImports(unittest.TestCase):
         from netops_auditor.management import load_audit_policy
         intent = {"ntp_auth_required": True, "ports": {"1": {"role": "edge", "discovery_allowed": False}}}
         exos_policy = {"version": 1, "platform": "exos", "required_rules": ["vlan-policy"], "vlan_tags": [[1, 100]]}
+        adc_policy = {"version": 1, "platform": "fortiadc", "certificate_expiry_warning_days": 14}
         for name, platform, document, policy in (
             ("intent-only", "exos", {"audit_intent": intent}, None),
             ("intent-versioned", "juniper-junos", {"version": 1, "platform": "juniper-junos",
                                                    "audit_intent": intent}, None),
             ("intent-ios", "cisco-ios", {"audit_intent": intent}, None),
+            ("intent-adc", "fortiadc", {"audit_intent": intent}, None),
             ("combined", "exos", {**exos_policy, "audit_intent": intent}, exos_policy),
+            ("adc-expiry", "fortiadc", {**adc_policy, "audit_intent": intent}, adc_policy),
         ):
             with self.subTest(name=name):
                 data = json.dumps(document).encode()
@@ -183,7 +186,8 @@ class AuditorImports(unittest.TestCase):
             ("exos", {"version": 1, "platform": "fortios", "audit_intent": {}}),
             ("cisco-ios", {"version": 1, "platform": "cisco-ios", "vlan_tags": [[1, 2]], "audit_intent": {}}),
             ("exos", {"audit_intent": []}),
-            ("fortiadc", {"audit_intent": {}}),
+            ("fortiadc", {"version": 1, "platform": "fortiadc", "certificate_expiry_warning_days": True}),
+            ("fortiadc", {"audit_intent": {"ntp_auth_required": CANARY}}),
         ):
             with self.subTest(platform=platform, document=sorted(document)):
                 data = json.dumps(document).encode()

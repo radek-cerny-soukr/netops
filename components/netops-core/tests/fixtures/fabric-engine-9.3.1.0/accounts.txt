@@ -1,0 +1,8 @@
+ro ro
+rw rw
+rwa rwa
+ro-sample ro
+admin-sample rwa
+l3 l3
+l2 l2
+l1 l1

@@ -1,0 +1,72 @@
+VS client-side SSL statistics:
+	# of succeeded HANDSHAKEs: 0, average latency 0(us)
+	# of failed HANDSHAKEs: 0( 0%)
+	# of SSL init: 0, # of failed SSL init: 0, # of SSL close: 0, # of SSL free: 0
+	# of hw failure: 0
+	handshake: # of hw req: 0, # of hw done: 0
+	read: # of hw req: 0, # of hw done: 0
+	write: # of hw req: 0, # of hw done: 0
+	# of read errors happened: 0( 0%)
+	# of processed SSL READ record with size less than 1000 is 0( 0%)
+	# of processed SSL READ record with size less than 2000 is 0( 0%)
+	# of processed SSL READ record with size less than 3000 is 0( 0%)
+	# of processed SSL READ record with size less than 4000 is 0( 0%)
+	# of processed SSL READ record with size NO less than 4000 is 0( 0%)
+	# of write errors happened: 0( 0%)
+	# of processed SSL WRITE record with size less than 1000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 2000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 3000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 4000 is 0( 0%)
+	# of processed SSL WRITE record with size NO less than 4000 is 0( 0%)
+	# of ADC initiated renegotiates success: 0
+	# of ADC initiated renegotiates fail: 0
+	# of PEER initiated renegotiates success: 0
+	# of PEER initiated renegotiates fail: 0
+VS server-side SSL statistics for server with id 1:
+	# of succeeded HANDSHAKEs: 0, average latency 0(us)
+	# of failed HANDSHAKEs: 0( 0%)
+	# of SSL init: 0, # of failed SSL init: 0, # of SSL close: 0, # of SSL free: 0
+	# of hw failure: 0
+	handshake: # of hw req: 0, # of hw done: 0
+	read: # of hw req: 0, # of hw done: 0
+	write: # of hw req: 0, # of hw done: 0
+	# of read errors happened: 0( 0%)
+	# of processed SSL READ record with size less than 1000 is 0( 0%)
+	# of processed SSL READ record with size less than 2000 is 0( 0%)
+	# of processed SSL READ record with size less than 3000 is 0( 0%)
+	# of processed SSL READ record with size less than 4000 is 0( 0%)
+	# of processed SSL READ record with size NO less than 4000 is 0( 0%)
+	# of write errors happened: 0( 0%)
+	# of processed SSL WRITE record with size less than 1000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 2000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 3000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 4000 is 0( 0%)
+	# of processed SSL WRITE record with size NO less than 4000 is 0( 0%)
+	# of ADC initiated renegotiates success: 0
+	# of ADC initiated renegotiates fail: 0
+	# of PEER initiated renegotiates success: 0
+	# of PEER initiated renegotiates fail: 0
+VS server-side SSL statistics for server with id 2:
+	# of succeeded HANDSHAKEs: 0, average latency 0(us)
+	# of failed HANDSHAKEs: 0( 0%)
+	# of SSL init: 0, # of failed SSL init: 0, # of SSL close: 0, # of SSL free: 0
+	# of hw failure: 0
+	handshake: # of hw req: 0, # of hw done: 0
+	read: # of hw req: 0, # of hw done: 0
+	write: # of hw req: 0, # of hw done: 0
+	# of read errors happened: 0( 0%)
+	# of processed SSL READ record with size less than 1000 is 0( 0%)
+	# of processed SSL READ record with size less than 2000 is 0( 0%)
+	# of processed SSL READ record with size less than 3000 is 0( 0%)
+	# of processed SSL READ record with size less than 4000 is 0( 0%)
+	# of processed SSL READ record with size NO less than 4000 is 0( 0%)
+	# of write errors happened: 0( 0%)
+	# of processed SSL WRITE record with size less than 1000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 2000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 3000 is 0( 0%)
+	# of processed SSL WRITE record with size less than 4000 is 0( 0%)
+	# of processed SSL WRITE record with size NO less than 4000 is 0( 0%)
+	# of ADC initiated renegotiates success: 0
+	# of ADC initiated renegotiates fail: 0
+	# of PEER initiated renegotiates success: 0
+	# of PEER initiated renegotiates fail: 0
