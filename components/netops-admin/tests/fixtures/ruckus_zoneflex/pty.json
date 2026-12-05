@@ -1,0 +1,18 @@
+{
+  "captured": {
+    "login": "\nPlease login: ",
+    "password": "super\npassword : ",
+    "banner": "\nCopyright(C) 2016 Ruckus Wireless, Inc. All Rights Reserved.\n\n** Ruckus 7055 Multimedia Hotzone Wireless AP: 000000000001\n\n\r\u001b[Jrkscli: ",
+    "logout": "exit\nQuit:\nOK\n"
+  },
+  "captured_commands": {
+    "get version": "get version\nRuckus 7055 Multimedia Hotzone Wireless AP\nVersion: 104.0.0.0.1347\nOK\n\r\u001b[Jrkscli: ",
+    "get device-name": "get device-name\ndevice name : host01\nOK\n\r\u001b[Jrkscli: ",
+    "get sysinfo": "get sysinfo\nCommand is not recognized: get sysinfo\n\n\r\u001b[Jrkscli: "
+  },
+  "derived_commands": {
+    "set device-name {value}": "set device-name {value}\nOK\n\r\u001b[Jrkscli: ",
+    "set device-name {value} (refused)": "set device-name {value}\nError: invalid device name\n\n\r\u001b[Jrkscli: ",
+    "get device-name {value}": "get device-name\ndevice name : {value}\nOK\n\r\u001b[Jrkscli: "
+  }
+}

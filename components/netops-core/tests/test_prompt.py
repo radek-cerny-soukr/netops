@@ -53,8 +53,8 @@ def test_the_trailing_newline_of_the_answer_is_kept():
     assert prompt.cleaned("device-a $ one\ntwo", "fortios") == "one\ntwo"
 
 
-def test_the_table_names_the_three_measured_platforms_and_their_aliases():
-    assert prompt.PLATFORMS == ("fortios", "exos", "fortiadc")
+def test_the_table_names_the_measured_platforms_and_their_aliases():
+    assert prompt.PLATFORMS == ("fortios", "exos", "fortiadc", "ruckus_zoneflex")
     assert prompt.prefix("fortinet") is prompt.prefix("fortios")
     assert prompt.prefix("extreme_exos") is prompt.prefix("exos")
     assert prompt.prefix(" Extreme_Switch_Engine ") is prompt.prefix("exos")
@@ -102,3 +102,8 @@ def test_cleaning_answers_in_sequence_keeps_each_middle_and_the_plain_one_unchan
     assert prompt.cleaned(plain, "fortios") == 'one\n  edit "net # 42"\n'
     assert prompt.cleaned(crlf, "fortios") == 'one\r\n  set comment "a\x0cb"\r\n'
     assert prompt.cleaned(plain, "fortios") == 'one\n  edit "net # 42"\n'
+
+
+def test_zoneflex_erase_sequence_and_plain_prompt_are_removed():
+    zoned = "\r\x1b[Jrkscli: get version\nVersion: 104.0.0.0.1347\nrkscli: "
+    assert prompt.cleaned(zoned, "ruckus_zoneflex") == "get version\nVersion: 104.0.0.0.1347\n"

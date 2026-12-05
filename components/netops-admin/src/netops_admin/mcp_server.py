@@ -25,6 +25,8 @@ except ModuleNotFoundError:
     )
     raise SystemExit(2) from None
 
+from netops_core.firmware_warnings import with_firmware_warnings
+
 from netops_admin import (__version__, changeset, eos_cycle, exec_fortios, exec_nxos, execute, exos_poe,
                           fortios_maintenance, fortios_scoped_actions, ios, ios_cycle, junos_aaa, junos_cycle)
 from netops_admin.cli import build_runtime
@@ -191,6 +193,9 @@ def summary(record) -> dict[str, Any]:
         **({"transaction_phase": record["fabric_engine_transaction"]["phase"],
             "recovery_required": record.get("status") == "running" and record.get("result") == "unknown"}
            if record.get("kind") == execute.FABRIC_ENGINE_KIND and record.get("fabric_engine_transaction") else {}),
+        **({"transaction_phase": record["zoneflex_transaction"]["phase"],
+            "recovery_required": record.get("status") == "running"}
+           if record.get("kind") == execute.ZONEFLEX_KIND and record.get("zoneflex_transaction") else {}),
         **({"peers": record["pair_devices"], "recovery_required": record.get("status") == "running"
             and record.get("result") == "unknown"} if record.get("kind") == execute.FABRIC_ENGINE_PAIR_KIND else {}),
         **({"safeguard_cleanup": instruction} if instruction else {}),
@@ -246,7 +251,7 @@ def _tool_errors(function):
         except Rejected as error:
             return rejected(error)
 
-    return guarded
+    return with_firmware_warnings(guarded)
 
 
 mcp = FastMCP("netops-admin", instructions=INSTRUCTIONS, version=__version__)

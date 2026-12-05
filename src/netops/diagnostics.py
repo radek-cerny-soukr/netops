@@ -29,7 +29,7 @@ REASONS = {
     "choice": "must be one of the documented choices",
     "inventory-role": "must be one of the documented inventory roles",
     "platform": "must be a supported platform identifier",
-    "admin-platform": "must be one of fortios, exos, eos, ios, iosxe, fortiadc, nxos, junos, ruckus, fabric_engine",
+    "admin-platform": "must be one of fortios, exos, eos, ios, iosxe, fortiadc, nxos, junos, ruckus, fabric_engine, ruckus_zoneflex, linux",
     "address": "must be null, a canonical IPv4 literal or a lowercase DNS name",
     "control-character": "must not contain a NUL byte or another control character",
     "ipv4": "IPv6 targets are unsupported; use a canonical IPv4 literal or lowercase DNS name",

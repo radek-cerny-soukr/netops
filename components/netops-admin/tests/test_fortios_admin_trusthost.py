@@ -757,7 +757,8 @@ def test_af16_legacy_enrollment_migrates_only_a_matching_certificate(tmp_path, b
     profiles = resources.files("netops_admin") / "profiles"
     old_profiles = {profile.name: hashlib.sha256(profile.read_bytes()).hexdigest()
                     for profile in profiles.iterdir()
-                    if profile.name.endswith(".json") and not profile.name.startswith("fabric-engine-")
+                    if profile.name.endswith(".json")
+                    and not profile.name.startswith(("fabric-engine-", "ruckus-zoneflex-"))
                     and profile.name != "fortios-admin-trusthost.json"}
     firmware = "7.6.8 build3744"
     document = dict(protocol=enrollment.PROTOCOL, device=fields, accounts=observed.legacy, firmware=firmware,
@@ -1071,7 +1072,7 @@ def device_access(rescue_login=RESCUE, check_address="198.51.100.1"):
     from netops_admin import access
 
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
-    handle.device = types.SimpleNamespace(address="192.0.2.1", check_address=check_address, port=22,
+    handle.device = types.SimpleNamespace(name="fixture", address="192.0.2.1", check_address=check_address, port=22,
                                           host_key_fingerprint="SHA256:x", legacy_ssh=None, platform="fortios",
                                           vault="/nonexistent/vault.json")
     handle.credential = types.SimpleNamespace(login=WRITER)

@@ -15,7 +15,8 @@ this module compares the device against that list in one way and returns the sam
 
 No function adds a warning or a qualifying message for an untested status (decision of 2026-11-28, §54): message
 is None for a tested and an untested version, and only an unknown version keeps the technical message that the
-version could not be read. Qualification is described in the documentation only. Plans stored by an earlier
+version could not be read. Connection results separately report firmware warnings using VERIFIED_FIRMWARE.
+Operation qualification is described in the documentation. Plans stored by an earlier
 release may still hold a message for an untested version; valid() reads them back.
 """
 from __future__ import annotations
@@ -29,6 +30,37 @@ UNKNOWN_MESSAGE = "the %s version of the device could not be read; tested versio
 # Exact virtual-image identity for the Core ACLI evidence. Downstream operations
 # keep their own tested entries.
 FABRIC_ENGINE_CORE_BUILDS = (("5520-24T", "FEGNS3.9.3.1.0.GA"),)
+RUCKUS_ZONEFLEX_CORE_BUILDS = (("7055", "104.0.0.0.1347"),)
+
+
+# Exact firmware identities. ZoneFlex uses the qualified Core capture pending
+# its live rows in release/support-evidence.json.
+VERIFIED_FIRMWARE = {
+    "fortios": ("7.6.8 build3744", "8.0.2 build0251"),
+    "fortiadc": ("7.6.7 build0676",),
+    "exos": ("33.6.1.14", "33.7.1.6", "33.7.1.6-patch1-11"),
+    "fabric_engine": FABRIC_ENGINE_CORE_BUILDS,
+    "cisco_ios": ("15.9(3)M12", "15.2(20200924:215240)"),
+    "cisco_xe": ("17.18.2",),
+    "cisco_nxos": ("9.3(12)",),
+    "arista_eos": (("cEOSLab", "4.36.1F"), ("cEOSLab", "4.36.1F-48405728.4361F")),
+    "juniper_junos": ("26.2R1.7",),
+    "juniper_junos_els": ("26.2R1.7",),
+    "ruckus_unleashed": ("200.15.6.212 build 27",),
+    "ruckus_zoneflex": RUCKUS_ZONEFLEX_CORE_BUILDS,
+}
+WARNING_CODES = {UNTESTED: "firmware_untested", UNKNOWN: "firmware_version_unknown"}
+
+
+def device_firmware(platform: str, version: str | None, model: str | None = None) -> dict | None:
+    """Compare a live identity with the verified firmware for its Core platform.
+
+    The EOS, Fabric Engine and ZoneFlex evidence identifies specific model and image pairs.
+    The IOS, IOS XE and NX-OS evidence is keyed by the software release, so a
+    model printed by those devices is descriptive only.
+    """
+    entries = VERIFIED_FIRMWARE.get(platform)
+    return support(platform, version, entries, model=model) if entries else None
 
 
 def _entry(item):

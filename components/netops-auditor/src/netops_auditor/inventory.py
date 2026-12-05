@@ -138,7 +138,7 @@ def _checked_common(where: str, channel: str, entry) -> None:
             " contact trust" % (where, CHANNEL_SSH)
         , field='inventory.devices[].host_key_fingerprint', code='pin-required')
     key = catalog_key(entry.platform)
-    if key in {"fortiadc", "fabric-engine"} and entry.host_key is None:
+    if key in {"fortiadc", "fabric-engine", "ruckus"} and entry.host_key is None:
         # An interactive collection opens a held interactive session that verifies the enrolled public key
         # itself (Core hostkey.pinned_line); a fingerprint alone is not enough to build that pin.
         raise InventoryError(

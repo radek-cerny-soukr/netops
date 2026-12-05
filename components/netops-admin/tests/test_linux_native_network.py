@@ -1,0 +1,516 @@
+"""Native networkd and ifupdown2 through the normal Admin entry points."""
+
+import json
+import os
+import time
+
+import pytest
+
+from fake_linux import FIXTURES, FakeLinux, Killed
+from netops_admin import access, enrollment, exec_linux, execute, linux_network_files, linux_network_io, readiness
+from netops_admin.errors import Rejected
+from test_linux_admin import DEVICE, approved, clean, device_writes, make_runtime, request
+
+VLAN = "eth1.42"
+ADDRESS = "eth1:192.0.2.20/24"
+ROUTE = "203.0.113.192/27"
+VIA = {"via": "192.0.2.1", "interface": "eth1"}
+BACKENDS = ("networkd", "ifupdown2")
+
+
+@pytest.fixture(params=BACKENDS)
+def native(tmp_path, request, monkeypatch):
+    fake = FakeLinux(tmp_path / "device")
+    fake.install(monkeypatch)
+    fake.native(request.param)
+    runtime = make_runtime(tmp_path, fake)
+    assert enrollment.run(runtime, DEVICE, None)["self_test"] == "reverted"
+    fake.log.clear()
+    fake.check_log.clear()
+    return runtime, fake, request.param
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_native_check_account_without_sudo_is_enrolled(tmp_path, monkeypatch, backend):
+    # measured live (Debian 13.7, sudo 1.9.16p2): the check account without any sudo entry gets "sudo: a password is
+    # required" for sudo -n -l, so enrollment and doctor refused the documented native setup; root's list proves it
+    fake = FakeLinux(tmp_path / "device")
+    fake.install(monkeypatch)
+    fake.native(backend)
+    fake.update(check_sudo="none")
+    runtime = make_runtime(tmp_path, fake)
+    result = enrollment.run(runtime, DEVICE, None)
+    assert result["enrollment"] == "valid" and result["self_test"] == "reverted"
+    assert "LC_ALL=C sudo -n -l -U netops-check" in fake.log
+    # the point release comes from /etc/debian_version (os-release names only VERSION_ID 13)
+    assert result["firmware"] == "13.7"
+    record = approved(runtime, request("ip-address", "create", ADDRESS))
+    assert record["result"] == "confirmed", record.get("reason_codes")
+
+
+def test_native_check_account_with_a_password_sudo_entry_is_refused(tmp_path, monkeypatch):
+    fake = FakeLinux(tmp_path / "device")
+    fake.install(monkeypatch)
+    fake.native("networkd")
+    fake.update(check_sudo="password")
+    runtime = make_runtime(tmp_path, fake)
+    with pytest.raises(Rejected) as refused:
+        enrollment.run(runtime, DEVICE, None)
+    assert refused.value.reason_codes == ["linux_check_account_privileged"]
+    assert not device_writes(fake)
+
+
+@pytest.mark.parametrize(("table", "key", "changes"), [
+    ("ntp-server", "192.0.2.123", {}), ("syslog-host", "192.0.2.50", {"port": 514, "protocol": "udp"}),
+])
+def test_native_host_refuses_the_ubuntu_families_with_their_reason(native, table, key, changes):
+    # measured live (Debian 13.7): the NTP and syslog profiles read netplan status first, which the account cannot run
+    # there (/usr/sbin is outside its PATH), so the refusal was a failed read instead of the unsupported family
+    runtime, fake, _backend = native
+    with pytest.raises(Rejected) as exc:
+        execute.preview(runtime, DEVICE, request(table, "create", key, changes))
+    assert exc.value.reason_codes == ["linux_family_unsupported"]
+    assert not device_writes(fake)
+
+
+def test_native_session_and_its_socket_are_read_in_one_connection(native):
+    # measured live (Debian 13.7): Admin opens one SSH connection per command, so a separate ss never showed the client
+    # port of the connection that read $SSH_CONNECTION and every native plan was refused (linux_management_unknown)
+    runtime, fake, _backend = native
+    assert execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))["result"] == "ready"
+    assert linux_network_io.SESSION_SOCKETS in fake.log and linux_network_io.SESSION_SOCKETS in fake.check_log
+
+
+@pytest.mark.parametrize("native", ["networkd"], indirect=True)
+def test_native_networkd_vlan_is_configured_and_takes_an_address(native):
+    # measured live (Debian 13.7): the NetOps VLAN without a static address waited for a router advertisement and stayed
+    # "configuring", so its undo and an address on it were refused as without a stable owner; networkd only (selected
+    # here, never skipped: a skipped case blocks the engine acceptance)
+    runtime, fake, backend = native
+    assert backend == "networkd"
+    created = approved(runtime, request("vlan", "create", VLAN))
+    assert created["result"] == "confirmed"
+    address = approved(runtime, request("ip-address", "create", VLAN + ":198.51.100.1/24"))
+    assert address["result"] == "confirmed", address.get("reason_codes")
+    for record, key in ((address, VLAN + ":198.51.100.1/24"), (created, VLAN)):
+        preview = execute.preview_undo(runtime, record["change_id"], "return", issue=True, endpoint_impact=key)
+        assert execute.undo(runtime, record["change_id"], "return", preview["plan_sha256"],
+                            endpoint_impact=key)["result"] == "confirmed"
+    clean(fake)
+
+
+def test_native_tool_formats():
+    state = linux_network_files.networkd_rows(json.loads((FIXTURES / "networkctl-list.json").read_text()))
+    assert state["eth1"]["NetworkFile"] == "/etc/systemd/network/20_eth1.network"
+    assert state[VLAN]["AdministrativeState"] == "unmanaged"
+    config = linux_network_files.ifquery_rows(json.loads((FIXTURES / "ifquery.json").read_text()))
+    assert config["eth1"][1]["config"]["address"] == "192.0.2.20/24"
+    assert config[VLAN][0]["config"]["vlan-id"] == "42"
+
+
+@pytest.mark.parametrize(("table", "key", "changes"), [
+    ("ip-address", ADDRESS, {}), ("static-route", ROUTE, VIA), ("vlan", VLAN, {}),
+])
+def test_native_create_and_undo(native, table, key, changes):
+    runtime, fake, backend = native
+    item = request(table, "create", key, changes)
+    with pytest.raises(Rejected) as exc:
+        execute.apply(runtime, DEVICE, item)
+    assert exc.value.reason_codes == ["linux_preview_required"]
+    assert not device_writes(fake)
+    record = approved(runtime, item)
+    assert record["result"] == "confirmed", record.get("reason_codes")
+    plan = record["plan"]
+    assert plan["family"] == backend
+    # networkd is measured live on Debian 13.7; ifupdown2 is verified offline only
+    assert plan["firmware_support"]["status"] == ("tested" if backend == "networkd" else "untested")
+    assert fake.read(plan["file"]) is not None
+    if backend == "networkd":
+        assert "networkctl reconfigure eth1" in plan["reload"]
+        if table == "vlan":
+            assert len(plan["extra_files"]) == 2
+            assert all(fake.read(path) is not None for path in plan["extra_files"])
+    else:
+        assert plan["reload"][0] == "ifreload -a -s"
+        assert plan["reload"][1].startswith("ifreload -a -X ")
+        assert linux_network_io.IFQUERY_CHECK in fake.log
+    original = record["change_id"]
+    preview = execute.preview_undo(runtime, original, "Return the network object", issue=True, endpoint_impact=key)
+    undone = execute.undo(runtime, original, "Return the network object", expected_plan_sha256=preview["plan_sha256"],
+                          endpoint_impact=key)
+    assert undone["result"] == "confirmed", undone.get("reason_codes")
+    assert fake.read(plan["file"]) is None
+    assert all(fake.read(path) is None for path in plan.get("extra_files", {}))
+    if backend == "networkd":
+        # measured live (Debian 13.7): the drop-in directory the change created is removed with its last own file
+        assert not fake.path(plan["file"].rsplit("/", 1)[0]).exists()
+    clean(fake)
+
+
+def test_native_failed_verification_restores_file_and_family(native):
+    runtime, fake, backend = native
+    fake.update(ignore=["192.0.2.20/24"])
+    record = approved(runtime, request("ip-address", "create", ADDRESS))
+    assert record["result"] == "reverted", record.get("reason_codes")
+    assert record["reason_codes"] == ["linux_verification_failed"]
+    assert fake.state["restarts"][-2:] == [backend, backend]
+    assert fake.read(record["plan"]["file"]) is None
+    if backend == "networkd":
+        assert not fake.path(record["plan"]["file"].rsplit("/", 1)[0]).exists(), "the guard removes the empty directory"
+    clean(fake)
+
+
+@pytest.mark.parametrize("boot", [False, True])
+def test_native_guard_recovers_interrupted_vlan(native, tmp_path, boot):
+    runtime, fake, backend = native
+    item = request("vlan", "create", VLAN)
+    preview = execute.preview(runtime, DEVICE, item)
+    fake.kill_after = r"netops-write [0-9a-f]+"
+    with pytest.raises(Killed):
+        execute.apply(runtime, DEVICE, item, expected_plan_sha256=preview["plan_sha256"])
+    assert fake.read(preview["plan"]["file"]) is not None
+    assert all(fake.read(path) is not None for path in preview["plan"].get("extra_files", {}))
+    if boot:
+        fake.reboot()
+        fake.advance(runtime.config.devices[DEVICE].safeguard_seconds - 1)
+        assert fake.guard_units()
+        fake.advance(1)
+        assert fake.guard_units() == []
+    restored, = execute.recover(make_runtime(tmp_path, fake), DEVICE)
+    assert restored["result"] == "reverted", restored.get("reason_codes")
+    assert fake.state["restarts"][-1] == backend
+    assert fake.read(preview["plan"]["file"]) is None
+    assert all(fake.read(path) is None for path in preview["plan"].get("extra_files", {}))
+    clean(fake)
+
+
+def test_native_mixed_owner_refused(native):
+    runtime, fake, backend = native
+    if backend == "networkd":
+        fake.path("/etc/network/interfaces").write_text("iface eth1 inet manual\n")
+    else:
+        fake.update(services={**fake.state["services"], "systemd-networkd": "active"},
+                    networkd_override={"eth1": {"Name": "eth1", "AdministrativeState": "configured",
+                                               "NetworkFile": "/etc/systemd/network/20_eth1.network"}})
+    with pytest.raises(Rejected) as exc:
+        execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
+    assert exc.value.reason_codes == ["linux_mixed_ownership"]
+    assert not device_writes(fake)
+
+
+@pytest.mark.parametrize(("item", "code"), [
+    (request("ip-address", "create", "eth0:203.0.113.20/24"), "linux_management_interface"),
+    (request("static-route", "create", "0.0.0.0/0", VIA), "linux_default_route"),
+    (request("static-route", "create", "203.0.113.0/24", VIA), "linux_management_path"),
+])
+def test_native_management_protection(native, item, code):
+    runtime, fake, _ = native
+    with pytest.raises(Rejected) as exc:
+        execute.preview(runtime, DEVICE, item)
+    assert exc.value.reason_codes == [code]
+    assert not device_writes(fake)
+
+
+def test_native_missing_socket_refused(native):
+    runtime, fake, _ = native
+    from fake_linux import CHECK_CLIENT
+    fake.update(missing_sockets=[CHECK_CLIENT])
+    with pytest.raises(Rejected) as exc:
+        execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
+    assert exc.value.reason_codes == ["linux_management_unknown"]
+    assert not device_writes(fake)
+
+
+@pytest.mark.parametrize("native", ["networkd"], indirect=True)
+@pytest.mark.parametrize("corrupt", ["environment", "socket"])
+def test_malformed_native_ssh_endpoints_refuse_a_plan(native, monkeypatch, corrupt):
+    runtime, fake, _ = native
+
+    def malformed_reply(address, port, login, credential, host_key_line, query, **options):
+        result = fake.run_command(address, port, login, credential, host_key_line, query, **options)
+        if query == linux_network_io.SESSION_SOCKETS:
+            environment, sockets = result.stdout.split(b"\n", 1)
+            if corrupt == "environment":
+                environment = b"?" + environment[environment.index(b" "):]
+            else:
+                counters, server, client = sockets.rsplit(None, 2)
+                sockets = b" ".join((counters, b"?:" + server.rsplit(b":", 1)[1], client)) + b"\n"
+            result.stdout = environment + b"\n" + sockets
+        return result
+
+    monkeypatch.setattr(access.ssh, "run_command", malformed_reply)
+    with pytest.raises(Rejected) as refused:
+        execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
+    assert refused.value.reason_codes == ["linux_management_unknown"]
+    assert not device_writes(fake)
+
+
+@pytest.mark.parametrize("native", ["ifupdown2"], indirect=True)
+def test_unparseable_corosync_peer_address_refuses_a_plan(native, monkeypatch):
+    from types import SimpleNamespace
+
+    runtime, fake, _ = native
+    fake.update(corosync="ring0_addr: cluster-peer.example.invalid\n")
+
+    def malformed_lookup(address, port, login, credential, host_key_line, query, **options):
+        if query == "getent ahosts -- cluster-peer.example.invalid":
+            return SimpleNamespace(rc=0, stdout=b"not-an-address STREAM cluster-peer.example.invalid\n", stderr=b"")
+        return fake.run_command(address, port, login, credential, host_key_line, query, **options)
+
+    monkeypatch.setattr(access.ssh, "run_command", malformed_lookup)
+    with pytest.raises(Rejected) as refused:
+        execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
+    assert refused.value.reason_codes == ["linux_pve_protection"]
+    assert not device_writes(fake)
+
+
+def test_native_undo_refuses_foreign_drop_in(native):
+    runtime, fake, _ = native
+    original = approved(runtime, request("ip-address", "create", ADDRESS))
+    assert original["result"] == "confirmed"
+    path = fake.path(original["plan"]["file"])
+    path.write_bytes(path.read_bytes() + b"# edited elsewhere\n")
+    fake.log.clear()
+    with pytest.raises(Rejected) as exc:
+        execute.preview_undo(runtime, original["change_id"], "Undo", endpoint_impact=ADDRESS)
+    assert exc.value.reason_codes == ["linux_dropin_foreign"]
+    assert not device_writes(fake)
+
+
+@pytest.mark.parametrize("native", ["ifupdown2"], indirect=True)
+def test_invalid_metadata_in_the_owned_native_drop_in_refuses_a_plan(native, monkeypatch):
+    from base64 import b64encode
+
+    runtime, fake, _ = native
+    suffix = " netops-read " + linux_network_files.INTERFACES_FILE
+
+    def malformed_contents(address, port, login, credential, host_key_line, query, **options):
+        result = fake.run_command(address, port, login, credential, host_key_line, query, **options)
+        if query.endswith(suffix):
+            result.rc = 0
+            result.stdout = b64encode(("# NetOps Admin\n" + linux_network_files.METADATA + "{\n").encode())
+        return result
+
+    monkeypatch.setattr(access.ssh, "run_command", malformed_contents)
+    with pytest.raises(Rejected) as refused:
+        execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
+    assert refused.value.reason_codes == ["linux_dropin_foreign"]
+    assert not device_writes(fake)
+
+
+@pytest.mark.parametrize("native", ["networkd"], indirect=True)
+def test_native_doctor_reports_untested_support_when_service_states_are_incomplete(native, monkeypatch):
+    runtime, fake, _ = native
+
+    def incomplete_services(address, port, login, credential, host_key_line, query, **options):
+        result = fake.run_command(address, port, login, credential, host_key_line, query, **options)
+        if query == exec_linux.SERVICES:
+            result.stdout = b"systemd-networkd=active\n"
+        return result
+
+    monkeypatch.setattr(access.ssh, "run_command", incomplete_services)
+    report = readiness.doctor(runtime, DEVICE)
+
+    assert report["firmware"] == "13.7"
+    assert report["firmware_support"]["ip-address"]["status"] == "untested"
+    assert not device_writes(fake)
+
+
+@pytest.mark.parametrize(("scenario", "code"), [
+    ("source", "linux_ifupdown_source"), ("ignored-directory", "linux_ifupdown_source"),
+    ("corosync", "linux_management_interface"),
+    ("running check", "linux_read_failed"),
+])
+def test_pve_refuses_ifupdown_or_cluster_risk(tmp_path, scenario, code, monkeypatch):
+    fake = FakeLinux(tmp_path / "device")
+    fake.install(monkeypatch)
+    fake.native("ifupdown2")
+    runtime = make_runtime(tmp_path, fake)
+    assert enrollment.run(runtime, DEVICE, None)["self_test"] == "reverted"
+    if scenario == "source":
+        path = fake.path("/etc/network/interfaces")
+        path.write_text(path.read_text().replace("source ", "# source "))
+    elif scenario == "ignored-directory":
+        path = fake.path("/etc/network/interfaces")
+        path.write_text(path.read_text().replace("source /etc/network/interfaces.d/*",
+                                                 "source-directory /etc/network/interfaces.d"))
+    elif scenario == "corosync":
+        fake.update(corosync="ring0_addr: 192.0.2.10\n")
+    else:
+        fake.update(ifquery_rc=1)
+    fake.log.clear()
+    with pytest.raises(Rejected) as exc:
+        execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
+    assert exc.value.reason_codes == [code]
+    assert not device_writes(fake)
+
+
+def test_pending_write_does_not_run_after_guard_fires(native):
+    runtime, fake, _ = native
+    fake.hooks.append(("netops-write", lambda: fake.advance(200)))
+    result = approved(runtime, request("vlan", "create", VLAN))
+    assert result["result"] == "rejected", result.get("reason_codes")
+    assert result["reason_codes"] == ["linux_guard_expired"]
+    assert fake.read(result["plan"]["file"]) is None
+    assert all(fake.read(path) is None for path in result["plan"].get("extra_files", {}))
+    clean(fake)
+
+
+def test_pve_bridge_port_is_protected(tmp_path, monkeypatch):
+    fake = FakeLinux(tmp_path / "device")
+    fake.install(monkeypatch)
+    fake.native("ifupdown2")
+    path = fake.path("/etc/network/interfaces")
+    path.write_text(path.read_text() + "auto vmbr0\niface vmbr0 inet manual\n  bridge-ports eth1\n")
+    fake.update(extra_ifquery=[{"name": "vmbr0", "auto": True, "addr_method": "manual",
+                               "config": {"bridge-ports": "eth1"}}])
+    runtime = make_runtime(tmp_path, fake)
+    assert enrollment.run(runtime, DEVICE, None)["self_test"] == "reverted"
+    fake.log.clear()
+    with pytest.raises(Rejected) as exc:
+        execute.preview(runtime, DEVICE, request("vlan", "create", VLAN))
+    assert exc.value.reason_codes == ["linux_management_interface"]
+    assert not device_writes(fake)
+
+
+def test_native_edit_of_other_files_after_the_plan_is_not_reloaded(native):
+    # the native families: networkctl reload and ifreload read other files too; the write step
+    # checks their digest under the safeguard lock and writes nothing after an edit made since the plan
+    runtime, fake, backend = native
+    item = request("ip-address", "create", ADDRESS)
+    preview = execute.preview(runtime, DEVICE, item)
+    assert len(preview["plan"]["other_files_sha256"]) == 64
+    target = ("/etc/systemd/network/30-extra.network" if backend == "networkd"
+              else "/etc/network/interfaces.d/extra")
+    fake.hooks.append(("netops-write", lambda: fake.path(target).write_text("# administrator edit\n")))
+    reloads = len(fake.state["restarts"])
+    record = execute.apply(runtime, DEVICE, item, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "rejected" and record["reason_codes"] == ["plan_changed"], record
+    assert fake.read(preview["plan"]["file"]) is None
+    assert len(fake.state["restarts"]) == reloads, "the family was not reloaded"
+    clean(fake)
+
+
+@pytest.mark.parametrize("native", ["networkd"], indirect=True)
+def test_networkd_vlan_another_netdev_defines_is_not_deleted(native):
+    # networkd: a foreign .netdev file defines the NetOps VLAN as well; the write step never
+    # deletes that link, the delete fails as a reload and the safeguard returns the NetOps files
+    runtime, fake, _backend = native
+    created = approved(runtime, request("vlan", "create", VLAN))
+    assert created["result"] == "confirmed", created.get("reason_codes")
+    fake.path("/etc/systemd/network/40-site.netdev").write_text(
+        "[NetDev]\nName=%s\nKind=vlan\n\n[VLAN]\nId=42\n" % VLAN)
+    # the administrator loaded it (an unloaded file is refused before the plan, see below)
+    fake.linux_command("sudo -n networkctl reload")
+    preview = execute.preview_undo(runtime, created["change_id"], "Return the VLAN", issue=True, endpoint_impact=VLAN)
+    undone = execute.undo(runtime, created["change_id"], "Return the VLAN", expected_plan_sha256=preview["plan_sha256"],
+                          endpoint_impact=VLAN)
+    assert undone["result"] == "reverted" and undone["reason_codes"] == ["linux_reload_failed"], undone
+    assert VLAN in fake.kernel_links()
+    assert all(fake.read(path) is not None for path in created["plan"]["extra_files"])
+    clean(fake)
+
+
+@pytest.mark.parametrize("native", ["networkd"], indirect=True)
+def test_networkd_edits_that_are_not_loaded_refuse_the_plan(native):
+    # family finding 2: networkctl reload activates every changed .network/.netdev file and drop-in; a foreign edit of
+    # the management interface's file that networkd has not loaded yet would take effect with the change and survive
+    # its return, so the plan is refused (like linux_netplan_pending) until it is loaded or reverted
+    runtime, fake, _backend = native
+    item = request("ip-address", "create", ADDRESS)
+    assert execute.preview(runtime, DEVICE, item)["result"] == "ready"
+    fake.path("/etc/systemd/network/20_eth0.network").write_text("[Match]\nName=eth0\n[Network]\nMTUBytes=9000\n")
+    dropin = fake.path("/etc/systemd/network/20_eth2.network.d/10-site.conf")
+    dropin.parent.mkdir()
+    dropin.write_text("[Network]\nDNS=192.0.2.53\n")
+    fake.log.clear()
+    with pytest.raises(Rejected) as refused:
+        execute.preview(runtime, DEVICE, item)
+    assert refused.value.reason_codes == ["linux_networkd_pending"]
+    assert refused.value.reasons == [
+        "the systemd-networkd files have changes that are not loaded (/etc/systemd/network/20_eth0.network changed; "
+        "/etc/systemd/network/20_eth2.network.d/10-site.conf changed); load or revert them first"]
+    assert "9000" not in refused.value.reasons[0] and not device_writes(fake)
+    fake.linux_command("sudo -n networkctl reload")
+    record = approved(runtime, item)
+    assert record["result"] == "confirmed", record.get("reason_codes")
+    # NetOps' own files changed with its own reload: the undo is not refused by them
+    preview = execute.preview_undo(runtime, record["change_id"], "return it", issue=True, endpoint_impact=ADDRESS)
+    assert execute.undo(runtime, record["change_id"], "return it", preview["plan_sha256"],
+                        endpoint_impact=ADDRESS)["result"] == "confirmed"
+    clean(fake)
+
+
+@pytest.mark.parametrize("native", ["networkd"], indirect=True)
+def test_networkd_file_in_use_that_was_removed_refuses_the_plan(native):
+    # a file networkd loaded for a link (NetworkFile, NetworkFileDropins) that is gone: a reload would unconfigure it
+    runtime, fake, _backend = native
+    fake.update(networkd_override={"eth2": {"Name": "eth2", "Index": 4, "AdministrativeState": "configured",
+                                            "NetworkFile": "/etc/systemd/network/20_eth2.network",
+                                            "NetworkFileDropins": ["/etc/systemd/network/20_eth2.network.d/9.conf"]}})
+    with pytest.raises(Rejected) as refused:
+        execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
+    assert refused.value.reason_codes == ["linux_networkd_pending"]
+    assert "/etc/systemd/network/20_eth2.network.d/9.conf removed" in refused.value.reasons[0]
+    assert "20_eth2.network removed" not in refused.value.reasons[0]
+
+
+@pytest.mark.parametrize("native", ["networkd"], indirect=True)
+def test_networkd_edit_returned_with_its_older_modification_time_is_still_pending(native):
+    # measured live (Debian 13.7): a foreign edit loaded with networkctl reload and then returned with cp -p of the
+    # older copy keeps the old modification time, so a check of the modification time took the unloaded return for
+    # loaded; networkd still ran the edit and the next global reload would activate the return with the change.
+    # The status change time (ctime) cannot be set back.
+    runtime, fake, _backend = native
+    item = request("ip-address", "create", ADDRESS)
+    target = fake.path("/etc/systemd/network/20_eth0.network")
+    original = target.read_text()
+    old = target.stat()
+    target.write_text(original + "[Link]\nRequiredForOnline=no\n")
+    fake.linux_command("sudo -n networkctl reload")
+    assert execute.preview(runtime, DEVICE, item)["result"] == "ready"
+    time.sleep(0.05)  # file times come from the kernel's coarse clock, the fake's load time from time.time()
+    target.write_text(original)
+    os.utime(target, ns=(old.st_atime_ns, old.st_mtime_ns))
+    assert target.stat().st_mtime_ns == old.st_mtime_ns
+    fake.log.clear()
+    with pytest.raises(Rejected) as refused:
+        execute.preview(runtime, DEVICE, item)
+    assert refused.value.reason_codes == ["linux_networkd_pending"]
+    assert "/etc/systemd/network/20_eth0.network changed" in refused.value.reasons[0]
+    assert not device_writes(fake)
+    fake.linux_command("sudo -n networkctl reload")
+    assert execute.preview(runtime, DEVICE, item)["result"] == "ready"
+
+
+def test_networkd_files_read_of_a_returned_copy_measured_live_is_pending():
+    # captured on Debian 13.7: the file read after cp -p of an older copy without a reload; the file's ctime is after
+    # the load time while its modification time (1796364079.514407) is before it
+    class Shell:
+        def run(self, command):
+            assert "stat -c %.6Z" in command and "%.6Y" not in command
+            return 0, (FIXTURES / "networkd-files-ctime-restored-copy").read_text(), ""
+
+    rows = {"ens18": {"NetworkFile": "/etc/systemd/network/10-mgmt.network", "NetworkFileDropins": []},
+            "dport0": {"NetworkFile": "/etc/systemd/network/20-dport0.network", "NetworkFileDropins": []}}
+    assert linux_network_io.networkd_pending(Shell(), rows) == ["/etc/systemd/network/20-dport0.network changed"]
+
+
+def test_networkd_files_read_parses_the_load_time_and_the_files():
+    class Shell:
+        def __init__(self, out):
+            self.out = out
+
+        def run(self, command):
+            assert "StateChangeTimestamp" in command and "stat -c %.6Z" in command
+            return 0, self.out, ""
+
+    rows = {"eth1": {"NetworkFile": "/lib/systemd/network/80-x.network", "NetworkFileDropins": []}}
+    out = ("t 1796337600500000\n1796337600.400000 /usr/lib/systemd/network/80-x.network\n"
+           "1796337600.600000 /etc/systemd/network/99-default.link\n"
+           "1796337600.600001 /etc/systemd/network/30-new.netdev\n"
+           "1796337601.000000 /etc/systemd/network/50-netops-eth1.42.network\n")
+    assert linux_network_io.networkd_pending(Shell(out), rows) == ["/etc/systemd/network/30-new.netdev changed"]
+    with pytest.raises(Rejected) as refused:
+        linux_network_io.networkd_pending(Shell("t 0\n"), rows)
+    assert refused.value.reason_codes == ["linux_read_incomplete"]

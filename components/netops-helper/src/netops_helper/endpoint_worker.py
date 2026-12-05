@@ -10,6 +10,8 @@ import subprocess
 import sys
 import time
 
+from netops_core.firmware_warnings import firmware_result
+
 from .auth import TargetAuth
 from .locate import MAX_READS, MAX_SECONDS, MAX_TARGETS, ruckus_reader, selector
 from .normalization import IDENTITY_PROFILES
@@ -164,13 +166,14 @@ def main():
         raise SystemExit(124)
     signal.signal(signal.SIGTERM, expired)
     from .audit import AuditPersistenceError, AuditPreflightError
-    try:
-        result = _locate_endpoint_run(auths, request['endpoint'], emit, deadline=request.get('deadline'))
-    except AuditPersistenceError as exc:
-        code = 'audit_preflight_failed' if isinstance(exc, AuditPreflightError) else 'audit_post_operation_failed'
-        result = {**checkpoint, 'ok': False, 'error_code': code, 'failed_step': 'audit', 'verdict': 'incomplete',
-                  'findings': [], 'missing': [{'vantage': None, 'table': 'audit', 'reason': code}]}
-    emit(result, True)
+    with firmware_result() as finish:
+        try:
+            result = _locate_endpoint_run(auths, request['endpoint'], emit, deadline=request.get('deadline'))
+        except AuditPersistenceError as exc:
+            code = 'audit_preflight_failed' if isinstance(exc, AuditPreflightError) else 'audit_post_operation_failed'
+            result = {**checkpoint, 'ok': False, 'error_code': code, 'failed_step': 'audit', 'verdict': 'incomplete',
+                      'findings': [], 'missing': [{'vantage': None, 'table': 'audit', 'reason': code}]}
+        emit(finish(result), True)
 
 
 if __name__ == '__main__':

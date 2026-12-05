@@ -1,3 +1,5 @@
+import ast
+import hashlib
 import json
 import os
 import shutil
@@ -18,6 +20,55 @@ TOOL = ROOT / "release" / "enrollment_diff.py"
 GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
                GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
+AST_SOURCE = """\
+from dataclasses import dataclass
+
+@dataclass
+class Required:
+    x: int
+
+@dataclass
+class Defaulted:
+    x: int = 0
+
+def describe(*args, required, optional=None, **kwargs):
+    global result
+    from . import x
+    from math import sqrt as root
+    with x() as resource, x():
+        result = f"{required=}, {optional!r:>10}, {resource}"
+    for arg in args:
+        assert arg
+    try:
+        assert required, "required"
+        match required:
+            case None:
+                return
+            case [head, *tail] as whole if tail:
+                return whole[head::2]
+            case {"x": x}:
+                return x[:]
+            case {"y": value, **rest}:
+                return value[1:2], rest
+            case [*_]:
+                raise ValueError("unexpected list") from TypeError()
+            case _:
+                raise ValueError("unexpected value")
+    except:
+        raise
+    return root(4), (lambda value: value)(0), {**kwargs}, x(**kwargs)
+
+def collections(values):
+    yield
+    yield [x for x in values], {x: x for x in values}, {x for x in values}
+
+async def gather(manager, values) -> list:
+    async with manager() as resource:
+        async for value in values:
+            await resource(value)
+    return [value async for value in values]
+"""
+
 
 def snapshot(version):
     return enrollment_diff.load_snapshot(FIXTURES / ("enrollment-%s.json" % version))
@@ -25,6 +76,74 @@ def snapshot(version):
 
 def git(directory, *args):
     subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True, env=GIT_ENV)
+
+
+class CanonicalBinding(unittest.TestCase):
+    @unittest.skipUnless(sys.version_info[:2] == (3, 11), "reference AST dump is from Python 3.11")
+    def test_ast_dump_matches_python_311(self):
+        for node in ast.parse(AST_SOURCE).body:
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                with self.subTest(node=node.name):
+                    self.assertEqual(enrollment_diff._canonical_ast(node), ast.dump(node, include_attributes=False))
+
+    def test_sample_ast_hash_matches_python_311(self):
+        serialized = enrollment_diff._canonical_ast(ast.parse(AST_SOURCE))
+        self.assertEqual(hashlib.sha256(serialized.encode()).hexdigest(),
+                         "ef45e93cf2e0e996850aab26237f02aa2990d021e21ebdd19ac5ca770a94caa9")
+
+    def test_eager_imports_match_python_311(self):
+        self.assert_eager_imports_match_python_311()
+
+    def assert_eager_imports_match_python_311(self):
+        examples = (
+            ("import math as m", "Import(names=[alias(name='math', asname='m')])"),
+            ("from math import sqrt", "ImportFrom(module='math', names=[alias(name='sqrt')], level=0)"),
+        )
+        for source, expected in examples:
+            with self.subTest(source=source):
+                node = ast.parse(source).body[0]
+                self.assertEqual(enrollment_diff._canonical_ast(node), expected)
+
+    def test_explicit_lazy_imports_keep_the_lazy_flag(self):
+        if sys.version_info[:2] >= (3, 15):
+            for source in ("lazy import math", "lazy from math import sqrt"):
+                with self.subTest(source=source):
+                    node = ast.parse(source).body[0]
+                    self.assertIn(", is_lazy=1)", enrollment_diff._canonical_ast(node))
+        else:
+            self.assertNotIn("is_lazy", ast.Import._fields)
+            self.assertNotIn("is_lazy", ast.ImportFrom._fields)
+            self.assert_eager_imports_match_python_311()
+
+    @unittest.skipUnless(sys.version_info[:2] in ((3, 11), (3, 12)), "reference AST fields are from Python 3.11")
+    def test_omitted_fields_match_python_311_defaults(self):
+        added_classes = {"TypeAlias", "type_param", "TypeVar", "ParamSpec", "TypeVarTuple"}
+        expected = {}
+        for name, cls in vars(ast).items():
+            if not isinstance(cls, type) or not issubclass(cls, ast.AST) or name in added_classes:
+                continue
+            fields = tuple(field for field in cls._fields
+                           if field != "type_params" and getattr(cls, field, ...) is None)
+            if fields:
+                expected[name] = fields
+        actual = dict(enrollment_diff._LEGACY_NONE_FIELDS)
+        if sys.version_info[:2] == (3, 12):
+            # The deprecated NameConstant constructor produces a Constant on both versions.
+            # Python 3.12 removed its separate field declarations.
+            self.assertEqual(actual.pop("NameConstant"), ("kind",))
+        self.assertEqual(actual, expected)
+
+    def test_ast_hash_matches_python_311(self):
+        source = """def binding():
+    '''ignored'''
+    def inner(value):
+        return
+    return {'value': inner(None), **{}}
+"""
+        node = ast.parse(source).body[0]
+        serialized = enrollment_diff._without_docstring(node)
+        self.assertEqual(hashlib.sha256(serialized.encode()).hexdigest(),
+                         "5eb39ffba39d5ddbb04d21a5538682765bf385296640d581d57b934a16d316f7")
 
 
 class ReleasedBindings(unittest.TestCase):

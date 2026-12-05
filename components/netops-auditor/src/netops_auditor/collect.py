@@ -13,13 +13,14 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
 
-from netops_core import exos_config, fabric_engine, hostkey, prompt, ssh
+from netops_core import exos_config, fabric_engine, firmware_warnings, hostkey, prompt, ssh
 from netops_core import legacy_ssh as legacy
+from netops_core.ruckus_zoneflex import PLATFORM as ZONEFLEX_PLATFORM
 from netops_core.port_protection import EXOS_PORT
 from netops_core.session import FORTINET_LOGIN_SECONDS, SessionError, fortinet_session
 from netops_core.validation import unprintable_character
 
-from . import exos_readback, l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_junos, platforms
+from . import exos_readback, l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_junos, l1_linux, l1_ruckus, platforms
 from .platforms import (
     HIDDEN, INCOMPLETE, NOT_SUPPORTED, UNPROVEN, VISIBLE,
     SectionVisibility, SnapshotMetadata, SSHStep,
@@ -34,6 +35,8 @@ PLATFORM_FORTIOS = "fortios"
 PLATFORM_EXOS = "exos"
 PLATFORM_FABRIC_ENGINE = "fabric-engine"
 PLATFORM_FORTIADC = "fortiadc"
+PLATFORM_LINUX = "linux"
+PLATFORM_RUCKUS = "ruckus"
 OUTCOME_OK = "ok"
 OUTCOME_FAILED = "failed"
 COMPLETENESS_SECTION = "snapshot"
@@ -166,14 +169,23 @@ def collect_file(device, platform, source, profile, now=None) -> tuple:
             "cannot read snapshot %s: %s" % (source, error),
             _finished(device, source, started_at, clock, EMPTY_SHA256, 0, OUTCOME_FAILED),
         )
-    digest = hashlib.sha256(data).hexdigest()
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as error:
         raise CollectError(
             "snapshot is not valid UTF-8 (%s): %s" % (source, error.reason),
-            _finished(device, source, started_at, clock, digest, len(data), OUTCOME_FAILED),
+            _finished(device, source, started_at, clock,
+                      EMPTY_SHA256 if platform == PLATFORM_RUCKUS else hashlib.sha256(data).hexdigest(),
+                      0 if platform == PLATFORM_RUCKUS else len(data), OUTCOME_FAILED),
         )
+    if platform == PLATFORM_RUCKUS:
+        try:
+            text = l1_ruckus.parse(text).text()
+        except l1_ruckus.ParseError as error:
+            raise CollectError(str(error), _finished(device, source, started_at, clock,
+                                                     EMPTY_SHA256, 0, OUTCOME_FAILED)) from None
+        data = text.encode("utf-8")
+    digest = hashlib.sha256(data).hexdigest()
     event = _finished(device, source, started_at, clock, digest, len(data), OUTCOME_OK)
     snapshot = Snapshot(
         device=device,
@@ -530,6 +542,7 @@ def collect_fortios_rest(
             "snapshot is not valid UTF-8 (%s): %s" % (source, error.reason),
             failed(digest, len(data)),
         )
+    firmware_warnings.observe_fortios_config(device, text)
     event = _finished(
         device, request, started_at, clock, digest, len(data), OUTCOME_OK, CHANNEL_REST
     )
@@ -586,10 +599,14 @@ SSH_STEPS = {
     # The FortiADC steps live in the mandatory fortiadc_audit module (identity, then the export).
     PLATFORM_FORTIADC: (),
     PLATFORM_FABRIC_ENGINE: (),
+    PLATFORM_RUCKUS: (),
     "juniper-junos": (
         SSHStep(JUNOS_CONFIG, snapshot=True), SSHStep(JUNOS_INHERITANCE, section="inheritance"),
         SSHStep("show cli authorization", section="session role"),
     ),
+    # One fixed read-only command per source (l1_linux.SOURCES), run in the C locale; none of them is a
+    # configuration dump.
+    PLATFORM_LINUX: tuple(SSHStep(l1_linux.remote_command(name), section=name) for name in l1_linux.SOURCES),
 }
 
 SSH_PLATFORMS = tuple(SSH_STEPS)
@@ -675,10 +692,16 @@ def _incomplete_ssh(device, platform, inventory_platform, source, login, reason,
 
 def check_delegated_target(record, section, credential) -> None:
     """Delegation uses fixed SSH commands and a directly enrolled key."""
-    if (platforms.catalog_key(record.platform) not in (PLATFORM_FORTIOS, PLATFORM_FABRIC_ENGINE)
-            or section.channel != CHANNEL_SSH or not record.host_key or record.legacy_ssh or credential is None):
-        raise CollectError("Delegation requires FortiOS or Fabric Engine SSH, a pinned public host key "
-                           "and a dedicated read credential")
+    platform = platforms.catalog_key(record.platform)
+    if platform == PLATFORM_RUCKUS:
+        allowed_profiles = (None,) if record.platform == ZONEFLEX_PLATFORM else (None, "rsa-sha1")
+        if (section.channel != CHANNEL_SSH or not record.host_key or record.legacy_ssh not in allowed_profiles
+                or getattr(credential, "kind", None) != "password"):
+            raise CollectError("Ruckus delegation requires pinned SSH, a supported SSH profile and an enrolled password")
+    elif (platform not in (PLATFORM_FORTIOS, PLATFORM_FABRIC_ENGINE, PLATFORM_LINUX) or section.channel != CHANNEL_SSH
+          or not record.host_key or record.legacy_ssh or credential is None):
+        raise CollectError("Delegation requires SSH on FortiOS, Fabric Engine, Linux, Ruckus Unleashed or "
+                           "Ruckus ZoneFlex with a pinned public host key and an enrolled credential")
 
 
 def collect_ssh(
@@ -718,6 +741,16 @@ def collect_ssh(
         implementation = platforms.optional_collector(platform)
         if implementation is not None:
             steps = implementation.SSH_STEPS
+    if platform == PLATFORM_RUCKUS:
+        from .ruckus_collect import collect_unleashed
+        from .ruckus_zoneflex_collect import collect_zoneflex
+        _checked_credential(credential)
+        inventory_platform = inventory_platform or "ruckus_unleashed"
+        target = types.SimpleNamespace(platform=inventory_platform, address=address, port=port, legacy_ssh=legacy_ssh,
+                                       host_key_fingerprint=host_key_fingerprint, host_key=host_key)
+        adapter = collect_zoneflex if inventory_platform == ZONEFLEX_PLATFORM else collect_unleashed
+        return adapter(device, target, credential, _checked_timeout(timeout),
+                       _checked_budget(max_response_bytes), _clock(now), before_open, inventory_platform)
     if platform == PLATFORM_FABRIC_ENGINE:
         from .fabric_engine_collect import collect_fabric_engine
         _checked_credential(credential)
@@ -728,7 +761,7 @@ def collect_ssh(
         return collect_fabric_engine(device, target, credential, _checked_timeout(timeout),
                                      _checked_budget(max_response_bytes), _clock(now), before_open, delegated,
                                      inventory_platform or fabric_engine.PLATFORM)
-    modern = platform in EXEC_PLATFORMS
+    modern = platform in EXEC_PLATFORMS or platform == PLATFORM_LINUX
     remaining = _checked_budget(max_response_bytes)
     seconds = _checked_timeout(timeout)
     _checked_credential(credential)
@@ -770,6 +803,8 @@ def collect_ssh(
                         timeout_seconds=seconds, idle_timeout_seconds=min(seconds, SSH_IDLE_TIMEOUT_SECONDS),
                         capture_max_bytes=remaining,
                     ))
+            elif platform == PLATFORM_LINUX and host_key is not None:
+                host_key_line = hostkey.pinned_line(address, port, host_key_fingerprint, host_key)
             else:
                 host_key_line = hostkey.scan(
                     address, port, host_key_fingerprint, seconds, run=keyscan, legacy=profile
@@ -792,6 +827,8 @@ def collect_ssh(
                     result = session.run(command, timeout_seconds=available, idle_timeout_seconds=idle,
                                          capture_max_bytes=remaining, respect_session_limits=True)
                 else:
+                    if platform == PLATFORM_LINUX and before_open is not None:
+                        before_open()
                     if readback and readback_session is None:
                         try:
                             readback_session = stack.enter_context(ssh.command_session(
@@ -818,14 +855,74 @@ def collect_ssh(
             remaining -= used
             if remaining < 0:
                 raise ssh.OutputLimitError()
+            if result.rc != 255:
+                firmware_warnings.observe_cli(device, inventory_platform or platform, command, result.rc, result.stdout)
             return result
 
+        if platform == PLATFORM_LINUX:
+            return _collect_linux(device, inventory_platform or platform, steps, source, login, clock, execute)
         if modern:
             return _collect_exec(device, platform, inventory_platform or platform, steps,
                                  source, login, clock, execute)
         builder = implementation.snapshot_metadata if platform == PLATFORM_FORTIOS and implementation else None
         return _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder,
                                   exos_intent or {}, partial(execute, readback=True))
+
+
+def _collect_linux(device, inventory_platform, steps, source, login, clock, execute) -> tuple:
+    """Run the fixed Linux reads and build a redacted snapshot (l1_linux).
+
+    A non-zero exit status is part of the answer: the snapshot keeps it with the class of the
+    standard error, never its text. A refused required read creates no audit; a timeout or the
+    byte budget leaves an incomplete snapshot.
+    """
+    events, blocks = [], [l1_linux.MAGIC + "\n"]
+    for step in steps:
+        started = _moment(clock)
+        request = "%s %s" % (source, step.command)
+        try:
+            result = execute(step.command)
+        except (ssh.SshError, SessionError) as error:
+            reason = _ssh_failure(error)
+            event = _finished(device, request, started, clock, EMPTY_SHA256, 0, OUTCOME_FAILED, CHANNEL_SSH)
+            events.append(event)
+            if reason in ("output-limit", "timeout"):
+                return _incomplete_ssh(device, PLATFORM_LINUX, inventory_platform, source, login, reason,
+                                       event), tuple(events)
+            raise CollectError("%s: %s" % (request, reason), event, events) from None
+        try:
+            text = result.stdout.decode("utf-8").replace("\r\n", "\n")
+        except UnicodeDecodeError:
+            event = _finished(device, request, started, clock, EMPTY_SHA256, 0, OUTCOME_FAILED, CHANNEL_SSH)
+            events.append(event)
+            return _incomplete_ssh(device, PLATFORM_LINUX, inventory_platform, source, login, "invalid-utf8",
+                                   event), tuple(events)
+        accepted = result.rc in l1_linux.SOURCES[step.section][1]
+        stderr = l1_linux.classify_stderr(result.rc, getattr(result, "stderr", b""))
+        block = l1_linux.block(step.section, result.rc, stderr, text)
+        body = block.partition("\n")[2].encode("utf-8")
+        event = _finished(device, request, started, clock, hashlib.sha256(body).hexdigest(), len(body),
+                          OUTCOME_OK if accepted else OUTCOME_FAILED, CHANNEL_SSH)
+        events.append(event)
+        if step.section in l1_linux.REQUIRED and not accepted:
+            raise CollectError("%s: the host refused a required read (exit status %s, %s); no audit was recorded"
+                               % (request, result.rc, stderr), event, events)
+        if l1_linux.has_marker(text):
+            raise CollectError("%s: the answer holds a line that reads like a snapshot section header" % request,
+                               event, events)
+        blocks.append(block)
+    text = "".join(blocks)
+    try:
+        tree = l1_linux.parse(text)
+    except l1_linux.ParseError as error:
+        raise CollectError("the Linux snapshot cannot be read: %s" % error, events[-1], events) from None
+    identity = tree.identity
+    auxiliary = {"identity": {"distribution": identity.distribution, "version": identity.version,
+                              "family": identity.family, "kernel": identity.kernel}}
+    metadata = SnapshotMetadata(inventory_platform, {}, auxiliary, complete=True, tree=tree)
+    body = text.encode("utf-8")
+    return Snapshot(device, PLATFORM_LINUX, CHANNEL_SSH, source, hashlib.sha256(body).hexdigest(), len(body),
+                    events[-1].finished_at, login, text, metadata), tuple(events)
 
 
 def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, execute, builder, exos_intent,
@@ -906,6 +1003,8 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
             refused,
             tuple(refused if item is taken else item for item in events),
         )
+    if platform == PLATFORM_FORTIOS:
+        firmware_warnings.observe_fortios_config(device, text)
     body = text.encode("utf-8")
     snapshot = Snapshot(
         device=device,
@@ -1067,6 +1166,7 @@ def _collect_fortiadc(device, address, port, credential, host_key_fingerprint, h
                 elif budget.remaining_bytes(session) < 0:
                     failure = "output-limit"
                 if not failure:
+                    firmware_warnings.observe_cli(device, PLATFORM_FORTIADC, command, result.rc, data)
                     events.append(event(command, began, data, OUTCOME_OK))
                     if command == identity_command and budget.remaining_bytes(session) <= 0:
                         # Nothing is left for the export: stop before sending it.
@@ -1417,17 +1517,21 @@ def _collect_exec(device, platform, inventory_platform, steps, source, login, cl
                     len(body), collected_at, login, text, metadata), tuple(events)
 
 
-SECTION_HEADERS = {
+SECTION_PARSERS = {
     "cisco-ios": l1_cli.parse,
     "cisco-nxos": l1_cli.parse,
     "arista-eos": l1_cli.parse,
     "juniper-junos": l1_junos.parse,
+    PLATFORM_LINUX: l1_linux.parse,
     PLATFORM_FABRIC_ENGINE: l1_fabric_engine.parse,
+    PLATFORM_RUCKUS: l1_ruckus.parse,
+}
+SECTION_HEADERS = {
     PLATFORM_FORTIOS: ("config ", ""),
     PLATFORM_EXOS: ("# Module ", " configuration."),
     PLATFORM_FORTIADC: ("config ", ""),
 }
-SECTION_PLATFORMS = tuple(SECTION_HEADERS)
+SECTION_PLATFORMS = (*SECTION_PARSERS, *SECTION_HEADERS)
 
 
 def _normalized(value: str) -> str:
@@ -1476,7 +1580,7 @@ def _statements(text, platform) -> list:
 
 def unterminated_line(text, platform):
     if platform in EXEC_PLATFORMS:
-        tree = SECTION_HEADERS[platform](text)
+        tree = SECTION_PARSERS[platform](text)
         return tree.malformed if platform == "juniper-junos" else tree.unterminated
     if platform not in (PLATFORM_FORTIOS, PLATFORM_FORTIADC):
         return None
@@ -1495,10 +1599,11 @@ def unterminated_line(text, platform):
 def missing_sections(text, required_sections, platform) -> tuple:
     if not isinstance(text, str):
         raise CollectError("text must be a string, got %r" % (text,))
-    header = _checked_header(platform)
-    if callable(header):
-        return tuple(dict.fromkeys(name for name in required_sections if name not in header(text).sections))
-    prefix, suffix = header
+    parser = SECTION_PARSERS.get(platform) if isinstance(platform, str) else None
+    if parser is not None:
+        sections = parser(text).sections
+        return tuple(dict.fromkeys(name for name in required_sections if name not in sections))
+    prefix, suffix = _checked_header(platform)
     present = set()
     for line in _statements(text, platform):
         normalized = _normalized(line)

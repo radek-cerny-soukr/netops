@@ -1,0 +1,42 @@
+{
+ "from": "1.0.16",
+ "to": "1.0.17",
+ "changes": [
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "Publish the eight standalone Ruckus ZoneFlex queries and their metadata. The Linux link statistics description now includes bond mode and membership. These catalogue changes update the total and the catalogue digest.",
+   "added_keys": {
+    "/queries/ruckus_zoneflex": {
+     "sha256": "8c3b4759a601e1477879a21833cdaaa05932ba0b56bbc2e92a087e3424386944"
+    },
+    "/query_metadata/ruckus_zoneflex": {
+     "sha256": "386ef0431a7a3a7111758d8a61fb1d7c4d29e05c8d2c4286030bdb183cf7d640"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "9fcf9476b02c1d2a915ef49d5c3a8c143582813b660e3e33b6cd4e82c6022f3d",
+     "value": "579b92eb26c6e5ce5669fdb90c17158bc7e92710e36c9eacfa8f2e7cf624db9e"
+    },
+    "/query_metadata/linux/overview_link_statistics/description": {
+     "sha256": "601079ec17d7d8921cd48061d411b695966a003125d00c6998440af5f564f67a"
+    },
+    "/total": {
+     "sha256": "40367c3cc999a9f9e951a1d33211545b84b2d5a63933b0020433000c3bb410fb",
+     "value": 1297
+    }
+   }
+  },
+  {
+   "tool": "audit_status",
+   "kind": "response",
+   "reason": "Derive per-rule outcomes, outcome counts, not-applicable reasons and, when there are evaluated rules, a score from stored rule statuses and findings. The shared coverage computation also adds these fields to devices with audit runs recorded before the upgrade.",
+   "changed_keys": {
+    "/devices": {
+     "sha256": "c90cb0f70b00e88cf55721a8060e98f2e8df3576b9f8ee2498b5a2a9a76bddad"
+    }
+   }
+  }
+ ]
+}

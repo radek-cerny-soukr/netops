@@ -1398,7 +1398,7 @@ def frozen_binding(accounts, firmware, config):
     from netops_admin import admin_accounts
     profiles = resources.files("netops_admin") / "profiles"
     hashes = {item.name: hashlib.sha256(item.read_bytes()).hexdigest() for item in profiles.iterdir()
-              if item.name.endswith(".json") and not item.name.startswith("fabric-engine-")
+              if item.name.endswith(".json") and not item.name.startswith(("fabric-engine-", "ruckus-zoneflex-"))
               and item.name != "fortios-admin-trusthost.json"}
     value = {"protocol": "netops-enrollment/1", "device": FROZEN_BINDING_FIELDS,
              "accounts": admin_accounts.account_hash(accounts), "firmware": firmware, "profiles": hashes,

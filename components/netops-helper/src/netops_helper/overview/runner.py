@@ -10,6 +10,8 @@ from threading import Event, Lock
 import time
 from types import MappingProxyType
 
+from netops_core.firmware_warnings import firmware_context
+
 from .. import engine, fortios_vdom, normalization, progress, wifi_rest
 from ..auth import TargetAuth, PolicyScopeError
 from . import adapter
@@ -630,7 +632,7 @@ def run(plan, cancelled, deadline):
                     if item is None:
                         break
                     row, auth = item
-                    active[executor.submit(execute, row, auth)] = row
+                    active[executor.submit(firmware_context().run, execute, row, auth)] = row
                 if not active:
                     break
                 done, _ = wait(active, return_when=FIRST_COMPLETED)

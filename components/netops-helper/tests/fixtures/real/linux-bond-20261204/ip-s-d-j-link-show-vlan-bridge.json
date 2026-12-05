@@ -1,0 +1,690 @@
+[
+ {
+  "ifindex": 1,
+  "ifname": "lo",
+  "flags": [
+   "LOOPBACK",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 65536,
+  "qdisc": "noqueue",
+  "operstate": "UNKNOWN",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "loopback",
+  "address": "00:00:00:00:00:00",
+  "broadcast": "00:00:00:00:00:00",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 0,
+  "max_mtu": 0,
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 1,
+  "num_rx_queues": 1,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 524280,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 6480,
+    "packets": 80,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 6480,
+    "packets": 80,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  }
+ },
+ {
+  "ifindex": 2,
+  "ifname": "ens18",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "fq_codel",
+  "operstate": "UP",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:01",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 68,
+  "max_mtu": 65535,
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 1,
+  "num_rx_queues": 1,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "parentbus": "virtio",
+  "parentdev": "virtio2",
+  "stats64": {
+   "rx": {
+    "bytes": 29453,
+    "packets": 139,
+    "errors": 0,
+    "dropped": 18,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 27925,
+    "packets": 121,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  },
+  "altnames": [
+   "enp0s18",
+   "enx00005e005301"
+  ]
+ },
+ {
+  "ifindex": 3,
+  "ifname": "bond7",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "MASTER",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "noqueue",
+  "operstate": "UP",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:02",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 68,
+  "max_mtu": 65535,
+  "linkinfo": {
+   "info_kind": "bond",
+   "info_data": {
+    "mode": "active-backup",
+    "active_slave": "bdum0",
+    "miimon": 100,
+    "updelay": 0,
+    "downdelay": 0,
+    "peer_notify_delay": 0,
+    "use_carrier": 1,
+    "arp_interval": 0,
+    "arp_missed_max": 2,
+    "arp_validate": null,
+    "arp_all_targets": "any",
+    "primary_reselect": "always",
+    "fail_over_mac": "none",
+    "xmit_hash_policy": "layer2",
+    "resend_igmp": 1,
+    "num_peer_notif": 1,
+    "all_slaves_active": 0,
+    "min_links": 0,
+    "lp_interval": 1,
+    "packets_per_slave": 1,
+    "ad_lacp_active": "on",
+    "ad_lacp_rate": "slow",
+    "coupled_control": true,
+    "ad_select": "stable",
+    "tlb_dynamic_lb": 1
+   }
+  },
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 16,
+  "num_rx_queues": 16,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 1428,
+    "packets": 17,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  }
+ },
+ {
+  "ifindex": 4,
+  "ifname": "bdum0",
+  "flags": [
+   "BROADCAST",
+   "NOARP",
+   "SLAVE",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "noqueue",
+  "master": "bond7",
+  "operstate": "UNKNOWN",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:02",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 0,
+  "max_mtu": 0,
+  "linkinfo": {
+   "info_kind": "dummy",
+   "info_slave_kind": "bond",
+   "info_slave_data": {
+    "state": "ACTIVE",
+    "mii_status": "UP",
+    "link_failure_count": 0,
+    "perm_hwaddr": "00:00:5e:00:53:05",
+    "queue_id": 0,
+    "prio": 0
+   }
+  },
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 1,
+  "num_rx_queues": 1,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 1428,
+    "packets": 17,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  }
+ },
+ {
+  "ifindex": 5,
+  "ifname": "bdum1",
+  "flags": [
+   "BROADCAST",
+   "NOARP",
+   "SLAVE"
+  ],
+  "mtu": 1500,
+  "qdisc": "noqueue",
+  "master": "bond7",
+  "operstate": "DOWN",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:02",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 0,
+  "max_mtu": 0,
+  "linkinfo": {
+   "info_kind": "dummy",
+   "info_slave_kind": "bond",
+   "info_slave_data": {
+    "state": "BACKUP",
+    "mii_status": "DOWN",
+    "link_failure_count": 1,
+    "perm_hwaddr": "00:00:5e:00:53:06",
+    "queue_id": 0,
+    "prio": 0
+   }
+  },
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 1,
+  "num_rx_queues": 1,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  }
+ },
+ {
+  "ifindex": 6,
+  "ifname": "bond8",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "MASTER",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "noqueue",
+  "operstate": "UP",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:03",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 68,
+  "max_mtu": 65535,
+  "linkinfo": {
+   "info_kind": "bond",
+   "info_data": {
+    "mode": "802.3ad",
+    "miimon": 100,
+    "updelay": 0,
+    "downdelay": 0,
+    "peer_notify_delay": 0,
+    "use_carrier": 1,
+    "arp_interval": 0,
+    "arp_missed_max": 2,
+    "arp_validate": null,
+    "arp_all_targets": "any",
+    "primary_reselect": "always",
+    "fail_over_mac": "none",
+    "xmit_hash_policy": "layer2",
+    "resend_igmp": 1,
+    "num_peer_notif": 1,
+    "all_slaves_active": 0,
+    "min_links": 0,
+    "lp_interval": 1,
+    "packets_per_slave": 1,
+    "ad_lacp_active": "on",
+    "ad_lacp_rate": "slow",
+    "coupled_control": true,
+    "ad_select": "stable",
+    "ad_info": {
+     "aggregator": 1,
+     "num_ports": 1,
+     "actor_key": 0,
+     "partner_key": 1,
+     "partner_mac": "00:00:00:00:00:00"
+    },
+    "tlb_dynamic_lb": 1
+   },
+   "info_slave_kind": "bridge",
+   "info_slave_data": {
+    "state": "forwarding",
+    "priority": 32,
+    "cost": 100
+   }
+  },
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 16,
+  "num_rx_queues": 16,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 1083,
+    "packets": 12,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  },
+  "master": "br0"
+ },
+ {
+  "ifindex": 7,
+  "ifname": "bdum2",
+  "flags": [
+   "BROADCAST",
+   "NOARP",
+   "SLAVE",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "noqueue",
+  "master": "bond8",
+  "operstate": "UNKNOWN",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:03",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 0,
+  "max_mtu": 0,
+  "linkinfo": {
+   "info_kind": "dummy",
+   "info_slave_kind": "bond",
+   "info_slave_data": {
+    "state": "ACTIVE",
+    "mii_status": "UP",
+    "link_failure_count": 0,
+    "perm_hwaddr": "00:00:5e:00:53:07",
+    "queue_id": 0,
+    "prio": 0,
+    "ad_aggregator_id": 1,
+    "ad_actor_oper_port_state": 77,
+    "ad_actor_oper_port_state_str": [
+     "active",
+     "aggregating",
+     "in_sync",
+     "defaulted"
+    ],
+    "ad_partner_oper_port_state": 0,
+    "ad_partner_oper_port_state_str": []
+   }
+  },
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 1,
+  "num_rx_queues": 1,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 1083,
+    "packets": 12,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  }
+ },
+ {
+  "ifindex": 8,
+  "ifname": "bond9",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "MASTER"
+  ],
+  "mtu": 1500,
+  "qdisc": "noop",
+  "operstate": "DOWN",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:04",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 68,
+  "max_mtu": 65535,
+  "linkinfo": {
+   "info_kind": "bond",
+   "info_data": {
+    "mode": "balance-rr",
+    "miimon": 0,
+    "updelay": 0,
+    "downdelay": 0,
+    "peer_notify_delay": 0,
+    "use_carrier": 1,
+    "arp_interval": 0,
+    "arp_missed_max": 2,
+    "arp_validate": null,
+    "arp_all_targets": "any",
+    "primary_reselect": "always",
+    "fail_over_mac": "none",
+    "xmit_hash_policy": "layer2",
+    "resend_igmp": 1,
+    "num_peer_notif": 1,
+    "all_slaves_active": 0,
+    "min_links": 0,
+    "lp_interval": 1,
+    "packets_per_slave": 1,
+    "ad_lacp_active": "on",
+    "ad_lacp_rate": "slow",
+    "coupled_control": true,
+    "ad_select": "stable",
+    "tlb_dynamic_lb": 1
+   }
+  },
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 16,
+  "num_rx_queues": 16,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  }
+ },
+ {
+  "ifindex": 9,
+  "ifname": "bond7.100",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "noqueue",
+  "operstate": "UP",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:02",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 68,
+  "max_mtu": 65535,
+  "linkinfo": {
+   "info_kind": "vlan",
+   "info_data": {
+    "protocol": "802.1Q",
+    "id": 100,
+    "flags": [
+     "REORDER_HDR"
+    ]
+   }
+  },
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 16,
+  "num_rx_queues": 16,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 1428,
+    "packets": 17,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  },
+  "link": "bond7"
+ },
+ {
+  "ifindex": 10,
+  "ifname": "br0",
+  "flags": [
+   "BROADCAST",
+   "MULTICAST",
+   "UP",
+   "LOWER_UP"
+  ],
+  "mtu": 1500,
+  "qdisc": "noqueue",
+  "operstate": "UP",
+  "linkmode": "DEFAULT",
+  "group": "default",
+  "txqlen": 1000,
+  "link_type": "ether",
+  "address": "00:00:5e:00:53:03",
+  "broadcast": "ff:ff:ff:ff:ff:ff",
+  "promiscuity": 0,
+  "allmulti": 0,
+  "min_mtu": 68,
+  "max_mtu": 65535,
+  "linkinfo": {
+   "info_kind": "bridge",
+   "info_data": {
+    "forward_delay": 1500,
+    "hello_time": 200,
+    "max_age": 2000,
+    "stp_state": 0
+   }
+  },
+  "inet6_addr_gen_mode": "eui64",
+  "num_tx_queues": 16,
+  "num_rx_queues": 16,
+  "gso_max_size": 65536,
+  "gso_max_segs": 65535,
+  "tso_max_size": 65536,
+  "tso_max_segs": 65535,
+  "gro_max_size": 65536,
+  "gso_ipv4_max_size": 65536,
+  "gro_ipv4_max_size": 65536,
+  "stats64": {
+   "rx": {
+    "bytes": 0,
+    "packets": 0,
+    "errors": 0,
+    "dropped": 0,
+    "over_errors": 0,
+    "multicast": 0
+   },
+   "tx": {
+    "bytes": 1428,
+    "packets": 17,
+    "errors": 0,
+    "dropped": 0,
+    "carrier_errors": 0,
+    "collisions": 0
+   }
+  }
+ }
+]

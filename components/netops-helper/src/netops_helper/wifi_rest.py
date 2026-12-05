@@ -21,6 +21,8 @@ import types
 import unicodedata
 from urllib.parse import quote, unquote
 
+from netops_core.firmware_warnings import observe_fortios_api
+
 from .proxy_sanitize import sanitize_object
 from .wifi_common import phy_band as _phy_band
 
@@ -319,7 +321,9 @@ def get(auth, path, *, method="GET", addresses=None, budget_seconds=None, cancel
         except (ValueError, UnicodeError, RecursionError):
             raise RestError("invalid_json", "fortios_rest_invalid_json") from None
         # Remove explicit tokens even if a device echoes them under an unrelated key.
-        return sanitize_object(document, (token, auth.secret))
+        safe = sanitize_object(document, (token, auth.secret))
+        observe_fortios_api(auth.alias, safe)
+        return safe
     except (TimeoutError, socket.timeout):
         raise RestError("timeout", "FortiOS REST deadline exceeded") from None
     except ssl.SSLCertVerificationError:

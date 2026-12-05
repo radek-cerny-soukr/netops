@@ -8,6 +8,7 @@ from hmac import digest as keyed_digest
 from dataclasses import dataclass, replace
 
 from netops_auditor import l1_fortios
+from netops_core.fortios import CONFIG_HEADER as HEADER
 
 from netops_admin import fortios_tab_wifi, fortios_tables, fortios_write_scope
 from netops_admin.config import NAT_TABLES
@@ -23,10 +24,6 @@ VIP_TABLE, POOL_TABLE = NAT_TABLES
 VIP_GROUP_TABLE = "firewall vipgrp"
 ISDB_TABLE = "firewall internet-service-name"
 
-HEADER = re.compile(
-    r"^#config-version=(?P<model>[A-Z0-9]+(?:-[A-Z0-9]+)*)-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-FW-build(?P<build>[0-9]+)"
-    r"-[0-9]+:opmode=[0-9]+:vdom=(?P<vdom>[0-9]+)"
-)
 MANAGED_SWITCH = "switch-controller managed-switch"
 SWITCH_PORT = MANAGED_SWITCH + "/ports"
 SWITCH_BOUNCE = "port-bounce"

@@ -139,6 +139,38 @@ def reads(row):
     return {item["id"]: item["status"] for item in row["reads"]}
 
 
+def test_firmware_warnings_follow_only_the_connected_overview_targets(lab):
+    lab.configure(device("known", 10, "cisco_ios", types=("router",)),
+                  device("new-release", 11, "cisco_ios", types=("router",)),
+                  device("unreadable", 12, "cisco_ios", types=("router",)))
+    lab.answers["192.0.2.10"] = IOSV
+    lab.answers["192.0.2.11"] = {**IOSV, "show version": IOSV["show version"].replace("15.9(3)M12", "15.9(3)M11")}
+    lab.answers["192.0.2.12"] = {"show version": "Cisco IOS Software, version unavailable"}
+    answer = lab.call({"targets": ["known", "new-release", "unreadable", "absent"]})
+    assert sorted((item["target"], item["code"]) for item in answer["warnings"]) == [
+        ("new-release", "firmware_untested"), ("unreadable", "firmware_version_unknown"),
+    ]
+    assert len([host for host, _ in lab.calls if host == "192.0.2.11"]) > 1
+    assert not lab.call({"targets": ["known"]}).get("warnings")
+
+
+def test_cisco_warning_reads_the_xe_train_and_nxos_release(lab):
+    lab.configure(device("xe", 10, "cisco_xe"),
+                  device("nxos", 11, "cisco_nxos", enabled=NXOS_ENABLED))
+    # Derived from captured train and release records. The XE banner also uses leading zeros.
+    lab.answers["192.0.2.10"] = dict(IOLXE, **{
+        "show version": "Cisco IOS XE Software, Version 17.18.02\n" + IOLXE["show version"],
+    })
+    lab.answers["192.0.2.11"] = dict(NXOS, **{
+        "show version": NXOS["show version"].replace("9.3(12)", "10.3(4a) [Maintenance Release]", 1),
+    })
+    result = lab.call()
+    [warning] = result["warnings"]
+    assert (warning["target"], warning["code"], warning["device_version"]) == (
+        "nxos", "firmware_untested", "10.3(4a)",
+    )
+
+
 def test_ios_router_identity_resources_and_admin_state(lab):
     lab.configure(device("r1", 10, "cisco_ios", types=("router",)))
     lab.answers["192.0.2.10"] = IOSV

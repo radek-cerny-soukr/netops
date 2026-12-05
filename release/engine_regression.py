@@ -1,13 +1,17 @@
 import argparse
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
 import json
 import multiprocessing
 import os
 from pathlib import Path
+import signal
 import sys
 import sysconfig
 import tempfile
+from threading import Event, Thread
 
 from unit_shards import ShardError, check, ordered_partitions
 
@@ -15,6 +19,7 @@ ROLES = ("core", "helper", "auditor", "admin")
 ADMIN_SHARDS = 6
 PARALLEL_ROLES = ("core", "helper", "admin-1")
 PYTEST_OPTIONS = ("-q", "--tb=long", "-p", "no:cacheprovider")
+PROGRESS_SECONDS = 30
 # These cases exercise the Darwin socket path, which intentionally uses /tmp
 # even when TMPDIR points elsewhere.
 ROOT_TMP_CASES = {
@@ -236,11 +241,126 @@ class Results:
             self.counts["passed"] += 1
 
 
+def memory_summary():
+    root = Path(os.environ.get("NETOPS_ENGINE_CGROUP_ROOT", "/sys/fs/cgroup"))
+
+    def read(name):
+        try:
+            return (root / name).read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            return ""
+
+    events = dict(fields for line in read("memory.events").splitlines()
+                  if len(fields := line.split()) == 2)
+    values = {name: read(name) for name in ("memory.current", "memory.peak", "memory.max")}
+    values.update((f"memory.events.{name}", events.get(name, "")) for name in ("oom", "oom_kill"))
+    return " ".join(f"{name}={value if value.isdecimal() or value == 'max' else 'n/a'}"
+                    for name, value in values.items())
+
+
+class LaneDiagnostics:
+    def __init__(self, directory, sizes):
+        self.paths = {index: Path(directory) / f"lane-{index}.json"
+                      for index in range(1, len(sizes) + 1)}
+        self.sizes = sizes
+        self.finished = set()
+
+    def snapshot(self, index):
+        try:
+            return json.loads(self.paths[index].read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def describe(self, index, state, *, show_nodeid=False):
+        nodeid, completed = state if state is not None else (None, 0)
+        size = self.sizes[index - 1]
+        total = str(size) if size is not None else "n/a"
+        label = f"{index}: completed={completed}/{total}"
+        return f"{label} nodeid={nodeid or 'n/a'}" if show_nodeid else label
+
+    def failure(self, index, reason):
+        lane = self.describe(index, self.snapshot(index), show_nodeid=True)
+        print(f"\npytest partition {lane} ({reason}) | {memory_summary()}", flush=True)
+
+    @contextmanager
+    def monitor(self):
+        stop = Event()
+        # Pytest redirects stdout during serial tests. Keep the job's stream
+        # before capture starts so progress and SIGTERM reach the live log.
+        try:
+            output = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, OSError, ValueError):
+            output = sys.stdout
+
+        def progress():
+            while not stop.wait(PROGRESS_SECONDS):
+                lanes = " | ".join(self.describe(index, self.snapshot(index)) for index in self.paths)
+                print(f"\npytest progress | {lanes} | {memory_summary()}", file=output, flush=True)
+
+        owner = os.getpid()
+
+        def terminate(signum, _frame):
+            if os.getpid() != owner:
+                # A child forked by a test without exec inherits this handler.
+                # It must die from the signal as before and not log a summary.
+                signal.signal(signum, signal.SIG_DFL)
+                os.kill(os.getpid(), signum)
+                return
+            lanes = []
+            for index in self.paths:
+                state = self.snapshot(index)
+                if index not in self.finished and state is not None:
+                    lanes.append(self.describe(index, state, show_nodeid=True))
+            message = f"\npytest SIGTERM | {' | '.join(lanes) or 'no active partitions'} | {memory_summary()}"
+            try:
+                print(message, file=output, flush=True)
+            except RuntimeError:
+                # The signal can interrupt a write to the same buffered stream.
+                os.write(output.fileno(), (message + "\n").encode("utf-8", errors="backslashreplace"))
+            finally:
+                # The engine is PID 1 in the container. Avoid waiting for a stuck
+                # worker during executor shutdown when the job deadline expires.
+                os._exit(128 + signum)
+
+        previous = signal.signal(signal.SIGTERM, terminate)
+        reporter = Thread(target=progress, daemon=True)
+        reporter.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            reporter.join()
+            signal.signal(signal.SIGTERM, previous)
+            if output is not sys.stdout:
+                output.close()
+
+
 class Collection(Results):
-    def __init__(self, selection=None):
+    def __init__(self, selection=None, progress=None):
         super().__init__()
         self.selection = None if selection is None else frozenset(selection)
         self.tests = []
+        self.progress = progress
+        self.completed = 0
+
+    def save_progress(self, nodeid):
+        if self.progress is None:
+            return
+        # A killed worker can leave an incomplete temporary file. The parent
+        # always reads the last complete snapshot.
+        temporary = self.progress.with_suffix(".tmp")
+        try:
+            temporary.write_text(json.dumps((nodeid, self.completed)), encoding="utf-8")
+            temporary.replace(self.progress)
+        except OSError:
+            pass
+
+    def pytest_runtest_logstart(self, nodeid):
+        self.save_progress(nodeid)
+
+    def pytest_runtest_logfinish(self, nodeid):
+        self.completed += 1
+        self.save_progress(nodeid)
 
     def pytest_collection_modifyitems(self, items):
         if self.selection is not None:
@@ -271,7 +391,23 @@ def pytest_partition(tests, weights, ignored=()):
     return ordered_partitions(tests, 2, estimates)
 
 
-def run_pytest(modules, basetemp, selection=None, isolate_tmp=False):
+def run_pytest(modules, basetemp, selection=None, isolate_tmp=False, progress=None):
+    if progress is None:
+        with tempfile.TemporaryDirectory(prefix="engine-progress-", dir=Path(basetemp).parent) as directory:
+            diagnostics = LaneDiagnostics(directory, [None if selection is None else len(selection)])
+            with diagnostics.monitor():
+                try:
+                    results, passed = run_pytest(modules, basetemp, selection, isolate_tmp, diagnostics.paths[1])
+                except Exception:
+                    diagnostics.failure(1, "serial run raised an exception")
+                    raise
+                if not passed:
+                    diagnostics.failure(1, "failed")
+                diagnostics.finished.add(1)
+        return results, passed
+
+    results = Collection(selection, progress)
+    results.save_progress(None)
     if isolate_tmp:
         # The standalone target locks and other temporary files use TMPDIR.
         # Keep them independent for suites that reuse a synthetic target.
@@ -281,7 +417,6 @@ def run_pytest(modules, basetemp, selection=None, isolate_tmp=False):
         tempfile.tempdir = None
     import pytest
 
-    results = Collection(selection)
     rc = pytest.main([*PYTEST_OPTIONS, f"--basetemp={basetemp}", *modules], plugins=[results])
     passed = complete_result(rc, results)
     if passed and selection is not None and Counter(results.tests) != Counter(selection):
@@ -290,7 +425,7 @@ def run_pytest(modules, basetemp, selection=None, isolate_tmp=False):
     return results, passed
 
 
-def run_parallel_pytest(selection, weights, root_tmp_cases):
+def run_parallel_pytest(selection, weights, root_tmp_cases, basetemp_root=Path("/pytmp")):
     import pytest
 
     collection = Collection()
@@ -302,19 +437,39 @@ def run_parallel_pytest(selection, weights, root_tmp_cases):
     lanes = [(lane, True) for lane in pytest_partition(regular, weights, root_tmp_cases)]
     if root_tmp:
         lanes.insert(0, (root_tmp, False))
+    with tempfile.TemporaryDirectory(prefix="engine-progress-", dir=basetemp_root) as directory:
+        diagnostics = LaneDiagnostics(directory, [len(lane) for lane, _ in lanes])
+        outcomes = {}
+        with diagnostics.monitor(), ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn"),
+                                                         max_tasks_per_child=1) as pool:
+            tasks = {pool.submit(run_pytest, sorted({nodeid.partition("::")[0] for nodeid in lane}),
+                                 basetemp_root / f"pytest-{index}", lane, isolate_tmp,
+                                 diagnostics.paths[index]): index
+                     for index, (lane, isolate_tmp) in enumerate(lanes, 1)}
+            for task in as_completed(tasks):
+                index = tasks[task]
+                try:
+                    lane, success = task.result()
+                except BrokenProcessPool:
+                    diagnostics.failure(index, "worker pool terminated abruptly")
+                    lane, success = Results(), False
+                    lane.counts["error"] = 1
+                except Exception:
+                    diagnostics.failure(index, "worker error")
+                    raise
+                else:
+                    print(f"pytest partition {index}: {diagnostics.sizes[index - 1]} selected, {dict(lane.counts)}",
+                          flush=True)
+                    if not success:
+                        diagnostics.failure(index, "failed")
+                diagnostics.finished.add(index)
+                outcomes[index] = lane, success
     results = Results()
     passed = True
-    with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn"),
-                             max_tasks_per_child=1) as pool:
-        tasks = [pool.submit(run_pytest, sorted({nodeid.partition("::")[0] for nodeid in lane}),
-                             f"/pytmp/pytest-{index}", lane, isolate_tmp)
-                 for index, (lane, isolate_tmp) in enumerate(lanes, 1)]
-        for index, task in enumerate(tasks, 1):
-            lane, success = task.result()
-            print(f"pytest partition {index}: {len(lanes[index - 1][0])} selected, {dict(lane.counts)}", flush=True)
-            results.counts.update(lane.counts)
-            results.skips.extend(lane.skips)
-            passed &= success
+    for lane, success in (outcomes[index] for index in sorted(outcomes)):
+        results.counts.update(lane.counts)
+        results.skips.extend(lane.skips)
+        passed &= success
     return results, passed
 
 

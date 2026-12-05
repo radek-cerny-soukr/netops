@@ -60,6 +60,10 @@ def gate_core_stdlib(root: Path) -> list:
             elif isinstance(node, ast.ImportFrom):
                 if node.level:
                     continue
+                # All engines share the distribution version exported by the root package.
+                if (relative == f"src/{PACKAGE}/__init__.py" and node.module == "netops"
+                        and len(node.names) == 1 and node.names[0].name == "__version__"):
+                    continue
                 names = [(node.module or "").split(".")[0]]
             else:
                 continue

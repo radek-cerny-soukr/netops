@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -35,9 +36,9 @@ PIN = "SHA256:" + base64.b64encode(hashlib.sha256(KEY).digest()).decode().rstrip
 
 
 class Wire:
-    def __init__(self, *, output=None, admin=False):
+    def __init__(self, *, output=None, admin=False, login=None):
         self.output = output or {}
-        self.admin = admin
+        self.login = login or ("administrator" if admin else "observer")
         self.commands = []
         self.evidence = {
             fabric_engine.SYS_INFO: VM["version"]["text"],
@@ -54,7 +55,7 @@ class Wire:
         assert options["address"] == ADDRESS
         assert 0 < options["timeout_seconds"] <= 60
         assert options["capture_max_bytes"] >= 1000
-        assert credential.login == ("administrator" if self.admin else "observer")
+        assert credential.login == self.login
         return self
 
     def __enter__(self):
@@ -116,6 +117,32 @@ def public(tmp_path, monkeypatch):
         return context if raw else TargetAuth.decode("device-a", context)
 
     return enroll
+
+
+@pytest.mark.parametrize("build", ["FEGNS3.9.3.1.0.GA", "FEGNS3.9.3.1.0.PATCH"])
+def test_ssh_read_warns_using_the_fabric_engine_software_capture(public, monkeypatch, build):
+    context = public("ssh_read", queries=["version"], platform=PLATFORM, query="version", raw=True)
+    wire = Wire()
+    original = "FEGNS3.9.3.1.0.GA"
+    wire.evidence[fabric_engine.SOFTWARE] = wire.evidence[fabric_engine.SOFTWARE].replace(original, build)
+
+    def open_session(device, credential, **options):
+        # A named Core target would add another observation before Helper uses the inventory alias.
+        assert getattr(device, "name", None) is None
+        return wire(device, credential, **options)
+
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", open_session)
+
+    result = server.ssh_read("device-a", PLATFORM, "version", auth_context=context)
+    assert result["status"] == "ok"
+    assert wire.commands == [fabric_engine.SYS_INFO, fabric_engine.SOFTWARE]
+    if build == original:
+        assert "warnings" not in result
+    else:
+        [warning] = result["warnings"]
+        assert (warning["target"], warning["code"], warning["device_version"]) == (
+            "device-a", "firmware_untested", build,
+        )
 
 
 def test_catalogue_templates_have_measured_evidence():
@@ -700,6 +727,20 @@ def test_read_only_closed_under_enhanced_security_mode(public, monkeypatch):
     assert VM["lldp_neighbors"]["command"] not in wire.commands
 
 
+def test_unverifiable_local_login_does_not_send_the_account_or_lldp_query(public, monkeypatch):
+    auth = public("switch_read", queries=["lldp_neighbors"], table="lldp_neighbor")
+    auth = replace(auth, login="observer-with-external-role")
+    wire = Wire(login=auth.login)
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
+
+    answer = engine.switch_read(auth, "lldp_neighbor")
+
+    assert answer["status"] == "incomplete"
+    assert answer["records"] == [] and answer["capabilities"]["role"] is None
+    assert "account_role_unverified" in answer["warnings"]
+    assert wire.commands == [fabric_engine.SYS_INFO, "enable", fabric_engine.BOOT_FLAGS, fabric_engine.SOFTWARE]
+
+
 @pytest.mark.parametrize(("capture", "table", "arguments", "field", "expected"), (
     ("ip_interfaces_vrf", "ip_interface", {"vrf": "MgmtRouter"}, "ip", "192.0.2.60"),
     ("vlan_summary", "vlan", {}, "backbone", True),
@@ -962,11 +1003,12 @@ def test_documentation_derived_hardware_rows(public, monkeypatch, table, argumen
 
 
 def test_version_read_survives_optional_source_timeout(public, monkeypatch):
-    auth = public("ssh_read", queries=["version"], platform=PLATFORM, query="version")
+    context = public("ssh_read", queries=["version"], platform=PLATFORM, query="version", raw=True)
     wire = Wire(output={fabric_engine.SOFTWARE: session.SessionError("opaque timeout", code="idle_timeout")})
     monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
-    result = engine.ssh_read(auth, PLATFORM, "version", None, 0, 1000)
+    result = server.ssh_read("device-a", PLATFORM, "version", auth_context=context)
     assert result["status"] == "incomplete"
+    assert "warnings" not in result
     assert result["normalized"]["identity"]["model"] == "5520-24T"
     assert result["normalized"]["sources"][-1]["status"] == "timeout"
 

@@ -162,6 +162,7 @@ class AuditorImports(unittest.TestCase):
             ("intent-versioned", "juniper-junos", {"version": 1, "platform": "juniper-junos",
                                                    "audit_intent": intent}, None),
             ("intent-ios", "cisco-ios", {"audit_intent": intent}, None),
+            ("intent-linux", "linux", {"audit_intent": intent}, None),
             ("intent-adc", "fortiadc", {"audit_intent": intent}, None),
             ("combined", "exos", {**exos_policy, "audit_intent": intent}, exos_policy),
             ("adc-expiry", "fortiadc", {**adc_policy, "audit_intent": intent}, adc_policy),

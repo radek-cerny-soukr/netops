@@ -1,0 +1,33 @@
+[
+  {
+    "name": "lo",
+    "addr_method": "loopback",
+    "addr_family": "inet",
+    "auto": true,
+    "config": {}
+  },
+  {
+    "name": "eth1",
+    "addr_method": "static",
+    "addr_family": "inet",
+    "auto": true,
+    "config": {
+      "address": "192.0.2.10/24"
+    }
+  },
+  {
+    "name": "eth1",
+    "auto": true,
+    "config": {
+      "address": "192.0.2.20/24"
+    }
+  },
+  {
+    "name": "eth1.42",
+    "auto": true,
+    "config": {
+      "vlan-raw-device": "eth1",
+      "vlan-id": "42"
+    }
+  }
+]

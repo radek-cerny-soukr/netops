@@ -1,0 +1,84 @@
+from pathlib import Path
+
+import pytest
+
+from netops_core import firmware_warnings as warnings, tested
+
+
+FIXTURES = Path(__file__).resolve().parents[2] / "netops-admin/tests/fixtures"
+IDENTITIES = {
+    "fortios": "fortios_admin_trusthost/7.6.8/version.txt",
+    "fortiadc": "fortiadc_767_0676/get_system_status.txt",
+    "ruckus_unleashed": "ruckus_wireless_wlans/show_sysinfo.out",
+    "exos": "exos_maintenance/x440__show-version.out",
+    "cisco_ios": "ios_c45/iosv/show-version.txt",
+    "cisco_xe": "ios_c45/iolxe/show-version.txt",
+    "cisco_nxos": "nxos_9_3_12/show-version.txt",
+    "arista_eos": "eos_4_36_1F/show-version.txt",
+    "juniper_junos": "junos_26_2R1_7/show-version-match__hostname-model-junos.txt",
+    "juniper_junos_els": "junos_26_2R1_7/show-version-match__hostname-model-junos.txt",
+}
+
+
+@pytest.mark.parametrize("platform", warnings._IDENTITY_COMMANDS)
+def test_every_identity_command_can_be_observed(platform):
+    output = (FIXTURES / IDENTITIES[platform]).read_bytes()
+    for command in sorted(warnings._IDENTITY_COMMANDS[platform]):
+        with warnings.firmware_result() as finish:
+            warnings.observe_cli("device", platform, command, 0, output)
+            assert "warnings" not in finish({}), command
+
+
+@pytest.mark.parametrize(("platform", "command", "version_prefix"), [
+    ("fortios", "get system status", "Version:"),
+    ("cisco_nxos", "show version", "NXOS: version"),
+])
+def test_identity_without_a_version_warns(platform, command, version_prefix):
+    capture = (FIXTURES / IDENTITIES[platform]).read_text()
+    lines = capture.splitlines(keepends=True)
+    assert sum(line.lstrip().startswith(version_prefix) for line in lines) == 1
+    output = "".join(line for line in lines if not line.lstrip().startswith(version_prefix))
+
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", platform, command, 0, output)
+        [warning] = finish({})["warnings"]
+
+    assert (warning["code"], warning["platform"], warning["device_version"]) == (
+        "firmware_version_unknown", platform, None,
+    )
+
+
+def test_nxos_warning_retains_an_untested_version_without_a_model():
+    capture = (FIXTURES / IDENTITIES["cisco_nxos"]).read_text()
+    output = "".join(line for line in capture.splitlines(keepends=True)
+                     if not line.lstrip().startswith("cisco Nexus"))
+    assert output != capture and "9.3(12)" in output
+    output = output.replace("9.3(12)", "99.3(12)")
+
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", "cisco_nxos", "show version", 0, output)
+        [warning] = finish({})["warnings"]
+
+    assert (warning["code"], warning["device_version"], warning["model"]) == (
+        "firmware_untested", "99.3(12)", None,
+    )
+
+
+def test_unknown_platform_produces_no_warning():
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", "unregistered-platform", "show version", 0, "")
+        assert finish({}) == {}
+
+
+@pytest.mark.parametrize("platform", ["juniper_junos", "juniper_junos_els"])
+@pytest.mark.parametrize("registered", [False, True])
+def test_junos_identity_without_a_version_record(monkeypatch, platform, registered):
+    output = (FIXTURES / IDENTITIES[platform]).read_bytes()
+    monkeypatch.delitem(warnings._VERSION_RECORDS, platform)
+    if not registered:
+        monkeypatch.delitem(tested.VERIFIED_FIRMWARE, platform)
+
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", platform, "show version | no-more", 0, output)
+        codes = [warning["code"] for warning in finish({}).get("warnings", ())]
+    assert codes == (["firmware_version_unknown"] if registered else [])

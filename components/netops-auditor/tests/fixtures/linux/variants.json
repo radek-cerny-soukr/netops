@@ -1,0 +1,847 @@
+{
+ "mgmt.ssh-root-login": {
+  "positive": {
+   "sshd": {
+    "replace": [
+     [
+      "permitrootlogin no",
+      "permitrootlogin yes"
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "sshd": {
+    "replace": [
+     [
+      "permitrootlogin no",
+      "permitrootlogin some-future-value"
+     ]
+    ]
+   }
+  }
+ },
+ "mgmt.ssh-password-auth": {
+  "positive": {
+   "sshd": {
+    "replace": [
+     [
+      "passwordauthentication no",
+      "passwordauthentication yes"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "sshd": {
+    "replace": [
+     [
+      "kbdinteractiveauthentication no",
+      "kbdinteractiveauthentication yes"
+     ],
+     [
+      "usepam yes",
+      "usepam no"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "sshd": {
+    "replace": [
+     [
+      "passwordauthentication no\n",
+      ""
+     ]
+    ]
+   }
+  }
+ },
+ "mgmt.ssh-weak-crypto": {
+  "positive": {
+   "sshd": {
+    "replace": [
+     [
+      "ciphers aes128-ctr",
+      "ciphers aes128-cbc,aes128-ctr"
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "sshd": {
+    "replace": [
+     [
+      "macs hmac-sha2-256,hmac-sha2-512\n",
+      ""
+     ]
+    ]
+   }
+  }
+ },
+ "mgmt.ssh-client-alive": {
+  "positive": {
+   "sshd": {
+    "replace": [
+     [
+      "clientaliveinterval 300",
+      "clientaliveinterval 0"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "sshd": {
+    "replace": [
+     [
+      "clientaliveinterval 300",
+      "clientaliveinterval 200"
+     ],
+     [
+      "clientalivecountmax 2",
+      "clientalivecountmax 3"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "sshd": {
+    "replace": [
+     [
+      "clientalivecountmax 2\n",
+      ""
+     ]
+    ]
+   }
+  }
+ },
+ "mgmt.ssh-max-auth-tries": {
+  "positive": {
+   "sshd": {
+    "replace": [
+     [
+      "maxauthtries 4",
+      "maxauthtries 6"
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "sshd": {
+    "replace": [
+     [
+      "maxauthtries 4\n",
+      ""
+     ]
+    ]
+   }
+  }
+ },
+ "mgmt.ssh-listen-scope": {
+  "intent": {
+   "management_prefixes": [
+    "192.0.2.0/24",
+    "2001:db8::/32"
+   ]
+  },
+  "positive": {
+   "nft": {
+    "replace": [
+     [
+      "ip saddr @admin_v4 tcp dport 22 accept",
+      "tcp dport 22 accept"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "sshd": {
+    "replace": [
+     [
+      "listenaddress 0.0.0.0:22\nlistenaddress [::]:22\n",
+      "listenaddress 192.0.2.10:22\n"
+     ]
+    ]
+   },
+   "nft": {
+    "rc": 0,
+    "stderr": "none",
+    "text": ""
+   }
+  },
+  "not-evaluated": {
+   "nft": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "aaa.uid0": {
+  "positive": {
+   "passwd": {
+    "replace": [
+     [
+      "daemon:x:1:1",
+      "toor:x:0:0::/root:/bin/bash\ndaemon:x:1:1"
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "passwd": null
+  }
+ },
+ "aaa.empty-password": {
+  "positive": {
+   "passwd-status": {
+    "replace": [
+     [
+      "operator1 P ",
+      "operator1 NP "
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "passwd-status": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "aaa.baseline-drift": {
+  "intent": {
+   "account_baseline": {
+    "login_accounts": [
+     "root",
+     "operator1",
+     "netops-audit"
+    ],
+    "sudo_accounts": [
+     "operator1"
+    ]
+   }
+  },
+  "positive": {
+   "passwd": {
+    "replace": [
+     [
+      "netops-audit:x:1001",
+      "intruder:x:1002:1002::/home/intruder:/bin/bash\nnetops-audit:x:1001"
+     ]
+    ]
+   },
+   "group": {
+    "replace": [
+     [
+      "sudo:x:27:operator1",
+      "sudo:x:27:operator1,intruder"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "passwd": {
+    "replace": [
+     [
+      "netops-audit:x:1001",
+      "backup:x:34:34:backup:/var/backups:/usr/sbin/nologin\nnetops-audit:x:1001"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "group": null
+  }
+ },
+ "aaa.sudo-nopasswd-all": {
+  "intent": {
+   "sudo_nopasswd_accounts": [
+    "netops-admin"
+   ]
+  },
+  "positive": {
+   "sudoers": {
+    "replace": [
+     [
+      "%sudo ALL",
+      "operator1 ALL = (ALL) NOPASSWD: ALL\n%sudo ALL"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "sudoers": {
+    "replace": [
+     [
+      "%sudo ALL",
+      "netops-admin ALL = (ALL) NOPASSWD: ALL\n%sudo ALL"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "sudoers": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "aaa.sudo-unsafe-dropin": {
+  "positive": {
+   "sudoers-files": {
+    "replace": [
+     [
+      "   131077",
+      "   131078      4 -rw-rw-rw-   1 root     root           40 Nov  2  2026 /etc/sudoers.d/extra\n   131077"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "sudoers-files": {
+    "replace": [
+     [
+      "   131077",
+      "   131078      4 -rw-rw-rw-   1 operator1 operator1      40 Nov  2  2026 /etc/sudoers.d/extra.dpkg-old\n   131077"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "sudoers-files": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "time.no-ntp-source": {
+  "positive": {
+   "timesync": {
+    "replace": [
+     [
+      "SystemNTPServers=192.0.2.123",
+      "SystemNTPServers="
+     ],
+     [
+      "FallbackNTPServers=ntp.example.org",
+      "FallbackNTPServers="
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "running": {
+    "replace": [
+     [
+      "systemd-timesyncd.service   loaded active running Network Time Synchronization\n",
+      "chrony.service              loaded active running chrony, an NTP client/server\n"
+     ]
+    ]
+   },
+   "chrony": {
+    "rc": 0,
+    "stderr": "none",
+    "text": "MS Name/IP address         Stratum Poll Reach LastRx Last sample\n===============================================================================\n^* 192.0.2.123                   2   6   377    12   +23us[  +45us] +/-   10ms\n"
+   }
+  },
+  "not-evaluated": {
+   "running": {
+    "replace": [
+     [
+      "systemd-timesyncd.service   loaded active running Network Time Synchronization\n",
+      "ntpsec.service              loaded active running Network Time Service\n"
+     ]
+    ]
+   }
+  }
+ },
+ "time.not-synchronized": {
+  "positive": {
+   "timedatectl": {
+    "replace": [
+     [
+      "NTPSynchronized=yes",
+      "NTPSynchronized=no"
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "timedatectl": {
+    "rc": 1,
+    "stderr": "other",
+    "text": ""
+   }
+  }
+ },
+ "time.unexpected-server": {
+  "intent": {
+   "ntp_servers": [
+    "192.0.2.123"
+   ]
+  },
+  "positive": {
+   "timesync": {
+    "replace": [
+     [
+      "SystemNTPServers=192.0.2.123",
+      "SystemNTPServers=192.0.2.123 198.51.100.9"
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "timesync": {
+    "rc": 1,
+    "stderr": "other",
+    "text": ""
+   }
+  }
+ },
+ "logging.no-remote": {
+  "positive": {
+   "rsyslog": {
+    "replace": [
+     [
+      "/etc/rsyslog.d/60-remote.conf:",
+      "/etc/rsyslog.d/60-remote.conf.disabled:"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "rsyslog": {
+    "replace": [
+     [
+      "*.* @@192.0.2.50:514",
+      "action(type=\"omfwd\" target=\"192.0.2.50\" port=\"514\" protocol=\"tcp\")"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "running": {
+    "replace": [
+     [
+      "rsyslog.service             loaded active running System Logging Service\n",
+      "syslog-ng.service           loaded active running System Logger Daemon\n"
+     ]
+    ]
+   }
+  }
+ },
+ "logging.journald-volatile": {
+  "positive": {
+   "journald": {
+    "replace": [
+     [
+      "Storage=persistent",
+      "Storage=volatile"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "journald": {
+    "replace": [
+     [
+      "Storage=persistent\n",
+      ""
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "journald": {
+    "rc": 1,
+    "stderr": "other",
+    "text": ""
+   }
+  }
+ },
+ "l3.firewall-none": {
+  "positive": {
+   "nft": {
+    "rc": 0,
+    "stderr": "none",
+    "text": ""
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "nft": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "l3.input-accept-any": {
+  "positive": {
+   "nft": {
+    "replace": [
+     [
+      "hook input priority filter; policy drop;",
+      "hook input priority filter; policy accept;"
+     ],
+     [
+      "\t\tcounter packets 0 bytes 0 drop\n",
+      "\t\ttcp dport 23 drop\n"
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "nft": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "snmp.v1v2c-community": {
+  "positive": {
+   "running": {
+    "replace": [
+     [
+      "rsyslog.service             loaded active running System Logging Service\n",
+      "rsyslog.service             loaded active running System Logging Service\nsnmpd.service               loaded active running Simple Network Management Protocol (SNMP) Daemon.\n"
+     ]
+    ]
+   },
+   "snmpd": {
+    "rc": 0,
+    "stderr": "none",
+    "text": "agentAddress udp:161\nrocommunity public-example default\n"
+   }
+  },
+  "negative": {
+   "running": {
+    "replace": [
+     [
+      "rsyslog.service             loaded active running System Logging Service\n",
+      "rsyslog.service             loaded active running System Logging Service\nsnmpd.service               loaded active running Simple Network Management Protocol (SNMP) Daemon.\n"
+     ]
+    ]
+   },
+   "snmpd": {
+    "rc": 0,
+    "stderr": "none",
+    "text": "agentAddress udp:161\ncreateUser monitor SHA \"auth-pass-example\" AES \"priv-pass-example\"\nrouser monitor priv\n"
+   }
+  },
+  "not-evaluated": {
+   "running": {
+    "replace": [
+     [
+      "rsyslog.service             loaded active running System Logging Service\n",
+      "rsyslog.service             loaded active running System Logging Service\nsnmpd.service               loaded active running Simple Network Management Protocol (SNMP) Daemon.\n"
+     ]
+    ]
+   },
+   "snmpd": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "snmp.rw-access": {
+  "positive": {
+   "running": {
+    "replace": [
+     [
+      "rsyslog.service             loaded active running System Logging Service\n",
+      "rsyslog.service             loaded active running System Logging Service\nsnmpd.service               loaded active running Simple Network Management Protocol (SNMP) Daemon.\n"
+     ]
+    ]
+   },
+   "snmpd": {
+    "rc": 0,
+    "stderr": "none",
+    "text": "agentAddress udp:161\nrwcommunity private-example default\n"
+   }
+  },
+  "negative": {
+   "running": {
+    "replace": [
+     [
+      "rsyslog.service             loaded active running System Logging Service\n",
+      "rsyslog.service             loaded active running System Logging Service\nsnmpd.service               loaded active running Simple Network Management Protocol (SNMP) Daemon.\n"
+     ]
+    ]
+   },
+   "snmpd": {
+    "rc": 0,
+    "stderr": "none",
+    "text": "agentAddress udp:161\nrocommunity public-example default\n"
+   }
+  },
+  "not-evaluated": {
+   "running": {
+    "replace": [
+     [
+      "rsyslog.service             loaded active running System Logging Service\n",
+      "rsyslog.service             loaded active running System Logging Service\nsnmpd.service               loaded active running Simple Network Management Protocol (SNMP) Daemon.\n"
+     ]
+    ]
+   },
+   "snmpd": {
+    "rc": 0,
+    "stderr": "none",
+    "text": "includeDir /etc/snmp/snmpd.conf.d\nrocommunity public-example default\n"
+   }
+  }
+ },
+ "services.unexpected-listener": {
+  "intent": {
+   "allowed_listeners": [
+    "tcp/22"
+   ]
+  },
+  "positive": {
+   "listeners": {
+    "replace": [
+     [
+      "tcp   LISTEN 0      4096         0.0.0.0:22",
+      "tcp   LISTEN 0      511          0.0.0.0:8080        0.0.0.0:*    users:((\"python3\",pid=900,fd=3))\ntcp   LISTEN 0      4096         0.0.0.0:22"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "listeners": {
+    "replace": [
+     [
+      "tcp   LISTEN 0      4096         0.0.0.0:22",
+      "tcp   LISTEN 0      511            [::1]:8080           [::]:*    users:((\"python3\",pid=900,fd=3))\ntcp   LISTEN 0      4096         0.0.0.0:22"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "listeners": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "services.cleartext": {
+  "positive": {
+   "listeners": {
+    "replace": [
+     [
+      "tcp   LISTEN 0      4096         0.0.0.0:22",
+      "tcp   LISTEN 0      64           0.0.0.0:23          0.0.0.0:*    users:((\"in.telnetd\",pid=910,fd=3))\ntcp   LISTEN 0      4096         0.0.0.0:22"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "listeners": {
+    "replace": [
+     [
+      "tcp   LISTEN 0      4096         0.0.0.0:22",
+      "tcp   LISTEN 0      25           0.0.0.0:514         0.0.0.0:*    users:((\"rsyslogd\",pid=892,fd=4))\ntcp   LISTEN 0      4096         0.0.0.0:22"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "listeners": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "l3.ip-forward": {
+  "positive": {
+   "sysctl": {
+    "replace": [
+     [
+      "net.ipv4.ip_forward = 0",
+      "net.ipv4.ip_forward = 1"
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "sysctl": {
+    "rc": 1,
+    "stderr": "other",
+    "text": ""
+   }
+  }
+ },
+ "l3.redirects": {
+  "positive": {
+   "sysctl": {
+    "replace": [
+     [
+      "net.ipv4.conf.all.accept_redirects = 0",
+      "net.ipv4.conf.all.accept_redirects = 1"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "sysctl": {
+    "replace": [
+     [
+      "net.ipv6.conf.all.accept_redirects = 0\nnet.ipv6.conf.default.accept_redirects = 0\n",
+      ""
+     ],
+     [
+      "net.ipv6.conf.all.accept_source_route = 0\nnet.ipv6.conf.default.accept_source_route = 0\n",
+      ""
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "sysctl": null
+  }
+ },
+ "l3.rp-filter": {
+  "positive": {
+   "sysctl": {
+    "replace": [
+     [
+      "net.ipv4.conf.all.rp_filter = 2",
+      "net.ipv4.conf.all.rp_filter = 0"
+     ]
+    ]
+   },
+   "rp-filter": {
+    "replace": [
+     [
+      "net.ipv4.conf.all.rp_filter = 2",
+      "net.ipv4.conf.all.rp_filter = 0"
+     ],
+     [
+      "net.ipv4.conf.eth0.rp_filter = 2",
+      "net.ipv4.conf.eth0.rp_filter = 0"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "sysctl": {
+    "replace": [
+     [
+      "net.ipv4.conf.all.rp_filter = 2",
+      "net.ipv4.conf.all.rp_filter = 0"
+     ]
+    ]
+   },
+   "rp-filter": {
+    "replace": [
+     [
+      "net.ipv4.conf.all.rp_filter = 2",
+      "net.ipv4.conf.all.rp_filter = 0"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "sysctl": {
+    "replace": [
+     [
+      "net.ipv4.conf.all.rp_filter = 2",
+      "net.ipv4.conf.all.rp_filter = 0"
+     ]
+    ]
+   },
+   "rp-filter": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ },
+ "services.security-updates": {
+  "positive": {
+   "apt-upgradable": {
+    "replace": [
+     [
+      "Listing...\n",
+      "Listing...\nopenssl/noble-updates,noble-security 3.0.13-0ubuntu3.6 amd64 [upgradable from: 3.0.13-0ubuntu3.5]\n"
+     ]
+    ]
+   }
+  },
+  "negative": {
+   "apt-upgradable": {
+    "replace": [
+     [
+      "Listing...\n",
+      "Listing...\nvim/noble-updates 2:9.1.0016-1ubuntu7.9 amd64 [upgradable from: 2:9.1.0016-1ubuntu7.8]\n"
+     ]
+    ]
+   }
+  },
+  "not-evaluated": {
+   "apt-lists": {
+    "replace": [
+     [
+      "1796290800",
+      "1795603200"
+     ]
+    ]
+   }
+  }
+ },
+ "services.no-auto-updates": {
+  "positive": {
+   "apt-config": {
+    "replace": [
+     [
+      "Unattended-Upgrade \"1\"",
+      "Unattended-Upgrade \"0\""
+     ]
+    ]
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "apt-config": {
+    "rc": 1,
+    "stderr": "other",
+    "text": ""
+   }
+  }
+ },
+ "services.reboot-required": {
+  "positive": {
+   "reboot-required": {
+    "rc": 0,
+    "stderr": "none",
+    "text": "/var/run/reboot-required\n"
+   }
+  },
+  "negative": {},
+  "not-evaluated": {
+   "reboot-required": {
+    "rc": 1,
+    "stderr": "denied",
+    "text": ""
+   }
+  }
+ }
+}

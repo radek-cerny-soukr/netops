@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from netops_auditor import cli, collect, fortios_audit
+from netops_core.firmware_warnings import firmware_result
 from netops_core.session import fortinet_session
 from test_channel_events_on_failure import (
     CONSOLE, DEVICE, DUMP, HOST, IDENTITY, KEY_BLOB, KEY_PIN, LOGIN, PREFLIGHT, SHOW, STATUS, TENANT, Credential,
@@ -26,6 +27,7 @@ from test_channel_events_on_failure import (
 ROUTES = Path(__file__).resolve().parents[2] / (
     "netops-admin/tests/fixtures/fortios_7_6_8_net/show-router-static__baseline.txt"
 )
+CONFIG = ROUTES.parents[1] / "interface-addressing" / "fg60f-global.conf"
 READBACKS = Path(__file__).parent / "fixtures" / "fortios-taxonomy"
 LDAP_COMMAND = "show full-configuration user ldap"
 PUBLIC_KEY = "ssh-ed25519 " + KEY_BLOB
@@ -154,6 +156,40 @@ def test_collect_starts_one_ssh_and_no_scan(tmp_path, monkeypatch, capsys, stand
     assert log.read_text().splitlines() == ["ssh", *[
         "command: " + step.command for step in fortios_audit.SSH_STEPS
     ]]
+
+
+def test_ssh_report_observes_the_first_firmware_header_after_a_preamble(tmp_path, monkeypatch, capsys):
+    header = CONFIG.read_bytes().splitlines()[0]
+    snapshot = b"#\n" + header.replace(b"7.6.8", b"7.6.9") + b"\n" + header + b"\n" + DUMP.encode()
+    _fake_client(tmp_path, monkeypatch, CONSOLE, snapshot)
+
+    code, _ = _cli_collect(tmp_path, host_key=PUBLIC_KEY)
+    assert code == cli.EXIT_OK
+    [warning] = json.loads(capsys.readouterr().out)["warnings"]
+    assert (warning["target"], warning["code"], warning["device_version"]) == (
+        DEVICE, "firmware_untested", "7.6.9 build3744",
+    )
+
+
+def test_single_step_fortios_ssh_collection_observes_the_snapshot(tmp_path, monkeypatch):
+    header = CONFIG.read_bytes().splitlines()[0]
+    snapshot = b"#\n" + header.replace(b"7.6.8", b"7.6.9") + b"\n" + DUMP.encode()
+    log = _fake_client(tmp_path, monkeypatch, CONSOLE, snapshot)
+    implementation = SimpleNamespace(
+        SSH_STEPS=(collect.SSHStep("show", snapshot=True, prompt=True),),
+        snapshot_metadata=fortios_audit.snapshot_metadata,
+    )
+    monkeypatch.setattr(collect.platforms, "optional_collector", lambda _: implementation)
+
+    with firmware_result() as finish:
+        taken, events = collect.collect_ssh(
+            DEVICE, collect.PLATFORM_FORTIOS, HOST, 22, Credential(), KEY_PIN, host_key=PUBLIC_KEY,
+        )
+        [warning] = finish({})["warnings"]
+    assert taken.text.encode() == snapshot
+    assert [event.request for event in events] == [SHOW]
+    assert log.read_text().splitlines() == ["ssh", "command: show"]
+    assert (warning["code"], warning["device_version"]) == ("firmware_untested", "7.6.9 build3744")
 
 
 def test_missing_inventory_key_is_refused_before_starting_a_client(tmp_path, monkeypatch, capsys):

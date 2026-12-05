@@ -704,7 +704,7 @@ def test_device_access_gives_junos_reads_and_commit_lines_longer_limits(monkeypa
     from netops_admin import access
 
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
-    handle.device = SimpleNamespace(legacy_ssh=None, address="192.0.2.56", port=22, platform="junos")
+    handle.device = SimpleNamespace(name="fixture", legacy_ssh=None, address="192.0.2.56", port=22, platform="junos")
     handle._host_key_lines, handle.credential, timeouts = {"192.0.2.56": "192.0.2.56 ssh-ed25519 AAAA"}, object(), []
 
     def run_command(*_arguments, timeout_seconds, **_options):

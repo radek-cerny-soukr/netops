@@ -574,7 +574,7 @@ def test_nxos_upgrade_plan_checks_every_reported_module(nxos_upgrade):
 ])
 def test_nxos_upgrade_plan_rejects_failed_impact_ssh_read(monkeypatch, nxos_upgrade, failure, readback, reason, message):
     req, reads, impact_command, _, _ = nxos_upgrade
-    device = SimpleNamespace(platform="nxos", address="192.0.2.55", port=22, legacy_ssh=None)
+    device = SimpleNamespace(name="fixture", platform="nxos", address="192.0.2.55", port=22, legacy_ssh=None)
     access = DeviceAccess.__new__(DeviceAccess)
     access.device = device
     access.credential = object()

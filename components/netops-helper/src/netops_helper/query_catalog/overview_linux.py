@@ -14,7 +14,7 @@ QUERIES = {
     ),
     "overview_link_statistics": Query(
         "ip -s -d -j link show", NO_SLOTS,
-        "Show interface flags, link state, link kind and cumulative counters as JSON.",
+        "Show interface flags, link state, link kind, bond mode and membership, and cumulative counters as JSON.",
         high_volume=True,
     ),
 }

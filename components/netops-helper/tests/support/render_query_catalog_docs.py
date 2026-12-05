@@ -31,6 +31,7 @@ PROFILE_ORDER = (
     "juniper_junos",
     "juniper_junos_els",
     "ruckus_unleashed",
+    "ruckus_zoneflex",
     "fortiadc",
 )
 COMMUNITY_HOST = "community.fortinet.com"
@@ -43,6 +44,7 @@ OFFICIAL_HOSTS = {
     "www.arista.com",
     "labguides.testdrive.arista.com",
     "www.juniper.net",
+    "support.ruckuswireless.com",
 }
 SOURCE_ID_RE = re.compile(r"[A-Z][A-Z0-9-]{2,63}\Z")
 VERIFIED_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")

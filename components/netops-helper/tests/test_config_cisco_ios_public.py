@@ -1,7 +1,7 @@
 """verification: the public config_read path for the Cisco IOS profile.
 
 ``cisco_ios`` / IOSv ``15.9(3)M12`` ``fc1`` / ``VIOS-ADVENTERPRISEK9-M`` is the tested identity
-(``config_cisco_ios_adapter``); since STARTUP another identity is read too, with ``firmware_support`` and a warning.  The positive reads run through the real root
+(``config_cisco_ios_adapter``); since STARTUP another identity is read too, with ``firmware_support`` and a connection warning if its firmware is unverified.  The positive reads run through the real root
 ``netops.worker.HelperBridge.call`` -> ``Proxy.request`` -> FastMCP ``server.config_read``
 (``_paged_auth``) -> ``TargetAuth.decode`` -> ``engine.config_read`` -> ``read_from_device`` ->
 ``_exec_read`` -> the real ``config_cisco_ios.StreamRedactor`` / ``configuration.store`` / page ->
@@ -493,14 +493,14 @@ def test_engine_refuses_options_access_and_platform_before_ssh(env):
 
 # ------------------------------------------------------------ identity gates the configuration command
 
-@pytest.mark.parametrize('version, firmware, shown', [
+@pytest.mark.parametrize('version, firmware, shown, warning', [
     (VERSION_L2, {'model': 'IOSv', 'version': '15.2(20200924:215240)', 'build': None},
-     '15.2(20200924:215240) (vios_l2-ADVENTERPRISEK9-M)'),
+     '15.2(20200924:215240) (vios_l2-ADVENTERPRISEK9-M)', False),
     (VERSION.replace('15.9(3)M12', '15.9(3)M11'), {'model': 'IOSv', 'version': '15.9(3)M11', 'build': 'fc1'},
-     '15.9(3)M11 fc1 (VIOS-ADVENTERPRISEK9-M)'),
+     '15.9(3)M11 fc1 (VIOS-ADVENTERPRISEK9-M)', True),
 ], ids=['real-iosvl2', 'derived-other-release'])
-def test_untested_identity_is_read_without_a_warning_through_the_public_chain(env, version, firmware, shown):
-    """STARTUP: an untested identity is read through worker, proxy and engine; same redaction, plus a warning."""
+def test_connection_and_config_read_have_independent_firmware_evidence(env, version, firmware, shown, warning):
+    """IOSvL2 has live evidence for other reads. A derived unknown release has no evidence."""
     wire = _rewire(env, Wire(version=version))
     first = _page(_call(env, 'config_read', _b(limit=200)))
     assert wire.commands() == ['show version', 'show running-config']
@@ -509,7 +509,16 @@ def test_untested_identity_is_read_without_a_warning_through_the_public_chain(en
     assert first['firmware_support'] == {
         'status': 'untested', 'platform': 'Cisco IOS', 'device_version': shown, 'model': 'IOSv',
         'tested_versions': ['IOSv 15.9(3)M12 fc1 (VIOS-ADVENTERPRISEK9-M)'], 'message': message}
-    assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
+    if warning:
+        assert first['warnings'] == [{
+            'code': 'firmware_untested', 'target': 'router-b', 'platform': 'cisco_ios',
+            'model': 'IOSv', 'device_version': firmware['version'],
+            'verified_versions': ['15.9(3)M12', '15.2(20200924:215240)'],
+            'message': f"Untested firmware on router-b (cisco_ios {firmware['version']}). See docs/verified-support.md.",
+            'docs': 'docs/verified-support.md',
+        }]
+    else:
+        assert 'warnings' not in first
     # The same consumer, profile and redaction as on the tested identity: nothing more is shown.
     assert first['redaction_profile'] == adapter.PROFILE
     assert {key: first[key] for key in summary(B_SECRET)} == summary(B_SECRET)
@@ -517,8 +526,9 @@ def test_untested_identity_is_read_without_a_warning_through_the_public_chain(en
     pages, text = _pages(env, first, _b(), 200)
     assert text == expected(B_SECRET) and len(wire.calls) == 2
     for page in pages:
-        assert page['firmware_support'] == first['firmware_support'] and page.get('warnings') == first.get('warnings')
+        assert page['firmware_support'] == first['firmware_support']
         _assert_clean(page)
+    assert all('warnings' not in page for page in pages[1:])
 
 
 @pytest.mark.parametrize('version, message', [
@@ -544,6 +554,59 @@ def test_refused_identity_read_never_runs_the_config_command(env):
     with pytest.raises(ValueError, match='device-refused during identity read'):
         _read(auth)
     assert wire.commands() == ['show version'] and not configuration._SNAPSHOTS
+
+
+def test_standalone_refusal_with_a_firmware_observation_raises_tool_error(env):
+    from fastmcp.exceptions import ToolError
+
+    wire = _rewire(env, Wire(version=""))
+    request = {'jsonrpc': '2.0', 'id': 'standalone', 'method': 'tools/call',
+               'params': {'name': 'config_read', 'arguments': _b()}}
+    forwarded = env['bridge'].proxy.request(json.dumps(request).encode())
+    arguments = json.loads(forwarded)['params']['arguments']
+    with pytest.raises(ToolError, match='identity-unverifiable'):
+        server.config_read(**arguments)
+    assert wire.commands() == ['show version']
+
+
+def test_tcp_probe_does_not_observe_enrolled_firmware(env, monkeypatch):
+    from contextlib import nullcontext
+
+    def connect(peer, *, timeout):
+        assert peer == (ADDRESS['router-b'], 443) and timeout == 5
+        return nullcontext()
+
+    monkeypatch.setattr(engine.socket, 'create_connection', connect)
+    reply = _call(env, 'tcp_probe', {'target': 'router-b', 'port': 443})
+    assert not reply['isError'], reply
+    result = reply['structuredContent']
+    assert result['ok'] and 'warnings' not in result
+
+
+def test_read_without_identity_does_not_warn(env, monkeypatch):
+    from netops_core.firmware_warnings import firmware_result
+
+    auth = _engine_auth(env)
+    # Replay the captured configuration independently of the identity command.
+    def transport(_host, _port, _login, _credential, _pin, command, **options):
+        assert command == 'show running-config'
+        return core_ssh.Result(0, CONFIG.encode(), '', '', '')
+
+    monkeypatch.setattr(engine.core_ssh, 'run_command', transport)
+    with firmware_result() as finish:
+        rc, output = engine.read_from_device(auth, 'cisco_ios', 'show running-config')
+        assert rc == 0 and 'interface ' in output
+        assert finish({}) == {}
+
+
+def test_public_identity_refusal_keeps_the_firmware_warning(env):
+    wire = _rewire(env, Wire(version=""))
+    result = _call(env, "config_read", _b())
+    assert result["isError"] and wire.commands() == ["show version"]
+    [warning] = result["structuredContent"]["warnings"]
+    assert warning["code"] == "firmware_version_unknown" and warning["target"] == "router-b"
+    assert warning["device_version"] is None
+    assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
 
 
 # ------------------------------------------------------- damaged or incomplete capture stores nothing

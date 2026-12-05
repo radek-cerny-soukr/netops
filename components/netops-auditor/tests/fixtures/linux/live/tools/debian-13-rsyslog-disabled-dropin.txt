@@ -1,0 +1,17 @@
+/etc/rsyslog.conf:module(load="imuxsock") # provides support for local system logging
+/etc/rsyslog.conf:module(load="imklog")   # provides kernel logging support
+/etc/rsyslog.conf:$FileOwner root
+/etc/rsyslog.conf:$FileGroup adm
+/etc/rsyslog.conf:$FileCreateMode 0640
+/etc/rsyslog.conf:$DirCreateMode 0755
+/etc/rsyslog.conf:$Umask 0022
+/etc/rsyslog.conf:$WorkDirectory /var/spool/rsyslog
+/etc/rsyslog.conf:$IncludeConfig /etc/rsyslog.d/*.conf
+/etc/rsyslog.conf:auth,authpriv.*			/var/log/auth.log
+/etc/rsyslog.conf:cron.*				-/var/log/cron.log
+/etc/rsyslog.conf:kern.*				-/var/log/kern.log
+/etc/rsyslog.conf:mail.*				-/var/log/mail.log
+/etc/rsyslog.conf:user.*				-/var/log/user.log
+/etc/rsyslog.conf:*.emerg				:omusrmsg:*
+/etc/rsyslog.d/40-local.conf:local3.* /var/log/local3.log
+/etc/rsyslog.d/50-remote.conf.disabled:*.* @@192.0.2.50:514

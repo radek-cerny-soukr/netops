@@ -1,0 +1,13 @@
+auto lo
+iface lo inet loopback
+
+auto eth1
+iface eth1 inet static                                              [pass]
+	address 192.0.2.10/24                                       [pass]
+
+auto eth1
+iface eth1                                                          [pass]
+	address 192.0.2.20/24                                       [pass]
+
+auto eth1.42
+iface eth1.42

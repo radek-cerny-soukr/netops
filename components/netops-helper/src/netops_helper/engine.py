@@ -36,6 +36,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from icmplib import ping
+from netops_core import firmware_warnings
 from netops_core import hostkey as core_hostkey
 from netops_core import legacy_ssh as core_legacy_ssh
 from netops_core import platforms as core_platforms
@@ -149,6 +150,7 @@ _SSH_TRANSPORTS = {
     "juniper_junos": _TRANSPORT_EXEC,
     "juniper_junos_els": _TRANSPORT_EXEC,
     "ruckus_unleashed": _TRANSPORT_PTY,
+    "ruckus_zoneflex": _TRANSPORT_PTY,
     "fortiadc": _TRANSPORT_EXEC,
 }
 _PLATFORM_PREAMBLE: dict[str, tuple[str, ...]] = {}
@@ -771,6 +773,7 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
             result = _exec_command(auth, address, pinned_line, DeviceCredential(auth), command, platform, **options)
             if (platform == "fortinet" and _IDENTITY_PROBE.get() and command == _IDENTITY_COMMAND
                     and getattr(result, "refusal", None) == "device_cli_error"):
+                firmware_warnings.observe(auth.alias, platform)
                 raise _ProductIdentityError(platform, result.rc, "identity_refused")
     else:
         address, known_hosts_line = _read_endpoint(auth, platform)
@@ -1127,19 +1130,24 @@ def read_from_device(
     if attempt is not None:
         attempt[0] = True
     if prompt:
-        if normalized == "cisco_ios" and stdout_consumer is None:
-            return _ios_probe_prompt(auth, command)
-        if normalized == "cisco_xe" and stdout_consumer is None:
-            return _ios_probe_prompt(auth, command, platform=normalized)
-        if normalized not in ("fortiadc", "fortinet") or stdout_consumer is not None:
+        if normalized in ("cisco_ios", "cisco_xe") and stdout_consumer is None:
+            result = (_ios_probe_prompt(auth, command) if normalized == "cisco_ios"
+                      else _ios_probe_prompt(auth, command, platform=normalized))
+        elif normalized in ("fortiadc", "fortinet") and stdout_consumer is None:
+            result = _prompt_read(auth, normalized, command)
+        else:
             raise ValueError("prompt reads require a supported CLI catalogue query")
-        return _prompt_read(auth, normalized, command)
-    if normalized == "fabric_engine":
+    elif normalized == "fabric_engine":
         raise ValueError("Fabric Engine reads require an authorized catalogue query")
-    if _SSH_TRANSPORTS[normalized] == _TRANSPORT_PTY:
-        return _pty_read(auth, normalized, command)
-    options = {"stdout_consumer": stdout_consumer} if stdout_consumer is not None else {}
-    return _exec_read(auth, normalized, command, **options)
+    elif normalized == "ruckus_zoneflex":
+        raise ValueError("ZoneFlex reads require an authorized catalogue query")
+    elif _SSH_TRANSPORTS[normalized] == _TRANSPORT_PTY:
+        result = _pty_read(auth, normalized, command)
+    else:
+        options = {"stdout_consumer": stdout_consumer} if stdout_consumer is not None else {}
+        result = _exec_read(auth, normalized, command, **options)
+    firmware_warnings.observe_cli(auth.alias, normalized, command, *result)
+    return result
 
 
 _CISCO_AUTOCOMMAND_REFUSAL = re.compile(
@@ -3801,11 +3809,13 @@ def _typed_cause(error):
             return "timeout"
         if error.code in {"output_limit", "page_limit"}:
             return "output_limit"
+        if error.code == "credential_refused":
+            return "auth"
         if error.code == "auth":
             return _client_verdict(error) or "auth"
-        if error.code == "host_key":
+        if error.code in {"host_key", "host_key_mismatch"}:
             return "host_key_mismatch"
-        if error.code == "negotiation":
+        if error.code in {"negotiation", "ssh_negotiation"}:
             return "negotiation"
         if error.code == "disconnected":
             # Before the first prompt, Core can retain a fixed verdict from the separate client log.
@@ -3943,11 +3953,15 @@ def _adc_certificate_inventory(auth, platform, query, parameters, offset, max_by
         with client.login(auth.login, auth.secret) as session:
             info = session.read("platform/info", vdom="global")
             if not isinstance(info, dict) or not isinstance(info.get("firmwareVersion"), str):
+                firmware_warnings.observe(auth.alias, platform)
                 raise RequestError("product_identity")
             try:
                 identity, _ = config_fortiadc.verify_identity("Version: " + info["firmwareVersion"])
             except (ValueError, config_fortiadc.UnsupportedConfigurationFirmware):
+                firmware_warnings.observe(auth.alias, platform)
                 raise RequestError("product_identity") from None
+            model, release, build = identity
+            firmware_warnings.observe(auth.alias, platform, f"{release} build{build}", model)
             entries, missing = config_fortiadc.certificate_inventory(session, acme, datetime.now(timezone.utc))
             entries = sanitize_object(entries, (*auth.secrets, session.token, *session.cookies.values()))
         result.update(_config_firmware_fields(config_fortiadc, identity))
@@ -3989,13 +4003,16 @@ def _fabric_engine_capture(auth, query, command, parameters):
     rc = None
     failure = {}
     attempted = query
+    software_read = False
 
     def send(shell, name, acl, *, redact=True, parameters=None):
-        nonlocal attempted
+        nonlocal attempted, software_read
         attempted = name
         _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
         _charge_command()
         answer = shell.run(acl)
+        if acl == fabric_engine.SOFTWARE:
+            software_read = True
         output = answer.stdout.decode("utf-8", errors="replace").replace("\x07", "")
         state = fabric_engine_reads.read_state(answer, name, output, parameters or {})
         if redact:
@@ -4099,6 +4116,8 @@ def _fabric_engine_capture(auth, query, command, parameters):
         else:
             envelope["status"] = state
             failure = {"error_code": code} if state in {"incomplete", "permission_denied"} else _transport_failure(mapped, auth)
+    if software_read:
+        firmware_warnings.observe_fabric_engine(auth.alias, identity)
     if identity is not None:
         envelope["identity"] = {
             "hostname": None, "model": _redact_output(identity.model, auth), "serial_number": None,
@@ -4154,15 +4173,174 @@ def _fabric_engine_table(auth, table, query, command, parameters):
             "records": rows, "unparsed": unknown, **envelope, **failure}
 
 
+def _zoneflex_capture(auth, query, command):
+    from netops_core import ruckus_zoneflex, ruckus_zoneflex_ssh, tested
+    from . import zoneflex_reads
+    from .query_catalog import ruckus_zoneflex as queries
+
+    profile = ruckus_zoneflex.PLATFORM
+    sources, issues, chunks = [], [], []
+    firmware, identity = None, None
+    rows, attempted, capture_bytes = [], "login", 0
+    stopped = False
+
+    def evidence(cli, output, state, *, answer=None):
+        nonlocal capture_bytes, stopped
+        safe = _redact_output(output, auth)
+        chunk = f"{cli}\n{safe.rstrip()}\n"
+        capture_bytes += len(chunk.encode("utf-8"))
+        if capture_bytes > _SSH_CAPTURE_MAX_BYTES:
+            stopped = True
+            safe, state = "", "truncated"
+        else:
+            chunks.append(chunk)
+        source = normalization.source_record(query, safe, state)
+        source.update(command=cli, transport="pty")
+        if answer is not None:
+            source.update(started_at=answer.started_at, finished_at=answer.finished_at)
+        sources.append(source)
+        return safe
+
+    def read(cli):
+        nonlocal attempted, stopped
+        if stopped:
+            return None
+        attempted = cli
+        try:
+            _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
+            _charge_command()
+            answer = shell.run(cli)
+        except _TRANSPORT_EXCEPTIONS as exc:
+            state = _transport_status(exc)
+            evidence(cli, "", state)
+            sources[-1].update(_transport_failure(_transport_error_code(exc), auth))
+            stopped = True
+            return None
+
+        output = answer.stdout.decode("utf-8", "replace")
+        if answer.refusal == "not_applicable":
+            evidence(cli, output, "not_applicable", answer=answer)
+            return None
+        if answer.refusal:
+            state = normalization.output_status(output, rc=answer.rc)
+            evidence(cli, "", "permission_denied" if state == "permission_denied" else "unsupported", answer=answer)
+            return None
+        if not answer.complete or answer.rc or normalization.output_status(output) == "truncated":
+            evidence(cli, "", "truncated", answer=answer)
+            stopped = True
+            return None
+        if cli == queries.SNMP:
+            fields, unknown = zoneflex_reads.project_snmp(output)
+            evidence(cli, "".join(f"{key}: {value}\n" for key, value in fields.items()),
+                     "unparsed" if unknown else "ok", answer=answer)
+            return fields if not stopped else None
+        if not output.strip():
+            state = "empty" if cli.startswith("get station ") else "unparsed"
+        else:
+            state = "ok"
+        safe = evidence(cli, output, state, answer=answer)
+        return safe if not stopped else None
+
+    try:
+        auth.require_tcp_port(auth.port)
+        address = _resolve_target_ipv4(auth)[0]
+        device = SimpleNamespace(platform=profile, host_key_fingerprint=auth.host_key_fingerprint,
+                                 host_key=auth.host_key)
+        with _paced_connection(address, auth.port, profile):
+            timeout = _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
+            with ruckus_zoneflex_ssh.open_session(
+                device, DeviceCredential(auth), address=address, port=auth.port, login=auth.login,
+                connect_timeout_seconds=min(timeout, 20.0), timeout_seconds=timeout,
+                idle_timeout_seconds=min(timeout, 15.0), capture_max_bytes=_SSH_CAPTURE_MAX_BYTES,
+            ) as shell:
+                attempted = queries.VERSION
+                _charge_command()
+                found = shell.inspect_identity()
+                if found is None:
+                    firmware_warnings.observe(auth.alias, profile)
+                    evidence(queries.VERSION, "", "unparsed")
+                    issues.append("identity_unverified")
+                else:
+                    firmware_warnings.observe(auth.alias, profile, found.version, found.model)
+                    evidence(queries.VERSION, f"Ruckus {found.model}\nVersion: {found.version}\n", "ok")
+                    firmware = tested.support(profile, found.version, tested.RUCKUS_ZONEFLEX_CORE_BUILDS, model=found.model)
+                    if query == "system_info":
+                        identity = zoneflex_reads.system_info(found, read, issues)
+                        if identity["serial_number"] is not None:
+                            identity["serial_number"] = _redact_output(identity["serial_number"], auth)
+                if found is not None and query != "system_info":
+                    rows = zoneflex_reads.PARSERS[query](command, read, issues)
+                attempted = "logout"
+    except _TRANSPORT_EXCEPTIONS as exc:
+        evidence(attempted, "", _transport_status(exc))
+        sources[-1].update(_transport_failure(_transport_error_code(exc), auth))
+
+    # A parser may have usable rows even when one supporting source failed.
+    for source in sources:
+        if source["command"] in issues and source["status"] == "ok":
+            source["status"] = "unparsed"
+    failure = next((source for source in sources if source["status"] not in {"ok", "empty", "not_applicable"}), None)
+    if failure is not None:
+        status = "incomplete" if rows or identity else failure["status"]
+    elif issues or (identity is not None and identity["serial_number"] is None):
+        status = "incomplete"
+    else:
+        status = "empty" if query == "clients" and not rows else "ok"
+    envelope = normalization.response_envelope(
+        profile, status, sources, identity=identity, identity_coverage=query == "system_info",
+        warnings=list(dict.fromkeys(issues)),
+    )
+    if query != "system_info":
+        envelope.update(table=zoneflex_reads.TABLES[query], records=rows)
+        envelope["coverage"]["complete"] = status in {"ok", "empty"}
+    if firmware is not None:
+        envelope["firmware_support"] = firmware
+    errors = {key: failure[key] for key in ("error_code", "error") if failure is not None and key in failure}
+    return "".join(chunks), envelope, errors
+
+
+def _zoneflex_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256):
+    profile, command, key = _ssh_read_state(auth, "ruckus_zoneflex", query, parameters)
+    offset, max_bytes = _validate_pagination(offset, max_bytes)
+    if offset:
+        if not _named_snapshot(content_sha256):
+            raise _pagination_refused(_SSH_SNAPSHOT_UNNAMED)
+        key = (*key, content_sha256)
+        cached = _load_continuation(key, auth)
+        with _SSH_CACHE_LOCK:
+            capture = _SSH_PAGE_CACHE.get(key)
+        if cached is None or capture is None:
+            raise _pagination_refused(_SSH_SNAPSHOT_EXPIRED)
+        _, text = cached
+        envelope, errors = capture[4], capture[6] or {}
+    else:
+        text, envelope, errors = _zoneflex_capture(auth, query, command)
+
+    page = _page_text(text, offset, max_bytes, whole_lines=True)
+    status = envelope["status"]
+    ok = status in {"ok", "empty", "not_applicable"}
+    rc = 0 if ok else 1
+    if ok and page["next_offset"] is not None and not offset:
+        _store_cached_ssh_output((*key, page["content_sha256"]), rc, text, auth.redaction_secrets,
+                                 normalized=envelope, labels=errors)
+    page["complete"] = page["complete"] and envelope["coverage"]["complete"]
+    return {"ok": ok, "target": auth.alias, "platform": profile, "query": query, "rc": rc,
+            "transport": "pty", "device_output_trust": "untrusted", "status": status, "normalized": envelope,
+            "pagination_source": "cached" if offset else "fresh", **page, **errors}
+
+
 @_audit_device_call
 def ssh_read(
     auth: TargetAuth, platform: str, query: str, parameters: dict[str, str] | None,
     offset: int, max_bytes: int, content_sha256: str | None = None,
 ) -> dict[str, Any]:
     from .read_policy import is_private_table_query
-    if normalize_platform(platform) == "fabric_engine":
+    profile = normalize_platform(platform)
+    if profile in {"fabric_engine", "ruckus_zoneflex"}:
         token = _SSH_READ_DEADLINE.set(time.monotonic() + _SSH_READ_CALL_SECONDS)
         try:
+            if profile == "ruckus_zoneflex":
+                return _zoneflex_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256)
             return _fabric_engine_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256)
         finally:
             _SSH_READ_DEADLINE.reset(token)

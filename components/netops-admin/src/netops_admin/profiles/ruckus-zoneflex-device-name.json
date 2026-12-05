@@ -1,0 +1,41 @@
+{
+  "platform": "ruckus_zoneflex",
+  "table": "device-name",
+  "versions": [
+    "104.0.0.0.1347"
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^device-name$",
+  "protected_keys": [],
+  "attributes": {
+    "device-name": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$",
+      "max_length": 32
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Compensating return by Admin: the name before the change is journaled before the write; a refused, unanswered or unconfirmed change is returned with set device-name and the previous name, verified by get device-name in the same and in a new session.",
+  "measured": true,
+  "table_scoped_key": true,
+  "measured_evidence": [
+    {
+      "platform": "Ruckus ZoneFlex 7055 Solo",
+      "version": "104.0.0.0.1347",
+      "date": "2026-12-03",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

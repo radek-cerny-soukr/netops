@@ -1,0 +1,50 @@
+{
+  "platform": "ruckus_zoneflex",
+  "table": "wlan",
+  "versions": [
+    "104.0.0.0.1347"
+  ],
+  "ops": [
+    "update"
+  ],
+  "key_pattern": "^wlan(?:[0-9]|1[0-5])$",
+  "protected_keys": [],
+  "attributes": {
+    "ssid": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^[A-Za-z0-9._-]{1,32}$",
+      "max_length": 32
+    },
+    "state": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "pattern": "^(?:up|down)$",
+      "max_length": 4
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Compensating return by Admin: the original settings are journaled before the write and restored in reverse order. Admin verifies the return in the original and a new SSH session.",
+  "measured": true,
+  "table_scoped_key": true,
+  "measured_evidence": [
+    {
+      "platform": "Ruckus ZoneFlex 7055 Solo",
+      "version": "104.0.0.0.1347",
+      "date": "2026-12-03",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ]
+}

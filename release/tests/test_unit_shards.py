@@ -23,57 +23,39 @@ UNIT_DOCKER = ("docker run --rm --network none --read-only --tmpfs /tmp:rw,nosui
 # GitHub Actions Jobs API, runs created 2026-11-02 to 2026-12-03 UTC. Values are
 # max(completed_at - started_at) in seconds for successful jobs. Candidate jobs
 # combine architectures or tooling directories where they share one timeout.
-# Engine maxima include successful jobs from the first, third and fourth
-# 1.0.16 candidates and their CI runs.
 # CI uses push samples for normal limits and workflow_dispatch samples for legacy
-# limits. The shared tooling and auditor limits cover both events.
+# unit limits.
 JOB_MAX_SECONDS = {
     "candidate": {
         "tooling": 351, "build": 2694, "index": 45, "runtime": 443, "admin-report": 19,
-        "engine/core": 105, "engine/helper": 1612, "engine/auditor": 615,
-        "engine/admin-1": 1696, "engine/admin-2": 1580, "engine/admin-3": 1205,
-        "engine/admin-4": 1903, "engine/admin-5": 1731, "engine/admin-6": 1588,
     },
     "ci": {
         "tooling": 519, "report": 5,
         "unit/1": 1746, "unit/2": 683, "unit/3": 702,
         "unit/1/legacy": 1091, "unit/2/legacy": 179, "unit/3/legacy": 226,
-        "engine/core": 162, "engine/helper": 1952, "engine/auditor": 573,
-        "engine/core/legacy": 128, "engine/helper/legacy": 1375,
-        "engine/admin-1": 1827, "engine/admin-2": 1203, "engine/admin-3": 1612,
-        "engine/admin-4": 1427, "engine/admin-5": 1075, "engine/admin-6": 1652,
     },
 }
 
-# Local AMD timings for 1.0.16 projected to GitHub Actions, rounded up to
-# seconds. Keep the historical whole-job measurements as a lower bound.
-ENGINE_PROJECTED_SECONDS = {
-    "engine/helper": 1185,
-    "engine/admin-1": 1224,
-    "engine/admin-2": 933,
-    "engine/admin-3": 942,
-    "engine/admin-4": 1079,
-    "engine/admin-5": 989,
-    "engine/admin-6": 1157,
+# Final 1.0.16 whole jobs in seconds, from candidate 47179567003
+# (amd64, arm64) and CI 47179566689 (amd64), in that order.
+ENGINE_JOB_SECONDS = {
+    "core": (83, 82, 142),
+    "helper": (977, 1102, 994),
+    "auditor": (459, 500, 625),
+    "admin-1": (1769, 941, 1462),
+    "admin-2": (1565, 1190, 912),
+    "admin-3": (1663, 1136, 1588),
+    "admin-4": (2112, 808, 1053),
+    "admin-5": (1740, 1225, 898),
+    "admin-6": (1116, 1482, 1159),
 }
 
-# Historical estimate for older Admin module weights, explained in ci.yml.
-LEGACY_ADMIN_ESTIMATE_SECONDS = 1799
-
-# The fourth candidate's amd64 admin-1 run was cancelled at its timeout.
-CANDIDATE_ADMIN_1_ESTIMATE_SECONDS = 2500
-
-# Preserve room for service latency in short report jobs and for slower
-# GitHub runners in the Admin jobs.
-TIMEOUT_FLOORS = {
-    "candidate": {
-        "admin-report": 2, "engine/admin-1": 65, "engine/admin-2": 45,
-        "engine/admin-3": 45, "engine/admin-5": 50, "engine/admin-6": 45,
-    },
-    "ci": {
-        "report": 5, "engine/admin-1": 60, "engine/admin-2": 45,
-        "engine/admin-3": 45, "engine/admin-4": 50, "engine/admin-5": 50,
-    },
+# Keep the prior 1.0.16 engine limits as floors when they exceed 1.5×.
+# Auditor and Admin-3 use estimated floors as preventive headroom for expanded
+# 1.0.17 suites. The Jobs API measurements above are from 1.0.16.
+ENGINE_TIMEOUT_FLOORS = {
+    "candidate": (3, 45, 35, 65, 45, 84, 53, 50, 45),
+    "ci": (5, 55, 35, 60, 45, 84, 50, 50, 46),
 }
 
 
@@ -422,21 +404,16 @@ class Workflow(unittest.TestCase):
         for workflow, measured in JOB_MAX_SECONDS.items():
             path = WORKFLOW.with_name(f"{workflow}.yml")
             jobs = job_bodies(path.read_text(encoding="utf-8"))
-            expected = {key: (max(seconds, ENGINE_PROJECTED_SECONDS.get(key, 0)) + 35) // 36
-                        for key, seconds in measured.items()}
-            for key, floor in TIMEOUT_FLOORS[workflow].items():
-                expected[key] = max(expected[key], floor)
-            if workflow == "candidate":
-                self.assertLessEqual(CANDIDATE_ADMIN_1_ESTIMATE_SECONDS,
-                                     expected["engine/admin-1"] * 39)
-            else:
-                key = "engine/admin-5"
-                expected[key] = max(expected[key], (JOB_MAX_SECONDS["candidate"][key] + 35) // 36)
-                for key in ("unit/1", "engine/core", "engine/helper"):
-                    expected[key + "/legacy"] = max(expected[key + "/legacy"], expected[key])
-                for shard in range(1, 7):
-                    key = f"engine/admin-{shard}"
-                    expected[key + "/legacy"] = (LEGACY_ADMIN_ESTIMATE_SECONDS + 35) // 36
+            expected = {key: (seconds + 35) // 36 for key, seconds in measured.items()}
+            expected.update({"admin-report": 2} if workflow == "candidate" else {"report": 5})
+            for (role, seconds), floor in zip(ENGINE_JOB_SECONDS.items(), ENGINE_TIMEOUT_FLOORS[workflow], strict=True):
+                minimum = math.ceil(1.5 * max(seconds) / 60)
+                key = f"engine/{role}"
+                expected[key] = max(minimum, floor)
+                if workflow == "ci" and role != "auditor":
+                    expected[key + "/legacy"] = max(minimum, floor if role in ("core", "helper", "admin-3") else 50)
+            if workflow == "ci":
+                expected["unit/1/legacy"] = max(expected["unit/1/legacy"], expected["unit/1"])
             self.assertEqual(set(jobs), {key.split("/")[0] for key in expected})
 
             for job, body in jobs.items():

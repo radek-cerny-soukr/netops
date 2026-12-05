@@ -65,6 +65,60 @@ def test_mac_spellings_map_consistently_and_keep_their_format():
     assert SITE_HEX not in result.lower().replace(":", "").replace("-", "").replace(".", "")
 
 
+def test_mac_derived_linux_link_name_is_mapped_like_its_mac():
+    # systemd names a link `enx<MAC hex>`; the name must not keep the real address (seen in a Debian capture).
+    result, _ = run(f"    link/ether {SITE_MAC}\n    altname enx{SITE_HEX}\n")
+    assert result == "    link/ether 00:00:5e:00:53:01\n    altname enx00005e005301\n"
+    assert anonymize.Anonymizer().residual(f"altname enx{SITE_HEX}\n") == [f"mac-derived name enx{SITE_HEX}"]
+    assert anonymize.Anonymizer().residual("altname enx00005e005301 enp0s18\n") == []
+
+
+def test_zoneflex_wlanlist_keeps_bssids_distinct_and_columns_aligned():
+    header = "name          status   type   wlanID   radioID  bssid             ssid"
+    bssids = [SITE_MAC, _mac(*OTHER), SITE_MAC, _mac(*[0] * 6)]
+    rows = [f"wlan{i}         up       AP     wlan{i}    0        {bssid} ssid01" for i, bssid in enumerate(bssids)]
+    text = "get wlanlist\n" + "\n".join([header, *rows, "OK", "\r\x1b[Jrkscli: "])
+    clean, engine = run(text)
+    assert clean == run(text)[0]
+    assert engine.residual(clean) == []
+    lines = clean.split("\n")
+    assert lines[:2] == ["get wlanlist", header]
+    assert lines[-2:] == ["OK", "\r\x1b[Jrkscli: "]
+    expected = ["00:00:5e:00:53:01", "00:00:5e:00:53:02", "00:00:5e:00:53:01", bssids[-1]]
+    for row, bssid, original in zip(lines[2:-2], expected, rows, strict=True):
+        assert row[header.index("bssid"):].split() == [bssid, "ssid01"]
+        assert row.index("ssid01") == original.index("ssid01")
+    read_ssid = "get ssid wlan8\nwlan8 SSID: ssid10\nOK\n\r\x1b[Jrkscli: "
+    assert engine.text(read_ssid) == read_ssid
+
+
+def test_zoneflex_snmp_masks_only_private_fields_without_changing_the_version():
+    text = (
+        "get snmp\r\n"
+        "SNMP   enable            : enabled\r\n"
+        "SNMP   version           : v2c\r\n"
+        "SNMPv2 ro community      : a\r\n"
+        "SNMPv2 rw community      : example value\r\n"
+        " SNMPv2 sys contact      : Example Name <example@example.com>\r\n"
+        "SNMPv2 sys location      : Example building : floor example\r\n"
+        "SNMPv2 trap enable       : disabled\r\n"
+        "OK\r\n\r\x1b[Jrkscli: "
+    )
+    clean, engine = run(text)
+    expected = text.replace(": a\r\n", ": [REDACTED]\r\n")
+    for value in ("example value", "Example Name <example@example.com>", "Example building : floor example"):
+        expected = expected.replace(value, "[REDACTED]")
+    assert clean == expected == engine.text(clean)
+
+
+def test_zoneflex_ntp_names_are_replaced_and_numeric_servers_still_use_the_ip_mapping():
+    raw_ip = _ipv4(*LAN, 12)
+    text = f"Active NTP Server : clock.example.net.\nBackup NTP Server : {raw_ip}\n"
+    clean, _ = run(text)
+    assert clean == "Active NTP Server : host01.example.\nBackup NTP Server : 192.0.2.12\n"
+    assert run(clean)[0] == clean
+
+
 def test_group_and_well_known_addresses_are_kept():
     text = WELL_KNOWN + "\n"
     assert run(text)[0] == text

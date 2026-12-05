@@ -8,9 +8,11 @@ from netops_auditor import engine, platforms, l1_cli
 def test_registry_reserves_platforms_and_inventory_aliases():
     assert set(platforms.PLATFORMS) == {
         "arista-eos", "cisco-ios", "cisco-nxos", "exos", "fabric-engine", "fortiadc", "fortios", "juniper-junos",
+        "linux", "ruckus",
     }
     assert platforms.catalog_key("cisco_ios") == platforms.catalog_key("cisco_xe") == "cisco-ios"
     assert platforms.catalog_key("juniper_junos_els") == "juniper-junos"
+    assert platforms.catalog_key("ruckus_unleashed") == "ruckus"
     expected = tuple(key for key in platforms.PLATFORMS if engine.catalog_path(key).is_file())
     assert engine.available_platforms() == expected
 

@@ -94,16 +94,6 @@ def _json(text: str, what: str) -> dict:
 ACCOUNT_LINES = ("username ", "enable ", "aaa ", "no aaa ")
 
 
-class AccountFingerprint(str):
-    """Keep the original EOS digest available to verify a 1.0.15 enrollment."""
-
-    def __new__(cls, digest, legacy, firmware):
-        value = super().__new__(cls, digest)
-        value.legacy = legacy
-        value.firmware = firmware
-        return value
-
-
 def accounts_check(access, device, snapshot_text) -> str:
     snapshot = eos.load(snapshot_text, None)
     present = sorted({line.split()[1] for line in snapshot.lines
@@ -112,10 +102,9 @@ def accounts_check(access, device, snapshot_text) -> str:
         raise Rejected(["the switch accounts differ from the expected list (%d present, %d expected)"
                         % (len(present), len(device.accounts))])
     lines = sorted(line for line in snapshot.lines if line.startswith(ACCOUNT_LINES))
-    legacy = hashlib.sha256("\n".join(lines).encode()).hexdigest()
     roles = sorted((block.header, *block.children) for block in snapshot.blocks if block.header.startswith("role "))
-    digest = hashlib.sha256(json.dumps([lines, roles], separators=(",", ":")).encode()).hexdigest() if roles else legacy
-    return AccountFingerprint(digest, legacy, snapshot.firmware)
+    value = json.dumps([lines, roles], separators=(",", ":")) if roles else "\n".join(lines)
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def sessions(access) -> dict:

@@ -1,0 +1,26 @@
+{
+  "Interfaces": [
+    {
+      "Index": 1,
+      "Name": "lo",
+      "AdministrativeState": "unmanaged"
+    },
+    {
+      "Index": 2,
+      "Name": "eth0",
+      "AdministrativeState": "unmanaged"
+    },
+    {
+      "Index": 3,
+      "Name": "eth1",
+      "AdministrativeState": "configured",
+      "NetworkFile": "/etc/systemd/network/20_eth1.network",
+      "NetworkFileDropins": []
+    },
+    {
+      "Index": 4,
+      "Name": "eth1.42",
+      "AdministrativeState": "unmanaged"
+    }
+  ]
+}

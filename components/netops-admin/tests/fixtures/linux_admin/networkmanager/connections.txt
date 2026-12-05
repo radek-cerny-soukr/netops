@@ -1,0 +1,5 @@
+netops-dummy0.42:1f5a66db-85c6-53d7-9754-b4b0ced6dd38:vlan:dummy0.42:/etc/NetworkManager/system-connections/netops-dummy0.42.nmconnection
+spare:b631d7c4-f629-4170-862b-af09a525fc02:dummy:dummy0:/etc/NetworkManager/system-connections/spare.nmconnection
+lo:33c5a80f-ed6f-4b95-bc7b-cb85e176d222:loopback:lo:/run/NetworkManager/system-connections/lo.nmconnection
+Wired\: lab\\demo:c74b4152-b0ce-44a5-b085-3994952db075:802-3-ethernet::/etc/NetworkManager/system-connections/foreign.nmconnection
+netops-eth0.42:1f5a66db-85c6-53d7-9754-b4b0ced6dd39:vlan::/etc/NetworkManager/system-connections/netops-eth0.42.nmconnection

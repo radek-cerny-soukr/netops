@@ -347,7 +347,7 @@ class GeneratorTests(unittest.TestCase):
             canonical = catalog.catalog_platform(platform)
             document, policy = fixture()
             device(document, "device-alpha")["platform"] = platform
-            if platform == "fabric_engine":
+            if platform in {"fabric_engine", "ruckus_zoneflex"}:
                 from netops_core.hostkey import fingerprint_of
 
                 public_key = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + bytes(range(32))

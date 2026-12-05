@@ -5,21 +5,30 @@
 `evidence` list records the platform, build, function (Helper tool, table, catalogue query or
 Admin profile), commit, kind of evidence (live, replay or unit), date, release and limits of one
 result. The matrix rows reference these rows cell by cell, and the same file carries the
-README device table and the host and client qualification by release.
+README platform summary and the host and client qualification by release.
 
   support_matrix.py --check              report every difference; exit 0 (report mode, before freeze)
   support_matrix.py --check --enforce    the same; exit 1 on any finding (from the freeze on)
-  support_matrix.py --generate PART      print a generated part: matrix, devices, hosts,
+  support_matrix.py --generate PART      print a generated part: matrix, summary, roles, hosts,
                                          verified-intro or all
   support_matrix.py --generate docs --output DIR
                                          write README.md and docs/verified-support.md with the
                                          generated parts into DIR (the tree itself is not changed)
 
-The check compares both copies of the matrix (README and docs/verified-support.md) with the
-generated block, requires an evidence kind for every cell and operational qualification, a definition for every note marker
+The check compares the README summary, the role table in docs/verified-support.md (the same table
+byte for byte, followed there by the evidence of every role per tested build) and the matrix in
+docs/verified-support.md with their generated sections, requires an evidence kind for every cell and operational qualification, a definition for every note marker
 and a legend range covering every lettered marker, the canonical platform names, the
 registration of every table, tool, query and profile in the code, the list of Admin profiles
-awaiting live verification against the profile registry, and the host and client tables.
+awaiting live verification against the profile registry, the host and client tables, and the
+roles (Helper, Auditor, Admin) of every platform against the evidence of each listed build and the
+Auditor and Admin platform registries of the code.
+
+The role cells are generated from the evidence: a ✓ without a note means live evidence of the role on
+every listed build; otherwise the note names, per build, live, replay or missing evidence. The tested
+firmware of a row is structured (label, shown version, platform builds), so a shown version must be
+part of the recorded build, and every catalogued platform is either in exactly one row or listed in
+`devices.unlisted` with its reason.
 Only the standard library is used; the Helper registry is read by a child interpreter.
 """
 from __future__ import annotations
@@ -36,6 +45,32 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_EVIDENCE = HERE / "support-evidence.json"
 README = "README.md"
 VERIFIED = "docs/verified-support.md"
+SUMMARY_HEADING = "Supported platforms"
+CLIENTS = ("Codex CLI", "Claude Code")
+# The roles of the README platform summary, in column order. Helper reads every listed platform; the Auditor and
+# Admin columns are checked against the platform registries of the code (ROLE_REGISTRIES).
+ROLES = ("Helper", "Auditor", "Admin")
+# The role table appears in the README summary and, byte for byte, in this section of the support guide.
+ROLE_HEADING = "Roles by platform"
+ROLE_EVIDENCE_HEADING = "Role evidence by build"
+ROLE_INSERT_BEFORE = "Helper qualification"
+# The evidence a role has on one listed build, strongest first; None means that nothing is recorded.
+ROLE_STATUS = ("live", "live-unrecorded", "replay", None)
+ROLE_PHRASES = {"live": "live on", "live-unrecorded": "live without a recorded build on", "replay": "replay on",
+                None: "no recorded evidence on"}
+ROLE_STATUS_NAMES = {"live": "live", "live-unrecorded": "live, build not recorded", "replay": "replay", None: "none"}
+ROLE_LEGEND = ("✓ means that NetOps provides the role for the platform. Without a note, live evidence of the role is "
+               "recorded on every build in the Tested firmware column. Otherwise the note names its scope and the "
+               "evidence on each listed build: *live on* means that the role ran against the device; *live without a "
+               "recorded build on* means that the role ran against that model, but the build was not recorded; *replay "
+               "on* means that automated tests replay configurations or outputs captured live from that build; "
+               "*no recorded evidence on* means that the support evidence overview contains no qualifying record for "
+               "the role on that build. – means that NetOps has no such role for the platform.")
+# Role -> (source file, assigned dictionary): the platform keys a role registers in the product.
+ROLE_REGISTRIES = {
+    "Auditor": ("components/netops-auditor/src/netops_auditor/platforms.py", "PLATFORMS"),
+    "Admin": ("components/netops-admin/src/netops_admin/profiles.py", "PLATFORM_NAMES"),
+}
 KINDS = ("live", "replay", "unit")
 # These Helper tools have evidence rows but no column in the normalized read matrix.
 TOOLS_WITHOUT_MATRIX_COLUMNS = {"admin_doctor", "history_capture", "config_backup", "topology", "client_inventory"}
@@ -98,6 +133,9 @@ def load_evidence(path=DEFAULT_EVIDENCE):
     for key in ("start", "end", "legend", "legend_terms", "intro", "columns", "rows", "notes", "verified_intro"):
         if key not in data["matrix"]:
             raise EvidenceError(f"{path}: missing key matrix.{key!r}")
+    for key in ("rows", "unlisted"):
+        if key not in data["devices"]:
+            raise EvidenceError(f"{path}: missing key devices.{key!r}")
     return data
 
 
@@ -178,31 +216,171 @@ def render_helper_qualification(data):
     return "\n".join(lines)
 
 
-def render_devices(data):
-    lines = ["| Platform | Documented builds |", "|---|---|"]
-    lines += [f"| {row['platform']} | {row['builds']} |" for row in data["devices"]["rows"]]
+def render_readme_summary(data, current):
+    hosts = {}
+    for row in data["hosts"]["rows"]:
+        if row["release"] == current:
+            hosts.setdefault(row["os"], set()).add(row["architecture"])
+    qualified_hosts = " · ".join(f"{os} ({', '.join(sorted(arches))})" for os, arches in hosts.items())
+    qualified_clients = " and ".join(
+        f"{client} {version}"
+        for client in CLIENTS
+        for version in sorted({row["version"] for row in data["clients"]["rows"]
+                               if row["release"] == current and row["client"] == client})
+    )
+    lines = [f"## {SUMMARY_HEADING}", "",
+             f"**Host qualification for NetOps {current}.** {qualified_hosts}." if hosts
+             else f"**Host qualification for NetOps {current}.** See the evidence below.", "",
+             '<a name="tested-mcp-clients"></a>', "",
+             f"**Tested MCP clients.** {qualified_clients}." if qualified_clients else "**MCP clients.** See the evidence below.", "",
+             render_role_table(data), "",
+             "[Roles and evidence by build](docs/verified-support.md#roles-by-platform) · "
+             "[Details per function, dated evidence and limits](docs/verified-support.md)."]
     return "\n".join(lines)
 
 
-def _status(row, current):
-    return "current release" if row["release"] == current else "historical"
+def render_role_table(data):
+    """The role table and its legend: the same bytes in the README summary and in the support guide."""
+    found = role_evidence(data)
+    lines = ["| Platform | " + " | ".join(ROLES) + " | Tested firmware |",
+             "|---" * (len(ROLES) + 2) + "|"]
+    for row in data["devices"]["rows"]:
+        lines.append("| " + " | ".join([row["platform"]] + [role_cell(row, role, found) for role in ROLES]
+                                       + [firmware_text(row)]) + " |")
+    return "\n".join(lines) + "\n\n" + ROLE_LEGEND
+
+
+def render_role_section(data):
+    """The role section of the support guide: the README role table and the evidence of each role per listed build."""
+    found = role_evidence(data)
+    lines = [f"## {ROLE_HEADING}", "",
+             "This table is generated from the same evidence overview as the "
+             "[README platform summary](../README.md#supported-platforms) and is identical to it.", "",
+             render_role_table(data), "",
+             f"### {ROLE_EVIDENCE_HEADING}", "",
+             "One line per role and listed build, generated from the evidence overview: the strongest recorded "
+             "evidence, the number of evidence records, their dates and the NetOps releases they were recorded with. "
+             "The sections below give the scope and limits of each result.", "",
+             "| Platform | Role | Build | Evidence | Records | Dates | Releases |",
+             "|---|---|---|---|---|---|---|"]
+    for row in data["devices"]["rows"]:
+        for role in ROLES:
+            if role not in row.get("roles", ()):
+                continue
+            for item in row.get("firmware") or ():
+                status, records = item_evidence(item, role, found)
+                dates = sorted(date for record in records for date in str(record.get("date", "")).split("/") if date)
+                releases = sorted({str(record.get("release")) for record in records}, key=_release_sort_key)
+                span = "–" if not dates else dates[0] if dates[0] == dates[-1] else f"{dates[0]} to {dates[-1]}"
+                lines.append("| " + " | ".join([row["platform"], role, firmware_name(item), ROLE_STATUS_NAMES[status],
+                                               str(len(records)), span, ", ".join(releases) or "–"]) + " |")
+    return "\n".join(lines)
+
+
+def _release_sort_key(release):
+    return tuple(int(part) if part.isdigit() else 0 for part in release.split("."))
+
+
+def evidence_role(evidence):
+    """Admin for Admin profiles and tools, Auditor for Auditor collection records, Helper for other tools."""
+    function = evidence.get("function") or {}
+    tool = str(function.get("tool") or "")
+    if "admin_profile" in function or tool.startswith("admin_"):
+        return "Admin"
+    if ".auditor." in str(evidence.get("id", "")):
+        return "Auditor"
+    return "Helper" if tool else None
+
+
+def role_evidence(data):
+    """(role, platform) -> {build or None: [evidence rows]} for the evidence that the role table counts."""
+    found = {}
+    for evidence in data["evidence"]:
+        role = evidence_role(evidence)
+        if role is None or not isinstance(evidence.get("build"), dict):
+            continue
+        for platform, builds in evidence["build"].items():
+            for build in builds if isinstance(builds, list) else ():
+                found.setdefault((role, platform), {}).setdefault(build, []).append(evidence)
+    return found
+
+
+def item_evidence(item, role, found):
+    """The weakest, over the platforms of a listed build, of the strongest evidence of the role, and its records."""
+    statuses, records = [], []
+    listed = item.get("builds") if isinstance(item, dict) else None
+    for platform, builds in (listed if isinstance(listed, dict) else {}).items():
+        recorded = found.get((role, platform), {})
+        best, best_records = None, []
+        for build in builds if isinstance(builds, list) else ():
+            for record in recorded.get(build, ()):
+                kinds = record.get("kind") or ()
+                status = "live" if "live" in kinds else "replay" if "replay" in kinds else None
+                if status and ROLE_STATUS.index(status) < ROLE_STATUS.index(best):
+                    best = status
+                if status:
+                    best_records.append(record)
+        unrecorded = [record for record in recorded.get(None, ()) if "live" in (record.get("kind") or ())]
+        if unrecorded and best != "live":
+            best = "live-unrecorded"
+            best_records += unrecorded
+        statuses.append(best)
+        records += [record for record in best_records if record not in records]
+    if not statuses:
+        return None, []
+    return max(statuses, key=ROLE_STATUS.index), records
+
+
+def firmware_name(item):
+    if not isinstance(item, dict):
+        return str(item)
+    return f"{item.get('label', '')} {item.get('version', '')}".strip()
+
+
+def firmware_text(row):
+    names = [firmware_name(item) for item in row.get("firmware") or ()]
+    if row.get("firmware_note"):
+        names.append(row["firmware_note"])
+    return ", ".join(names)
+
+
+def role_cell(row, role, found):
+    """– for a role that NetOps does not provide; ✓ with the scope note and the evidence of each listed build."""
+    if role not in row.get("roles", ()):
+        return "–"
+    statuses = [(item, item_evidence(item, role, found)[0]) for item in row.get("firmware") or ()]
+    parts = [note] if (note := (row.get("role_notes") or {}).get(role)) else []
+    if any(status != "live" for _, status in statuses):
+        for status in ROLE_STATUS:
+            names = [firmware_name(item) for item, found_status in statuses if found_status == status]
+            if names:
+                parts.append(ROLE_PHRASES[status] + " " + ", ".join(names))
+    return "✓" + (f" ({'; '.join(parts)})" if parts else "")
+
+
+def _status(row, product, qualified):
+    if row["release"] == product:
+        return "current release"
+    if row["release"] == qualified:
+        return "previous release"
+    return "historical"
 
 
 def _date(row):
     return row["date"] + (" (changelog date)" if row.get("date_basis") == "changelog" else "")
 
 
-def render_hosts(data, current):
+def render_hosts(data, product, qualified):
     lines = [f"### {data['hosts']['heading']}", "", data["hosts"]["intro"], "",
              "| Status | Release | Date | Host OS | Architecture | Docker | Evidence | Scope and limits |",
              "|---|---|---|---|---|---|---|---|"]
     for row in sorted(data["hosts"]["rows"], key=lambda r: (_release_key(r["release"]), r["date"]), reverse=True):
-        lines.append("| " + " | ".join([_status(row, current), row["release"], _date(row), row["os"], row["architecture"],
+        lines.append("| " + " | ".join([_status(row, product, qualified), row["release"], _date(row), row["os"], row["architecture"],
                                          row["docker"], row["evidence"], row.get("limits") or "–"]) + " |")
     lines += ["", "| Status | Release | Date | Client | Version | Client host | Architecture | Evidence | Result |",
               "|---|---|---|---|---|---|---|---|---|"]
     for row in sorted(data["clients"]["rows"], key=lambda r: (_release_key(r["release"]), r["date"]), reverse=True):
-        lines.append("| " + " | ".join([_status(row, current), row["release"], _date(row), row["client"], row["version"],
+        lines.append("| " + " | ".join([_status(row, product, qualified), row["release"], _date(row), row["client"], row["version"],
                                          row["host"], row["architecture"], row["evidence"], row["result"]]) + " |")
     return "\n".join(lines)
 
@@ -232,7 +410,7 @@ def qualification_release(root, data):
 # ---------------------------------------------------------------- document parts
 
 def matrix_block(text, data):
-    """The copy of the matrix in one document: from the legend paragraph to the end marker."""
+    """The matrix from the legend paragraph to the end marker."""
     start = re.search(r"(?m)^" + re.escape(data["matrix"]["start"]), text)
     if not start:
         return None
@@ -240,18 +418,6 @@ def matrix_block(text, data):
     if not end:
         return None
     return text[start.start():end.start()].rstrip("\n"), (start.start(), end.start())
-
-
-def table_after_heading(text, heading):
-    """First Markdown table after a heading, with its span."""
-    head = re.search(r"(?m)^#+ " + re.escape(heading) + r"\s*$", text)
-    if not head:
-        return None
-    table = re.compile(r"(?m)^\|.*\|\n(?:\|.*\|(?:\n|$))+").search(text, head.end())
-    following = re.compile(r"(?m)^#{1,6} ").search(text, head.end())
-    if not table or (following and following.start() < table.start()):
-        return None
-    return table[0].rstrip("\n"), (table.start(), table.start() + len(table[0].rstrip("\n")))
 
 
 def section(text, heading_prefix):
@@ -276,22 +442,18 @@ def _splice(text, span, new):
 def render_documents(root, data):
     """README and verified-support with the generated parts; the files of `root` stay unchanged."""
     root = Path(root)
-    current = current_release(root)
+    current = qualification_release(root, data)
     readme = (root / README).read_text(encoding="utf-8")
     verified = (root / VERIFIED).read_text(encoding="utf-8")
-    block = render_matrix(data)
-    for name in ("readme", "verified"):
-        text = readme if name == "readme" else verified
-        found = matrix_block(text, data)
-        if found:
-            text = _splice(text, found[1], block + "\n\n")
-        if name == "readme":
-            readme = text
-        else:
-            verified = text
-    devices = table_after_heading(readme, data["devices"]["heading"])
-    if devices:
-        readme = _splice(readme, devices[1], render_devices(data))
+    if found := matrix_block(verified, data):
+        verified = _splice(verified, found[1], render_matrix(data) + "\n\n")
+    if summary := section(readme, SUMMARY_HEADING):
+        readme = _splice(readme, summary[1], render_readme_summary(data, current) + "\n\n")
+    roles = render_role_section(data) + "\n\n"
+    if existing := section(verified, ROLE_HEADING):
+        verified = _splice(verified, existing[1], roles)
+    elif anchor := re.search(r"(?m)^## " + re.escape(ROLE_INSERT_BEFORE), verified):
+        verified = verified[:anchor.start()] + roles + verified[anchor.start():]
     intro = paragraph_starting(verified, data["matrix"]["verified_intro"].split("{letters}")[0][:40])
     if intro:
         verified = _splice(verified, intro[1], render_verified_intro(data))
@@ -299,7 +461,7 @@ def render_documents(root, data):
         existing = section(verified, qualification["heading"])
         if existing:
             verified = _splice(verified, existing[1], render_helper_qualification(data) + "\n\n")
-    hosts = render_hosts(data, current)
+    hosts = render_hosts(data, current_release(root), current)
     existing = section(verified, data["hosts"]["heading"])
     if existing:
         verified = _splice(verified, existing[1], hosts + "\n\n")
@@ -312,11 +474,12 @@ def render_documents(root, data):
 
 # ---------------------------------------------------------------- registry
 
-def tool_names(root):
-    names = set()
-    for path, variable in (("components/netops-helper/src/netops_helper/proxy.py", "TOOL_ARGUMENT_SCHEMAS"),
-                           ("components/netops-auditor/src/netops_auditor/mcp_server.py", "TOOL_NAMES"),
-                           ("components/netops-admin/src/netops_admin/mcp_server.py", "TOOL_NAMES")):
+def tool_names_by_role(root):
+    by_role = {}
+    for role, path, variable in (("Helper", "components/netops-helper/src/netops_helper/proxy.py", "TOOL_ARGUMENT_SCHEMAS"),
+                                 ("Auditor", "components/netops-auditor/src/netops_auditor/mcp_server.py", "TOOL_NAMES"),
+                                 ("Admin", "components/netops-admin/src/netops_admin/mcp_server.py", "TOOL_NAMES")):
+        names = by_role[role] = set()
         for node in ast.parse((Path(root) / path).read_text(encoding="utf-8")).body:
             if isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -324,7 +487,30 @@ def tool_names(root):
                     value = node.value
                     keys = value.keys if isinstance(value, ast.Dict) else getattr(value, "elts", [])
                     names |= {key.value for key in keys if isinstance(key, ast.Constant)}
-    return names
+    return by_role
+
+
+def tool_names(root):
+    return set().union(*tool_names_by_role(root).values())
+
+
+def role_platforms(root):
+    """Role -> the platform keys the product registers for it (Auditor PLATFORMS, Admin PLATFORM_NAMES)."""
+    found = {}
+    for role, (path, variable) in ROLE_REGISTRIES.items():
+        keys = None
+        for node in ast.parse((Path(root) / path).read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and any(getattr(target, "id", None) == variable for target in node.targets):
+                value = node.value
+                # Auditor wraps its dictionary in MappingProxyType({...}).
+                if isinstance(value, ast.Call) and value.args:
+                    value = value.args[0]
+                if isinstance(value, ast.Dict):
+                    keys = {key.value for key in value.keys if isinstance(key, ast.Constant)}
+        if keys is None:
+            raise EvidenceError(f"{path}: no {variable} dictionary")
+        found[role] = keys
+    return found
 
 
 def helper_registry(root, python=None):
@@ -540,22 +726,18 @@ def check_copies(root, data, findings):
     readme = (root / README).read_text(encoding="utf-8")
     verified = (root / VERIFIED).read_text(encoding="utf-8")
     block = render_matrix(data)
-    copies = {}
-    for name, text in ((README, readme), (VERIFIED, verified)):
-        found = matrix_block(text, data)
-        copies[name] = found[0] if found else None
-        if not found:
-            findings.add("copy", f"{name}: matrix block not found")
-        elif found[0] != block:
-            findings.add("copy", f"{name}: matrix differs from the evidence overview ({_first_difference(found[0], block)})")
-    if copies[README] is not None and copies[VERIFIED] is not None and copies[README] != copies[VERIFIED]:
-        findings.add("copy", f"{README} and {VERIFIED}: the two matrix copies differ ({_first_difference(copies[README], copies[VERIFIED])})")
-    for name, copy in copies.items():
-        if copy is not None:
-            letters = [m for m in copy if m in LETTERED]
-            for marker in sorted(set(letters), key=LETTERED.index):
-                if not re.search(r"(?m)^" + marker + " ", copy):
-                    findings.add("legend", f"{name}: lettered marker {marker} has no note")
+    found = matrix_block(verified, data)
+    matrix = found[0] if found else None
+    if matrix is None:
+        findings.add("copy", f"{VERIFIED}: matrix block not found")
+    else:
+        if matrix != block:
+            findings.add("copy", f"{VERIFIED}: matrix differs from the evidence overview ({_first_difference(matrix, block)})")
+        for marker in sorted(set(matrix) & set(LETTERED), key=LETTERED.index):
+            if not re.search(r"(?m)^" + marker + " ", matrix):
+                findings.add("legend", f"{VERIFIED}: lettered marker {marker} has no note")
+    if paragraph_starting(readme, data["matrix"]["start"]) or paragraph_starting(readme, "| OS (profile) |"):
+        findings.add("copy", f"{README}: the full matrix belongs only in {VERIFIED}")
     prefix = data["matrix"]["verified_intro"].split("{letters}")[0][:40]
     intro = paragraph_starting(verified, prefix)
     if not intro:
@@ -575,45 +757,225 @@ def check_copies(root, data, findings):
         existing = section(verified, qualification["heading"])
         if not existing or existing[0].rstrip("\n") != render_helper_qualification(data):
             findings.add("copy", f"{VERIFIED}: Helper qualification differs from the evidence overview")
-    devices = table_after_heading(readme, data["devices"]["heading"])
-    if not devices:
-        findings.add("copy", f"{README}: table under '{data['devices']['heading']}' not found")
-    elif devices[0] != render_devices(data):
-        findings.add("copy", f"{README}: device table differs from the evidence overview ({_first_difference(devices[0], render_devices(data))})")
-    check_naming(data, [(f"{README} matrix", copies[README]), (f"{VERIFIED} matrix", copies[VERIFIED]),
-                        (f"{README} device table", devices[0] if devices else None)], findings)
     current = qualification_release(root, data)
+    summary = section(readme, SUMMARY_HEADING)
+    expected_summary = render_readme_summary(data, current)
+    if not summary:
+        findings.add("copy", f"{README}: section '{SUMMARY_HEADING}' not found")
+    elif (actual := summary[0].rstrip("\n")) != expected_summary:
+        findings.add("copy", f"{README}: platform summary differs from the evidence overview ({_first_difference(actual, expected_summary)})")
+    roles = section(verified, ROLE_HEADING)
+    expected_roles = render_role_section(data)
+    if not roles:
+        findings.add("copy", f"{VERIFIED}: section '{ROLE_HEADING}' not found")
+    elif (actual := roles[0].rstrip("\n")) != expected_roles:
+        findings.add("copy", f"{VERIFIED}: role table differs from the evidence overview ({_first_difference(actual, expected_roles)})")
+    # The two copies of the role table must be the same bytes, also where both differ from the overview.
+    table = render_role_table(data)
+    if summary and roles and (table in summary[0]) != (table in roles[0]):
+        findings.add("copy", f"{README} and {VERIFIED}: the role tables are not identical")
+    check_naming(data, [(f"{VERIFIED} matrix", matrix),
+                        (f"{README} platform summary", summary[0] if summary else None),
+                        (f"{VERIFIED} role table", roles[0] if roles else None)], findings)
     hosts = section(verified, data["hosts"]["heading"])
+    expected_hosts = render_hosts(data, current_release(root), current)
     if not hosts:
         findings.add("hosts", f"{VERIFIED}: section '{data['hosts']['heading']}' (hosts and clients by release) not found")
-    elif hosts[0].rstrip("\n") != render_hosts(data, current_release(root)):
-        findings.add("hosts", f"{VERIFIED}: host and client tables differ from the evidence overview ({_first_difference(hosts[0].rstrip(chr(10)), render_hosts(data, current_release(root)))})")
+    elif (actual := hosts[0].rstrip("\n")) != expected_hosts:
+        findings.add("hosts", f"{VERIFIED}: host and client tables differ from the evidence overview ({_first_difference(actual, expected_hosts)})")
+    check_qualification(data, current, findings)
+
+
+def check_qualification(data, current, findings):
     if not any(row["release"] == current for row in data["hosts"]["rows"]):
         findings.add("hosts", f"the overview has no host qualification for {current}")
-    check_clients(readme, data["clients"], current, findings)
-
-
-def check_clients(readme, clients, current, findings):
-    heading = clients["readme_heading"]
-    found = section(readme, heading)
-    readme_section = re.sub(r"[*`]", "", found[0]) if found else ""
-    release_pattern = re.compile(r"\bNetOps (1\.0\.[0-9]+)(?!\w|\.[0-9])")
-    acceptance = "\n".join(
-        line for paragraph in re.split(r"\n[ \t]*\n", readme_section)
-        if current in release_pattern.findall(paragraph)
-        for line in paragraph.splitlines()
-        if not (set(release_pattern.findall(line)) - {current})
-    )
-    for client in ("Codex CLI", "Claude Code"):
-        versions = {row["version"] for row in clients["rows"]
+    for client in CLIENTS:
+        versions = {row["version"] for row in data["clients"]["rows"]
                     if row["release"] == current and row["client"] == client}
         if len(versions) != 1:
             findings.add("hosts", f"the overview needs one version of {client} for {current}")
+        elif not any(row["release"] == current and row["client"] == client and
+                     re.match(r"(PASS|FAIL)\b", row["result"]) for row in data["clients"]["rows"]):
+            findings.add("hosts", f"the overview has no acceptance result for {client} for {current}")
+
+
+def role_aliases(root):
+    """Role -> {platform key or alias: platform key} of the Auditor and Admin registries of the code."""
+    found = {}
+    for role, (path, variable) in ROLE_REGISTRIES.items():
+        aliases = None
+        for node in ast.parse((Path(root) / path).read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and any(getattr(target, "id", None) == variable for target in node.targets):
+                value = node.value
+                if isinstance(value, ast.Call) and value.args:
+                    value = value.args[0]
+                if isinstance(value, ast.Dict):
+                    aliases = {}
+                    for key, spec in zip(value.keys, value.values):
+                        if not isinstance(key, ast.Constant):
+                            continue
+                        aliases[key.value] = key.value
+                        # Auditor Platform(parser, checks, channels, aliases, ...): inventory aliases of the key.
+                        names = spec.args[3] if isinstance(spec, ast.Call) and len(spec.args) > 3 else None
+                        for alias in getattr(names, "elts", ()):
+                            if isinstance(alias, ast.Constant):
+                                aliases[alias.value] = key.value
+        if aliases is None:
+            raise EvidenceError(f"{path}: no {variable} dictionary")
+        found[role] = aliases
+    return found
+
+
+def evidence_platform_key(evidence, role, aliases):
+    """The Auditor or Admin platform key of the code that an evidence row exercises, or None."""
+    function = evidence.get("function") or {}
+    if role == "Admin" and function.get("admin_profile"):
+        name = function["admin_profile"][0]
+    else:
+        name = function.get("profile")
+    return aliases.get(role, {}).get(name)
+
+
+def check_firmware(row, data, evidenced_builds, findings):
+    """Each tested firmware build is catalogued, evidenced and includes the shown version."""
+    name = row.get("platform")
+    platforms = set(row.get("platforms") or ())
+    items = row.get("firmware")
+    if not isinstance(items, list) or not items:
+        findings.add("devices", f"{name}: no tested firmware")
+        return
+    covered = set()
+    for item in items:
+        if not isinstance(item, dict):
+            findings.add("devices", f"{name}: tested firmware {item!r} needs a label, a shown version and platform builds")
             continue
-        recorded = set(re.findall(rf"\b{re.escape(client)}\s+v?([0-9]+(?:\.[0-9]+)+)(?!\w|\.[0-9])", acceptance))
-        version = next(iter(versions))
-        if recorded != versions:
-            findings.add("hosts", f"{README}: '{heading}' does not name {client} {version} for {current}")
+        label, builds = firmware_name(item), item.get("builds")
+        if (not isinstance(item.get("label"), str) or not item["label"] or not isinstance(item.get("version"), str)
+                or not item["version"] or not build_pairs(builds) or None in {b for _, b in build_pairs(builds)}):
+            findings.add("devices", f"{name}: tested firmware {label} needs a label, a shown version and platform builds")
+            continue
+        for platform, versions in builds.items():
+            if platform not in platforms:
+                findings.add("devices", f"{name}: tested firmware {label} names {platform}, which the row does not list")
+                continue
+            covered.add(platform)
+            for build in versions:
+                if build not in data["platforms"].get(platform, {}).get("builds", ()):
+                    findings.add("devices", f"{name}: tested firmware {label} names build {build} of {platform}, "
+                                 "which the platform catalogue does not record")
+                elif (platform, build) not in evidenced_builds:
+                    findings.add("devices", f"{name}: tested firmware {label} has no live or replay evidence "
+                                 f"for {platform} build {build}")
+                if item["version"] not in build:
+                    findings.add("devices", f"{name}: tested firmware {label} shows {item['version']}, "
+                                 f"but the recorded {platform} build is {build}")
+    for platform in sorted(platforms - covered):
+        findings.add("devices", f"{name}: platform {platform} has no tested firmware")
+
+
+def check_device_roles(root, data, findings):
+    """The roles of the role table agree with the evidence of each listed build and with the registries of the code.
+
+    A role that the code registers for a row (its `registry` keys) and that live evidence records must be shown; a
+    shown role needs registered platform keys and live or replay evidence on a listed build; the Auditor and Admin
+    evidence of a row must exercise a platform key that the row maps; every catalogued platform is in exactly one
+    row or named in `devices.unlisted` with its reason. The notes of the role cells are generated from the same
+    evidence, so a ✓ without a note always rests on live evidence on every listed build. Each listed
+    platform and build pair needs at least one live or replay record, regardless of role."""
+    tools = tool_names_by_role(root)
+    try:
+        registered = role_platforms(root)
+        aliases = role_aliases(root)
+    except (EvidenceError, OSError, SyntaxError, UnicodeError) as error:
+        findings.add("devices", f"role registry unreadable: {error}")
+        registered = aliases = None
+    found = role_evidence(data)
+    evidenced_builds = set()
+    for evidence in data["evidence"]:
+        if {"live", "replay"}.intersection(evidence.get("kind") or ()):
+            evidenced_builds.update(build_pairs(evidence.get("build")))
+        tool = (evidence.get("function") or {}).get("tool")
+        code_roles = sorted(role for role, names in tools.items() if tool in names)
+        if code_roles and evidence_role(evidence) not in code_roles:
+            findings.add("devices", f"evidence {evidence.get('id')}: counted for {evidence_role(evidence)}, "
+                         f"but the code registers {tool} for {', '.join(code_roles)}")
+    rows = data["devices"]["rows"]
+    unlisted = data["devices"].get("unlisted")
+    if not isinstance(unlisted, dict):
+        findings.add("devices", "devices.unlisted must map platform IDs to the reason they have no row")
+        unlisted = {}
+    listed = {}
+    for row in rows:
+        for platform in row.get("platforms") or ():
+            listed.setdefault(platform, []).append(row.get("platform"))
+    for platform, names in sorted(listed.items()):
+        if len(names) > 1:
+            findings.add("devices", f"platform {platform} is listed in several rows: {', '.join(names)}")
+    for platform in data["platforms"]:
+        if platform not in listed and not (isinstance(unlisted.get(platform), str) and unlisted[platform].strip()):
+            findings.add("devices", f"platform {platform} of the platform catalogue has no row and no reason "
+                         "in devices.unlisted")
+    for platform in sorted(unlisted):
+        if platform in listed:
+            findings.add("devices", f"platform {platform} is listed in a row and in devices.unlisted")
+        elif platform not in data["platforms"]:
+            findings.add("devices", f"devices.unlisted names the unknown platform {platform}")
+    for row in rows:
+        platforms = set(row.get("platforms", ()))
+        if not platforms or platforms - data["platforms"].keys():
+            findings.add("devices", f"{row['platform']}: expected known platform IDs")
+        check_firmware(row, data, evidenced_builds, findings)
+        declared = set(row.get("roles", ()))
+        for role in [role for role in ROLES if role in declared]:
+            statuses = {item_evidence(item, role, found)[0] for item in row.get("firmware") or () if isinstance(item, dict)}
+            if not statuses - {None}:
+                findings.add("devices", f"{row['platform']}: {role} has no live or replay evidence on the listed builds")
+        for role in ROLES:
+            if role not in declared and any("live" in (record.get("kind") or ()) for platform in platforms
+                                            for records in found.get((role, platform), {}).values() for record in records):
+                findings.add("devices", f"{row['platform']}: {role} is missing despite live evidence")
+        unknown_roles = declared - set(ROLES)
+        if unknown_roles:
+            findings.add("devices", f"{row['platform']}: unknown roles {', '.join(sorted(unknown_roles))}")
+        if "Helper" not in declared:
+            findings.add("devices", f"{row['platform']}: every listed platform needs Helper")
+        notes = row.get("role_notes") or {}
+        for role in sorted(set(notes) - declared):
+            findings.add("devices", f"{row['platform']}: scope note for {role}, which the row does not show")
+        if registered is None:
+            continue
+        mapping = row.get("registry") or {}
+        for role in sorted(set(mapping) - set(registered)):
+            findings.add("devices", f"{row['platform']}: registry of {role} is not checked against the code")
+        for role, keys in sorted(registered.items()):
+            mapped = set(mapping.get(role) or ())
+            for key in sorted(mapped - keys):
+                findings.add("devices", f"{row['platform']}: {role} platform {key} is not registered in the code")
+            if mapped & keys and role not in declared:
+                findings.add("devices", f"{row['platform']}: the product registers {role} "
+                             f"({', '.join(sorted(mapped & keys))}) but the overview omits it")
+            if role in declared and not mapped & keys:
+                findings.add("devices", f"{row['platform']}: {role} is shown but the code registers no {role} platform for it")
+            # Platform x role: the evidence of the row's platforms must exercise a key that this row maps.
+            seen = set()
+            for platform in sorted(platforms):
+                for records in found.get((role, platform), {}).values():
+                    for record in records:
+                        if record.get("id") in seen:
+                            continue
+                        seen.add(record.get("id"))
+                        key = evidence_platform_key(record, role, aliases)
+                        if key is None:
+                            findings.add("devices", f"evidence {record['id']}: {role} platform "
+                                         f"{(record.get('function') or {}).get('profile')} is not registered in the code")
+                        elif key not in mapped:
+                            findings.add("devices", f"{row['platform']}: {role} evidence {record['id']} exercises "
+                                         f"{key}, which the row does not map")
+    if registered is not None:
+        for role, keys in sorted(registered.items()):
+            mapped = {key for row in rows for key in (row.get("registry") or {}).get(role, ())}
+            for key in sorted(keys - mapped):
+                findings.add("devices", f"the code registers {role} platform {key}, but no overview row names it")
 
 
 def _first_difference(left, right):
@@ -728,6 +1090,7 @@ def run_check(root, evidence_path=DEFAULT_EVIDENCE, python=None):
     check_evidence(data, findings, Path(evidence_path).read_text(encoding="utf-8"))
     check_legend(data, findings)
     check_copies(root, data, findings)
+    check_device_roles(root, data, findings)
     check_registry(root, data, findings, python)
     check_admin(root, data, findings)
     return data, findings
@@ -739,7 +1102,7 @@ def main(argv=None):
     parser.add_argument("--evidence", default=str(DEFAULT_EVIDENCE), help="evidence overview (JSON)")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--check", action="store_true", help="compare the documents and the code with the overview")
-    action.add_argument("--generate", choices=("matrix", "devices", "hosts", "verified-intro", "all", "docs"))
+    action.add_argument("--generate", choices=("matrix", "summary", "roles", "hosts", "verified-intro", "all", "docs"))
     parser.add_argument("--enforce", action="store_true", help="with --check: exit 1 on any finding (from the freeze on)")
     parser.add_argument("--output", help="file (or directory for --generate docs) instead of standard output")
     args = parser.parse_args(argv)
@@ -763,9 +1126,10 @@ def main(argv=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(text, encoding="utf-8")
             return 0
-        current = current_release(args.root)
-        parts = {"matrix": render_matrix(data), "devices": render_devices(data),
-                 "hosts": render_hosts(data, current), "verified-intro": render_verified_intro(data)}
+        current = qualification_release(args.root, data)
+        parts = {"matrix": render_matrix(data), "summary": render_readme_summary(data, current),
+                 "roles": render_role_section(data),
+                 "hosts": render_hosts(data, current_release(args.root), current), "verified-intro": render_verified_intro(data)}
         text = "\n\n".join(parts.values()) if args.generate == "all" else parts[args.generate]
         if args.output:
             Path(args.output).write_text(text + "\n", encoding="utf-8")

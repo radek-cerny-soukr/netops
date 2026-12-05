@@ -168,7 +168,9 @@ def test_health_partial_keeps_memory_on_an_untested_version(public):
     answers[CLI["cpu"]] += "\n--More--"
     answers[CLI["ntp_associations"]] = docs("ntp_associations").splitlines()[0]
     report = ask(enabled=[q for q in HEALTH if q != "environment"])
-    assert 'firmware_untested' not in [w.get('code') for w in report.get('warnings', ()) if isinstance(w, dict)]
+    [warning] = [item for item in report['warnings']
+                 if isinstance(item, dict) and item.get('code') == 'firmware_untested']
+    assert warning['device_version'] == '15.9(3)M99'
     assert report["verdict"] == "incomplete" and "memory" in report
     assert {item["step"]: item["reason"] for item in report["missing"]} == {
         "cpu": "truncated", "environment": "permission_denied", "ntp_associations": "unparsed",

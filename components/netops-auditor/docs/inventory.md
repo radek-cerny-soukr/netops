@@ -115,7 +115,7 @@ loaded, and the refusal names the device and the field:
 | `credential` | `null` | required | required |
 | `address` / `port` | may be `null` | may be `null` | **required** |
 | `host_key_fingerprint` | - | `null` | **required** |
-| `host_key` | - | omitted | **required for FortiOS, FortiADC and Fabric Engine SSH** |
+| `host_key` | - | omitted | **required for FortiOS, FortiADC, Fabric Engine and the `ruckus` catalog (Unleashed and ZoneFlex)** |
 | `tls_fingerprint` of the section | `null` | **required** | optional for FortiADC, `null` otherwise |
 | `legacy_ssh` | `null` (it needs a host key pin) | `null` (it needs a host key pin) | `null` or a profile |
 
@@ -208,7 +208,9 @@ Keep the inventory's platform key to preserve the device variant. IOS and IOS-XE
 | `cisco_nxos` | `cisco-nxos` | `file`, `ssh` |
 | `arista_eos` | `arista-eos` | `file`, `ssh` |
 | `juniper_junos`, `juniper_junos_els` | `juniper-junos` | `file`, `ssh` |
-| `fortiadc` | `fortiadc` | Offline `auditor run` |
+| `linux` | [`linux`](linux.md) | `file`, `ssh` |
+| `ruckus_unleashed`, `ruckus_zoneflex` | [`ruckus`](ruckus.md) | `file`, `ssh` |
+| `fortiadc` | `fortiadc` | `ssh`; an exported file only with offline `auditor run` |
 
 The parser uses names such as `line vty`, `interface`, `ip access-list` and `management ssh`
 for indentation-based configurations. Junos uses top-level hierarchy names such as `system`,
@@ -219,3 +221,9 @@ Fabric Engine recognizes `management`, `accounts`, `snmp`, `ntp`, `logging`,
 `ports`, `vlan`, `mlt`, `routing`, `isis`, `i-sid` and `vIST` for
 `required_sections`. Inventory entries using SSH require the enrolled
 public host key in addition to the fingerprint.
+
+Linux uses the source names of [the Linux audit](linux.md#sources), such as `sshd`, `nft` or
+`passwd-status`, for `required_sections`; a source that answered without complete content is
+reported missing.
+
+[Ruckus SSH collection](ruckus.md#collection-and-import) uses the enrolled public host key and the normalized snapshot section names.

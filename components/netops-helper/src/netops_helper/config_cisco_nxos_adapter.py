@@ -3,7 +3,7 @@
 Same shape as the Cisco IOS XE and Arista EOS adapters.  The tested combination is Nexus 9000v
 ``cisco Nexus9000 C9300v Chassis`` with ``NXOS: version 9.3(12)``
 (``tests/fixtures/real/cisco_nxos/nexus9300v_9.3.12/version.txt``).  Another model or release is read too
-and reported as ``firmware_support`` ``untested`` with a warning.  The identity is read only from
+and reported as ``firmware_support`` ``untested``.  The identity is read only from
 three lines of ``show version``, each of which must occur exactly once: the software header ``Cisco
 Nexus Operating System (NX-OS) Software``, the release line (``NXOS: version`` or legacy ``system: version``)
 and the hardware line ``cisco <model> Chassis``; never from the image file name, serial numbers, package names
@@ -12,6 +12,8 @@ or host names.  The running configuration goes through the indentation-based
 ``NXOS_MARKER``, the ``!Command: show running-config`` frame required).  NX-OS prints no ``end``, so
 completeness is never claimed.  A tested identity does not verify account rights, the full-config
 format or complete redaction.
+
+Core reports the connection-level firmware warning separately from this field.
 """
 
 import hashlib

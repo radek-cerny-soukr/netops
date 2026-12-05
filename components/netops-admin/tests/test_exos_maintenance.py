@@ -261,7 +261,9 @@ def test_a_read_timeout_has_its_own_code(bench):
     assert caught.value.reason_codes == ["exos_maintenance_read_timeout"]
 
 
-@pytest.mark.parametrize("console", [None, "yesterday", STALE])
+# stable IDs: STALE is derived from the current time, and an ID that differs between the collecting parent and a
+# parallel engine worker made the worker collect a different set of tests
+@pytest.mark.parametrize("console", [None, "yesterday", STALE], ids=["absent", "not-a-timestamp", "stale"])
 def test_a_restart_without_a_proven_console_is_refused_before_any_read(bench, console):
     runtime, device, switch = bench
     with pytest.raises(Rejected) as caught:

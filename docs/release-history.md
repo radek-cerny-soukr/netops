@@ -2,6 +2,10 @@
 
 These summaries and dated verification records describe earlier versions. See the [current changelog](../CHANGELOG.md) and [verified platform support](verified-support.md) for current scope.
 
+## What's new in 1.0.16
+
+NetOps 1.0.16 added Extreme Networks Fabric Engine support and extended Helper reads, Admin operations and Auditor coverage. [Release notes](../release/notes-1.0.16.md) · [Changelog](../CHANGELOG.md#1016---2026-12-03)
+
 ## What's new in 1.0.15
 
 This maintenance release updates the quickstart download checks, specifies the scope of the historical Python 3.14.10 vulnerability assessments within NetOps 1.0.5 through 1.0.12, and requires a UTC run date in each report for the approved MCP client check set, `netops-client-acceptance/1`. The product features and MCP API are unchanged. [Release notes](../release/notes-1.0.15.md) · [Changelog](../CHANGELOG.md)
@@ -107,6 +111,10 @@ The assistant answers from the device output it read and lists what it could not
 
 ## Dated device verification
 
+Live verification of NetOps 1.0.16 on 2026-12-01: development builds exercised Helper reads on a physical FortiGate 80F running FortiOS 8.0.2 build0251 in active-passive HA with managed FortiSwitch units. [Measured operations and limits](verified-support.md#fortios-bounds)
+
+NetOps 1.0.15 carries forward the device verification of NetOps 1.0.14. [Verified platform support](verified-support.md)
+
 Live verification of NetOps 1.0.12 on 2026-11-21: this summary covers selected development-build checks from 2026-11-17 through 2026-11-21 on physical devices and lab images, including FortiOS 7.6.8 build3744 and FortiOS 8.0.2 build0251, and standalone FortiADC 7.6.7 build0676. See [verified platform support](verified-support.md#live-verification-of-netops-1012) for the scope of the evidence and hardware limits.
 
 Live verification of NetOps 1.0.11 on 2026-11-16: a locally built image of the development 1.0.11 source before the release candidate, Admin with its separately enrolled write and check accounts; no other change of 1.0.11 was verified live. On vJunos-switch 26.2R1.7 (ELS) in the GNS3 lab (test port ge-0/0/2), the expiry of `commit confirmed` after an immediate return and after an interrupted session was measured through the device command line: it returns the configuration before the newest `commit confirmed`. After the fix, Admin passed the operator command line scenarios on the same switch, including a forced readback failure returned at once with a plain commit (`reverted`), with the configuration equal before and after; the MCP tools were not called in these runs. The quickstart cosign block without sudo was run once on Debian 13 lab machines (amd64 and arm64) under an account that also had sudo rights; an account without them was not used. Details are in [verified support](verified-support.md#live-verification-of-netops-1011) and the [release notes](../release/notes-1.0.11.md#changes-in-1011).
@@ -128,6 +136,33 @@ Live verification of NetOps 1.0.6 on 2026-11-07: FortiGate 60F with FortiOS 7.6.
 Live verification of NetOps 1.0.5 on 2026-11-01: FortiGate 60F with FortiOS 7.6.8 build3744 (Admin `firewall policy` create, update and undo; Helper `switch_dhcp_bindings`), a physical FortiGate 80F active-passive HA pair with FortiOS 8.0.2 build0251 (Helper `switch_dhcp_bindings` with a client binding, FortiSwitch MCLAG status and the five Wi-Fi reads under an administrator-bounded account), FortiGate-VM64 with FortiOS 8.0.2 build0251 (Helper ping and sessions in a selected VDOM) and FortiADC-KVM 7.6.7 build0676, standalone (Helper `triage_slb` for a healthy, degraded and recovered pool with WAF deny events, and `tls_probe` with an enrolled certificate authority through a FortiADC virtual server; on 2026-10-31 Admin `pool-member`, disabling and re-enabling one member and refusing to disable the last healthy member), measured with development builds of the 1.0.5 source before the release candidate; the final 1.0.4 image was verified on 2026-10-28 ([verified support](verified-support.md)).
 
 ## Earlier MCP client verification
+
+The signed checksum list of the [GitHub release v1.0.15](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.15) covers the client and blind installation reports. The blind installations passed all eight checks on Debian 13 (amd64 and arm64) and Fedora 44 Server (amd64, SELinux enforcing), with rootful Docker Engine 29.10.1 and Compose 5.8.1.
+
+**Tested for NetOps 1.0.15 (2026-12-01)**. Codex CLI 0.172.0 and Claude Code 2.1.333 used the release candidate image on Debian 13.7 with Docker Engine 29.10.1 and Compose 5.8.1.
+
+| Client | Version | Platform | Result |
+|---|---|---|---|
+| Codex CLI | 0.172.0 | Linux (Debian 13.7, amd64) | PASS 99/99 |
+| Claude Code | 2.1.333 | Linux (Debian 13.7, amd64) | PASS 99/99 |
+
+The client reports for NetOps 1.0.14 are covered by the signed checksum list of the [GitHub release v1.0.14](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.14).
+
+**Tested for NetOps 1.0.14 (2026-11-29)**: Codex CLI 0.172.0 and Claude Code 2.1.332, on a release candidate image, before the maintainer signed the release checksum list:
+
+| Client | Version | Platform | Result |
+|---|---|---|---|
+| Codex CLI | 0.172.0 | Linux (Debian 13 VM, amd64) | PASS 99/99 |
+| Claude Code | 2.1.332 | Linux (Debian 13 VM, amd64) | PASS 99/99 |
+
+**Tested for NetOps 1.0.13 (2026-11-24)**: Codex CLI 0.172.0 and Claude Code 2.1.331, on the release candidate image, before the maintainer signed the release checksum list; the same image was published as the 1.0.13 image (index digest `sha256:d604f31c6d40df77ee6bc546209113f841cc75c1ed4466ec2e73721f2f546a20`). The client reports are among the acceptance reports (`acceptance-*.json`) covered by the signed checksum list of the [GitHub release v1.0.13](https://github.com/radek-cerny-soukr/netops/releases/tag/v1.0.13); see the [release notes](../release/notes-1.0.13.md#post-release-update-2026-11-24):
+
+| Client | Version | Platform | Result |
+|---|---|---|---|
+| Codex CLI | 0.172.0 | Linux (Debian 13 VM, amd64) | PASS 99/99 |
+| Claude Code | 2.1.331 | Linux (Debian 13 VM, amd64) | PASS 99/99 |
+
+Codex CLI 0.171.0 and Claude Code 2.1.330 passed the client acceptance of the NetOps 1.0.12 image on Linux (Debian 13 VM); the result is recorded in the [release notes](../release/notes-1.0.12.md#acceptance).
 
 **Tested for NetOps 1.0.9 (2026-11-15)** against a local amd64 build of the 1.0.9 source at commit 243c14f, which differs from the final source only in tests, documentation and the evidence text of one Admin profile; the release image is checked again by the release acceptance:
 

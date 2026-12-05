@@ -76,51 +76,240 @@ def test_unreadable_session_list_has_distinct_reason(answer):
     assert caught.value.reason_codes == ["config_session_unreadable"]
 
 
-def test_eos_release_1_0_15_enrollment_migrates_on_write(tmp_path, monkeypatch):
-    from netops_admin import enrollment, readiness
+ROLE_LINES = ["aaa authentication login console local", "role sample-role", "   10 permit command show clock"]
+HISTORICAL = Path(__file__).parent / "fixtures" / "eos_e21_maintenance"
 
-    monkeypatch.setattr(enrollment, "__version__", "1.0.16")
 
-    root = Path(__file__).parent / "fixtures" / "eos_e21_maintenance"
-    historical = json.loads((root / "enrollment-baseline__1.0.15.json").read_text())
+def historical_eos(tmp_path, monkeypatch, capsys, *, migrated):
+    """An EOS switch with the enrollment issued by 1.0.15 and the account baseline of 1.0.15 or of its 1.0.16
+    migration, as the released code wrote them (fixtures/eos_e21_maintenance), and the operator CLI."""
+    from netops_admin import cli, config
+
+    historical = json.loads((HISTORICAL / "enrollment-baseline__1.0.15.json").read_text())
     target = FakeEos()
     index = target.lines.index("end")
-    target.lines[index:index] = ["aaa authentication login console local", "role sample-role",
-                                 "   10 permit command show clock"]
+    target.lines[index:index] = ROLE_LINES
     target.saved = list(target.lines)
     runtime = make_runtime(tmp_path, target)
+    name = "lab-ceos"
     runtime.config = replace(runtime.config, notify=Notify("https://notify.example", "/unused-notify", 5, True))
-    runtime.store.save_enrollment("lab-ceos", historical["certificate"])
-    runtime.store.save_baseline("lab-ceos", historical["accounts"])
     runtime.notifier = lambda record: "sent"
-    report = readiness.doctor(runtime, "lab-ceos")
-    assert report["ready"], report["checks"]
-    assert runtime.store.baseline("lab-ceos") == historical["accounts"]
-    assert "eos_legacy_profiles" not in runtime.store.baseline_document("lab-ceos")
+    monkeypatch.setattr(config, "load_config", lambda _path: runtime.config)
+    monkeypatch.setattr(cli, "build_runtime", lambda _config, **kwargs: runtime)
+    path = runtime.store.baselines / f"{name}.json"
+    if migrated:
+        path.write_bytes((HISTORICAL / "enrollment-baseline__1.0.16-migrated.json").read_bytes())
+    else:
+        runtime.store.save_baseline(name, historical["accounts"])
+    runtime.store.save_enrollment(name, historical["certificate"])
+    request_path = tmp_path / "request.json"
+    request_path.write_bytes(request_bytes(table="interface", op="update", key="Ethernet10",
+                                           changes={"description": "netops-c7b-test"}))
 
-    target.lines[index] = "aaa authentication login console group radius local"
-    assert not readiness.doctor(runtime, "lab-ceos")["ready"]
-    target.lines = list(target.saved)
-    result = approved_apply(runtime, "lab-ceos", request())
-    assert result["result"] == "confirmed", result
-    assert runtime.store.baseline("lab-ceos") != historical["accounts"]
-    assert runtime.store.baseline_document("lab-ceos")["eos_legacy_profiles"] == "1.0.15"
-    assert readiness.doctor(runtime, "lab-ceos")["ready"]
+    def command(action, *args):
+        if action in ("preview", "apply"):
+            args = ("--request", str(request_path), *args)
+        elif action == "enroll":
+            args = ("--probe", "Ethernet10", *args)
+        code = cli.main([action, "--config", str(tmp_path / "admin.json"), "--device", name, *args],
+                        require_export=False)
+        return code, json.loads(capsys.readouterr().out)
 
-    for original, changed in [
-        ("role sample-role", "role other-role"),
-        ("   10 permit command show clock", "   10 permit command show version"),
-        ("aaa authentication login console local", "aaa authentication login console group radius local"),
-    ]:
-        index = target.lines.index(original)
-        target.lines[index] = changed
-        assert not readiness.doctor(runtime, "lab-ceos")["ready"]
-        target.lines[index] = original
+    def live():
+        return exec_eos.accounts_check(target, runtime.config.devices[name], target.snapshot())
 
-    monkeypatch.setattr(enrollment, "__version__", "1.0.17")
-    assert not readiness.doctor(runtime, "lab-ceos")["ready"]
-    runtime.store.save_baseline("lab-ceos", historical["accounts"])
-    assert not readiness.doctor(runtime, "lab-ceos")["ready"]
+    return SimpleNamespace(runtime=runtime, target=target, name=name, path=path, command=command, live=live,
+                           certificate=historical["certificate"], accounts_1_0_15=historical["accounts"])
+
+
+def refused_write(case):
+    from netops_admin import cli
+
+    # The enrollment gate refuses before the plan hash is compared.
+    code, refused = case.command("apply", "--expect-plan-sha256", "f" * 64)
+    assert (code, refused["result"], refused["reason_codes"]) == (cli.EXIT_REJECTED, "rejected",
+                                                                 ["enrollment_required"]), refused
+    code, report = case.command("doctor")
+    assert code == cli.EXIT_NOT_READY
+    checks = {item["check"]: item for item in report["checks"]}
+    assert checks["enrollment"]["reason_codes"] == ["enrollment_required"]
+
+
+def writes_after_enrollment(case):
+    code, report = case.command("doctor")
+    assert code == 0 and report["ready"], report
+    code, preview = case.command("preview")
+    assert (code, preview["result"]) == (0, "ready"), preview
+    code, result = case.command("apply", "--expect-plan-sha256", preview["plan_sha256"])
+    assert (code, result["result"]) == (0, "confirmed"), result
+    assert "   description netops-c7b-test" in case.target.saved
+
+
+def test_the_1_0_16_migration_fixture_matches_the_live_accounts_of_1_0_17(tmp_path, monkeypatch, capsys):
+    # The fixture is the baseline file that the 1.0.16 migration code wrote for this switch (PROVENANCE.md).
+    case = historical_eos(tmp_path, monkeypatch, capsys, migrated=True)
+    migrated = case.runtime.store.baseline_document(case.name)
+    assert migrated["eos_legacy_profiles"] == "1.0.15"
+    assert migrated["cisco_inventory"]["enrolled_accounts"] == case.accounts_1_0_15
+    assert migrated["accounts"] == case.live() != migrated["cisco_inventory"]["enrolled_accounts"]
+    assert set(migrated) == {"device", "accounts", "cisco_inventory", "eos_legacy_profiles"}
+
+
+@pytest.mark.parametrize("variant", ["direct", "via-1.0.16", "via-1.0.16-accounts-changed",
+                                     "via-1.0.16-with-fp-version"])
+def test_eos_release_1_0_15_requires_fresh_enrollment(tmp_path, monkeypatch, capsys, variant):
+    from netops_admin import cli
+    from netops_admin.state import write_atomic
+
+    case = historical_eos(tmp_path, monkeypatch, capsys, migrated=variant != "direct")
+    runtime, name = case.runtime, case.name
+    if variant == "via-1.0.16-accounts-changed":
+        # A role rule changed out of band after the 1.0.16 migration.
+        index = case.target.lines.index(ROLE_LINES[2])
+        case.target.lines[index] = "   10 permit command show version"
+        case.target.saved = list(case.target.lines)
+    elif variant == "via-1.0.16-with-fp-version":
+        # The released EOS fixture has no version field. Add synthetic FortiOS metadata to check recovery.
+        baseline = runtime.store.baseline_document(name)
+        write_atomic(case.path, dict(baseline, fp_version=2, trust="b" * 64))
+    before = case.path.read_bytes()
+    if variant == "via-1.0.16":
+        refused_write(case)
+        assert runtime.store.blocked(name) is None
+        assert case.path.read_bytes() == before
+    else:
+        code, report = case.command("doctor")
+        assert code == cli.EXIT_NOT_READY
+        checks = {item["check"]: item for item in report["checks"]}
+        assert checks["administrator accounts"]["status"] == "refused", report
+        code, refused = case.command("enroll")
+        assert (code, refused["result"]) == (cli.EXIT_REJECTED, "rejected"), refused
+        assert not case.target.applied_blocks
+        assert runtime.store.blocked(name)["reason"] == "administrator table"
+        assert case.path.read_bytes() == before
+        assert runtime.store.enrollment(name) == case.certificate
+        assert case.command("unblock", "--reason", "Verified EOS accounts, AAA settings and roles") == (
+            0, {"device": name, "unblocked": True})
+        assert runtime.store.baseline_document(name) is None
+        refused_write(case)
+    assert runtime.store.enrollment(name) == case.certificate
+
+    code, record = case.command("enroll")
+    assert (code, record["enrollment"], record["result"]) == (0, "valid", "reverted"), record
+    enrolled = runtime.store.enrollment(name)
+    assert enrolled["change_id"] == record["change_id"]
+    assert enrolled["binding"] != case.certificate["binding"]
+    updated = runtime.store.baseline_document(name)
+    assert updated["accounts"] == case.live()
+    assert updated.get("fp_version") == enrolled.get("fp_version") is None
+    if variant == "via-1.0.16":
+        expected = json.loads(before)
+        del expected["eos_legacy_profiles"]
+        expected["cisco_inventory"]["enrolled_accounts"] = expected["accounts"]
+        assert updated == expected
+    else:
+        assert updated == {"device": name, "accounts": case.live()}
+    writes_after_enrollment(case)
+
+
+def test_an_interrupted_eos_recovery_leaves_no_valid_enrollment(tmp_path, monkeypatch, capsys):
+    from netops_admin import enrollment
+    from netops_admin.state import write_atomic
+
+    case = historical_eos(tmp_path, monkeypatch, capsys, migrated=True)
+    runtime, name = case.runtime, case.name
+    document = json.loads(case.path.read_bytes())
+    document["future_metadata"] = {"entries": ["keep"]}
+    write_atomic(case.path, document)
+    save_enrollment = runtime.store.save_enrollment
+
+    def interrupted(*args, **kwargs):
+        raise OSError("injected interruption before the certificate is stored")
+
+    monkeypatch.setattr(runtime.store, "save_enrollment", interrupted)
+    with pytest.raises(OSError, match="injected interruption"):
+        enrollment.run(runtime, name, "Ethernet10")
+    monkeypatch.setattr(runtime.store, "save_enrollment", save_enrollment)
+
+    # The baseline was updated, the certificate issued by 1.0.15 was removed and no new one exists.
+    expected = dict(document, cisco_inventory=dict(document["cisco_inventory"], enrolled_accounts=document["accounts"]))
+    del expected["eos_legacy_profiles"]
+    assert runtime.store.baseline_document(name) == expected
+    assert runtime.store.enrollment(name) is None
+    assert runtime.store.blocked(name) is None
+    assert case.target.interface("Ethernet10") == []
+    refused_write(case)
+
+    code, record = case.command("enroll")
+    assert (code, record["enrollment"]) == (0, "valid"), record
+    assert runtime.store.baseline_document(name) == expected
+    writes_after_enrollment(case)
+
+
+def test_eos_recovery_refuses_a_baseline_changed_during_the_self_test(tmp_path, monkeypatch, capsys):
+    from netops_admin import cli
+    from netops_admin.state import write_atomic
+
+    case = historical_eos(tmp_path, monkeypatch, capsys, migrated=True)
+    runtime, name = case.runtime, case.name
+    changed = dict(json.loads(case.path.read_bytes()), accounts="1" * 64)
+
+    def notifier(record):
+        # Another writer replaces the baseline after the enrollment started.
+        if record.get("result") == "enrollment-preflight":
+            write_atomic(case.path, changed)
+        return "sent"
+
+    with monkeypatch.context() as first_attempt:
+        first_attempt.setattr(runtime, "notifier", notifier)
+        code, refused = case.command("enroll")
+    assert (code, refused["result"], refused["reasons"]) == (
+        cli.EXIT_REJECTED, "rejected", ["the administrator accounts changed since the last operation"]), refused
+    assert runtime.store.baseline_document(name) == changed
+    assert runtime.store.enrollment(name) is None
+    assert runtime.store.blocked(name)["reason"] == "administrator table"
+    assert case.target.interface("Ethernet10") == []
+    # The self-test itself was reverted and verified; the completion refused the changed baseline.
+    [record] = [item for item in runtime.store.records() if item.get("kind") == "enrollment"]
+    assert record["result"] == "reverted" and "enrollment" not in record
+
+    assert case.command("unblock", "--reason", "Verified EOS accounts, AAA settings and roles") == (
+        0, {"device": name, "unblocked": True})
+    assert runtime.store.baseline_document(name) is None
+    code, record = case.command("enroll")
+    assert (code, record.get("enrollment")) == (0, "valid"), record
+    writes_after_enrollment(case)
+
+
+def test_eos_recovery_keeps_every_other_baseline_field(tmp_path):
+    from netops_admin import enrollment
+    from netops_admin.state import write_atomic
+
+    target = FakeEos()
+    runtime = make_runtime(tmp_path, target)
+    device = runtime.config.devices["lab-ceos"]
+    stored = {"device": "lab-ceos", "accounts": "a" * 64, "trust": "b" * 64, "fp_version": 2,
+              "pending_trust_change": "c" * 32, "eos_legacy_profiles": "1.0.15",
+              "future_metadata": {"entries": ["keep"]},
+              "cisco_inventory": {"names": sorted(ACCOUNTS), "configured": sorted(ACCOUNTS),
+                                  "enrolled_accounts": "d" * 64}}
+    path = runtime.store.baselines / "lab-ceos.json"
+    write_atomic(path, stored)
+    before = path.read_bytes()
+
+    recovered = enrollment._recovered_eos_baseline(runtime, device, "a" * 64)
+
+    expected = json.loads(before)
+    del expected["eos_legacy_profiles"]
+    expected["cisco_inventory"]["enrolled_accounts"] = "a" * 64
+    assert recovered == expected
+    assert path.read_bytes() == before
+    assert enrollment._recovered_eos_baseline(runtime, replace(device, platform="ios"), "a" * 64) is None
+    runtime.store.replace_baseline("lab-ceos", recovered)
+    assert runtime.store.baseline_document("lab-ceos") == expected
+    with pytest.raises(ValueError):
+        runtime.store.replace_baseline("lab-ceos", dict(recovered, cisco_inventory=None))
+    assert runtime.store.baseline_document("lab-ceos") == expected
 
 
 def test_legacy_account_check_refuses_an_unstructured_digest(tmp_path):
@@ -591,6 +780,35 @@ def test_enrollment_self_test_changes_the_description_and_is_reverted(tmp_path):
     assert record["plan"]["predicted"]["after"]["description"].startswith("netops-enroll-")
     assert record.get("enrollment") == "valid", steps(record)
     assert device.interface("Ethernet10") == [] and device.sessions == {}
+
+
+@pytest.mark.parametrize("inventory", [False, True], ids=["plain", "account-inventory"])
+def test_enrollment_without_the_1_0_16_marker_writes_the_baseline_as_before(tmp_path, inventory):
+    # The same assertions pass against 1.0.17 before the EOS recovery (59828844).
+    from netops_admin import enrollment
+    from netops_admin.state import write_atomic
+
+    device = FakeEos()
+    runtime = make_runtime(tmp_path, device)
+    runtime.notifier = lambda record: "sent"
+    name = "lab-ceos"
+    accounts = exec_eos.accounts_check(device, runtime.config.devices[name], device.snapshot())
+    stored = {"device": name, "accounts": accounts, "future_metadata": {"entries": ["drop"]}}
+    if inventory:
+        stored["cisco_inventory"] = {"names": sorted(ACCOUNTS), "configured": sorted(ACCOUNTS),
+                                     "enrolled_accounts": "4" * 64}
+    path = runtime.store.baselines / f"{name}.json"
+    write_atomic(path, stored)
+    before = path.read_bytes()
+
+    record = enrollment.run(runtime, name, "Ethernet10")
+
+    assert (record["result"], record["enrollment"]) == ("reverted", "valid"), steps(record)
+    if inventory:
+        # The account inventory matches the live accounts, so the baseline is kept byte for byte.
+        assert path.read_bytes() == before
+    else:
+        assert runtime.store.baseline_document(name) == {"device": name, "accounts": accounts}
 
 
 def test_doctor_is_ready_after_enrollment(tmp_path):

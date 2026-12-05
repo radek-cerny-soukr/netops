@@ -1,0 +1,8 @@
+usepam yes
+clientaliveinterval 0
+clientalivecountmax 3
+unusedconnectiontimeout none
+passwordauthentication yes
+kbdinteractiveauthentication no
+authenticationmethods publickey
+channeltimeout none

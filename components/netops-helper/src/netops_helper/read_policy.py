@@ -39,6 +39,7 @@ PLATFORM_MAP = {
     "juniper_junos": "juniper_junos",
     "juniper_junos_els": "juniper_junos_els",
     "ruckus_unleashed": "ruckus_unleashed",
+    "ruckus_zoneflex": "ruckus_zoneflex",
     "fortiadc": "fortiadc",
 }
 
@@ -545,6 +546,7 @@ _EXPECTED_PLATFORMS = frozenset({
     "juniper_junos",
     "juniper_junos_els",
     "ruckus_unleashed",
+    "ruckus_zoneflex",
     "fortiadc",
 })
 _LINUX_COMMANDS = frozenset({
@@ -1170,6 +1172,11 @@ _FABRIC_ENGINE_COMMANDS = frozenset(
 )
 
 
+_ZONEFLEX_COMMANDS = frozenset({
+    "get version", "get eth", "get ipaddr wan", "get wlanlist", "get countrycode", "get syslog info", "get snmp",
+})
+
+
 def _validate_query_command(platform: str, command: object) -> None:
     if not isinstance(command, str) or not command:
         raise RuntimeError("query command must be a non-empty string")
@@ -1178,6 +1185,10 @@ def _validate_query_command(platform: str, command: object) -> None:
     if any(ord(character) < 32 or ord(character) == 127 for character in command):
         raise RuntimeError("query command contains a control character")
 
+    if platform == "ruckus_zoneflex":
+        if command not in _ZONEFLEX_COMMANDS:
+            raise RuntimeError("ZoneFlex query is outside the reviewed read commands")
+        return
     if platform == "fabric_engine":
         if command not in _FABRIC_ENGINE_COMMANDS:
             raise RuntimeError("Fabric Engine query is outside the reviewed ACLI templates")
@@ -1344,6 +1355,8 @@ def _validate_query_catalogs(
                 raise RuntimeError("query empty_allowed must be a boolean")
             if query.group is not None and query.group not in DEVICE_TYPES:
                 raise RuntimeError("query group must be a device type or absent")
+            if platform == "ruckus_zoneflex" and query.slots:
+                raise RuntimeError("ZoneFlex reads take no caller parameters")
             if len(query.slots) > 16:
                 raise RuntimeError("query declares too many parameters")
             if not isinstance(query.optional_slots, frozenset) or not query.optional_slots <= set(query.slots):

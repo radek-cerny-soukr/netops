@@ -10,7 +10,7 @@ from netops_admin.errors import Rejected
 
 def context(monkeypatch, inventory="known", current="root", bad_exit=False):
     value = object.__new__(SchemaAccess)
-    value.device = SimpleNamespace(platform="fortios", address="192.0.2.1", check_address=None, port=22,
+    value.device = SimpleNamespace(name="fixture", platform="fortios", address="192.0.2.1", check_address=None, port=22,
                                    legacy_ssh=None, schema={"vdoms": ["root", "VD1", "missing"]})
     value.credential = SimpleNamespace(login="write")
     value.check_credential = SimpleNamespace(login="check")

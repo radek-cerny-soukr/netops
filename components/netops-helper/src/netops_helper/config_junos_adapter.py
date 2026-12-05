@@ -2,7 +2,7 @@
 
 Same shape as the Cisco/Arista adapters.  The tested combination is model ``ex9214`` (vJunos-switch) with Junos
 ``26.2R1.7`` (``tests/fixtures/real/juniper_junos_els/vjunosswitch_26.2R1.7/version.txt``); another model or
-release is read too and reported as ``firmware_support`` ``untested`` with a warning.  The model is read
+release is read too and reported as ``firmware_support`` ``untested``.  The model is read
 only from the ``Model:`` line and the release only from the ``Junos:`` line of ``show version``, each of which
 must occur exactly once.
 
@@ -31,6 +31,8 @@ configuration | compare rollback <n> | no-more``.  ``compare_lines`` interprets 
 checks; a kept line is copied unchanged, every other one becomes ``<sign> JUNOS_MARKER``.  An unknown line shape
 makes the comparison incomplete. A shared candidate comparison uses the same visibility probe and diff redactor
 with ``show | compare | no-more`` in a shared configuration session that makes no edits.
+
+Core reports the connection-level firmware warning separately from this field.
 """
 
 import hashlib

@@ -14,6 +14,7 @@ from netops_core.port_protection import vlan_identifier
 from .engine import EVALUATED, NOT_EVALUATED, UNSUPPORTED, check
 from .checks_fortiadc import CERTIFICATE_WARNING_FIELD, MAX_CERTIFICATE_WARNING_DAYS
 from .inputs import InputError, read_regular
+from .l1_ruckus import VERSION as RUCKUS_VERSION
 from .platforms import PLATFORMS
 
 RULES = {
@@ -36,11 +37,14 @@ RULES = {
 }
 PORT_PROTECTION_PLATFORMS = frozenset({"eos", "junos", "ios", "iosxe", "nxos"})
 PORT_PROTECTION_FIELDS = {"protected_ports", "management_vlans"}
+RUCKUS_FLAGS = {"allow_open_guest", "ntp_required", "syslog_required", "snmp_v3_required",
+                "wpa3_required", "pmf_required"}
 POLICY_FIELDS = {
     "fortios": {"address_networks", "dhcp_networks", "protected_groups", "protected_ports"},
     "exos": {"vlan_tags", "port_vlans", "protected_ports", "management_vlans", "description_glob"},
     "fortiadc": {CERTIFICATE_WARNING_FIELD},
     "fabric-engine": PORT_PROTECTION_FIELDS,
+    "ruckus": RUCKUS_FLAGS | {"minimum_firmware", "management_prefixes"},
     **dict.fromkeys(PORT_PROTECTION_PLATFORMS, PORT_PROTECTION_FIELDS),
 }
 MAX_POLICY_BYTES = 262144
@@ -102,6 +106,15 @@ def validate_policy(data, platform):
     _require(data.get("platform") == platform, "policy platform mismatch")
     required = data.get("required_rules", [])
     _require(_names(required) and set(required) <= RULES.get(platform, {}).keys(), "unknown required rules")
+    if platform == "ruckus":
+        for field in RUCKUS_FLAGS & data.keys():
+            _require(type(data[field]) is bool, "Ruckus policy " + field + " must be boolean")
+        if "minimum_firmware" in data:
+            version = data["minimum_firmware"]
+            _require(isinstance(version, str) and RUCKUS_VERSION.fullmatch(version),
+                     "minimum_firmware must have five numeric components")
+        if "management_prefixes" in data:
+            _intent_list(data["management_prefixes"], _prefix, "management_prefixes")
     if CERTIFICATE_WARNING_FIELD in data:
         days = data[CERTIFICATE_WARNING_FIELD]
         _require(type(days) is int and 0 <= days <= MAX_CERTIFICATE_WARNING_DAYS,
@@ -193,8 +206,14 @@ EXOS_INTENT = frozenset({"compare_saved", "lag_members"})
 FABRIC_ENGINE_FLAGS = frozenset({"ntp_synchronization_required", "routing_required", "vist_required"})
 FABRIC_ENGINE_ROLES = frozenset({"ro", "l1", "l2", "l3", "rw", "rwa"})
 FABRIC_ENGINE_INTENT = FABRIC_ENGINE_FLAGS | {"login_role", "minimum_lockout_seconds", "mlt_members", "static_routes"}
+LINUX_FLAGS = frozenset({"ssh_root_key_login_allowed", "ssh_password_auth_allowed"})
+LINUX_INTENT = LINUX_FLAGS | {"account_baseline", "sudo_nopasswd_accounts", "ntp_servers", "allowed_listeners",
+                              "host_roles"}
+LINUX_HOST_ROLES = ("router", "hypervisor", "container-host")
+LINUX_ACCOUNT = re.compile(r"%?[A-Za-z_][A-Za-z0-9_.-]{0,63}\$?")
+LINUX_LISTENER = re.compile(r"(?:tcp|udp)/[1-9][0-9]{0,4}(?::[A-Za-z0-9_.@-]{1,64})?")
 INTENT_FIELDS = INTENT_FLAGS | FABRIC_ENGINE_INTENT | {"syslog_severity", "management_prefixes", "trusted_dhcp_ports",
-                               "dhcp_snooping_vlans", "account_lockout_required", "ports"} | EXOS_INTENT
+                               "dhcp_snooping_vlans", "account_lockout_required", "ports"} | EXOS_INTENT | LINUX_INTENT
 SYSLOG_LEVELS = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
 INTENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 
@@ -228,6 +247,8 @@ def validate_intent(intent, platform):
     _require(platform == "exos" or not EXOS_INTENT & intent.keys(), "EXOS audit_intent fields require EXOS")
     _require(platform == "fabric-engine" or not FABRIC_ENGINE_INTENT & intent.keys(),
              "Fabric Engine audit_intent fields require Fabric Engine")
+    _require(platform == "linux" or not LINUX_INTENT & intent.keys(), "Linux audit_intent fields require Linux")
+    _validate_linux(intent)
     if "login_role" in intent:
         _require(isinstance(intent["login_role"], str)
                  and intent["login_role"] in FABRIC_ENGINE_ROLES,
@@ -306,6 +327,42 @@ def validate_intent(intent, platform):
             _require(type(settings[flag]) is bool, "audit_intent " + flag + " must be boolean")
     _require(poe_ports <= 32, "audit_intent allows at most 32 PoE ports")
     return intent
+
+
+def _linux_server(value):
+    """An IP address literal (also ::1) or a DNS name."""
+    if not isinstance(value, str):
+        return False
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", value) is not None
+
+
+def _validate_linux(intent):
+    for field in LINUX_FLAGS & intent.keys():
+        _require(type(intent[field]) is bool, "audit_intent " + field + " must be boolean")
+    if "account_baseline" in intent:
+        baseline = intent["account_baseline"]
+        _require(isinstance(baseline, dict) and baseline and set(baseline) <= {"login_accounts", "sudo_accounts"},
+                 "invalid audit_intent account_baseline")
+        for field, value in baseline.items():
+            _intent_list(value, lambda name: isinstance(name, str) and LINUX_ACCOUNT.fullmatch(name) is not None,
+                         "account_baseline " + field)
+    if "sudo_nopasswd_accounts" in intent:
+        _intent_list(intent["sudo_nopasswd_accounts"],
+                     lambda name: isinstance(name, str) and LINUX_ACCOUNT.fullmatch(name) is not None,
+                     "sudo_nopasswd_accounts")
+    if "ntp_servers" in intent:
+        _intent_list(intent["ntp_servers"], _linux_server, "ntp_servers")
+        _require(intent["ntp_servers"], "audit_intent ntp_servers must not be empty")
+    if "allowed_listeners" in intent:
+        _intent_list(intent["allowed_listeners"],
+                     lambda item: isinstance(item, str) and LINUX_LISTENER.fullmatch(item) is not None
+                     and int(item.split("/")[1].split(":")[0]) <= 65535, "allowed_listeners")
+    if "host_roles" in intent:
+        _intent_list(intent["host_roles"], lambda role: role in LINUX_HOST_ROLES, "host_roles")
 
 
 def _exos_port(value):

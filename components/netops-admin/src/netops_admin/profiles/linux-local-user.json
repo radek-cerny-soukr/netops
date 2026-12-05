@@ -1,0 +1,62 @@
+{
+  "platform": "linux",
+  "versions": [
+    "26.04.1"
+  ],
+  "ops": [
+    "create",
+    "update"
+  ],
+  "table": "local-user",
+  "key_pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+  "protected_keys": [
+    "root",
+    "netops-admin",
+    "netops-check",
+    "netops-auditor",
+    "netops-audit",
+    "auditor"
+  ],
+  "attributes": {
+    "shell": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "max_length": 64,
+      "pattern": "^/(?:usr/)?(?:s?bin)/[a-zA-Z0-9_-]+$"
+    },
+    "locked": {
+      "type": "text",
+      "required_on_create": false,
+      "update": true,
+      "unset": false,
+      "referenced_update": false,
+      "max_length": 8,
+      "pattern": "^(locked|unlocked)$"
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The persistent systemd safeguard restores the prior state before confirmation. The independent check account verifies getent passwd and the account expiry. Undo of a create deletes an empty home or locks the account when it contains data.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "Ubuntu",
+      "version": "26.04.1",
+      "date": "2026-12-04",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ],
+  "undo_ops": [
+    "create",
+    "update",
+    "delete"
+  ]
+}

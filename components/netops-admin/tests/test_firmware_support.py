@@ -1,5 +1,4 @@
-"""STARTUP-1 (verification): an untested firmware is neither refused nor reported as a warning; its status is
-internal (firmware_support, part of plan_sha256) and the verified scope is documented.
+"""Per-operation firmware_support and plan digests are independent of connection warnings.
 
 The golden digests were computed by private measurement record on the unchanged dev-1.0.12 tree (fef1757),
 where the same plans had no firmware_support: a tested plan keeps the plan_sha256 of 1.0.10/1.0.11.
@@ -168,7 +167,7 @@ def test_doctor_preserves_the_legacy_platform_operations():
 
 
 @pytest.mark.parametrize("firmware", ["9.3.1.0", "9.3.3.0"])
-def test_doctor_distinguishes_fabric_engine_live_and_fixture_operations(firmware):
+def test_doctor_lists_available_fabric_engine_operations(firmware):
     from netops_admin.profiles import load_profiles
 
     live = {
@@ -182,11 +181,11 @@ def test_doctor_distinguishes_fabric_engine_live_and_fixture_operations(firmware
         "virtual-ist": "create update delete (paired approval)",
         "vlan": "create delete",
     }
-    fixture_only = {table: "automated tests only" for platform, table in load_profiles()
+    unavailable = {table: "automated tests only" for platform, table in load_profiles()
                     if platform == "fabric_engine" and table not in live}
-    assert fixture_only["bgp-neighbor"] == "automated tests only"
+    assert unavailable["bgp-neighbor"] == "automated tests only"
     assert readiness._operations("fabric_engine", firmware) == {
-        **live, **fixture_only,
+        **live, **unavailable,
         "fabric-engine-restore": "guarded running restore or maintenance preview (operator CLI)",
     }
 
@@ -198,7 +197,7 @@ def test_doctor_report_carries_firmware_support(tmp_path):
     assert set(report["firmware_support"]) == set(report["operations"])
 
 
-def test_tool_descriptions_promise_no_refusal_and_no_warning():
+def test_tool_descriptions_omit_operation_qualification():
     import asyncio
 
     fastmcp = pytest.importorskip("fastmcp")

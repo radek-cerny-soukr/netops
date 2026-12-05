@@ -10,6 +10,7 @@ _HEADER = re.compile(re.escape(_HEADER_TEXT))
 # Release such as 9.3(12), 10.3(4a) or 7.0(3)I7(9); bounded character classes only.
 _RELEASE = re.compile(r'NXOS: version ([0-9]{1,2}\.[0-9]{1,2}\([0-9]{1,3}[a-z]?\)'
                       r'(?:[A-Z][0-9]{1,2}\([0-9]{1,3}[a-z]?\)|\([FM]\))?)')
+_RELEASE_WITH_LABEL = re.compile(_RELEASE.pattern + r'(?: \[[A-Za-z ]+ Release\])?')
 _LEGACY_RELEASE = re.compile(r'system: version ([0-9]{1,2}\.[0-9]{1,2}\([0-9]{1,3}[a-z]?\)'
                              r'[A-Z][0-9]{1,2}\([0-9]{1,3}[a-z]?\))')
 _HARDWARE = re.compile(r'cisco (Nexus ?[0-9]{1,5}(?: [A-Za-z0-9-]{1,32})?) [Cc]hassis(?: \([^()]{1,64}\))?')
@@ -47,15 +48,25 @@ def _one(lines, selector, pattern):
     return match
 
 
-def version_identity(version):
-    """(model, release) from ``show version``; ValueError when not conclusive."""
+def version_identity(version, *, require_model=True):
+    """(model, release) from ``show version``; ValueError when not conclusive.
+
+    The firmware warning can use a release without a model and accepts a release
+    label after the version. Configuration identity keeps its stricter framing.
+    """
     lines = _lines(version)
     _one(lines, lambda line: line.startswith('Cisco Nexus Operating System'), _HEADER)
     if any(line.strip(' \t').startswith('NXOS: version') for line in lines):
-        release = _one(lines, lambda line: line.startswith('NXOS: version'), _RELEASE).group(1)
+        pattern = _RELEASE if require_model else _RELEASE_WITH_LABEL
+        release = _one(lines, lambda line: line.startswith('NXOS: version'), pattern).group(1)
     else:
         release = _one(lines, lambda line: line.startswith('system: version'), _LEGACY_RELEASE).group(1)
-    model = _one(lines, lambda line: line.startswith('cisco ') and 'hassis' in line, _HARDWARE).group(1)
+    try:
+        model = _one(lines, lambda line: line.startswith('cisco ') and 'hassis' in line, _HARDWARE).group(1)
+    except ValueError:
+        if require_model:
+            raise
+        model = None
     return model, release
 
 

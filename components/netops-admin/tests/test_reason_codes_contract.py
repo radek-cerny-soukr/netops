@@ -111,6 +111,7 @@ CODE_PATTERNS = (
     re.compile(r'default_code = "([a-z_]+)"'),
     re.compile(r'\["reason_codes"\] = \["([a-z_]+)"\]'),
     re.compile(r'_reject\("(backup_[a-z_]+)"'),
+    re.compile(r'refuse\("(linux_[a-z_]+)"'),
 )
 
 

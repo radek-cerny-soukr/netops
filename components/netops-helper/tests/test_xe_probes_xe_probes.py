@@ -318,7 +318,9 @@ def test_untested_firmware_runs(tmp_path, monkeypatch):
 
     assert answer["probe"]["received"] == 5
     assert answer["firmware_support"]["status"] == "untested"
-    assert 'firmware_untested' not in [w.get('code') for w in answer.get('warnings', ()) if isinstance(w, dict)]
+    [warning] = [item for item in answer["warnings"]
+                 if isinstance(item, dict) and item.get("code") == "firmware_untested"]
+    assert warning["device_version"] == "17.99.1"
     assert calls == ["show version"]
     assert commands.read_text().splitlines() == [command]
 

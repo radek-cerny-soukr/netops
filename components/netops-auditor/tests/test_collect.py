@@ -1120,7 +1120,7 @@ LEGACY_OPTIONS = ("HostKeyAlgorithms=+ssh-rsa", "PubkeyAcceptedAlgorithms=+ssh-r
 
 def test_ssh_steps_are_a_table_per_platform():
     assert set(SSH_STEPS) == {"fortios", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos",
-                              "fortiadc", "fabric-engine"}
+                              "fortiadc", "fabric-engine", "linux", "ruckus"}
     # FortiADC takes its steps from the mandatory audit module only.
     assert SSH_STEPS["fortiadc"] == ()
     assert [step.command for step in SSH_STEPS["fortios"]] == ["get system console", "show"]
@@ -1135,14 +1135,18 @@ def test_ssh_steps_are_a_table_per_platform():
     assert SSH_STEPS["exos"][1].section == "version"
     assert SSH_STEPS["exos"][2].section == "model"
     for platform, steps in SSH_STEPS.items():
-        if platform == "fabric-engine":
-            # The pinned interactive collector owns its capability-dependent plan.
+        if platform in ("fabric-engine", "ruckus"):
+            # Each pinned interactive collector owns its read plan.
             assert not steps
             continue
         if platform == "fortiadc":
             from netops_auditor import fortiadc_audit
             steps = fortiadc_audit.SSH_STEPS
             assert [step.identity for step in steps] == [True, False]
+        if platform == "linux":
+            # One fixed read per source builds the snapshot; no single step is a configuration dump.
+            assert steps and not any(step.snapshot for step in steps) and all(step.section for step in steps)
+            continue
         assert sum(1 for step in steps if step.snapshot) == 1
 
 

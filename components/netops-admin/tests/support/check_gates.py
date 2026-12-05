@@ -47,8 +47,8 @@ FILE_RULES = {
             **VALIDATION,
             "contextlib": frozenset(("ExitStack", "contextmanager", "nullcontext")),
             "logging": frozenset(("getLogger",)),
-            "netops_core": frozenset(("fabric_engine_ssh", "hostkey", "platforms", "prompt", "session", "ssh", "vault",
-                                      "schema", "fortios")),
+            "netops_core": frozenset(("fabric_engine_ssh", "firmware_warnings", "hostkey", "platforms", "prompt",
+                                      "ruckus_zoneflex_ssh", "session", "ssh", "vault", "schema", "fortios")),
             "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH",)),
             "netops_core.vault": frozenset(("Credential",)),
             # the validated FortiADC audit read of the Auditor's live collector
@@ -94,7 +94,7 @@ FILE_RULES = {
                                     "contextlib": frozenset(("ExitStack", "contextmanager")),
                                     "netops_core": frozenset(("fabric_engine",)),
                                     "netops_core.target_lock": frozenset(("target_lock", "TargetBusy", "TargetLockError"))}),
-    "enrollment.py": (EXECUTION_MODULES, {}),
+    "enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
     "exec_fortios.py": (EXECUTION_MODULES, {}),
     "exec_exos.py": (EXECUTION_MODULES, {}),
     "exec_eos.py": (EXECUTION_MODULES, {}),
@@ -102,6 +102,10 @@ FILE_RULES = {
     "exec_junos.py": (EXECUTION_MODULES, {"netops_core.port_protection": frozenset(("vlan_identifier",))}),
     "exec_fortiadc.py": (EXECUTION_MODULES, {"netops_core": frozenset(("prompt",))}),
     "exec_ruckus.py": (EXECUTION_MODULES, {}),
+    # ZoneFlex standalone: the compensating return runs on the sessions of access.py under the journal lock
+    "zoneflex_admin.py": (PLANNING_MODULES, {"functools": frozenset(("cached_property",))}),
+    "zoneflex_compensation.py": (PLANNING_MODULES, {"time": frozenset(("sleep",))}),
+    "zoneflex_execution.py": (EXECUTION_MODULES, {**ACLI_ERROR, "contextlib": frozenset(("contextmanager",))}),
     # Operator-only Ruckus restore and upgrade preflight: reads the local backup and image files it names and waits
     # for the return of every AP on the held access
     # and writes the start and the outcome of a restore to the Admin audit under its own change ID
@@ -144,6 +148,7 @@ FILE_RULES = {
         "hmac": frozenset(("compare_digest", "digest")),
         "inspect": frozenset(("signature",)),
         "jsonschema": frozenset(("ValidationError", "validate")),
+        "netops_core.firmware_warnings": frozenset(("with_firmware_warnings",)),
     }),
     "state.py": (EXECUTION_MODULES | {"math", "subprocess"}, {
         **INPUTS,
@@ -156,7 +161,11 @@ FILE_RULES = {
         "netops_auditor.management": frozenset(("load_policy",)),
         "netops_core.hostkey": frozenset(("HostKeyError", "checked_public_key")),
     })),
-    "cli.py": (EXECUTION_MODULES, dict(INPUTS, **{"netops_core": frozenset(("schema",))})),
+    "cli.py": (EXECUTION_MODULES, {
+        **INPUTS,
+        "netops_core": frozenset(("schema",)),
+        "netops_core.firmware_warnings": frozenset(("firmware_result",)),
+    }),
     "schema_request.py": (PLANNING_MODULES | {"copy"}, {}),
     "exec_schema_fortios.py": (EXECUTION_MODULES, {"netops_core": frozenset(("fortios",))}),
     "schema_runtime.py": (PLANNING_MODULES | {"copy"}, {
@@ -175,6 +184,18 @@ FILE_RULES = {
     }),
 }
 PATH_RULES = {
+    "src/netops_admin/enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
+    "src/netops_admin/exec_linux.py": (PLANNING_MODULES | {"base64", "shlex"}, {}),
+    "src/netops_admin/linux_admin.py": (EXECUTION_MODULES | {"base64"}, {"contextlib": frozenset(("contextmanager",))}),
+    "src/netops_admin/linux_account_host.py": (EXECUTION_MODULES | {"base64", "contextlib", "stat", "subprocess", "uuid"},
+                                               {"pathlib": frozenset(("Path",))}),
+    "src/netops_admin/linux_accounts.py": (PLANNING_MODULES | {"shlex"}, {}),
+    "src/netops_admin/linux_firewall.py": (PLANNING_MODULES | {"shlex"}, {}),
+    "src/netops_admin/linux_network.py": (PLANNING_MODULES | {"shlex"}, {}),
+    "src/netops_admin/linux_network_files.py": (PLANNING_MODULES, {"collections": frozenset(("defaultdict",))}),
+    "src/netops_admin/linux_networkmanager.py": (PLANNING_MODULES | {"configparser", "uuid"},
+                                                 {"collections": frozenset(("Counter",))}),
+    "src/netops_admin/linux_network_io.py": (PLANNING_MODULES | {"shlex"}, {}),
     # Fabric Engine backup opens pinned read channels. Restore planning only validates a local configuration path.
     "src/netops_admin/backup_fabric_engine.py": (PLANNING_MODULES, {
         "datetime": frozenset(("datetime", "timezone")),
@@ -308,7 +329,10 @@ PATH_RULES = {
         "types": frozenset(("SimpleNamespace",)),
         "zoneinfo": frozenset(("ZoneInfo", "ZoneInfoNotFoundError")),
     }),
-    "src/netops_admin/fortios.py": (PLANNING_MODULES, {"hmac": frozenset(("digest",))}),
+    "src/netops_admin/fortios.py": (PLANNING_MODULES, {
+        "hmac": frozenset(("digest",)),
+        "netops_core.fortios": frozenset(("CONFIG_HEADER",)),
+    }),
     "src/netops_admin/fortios_tab_admin.py": (PLANNING_MODULES, {"datetime": frozenset(("datetime",))}),
     "src/netops_admin/fortios_tab_snmp.py": (PLANNING_MODULES, {
         "netops_auditor.l1_fortios": frozenset(("Attr", "Node")),
@@ -390,7 +414,8 @@ PATH_RULES = {
 }
 FORBIDDEN_NAMES = frozenset(("eval", "exec", "compile", "__import__", "breakpoint"))
 FORBIDDEN_ATTRIBUTES = frozenset(("system", "popen", "spawnv", "spawnve", "execv", "execve", "fork"))
-PLATFORMS = frozenset(("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine"))
+PLATFORMS = frozenset(("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine",
+                       "ruckus_zoneflex", "linux"))
 
 
 DOCUMENTATION_NETWORKS = (

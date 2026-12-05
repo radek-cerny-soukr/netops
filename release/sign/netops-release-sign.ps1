@@ -24,8 +24,8 @@ $BlindInstallChecks = @("cosign-verify-blob", "sha256sum-check", "container-heal
 $BlindUpgradeChecks = @("upgrade-steps-from-docs", "health-ready", "version-is-candidate", "data-preserved", "token-preserved", "ca-preserved")
 $BlindRows = @("blind-install-fedora-amd64", "blind-install-debian-amd64", "blind-upgrade-amd64")
 $UpgradeRow = "blind-upgrade-amd64"
-$UpgradeFromVersion = "1.0.15"
-$UpgradeFromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:0e6bbb39d67dea4180e46777c9c0ebacd0314a17c4f1e13fa3d4aa712a833d4f"
+$UpgradeFromVersion = "1.0.16"
+$UpgradeFromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:803d25a89d5e2f2b926f84426767386d1c99adfe60ccd647eded4ae378c68ba6"
 foreach ($row in $BlindRows) {
     [void]$RequiredRows.Add($row)
     if ($row -clike "blind-install-*") { $RequiredChecks[$row] = $BlindInstallChecks } else { $RequiredChecks[$row] = $BlindUpgradeChecks }

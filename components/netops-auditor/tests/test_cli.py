@@ -12,7 +12,7 @@ import pytest
 from netops_auditor import cli
 from netops_auditor import sarif
 from netops_auditor.collect import ChannelEvent, CollectError, Snapshot
-from netops_auditor import l1_exos, l1_fortios
+from netops_auditor import l1_exos, l1_fortios, platforms
 from netops_auditor.engine import CATALOG_DIR, available_platforms, load_catalog
 from netops_auditor.store import Store
 from netops_auditor.findings import fingerprint_of
@@ -1055,6 +1055,44 @@ def test_collect_report_carries_the_collection_header(tmp_path, capsys):
     assert "collection-legacy_ssh: %s" % cli.LEGACY_NONE in text_out
 
 
+@pytest.mark.parametrize("build, code", [
+    ("3744", None), ("9744", "firmware_untested"), ("?", "firmware_version_unknown"),
+    (None, None),
+])
+def test_rest_collect_firmware_warning_uses_the_export_header(tmp_path, capsys, monkeypatch, build, code):
+    from test_collect import FakeOpener
+
+    # Header from the FortiOS capture in Admin's interface-addressing fixtures.
+    header = f"#config-version=FGT60F-7.6.8-FW-build{build}-260929:opmode=0:vdom=0:user=fixture-user\n" if build else ""
+    opener = FakeOpener(fingerprint=TLS_FINGERPRINT, body=(header + clean_text()).encode())
+    monkeypatch.setattr(cli.collect, "_open", opener)
+    inventory_path = write_inventory(tmp_path, [rest_item()])
+    vault_path = write_vault(tmp_path)
+
+    rc, out, err = gather(capsys, inventory_path, vault_path=vault_path, as_json=True)
+    assert rc == 0 and err == ""
+    report = json.loads(out)
+    assert len(opener.targets()) == 1
+    if build == "9744":
+        original_report = cli._report
+
+        def report_with_legacy_warning(*args, **kwargs):
+            return {**original_report(*args, **kwargs), "warnings": ["Legacy audit warning"]}
+
+        monkeypatch.setattr(cli, "_report", report_with_legacy_warning)
+        rc, out, err = gather(capsys, inventory_path, vault_path=vault_path)
+        assert rc == 0 and err == ""
+        assert "Legacy audit warning\n" in out
+        assert f"Untested firmware on {DEVICE} (fortios 7.6.8 build9744)." in out
+
+    if code is None:
+        assert "warnings" not in report
+    else:
+        [warning] = report["warnings"]
+        assert warning["code"] == code
+        assert warning["device_version"] == ("7.6.8 build9744" if build == "9744" else None)
+
+
 def test_collect_over_a_channel_without_a_login_reports_the_default_profile(tmp_path, capsys):
     path = write_config(tmp_path, clean_text())
     inventory_path = file_inventory(tmp_path, path)
@@ -1888,7 +1926,10 @@ def test_an_incomplete_exos_view_still_stops_the_catalog(tmp_path, capsys):
     assert [item["rule_id"] for item in findings] == ["exos.snapshot.incomplete"]
 
 
-def test_collect_still_refuses_a_platform_without_a_catalogue(tmp_path, capsys):
+def test_collect_still_refuses_a_platform_without_a_catalogue(tmp_path, capsys, monkeypatch):
+    # Every inventory platform may gain a catalogue; model one that has none in the registry.
+    monkeypatch.setattr(platforms, "INVENTORY_ALIASES",
+                        {alias: key for alias, key in platforms.INVENTORY_ALIASES.items() if key != "linux"})
     path = write_config(tmp_path, exos_clean_text(), name="host.conf")
     inventory_path = write_inventory(
         tmp_path,

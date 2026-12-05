@@ -99,3 +99,38 @@ VDOM and nested table scopes are supported by schema-check. The existing benchma
 | fortios.schema.upgrade-availability | measured unavailable target path | upgrade comparison; no CIS control number |
 
 Missing types, option choices and integer bounds are reported as unknown. No finding for a missing reference means only that the configured values with measured reference metadata were checked. Hardware, licence, empty-context and unmeasured builtin gaps remain visible in coverage; they cannot establish complete reference coverage or benchmark compliance. The hardening catalogue above supplies the separate CIS and FortiOS 8.0.0 Best Practices mapping.
+
+## CIS Ubuntu Linux 24.04 LTS mapping
+
+The `linux` catalogue maps to **sections** of the CIS Ubuntu Linux 24.04 LTS Benchmark, not to single recommendation numbers: the recommendation numbers have not yet been checked against a specific benchmark release. Debian 13 and Proxmox VE use the same mapping as a derived reference, since no Proxmox VE benchmark exists. A host without findings is not CIS compliant; see [the Linux audit](linux.md) for what each rule reads.
+
+| CIS section | Rule | What the rule does not check |
+|---|---|---|
+| 5.1 SSH server | `linux.mgmt.ssh-root-login` | `Match` blocks |
+| 5.1 SSH server | `linux.mgmt.ssh-password-auth` | `Match` blocks |
+| 5.1 SSH server | `linux.mgmt.ssh-weak-crypto` | host key algorithms |
+| 5.1 SSH server | `linux.mgmt.ssh-client-alive` | dead-peer detection only; an idle-session limit (`ChannelTimeout`, shell `TMOUT`) is not read |
+| 5.1 SSH server | `linux.mgmt.ssh-max-auth-tries` | - |
+| 5.1 SSH server, 4 Host based firewall | `linux.mgmt.ssh-listen-scope` | `AllowUsers`/`AllowGroups`, TCP wrappers |
+| 7.2 Local user and group settings | `linux.aaa.uid0` | - |
+| 7.2 Local user and group settings | `linux.aaa.empty-password` | password ageing |
+| 5.4 User accounts and environment | `linux.aaa.baseline-drift` | accounts outside `getent passwd` |
+| 5.2 Configure privilege escalation | `linux.aaa.sudo-nopasswd-all` | `use_pty`, sudo log file, re-authentication timeout |
+| 5.2 Configure privilege escalation | `linux.aaa.sudo-unsafe-dropin` | - |
+| 2.3 Configure time synchronization | `linux.time.no-ntp-source` | ntpd, ntpsec, OpenNTPD |
+| 2.3 Configure time synchronization | `linux.time.not-synchronized` | - |
+| 2.3 Configure time synchronization | `linux.time.unexpected-server` | - |
+| 6.1 System logging | `linux.logging.no-remote` | syslog-ng, log file permissions |
+| 6.1 System logging | `linux.logging.journald-volatile` | journal compression and rotation |
+| 4 Host based firewall | `linux.l3.firewall-none` | outbound and forward policy |
+| 4 Host based firewall | `linux.l3.input-accept-any` | loopback and established-traffic rules |
+| 2.1 Server services | `linux.snmp.v1v2c-community` | SNMP include files |
+| 2.1 Server services | `linux.snmp.rw-access` | SNMP include files |
+| 2.1 Server services | `linux.services.unexpected-listener` | loopback-only sockets |
+| 2.1 Server services, 2.2 Client services | `linux.services.cleartext` | installed but stopped packages |
+| 3.3 Network kernel parameters | `linux.l3.ip-forward` | per-interface values |
+| 3.3 Network kernel parameters | `linux.l3.redirects` | per-interface values |
+| 3.3 Network kernel parameters | `linux.l3.rp-filter` | `default` alone (interfaces created later) |
+| 1.2 Package management | `linux.services.security-updates` | refreshing the package lists |
+| 1.2 Package management | `linux.services.no-auto-updates` | the update schedule |
+| 1.2 Package management | `linux.services.reboot-required` | kernel live patching |

@@ -1,0 +1,2 @@
+authenticationmethods publickey,password publickey,keyboard-interactive:pam password
+channeltimeout session=10m

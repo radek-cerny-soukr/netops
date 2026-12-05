@@ -1,6 +1,6 @@
 # Auditor tools in NetOps
 
-The HTTPS MCP endpoint exposes Auditor tools for reading finished findings and rules. The instance token reads the private operator store populated by `auditor run` and `auditor collect`. Delegated tokens read their assigned profile's store. A caller with a collection grant can also collect from that profile's FortiOS or Fabric Engine devices.
+The HTTPS MCP endpoint exposes Auditor tools for reading finished findings and rules. The instance token reads the private operator store populated by `auditor run` and `auditor collect`. Delegated tokens read their assigned profile's store. A caller with a collection grant can also collect from that profile's FortiOS, Fabric Engine, Linux, Ruckus Unleashed or Ruckus ZoneFlex devices.
 
 | Tool | Arguments | Current behavior |
 |---|---|---|
@@ -12,7 +12,7 @@ The HTTPS MCP endpoint exposes Auditor tools for reading finished findings and r
 | compare | `device`, `first_run_id`, `second_run_id` (whole numbers) | `added`, `removed` and `kept` findings between two completely evaluated runs of the device |
 | schema_report | `device`, optional `view`, `offset`, `limit` | Reads an operator-pinned schema report manifest; NetOps 1.0 configures none, so the call is refused |
 | findings_summary | optional `device`, `severity`, `state`, `rule_id`, `platform`, `limit` (whole number 1 to 200, default 50) | Brief findings of the last run of every device of the tenant, or of one `device`: `device`, `rule_id`, `severity`, `state`, `object_key` and `fingerprint` only, without evidence, section or line; see [Findings summary](#findings-summary) |
-| audit_collect | `device` | Collects over the profile's pinned FortiOS or Fabric Engine SSH channel and returns the committed run ID, `evaluation_complete` and coverage. Requires a delegated token with `collect: true`. |
+| audit_collect | `device` | Collects over the profile's pinned FortiOS, Fabric Engine, Linux, Ruckus Unleashed or Ruckus ZoneFlex SSH channel and returns the committed run ID, `evaluation_complete` and coverage. Requires a delegated token with `collect: true`. |
 
 `list_findings` accepts these values:
 
@@ -26,6 +26,12 @@ The HTTPS MCP endpoint exposes Auditor tools for reading finished findings and r
 `audit_status` and `list_findings` also return `suppressions_configured` (true when the reader has a suppression file); `audit_status` and CLI audit output include `coverage.counts` for the stored rule
 states `evaluated`, `not_evaluated` and `unsupported`. Older runs without rule statuses show
 `counts: null`.
+With rule statuses, coverage on every platform also holds `outcomes` (counts of `pass`, `fail`,
+`not_evaluated` and `not_applicable`), `rule_outcomes` per rule, `not_applicable_reasons` and,
+when at least one rule was evaluated, `score`, the percentage of evaluated rules that passed. A
+rule is `not_applicable` only when it is not required and its reason starts with
+`not-applicable`. The CLI text report, the stored result, `audit_status` and the `audit_collect`
+receipt use the same calculation. [Ruckus coverage](ruckus.md#netops-policy-and-coverage)
 
 `run_state` is `present`, `never` for a device without a run, or `before-since`. Use a `run_id` from `audit_status` or `list_findings` for `compare`. Arguments that do not match the input schema of the tool from `tools/list`, such as a wrong type or a missing required argument, are refused by the gateway with `Tool arguments do not match tools/list inputSchema`, followed by the missing required fields when there are any. Any other value outside the accepted ones, an unknown `rule_id` (in `rule_detail` and `findings_summary`), a `limit` outside 1 to 200, a run of another device, a run that is not completely evaluated in `compare` and every `schema_report` call are refused with the generic `Role operation failed; no automatic retry`, which does not name the argument. Some handled role errors also log a traceback; use the instance health and container state to check whether the service is running.
 
@@ -54,22 +60,28 @@ and devices without a run remain visible in unfiltered responses. There is no `s
 
 Every state and severity key is always present, also with the value 0. Without a `rule_id` filter, the sum of `total_matching` over the devices equals the sum of `total` of `list_findings` with the same `severity` and `state` for each device. NetOps 1.0 has no supported way to supply a suppression file, so `suppressions_configured` is `false` and `suppressed` is always 0; a 0 there does not mean that nothing would be suppressed.
 
-## Delegated FortiOS and Fabric Engine collection
+<a id="delegated-fortios-and-fabric-engine-collection"></a>
+
+## Delegated SSH collection
 
 Pipe a private JSON document into `docker compose run --rm -T netops configure auditor-delegation` while NetOps is stopped, or into `docker compose exec -T netops netops configure auditor-delegation` in the running instance. The two top-level fields are `profiles` and `callers`.
 
-- Each profile has a unique name and an `inventory` and `vault` in the existing [Auditor formats](inventory.md). Enroll only FortiOS or Fabric Engine SSH devices and include the public `host_key` alongside its fingerprint. Use a dedicated read-only account for each required device. On FortiOS, grant CLI get/show only for the areas the delegates may audit. The device enforces its access profile. Validate it when enrolling the account. [FortiOS access profile](fortios.md#access-profile-for-collection) · [Fabric Engine delegation](fabric-engine.md#ssh-and-delegated-collection)
+- Each profile has a unique name and an `inventory` and `vault` in the existing [Auditor formats](inventory.md). Enroll FortiOS, Fabric Engine, Linux or Ruckus SSH devices with the public `host_key` and matching fingerprint. Use dedicated read-only accounts where the platform supports them. On FortiOS, grant CLI get/show only for the areas the delegates may audit. The device enforces its access profile. Validate it when enrolling the account. [FortiOS access profile](fortios.md#access-profile-for-collection) · [Fabric Engine delegation](fabric-engine.md#ssh-and-delegated-collection) · [Linux audit account](linux.md#account) · [Ruckus delegation](ruckus.md#collection-and-import)
 - Each caller name maps to `{"profile": "edge-read", "collect": true, "token": "<generated token>"}`. Generate an independent token per caller with a cryptographic generator such as `secrets.token_urlsafe(32)`. Names start with a lowercase ASCII letter and contain up to 64 lowercase letters, digits, underscores or hyphens. The gateway and Auditor worker read the same grants file, which contains token digests.
 
 The token is sent in the HTTPS MCP Authorization header. `collect: false` gives read access to existing and future results of that profile. A caller may see every device and past run in the assigned profile. Each profile has its own store, including run IDs and history. The instance token continues to read the operator store. The instance tool list and selftest manifest omit `audit_collect`. Auditor schema reports, other roles' tools, gateway tools, resources and prompts are outside delegate access. The gateway audit record includes the authenticated caller and profile.
 
-`audit_collect` takes the enrolled device alias. The server selects the credentials and the fixed SSH commands. The configured Auditor catalog must match the device, so use `fortios` for delegated FortiOS collection and `fabric-engine` for delegated Fabric Engine collection. A complete capture can commit with hidden rules marked `not-evaluated`. Check `evaluation_complete` and coverage when interpreting the receipt. A truncated snapshot or failed login produces `delegated-collection-failed` without creating a run. `delegated-collection-in-progress` means another collection is running for the profile. `delegated-collection-denied` means the caller cannot collect for that target, and `delegated-results-denied` means the requested data or tool is outside the grant.
+`audit_collect` takes the enrolled device alias. The server selects the credentials and the fixed SSH commands. The configured Auditor catalog must match the device, so use `fortios`, `fabric-engine`, `linux` or `ruckus` for the corresponding device. Linux uses the same fixed reads and redaction as `auditor collect`. A complete capture can commit with hidden rules marked `not-evaluated`. Check `evaluation_complete` and coverage when interpreting the receipt. A truncated snapshot or failed login produces `delegated-collection-failed` without creating a run. `delegated-collection-in-progress` means another collection is running for the profile. `delegated-collection-denied` means the caller cannot collect for that target, and `delegated-results-denied` means the requested data or tool is outside the grant.
+
+Ruckus Unleashed delegation accepts the device's pinned `rsa-sha1` exception when enabled in its inventory entry. Ruckus ZoneFlex negotiates `ssh-rsa` with the device's pinned host key.
 
 Resubmit the full document to add, revoke or rotate caller tokens. An empty `callers` object revokes all delegate access while retaining stored results. Keep the profile name and its exact inventory and vault to retain history across caller changes. Supply a new profile name to change the enrolled device list or credential. This creates a separate store so an access change cannot disclose the old profile's history.
 
 The worker checks the latest grant before starting SSH and immediately before committing a run, and the gateway checks it before delivering the result. A revocation after the worker's final check can still race with the SQLite commit.
 
 The HTTPS authorization and store isolation are tested with restricted-profile FortiOS captures. Delegated collection and login refusal were also verified on a physical FortiGate 60F. [Live verification](../tests/fixtures/fortios-delegated/PROVENANCE.md#live-delegated-mcp-verification) and [coverage limits](fortios.md#access-profile-for-collection).
+
+Linux delegated collection is verified offline through the MCP gateway with a fake SSH transport and captured host identity. [Fixture provenance](../tests/fixtures/linux/PROVENANCE.md)
 
 ## Collection while NetOps is running
 

@@ -15,8 +15,8 @@ JUNOS_PROFILES = {'juniper_junos', 'juniper_junos_els'}
 
 
 def test_all_captures_against_historical_classifier():
-    # Fabric Engine has its own ACLI reply fixtures and was absent from the historical classifier.
-    assert set(PROFILES) == (set(READ_QUERIES) - {"fabric_engine"}) | {None}
+    # Fabric Engine and ZoneFlex have their own PTY fixtures outside the historical classifier.
+    assert set(PROFILES) == (set(READ_QUERIES) - {"fabric_engine", "ruckus_zoneflex"}) | {None}
     baseline = json.loads((ROOT / 'output_status_baseline.json').read_text())
     captures = real_captures(ROOT)
     assert set(captures) == set(baseline)

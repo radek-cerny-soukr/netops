@@ -45,7 +45,7 @@ def pty_access(monkeypatch, body=MEASURED_VS_STAT.encode() + b"\n", rc=0, error=
     shell = SimpleNamespace(run=run, context=None, _closed=False)
     monkeypatch.setattr(access.session, "fortinet_session", lambda *_args, **_options: nullcontext(shell))
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
-    handle.device = SimpleNamespace(address="192.0.2.1", check_address=None, port=22, platform="fortiadc")
+    handle.device = SimpleNamespace(name="fixture", address="192.0.2.1", check_address=None, port=22, platform="fortiadc")
     handle.credential = SimpleNamespace(login="admin")
     handle.check_credential = SimpleNamespace(login="netops-read")
     return handle, calls

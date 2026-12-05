@@ -3,7 +3,7 @@ name: Release candidate
 on:
   push:
     branches:
-      - release/1.0.16-candidate
+      - release/1.0.17-candidate
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/radek-cerny-soukr/netops
-  VERSION: 1.0.16
+  VERSION: 1.0.17
   BUILDKIT_IMAGE: moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
   SYFT_VERSION: 1.54.1
   GRYPE_VERSION: 0.120.1
@@ -75,6 +75,7 @@ jobs:
               python3 -B "$test"
             done
           else
+            # shellcheck disable=SC2016  # the bash -c body is single-quoted on purpose; $1 expands in the child shell
             printf "%s\0" "$TEST_DIRECTORY"/test_*.py | xargs -0 -n1 -P "$(nproc)" bash -c '
               python3 -u -B "$1" 2>&1 | sed -u "s|^|[$1] |"
               status=("${PIPESTATUS[@]}")
@@ -372,7 +373,7 @@ jobs:
       - name: Stop the instance
         if: ${{ always() }}
         run: |
-          cd "$RUNNER_TEMP/instance" && docker compose down -v --remove-orphans || true
+          { cd "$RUNNER_TEMP/instance" && docker compose down -v --remove-orphans; } || true
 
       - name: Keep the acceptance reports
         if: ${{ always() }}
@@ -410,28 +411,26 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-          # Keep whole-job Actions samples across both architectures and 1.0.16
-          # projections within 60% of the budget (see test_unit_shards.py).
-          # Projections use local AMD timings from the Admin shard rerun and Helper freeze.
-          # TIMEOUT_FLOORS in test_unit_shards.py keep extra room for slower GitHub runners.
+          # Final 1.0.16 whole-job timings (candidate 47179567003 amd64/arm64,
+          # CI 47179566689 amd64). Minimum minutes = ceil(1.5 × slowest / 60).
           - role: core
-            timeout: 3 # 105 s
+            timeout: 4 # 83/82 s, CI 142 s; minimum 4 min
           - role: helper
-            timeout: 45 # 1612 s Actions, 1185 s projected (968 s measured)
+            timeout: 45 # 977/1102 s, CI 994 s; minimum 28 min
           - role: auditor
-            timeout: 18 # 615 s Release candidate 47082913489 (amd64)
+            timeout: 35 # 459/500 s, CI 625 s; minimum 16 min; 1.0.17 protective headroom
           - role: admin-1
-            timeout: 65 # 1696 s Release candidate 47082913489 (arm64); >=2500 s estimated after cancellation in 47148915945 (amd64)
+            timeout: 65 # 1769/941 s, CI 1462 s; minimum 45 min
           - role: admin-2
-            timeout: 45 # 1580 s Release candidate 47148915945 (amd64)
+            timeout: 45 # 1565/1190 s, CI 912 s; minimum 40 min
           - role: admin-3
-            timeout: 45 # 1205 s Release candidate 47082913489 (arm64)
+            timeout: 84 # 1663/1136 s, CI 1588 s; minimum 42 min; 1.0.17 protective headroom
           - role: admin-4
-            timeout: 53 # 1903 s Release candidate 47148915945 (amd64)
+            timeout: 53 # 2112/808 s, CI 1053 s; minimum 53 min
           - role: admin-5
-            timeout: 50 # 1731 s Release candidate 47082913489 (amd64)
+            timeout: 50 # 1740/1225 s, CI 898 s; minimum 44 min
           - role: admin-6
-            timeout: 45 # 1588 s Release candidate 47120080143 (arm64)
+            timeout: 45 # 1116/1482 s, CI 1159 s; minimum 38 min
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
     permissions:
@@ -464,8 +463,7 @@ jobs:
           bash release/run_engine_container.sh \
             --mount "type=bind,source=$PWD/qualification/$ROLE,target=/reports" netops-engine-tests \
             --role "$ROLE" --candidate-commit "$CANDIDATE_COMMIT" --candidate-image "${NETOPS_IMAGE#*@}" \
-            --output /reports/engine-report.json > "qualification/$ROLE.log" 2>&1 || status=$?
-          cat "qualification/$ROLE.log"
+            --output /reports/engine-report.json 2>&1 | tee "qualification/$ROLE.log" || status=$?
           if [[ "$ROLE" = admin-* ]]; then
             test "$status" -eq 0
             cp "qualification/$ROLE/engine-report.json" "reports/$ROLE.json"

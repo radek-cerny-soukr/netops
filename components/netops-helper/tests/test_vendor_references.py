@@ -29,6 +29,7 @@ PROFILE_DOCUMENTS = {
     "juniper_junos": "juniper-junos.md",
     "juniper_junos_els": "juniper-junos.md",
     "ruckus_unleashed": "ruckus-unleashed.md",
+    "ruckus_zoneflex": "ruckus-zoneflex.md",
     "fortiadc": "fortinet-fortiadc.md",
 }
 LOGIN_ONLY_DOCUMENTS = {"ruckus-unleashed.md"}
@@ -52,6 +53,7 @@ CANONICAL_KEYS_AND_ALIASES = {
     "juniper_junos",
     "juniper_junos_els",
     "ruckus_unleashed",
+    "ruckus_zoneflex",
     "fortiadc",
 }
 ALLOWED_HOSTS = {
@@ -63,6 +65,7 @@ ALLOWED_HOSTS = {
     "www.arista.com",
     "labguides.testdrive.arista.com",
     "www.juniper.net",
+    "support.ruckuswireless.com",
 }
 REPOSITORY = "https://github.com/radek-cerny-soukr/netops"
 COMPONENT_PATH = "components/netops-helper/"
@@ -151,7 +154,7 @@ def _validate_source_document(
     text: str, query_names: set[str], login_only: bool = False,
 ) -> None:
     assert re.search(
-        r"(?:Audit|Verification) date:\s*2026-(?:09-(?:09|16)|10-27|12-02)\.",
+        r"(?:Audit|Verification) date:\s*2026-(?:09-(?:09|16)|10-27|12-0[23])\.",
         text,
         re.IGNORECASE,
     )
@@ -637,6 +640,16 @@ def test_fortiadc_ha_traffic_text_keeps_only_recorded_statements() -> None:
     _check_fortiadc_ha_traffic_text(_read(SOURCE_DIR / "fortinet-fortiadc.md"))
 
 
+def test_zoneflex_reference_matches_fixed_catalogue_and_public_sources() -> None:
+    text = _read(SOURCE_DIR / "ruckus-zoneflex.md")
+    registry = RENDERER.load_registry()
+    _validate_detailed_table(text, "ruckus_zoneflex", registry)
+    assert "800-71241-001" in text and "`help get`" in text
+    assert "empty station reply ending in `OK`" in text
+    assert "WLAN authentication and encryption fields are null" in text
+    assert "Core masks communities" in text
+
+
 def main() -> int:
     test_index_keys_and_vendor_links()
     test_source_documents_cover_profiles_sections_urls_and_catalog_link()
@@ -648,6 +661,7 @@ def main() -> int:
     test_a_login_only_source_may_not_invent_a_public_url()
     test_fortiadc_sources_name_one_exact_version_with_its_public_provenance()
     test_fortiadc_ha_traffic_text_keeps_only_recorded_statements()
+    test_zoneflex_reference_matches_fixed_catalogue_and_public_sources()
     print("vendor_reference_tests=passed")
     return 0
 

@@ -1,0 +1,35 @@
+{
+  "platform": "linux",
+  "versions": [
+    "26.04.1"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table": "ntp-server",
+  "key_pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$",
+  "protected_keys": [],
+  "attributes": {},
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin writes only its own drop-in /etc/systemd/timesyncd.conf.d/netops.conf. Before the write it saves the drop-in (or its absence) with its sha256 and enables the persistent safeguard netops-guard-<change>.service and .timer (OnActiveSec = safeguard_seconds) and reads the timer back; the service restores the saved drop-in and restarts systemd-timesyncd. The check account reads timedatectl show-timesync -p SystemNTPServers and the sha256 of the drop-in; confirmation stops and removes the units. Undo is the inverse operation behind the same safeguard and is refused when the drop-in or the object changed outside Admin.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "Ubuntu",
+      "version": "26.04.1",
+      "date": "2026-12-04",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ],
+  "undo_ops": [
+    "create",
+    "delete"
+  ]
+}

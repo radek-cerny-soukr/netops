@@ -50,14 +50,18 @@ E15_TABLES = ("system snmp sysinfo", "webfilter urlfilter/entries", "system snmp
 OPT_IN_TABLES = (*JUNOS_OPT_IN, *PATH_TABLES, "firewall service custom", "system dns", "system ntp", "system ntp/ntpserver",
                  "system admin", *CISCO_OPT_IN, FORTIADC_SNMP_LIFECYCLE, *E15_TABLES)
 FORTIADC_OPT_IN = ("system interface", "router static", "system dns")
-ADMIN_PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine")
+ADMIN_PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine",
+                   "ruckus_zoneflex", "linux")
+# platforms with a single administrator account: the check reads use the write account in an independent session
+SINGLE_ACCOUNT_PLATFORMS = ("ruckus", "ruckus_zoneflex")
 # platforms whose device entry must list the expected local accounts (the snapshot shows them)
 ACCOUNT_LIST_PLATFORMS = ("exos", "eos", "ios", "iosxe", "nxos", "junos")
 # platforms whose snapshot does not name the full firmware: the device entry states it and the prechecks compare it
 # with the live show version (Junos names it in the "set version" line of its snapshot)
 FIRMWARE_PLATFORMS = ("exos", "ios", "iosxe", "fabric_engine")
 PLATFORM_NAMES = {"exos": "ExtremeXOS", "eos": "EOS", "ios": "Cisco IOS", "iosxe": "Cisco IOS XE", "nxos": "NX-OS",
-                  "junos": "Junos", "ruckus": "Ruckus Unleashed", "fabric_engine": "Extreme Networks Fabric Engine"}
+                  "junos": "Junos", "ruckus": "Ruckus Unleashed", "fabric_engine": "Extreme Networks Fabric Engine",
+                  "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
 # Junos commits the change with "commit confirmed 10" (the timer of the safeguard restarts with every commit
 # confirmed, so the change commit carries the same minutes); a commit took up to 150 s on the measured vJunos, so the
 # confirmation needs a margin that covers one commit with a reserve (exec_junos.py)
@@ -259,8 +263,9 @@ def _device(name, data) -> Device:
     _require(isinstance(data["host_key_fingerprint"], str) and PIN.fullmatch(data["host_key_fingerprint"]) is not None,
              "device %s host_key_fingerprint must be an OpenSSH SHA256 pin" % name, field='config.devices[].host_key_fingerprint', code='ssh-pin')
     public_key = data.get("host_key")
-    _require(data["platform"] != "fabric_engine" or public_key is not None,
-             "device %s: Fabric Engine requires the enrolled SSH host public key" % name,
+    _require(data["platform"] not in ("fabric_engine", "ruckus_zoneflex") or public_key is not None,
+             "device %s: %s requires the enrolled SSH host public key"
+             % (name, "Fabric Engine" if data["platform"] == "fabric_engine" else "ZoneFlex"),
              field="config.devices[].host_key", code="required")
     if "host_key" in data:
         try:
@@ -352,7 +357,7 @@ def _device(name, data) -> Device:
              field='config.devices[].wlans', code='wlans')
     _require(data["platform"] != "ruckus" or wlans, "device %s: Ruckus Unleashed needs the WLANs Admin may write (wlans)" % name,
              field='config.devices[].wlans', code='required')
-    _require(data["platform"] == "ruckus" or data["check_credential"] != data["credential"],
+    _require(data["platform"] in SINGLE_ACCOUNT_PLATFORMS or data["check_credential"] != data["credential"],
              "device %s: the check credential must be another account than the write credential" % name, field='config.devices[].check_credential', code='different-credential')
     safeguard = _integer(data.get("safeguard_seconds", 180), "safeguard_seconds", 60, SAFEGUARD_MAX_SECONDS, field="config.devices[].safeguard_seconds")
     _require(data["platform"] != "fabric_engine" or safeguard % 60 == 0,

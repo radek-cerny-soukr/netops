@@ -8,10 +8,9 @@ from .config_buffers import Content
 from .read_policy import SAFE_FORTIADC_OBJECT
 from .configuration import FullConfigPolicy, UnsupportedConfigurationFirmware, ConfigurationRedactionError
 
-# Tested identity: not a gate. Every FortiADC configuration read, triage_slb and the
-# FortiADC diagnostics run on another model or build with firmware_support "untested" and a warning; the field
-# policy of the tested version (config-fortiadc-7.6.7.json, the only one) is the nearest policy for every build
-# and stays fail-closed: a field outside it is hidden.
+# Every FortiADC configuration read, triage_slb and diagnostic can run on another model or build.
+# The per-operation firmware_support field reports "untested". Core reports connection-level warnings.
+# The field policy of the tested version (config-fortiadc-7.6.7.json) still hides fields outside that policy.
 SUPPORTED = ('FortiADC-KVM', '7.6.7', '0676')
 TESTED = (SUPPORTED,)
 DEFAULTS_EXPORT_COMMAND = 'show full-configuration'

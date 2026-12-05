@@ -10,7 +10,7 @@ import pytest
 
 from netops import worker
 from netops.files import write_private
-from netops_core import fortiadc_https, hostkey
+from netops_core import firmware_warnings, fortiadc_https, hostkey
 from netops_core.audit import Recorder
 from netops_helper import audit, engine, proxy, server
 from test_fortinet_connection_count import replay
@@ -82,8 +82,11 @@ class Wire:
         return self.answer
 
 
-@pytest.mark.parametrize("scenario", ["ok", "empty", "derived_backend", "denied", "count_mismatch", "bad_acme", "identity_refused", "wrong_pin", "no_egress",
-                                      "unverifiable_ssh_key", "invalid_https_identity"])
+@pytest.mark.parametrize("scenario", [
+    "ok", "empty", "derived_backend", "denied", "count_mismatch", "bad_acme",
+    "identity_refused", "untested_https_firmware", "missing_https_firmware", "wrong_pin", "no_egress",
+    "unverifiable_ssh_key", "invalid_https_identity",
+])
 def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
     import asyncio
 
@@ -106,10 +109,25 @@ def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
     install, verify = replay
     command = "get system certificate local"
     answers = {command: cli}
-    if scenario == "identity_refused":
+    https_only = scenario in {"identity_refused", "untested_https_firmware",
+                              "missing_https_firmware", "invalid_https_identity"}
+    observations = []
+    if https_only:
         # 1.0.12 summary: the account's SSH `get system status` is refused; HTTPS still answers.
         answers["get system status"] = "Command fail. Return code is -61 (Operation not permitted)\n"
+        observe = firmware_warnings.observe
+
+        def record(*args):
+            observations.append(args)
+            observe(*args)
+
+        monkeypatch.setattr(firmware_warnings, "observe", record)
     target = install("fortiadc", answers, prompt="LLLLLLLL-LLL $ ")
+    if scenario == "untested_https_firmware":
+        info = fixture["platform/info"]["payload"]
+        info["firmwareVersion"] = info["firmwareVersion"].replace("build0676", "build0677")
+    if scenario == "missing_https_firmware":
+        del fixture["platform/info"]["payload"]["firmwareVersion"]
     if scenario == "invalid_https_identity":
         fixture["platform/info"]["payload"]["firmwareVersion"] = "fixture-invalid-firmware"
     if scenario == "unverifiable_ssh_key":
@@ -148,7 +166,7 @@ def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
         assert not result["ok"] and result["error_code"] == "host_key_mismatch"
         assert https.commands == [] and "fixture private detail" not in str(response)
         return
-    if scenario == "identity_refused":
+    if https_only:
         assert verify() == ["get system status"]
     elif scenario != "no_egress":
         assert verify() == ["get system status", command]
@@ -158,18 +176,34 @@ def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
         return
     assert "structuredContent" in response, response
     result = response["structuredContent"]
-    if scenario == "invalid_https_identity":
-        assert not result["ok"] and result["error_code"] == "product_identity"
-        assert "fixture-invalid-firmware" not in str(response)
-        assert https.commands[-1] == ("GET", "/api/user/logout") and https.sock is None
-        return
+    if https_only:
+        if scenario in {"missing_https_firmware", "invalid_https_identity"}:
+            assert ("adc", "fortiadc") in observations
+            [warning] = result["warnings"]
+            assert (warning["target"], warning["code"], warning["device_version"]) == (
+                "adc", "firmware_version_unknown", None,
+            )
+            assert not result["ok"] and result["error_code"] == "product_identity"
+            assert "fixture-invalid-firmware" not in str(response)
+            assert https.commands[-1] == ("GET", "/api/user/logout") and https.sock is None
+            return
+        version = "7.6.7 build0677" if scenario == "untested_https_firmware" else "7.6.7 build0676"
+        assert ("adc", "fortiadc", version, "FortiADC-KVM") in observations
+        assert ("adc", "fortiadc") not in observations
+        if scenario == "untested_https_firmware":
+            [warning] = result["warnings"]
+            assert (warning["code"], warning["device_version"], warning["model"]) == (
+                "firmware_untested", version, "FortiADC-KVM",
+            )
+        else:
+            assert "warnings" not in result
     if scenario == "empty":
         assert result["ok"] and result["complete"] and result["status"] == "empty", result
         assert result["certificates"] == [] and result["observed_count"] == 0
         return
     assert result["ok"] and result["observed_count"] == 6, result
     assert result["complete"] is (scenario in {"ok", "derived_backend"}), result
-    if scenario == "identity_refused":
+    if https_only:
         assert result["missing"], result
     custom = next(row for row in result["certificates"] if row["name"] == "host01")
     assert custom["san"] == "DNS:host03, IP Address:192.0.2.46"
@@ -178,5 +212,5 @@ def test_inventory_mcp(tmp_path, monkeypatch, replay, scenario):
     if scenario == "derived_backend":
         references.append({"kind": "real_server_ssl_profile", "name": "LB_RS_SSL_PROF_MEDIUM"})
     assert custom["references"] == references
-    assert custom["acme_status"] == (None if scenario in {"bad_acme", "identity_refused"} else "not_set")
+    assert custom["acme_status"] == (None if https_only or scenario == "bad_acme" else "not_set")
     assert https.commands[-1] == ("GET", "/api/user/logout")

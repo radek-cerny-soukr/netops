@@ -19,7 +19,8 @@ from netops_core.snmp import validate_snmp_usm
 from netops_core.validation import unprintable_character
 
 from .inventory import (CONFIG_ONLY_ADMIN_PROFILES, INVENTORY_CATEGORIES, InventoryError,
-                        configuration_access_only, fabric_engine_privileged_access, ios_management_read_only, unique_object)
+                        configuration_access_only, fabric_engine_privileged_access, ios_management_read_only,
+                        unique_object, zoneflex_catalogue_only)
 from .query_catalog.cisco import IOS_XE_ADMIN_READS
 from .query_catalog.model import DEVICE_TYPES
 from .read_policy import (
@@ -60,7 +61,7 @@ class EgressScopeError(PolicyScopeError):
 LEGACY_SSH_PROFILES = ("rsa-sha1", "rsa-sha1-dh14")
 CREDENTIAL_KINDS = ("password", "ssh-key")
 _CATALOG_PLATFORMS = {"fortios": "fortinet", "exos": "extreme_exos"}
-ADMIN_BOUNDED_PLATFORMS = frozenset({"fortinet", "fortiadc", "ruckus_unleashed", "cisco_ios", "cisco_xe", "fabric_engine"}) | CONFIG_ONLY_ADMIN_PROFILES
+ADMIN_BOUNDED_PLATFORMS = frozenset({"fortinet", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "fabric_engine"}) | CONFIG_ONLY_ADMIN_PROFILES
 _ENVELOPE_KEYS = {
     "alias",
     "host",
@@ -591,6 +592,12 @@ class TargetAuth:
                 raise AuthenticationContextError("Fabric Engine admin-bounded enrollment is limited to fixed privileged reads")
             if result.account_role == "read-only" and set(result.enabled_queries) & PRIVILEGED_QUERIES:
                 raise AuthenticationContextError("Fabric Engine privileged queries require an admin-bounded enrollment")
+        if result.ssh_platform == "ruckus_zoneflex":
+            if result.host_key is None or result.credential_kind != "password":
+                raise AuthenticationContextError("ZoneFlex requires the enrolled SSH public key and a vault password")
+            if result.account_role == "admin-bounded" and not zoneflex_catalogue_only(
+                    result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm):
+                raise AuthenticationContextError("ZoneFlex admin-bounded enrollment is limited to fixed reads")
         literal_host = _canonical_ipv4(result.host)
         if literal_host is not None:
             if not result.egress.allows_address(literal_host):

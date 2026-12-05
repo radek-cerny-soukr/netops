@@ -556,6 +556,20 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         ("src/netops_helper/query_catalog/ruckus.py", "show configuration"): 1,
         ("src/netops_helper/read_policy.py", "show configuration"): 1,
     }
+    zoneflex_path = source_root / "query_catalog/ruckus_zoneflex.py"
+    if zoneflex_path in source_trees:
+        reviewed = {
+            "get uptime", "get device-name", "get eth", "get interface",
+            "get ipaddr wan", "get ipaddr mgmt", "get wlanlist", "get ssid {wlan}",
+            "get station {wlan} list all", "get countrycode",
+            "get channel wifi0", "get channel wifi1", "get txpower wifi0", "get txpower wifi1",
+            "get syslog info", "get snmp",
+        }
+        commands = {node.value for node in ast.walk(source_trees[zoneflex_path])
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("get ")}
+        if commands != reviewed:
+            errors.append("phase-1 ZoneFlex catalogue differs from the reviewed get commands")
+
     for source_path in source_paths:
         relative = source_path.relative_to(root).as_posix()
         source_text = source_texts[source_path]

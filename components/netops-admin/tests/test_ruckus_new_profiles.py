@@ -448,7 +448,7 @@ def test_ruckus_secrets_never_enter_artifacts(served, tmp_path, monkeypatch):
 
 def test_device_access_redacts_user_listing(monkeypatch):
     connection = access.DeviceAccess.__new__(access.DeviceAccess)
-    connection.device = SimpleNamespace(platform="ruckus", address=TRAP_ADDRESS, check_address=None, port=22,
+    connection.device = SimpleNamespace(name="fixture", platform="ruckus", address=TRAP_ADDRESS, check_address=None, port=22,
                                         legacy_ssh=False)
     connection.credential = connection.check_credential = SimpleNamespace(login="operator", use=lambda: "synthetic")
     monkeypatch.setattr(connection, "_host_key", lambda _address: "unused")

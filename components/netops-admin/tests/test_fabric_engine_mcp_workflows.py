@@ -525,6 +525,11 @@ def test_profile_vlan_dispatch_and_inverse_or_ambiguous_cancel(admin, capsys, am
     undone = mcp_server.admin_undo(result["change_id"], "Restore baseline", inverse["plan_sha256"])
     assert undone["result"] == "confirmed", undone
     assert wire.running == fixture("running-derived")
+    commands = list(wire.commands)
+    with pytest.raises(Rejected) as refused:
+        execute.preview_undo(runtime, undone["change_id"], "Request an inverse of the undo")
+    assert refused.value.reason_codes == ["undo_not_applicable"]
+    assert wire.commands == commands
 
 
 @pytest.mark.parametrize("settled", ("rejected", "reverted"))
@@ -565,6 +570,9 @@ def test_fabric_engine_budget_refusal_is_not_counted(admin, monkeypatch):
     preview = mcp_server.admin_preview(**body)
     applied = mcp_server.admin_apply(**body, expected_plan_sha256=preview["plan_sha256"])
     assert applied["result"] == "confirmed"
+    wire.startup = wire.running
+    inverse = mcp_server.admin_undo_preview(applied["change_id"], "Restore baseline")
+    assert inverse["result"] == "ready"
 
     def exhausted(*args, **kwargs):
         raise BudgetExhausted(["Budget exhausted"])
@@ -572,12 +580,40 @@ def test_fabric_engine_budget_refusal_is_not_counted(admin, monkeypatch):
     counted = []
     monkeypatch.setattr(execute, "_budgets", exhausted)
     monkeypatch.setattr(execute, "_count_rejection", counted.append)
+    commands = list(wire.commands)
     with pytest.raises(BudgetExhausted):
         execute.preview_undo(runtime, applied["change_id"], "Restore baseline")
+    with pytest.raises(BudgetExhausted):
+        execute.undo(runtime, applied["change_id"], "Restore baseline", expected_plan_sha256=inverse["plan_sha256"])
     request = parse_request(json.dumps(dict(body, request_id="second-vlan")).encode())
+    with pytest.raises(BudgetExhausted):
+        execute.preview(runtime, "example", request)
     with pytest.raises(BudgetExhausted):
         execute.apply(runtime, "example", request, expected_plan_sha256=preview["plan_sha256"])
     assert counted == []
+    assert wire.commands == commands
+
+
+def test_fabric_engine_checker_timeout_refuses_preview_before_reading_the_plan(admin, monkeypatch):
+    runtime, wire, source = admin
+    assert cli.main(["enroll", "--config", str(source), "--device", "example", "--fabric-engine"],
+                    require_export=False) == 0
+    open_shell = wire.fabric_engine_shell
+
+    def checker_timeout(*, check=False):
+        if check:
+            raise session.SessionError("synthetic checker timeout", code="timeout")
+        return open_shell()
+
+    monkeypatch.setattr(wire, "fabric_engine_shell", checker_timeout)
+    request = parse_request(json.dumps(vlan_body()).encode())
+    commands = list(wire.commands)
+
+    with pytest.raises(Rejected) as refused:
+        execute.preview(runtime, "example", request)
+
+    assert refused.value.reason_codes == ["fabric_engine_read_timeout"]
+    assert wire.commands == commands
 
 
 @pytest.mark.parametrize(("table", "op", "key", "changes"), (

@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
@@ -270,6 +271,11 @@ class Privacy(unittest.TestCase):
         ):
             with self.subTest(relative=relative):
                 self.assertEqual(gate.privacy_text(self.rules, relative, text), [])
+
+    def test_ruckus_support_domain_is_listed_once_and_accepted(self):
+        domain = "support.ruckuswireless.com"
+        self.assertEqual(self.rules.ALLOWED_DOMAINS.count(domain), 1)
+        self.assertEqual(gate.privacy_text(self.rules, "docs/example.md", f"https://{domain}/"), [])
 
     def test_fortinet_lldp_exception_matches_only_the_field_key(self):
         relative = "components/netops-helper/tests/fixtures/real/fortinet/fortios_7.6.8_operational/lldp.txt"
@@ -688,7 +694,7 @@ class SharedProductBoundaries(unittest.TestCase):
     def copy_release_texts(self):
         """The untracked texts that a release run reads besides the tracked files of the temporary tree."""
         import shutil
-        for name in ("docs/verified-support.md",):
+        for name in ("docs/verified-support.md", "release/support-evidence.json"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, self.root / name)
 
@@ -958,17 +964,16 @@ def blocking(errors):
 
 class ReleaseSupportText(unittest.TestCase):
     def setUp(self):
-        import re
         self.readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.verified = (ROOT / "docs/verified-support.md").read_text(encoding="utf-8")
-        self.version = re.search(r"^Live verification of NetOps (\d+\.\d+\.\d+) on ", self.readme, re.M).group(1)
-        self.line = next(line for line in self.readme.splitlines() if line.startswith("Live verification of NetOps "))
+        self.version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+        self.live_lines = [line for line in gate.LIVE_LINE.finditer(self.verified) if line.group(1) == self.version]
         # as check_source.check: the pending-acceptance line is accepted only when the release notes exist
         self.notes_exist = (ROOT / f"release/notes-{self.version}.md").is_file()
     def test_current_support_text_names_the_live_verification(self):
+        self.assertTrue(self.live_lines, f"No dated live verification for NetOps {self.version}")
         self.assertEqual(blocking(gate.support_errors(self.readme, self.verified, self.version, self.notes_exist)), [])
-        product = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
-        self.assertEqual(gate.support_errors(self.readme, self.verified, product), [])
+        self.assertEqual(gate.support_errors(self.readme, self.verified, self.version), [])
 
     def test_device_verification_carry_forward_needs_the_predecessors_evidence(self):
         reference = "NetOps 1.0.15 carries forward the device verification of NetOps 1.0.14."
@@ -1048,50 +1053,183 @@ class ReleaseSupportText(unittest.TestCase):
         self.assertEqual([gate.reported_finding(e) for e in errors(PENDING % (v, v))], [True])
         self.assertIn("README Tested MCP clients for " + v + " has no client result",
                       errors((TESTED % v).replace("| PASS |", "| |")))
-    def test_current_readme_has_a_client_result(self):
-        import re
-        clients = gate.section(self.readme, "#### Tested MCP clients")
-        self.assertEqual(blocking(gate.client_acceptance_errors(clients, self.version)), [])
-        # a result table with a PASS or FAIL result, the signed reports statement, or (until the freeze, reported as
-        # release-state text) the former pending-acceptance line
-        results = gate.tested_client_results(clients, self.version)
-        pending = (PENDING % (self.version, self.version)).rstrip("\n") in clients.splitlines()
-        signed = any(gate.signed_reports_line(line, self.version) for line in clients.splitlines())
-        if results is not None:
-            self.assertFalse(pending)
-            self.assertTrue(any(re.match(r"(PASS|FAIL)\b", r) for r in results), results)
-        else:
-            self.assertTrue(signed or pending)
-    def test_every_live_line_of_the_current_release_is_checked(self):
-        import re
-        lines = [line for line in self.readme.splitlines() if line.startswith("Live verification of NetOps %s " % self.version)]
-        self.assertTrue(lines)
-        for line in lines:
-            with self.subTest(line=line[:60]):
-                stale = (self.readme.replace(line, re.sub(r"\bbuild(\d+)", r"build9\1", line, count=1), 1)
-                         if re.search(r"\bbuild\d+", line) else None)
-                if stale is not None:
-                    self.assertTrue(gate.support_errors(stale, self.verified, self.version))
+    def test_current_readme_names_the_signed_client_reports(self):
+        self.assertEqual(gate.support_errors(self.readme, self.verified, self.version), [])
+        signed = next(line for line in gate.section(self.readme, "## Verification and release").splitlines()
+                      if gate.signed_reports_line(line, self.version))
+        changed = self.readme.replace(signed, re.sub(r"\bsigned\b ", "", signed, count=1), 1)
+        self.assertTrue(any("signed client acceptance reports" in finding
+                            for finding in gate.support_errors(changed, self.verified, self.version)))
+
+    def test_dated_device_verification_is_checked_in_the_support_guide(self):
+        self.assertTrue(self.live_lines)
+        end = self.live_lines[0].end()
+        wrong_build = "FortiOS 8.0.2 build99999"
+        for changed, finding in (
+            (gate.LIVE_LINE.sub(lambda line: "" if line.group(1) == self.version else line.group(), self.verified),
+             f"docs/verified-support.md has no live verification of NetOps {self.version}"),
+            (self.verified[:end] + f" {wrong_build}." + self.verified[end:],
+             f"docs/verified-support.md live verification names {wrong_build} outside the README platform table"),
+        ):
+            with self.subTest(finding=finding):
+                self.assertNotEqual(changed, self.verified)
+                self.assertIn(finding, gate.support_errors(self.readme, changed, self.version))
+
     def test_support_text_is_checked_only_for_a_release(self):
         import shutil, subprocess, tempfile
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
-        files = ["pyproject.toml", "src/netops/__init__.py", "scripts/check_release.py", "README.md", "docs/verified-support.md",
+        files = ["pyproject.toml", "src/netops/__init__.py", "scripts/check_release.py", "README.md", "docs/verified-support.md", "release/support-evidence.json",
                  ".github/workflows/ci.yml", ".github/workflows/candidate.yml", ".github/workflows/codeql.yml"]
         for role in ("core", "helper", "auditor", "admin"):
             files += ["components/netops-" + role + "/pyproject.toml", "components/netops-" + role + "/src/netops_" + role + "/__init__.py"]
         for name in files:
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, root / name)
-        clients = gate.section(self.readme, "#### Tested MCP clients")
-        self.assertTrue(clients)
-        (root / "README.md").write_text(self.readme.replace(clients, ""), encoding="utf-8")
+        summary = gate.section(self.readme, "## Supported platforms")
+        self.assertTrue(summary)
+        changed = self.readme.replace(summary, summary.replace("Codex CLI 0.173.0", "Codex CLI 0.172.0"))
+        self.assertNotEqual(changed, self.readme)
+        (root / "README.md").write_text(changed, encoding="utf-8")
         subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
         subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
-        section_errors = lambda errors: [e for e in errors if "Tested MCP clients" in e]
+        section_errors = lambda errors: [e for e in errors if "platform summary differs" in e]
         self.assertEqual(section_errors(gate.check(root, release=False)), [])
-        self.assertTrue(section_errors(gate.check(root, release=True)))
+        released = gate.check(root, release=True)
+        self.assertTrue(section_errors(released))
+        # This tree lacks the role registries of the code: the gate reports that, next to the summary finding.
+        self.assertTrue(any("support overview roles cannot be checked" in e for e in released))
+
+class GeneratedSupportRoles(unittest.TestCase):
+    """The source gate checks the README roles against the evidence and the role registries of the code."""
+    REGISTRY_FILES = ("components/netops-helper/src/netops_helper/proxy.py",
+                      "components/netops-auditor/src/netops_auditor/mcp_server.py",
+                      "components/netops-auditor/src/netops_auditor/platforms.py",
+                      "components/netops-admin/src/netops_admin/mcp_server.py",
+                      "components/netops-admin/src/netops_admin/profiles.py")
+
+    def tree(self, change):
+        """A tree whose README and support guide are regenerated from changed evidence, so only the roles differ."""
+        import shutil
+        spec = importlib.util.spec_from_file_location("support_matrix_roles", ROOT / "release/support_matrix.py")
+        matrix = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(matrix)
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        for name in ("README.md", "docs/verified-support.md", "src/netops/__init__.py") + self.REGISTRY_FILES:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, root / name)
+        data = json.loads((ROOT / "release/support-evidence.json").read_text(encoding="utf-8"))
+        change({row["platform"]: row for row in data["devices"]["rows"]}, data)
+        (root / "release").mkdir()
+        (root / "release/support-evidence.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        for name, text in matrix.render_documents(root, data).items():
+            (root / name).write_text(text, encoding="utf-8")
+        return root
+
+    def test_current_tree_has_no_role_findings(self):
+        self.assertEqual(gate.generated_support_errors(ROOT), [])
+
+    def test_omitted_role_that_the_code_registers_and_evidence_records_is_refused(self):
+        def omit(rows, data):
+            rows["Arista EOS"]["roles"].remove("Admin")
+            rows["Cisco NX-OS"]["roles"].remove("Auditor")
+        errors = gate.generated_support_errors(self.tree(omit))
+        self.assertIn("Arista EOS: Admin is missing despite live evidence", errors)
+        self.assertIn("Arista EOS: the product registers Admin (eos) but the overview omits it", errors)
+        self.assertIn("Cisco NX-OS: the product registers Auditor (cisco-nxos) but the overview omits it", errors)
+        self.assertFalse(any("platform summary differs" in error for error in errors))
+
+    def test_role_without_evidence_or_registration_is_refused(self):
+        def invent(rows, data):
+            rows["FortiSwitch"]["roles"].insert(1, "Auditor")
+        errors = gate.generated_support_errors(self.tree(invent))
+        self.assertIn("FortiSwitch: Auditor has no live or replay evidence on the listed builds", errors)
+        self.assertIn("FortiSwitch: Auditor is shown but the code registers no Auditor platform for it", errors)
+
+    def test_registered_platform_without_an_overview_row_is_refused(self):
+        def unmap(rows, data):
+            rows["Fabric Engine (VOSS)"]["registry"]["Admin"] = []
+        errors = gate.generated_support_errors(self.tree(unmap))
+        self.assertIn("the code registers Admin platform fabric_engine, but no overview row names it", errors)
+        self.assertIn("Fabric Engine (VOSS): Admin is shown but the code registers no Admin platform for it", errors)
+        self.assertIn("Fabric Engine (VOSS): Admin evidence fabric_engine.admin.preflight exercises fabric_engine, "
+                      "which the row does not map", errors)
+
+    def test_changed_build_is_refused_even_when_both_documents_are_regenerated(self):
+        """Changing only the shown EOS build, or the build and the catalogue, cannot pass with evidence on the old build."""
+        def shown(rows, data):
+            rows["Arista EOS"]["firmware"][0]["version"] = "4.37.0F"
+        def recorded(rows, data):
+            rows["Arista EOS"]["firmware"][0].update(version="4.37.0F", builds={"ceoslab": ["4.37.0F"]})
+            data["platforms"]["ceoslab"]["builds"].append("4.37.0F")
+        errors = gate.generated_support_errors(self.tree(shown))
+        self.assertIn("Arista EOS: tested firmware cEOSLab 4.37.0F shows 4.37.0F, but the recorded ceoslab build is 4.36.1F",
+                      errors)
+        self.assertFalse(any("platform summary differs" in error or "role table differs" in error for error in errors))
+        errors = gate.generated_support_errors(self.tree(recorded))
+        for role in ("Helper", "Auditor", "Admin"):
+            self.assertIn(f"Arista EOS: {role} has no live or replay evidence on the listed builds", errors)
+        self.assertFalse(any("platform summary differs" in error or "role table differs" in error for error in errors))
+        # The regenerated cells themselves state that nothing verifies the new build.
+        readme = (self.tree(recorded) / "README.md").read_text(encoding="utf-8")
+        self.assertIn("| Arista EOS | ✓ (no recorded evidence on cEOSLab 4.37.0F) |", readme)
+
+    def test_added_build_requires_live_or_replay_evidence_on_that_platform(self):
+        version = "4.37.0F"
+
+        def add_build(rows, data):
+            rows["Arista EOS"]["firmware"].append({
+                "label": "cEOSLab", "version": version, "builds": {"ceoslab": [version]},
+            })
+            data["platforms"]["ceoslab"]["builds"].append(version)
+
+        def add_evidence(rows, data, kind, build):
+            add_build(rows, data)
+            record = next(record for record in data["evidence"]
+                          if record.get("build", {}).get("ceoslab") and record["function"].get("table"))
+            data["evidence"].append(dict(record, id="eos.helper.extra-build", kind=[kind],
+                                         build={"ceoslab": [build]}))
+
+        finding = f"Arista EOS: tested firmware cEOSLab {version} has no live or replay evidence for ceoslab build {version}"
+        scenarios = (
+            ("no evidence", add_build, [finding]),
+            ("unit evidence only", lambda rows, data: add_evidence(rows, data, "unit", version), [finding]),
+            ("live evidence without an exact build", lambda rows, data: add_evidence(rows, data, "live", None), [finding]),
+            ("replay for one role", lambda rows, data: add_evidence(rows, data, "replay", version), []),
+        )
+        for scenario, change, expected in scenarios:
+            with self.subTest(scenario=scenario):
+                root = self.tree(change)
+                self.assertIn(f"cEOSLab {version}", (root / "README.md").read_text(encoding="utf-8"))
+                self.assertEqual(gate.generated_support_errors(root), expected)
+
+    def test_omitted_row_is_refused_even_when_another_row_maps_its_registry_key(self):
+        """FortiSwitch shares the Admin key fortios with FortiOS; dropping its whole row is still a finding."""
+        def drop(rows, data):
+            data["devices"]["rows"].remove(rows["FortiSwitch"])
+        root = self.tree(drop)
+        errors = gate.generated_support_errors(root)
+        self.assertIn("platform fortiswitch-108e of the platform catalogue has no row and no reason in devices.unlisted", errors)
+        self.assertIn("platform fortiswitch-224e-poe of the platform catalogue has no row and no reason in devices.unlisted",
+                      errors)
+        self.assertNotIn("| FortiSwitch |", (root / "README.md").read_text(encoding="utf-8"))
+
+    def test_hand_edited_role_cell_is_refused(self):
+        """Removing the IOS / IOS XE Auditor evidence note from the README alone differs from the evidence and the guide."""
+        root = self.tree(lambda rows, data: None)
+        self.assertEqual(gate.generated_support_errors(root), [])
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        cell = ("✓ (replay on IOSv 15.9(3)M12; no recorded evidence on IOSvL2 15.2(20200924:215240), IOL XE 17.18.2, "
+                "IOL-L2 XE 17.18.2)")
+        self.assertIn(cell, readme)
+        (root / "README.md").write_text(readme.replace(cell, "✓"), encoding="utf-8")
+        errors = gate.generated_support_errors(root)
+        self.assertTrue(any("platform summary differs" in error for error in errors), errors)
+        self.assertIn("README.md and docs/verified-support.md: the role tables are not identical", errors)
+
 
 class ReleaseStateText(unittest.TestCase):
     """DK1: the release texts of the current version do not describe its release as pending or future."""
@@ -1230,7 +1368,7 @@ class ReleaseStateText(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
-        files = ["pyproject.toml", "src/netops/__init__.py", "scripts/check_release.py", "README.md", "docs/verified-support.md",
+        files = ["pyproject.toml", "src/netops/__init__.py", "scripts/check_release.py", "README.md", "docs/verified-support.md", "release/support-evidence.json",
                  ".github/workflows/ci.yml", ".github/workflows/candidate.yml", ".github/workflows/codeql.yml"]
         for role in ("core", "helper", "auditor", "admin"):
             files += ["components/netops-" + role + "/pyproject.toml", "components/netops-" + role + "/src/netops_" + role + "/__init__.py"]

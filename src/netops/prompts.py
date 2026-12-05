@@ -14,12 +14,13 @@ PROMPTS = (
 TITLES = tuple(title for _, title, _ in PROMPTS)
 PROMPT_NAMES = frozenset(name for name, _, _ in PROMPTS)
 END = '## Building or testing from source'
+DOCS_URL = 'https://github.com/radek-cerny-soukr/netops/blob/main/'
 LINK = re.compile(r'\[([^\]]+)\]\(([^)\s]+)\)')
 
 
 def _text_links(text):
-    # MCP clients cannot resolve repository-relative links; keep only the link text.
-    return LINK.sub(lambda m: m.group(0) if m.group(2).startswith(('http://', 'https://')) else m.group(1), text)
+    # MCP clients cannot follow links into the repository documentation; keep only the link text.
+    return LINK.sub(lambda m: m.group(0) if m.group(2).startswith(('http://', 'https://')) and not m.group(2).startswith(DOCS_URL) else m.group(1), text)
 
 
 def load_sections(guide):

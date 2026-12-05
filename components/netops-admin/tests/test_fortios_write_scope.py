@@ -15,6 +15,7 @@ from test_fortios_tables_registry import runtime_for  # noqa: F401
 from netops_admin import access, admin_accounts, cli, config, engine, enrollment, execute, fortios, mcp_server
 from netops_admin.errors import Rejected, SNAPSHOT_SCOPE_UNSUPPORTED, SnapshotRejected
 from netops_core import prompt
+from netops_core.firmware_warnings import firmware_result
 
 
 FIRST, SECOND = "office", "guest"
@@ -114,6 +115,20 @@ def scoped(tmp_path, runtime_for):
 
 def create():
     return request(table=TABLE, key=KEY, op="create", changes={"subnet": "192.0.2.90/32"})
+
+
+def test_vdom_snapshot_observes_version_from_its_existing_status_read(scoped):
+    device = scoped.config.devices["lab"]
+    with firmware_result() as finish, access.operation(scoped.access_factory(device)) as held:
+        held.snapshot()
+        assert finish({}) == {}
+    current = scoped.lab.device
+    current.firmware = ("7.6.9", "3744")
+    scoped.lab.store(current)
+    with firmware_result() as finish, access.operation(scoped.access_factory(device)) as held:
+        held.snapshot()
+        [warning] = finish({})["warnings"]
+        assert (warning["code"], warning["device_version"]) == ("firmware_untested", "7.6.9 build3744")
 
 
 def test_create_and_undo_stay_in_the_approved_domain(scoped):

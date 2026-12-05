@@ -43,3 +43,23 @@ class ConfigureExceptionBoundary(unittest.TestCase):
         def reject(role):
             raise configuration_error(field="vault.version", code="version2")
         self.assertEqual(self.invoke(reject), "netops: Invalid role configuration: vault.version: version must be 2; operation failed without automatic retry\n")
+
+    def test_delegation_profile_refusal_gives_platform_independent_guidance(self):
+        def actual_configure(role):
+            stream = io.TextIOWrapper(io.BytesIO(b'{"profiles":{},"callers":{}}'))
+            with (patch.object(operator.os, "geteuid", return_value=0),
+                  patch.object(operator, "acquire_auditor_state", return_value=99),
+                  patch.object(operator, "release_state") as release,
+                  patch.object(operator, "_operator_audit_preflight"),
+                  patch.object(operator, "read_private", return_value=b"owner"),
+                  patch.object(operator.os, "fork", return_value=17),
+                  patch.object(operator.os, "waitpid", return_value=(17, 256)),
+                  patch.object(sys, "stdin", stream)):
+                try:
+                    return operator.configure_auditor_delegation()
+                finally:
+                    release.assert_called_once_with(99)
+
+        self.assertEqual(self.invoke(actual_configure, "auditor-delegation"),
+                         "netops: Invalid or changed Auditor profile. Check the enrolled SSH host key, inventory and vault, "
+                         "and use a new name when changing a profile; operation failed without automatic retry\n")

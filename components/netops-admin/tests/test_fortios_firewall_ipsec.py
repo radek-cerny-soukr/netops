@@ -11,6 +11,7 @@ from fake_fortios import FakeFortiOS
 from netops_admin import access, admin_accounts, engine, enrollment, exec_fortios, execute
 from netops_admin.errors import Rejected
 from netops_admin.fortinet_cli import Reply
+from netops_core.firmware_warnings import firmware_result
 from netops_core.session import SessionError
 from test_execute import make_runtime, request
 
@@ -291,6 +292,99 @@ def test_one_destination_is_supported_on_untested_firmware(wired):
         execute.apply(runtime, "lab", req, expected_plan_sha256=plan["plan_sha256"])
     assert caught.value.reason_codes == ["plan_changed"]
     assert not wire.clears and not any(wire.filters.values())
+
+
+@pytest.mark.parametrize("release", ["7.6.8", "7.6.9"])
+def test_mcp_preview_and_apply_keep_warnings_outside_the_approved_plan(wired, monkeypatch, release):
+    from netops_admin import mcp_server
+    from test_mcp_server import call
+
+    runtime, wire, certify = wired
+    wire.status = wire.status.replace("7.6.8", release)
+    certify(f"{release} build3744")
+    monkeypatch.setattr(mcp_server, "_CONFIGURATION", runtime.config)
+    monkeypatch.setattr(mcp_server, "build_runtime", lambda _config: runtime)
+
+    req = change(device="lab")
+    arguments = {field: getattr(req, field) for field in
+                 ("table", "op", "key", "changes", "reason", "user_request", "request_id", "endpoint_impact")}
+    response = call("admin_preview", {"device": "lab", **arguments})
+    assert response["firmware_support"]["message"] is None
+    assert not any("automated tests only" in check or "live verification" in check for check in response["prechecks"])
+    approved = response["plan_sha256"]
+    if release == "7.6.9":
+        # Measured with the same captured replies and request on NetOps 1.0.16.
+        assert approved == "228da12b5a3e64c374a726ee9697466cd33db4edb1d018e40f48cc8424c31d1c"
+    # The internal preview returns the same result with or without a surrounding firmware scope.
+    internal = execute.preview(runtime, "lab", req)
+    with firmware_result() as finish:
+        assert execute.preview(runtime, "lab", req) == internal
+        assert finish(internal).get("warnings") == response.get("warnings")
+    record = call("admin_apply", {"device": "lab", **arguments, "expected_plan_sha256": approved})
+    assert record["result"] == "confirmed"
+    if release == "7.6.8":
+        assert "warnings" not in response and "warnings" not in record
+    else:
+        [warning] = record["warnings"]
+        assert response["warnings"] == [warning]
+        assert warning["code"] == "firmware_untested" and warning["target"] == "lab"
+        assert warning["device_version"] == "7.6.9 build3744"
+    stored = runtime.store.operation(record["change_id"])
+    plan = stored["plan"]
+    assert "warnings" not in stored and "warnings" not in plan
+    assert approved == plan["plan_sha256"] == engine.plan_digest(plan)
+    legacy = dict(plan, admin_version="1.0.16")
+    assert engine._read_plan(legacy) is legacy
+    opens = len(wire.opens)
+    assert "warnings" not in call("admin_status", {"change_id": record["change_id"]})
+    assert len(wire.opens) == opens
+
+
+def test_doctor_only_warns_after_its_existing_connection(wired, monkeypatch):
+    from netops_admin import mcp_server, readiness
+    from test_mcp_server import call
+
+    runtime, wire, _ = wired
+    reply = wire.reply
+
+    def snapshot_reply(role, command):
+        if command == "get system console":
+            return Reply(0, b"output: standard\n", None, False, False)
+        if command == "show":
+            return Reply(0, wire.device.snapshot().encode(), None, False, False)
+        return reply(role, command)
+
+    monkeypatch.setattr(wire, "reply", snapshot_reply)
+    monkeypatch.setattr(mcp_server, "_CONFIGURATION", runtime.config)
+    monkeypatch.setattr(mcp_server, "build_runtime", lambda _config: runtime)
+    assert "warnings" not in call("admin_doctor", {"device": "lab", "local": True})
+    assert not wire.opens
+    assert "warnings" not in readiness.doctor(runtime, "lab")
+    report = call("admin_doctor", {"device": "lab"})
+    [warning] = report["warnings"]
+    assert warning["target"] == "lab" and warning["code"] == "firmware_untested"
+    assert warning["device_version"] == "8.0.0 build0167"
+
+
+def test_snapshot_without_vdom_reads_firmware_from_the_header(wired, monkeypatch, fortios_snapshot):
+    runtime, wire, _ = wired
+    device = runtime.config.devices["lab"]
+    assert device.vdom is None
+
+    def reply(role, command):
+        body = {"get system console": b"output: standard\n", "show": b"#\n" + fortios_snapshot}[command]
+        wire.commands.append((role, command))
+        return Reply(0, body, None, False, False)
+
+    monkeypatch.setattr(wire, "reply", reply)
+    wire.commands.clear()
+    with firmware_result() as finish, access.operation(runtime.access_factory(device)) as held:
+        assert "#config-version=" in held.snapshot()
+        [warning] = finish({})["warnings"]
+    assert wire.commands == [("rw", "get system console"), ("rw", "show")]
+    assert (warning["target"], warning["code"], warning["device_version"]) == (
+        "lab", "firmware_untested", "8.0.0 build0167",
+    )
 
 
 @pytest.mark.parametrize("scenario,code", [

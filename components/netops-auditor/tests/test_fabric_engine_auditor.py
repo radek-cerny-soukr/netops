@@ -6,6 +6,7 @@ import pytest
 
 from netops_core import fabric_engine as fe
 from netops_core.fabric_engine_ssh import Result
+from netops_core.firmware_warnings import firmware_result
 from netops_core.session import SessionError
 from netops_core.vault import Credential
 from netops_auditor import cli, collect, engine, fabric_engine_collect as capture, l1_fabric_engine as l1, platforms
@@ -332,6 +333,28 @@ def test_pinned_collection_runs_acl_plan_and_uses_measured_defaults(monkeypatch)
     assert l1.scalar(snapshot.metadata.tree, "accounts", "cli", ("timeout",)) == (900, 0)
     assert snapshot.metadata.auxiliary["ntp status"] == "down"
     assert snapshot.metadata.auxiliary["vIST status"] == "absent"
+
+
+@pytest.mark.parametrize("build", ["FEGNS3.9.3.1.0.GA", "FEGNS3.9.3.1.0.PATCH"])
+def test_collection_observes_firmware_from_the_existing_software_read(monkeypatch, build):
+    replies = _responses()
+    verified = "FEGNS3.9.3.1.0.GA"
+    replies[fe.SOFTWARE] = replies[fe.SOFTWARE].replace(verified.encode(), build.encode())
+    calls = _fake_transport(monkeypatch, replies)
+
+    with firmware_result() as finish:
+        snapshot, _ = _collect()
+        result = finish({})
+    assert calls[:4] == ["open", fe.SYS_INFO, fe.SOFTWARE, "enable"]
+    assert calls.count(fe.SOFTWARE) == 1
+    assert snapshot.metadata.auxiliary["identity"]["build"] == build
+    if build == verified:
+        assert "warnings" not in result
+    else:
+        [warning] = result["warnings"]
+        assert (warning["target"], warning["code"], warning["device_version"]) == (
+            DEVICE, "firmware_untested", build,
+        )
 
 
 def test_restricted_config_and_optional_timeout_are_distinct(monkeypatch):

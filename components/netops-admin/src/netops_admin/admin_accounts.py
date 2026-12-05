@@ -194,11 +194,6 @@ def check_baseline(runtime, device, observed, *, preview=False, reconcile=True):
             if not preview:
                 cisco_accounts.finalize(runtime, device, changed)
             return
-    if device.platform == "eos" and "cisco_inventory" not in known:
-        from netops_admin import enrollment
-
-        if enrollment.eos_legacy_enrollment(runtime, device, known, observed, getattr(observed, "firmware", None)):
-            return
     if reconcile and isinstance(observed, Fingerprints) and known.get("fp_version") == 2:
         if pending is not None:
             records = [runtime.store.operation(pending)]

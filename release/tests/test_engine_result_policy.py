@@ -1,8 +1,10 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -77,6 +79,154 @@ class ParallelPytest(unittest.TestCase):
     def test_duplicate_collected_test_ids_are_refused(self):
         with self.assertRaisesRegex(ENGINE.ShardError, "is in shards"):
             ENGINE.pytest_partition(["tests/test_a.py::test_case"] * 2, {})
+
+
+class PartitionDiagnostics(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.cgroup = self.root / "sys/fs/cgroup"
+        self.cgroup.mkdir(parents=True)
+
+    def failing_partition(self):
+        nodeid = "tests/test_example.py::test_failure"
+
+        def pytest_main(_args, plugins):
+            # Drive the hooks without requiring pytest in the release tooling environment.
+            plugin, = plugins
+            if hasattr(plugin, "pytest_runtest_logstart"):
+                plugin.pytest_runtest_logstart(nodeid)
+            plugin.pytest_runtest_logreport(SimpleNamespace(failed=True, when="call"))
+            if hasattr(plugin, "pytest_runtest_logfinish"):
+                plugin.pytest_runtest_logfinish(nodeid)
+            return 1
+
+        with (patch.dict(os.environ, NETOPS_ENGINE_CGROUP_ROOT=str(self.cgroup)),
+              patch.dict(sys.modules, pytest=SimpleNamespace(main=pytest_main)),
+              patch("sys.stdout", new_callable=io.StringIO) as stdout):
+            result, passed = ENGINE.run_pytest(["tests/test_example.py"], self.root / "pytest")
+        self.assertFalse(passed)
+        self.assertEqual(result.counts["failed"], 1)
+        output = stdout.getvalue()
+        self.assertIn(f"pytest partition 1: completed=1/n/a nodeid={nodeid} (failed)", output)
+        return output
+
+    def test_failed_partition_reports_cgroup_v2_memory(self):
+        for name, value in {"memory.current": "123", "memory.peak": "456", "memory.max": "max",
+                            "memory.events": "low 0\noom 3\noom_kill 2\noom_group_kill 1\n"}.items():
+            (self.cgroup / name).write_text(value, encoding="ascii")
+        output = self.failing_partition()
+        self.assertIn("memory.current=123 memory.peak=456 memory.max=max memory.events.oom=3 memory.events.oom_kill=2", output)
+
+    def test_failed_partition_reports_unavailable_cgroup_v2_memory(self):
+        output = self.failing_partition()
+        self.assertIn("memory.current=n/a memory.peak=n/a memory.max=n/a memory.events.oom=n/a memory.events.oom_kill=n/a",
+                      output)
+
+    def test_sigterm_reports_each_active_partition(self):
+        script = """
+import os
+import signal
+from engine_regression import Collection, LaneDiagnostics
+
+diagnostics = LaneDiagnostics(os.environ['NETOPS_ENGINE_CGROUP_ROOT'], [2, 1, 1])
+with diagnostics.monitor():
+    first = Collection(progress=diagnostics.paths[1])
+    first.pytest_runtest_logfinish('test_example.py::test_passed')
+    first.pytest_runtest_logstart('test_example.py::test_running')
+    Collection(progress=diagnostics.paths[2]).pytest_runtest_logstart('test_other.py::test_running')
+    with open(os.devnull, 'w') as capture:
+        os.dup2(capture.fileno(), 1)
+        os.kill(os.getpid(), signal.SIGTERM)
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", script], cwd=SOURCE.parent, timeout=10,
+                                env=dict(os.environ, NETOPS_ENGINE_CGROUP_ROOT=str(self.cgroup)),
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 143, result.stderr)
+        self.assertIn("pytest SIGTERM | 1: completed=1/2 nodeid=test_example.py::test_running | "
+                      "2: completed=0/1 nodeid=test_other.py::test_running | memory.current=n/a",
+                      result.stdout)
+
+    def test_forked_child_dies_from_sigterm_without_a_summary(self):
+        script = """
+import os
+import signal
+import time
+from engine_regression import LaneDiagnostics
+
+diagnostics = LaneDiagnostics(os.environ['NETOPS_ENGINE_CGROUP_ROOT'], [1])
+with diagnostics.monitor():
+    reader, writer = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(reader)
+        os.write(writer, b'1')
+        os.close(writer)
+        # A SIGTERM delivered just before signal.pause() can leave its Python handler pending indefinitely.
+        while True:
+            time.sleep(0.05)
+    os.close(writer)
+    # CPython clears pending signal flags in the child before os.fork() returns.
+    ready = os.read(reader, 1)
+    os.close(reader)
+    if ready != b'1':
+        raise RuntimeError('forked child did not signal readiness')
+    os.kill(pid, signal.SIGTERM)
+    _, status = os.waitpid(pid, 0)
+    print('child-signal', os.WTERMSIG(status) if os.WIFSIGNALED(status) else 'exit %d' % os.WEXITSTATUS(status))
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", script], cwd=SOURCE.parent, timeout=20,
+                                env=dict(os.environ, NETOPS_ENGINE_CGROUP_ROOT=str(self.cgroup)),
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("child-signal 15", result.stdout)
+        self.assertNotIn("pytest SIGTERM", result.stdout)
+
+    def test_serial_exception_is_labelled_for_a_serial_run(self):
+        def pytest_main(_args, plugins):
+            raise RuntimeError("boom")
+
+        with (patch.dict(os.environ, NETOPS_ENGINE_CGROUP_ROOT=str(self.cgroup)),
+              patch.dict(sys.modules, pytest=SimpleNamespace(main=pytest_main)),
+              patch("sys.stdout", new_callable=io.StringIO) as stdout):
+            with self.assertRaises(RuntimeError):
+                ENGINE.run_pytest(["tests/test_example.py"], self.root / "pytest")
+        self.assertIn("(serial run raised an exception)", stdout.getvalue())
+        self.assertNotIn("worker error", stdout.getvalue())
+
+    def test_killed_worker_lane_is_an_error_with_diagnostics(self):
+        try:
+            import pytest  # noqa: F401
+        except ImportError:
+            self.skipTest("pytest is available only in the engine image")
+        tests = self.root / "cases"
+        tests.mkdir()
+        (tests / "test_a.py").write_text(
+            "import os, signal\n\ndef test_killed():\n    os.kill(os.getpid(), signal.SIGKILL)\n", encoding="utf-8")
+        (tests / "test_b.py").write_text(
+            "import time\n\ndef test_slow():\n    time.sleep(30)\n", encoding="utf-8")
+        script = """
+import os
+import sys
+from pathlib import Path
+import engine_regression as engine
+
+results, passed = engine.run_parallel_pytest(['cases'], {}, (), Path(os.environ['CASES_TMP']))
+print('RESULT', dict(results.counts), passed)
+sys.exit(0 if passed else 1)
+"""
+        basetemp = self.root / "pytmp"
+        basetemp.mkdir()
+        result = subprocess.run([sys.executable, "-B", "-c", script], cwd=self.root, timeout=120,
+                                env=dict(os.environ, PYTHONPATH=str(SOURCE.parent), CASES_TMP=str(basetemp),
+                                         NETOPS_ENGINE_CGROUP_ROOT=str(self.cgroup)),
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"RESULT \{[^}]*'error': 2[^}]*\} False")
+        self.assertIn("(worker pool terminated abruptly)", result.stdout)
+        self.assertIn("memory.current=", result.stdout)
+        self.assertIn("nodeid=", result.stdout)
 
 
 class AdminShards(unittest.TestCase):

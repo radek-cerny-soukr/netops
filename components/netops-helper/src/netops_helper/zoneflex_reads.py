@@ -1,0 +1,353 @@
+"""Normalize the read responses of the ZoneFlex standalone management CLI."""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+
+from .normalization import normalize_mac
+from .query_catalog import ruckus_zoneflex as cli
+
+WLAN_ID = r"wlan[0-9]{1,3}"
+_ETH = re.compile(
+    r"(?P<port>[0-9]+)\s+(?P<interface>eth[0-9]+)\s+(?P<dot1x>\S+)\s+"
+    r"(?P<logical>Up|Down)\s+(?P<physical>Up|Down)"
+    r"(?:\s+(?P<speed>[0-9]+)Mbps\s+(?P<duplex>full|half))?(?:\s+(?P<label>.*))?", re.I,
+)
+_INTERFACE = re.compile(r"(\S+)\s+(WAN|LOCAL|L2TP|LAN)\s+(ACCESS|Vlan-Trunk|GENERAL)\s+([0-9]+|-)\s+(\S+)", re.I)
+_WLAN = re.compile(
+    rf"(\S+)\s+(up|down)\s+(AP|MON|STA|WDS)\s+({WLAN_ID})\s+([0-9]{{1,2}})\s+"
+    r"((?:[0-9a-f]{2}:){5}[0-9a-f]{2})(?:\s+(.*))?", re.I,
+)
+_ETH_HEADER = "port interface 802.1x logical link physical link label"
+_INTERFACE_HEADER = "name forwarding port-type untag vlans"
+_WLAN_HEADER = "name status type wlanid radioid bssid ssid"
+
+TABLES = {
+    "ethernet_info": "interface_status",
+    "management_ip": "ip_interface",
+    "wlans": "wlans",
+    "clients": "clients",
+    "radios": "radios",
+    "syslog": "syslog",
+    "snmp": "snmp",
+}
+
+
+def _fullmatch(pattern, text):
+    return re.fullmatch(pattern, text.strip(), re.I) if text is not None else None
+
+
+def _rows(text, header, pattern, issues, command):
+    """Require a recognizable table heading and report lines that do not match its layout."""
+    if text is None:
+        return
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines or " ".join(lines[0].lower().split()) != header:
+        issues.append(command)
+        return
+    for line in lines[1:]:
+        if re.fullmatch(r"-{3,}", line):
+            continue
+        row = pattern.fullmatch(line)
+        if row:
+            yield row
+        else:
+            issues.append(command)
+
+
+def _unique(rows, field, issues, command):
+    unique = {}
+    for row in rows:
+        key = row[field]
+        if key in unique:
+            issues.append(command)
+        else:
+            unique[key] = row
+    return unique
+
+
+def _vlan(value):
+    return int(value) if value.isascii() and value.isdecimal() and 1 <= int(value) <= 4094 else None
+
+
+def _interface_config(text, issues):
+    command = cli.INTERFACES
+    rows = []
+    for match in _rows(text, _INTERFACE_HEADER, _INTERFACE, issues, command):
+        interface, forwarding, port_type, untagged, vlans = match.groups()
+        vlan_id = _vlan(untagged)
+        ranges = vlans.split(",")
+        if (untagged != "-" and vlan_id is None) or (
+            vlans != "-" and any(
+                any(_vlan(value) is None for value in span.split("-"))
+                or len(values := span.split("-")) > 2 or int(values[0]) > int(values[-1])
+                for span in ranges
+            )
+        ):
+            issues.append(command)
+            continue
+        rows.append({"interface": interface, "vlan_id": vlan_id, "forwarding": forwarding.lower(),
+                     "port_type": port_type.lower(), "vlans": vlans if vlans != "-" else None})
+    return _unique(rows, "interface", issues, command)
+
+
+def _ethernet(command, read, issues):
+    text = read(command)
+    config = _interface_config(read(cli.INTERFACES), issues)
+    rows = []
+    for match in _rows(text, _ETH_HEADER, _ETH, issues, command):
+        interface = match["interface"].lower()
+        details = config.get(interface, {})
+        if not details:
+            issues.append(cli.INTERFACES)
+        rows.append({
+            "interface": interface, "port": int(match["port"]),
+            "oper_status": match["physical"].lower(), "physical_link": match["physical"].lower(),
+            "logical_link": match["logical"].lower(),
+            "speed": f'{match["speed"]}Mbps' if match["speed"] else None,
+            "duplex": match["duplex"].lower() if match["duplex"] else None,
+            "vlan_id": details.get("vlan_id"), "admin_status": None,
+            "zoneflex": {"dot1x": match["dot1x"], "label": match["label"] or None,
+                         "forwarding": details.get("forwarding"), "port_type": details.get("port_type"),
+                         "vlans": details.get("vlans")},
+        })
+    if text is not None and not rows:
+        issues.append(command)
+    return list(_unique(rows, "interface", issues, command).values())
+
+
+def _management_ip(command, read, issues):
+    rows = []
+    for interface, command in (("wan", command), ("mgmt", cli.MGMT)):
+        text = read(command)
+        if text is None:
+            continue
+        row = _fullmatch(
+            r"(?:Network mgmt:\s*)?IP Address:\s*\((dynamic|static)(?:,\s*vlan\s+([0-9]+))?\),"
+            r"\s*IP:\s*(\S+)\s+Netmask\s+(\S+)\s+Gateway\s+(\S+)", text,
+        )
+        if row:
+            mode, vlan, address, mask, gateway = row.groups()
+            try:
+                ip = str(ipaddress.IPv4Address(address))
+                prefix = ipaddress.IPv4Network(("0.0.0.0", mask)).prefixlen
+                gateway = str(ipaddress.IPv4Address(gateway))
+                vlan_id = _vlan(vlan) if vlan else None
+                if vlan and vlan_id is None:
+                    raise ValueError
+            except ValueError:
+                issues.append(command)
+                continue
+            rows.append({"interface": interface, "ip": ip, "prefix_length": prefix, "vlan_id": vlan_id,
+                         "gateway": gateway, "ip_mode": mode.lower(), "admin_status": None,
+                         "oper_status": None, "vrf": None})
+        else:
+            issues.append(command)
+    return rows
+
+
+_SNMP_VERSION = r"v2c(?: and v3)?|v3|both"
+_ON_OFF = r"enable[d]?|disable[d]?"
+_SNMP_FIELDS = {
+    "snmp enable": _ON_OFF,
+    "snmp version": _SNMP_VERSION,
+    "snmpv2 trap enable": _ON_OFF,
+    "snmpv2 trap/inform": r"trap|inform|",
+    "snmpv2 trap server": r"[0-9a-f:.]+|",
+}
+_SNMP_PRIVATE = re.compile(r"snmpv2 (?:(?:ro|rw) community|sys (?:contact|location))")
+
+
+def project_snmp(text):
+    """Keep only recognized agent and SNMPv2 trap fields."""
+    fields = {}
+    unknown = False
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        label, colon, value = line.partition(":")
+        label, value = " ".join(label.lower().split()), value.strip().lower()
+        if colon and label in _SNMP_FIELDS:
+            if value and label == "snmpv2 trap server":
+                try:
+                    value = str(ipaddress.ip_address(value))
+                except ValueError:
+                    unknown = True
+                    continue
+            if re.fullmatch(_SNMP_FIELDS[label], value) and label not in fields:
+                fields[label] = value
+            else:
+                unknown = True
+        elif not (colon and _SNMP_PRIVATE.fullmatch(label)):
+            unknown = True
+    return fields, unknown
+
+
+def _wlan_list(command, read, issues):
+    text = read(command)
+    rows = []
+    for row in _rows(text, _WLAN_HEADER, _WLAN, issues, command):
+        name, status, role, wlan, radio, bssid, ssid = row.groups()
+        rows.append({"name": name, "id": wlan.lower(), "ssid": ssid or None, "type": role.upper(),
+                     "service_enabled": status.lower() == "up", "radio": int(radio),
+                     "bssid": normalize_mac(bssid) if bssid != "00:00:00:00:00:00" else None})
+    items = _unique(rows, "id", issues, command)
+    if (text is not None and not items) or len(items) > cli.MAX_WLANS:
+        issues.append(command)
+    return list(items.values())[:cli.MAX_WLANS]
+
+
+def _wlans(command, read, issues):
+    rows = _wlan_list(command, read, issues)
+    if not rows:
+        return rows
+    config = _interface_config(read(cli.INTERFACES), issues)
+    for row in rows:
+        wlan = row["id"]
+        row.update(vlan_id=config.get(wlan, {}).get("vlan_id"), authentication=None, encryption=None)
+        if row["type"] != "AP":
+            continue
+        ssid_command = cli.SSID.format(wlan=wlan)
+        ssid = _fullmatch(rf"{wlan}\s+SSID:[ \t]*(.*)", read(ssid_command))
+        if ssid is None or (ssid[1] or None) != row["ssid"]:
+            issues.append(ssid_command)
+    return rows
+
+
+def _station_rows(text, wlan, issues, command):
+    if not text or not text.strip():
+        return []
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    headers = lines[0].upper().split()
+    if not headers or headers[0] != "ADDR" or "RSSI" not in headers or "CHAN" not in headers:
+        issues.append(command)
+        return []
+    channel_column, signal_column = headers.index("CHAN"), headers.index("RSSI")
+    ip_column = next((headers.index(label) for label in ("IP", "IPADDR", "IP-ADDRESS") if label in headers), None)
+    vlan_column = headers.index("VLAN") if "VLAN" in headers else None
+    required = max(channel_column, signal_column, ip_column or 0, vlan_column or 0)
+    rows = []
+    for line in lines[1:]:
+        if re.fullmatch(r"-{3,}", line):
+            continue
+        fields = line.split()
+        try:
+            if len(fields) <= required:
+                raise ValueError
+            mac = normalize_mac(fields[0])
+            channel = int(fields[channel_column])
+            signal = int(fields[signal_column])
+            ip = (str(ipaddress.ip_address(fields[ip_column]))
+                  if ip_column is not None and fields[ip_column].lower() not in {"-", "n/a", "none"} else None)
+            vlan_id = _vlan(fields[vlan_column]) if vlan_column is not None else None
+        except ValueError:
+            issues.append(command)
+            continue
+        rows.append({"mac": mac, "ip": ip, "signal": signal, "channel": channel, "vlan_id": vlan_id,
+                     "wlan": wlan["id"], "ssid": wlan["ssid"], "radio": wlan["radio"], "bssid": wlan["bssid"]})
+    return list(_unique(rows, "mac", issues, command).values())
+
+
+def _clients(command, read, issues):
+    rows = []
+    for wlan in _wlan_list(command, read, issues):
+        if wlan["type"] == "AP" and wlan["service_enabled"]:
+            station_command = cli.STATIONS.format(wlan=wlan["id"])
+            rows.extend(_station_rows(read(station_command), wlan, issues, station_command))
+    return rows
+
+
+def _radios(command, read, issues):
+    country = _fullmatch(r"Country is[ \t]+([a-z]{2})", read(command))
+    if country is None:
+        issues.append(command)
+    radios = []
+    for radio, (channel_command, power_command) in enumerate(zip(cli.CHANNEL, cli.POWER, strict=True)):
+        name = f"wifi{radio}"
+        channel = _fullmatch(rf"{name} Channel:\s*([0-9]+)\s*\(([0-9]+) MHz\)(?:\s*\(([^()]*)\))?",
+                             read(channel_command))
+        power = _fullmatch(rf"{name} transmit power set to (max|half|quarter|eighth|min|(?:-?[0-9]+)(?: ?dB)?)",
+                           read(power_command))
+        if channel is None:
+            issues.append(channel_command)
+        if power is None:
+            issues.append(power_command)
+        if channel or power:
+            frequency = int(channel[2]) if channel else None
+            band = "2.4g" if frequency and 2400 <= frequency < 2500 else "5g" if frequency and 4900 <= frequency < 5900 else None
+            radios.append({"radio": name, "band": band, "channel": int(channel[1]) if channel else None,
+                           "country": country[1].upper() if country else None, "tx_power": power[1].lower() if power else None,
+                           "zoneflex": {"frequency_mhz": frequency, "channel_mode": channel[3] if channel else None}})
+    return radios
+
+
+_SYSLOG_FIELDS = {
+    "server ip": ("host", r"[^\s]+|<not specified>"),
+    "server port": ("port", r"[0-9]{1,5}"),
+    "server protocol": ("protocol", r"UDP|TCP"),
+    "network log level": ("network_log_level", r"[0-7]"),
+    "local log level": ("local_log_level", r"[0-7]"),
+}
+
+
+def _syslog(command, read, issues):
+    text = read(command)
+    if text is None:
+        return []
+    row, vendor = {}, {}
+    for line in text.splitlines():
+        if not line.strip() or line.strip() == "Syslog Info:":
+            continue
+        if status := _fullmatch(r"Syslog is (enabled|disabled)", line):
+            row["enabled"] = status[1].lower() == "enabled"
+        elif daemon := _fullmatch(r"Busybox syslog daemon is (running|not running)(?: \[[0-9]+\])?", line):
+            vendor["daemon_running"] = daemon[1].lower() == "running"
+        else:
+            label, _, value = line.partition(":")
+            if setting := _SYSLOG_FIELDS.get(label.strip().lower()):
+                field, pattern = setting
+                if match := _fullmatch(pattern, value):
+                    value = match[0]
+                    target = vendor if field.endswith("_level") else row
+                    target[field] = (int(value) if field == "port" or field.endswith("_level")
+                                     else value.lower() if field == "protocol"
+                                     else None if value == "<not specified>" else value)
+                    continue
+            issues.append(command)
+    if "enabled" not in row:
+        issues.append(command)
+    return [{**row, "zoneflex": vendor}] if row else []
+
+
+def _snmp(command, read, issues):
+    settings = read(command)
+    if settings is None:
+        return []
+    enabled, versions, trap_enabled = (settings.get(label) for label in
+                                       ("snmp enable", "snmp version", "snmpv2 trap enable"))
+    if any(value is None for value in (enabled, versions, trap_enabled)):
+        issues.append(command)
+    return [{"version": "v2c",
+             "enabled": enabled.startswith("enable") if enabled else None,
+             "trap_enabled": trap_enabled.startswith("enable") if trap_enabled else None,
+             "host": settings.get("snmpv2 trap server") or None,
+             "notification_type": settings.get("snmpv2 trap/inform") or None,
+             "zoneflex": {"configured_versions": versions}}]
+
+
+def system_info(identity, read, issues):
+    uptime = _fullmatch(r"Uptime:[ \t]*(\S[^\r\n]*)", read(cli.UPTIME))
+    name = _fullmatch(r"device name[ \t]*:[ \t]*(\S[^\r\n]*)", read(cli.DEVICE_NAME))
+    if uptime is None:
+        issues.append(cli.UPTIME)
+    if name is None:
+        issues.append(cli.DEVICE_NAME)
+    return {"model": identity.model, "os_version": identity.version, "serial_number": identity.serial,
+            "hostname": name[1].strip() if name else None, "uptime": uptime[1].strip() if uptime else None}
+
+
+PARSERS = {
+    "ethernet_info": _ethernet, "management_ip": _management_ip, "wlans": _wlans,
+    "clients": _clients, "radios": _radios, "syslog": _syslog, "snmp": _snmp,
+}

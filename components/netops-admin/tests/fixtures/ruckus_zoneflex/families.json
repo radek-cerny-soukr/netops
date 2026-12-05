@@ -1,0 +1,98 @@
+{
+  "before": {
+    "get ssid wlan1": "get ssid wlan1\nwlan1 SSID: sample-ssid-before\nOK\n\r\u001b[Jrkscli: ",
+    "get state wlan1": "get state wlan1\nwlan1 State: down \nOK\n\r\u001b[Jrkscli: ",
+    "get wlanlist": "get wlanlist\nname          status   type   wlanID   radioID  bssid             ssid                            \n--------------------------------------------------------------------------------------------------\nwlan0         up       AP     wlan0    0        00:00:5e:00:53:01 ssid02                          \nwlan1         down     AP     wlan1    0        00:00:00:00:00:00 sample-ssid-before                       \nwlan2         down     AP     wlan2    0        00:00:00:00:00:00 ssid03                          \nwlan3         down     AP     wlan3    0        00:00:00:00:00:00 ssid04                          \nwlan4         down     AP     wlan4    0        00:00:00:00:00:00 ssid05                          \nwlan5         down     AP     wlan5    0        00:00:00:00:00:00 ssid06                          \nwlan6         down     AP     wlan6    0        00:00:00:00:00:00 ssid07                          \nwlan7         down     AP     wlan7    0        00:00:00:00:00:00 ssid08                          \nwlan100       down     MON    wlan100  0        00:00:00:00:00:00                                 \nrecovery-ssid up       AP     wlan102  0        00:00:5e:00:53:02 ssid09                          \nwlan8         up       AP     wlan8    1        00:00:5e:00:53:03 ssid10                          \nwlan9         down     AP     wlan9    1        00:00:00:00:00:00 ssid11                          \nwlan10        down     AP     wlan10   1        00:00:00:00:00:00 ssid12                          \nwlan11        down     AP     wlan11   1        00:00:00:00:00:00 ssid13                          \nwlan12        down     AP     wlan12   1        00:00:00:00:00:00 ssid14                          \nwlan13        down     AP     wlan13   1        00:00:00:00:00:00 ssid15                          \nwlan14        down     AP     wlan14   1        00:00:00:00:00:00 ssid16                          \nwlan15        down     AP     wlan15   1        00:00:00:00:00:00 ssid17                          \nwlan101       down     MON    wlan101  1        00:00:00:00:00:00                                 \nrecovery-ssid up       AP     wlan103  1        00:00:5e:00:53:04 ssid09                          \nOK\n\r\u001b[Jrkscli: ",
+    "get interface wlan1": "get interface wlan1\n\nName     Forwarding   Port-Type    Untag  Vlans\n------------------------------------------------------\nwlan1    WAN          ACCESS       1      1\nOK\n\r\u001b[Jrkscli: ",
+    "get channel wifi0": "get channel wifi0\nwifi0 Channel: 13 (2472 Mhz) (Smart Auto Select)\nOK\n\r\u001b[Jrkscli: ",
+    "get txpower wifi0": "get txpower wifi0\n wifi0 transmit power set to max \nOK\n\r\u001b[Jrkscli: ",
+    "get channelavailability wifi0": "get channelavailability wifi0\n  1:        NON_DFS        AVBLE\n  2:        NON_DFS        AVBLE\n  3:        NON_DFS        AVBLE\n  4:        NON_DFS        AVBLE\n  5:        NON_DFS        AVBLE\n  6:        NON_DFS        AVBLE\n  7:        NON_DFS        AVBLE\n  8:        NON_DFS        AVBLE\n  9:        NON_DFS        AVBLE\n 10:        NON_DFS        AVBLE\n 11:        NON_DFS        AVBLE\n 12:        NON_DFS        AVBLE\n 13:        NON_DFS        AVBLE\nOK\n\r\u001b[Jrkscli: ",
+    "get syslog info": "get syslog info\nSyslog is enabled\nSyslog Info:\n  Server IP         : <not specified>\n  Server Port       : 514\n  Server Protocol   : UDP\n  Network Log Level : 3\n  Local Log Level   : 7\nBusybox syslog daemon is running [176]\nOK\n\r\u001b[Jrkscli: ",
+    "get snmp": "get snmp\nSNMPv2 sys contact        : https://support.example.invalid\nSNMPv2 sys location       : original-location\nOK\n\u001b[Jrkscli: "
+  },
+  "writes": {
+    "set ssid wlan1 sample-ssid-after": {
+      "get ssid wlan1": "get ssid wlan1\nwlan1 SSID: sample-ssid-after\nOK\n\r\u001b[Jrkscli: ",
+      "get wlanlist": "get wlanlist\nname          status   type   wlanID   radioID  bssid             ssid                            \n--------------------------------------------------------------------------------------------------\nwlan0         up       AP     wlan0    0        00:00:5e:00:53:01 ssid02                          \nwlan1         down     AP     wlan1    0        00:00:00:00:00:00 sample-ssid-after                       \nwlan2         down     AP     wlan2    0        00:00:00:00:00:00 ssid03                          \nwlan3         down     AP     wlan3    0        00:00:00:00:00:00 ssid04                          \nwlan4         down     AP     wlan4    0        00:00:00:00:00:00 ssid05                          \nwlan5         down     AP     wlan5    0        00:00:00:00:00:00 ssid06                          \nwlan6         down     AP     wlan6    0        00:00:00:00:00:00 ssid07                          \nwlan7         down     AP     wlan7    0        00:00:00:00:00:00 ssid08                          \nwlan100       down     MON    wlan100  0        00:00:00:00:00:00                                 \nrecovery-ssid up       AP     wlan102  0        00:00:5e:00:53:02 ssid09                          \nwlan8         up       AP     wlan8    1        00:00:5e:00:53:03 ssid10                          \nwlan9         down     AP     wlan9    1        00:00:00:00:00:00 ssid11                          \nwlan10        down     AP     wlan10   1        00:00:00:00:00:00 ssid12                          \nwlan11        down     AP     wlan11   1        00:00:00:00:00:00 ssid13                          \nwlan12        down     AP     wlan12   1        00:00:00:00:00:00 ssid14                          \nwlan13        down     AP     wlan13   1        00:00:00:00:00:00 ssid15                          \nwlan14        down     AP     wlan14   1        00:00:00:00:00:00 ssid16                          \nwlan15        down     AP     wlan15   1        00:00:00:00:00:00 ssid17                          \nwlan101       down     MON    wlan101  1        00:00:00:00:00:00                                 \nrecovery-ssid up       AP     wlan103  1        00:00:5e:00:53:04 ssid09                          \nOK\n\r\u001b[Jrkscli: "
+    },
+    "set state wlan1 up": {
+      "get state wlan1": "get state wlan1\nwlan1 State: up \nOK\n\r\u001b[Jrkscli: ",
+      "get wlanlist": "get wlanlist\nname          status   type   wlanID   radioID  bssid             ssid                            \n--------------------------------------------------------------------------------------------------\nwlan0         up       AP     wlan0    0        00:00:5e:00:53:01 ssid02                          \nwlan1         up       AP     wlan1    0        00:00:5e:00:53:05 sample-ssid-after              \nwlan2         down     AP     wlan2    0        00:00:00:00:00:00 ssid03                          \nwlan3         down     AP     wlan3    0        00:00:00:00:00:00 ssid04                          \nwlan4         down     AP     wlan4    0        00:00:00:00:00:00 ssid05                          \nwlan5         down     AP     wlan5    0        00:00:00:00:00:00 ssid06                          \nwlan6         down     AP     wlan6    0        00:00:00:00:00:00 ssid07                          \nwlan7         down     AP     wlan7    0        00:00:00:00:00:00 ssid08                          \nwlan100       down     MON    wlan100  0        00:00:00:00:00:00                                 \nrecovery-ssid down     AP     wlan102  0        00:00:00:00:00:00 ssid09                          \nwlan8         up       AP     wlan8    1        00:00:5e:00:53:03 ssid10                          \nwlan9         down     AP     wlan9    1        00:00:00:00:00:00 ssid11                          \nwlan10        down     AP     wlan10   1        00:00:00:00:00:00 ssid12                          \nwlan11        down     AP     wlan11   1        00:00:00:00:00:00 ssid13                          \nwlan12        down     AP     wlan12   1        00:00:00:00:00:00 ssid14                          \nwlan13        down     AP     wlan13   1        00:00:00:00:00:00 ssid15                          \nwlan14        down     AP     wlan14   1        00:00:00:00:00:00 ssid16                          \nwlan15        down     AP     wlan15   1        00:00:00:00:00:00 ssid17                          \nwlan101       down     MON    wlan101  1        00:00:00:00:00:00                                 \nrecovery-ssid down     AP     wlan103  1        00:00:00:00:00:00 ssid09                          \nOK\n\r\u001b[Jrkscli: "
+    },
+    "set state wlan1 down": {
+      "get state wlan1": "get state wlan1\nwlan1 State: down \nOK\n\r\u001b[Jrkscli: ",
+      "get wlanlist": "get wlanlist\nname          status   type   wlanID   radioID  bssid             ssid                            \n--------------------------------------------------------------------------------------------------\nwlan0         up       AP     wlan0    0        00:00:5e:00:53:01 ssid02                          \nwlan1         down     AP     wlan1    0        00:00:00:00:00:00 sample-ssid-after                       \nwlan2         down     AP     wlan2    0        00:00:00:00:00:00 ssid03                          \nwlan3         down     AP     wlan3    0        00:00:00:00:00:00 ssid04                          \nwlan4         down     AP     wlan4    0        00:00:00:00:00:00 ssid05                          \nwlan5         down     AP     wlan5    0        00:00:00:00:00:00 ssid06                          \nwlan6         down     AP     wlan6    0        00:00:00:00:00:00 ssid07                          \nwlan7         down     AP     wlan7    0        00:00:00:00:00:00 ssid08                          \nwlan100       down     MON    wlan100  0        00:00:00:00:00:00                                 \nrecovery-ssid up       AP     wlan102  0        00:00:5e:00:53:02 ssid09                          \nwlan8         up       AP     wlan8    1        00:00:5e:00:53:03 ssid10                          \nwlan9         down     AP     wlan9    1        00:00:00:00:00:00 ssid11                          \nwlan10        down     AP     wlan10   1        00:00:00:00:00:00 ssid12                          \nwlan11        down     AP     wlan11   1        00:00:00:00:00:00 ssid13                          \nwlan12        down     AP     wlan12   1        00:00:00:00:00:00 ssid14                          \nwlan13        down     AP     wlan13   1        00:00:00:00:00:00 ssid15                          \nwlan14        down     AP     wlan14   1        00:00:00:00:00:00 ssid16                          \nwlan15        down     AP     wlan15   1        00:00:00:00:00:00 ssid17                          \nwlan101       down     MON    wlan101  1        00:00:00:00:00:00                                 \nrecovery-ssid up       AP     wlan103  1        00:00:5e:00:53:04 ssid09                          \nOK\n\r\u001b[Jrkscli: "
+    },
+    "set ssid wlan1 sample-ssid-before": {
+      "get ssid wlan1": "get ssid wlan1\nwlan1 SSID: sample-ssid-before\nOK\n\r\u001b[Jrkscli: ",
+      "get wlanlist": "get wlanlist\nname          status   type   wlanID   radioID  bssid             ssid                            \n--------------------------------------------------------------------------------------------------\nwlan0         up       AP     wlan0    0        00:00:5e:00:53:01 ssid02                          \nwlan1         down     AP     wlan1    0        00:00:00:00:00:00 sample-ssid-before                       \nwlan2         down     AP     wlan2    0        00:00:00:00:00:00 ssid03                          \nwlan3         down     AP     wlan3    0        00:00:00:00:00:00 ssid04                          \nwlan4         down     AP     wlan4    0        00:00:00:00:00:00 ssid05                          \nwlan5         down     AP     wlan5    0        00:00:00:00:00:00 ssid06                          \nwlan6         down     AP     wlan6    0        00:00:00:00:00:00 ssid07                          \nwlan7         down     AP     wlan7    0        00:00:00:00:00:00 ssid08                          \nwlan100       down     MON    wlan100  0        00:00:00:00:00:00                                 \nrecovery-ssid up       AP     wlan102  0        00:00:5e:00:53:02 ssid09                          \nwlan8         up       AP     wlan8    1        00:00:5e:00:53:03 ssid10                          \nwlan9         down     AP     wlan9    1        00:00:00:00:00:00 ssid11                          \nwlan10        down     AP     wlan10   1        00:00:00:00:00:00 ssid12                          \nwlan11        down     AP     wlan11   1        00:00:00:00:00:00 ssid13                          \nwlan12        down     AP     wlan12   1        00:00:00:00:00:00 ssid14                          \nwlan13        down     AP     wlan13   1        00:00:00:00:00:00 ssid15                          \nwlan14        down     AP     wlan14   1        00:00:00:00:00:00 ssid16                          \nwlan15        down     AP     wlan15   1        00:00:00:00:00:00 ssid17                          \nwlan101       down     MON    wlan101  1        00:00:00:00:00:00                                 \nrecovery-ssid up       AP     wlan103  1        00:00:5e:00:53:04 ssid09                          \nOK\n\r\u001b[Jrkscli: "
+    },
+    "set interface wlan1 forward wan type access untag 3996": {
+      "get interface wlan1": "get interface wlan1\n\nName     Forwarding   Port-Type    Untag  Vlans\n------------------------------------------------------\nwlan1    WAN          ACCESS       3996   3996\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set interface wlan1 forward wan type access untag 1": {
+      "get interface wlan1": "get interface wlan1\n\nName     Forwarding   Port-Type    Untag  Vlans\n------------------------------------------------------\nwlan1    WAN          ACCESS       1      1\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set channel wifi0 11": {
+      "get channel wifi0": "get channel wifi0\nwifi0 Channel: 11 (2462 Mhz) (Manual Channel Select)\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set channel wifi0 auto": {
+      "get channel wifi0": "get channel wifi0\nwifi0 Channel: 13 (2472 Mhz) (Smart Auto Select)\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set txpower wifi0 half": {
+      "get txpower wifi0": "get txpower wifi0\n wifi0 transmit power set to half \nOK\n\r\u001b[Jrkscli: "
+    },
+    "set txpower wifi0 max": {
+      "get txpower wifi0": "get txpower wifi0\n wifi0 transmit power set to max \nOK\n\r\u001b[Jrkscli: "
+    },
+    "set syslog port 5514": {
+      "get syslog info": "get syslog info\nSyslog is enabled\nSyslog Info:\n  Server IP         : <not specified>\n  Server Port       : 5514\n  Server Protocol   : UDP\n  Network Log Level : 3\n  Local Log Level   : 7\nBusybox syslog daemon is running [3124]\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set syslog ip 192.0.2.2": {
+      "get syslog info": "get syslog info\nSyslog is enabled\nSyslog Info:\n  Server IP         : 192.0.2.2\n  Server Port       : 5514\n  Server Protocol   : UDP\n  Network Log Level : 3\n  Local Log Level   : 7\nBusybox syslog daemon is running [3134]\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set syslog ip 0.0.0.0": {
+      "get syslog info": "get syslog info\nSyslog is enabled\nSyslog Info:\n  Server IP         : <not specified>\n  Server Port       : 5514\n  Server Protocol   : UDP\n  Network Log Level : 3\n  Local Log Level   : 7\nBusybox syslog daemon is running [3124]\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set syslog port 514": {
+      "get syslog info": "get syslog info\nSyslog is enabled\nSyslog Info:\n  Server IP         : <not specified>\n  Server Port       : 514\n  Server Protocol   : UDP\n  Network Log Level : 3\n  Local Log Level   : 7\nBusybox syslog daemon is running [176]\nOK\n\r\u001b[Jrkscli: "
+    },
+    "set snmp system contact operator@example.invalid": {
+      "get snmp": "get snmp\nSNMPv2 sys contact        : operator@example.invalid\nSNMPv2 sys location       : original-location\nOK\n\u001b[Jrkscli: "
+    },
+    "set snmp system location example-location": {
+      "get snmp": "get snmp\nSNMPv2 sys contact        : operator@example.invalid\nSNMPv2 sys location       : example-location\nOK\n\u001b[Jrkscli: "
+    },
+    "set snmp system location original-location": {
+      "get snmp": "get snmp\nSNMPv2 sys contact        : operator@example.invalid\nSNMPv2 sys location       : original-location\nOK\n\u001b[Jrkscli: "
+    },
+    "set snmp system contact https://support.example.invalid": {
+      "get snmp": "get snmp\nSNMPv2 sys contact        : https://support.example.invalid\nSNMPv2 sys location       : original-location\nOK\n\u001b[Jrkscli: "
+    }
+  },
+  "refused": "set state wlan1 invalid-state\nparameter error\nset state <wlan name> {up|down}\n\t\t\n\r\u001b[Jrkscli: ",
+  "radio_pending": {
+    "previous": "get channel wifi0\nwifi0 Channel: 4 (2427 Mhz) (Manual Channel Select)\nOK\n\r\u001b[Jrkscli: ",
+    "off": "get channel wifi0\n*** Radio Off (no WLAN is enabled)\nOK\n\r\u001b[Jrkscli: "
+  },
+  "write_frames": {
+    "set ssid wlan1 sample-ssid-after": "set ssid wlan1 sample-ssid-after\nOK\n\r\u001b[Jrkscli: ",
+    "set state wlan1 up": "set state wlan1 up\nOK\n\r\u001b[Jrkscli: ",
+    "set state wlan1 down": "set state wlan1 down\nOK\n\r\u001b[Jrkscli: ",
+    "set ssid wlan1 sample-ssid-before": "set ssid wlan1 sample-ssid-before\nOK\n\r\u001b[Jrkscli: ",
+    "set interface wlan1 forward wan type access untag 3996": "set interface wlan1 forward wan type access untag 3996\nOK\n\r\u001b[Jrkscli: ",
+    "set interface wlan1 forward wan type access untag 1": "set interface wlan1 forward wan type access untag 1\nOK\n\r\u001b[Jrkscli: ",
+    "set channel wifi0 11": "set channel wifi0 11\nOK\n\r\u001b[Jrkscli: ",
+    "set channel wifi0 auto": "set channel wifi0 auto\nOK\n\r\u001b[Jrkscli: ",
+    "set txpower wifi0 half": "set txpower wifi0 half\nOK\n\r\u001b[Jrkscli: ",
+    "set txpower wifi0 max": "set txpower wifi0 max\nOK\n\r\u001b[Jrkscli: ",
+    "set syslog port 5514": "set syslog port 5514\nOK\n\r\u001b[Jrkscli: ",
+    "set syslog ip 192.0.2.2": "set syslog ip 192.0.2.2\nOK\n\r\u001b[Jrkscli: ",
+    "set syslog ip 0.0.0.0": "set syslog ip 0.0.0.0\nOK\n\r\u001b[Jrkscli: ",
+    "set syslog port 514": "set syslog port 514\nOK\n\r\u001b[Jrkscli: ",
+    "set snmp system contact operator@example.invalid": "set snmp system contact operator@example.invalid\nOK\n\r\u001b[Jrkscli: ",
+    "set snmp system location example-location": "set snmp system location example-location\nOK\n\r\u001b[Jrkscli: ",
+    "set snmp system location original-location": "set snmp system location original-location\nOK\n\r\u001b[Jrkscli: ",
+    "set snmp system contact https://support.example.invalid": "set snmp system contact https://support.example.invalid\nOK\n\r\u001b[Jrkscli: "
+  }
+}

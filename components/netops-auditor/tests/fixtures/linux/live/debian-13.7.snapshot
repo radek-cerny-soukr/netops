@@ -1,0 +1,552 @@
+# netops-linux-snapshot 1
+### netops-linux os-release rc=0 stderr=none
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+NAME="Debian GNU/Linux"
+VERSION_ID="13"
+VERSION="13 (trixie)"
+VERSION_CODENAME=trixie
+DEBIAN_VERSION_FULL=13.7
+ID=debian
+HOME_URL="https://www.example.org/"
+SUPPORT_URL="https://www.example.org/support"
+BUG_REPORT_URL="https://bugs.example.org/"
+### netops-linux kernel rc=0 stderr=none
+6.12.111+deb13-cloud-amd64
+### netops-linux sshd rc=0 stderr=none
+port 22
+addressfamily any
+listenaddress [::]:22
+listenaddress 0.0.0.0:22
+usepam yes
+pamservicename sshd
+logingracetime 120
+x11displayoffset 10
+maxauthtries 6
+maxsessions 10
+clientaliveinterval 120
+clientalivecountmax 3
+requiredrsasize 1024
+streamlocalbindmask 0177
+unusedconnectiontimeout none
+permitrootlogin without-password
+ignorerhosts yes
+ignoreuserknownhosts no
+hostbasedauthentication no
+hostbasedusesnamefrompacketonly no
+pubkeyauthentication yes
+kerberosauthentication no
+kerberosorlocalpasswd yes
+kerberosticketcleanup yes
+gssapiauthentication no
+gssapicleanupcredentials yes
+gssapikeyexchange no
+gssapistrictacceptorcheck yes
+gssapistorecredentialsonrekey no
+gssapikexalgorithms gss-group14-sha256-,gss-group16-sha512-,gss-nistp256-sha256-,gss-curve25519-sha256-,gss-group14-sha1-,gss-gex-sha1-
+passwordauthentication no
+kbdinteractiveauthentication no
+printmotd no
+printlastlog yes
+x11forwarding yes
+x11uselocalhost yes
+permittty yes
+permituserrc yes
+strictmodes yes
+tcpkeepalive yes
+permitemptypasswords no
+compression yes
+gatewayports no
+usedns no
+allowtcpforwarding yes
+allowagentforwarding yes
+disableforwarding no
+allowstreamlocalforwarding yes
+streamlocalbindunlink no
+fingerprinthash SHA256
+exposeauthinfo no
+refuseconnection no
+debianbanner yes
+pidfile /run/sshd.pid
+modulifile /etc/ssh/moduli
+xauthlocation /usr/bin/xauth
+ciphers chacha20-poly1305@openssh.com,aes128-gcm@openssh.com,aes256-gcm@openssh.com,aes128-ctr,aes192-ctr,aes256-ctr
+macs umac-64-etm@openssh.com,umac-128-etm@openssh.com,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-128@openssh.com,hmac-sha2-256,hmac-sha2-512,hmac-sha1
+banner none
+forcecommand none
+chrootdirectory none
+trustedusercakeys none
+revokedkeys none
+securitykeyprovider internal
+authorizedprincipalsfile none
+versionaddendum none
+authorizedkeyscommand none
+authorizedkeyscommanduser none
+authorizedprincipalscommand none
+authorizedprincipalscommanduser none
+hostkeyagent none
+kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521
+casignaturealgorithms ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+hostbasedacceptedalgorithms ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+hostkeyalgorithms ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+pubkeyacceptedalgorithms ssh-ed25519-cert-v01@openssh.com,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp521-cert-v01@openssh.com,sk-ssh-ed25519-cert-v01@openssh.com,sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com,ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,sk-ssh-ed25519@openssh.com,sk-ecdsa-sha2-nistp256@openssh.com,rsa-sha2-512,rsa-sha2-256
+sshdsessionpath /usr/lib/openssh/sshd-session
+sshdauthpath /usr/lib/openssh/sshd-auth
+persourcepenaltyexemptlist none
+loglevel INFO
+syslogfacility AUTH
+authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2
+hostkey /etc/ssh/ssh_host_rsa_key
+hostkey /etc/ssh/ssh_host_ecdsa_key
+hostkey /etc/ssh/ssh_host_ed25519_key
+acceptenv LANG
+acceptenv LC_*
+acceptenv COLORTERM
+acceptenv NO_COLOR
+authenticationmethods any
+channeltimeout none
+subsystem sftp /usr/lib/openssh/sftp-server
+maxstartups 10:30:100
+persourcemaxstartups none
+persourcenetblocksize 32:128
+permittunnel no
+ipqos ef cs1
+rekeylimit 0 0
+permitopen any
+permitlisten any
+permituserenvironment no
+pubkeyauthoptions none
+persourcepenalties crash:90 authfail:5 noauth:1 grace-exceeded:10 refuseconnection:10 max:600 min:15 max-sources4:65536 max-sources6:65536 overflow:permissive overflow6:permissive
+### netops-linux passwd rc=0 stderr=none
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+bin:x:2:2:bin:/bin:/usr/sbin/nologin
+sys:x:3:3:sys:/dev:/usr/sbin/nologin
+sync:x:4:65534:sync:/bin:/bin/sync
+games:x:5:60:games:/usr/games:/usr/sbin/nologin
+man:x:6:12:man:/var/cache/man:/usr/sbin/nologin
+lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin
+mail:x:8:8:mail:/var/mail:/usr/sbin/nologin
+news:x:9:9:news:/var/spool/news:/usr/sbin/nologin
+uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
+proxy:x:13:13:proxy:/bin:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+backup:x:34:34:backup:/var/backups:/usr/sbin/nologin
+list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
+irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
+_apt:x:42:65534::/nonexistent:/usr/sbin/nologin
+nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+systemd-network:x:998:998:systemd Network Management:/:/usr/sbin/nologin
+systemd-timesync:x:997:997:systemd Time Synchronization:/:/usr/sbin/nologin
+dhcpcd:x:100:65534:DHCP Client Daemon:/usr/lib/dhcpcd:/bin/false
+uuidd:x:101:101::/run/uuidd:/usr/sbin/nologin
+messagebus:x:996:996:System Message Bus:/nonexistent:/usr/sbin/nologin
+tcpdump:x:102:102::/nonexistent:/usr/sbin/nologin
+systemd-resolve:x:990:990:systemd Resolver:/:/usr/sbin/nologin
+sshd:x:989:65534:sshd user:/run/sshd:/usr/sbin/nologin
+polkitd:x:988:988:User for polkitd:/:/usr/sbin/nologin
+installer:x:1000:1000::/home/installer:/bin/bash
+netops-audit:x:1001:1001::/home/netops-audit:/bin/bash
+### netops-linux group rc=0 stderr=none
+root:x:0:
+daemon:x:1:
+bin:x:2:
+sys:x:3:
+adm:x:4:installer
+tty:x:5:
+disk:x:6:
+lp:x:7:
+mail:x:8:
+news:x:9:
+uucp:x:10:
+man:x:12:
+proxy:x:13:
+kmem:x:15:
+dialout:x:20:
+fax:x:21:
+voice:x:22:
+cdrom:x:24:
+floppy:x:25:
+tape:x:26:
+sudo:x:27:installer
+audio:x:29:
+dip:x:30:
+www-data:x:33:
+backup:x:34:
+operator:x:37:
+list:x:38:
+irc:x:39:
+src:x:40:
+shadow:x:42:
+utmp:x:43:
+video:x:44:
+sasl:x:45:
+plugdev:x:46:
+staff:x:50:
+games:x:60:
+users:x:100:
+nogroup:x:65534:
+systemd-journal:x:999:
+systemd-network:x:998:
+systemd-timesync:x:997:
+uuidd:x:101:
+messagebus:x:996:
+tcpdump:x:102:
+input:x:995:
+sgx:x:994:
+clock:x:993:
+kvm:x:992:
+render:x:991:
+systemd-resolve:x:990:
+_ssh:x:103:
+polkitd:x:988:
+installer:x:1000:
+netops-audit:x:1001:
+### netops-linux passwd-status rc=0 stderr=none
+root L 2026-10-01 0 99999 7 -1
+daemon L 2026-10-01 0 99999 7 -1
+bin L 2026-10-01 0 99999 7 -1
+sys L 2026-10-01 0 99999 7 -1
+sync L 2026-10-01 0 99999 7 -1
+games L 2026-10-01 0 99999 7 -1
+man L 2026-10-01 0 99999 7 -1
+lp L 2026-10-01 0 99999 7 -1
+mail L 2026-10-01 0 99999 7 -1
+news L 2026-10-01 0 99999 7 -1
+uucp L 2026-10-01 0 99999 7 -1
+proxy L 2026-10-01 0 99999 7 -1
+www-data L 2026-10-01 0 99999 7 -1
+backup L 2026-10-01 0 99999 7 -1
+list L 2026-10-01 0 99999 7 -1
+irc L 2026-10-01 0 99999 7 -1
+_apt L 2026-10-01 0 99999 7 -1
+nobody L 2026-10-01 0 99999 7 -1
+systemd-network L 2026-10-01 -1 -1 -1 -1
+systemd-timesync L 2026-10-01 -1 -1 -1 -1
+dhcpcd L 2026-10-01 -1 -1 -1 -1
+uuidd L 2026-10-01 -1 -1 -1 -1
+messagebus L 2026-10-01 -1 -1 -1 -1
+tcpdump L 2026-10-01 -1 -1 -1 -1
+systemd-resolve L 2026-10-01 -1 -1 -1 -1
+sshd L 2026-10-01 -1 -1 -1 -1
+polkitd L 2026-10-01 -1 -1 -1 -1
+installer L 2026-10-17 0 99999 7 -1
+netops-audit L 2026-12-03 0 99999 7 -1
+### netops-linux sudoers rc=0 stderr=none
+Defaults env_reset
+Defaults mail_badpass
+Defaults\
+    secure_path=/usr/local/sbin\:/usr/local/bin\:/usr/sbin\:/usr/bin\:/sbin\:/bin
+Defaults use_pty
+
+Cmnd_Alias NETOPS_AUDIT = /usr/sbin/sshd -T, /usr/bin/passwd -S -a,\
+    /usr/bin/cvtsudoers -f sudoers /etc/sudoers, /usr/bin/find /etc/sudoers\
+    /etc/sudoers.d -maxdepth 1 -ls, /usr/sbin/nft list ruleset,\
+    /usr/sbin/iptables-legacy-save, /usr/sbin/pve-firewall status,\
+    /usr/bin/cat /etc/snmp/snmpd.conf, /usr/bin/ss -lntupH
+
+root ALL = (ALL : ALL) ALL
+
+%sudo ALL = (ALL : ALL) ALL
+
+installer ALL = (ALL) NOPASSWD: ALL
+
+netops-audit ALL = (root) NOPASSWD: NETOPS_AUDIT
+### netops-linux sudoers-files rc=0 stderr=none
+    12403      4 -r--r-----   1 root     root         1714 Apr 11  2026 /etc/sudoers
+    12404      4 drwxr-x---   2 root     root         4096 Dec  3 23:51 /etc/sudoers.d
+    12405      4 -r--r-----   1 root     root         1068 Apr 11  2026 /etc/sudoers.d/README
+       59      4 -r--r-----   1 root     root          130 Oct 17 04:31 /etc/sudoers.d/90-cloud-init-users
+       70      4 -r--r-----   1 root     root          385 Dec  3 23:51 /etc/sudoers.d/netops-audit
+### netops-linux timedatectl rc=0 stderr=none
+Timezone=Etc/UTC
+LocalRTC=no
+CanNTP=yes
+NTP=yes
+NTPSynchronized=yes
+TimeUSec=Thu 2026-12-03 23:52:56 UTC
+RTCTimeUSec=Thu 2026-12-03 23:52:56 UTC
+### netops-linux timesync rc=0 stderr=none
+LinkNTPServers=
+SystemNTPServers=
+RuntimeNTPServers=
+FallbackNTPServers=0.pool.example.org 1.pool.example.org 2.pool.example.org 3.pool.example.org
+ServerName=2.pool.example.org
+ServerAddress=192.0.2.190
+RootDistanceMaxUSec=5s
+PollIntervalMinUSec=32s
+PollIntervalMaxUSec=34min 8s
+PollIntervalUSec=8min 32s
+NTPMessage={ Leap=0, Version=4, Mode=4, Stratum=3, Precision=-14, RootDelay=9.231ms, RootDispersion=69.869ms, Reference=5E7C6BAF, OriginateTimestamp=Thu 2026-12-03 23:51:25 UTC, ReceiveTimestamp=Thu 2026-12-03 23:51:25 UTC, TransmitTimestamp=Thu 2026-12-03 23:51:25 UTC, DestinationTimestamp=Thu 2026-12-03 23:51:25 UTC, Ignored=no, PacketCount=5, Jitter=2.324ms }
+Frequency=850143
+### netops-linux chrony rc=127 stderr=command-missing
+### netops-linux rsyslog rc=2 stderr=other
+### netops-linux journald rc=0 stderr=none
+# /etc/systemd/journald.conf
+#  This file is part of systemd.
+#
+#  systemd is free software; you can redistribute it and/or modify it under the
+#  terms of the GNU Lesser General Public License as published by the Free
+#  Software Foundation; either version 2.1 of the License, or (at your option)
+#  any later version.
+#
+# Entries in this file show the compile time defaults. Local configuration
+# should be created by either modifying this file (or a copy of it placed in
+# /etc/ if the original file is shipped in /usr/), or by creating "drop-ins" in
+# the /etc/systemd/journald.conf.d/ directory. The latter is generally
+# recommended. Defaults can be restored by simply deleting the main
+# configuration file and all drop-ins located in /etc/.
+#
+# Use 'systemd-analyze cat-config systemd/journald.conf' to display the full config.
+#
+# See journald.conf(5) for details.
+
+[Journal]
+#Storage=auto
+#Compress=yes
+#Seal=yes
+#SplitMode=uid
+#SyncIntervalSec=5m
+#RateLimitIntervalSec=30s
+#RateLimitBurst=10000
+#SystemMaxUse=
+#SystemKeepFree=
+#SystemMaxFileSize=
+#SystemMaxFiles=100
+#RuntimeMaxUse=
+#RuntimeKeepFree=
+#RuntimeMaxFileSize=
+#RuntimeMaxFiles=100
+#MaxRetentionSec=0
+#MaxFileSec=1month
+#ForwardToSyslog=no
+#ForwardToKMsg=no
+#ForwardToConsole=no
+#ForwardToWall=yes
+#TTYPath=/dev/console
+#MaxLevelStore=debug
+#MaxLevelSyslog=debug
+#MaxLevelKMsg=notice
+#MaxLevelConsole=info
+#MaxLevelWall=emerg
+#MaxLevelSocket=debug
+#LineMax=48K
+#ReadKMsg=yes
+#Audit=yes
+
+# /usr/lib/systemd/journald.conf.d/syslog.conf
+# Undo upstream commit 46b131574fdd7d77 for now. For details see
+#  http://lists.example.org/archives/systemd-devel/2014-November/025550.html
+
+[Journal]
+ForwardToSyslog=yes
+### netops-linux journal-dir rc=0 stderr=none
+directory
+### netops-linux nft rc=1 stderr=command-missing
+### netops-linux iptables-legacy rc=0 stderr=none
+### netops-linux pve-firewall rc=1 stderr=command-missing
+### netops-linux snmpd rc=1 stderr=file-missing
+### netops-linux listeners rc=0 stderr=none
+udp UNCONN 0      0            0.0.0.0:5355 0.0.0.0:* users:(("systemd-resolve",pid=368,fd=11))
+udp UNCONN 0      0         127.0.0.54:53   0.0.0.0:* users:(("systemd-resolve",pid=368,fd=20))
+udp UNCONN 0      0      127.0.0.53%lo:53   0.0.0.0:* users:(("systemd-resolve",pid=368,fd=18))
+udp UNCONN 0      0               [::]:5355    [::]:* users:(("systemd-resolve",pid=368,fd=13))
+tcp LISTEN 0      4096         0.0.0.0:5355 0.0.0.0:* users:(("systemd-resolve",pid=368,fd=12))
+tcp LISTEN 0      128          0.0.0.0:22   0.0.0.0:* users:(("sshd",pid=637,fd=6))            
+tcp LISTEN 0      4096      127.0.0.54:53   0.0.0.0:* users:(("systemd-resolve",pid=368,fd=21))
+tcp LISTEN 0      4096   127.0.0.53%lo:53   0.0.0.0:* users:(("systemd-resolve",pid=368,fd=19))
+tcp LISTEN 0      4096            [::]:5355    [::]:* users:(("systemd-resolve",pid=368,fd=14))
+tcp LISTEN 0      128             [::]:22      [::]:* users:(("sshd",pid=637,fd=7))            
+### netops-linux unit-files rc=0 stderr=none
+apparmor.service                             enabled         enabled
+apt-daily-upgrade.service                    static          -
+apt-daily.service                            static          -
+apt-listchanges.service                      static          -
+autovt@.service                              alias           -
+capsule@.service                             static          -
+cloud-config.service                         enabled         enabled
+cloud-final.service                          enabled         enabled
+cloud-init-hotplugd.service                  static          -
+cloud-init-local.service                     enabled         enabled
+cloud-init-main.service                      enabled         enabled
+cloud-init-network.service                   enabled         enabled
+console-getty.service                        disabled        disabled
+container-getty@.service                     static          -
+cryptdisks-early.service                     masked          enabled
+cryptdisks.service                           masked          enabled
+dbus-org.freedesktop.hostname1.service       alias           -
+dbus-org.freedesktop.locale1.service         alias           -
+dbus-org.freedesktop.login1.service          alias           -
+dbus-org.freedesktop.network1.service        alias           -
+dbus-org.freedesktop.resolve1.service        alias           -
+dbus-org.freedesktop.timedate1.service       alias           -
+dbus-org.freedesktop.timesync1.service       alias           -
+dbus.service                                 static          -
+debug-shell.service                          disabled        disabled
+dpkg-db-backup.service                       static          -
+e2scrub@.service                             static          -
+e2scrub_all.service                          static          -
+e2scrub_fail@.service                        static          -
+e2scrub_reap.service                         enabled         enabled
+emergency.service                            static          -
+fstrim.service                               static          -
+getty-static.service                         static          -
+getty@.service                               enabled         enabled
+grub-common.service                          enabled         enabled
+hwclock.service                              masked          enabled
+initrd-cleanup.service                       static          -
+initrd-parse-etc.service                     static          -
+initrd-switch-root.service                   static          -
+initrd-udevadm-cleanup-db.service            static          -
+kmod-static-nodes.service                    static          -
+kmod.service                                 alias           -
+ldconfig.service                             static          -
+man-db.service                               static          -
+modprobe@.service                            static          -
+netplan-ovs-cleanup.service                  enabled-runtime enabled
+pam_namespace.service                        static          -
+polkit.service                               static          -
+procps.service                               alias           -
+quotaon-root.service                         static          -
+quotaon@.service                             static          -
+rc-local.service                             static          -
+rescue.service                               static          -
+screen-cleanup.service                       masked          enabled
+serial-getty@.service                        indirect        enabled
+ssh.service                                  enabled         enabled
+sshd-keygen.service                          enabled         enabled
+sshd-unix-local@.service                     alias           -
+sshd.service                                 alias           -
+sshd@.service                                indirect        enabled
+sudo.service                                 masked          enabled
+system-update-cleanup.service                static          -
+systemd-ask-password-console.service         static          -
+systemd-ask-password-wall.service            static          -
+systemd-backlight@.service                   static          -
+systemd-battery-check.service                static          -
+systemd-binfmt.service                       static          -
+systemd-boot-check-no-failures.service       disabled        disabled
+systemd-bsod.service                         static          -
+systemd-confext.service                      disabled        enabled
+systemd-creds@.service                       static          -
+systemd-exit.service                         static          -
+systemd-firstboot.service                    static          -
+systemd-fsck-root.service                    enabled-runtime enabled
+systemd-fsck@.service                        static          -
+systemd-growfs-root.service                  enabled-runtime enabled
+systemd-growfs@.service                      static          -
+systemd-halt.service                         static          -
+systemd-hibernate-clear.service              static          -
+systemd-hibernate-resume.service             static          -
+systemd-hibernate.service                    static          -
+systemd-hostnamed.service                    static          -
+systemd-hwdb-update.service                  static          -
+systemd-hybrid-sleep.service                 static          -
+systemd-initctl.service                      static          -
+systemd-journal-catalog-update.service       static          -
+systemd-journal-flush.service                static          -
+systemd-journald-sync@.service               static          -
+systemd-journald.service                     static          -
+systemd-journald@.service                    static          -
+systemd-kexec.service                        static          -
+systemd-localed.service                      static          -
+systemd-logind.service                       static          -
+systemd-machine-id-commit.service            static          -
+systemd-modules-load.service                 static          -
+systemd-network-generator.service            enabled         enabled
+systemd-networkd-persistent-storage.service  static          -
+systemd-networkd-wait-online.service         enabled         enabled
+systemd-networkd-wait-online@.service        disabled        enabled
+systemd-networkd.service                     enabled         enabled
+systemd-pcrextend@.service                   static          -
+systemd-pcrfs-root.service                   static          -
+systemd-pcrfs@.service                       static          -
+systemd-pcrlock-file-system.service          disabled        enabled
+systemd-pcrlock-firmware-code.service        disabled        enabled
+systemd-pcrlock-firmware-config.service      disabled        enabled
+systemd-pcrlock-machine-id.service           disabled        enabled
+systemd-pcrlock-make-policy.service          disabled        enabled
+systemd-pcrlock-secureboot-authority.service disabled        enabled
+systemd-pcrlock-secureboot-policy.service    disabled        enabled
+systemd-pcrlock@.service                     static          -
+systemd-pcrmachine.service                   static          -
+systemd-pcrphase-initrd.service              static          -
+systemd-pcrphase-sysinit.service             static          -
+systemd-pcrphase.service                     static          -
+systemd-poweroff.service                     static          -
+systemd-pstore.service                       enabled         enabled
+systemd-quotacheck-root.service              static          -
+systemd-quotacheck@.service                  static          -
+systemd-random-seed.service                  static          -
+systemd-reboot.service                       static          -
+systemd-remount-fs.service                   enabled-runtime enabled
+systemd-resolved.service                     enabled         enabled
+systemd-rfkill.service                       static          -
+systemd-soft-reboot.service                  static          -
+systemd-storagetm.service                    static          -
+systemd-suspend-then-hibernate.service       static          -
+systemd-suspend.service                      static          -
+systemd-sysctl.service                       static          -
+systemd-sysext.service                       disabled        enabled
+systemd-sysext@.service                      static          -
+systemd-sysusers.service                     static          -
+systemd-time-wait-sync.service               disabled        disabled
+systemd-timedated.service                    static          -
+systemd-timesyncd.service                    enabled         enabled
+systemd-tmpfiles-clean.service               static          -
+systemd-tmpfiles-setup-dev-early.service     static          -
+systemd-tmpfiles-setup-dev.service           static          -
+systemd-tmpfiles-setup.service               static          -
+systemd-tpm2-setup-early.service             static          -
+systemd-tpm2-setup.service                   static          -
+systemd-udev-load-credentials.service        disabled        enabled
+systemd-udev-settle.service                  static          -
+systemd-udev-trigger.service                 static          -
+systemd-udevd.service                        static          -
+systemd-update-done.service                  static          -
+systemd-user-sessions.service                static          -
+systemd-volatile-root.service                static          -
+udev.service                                 alias           -
+unattended-upgrades.service                  enabled         enabled
+user-runtime-dir@.service                    static          -
+user@.service                                static          -
+uuidd.service                                indirect        enabled
+x11-common.service                           masked          enabled
+### netops-linux running rc=0 stderr=none
+dbus.service                loaded active running D-Bus System Message Bus
+getty@tty1.service          loaded active running Getty on tty1
+serial-getty@ttyS0.service  loaded active running Serial Getty on ttyS0
+ssh.service                 loaded active running OpenBSD Secure Shell server
+systemd-journald.service    loaded active running Journal Service
+systemd-logind.service      loaded active running User Login Management
+systemd-networkd.service    loaded active running Network Configuration
+systemd-resolved.service    loaded active running Network Name Resolution
+systemd-timedated.service   loaded active running Time & Date Service
+systemd-timesyncd.service   loaded active running Network Time Synchronization
+systemd-udevd.service       loaded active running Rule-based Manager for Device Events and Files
+unattended-upgrades.service loaded active running Unattended Upgrades Shutdown
+user@1001.service           loaded active running User Manager for UID 1001
+### netops-linux sysctl rc=0 stderr=none
+net.ipv4.ip_forward = 0
+net.ipv6.conf.all.forwarding = 0
+net.ipv4.conf.all.accept_redirects = 1
+net.ipv4.conf.default.accept_redirects = 1
+net.ipv6.conf.all.accept_redirects = 1
+net.ipv6.conf.default.accept_redirects = 1
+net.ipv4.conf.all.send_redirects = 1
+net.ipv4.conf.default.send_redirects = 1
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
+net.ipv4.conf.all.rp_filter = 0
+net.ipv4.conf.default.rp_filter = 2
+### netops-linux apt-upgradable rc=0 stderr=none
+Listing...
+### netops-linux apt-lists rc=0 stderr=none
+1790830810
+### netops-linux apt-config rc=0 stderr=none
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+### netops-linux reboot-required rc=1 stderr=file-missing
+### netops-linux clock rc=0 stderr=none
+1796341979

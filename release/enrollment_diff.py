@@ -35,13 +35,68 @@ DATACLASSES = ("Device", "Notify")
 NOT_COMPARED = ("operator configuration values, account rights and detected firmware; "
                 "the upgrade check with a real Admin enrollment proves them")
 
+# Python 3.11's ast.dump omitted None for these fields. Freeze those defaults
+# to keep the fingerprints in existing snapshots and reports valid.
+_LEGACY_NONE_FIELDS = {
+    "AnnAssign": ("value",),
+    "Assert": ("msg",),
+    "Assign": ("type_comment",),
+    "AsyncFor": ("type_comment",),
+    "AsyncFunctionDef": ("returns", "type_comment"),
+    "AsyncWith": ("type_comment",),
+    "Constant": ("kind",),
+    "ExceptHandler": ("type", "name"),
+    "For": ("type_comment",),
+    "FormattedValue": ("format_spec",),
+    "FunctionDef": ("returns", "type_comment"),
+    "ImportFrom": ("module", "level"),
+    "MatchAs": ("pattern", "name"),
+    "MatchMapping": ("rest",),
+    "MatchStar": ("name",),
+    "NameConstant": ("kind",),
+    "Raise": ("exc", "cause"),
+    "Return": ("value",),
+    "Slice": ("lower", "upper", "step"),
+    "With": ("type_comment",),
+    "Yield": ("value",),
+    "alias": ("asname",),
+    "arg": ("annotation", "type_comment"),
+    "arguments": ("vararg", "kwarg"),
+    "keyword": ("arg",),
+    "match_case": ("guard",),
+    "withitem": ("optional_vars",),
+}
+
+
+def _canonical_ast(value):
+    """Serialize AST fields without positions, using the historical layout."""
+    if isinstance(value, ast.AST):
+        name = type(value).__name__
+        fields = []
+        for field in value._fields:
+            item = getattr(value, field)
+            if item is None and (field in _LEGACY_NONE_FIELDS.get(name, ()) or field == "default_value"):
+                continue
+            # 3.12 added type_params, and 3.13 added defaults on type parameters.
+            # Ignore their absent forms, but hash actual parameters and defaults.
+            if field == "type_params" and item == []:
+                continue
+            # Python 3.15 added is_lazy. Preserve the flag for explicit lazy imports.
+            if field == "is_lazy" and name in ("Import", "ImportFrom") and item == 0:
+                continue
+            fields.append(f"{field}={_canonical_ast(item)}")
+        return f"{name}({', '.join(fields)})"
+    if isinstance(value, list):
+        return f"[{', '.join(_canonical_ast(item) for item in value)}]"
+    return repr(value)
+
 
 def _without_docstring(node):
     body = node.body
     if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) \
             and isinstance(body[0].value.value, str):
         body = body[1:]
-    return ast.dump(ast.Module(body=body, type_ignores=[]), include_attributes=False)
+    return _canonical_ast(ast.Module(body=body, type_ignores=[]))
 
 
 def snapshot(tree):

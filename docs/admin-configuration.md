@@ -8,7 +8,7 @@ The adapter validates input, fixes state/audit/topic/device-vault paths inside t
 
 ## Live verification of Admin profiles
 
-**Admin does not block unverified firmware or functions (from NetOps 1.0.14).** Admin plans, checks and runs a change the same way whether or not its profile, operation or firmware was verified live: the same prechecks, timed safeguard, readback by the check account, postcheck and undo. A firmware outside the tested versions of a profile and a profile without a live measurement are not refused (NetOps 1.0.13 refused such a profile with `profile_not_measured`), and preview, `doctor` and notifications show no qualification notice. Only this documentation and [verified support](verified-support.md) record what was verified live (device model and firmware), what is covered by automated tests only, and the limits of each check. Running Admin on a device, firmware or function outside that scope is the responsibility of the person who approves the plan. The internal status stays readable: `firmware_support` in a plan, preview, result and status (`tested`, `untested` or `unknown`, with `tested_versions`) and `firmware_tested` in the start audit record; an untested status is part of `plan_sha256`. A technical limit (for example a safeguard without a REST inverse on FortiOS 8.0.1 and later, `safeguard_no_rest_inverse`) and every check that reads and recognizes device output keep their refusals.
+**Admin does not block unverified firmware or functions (from NetOps 1.0.14).** Admin plans, checks and runs a change the same way whether or not its profile, operation or firmware was verified live: the same prechecks, return mechanism, independent readback, postcheck and undo. A firmware outside the tested versions of a profile and a profile without a live measurement are not refused (NetOps 1.0.13 refused such a profile with `profile_not_measured`). From NetOps 1.0.17 live results include the applicable [advisory firmware warnings](compatibility-boundaries.md#firmware-support-warnings). This documentation and [verified support](verified-support.md) record what was verified live (device model and firmware), what is covered by automated tests only, and the limits of each check. Running Admin on a device, firmware or function outside that scope is the responsibility of the person who approves the plan. The internal status stays readable: `firmware_support` in a plan, preview, result and status (`tested`, `untested` or `unknown`, with `tested_versions`) and `firmware_tested` in the start audit record; an untested status is part of `plan_sha256`. A technical limit (for example a safeguard without a REST inverse on FortiOS 8.0.1 and later, `safeguard_no_rest_inverse`) and every check that reads and recognizes device output keep their refusals.
 [Fabric Engine](#fabric-engine) permits scoped writes on virtual 9.3.1.0 (5520-24T, build `FEGNS3.9.3.1.0.GA`).
 
 The profiles below set a permanent state or object and have no live write, readback and return on record. They run like measured profiles; their command syntax and answer layout come from the vendor documentation and automated tests. The devices and versions in parentheses identify where each profile was reviewed. The one-shot action profiles with `measured: false` (EOS and Junos `inline-power`, IOS and IOS XE `poe-cycle` and IOS `port-bounce`) and their recorded refusals or confirmed actions are listed in [verified support](verified-support.md#admin-profiles-awaiting-live-verification). Eligible FortiOS profiles can also be exercised on [explicitly configured lab devices](#measure-a-fortios-profile-in-the-lab) to record evidence.
@@ -255,7 +255,7 @@ Until this configuration is saved, the MCP Admin tools return `admin_not_configu
 
 Configuration alone does not authorize changes. First verify the configured device host-key fingerprint through a trusted device console, the write/check account permissions and successful trusted-HTTPS notification delivery. Subscribe to the private notification topic before testing.
 
-Enrollment performs a real temporary device change and deliberately lets the on-device safeguard return it; the exceptions are FortiADC and Ruckus Unleashed, which have no on-device safeguard and return the probe by compensation in the same run (see [FortiADC pool member](#fortiadc-pool-member) and [Ruckus Unleashed](#ruckus-unleashed-wlan-and-dhcp-relay)). Reserve a genuinely unused subnet for the FortiOS probe; the documentation subnet below is only an example and must be reviewed for the target. Enrollment can take the full safeguard interval and verification time. Keep this operator command running until it reports a final outcome.
+Enrollment with a timed rollback probe performs a real temporary device change and lets the on-device safeguard return it. FortiADC and Ruckus Unleashed return the probe by compensation in the same run (see [FortiADC pool member](#fortiadc-pool-member) and [Ruckus Unleashed](#ruckus-unleashed-wlan-and-dhcp-relay)). Linux runs its safeguard self-test with an empty change. ZoneFlex standalone records the AP identity and built-in account without writing. Reserve a genuinely unused subnet for the FortiOS probe; the documentation subnet below is only an example and must be reviewed for the target. Enrollment can take the full safeguard interval and verification time. Keep this operator command running until it reports a final outcome.
 
 ~~~sh
 docker compose stop
@@ -362,7 +362,7 @@ docker compose run --rm netops admin --help
 docker compose up -d --wait
 ~~~
 
-Admin write and independent check accounts must differ (see the [device account model](account-model.md); the measured access profiles are in [Accounts and least privilege](../components/netops-helper/docs/read-only-accounts.md)). The check account verifies device identity and readback independently. FortiOS expects the enrolled administrator inventory, with a separate visibility rule for devices that opt into [administrator trusted hosts](#fortios-administrator-trusted-hosts). ExtremeXOS also needs exact `firmware` and the explicit create/configure account fingerprint; implicit accounts are not proven.
+Admin normally uses separate write and check accounts. Ruckus Unleashed and ZoneFlex standalone allow reuse in an independent readback session. See the [device account model](account-model.md) and [measured account profiles](../components/netops-helper/docs/read-only-accounts.md). The check account verifies device identity and readback independently. FortiOS expects the enrolled administrator inventory, with a separate visibility rule for devices that opt into [administrator trusted hosts](#fortios-administrator-trusted-hosts). ExtremeXOS also needs exact `firmware` and the explicit create/configure account fingerprint; implicit accounts are not proven.
 
 ## Blocked device or undelivered notification
 
@@ -511,7 +511,7 @@ For a delete or its undo, live planning reads whether the VDOM allows manual UUI
 
 ## FortiOS operations added in 1.0.12
 
-The enabled operations use the MCP tools `admin_preview` and `admin_apply` (operator undo: `admin undo`, preview: `admin_undo_preview`) unless stated otherwise. Each table lists its tested FortiOS builds; a build outside that list is not refused and shows no warning: the plan carries `firmware_support` with status `untested`, while every other check stays. The one technical limit is the safeguard: from FortiOS 8.0.1 Admin returns a change through the [webhook safeguard](#webhook-safeguard-on-fortios-801-and-later), which needs a REST inverse. `system interface`, `router static`, `switch-controller managed-switch/ports` and profile batches have no webhook inverse and are refused on 8.0.1 and later before any write (`safeguard_no_rest_inverse` or `action_unsupported`). "Measured" below means a live run on a lab FortiGate-60F with FortiOS 7.6.8 build3744 (November 2026), compared with an independent CLI read of the check account; everything else is covered by automated tests only. For addresses, address groups, DHCP reservations, DNS entries, and policy move and staged creation, the live run sent the planned commands and inverses separately. Admin apply with undo ran for the creation and disablement of one A record, the creation and the deletion of a disabled policy, and all three steps of one batch of an address, a group and a policy; in a separate development run the device refused the policy step, and after the session closed the timed safeguard restored the changes made before the refusal. The other Admin apply and unattended safeguard-expiry scenarios of these tables are covered by automated tests only. The lease release and the other sections ran through Admin.
+The enabled operations use the MCP tools `admin_preview` and `admin_apply` (operator undo: `admin undo`, preview: `admin_undo_preview`) unless stated otherwise. Each table lists its tested FortiOS builds; a build outside that list can proceed through the same checks. The plan reports `firmware_support.status: untested` when the firmware is outside the profile's tested versions. A live result adds `firmware_untested` when the observed identity is outside Core's verified firmware list for the platform. The one technical limit is the safeguard: from FortiOS 8.0.1 Admin returns a change through the [webhook safeguard](#webhook-safeguard-on-fortios-801-and-later), which needs a REST inverse. `system interface`, `router static`, `switch-controller managed-switch/ports` and profile batches have no webhook inverse and are refused on 8.0.1 and later before any write (`safeguard_no_rest_inverse` or `action_unsupported`). "Measured" below means a live run on a lab FortiGate-60F with FortiOS 7.6.8 build3744 (November 2026), compared with an independent CLI read of the check account; everything else is covered by automated tests only. For addresses, address groups, DHCP reservations, DNS entries, and policy move and staged creation, the live run sent the planned commands and inverses separately. Admin apply with undo ran for the creation and disablement of one A record, the creation and the deletion of a disabled policy, and all three steps of one batch of an address, a group and a policy; in a separate development run the device refused the policy step, and after the session closed the timed safeguard restored the changes made before the refusal. The other Admin apply and unattended safeguard-expiry scenarios of these tables are covered by automated tests only. The lease release and the other sections ran through Admin.
 
 Tables that change the network path are off unless the device lists them in `opt_in`: `firewall policy`, `system interface`, `router static`, `vpn ipsec phase2-interface`, `ipsec-tunnel`, `firewall vip`, `firewall ippool` (and `firewall service custom`). `firewall policy`, `system interface` and `router static` need a non-empty `protected["system interface"]`; the IPsec and NAT tables accept `protected["system interface"]` or `protected["interface"]`. Re-enroll after changing `opt_in`.
 
@@ -1159,7 +1159,7 @@ paired operation with a new request ID if another approved change is needed.
 
 ## ExtremeXOS operations added in 1.0.12
 
-These tables use MCP `admin_preview`/`admin_apply` and operator `admin undo` like the port tables above. The tested firmware is EXOS-VM 33.6.1.14 (GNS3) and, where named, 33.7.1.6 (X440-G2-12p-10G4 with 33.7.1.6-patch1-11); another firmware is not refused and shows no warning (`firmware_support` status `untested`). "Measured" means a live run through Admin compared with an independent CLI read in November 2026; everything else is covered by automated tests only. Every change runs behind the timed UPM safeguard, and Admin saves the configuration after a confirmed change, unless stated otherwise (a [management service](#management-services) change stays in the running configuration). Apply requires `expected_plan_sha256` for the ACL, management service, link and DHCP tables, OSPF/BGP and every request with `endpoint_impact` (`plan_changed` otherwise); a standalone save without it is refused with `exos_save_preview_required`, a clear with `clear_preview_required`. Flow and undo are as for [FortiOS](#fortios-operations-added-in-1012); a save, a clear and a bounce have no undo.
+These tables use MCP `admin_preview`/`admin_apply` and operator `admin undo` like the port tables above. The tested firmware is EXOS-VM 33.6.1.14 (GNS3) and, where named, 33.7.1.6 (X440-G2-12p-10G4 with 33.7.1.6-patch1-11); other builds can proceed. The plan reports `firmware_support.status: untested` when the firmware is outside the profile's tested versions. A live result adds `firmware_untested` when the observed identity is outside Core's verified firmware list for the platform. "Measured" means a live run through Admin compared with an independent CLI read in November 2026; everything else is covered by automated tests only. Every change runs behind the timed UPM safeguard, and Admin saves the configuration after a confirmed change, unless stated otherwise (a [management service](#management-services) change stays in the running configuration). Apply requires `expected_plan_sha256` for the ACL, management service, link and DHCP tables, OSPF/BGP and every request with `endpoint_impact` (`plan_changed` otherwise); a standalone save without it is refused with `exos_save_preview_required`, a clear with `clear_preview_required`. Flow and undo are as for [FortiOS](#fortios-operations-added-in-1012); a save, a clear and a bounce have no undo.
 
 | Operations | Write account | Check account |
 |---|---|---|
@@ -1494,7 +1494,32 @@ Slots are Admin vault entries of kind `api-token`. The two SNMP slots hold separ
 
 For identity changes, the timed session protects the original configuration while Admin verifies the writer and check accounts on new pinned SSH connections. An AAA change to a remote group also requires the switch to identify that group as the authentication method for each fresh Admin SSH session. Local fallback during verification triggers a return. Admin verifies the two enrolled accounts. The operator verifies their own account and keeps the out-of-band console available for recovery. A password change also tests a new login of the changed account. A primary-key change checks the stored public key against its slot. After confirmation, restore an earlier password or key via a new preview using its original vault slot. For SNMPv3, use a separately previewed update with the previous group and slots, or delete an unreferenced user created in error. [Arista EOS system administration](https://www.arista.com/en/um-eos/eos-administering-the-switch)
 
-During 1.0.16, an EOS enrollment and baseline from 1.0.15 remain usable when the enrolled accounts, AAA settings and inventory still match. The first write admits the existing role definitions to the baseline. Later out-of-band changes to role names or rules invalidate the baseline. This exception is temporary. Run `admin enroll` before the next Admin change when upgrading past 1.0.16 if the device still uses a 1.0.15 enrollment.
+#### Recover an EOS enrollment issued by 1.0.15
+
+On upgrade to 1.0.17, re-enroll any EOS device still using an enrollment issued by 1.0.15 before its next Admin change. This also applies when upgrading from 1.0.16. Until then, `admin doctor` reports the device as not ready and Admin refuses each write with `enrollment_required`. A write in 1.0.16 could add the current role definitions and account inventory to the baseline while keeping the enrollment issued by 1.0.15. Such a baseline contains the `eos_legacy_profiles` field.
+
+When the live accounts, AAA settings and roles match that baseline, `admin enroll` does not block the device. After the verified self-test, Admin removes `eos_legacy_profiles` and sets `enrolled_accounts` in the stored account inventory to the current account digest. The other baseline fields stay unchanged. Admin then stores the new enrollment. If enrollment stops before that, the device stays without a valid enrollment; run `admin enroll` again.
+
+Verify the configured account inventory, live accounts, AAA settings and role definitions on the device. Choose an unused interface for the enrollment probe. With the instance stopped, run these commands, using your device name and probe interface:
+
+~~~sh
+docker compose stop
+docker compose run --rm netops admin enroll --device switch-a --probe Ethernet10
+~~~
+
+If the live accounts, AAA settings or roles differ from the stored baseline at preflight, `admin enroll` refuses before writing to the switch and leaves the previous certificate in place. If the check against the migrated baseline fails while completing the verified and reverted self-test, `admin enroll` returns `rejected` with `the administrator accounts changed since the last operation`. By that point Admin has removed the previous certificate, and it issues no replacement. In both cases Admin leaves the stored baseline in place and blocks the device with the reason `administrator table`. Investigate the discrepancy. Once you have verified and accepted the live state, clear the block and the stored baseline with `admin unblock`, then retry enrollment. The new enrollment stores a baseline of the live accounts:
+
+~~~sh
+docker compose run --rm netops admin unblock --device switch-a --reason 'Verified EOS accounts, AAA settings and roles'
+docker compose run --rm netops admin enroll --device switch-a --probe Ethernet10
+~~~
+
+After enrollment reports `"enrollment": "valid"`, verify `"ready": true` with doctor, restart the instance and take a fresh preview before applying a change.
+
+~~~sh
+docker compose run --rm netops admin doctor --device switch-a
+docker compose up -d --wait
+~~~
 
 ### EOS restore, boot image and model qualification
 
@@ -2389,7 +2414,7 @@ On vJunos-switch 26.2R1.7 without a BGP license, a commit answers `warning: requ
 
 ## FortiADC pool member
 
-On FortiADC, Admin supports real servers, real-server pool members and virtual-server status. These changes use MCP `admin_preview`, `admin_apply` (with `expected_plan_sha256`), `admin_undo_preview`, `admin_doctor` and `admin_status`, and the operator commands `preview`, `apply`, `undo`, `enroll`, `doctor`, `status` and `recover`. Each change is planned from a fresh snapshot, needs a valid enrollment, is read back by the separate check account and is recorded in the journal and the Admin operation log with its `request_id`. The profiles list FortiADC-KVM 7.6.7 build0676 as their tested build; since 1.0.12 another build is not refused (`firmware_support` status `untested`; from 1.0.14 without a warning), and an HA primary is accepted ([HA pair](#ha-pair)).
+On FortiADC, Admin supports real servers, real-server pool members and virtual-server status. These changes use MCP `admin_preview`, `admin_apply` (with `expected_plan_sha256`), `admin_undo_preview`, `admin_doctor` and `admin_status`, and the operator commands `preview`, `apply`, `undo`, `enroll`, `doctor`, `status` and `recover`. Each change is planned from a fresh snapshot, needs a valid enrollment, is read back by the separate check account and is recorded in the journal and the Admin operation log with its `request_id`. The profiles list FortiADC-KVM 7.6.7 build0676 as their tested build; another build can proceed with `firmware_support` status `untested` and, from 1.0.17, an advisory `firmware_untested` warning in live results, and an HA primary is accepted ([HA pair](#ha-pair)).
 
 The table `load-balance pool/pool_member` uses the key `POOL:MEMBER`, the pool name and the number of the pool member entry, for example `example-pool:2`. The real server is selected at creation. An update can change `status` (`enable`, `disable` or `maintain`), `pool-member-service-port` (default 80), `pool-member-cookie` and `pool-member-weight` (default 1). The device spells the last three with underscores (`pool_member_service_port`, ...); Admin translates them. A member created without a cookie gets the cookie `rsN` from the device (N is the member number, measured on 7.6.7 build0676); Admin treats `rsN` on member N as that default, so do not send it explicitly.
 
@@ -2419,7 +2444,7 @@ The write login must be a FortiADC system administrator (`is-system-admin yes`),
 
 ## FortiADC operations added in 1.0.12
 
-The tested build of every FortiADC table and operation below is FortiADC-KVM 7.6.7 build0676; another build is not refused and shows no warning (`firmware_support` status `untested`). "Measured" means a live run through Admin on a lab FortiADC-KVM 7.6.7 build0676 (standalone) in November 2026, compared with an independent CLI read; everything else is covered by automated tests only. The return of an unverified change is the [compensation in the same run](#fortiadc-pool-member), not a device timer. Flow and undo are as for [FortiOS](#fortios-operations-added-in-1012); a clear and a certificate import have no undo.
+The tested build of every FortiADC table and operation below is FortiADC-KVM 7.6.7 build0676; other builds can proceed and report `firmware_support` status `untested` with an advisory `firmware_untested` warning in live results. "Measured" means a live run through Admin on a lab FortiADC-KVM 7.6.7 build0676 (standalone) in November 2026, compared with an independent CLI read; everything else is covered by automated tests only. The return of an unverified change is the [compensation in the same run](#fortiadc-pool-member), not a device timer. Flow and undo are as for [FortiOS](#fortios-operations-added-in-1012); a clear and a certificate import have no undo.
 
 | Operations | Write account | Check account |
 |---|---|---|
@@ -2644,7 +2669,7 @@ Set the top-level `config.mcp_undo` boolean to `true` to enable `admin_undo`, `a
 
 **Profile batch.** On NX-OS, EOS, Junos, IOS, IOS XE and FortiOS, `table` `batch` with `op` `update`, `key` `batch` and `changes` as a list of 2–32 steps (each an object with `table`, `op`, `key`, `changes` and optional `endpoint_impact`; `reason`, `user_request` and `request_id` are shared) is planned as one preview with one `plan_sha256`, applied under one safeguard and undone as one operation. Apply needs `expected_plan_sha256`. The steps are written one by one; when a step fails, Admin returns the steps already written and verifies the return, and when that return is not verified the safeguard settles the operation, which can end `unknown`. Junos puts all steps into one candidate and commits and verifies it as a whole. A FortiOS batch needs the CLI-script safeguard (not the webhook safeguard of 8.0.1 and later) and holds only address objects and at most one firewall policy. The response lists each step and its result (`operations`). The platform sections name the tables a batch refuses.
 
-**Firmware outside the tested versions.** Since 1.0.12 a firmware that is not among the tested versions of a profile is not refused; an untested firmware alone does not gate the profile. Profile plans report `firmware_support` (in preview, apply and status; a request refused before planning has none), and doctor reports it per table for the firmware of its result (see `admin_doctor` above), with `status` `untested`, `device_version`, `tested_versions` and `message`. From 1.0.14 this is internal status only: `message` is `null` for an untested firmware and for an operation without a live measurement (1.0.12 and 1.0.13 put a sentence there), preview `prechecks`, doctor `operations` and notifications carry no warning, and a profile without a live measurement is not refused either. Plans and records stored by 1.0.13 keep their message and are read back unchanged. An untested status is part of `plan_sha256`, so a plan approved on a tested firmware does not approve the same change after a firmware change. A firmware that cannot be read is `unknown` and keeps its technical refusal; technical limits keep their own reason codes. The firmware strings named in the platform sections are the tested versions, not a gate.
+**Firmware outside the tested versions.** Since 1.0.12 a firmware that is not among the tested versions of a profile is not refused; an untested firmware alone does not gate the profile. Profile plans report `firmware_support` (in preview, apply and status; a request refused before planning has none), and doctor reports it per table for the firmware of its result (see `admin_doctor` above), with `status` `untested`, `device_version`, `tested_versions` and `message`. From 1.0.14 `message` is `null` for an untested firmware and for an operation without a live measurement (1.0.12 and 1.0.13 put a sentence there), preview `prechecks`, doctor `operations` and notifications carry no warning, and a profile without a live measurement is not refused either. From 1.0.17 live results include the applicable [advisory firmware warnings](compatibility-boundaries.md#firmware-support-warnings) outside the plan. Plans and records stored by 1.0.13 keep their message and are read back unchanged. An untested status is part of `plan_sha256`, so a plan approved on a tested firmware does not approve the same change after a firmware change. A firmware that cannot be read is `unknown` and keeps its technical refusal; technical limits keep their own reason codes. The firmware strings named in the platform sections are the tested versions, not a gate.
 
 **Operations that need the approved preview.** Every apply needs `expected_plan_sha256` (operator command `--expect-plan-sha256`): every profile change on every platform and table, a profile batch, a port bounce or PoE cycle, an operational clear, a standalone save and a schema transaction (`admin_schema_apply`). Undo follows its own preview approval. Fabric Engine requires the approved undo hash on both MCP and the operator CLI, including for paired operations. The enrollment self-test manages its own probe. Without the hash the request is refused before the device is contacted with `plan_changed`, except where an operation keeps its specific code: `clear_preview_required` (a clear), `eos_save_preview_required`, `nxos_save_preview_required`, `ios_save_preview_required` (IOS and IOS XE) and `exos_save_preview_required` (a standalone save), `fortios_policy_preview_required`, `fortios_nat_preview_required`, `fortios_ipsec_preview_required`, `fortiadc_certificate_preview_required` and `cisco_port_preview_required` (Cisco port and VLAN settings). The flow: `admin_preview` returns `plan_sha256`; after the person approved the plan, call `admin_apply` with the same arguments and that hash as `expected_plan_sha256`. A standalone save accepts only the hash of the latest matching preview Admin issued for the device (at most 600 s old, presented once). To return a confirmed change, `admin_undo_preview` (`change_id`, `reason`) returns the `plan_sha256` of the undo; with `mcp_undo` enabled pass it to `admin_undo` as `expected_plan_sha256`, otherwise run the operator command `admin undo`.
 
@@ -2970,6 +2995,26 @@ Admin refusal responses include `reason_codes` alongside the existing text. `rea
 | `fabric_engine_interrupted_before_write` | Recovery verified that the interrupted Fabric Engine operation ended before writing configuration. Review the record and obtain a fresh preview before retrying. |
 | `fabric_engine_recovery_required`, `fabric_engine_session_lost` | An unresolved Fabric Engine change or save remains, or the writer session was lost. Keep the device reserved and use `admin recover` to verify its state before another write. |
 | `fabric_engine_vlan_members_unverified` | The Fabric Engine restore cannot establish that the VLAN has no members. Verify the membership with the check account before requesting the restore again. |
+| `zoneflex_change_forbidden` | The ZoneFlex request names a setting Admin never writes on ZoneFlex: the management IP address or VLAN, SSH, remote management, the administrator account (`set login`), the country code, a factory reset, firmware or a reboot. Preview refuses it before contacting the AP. |
+| `zoneflex_family_unsupported` | The ZoneFlex request names the generic interface family. Use the client WLAN access VLAN table for supported interface updates. Preview refuses it before contacting the AP. |
+| `zoneflex_table_unsupported` | The request names no ZoneFlex family or operation that Admin supports. See the ZoneFlex standalone table for supported updates. |
+| `zoneflex_value_invalid` | The ZoneFlex value is outside the accepted form, for example a device name with a space, quote or more than 32 characters. |
+| `zoneflex_inverse_unrenderable` | The current ZoneFlex value cannot be written back exactly, so the change would have no exact inverse. Admin does not change it. |
+| `zoneflex_no_change` | The ZoneFlex setting already has the requested value. |
+| `zoneflex_command_too_long` | A ZoneFlex write or its inverse would be longer than the 1024 characters that the ZoneFlex session sends. Preview refuses it, so a return never needs a command the session cannot send. |
+| `zoneflex_wlan_not_client` | The AP does not list the target as a client WLAN. |
+| `zoneflex_channel_unavailable` | The AP does not list the requested or original manual channel as available. |
+| `zoneflex_identity_unverified`, `zoneflex_write_account` | Admin could not read the AP model, version and serial number, or the session did not use the built-in `super` account required for ZoneFlex writes. |
+| `zoneflex_identity_mismatch` | A ZoneFlex write or check session did not reach the AP of the plan: the inventory pin differs from the pin of the plan, or the AP announced another model or serial number. Admin wrote nothing on that AP. Before the first write the change is refused; after a write the change is returned through the AP of the plan, or, when the return or recover meets another AP, the device is blocked. Check the inventory entry and the AP, return the change by hand if needed and unblock the device. |
+| `zoneflex_journal_mismatch` | `admin recover` found a ZoneFlex journal whose steps, values, identity or plan hash differ from the stored approved plan. Admin wrote nothing and blocks the device. Read the AP, restore the intended value manually and unblock it. |
+| `zoneflex_read_unavailable` | Admin could not open the pinned ZoneFlex session or read a complete value before the write. Nothing was written. |
+| `zoneflex_foreign_change` | The ZoneFlex value differs from the approved value before the write, or before an undo. Admin wrote nothing. Run a new preview. |
+| `zoneflex_write_refused`, `zoneflex_write_unconfirmed`, `zoneflex_write_unanswered` | The AP refused the write, answered it without the expected confirmation, or the answer was lost. Admin read the actual value and returned the change. |
+| `zoneflex_verify_failed`, `zoneflex_verify_unavailable` | The readback in the same session or in a new session did not show the new value, or could not be completed. Admin returned the change. |
+| `zoneflex_confirmation_timeout` | Admin did not verify the change in a new session within `safeguard_seconds` from the first write. Admin returned the change. |
+| `zoneflex_interrupted`, `zoneflex_interrupted_before_write` | The Admin process stopped during a ZoneFlex change. `admin recover` read the journal and the actual value and either returned the change or confirmed that nothing was written. |
+| `zoneflex_foreign_state`, `zoneflex_inverse_refused`, `zoneflex_return_unverified` | During a return Admin found a value it did not write, the AP refused the inverse, or the return could not be verified. Admin writes nothing more and blocks the device. Read the AP, restore the intended value manually and unblock it. |
+| `zoneflex_recovery_required` | The ZoneFlex return did not finish because the session was lost or the AP answered the inverse without a confirmation in two sessions. The operation stays running. Run `admin recover` when the AP is reachable again. When `admin recover` finds the stored plan itself unusable (its hash, AP identity or commands do not check), it writes nothing and blocks the device with this code; read the AP, restore the intended value manually and unblock it. |
 | `plan_commands` | The plan exceeds the configured command limit. Reduce the scope of the request and preview it again. |
 | `protected_device`, `protected_object` | The request targets a protected device or resource, or Admin cannot establish a full restore's impact on protected objects. Review the protection and choose an eligible operation. |
 | `fortiadc_audit_unreadable` | The FortiADC configuration export for the auditor rules could not be read completely (an error answer, a cut-off or malformed export, a limit, or a lost session of the write account); preview, apply and doctor refuse with it before any write. After a write Admin returns the change through its compensation, or, when the session of the write account is lost, leaves it to `admin recover`. Check the device, the write account and its load. |
@@ -3170,3 +3215,179 @@ when the profile finishes, including after a command refusal. It retries
 adjacency readback for up to 40 seconds while the reset timer has enough time remaining.
 A failed re-enable leaves the transaction in recovery and triggers the
 configured notification.
+
+## Ruckus ZoneFlex standalone
+
+Use `platform: "ruckus_zoneflex"` for a ZoneFlex AP with standalone (Solo) firmware, the pinned SSH host key
+(`host_key_fingerprint` and `host_key`) and a vault password credential of the built-in `super` account. The AP has
+one CLI account, so `check_credential` may name the write credential; the check reads use a new, independent
+session. With the instance stopped, run
+`docker compose run --rm netops admin enroll --device zoneflex-ap --zoneflex` with the enrolled device alias.
+For direct engine invocation, use `python3 -m netops_admin enroll --config FILE --device NAME --zoneflex`.
+Enrollment reads the AP identity (model, version, serial number) and records the `super` account as evidence.
+An AP whose login banner names no serial number is refused (`zoneflex_identity_unverified`). Enrollment writes
+nothing on the AP and reads no account list. `admin doctor` checks the
+identity, the account, an independent check session and the enrollment.
+
+Use `op: "update"` with one of these tables.
+
+| Table | Key | Attributes |
+| --- | --- | --- |
+| `device-name` | `device-name` | `device-name` takes 1 to 32 ASCII letters, digits, dots, underscores or hyphens and starts with a letter or digit. |
+| `wlan` | Client WLAN `wlan0`–`wlan15` listed by the AP | `ssid` takes 1 to 32 ASCII letters, digits, dots, underscores or hyphens. `state` takes `up` or `down`. |
+| `wlan-vlan` | Client WLAN `wlan0`–`wlan15` listed by the AP | `vlan` takes 1–4094. The AP must report the WLAN as WAN access with one untagged VLAN. |
+| `radio` | `wifi0` or `wifi1` | `channel` takes `auto` or a channel the AP reports as available. `txpower` takes `max`, `half`, `quarter`, `eighth`, `min` or a dB offset from 0 to −24. |
+| `syslog` | `syslog` | `ip` takes an IPv4 address. Use `0.0.0.0` to clear the destination; the AP then shows `<not specified>`, which the preview predicts. `port` takes 1–65535. |
+| `snmp` | `snmp` | `contact` and `location` take a single word of up to 255 ASCII letters, digits or `._:/@+-`. Admin reads only these fields from the response. |
+
+Admin requires `endpoint_impact` matching the key for an active client WLAN, a radio change or clearing the
+syslog destination. This also applies when previewing and applying undo. Radio verification polls while the AP
+changes channels or power. When a radio write was not confirmed and the radio still shows the value before after
+the polling, Admin writes the inverse anyway and verifies it, so a late transition of the radio cannot remain behind
+a reported return. Undo restores the previous configured mode, including `auto` or `max`. A value that
+cannot be written back exactly is refused before a write.
+
+Admin reads the syslog destination `<not specified>` and a literal `0.0.0.0` as two different values. Both are
+written back with `set syslog ip 0.0.0.0`. A return to `<not specified>` is verified only when the AP shows
+`<not specified>`, and a return to a literal `0.0.0.0` only when it shows `0.0.0.0`; otherwise the return is not verified
+(`zoneflex_return_unverified`). A request for `0.0.0.0` on an AP that shows either form is `zoneflex_no_change`.
+
+Admin excludes recovery and service WLANs and refuses management IP and VLAN, SSH, remote management, administrator
+account, country code, factory reset, firmware and reboot changes. Re-enroll the AP after its ZoneFlex profile files change.
+
+The preview shows the AP identity (model, version, serial number) and the pinned `host_key_fingerprint`, the target
+objects, the values before and after, the exact commands and their inverses. Its `plan_sha256` approves all of them,
+and apply requires it. The AP quotes the device name, and Admin takes the quoted text exactly. An unquoted name
+with whitespace at its start or end, a CR, a tab or a second line is ambiguous: the answer does not show whether the
+whitespace belongs to the value, so Admin refuses the preview or the write with `zoneflex_read_unavailable` instead
+of planning a return to another value. A value of another family is taken without trimming it; a value outside the
+form of its attribute (for example with whitespace) is refused with `zoneflex_inverse_unrenderable`. Apply holds the journal lock of the device
+and the host-key lock of the AP. Before the first write it stores the values before and the journal of the steps. It
+then reads the value again and writes each step alone; a family with two changed attributes (for example `ssid`
+and `state`, `channel` and `txpower`, `ip` and `port`, `contact` and `location`) has two steps. Every write and check session (apply, undo and recover)
+first proves that it reached the AP of the plan: the session uses the pinned host key of the plan, and the model and
+serial number that the AP announces at login equal those of the plan. Another AP gets no read and no write
+(`zoneflex_identity_mismatch`). Admin reads each step back in the same session and finally in a new session. A
+further step is written only while the window `safeguard_seconds` from the first write is open; otherwise the steps
+already written are returned (`zoneflex_confirmation_timeout`). The change is confirmed only when the new-session
+readback succeeds within that window. A refused, unanswered or unconfirmed write, a failed or incomplete readback, a lost session or a
+missed deadline makes Admin read the actual value and write the inverses in reverse order. Admin verifies the return
+in the same and in a new session. An inverse that the AP answers without `OK` is not taken as refused: Admin reads
+the value in a new session and continues the return from it; when the answer stays unconfirmed, the operation stays
+running for `admin recover`. After an interruption, `admin recover` reads the journal and the actual value before it
+acts. It takes the commands and values from the stored plan, verified by its `plan_sha256`, and only the state of each
+step from the journal; a journal that names other commands, values or another plan gets no write
+(`zoneflex_journal_mismatch`). A value that Admin did not write, an inverse that the AP refuses, or a step whose
+return was already verified and that no longer has its value before (for example a name set again by hand) is
+reported as an incident and blocks the device. Admin does not overwrite such a value. Undo uses the same steps in reverse and the same checks. It
+is refused when the value no longer matches the change.
+
+The AP has no timed return, no configuration save and no configuration backup or restore. The compensating return
+runs only while Admin runs and can reach the AP. If Admin stops or loses the management path before it can confirm or undo a write, the AP keeps the new value.
+Use `admin recover` to finish the pending rollback once access is restored. If a change cuts the management path, Admin
+cannot send the inverse over that path. Plan for local access to the AP before a change.
+
+**Measurement state of ZoneFlex Admin.** The six profiles (`device-name`, `wlan`, `wlan-vlan`, `radio`, `syslog`,
+`snmp`) were measured live with preview, apply and undo on a ZoneFlex 7055 with Solo 104.0.0.0.1347 on
+2026-12-04 using a development build of NetOps 1.0.17. They have
+`measured: true` and `firmware_support` of their plans is `tested` for that firmware. The measurement confirmed that a
+`set` takes effect at once and is answered by its echo, `OK` and the prompt, that a refused `set` answers
+`parameter error` (Admin treats it as a refusal), that a device name survives a reboot without a save, and that each
+inverse restores the value before exactly. The firmware accepted names of 33 characters; the limit of 32 characters
+in Admin is conservative. An unquoted name with a space keeps only its first word on the AP, so Admin accepts no
+space in a name. The serial number used for the identity of each session comes from the login banner, as measured;
+an AP whose banner names no serial number is refused. Other firmware versions are `untested`. The preview describes
+only the compensating return that Admin runs; this section records its limits.
+## Linux
+
+Linux Admin uses a persistent on-host safeguard. Ubuntu supports netplan with systemd-networkd, systemd-timesyncd,
+rsyslog, local users, SSH keys and the owned nftables table. The IPv4 address, VLAN and static route profiles
+also support native systemd-networkd on Debian, ifupdown2 on Proxmox VE and owned NetworkManager VLAN keyfiles on
+Fedora and RHEL-like systems (NetworkManager 1.48 or later). [Admin for Linux](admin-linux.md) describes the operation and enrollment requirements.
+On Ubuntu 26.04.1 the live measurement covered the IPv4 address, VLAN and static route profiles, NTP server, syslog
+host, local user creation, SSH key and the `inet netops` firewall rule. The update of a local user has offline coverage
+only, although its Ubuntu family reports `tested`. The network profiles were also measured live with native
+systemd-networkd on Debian 13.7; the IPv4 address safeguard (no confirmation, SIGKILL, restart) was measured live only
+for `ip-address`. ifupdown2 and NetworkManager are verified offline only and report `untested`. The
+[detailed evidence](admin-linux.md#admin-for-linux) lists each operation. A Linux host has no firmware
+version, so Linux results carry no [firmware warning](compatibility-boundaries.md#firmware-support-warnings); the
+OS release appears in `firmware_support` and in the top-level `firmware` field of enrollment and remote doctor.
+
+| Reason code | Meaning |
+|---|---|
+| `linux_preview_required` | A Linux apply or undo was sent without the plan_sha256 of the approved preview. |
+| `linux_request_invalid` | The table, operation, key or changes do not match a Linux profile. |
+| `linux_family_unsupported` | The operation needs a supported OS and network family or an active service matching its profile; also an rsyslog service that does not start `rsyslogd` itself (its configuration file cannot be named). |
+| `linux_mixed_ownership` | Admin could not prove exclusive ownership of the interface by the selected manager, or another netplan file also defines the NetOps VLAN to remove. |
+| `linux_interface_not_netplan` | netplan does not define the interface, or defines it with a type other than ethernet, VLAN, bridge or bond. |
+| `linux_interface_unknown` | The interface does not exist. |
+| `linux_management_unknown` | The SSH session addresses or the route to the management client cannot be read. |
+| `linux_management_interface` | The change touches the interface that carries the write or check SSH session, including a route through it. |
+| `linux_definition_shared` | The netplan definition of the interface configures more interfaces (`match`, `set-name`), also when it started to do so after a NetOps route was created; the reason names the ID and its interfaces. |
+| `linux_management_path` | The address or route would cover or take over the path to a management client. |
+| `linux_default_route` | Admin never changes the default route. |
+| `linux_gateway_unreachable` | The gateway of a new route is not in a connected subnet of its interface. |
+| `linux_protected` | The inventory protects the interface or key. |
+| `linux_object_exists` | The address, VLAN, route, NTP server or syslog host already exists. |
+| `linux_not_owned` | The object to remove was not created by Admin (it is not in the NetOps drop-in). |
+| `linux_vlan_in_use` | The VLAN to remove still has addresses or routes. |
+| `linux_no_change` | The request leaves the drop-in unchanged. |
+| `linux_dropin_foreign` | The NetOps drop-in holds content Admin would not write (edited outside Admin). |
+| `linux_dropin_changed` | The NetOps drop-in differs from the state the journal recorded for the last Linux change. |
+| `linux_object_changed` | The host no longer shows the state the change to undo left. |
+| `linux_netplan_invalid`, `linux_rsyslog_invalid` | The configuration with the new drop-in (or without it, for a removal) failed `netplan generate` in a private root, or the new drop-in failed `rsyslogd -N1`; nothing was written. Netplan reports its exit status and the file and line when available. Rsyslog reports its exit status and any recognized error numbers. Raw validator output is withheld. |
+| `linux_netplan_pending` | The netplan files have changes that are not applied (`netplan status --diff`, or generated networkd files that differ from the running ones, such as an MTU); a global `netplan apply` would activate them with the change. |
+| `linux_networkd_pending` | A systemd-networkd `.network` or `.netdev` file or drop-in changed after networkd last loaded its files, or a file networkd uses for a link is gone; a global `networkctl reload` would activate that with the change. Load (`networkctl reload`) or revert it first. |
+| `linux_guard_pending` | Another `netops-guard-*` safeguard or its saved state is present on the host. |
+| `linux_guard_unverified` | The safeguard could not be staged or read back before the change. Admin stops before applying the requested change and attempts to remove the safeguard. Check for leftovers with remote `admin doctor`. |
+| `linux_guard_expired`, `linux_guard_busy` | The write step found the safeguard no longer armed in this boot with the confirmation margin left, or could not take its lock. Admin stops before applying the requested change and attempts to remove the safeguard. Check for leftovers with remote `admin doctor`. |
+| `linux_write_failed`, `linux_reload_failed`, `linux_verification_failed` | The write, the reload or the check-account verification failed and the safeguard ran at once. |
+| `linux_confirm_late` | Too little time was left to confirm; the safeguard was left to expire. |
+| `linux_guard_fired` | The safeguard ran before the confirmation took its lock; the outcome is the safeguard's return. |
+| `linux_confirm_unverified` | The confirmation ran but its removal of the safeguard or the state after it was not proven. |
+| `linux_revert_failed` | The safeguard reported a failed restore. |
+| `linux_recovery_unverified` | The return of the state before the change was not proven. |
+| `linux_recovery_required` | An interrupted Linux change waits for `admin recover`. |
+| `linux_interrupted_before_write` | Admin stopped before the drop-in was written; recovery removed the safeguard. |
+| `linux_session_lost` | The SSH session was lost after the change started; Admin waits for the safeguard and proves the return, or `admin recover` decides it. |
+| `linux_read_failed`, `linux_read_incomplete`, `linux_read_timeout`, `linux_read_unavailable`, `linux_check_read_failed` | A read failed, was incomplete, timed out or the host was unreachable; the check account could not read the drop-in. |
+| `linux_root_login`, `linux_write_account_rights`, `linux_check_account_rights`, `linux_check_account_privileged` | Enrollment refused the accounts: a root login, a write account without passwordless sudo, the same account twice, or a check account whose `sudo -l` lists commands outside the read-only allowlist for the family, that is in a group granting root (`sudo`, `admin`, `wheel`, `docker`, `lxd`, …), that may write a directory or file Admin manages (also through an ACL) or that cannot read the drop-in. |
+| `linux_self_test_failed` | The enrollment safeguard did not expire and restore by itself. |
+| `linux_ifupdown_source` | Admin could not prove that ifupdown2 reads its own file through exactly one include. |
+| `linux_ifupdown_invalid` | The candidate ifupdown2 drop-in did not parse in isolation. |
+| `linux_pve_protection` | Proxmox has pending changes, an unresolved cluster or bridge dependency, or a foreign hook on a target. |
+| `linux_address_in_use` | Removing a primary IPv4 address could remove secondary addresses on the same interface. |
+
+The network profiles also handle Debian 13.7 with native systemd-networkd and Proxmox VE 9 (on Debian 13) with ifupdown2.
+Native ownership and the running management path must be unambiguous. Admin protects the default route and its
+interfaces, Proxmox bridges and their ports, and corosync links. On these families, those interface protections also
+use `linux_management_interface`. The expanded cases of `linux_family_unsupported` and `linux_mixed_ownership` are
+described in [Admin for Linux](admin-linux.md#native-networking-on-debian-and-proxmox).
+
+### Linux local accounts and firewall
+
+See the [Linux account and firewall profiles](admin-linux.md#local-users-ssh-keys-and-firewall) for the read-only
+account helper, the nftables boot include and the protection of the write and check SSH sessions.
+
+| Reason code | Meaning |
+|---|---|
+| `linux_account_read_failed` | The targeted passwd or read-only account helper output is unavailable, incomplete or inconsistent between accounts. |
+| `linux_account_home_exists` | The path to the new account's home already exists. |
+| `linux_account_key_unavailable` | The staged public key is missing or does not match the NetOps block, or the file needs a final newline before a block can be appended. |
+| `linux_nft_boot_unverified` | The enabled nftables service and its NetOps boot include could not be established. |
+| `linux_nft_read_failed` | The check of `inet netops` failed and did not prove the table absent. |
+| `linux_nft_foreign` | `inet netops` contains an unrecognized object or differs from the NetOps file. |
+| `linux_nft_management` | A TCP drop overlaps a source address and destination port used by Admin SSH. |
+| `linux_nft_invalid` | `nft -c -f` rejected the candidate transaction. |
+
+### NetworkManager
+
+| Reason code | Meaning |
+|---|---|
+| `linux_nm_connection_foreign` | The target has no active, journaled and owned NetworkManager VLAN profile, or its keyfile fails the ownership checks. |
+| `linux_interface_not_nm` | NetworkManager does not control the active VLAN or its intended parent. |
+| `linux_nm_invalid` | Offline nmcli validation rejected the keyfile or returned different settings. |
+| `linux_nm_address_in_use` | Removing the address would leave a NetOps static route without a connected gateway. |
+
+NetworkManager also uses `linux_mixed_ownership` when netplan definitions, active networkd or ifupdown definitions
+are present. `linux_object_changed` also covers drift in the running VLAN or its keyfile before undo.

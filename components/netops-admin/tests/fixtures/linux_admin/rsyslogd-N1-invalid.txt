@@ -1,0 +1,5 @@
+rsyslogd: version 8.2312.0, config validation run (level 1), master config /tmp/tmp.DsMieUFebq/bad.conf
+rsyslogd: omfwd: invalid protocol "xdp" [v8.2312.0 try https://www.example.com/e/2213 ]
+rsyslogd: error during parsing file /tmp/tmp.DsMieUFebq/bad.conf, on or before line 1: errors occurred in file '/tmp/tmp.DsMieUFebq/bad.conf' around line 1 [v8.2312.0 try https://www.example.com/e/2207 ]
+rsyslogd: there are no active actions configured. Inputs would run, but no output whatsoever were created. [v8.2312.0 try https://www.example.com/e/2103 ]
+rsyslogd: run failed with error -2103 (see rsyslog.h or try https://www.example.com/e/2103 to learn what that number means)

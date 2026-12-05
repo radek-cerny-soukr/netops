@@ -59,6 +59,22 @@ def test_untested_support_without_a_message_and_a_stored_message_are_valid():
     assert not hasattr(tested, "MESSAGE")
 
 
-def test_no_warning_for_untested_firmware():
-    """§54 (2026-11-28): untested firmware is neither refused nor marked with a warnings[] item."""
-    assert not hasattr(tested, "warning") and not hasattr(tested, "WARNING_CODE")
+@pytest.mark.parametrize(("platform", "version", "model", "expected"), [
+    ("cisco_ios", "15.9(3)M12", "IOSv", "tested"),
+    ("cisco_ios", "15.2(7)E", "WS-C2960", "untested"),
+    ("cisco_ios", None, None, "unknown"),
+    ("arista_eos", "4.36.1F", "cEOSLab", "tested"),
+    ("arista_eos", "4.36.1F", "DCS-7050SX3", "untested"),
+    ("arista_eos", "4.36.1F", None, "untested"),
+    ("fabric_engine", "FEGNS3.9.3.1.0.GA", "5520-24T", "tested"),
+])
+def test_device_firmware_uses_the_platform_registry(platform, version, model, expected):
+    result = tested.device_firmware(platform, version, model)
+    assert result["status"] == expected
+    assert result["device_version"] == version
+    if expected != "unknown":
+        assert result["message"] is None
+
+
+def test_platforms_without_firmware_evidence_do_not_warn():
+    assert tested.device_firmware("linux", "6.12.111") is None

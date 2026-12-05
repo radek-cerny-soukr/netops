@@ -598,7 +598,10 @@ def configure_auditor_delegation():
             os._exit(0)
         _, status = os.waitpid(child, 0)
         if status != 0:
-            raise RoleConfigurationError("Invalid or changed Auditor profile; check the pinned FortiOS or Fabric Engine inventory and vault and use a new name when changing a profile")
+            raise RoleConfigurationError(
+                "Invalid or changed Auditor profile. Check the enrolled SSH host key, inventory and vault, "
+                "and use a new name when changing a profile"
+            )
         # Publish authentication last. Prepared profile inputs are immutable and can be reused after a failure.
         publish(STATE, json.dumps(grants).encode())
         print("Auditor delegation configured.")

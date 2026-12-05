@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 import time
 
+from netops_core.firmware_warnings import firmware_context
+
 from .. import edp, engine, fortios_vdom, progress, sources
 from ..auth import PolicyScopeError, TargetAuth
 from ..history import kinds, store
@@ -346,7 +348,10 @@ def collect(plan, source, max_age, cancelled, deadline):
 
     if source == "live" and rows:
         with ThreadPoolExecutor(max_workers=model.MAX_PARALLEL, thread_name_prefix="topology") as executor:
-            futures = {executor.submit(execute, row, auth): row["target"] for row, auth in zip(rows, auths, strict=True)}
+            futures = {
+                executor.submit(firmware_context().run, execute, row, auth): row["target"]
+                for row, auth in zip(rows, auths, strict=True)
+            }
             for future in as_completed(futures):
                 finish(futures[future], future.result())
     else:

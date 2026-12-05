@@ -16,9 +16,10 @@ import pytest
 
 from fake_exos import FakeExos
 from test_execute_exos import make_runtime
-from netops_admin import audit_gate, enrollment
+from netops_admin import admin_accounts, audit_gate, enrollment, execute
 from netops_auditor import checks_exos
 from netops_admin.errors import Rejected
+from netops_admin.state import write_atomic
 
 RULE = "exos.mgmt.http-enabled"
 TESTS = Path(__file__).parent
@@ -117,6 +118,20 @@ def test_enrollment_passes_on_the_default_http_listener_and_reports_it(tmp_path,
     passed = [step["detail"] for step in record["steps"] if step["step"] == "audit_passed"]
     assert passed and "findings before, none new" in passed[0]
     assert target.snapshot() == before
+
+
+def test_enrollment_rewrites_a_non_eos_baseline_as_before(tmp_path):
+    # Only EOS reads the 1.0.16 marker; the same assertions pass against 1.0.17 before the EOS recovery (59828844).
+    runtime, target = ready(tmp_path, thttpd())
+    device = runtime.config.devices["sw"]
+    accounts = admin_accounts.observe(runtime, execute._adapter(device.platform), target, device, target.snapshot())
+    write_atomic(runtime.store.baselines / "sw.json", {"device": "sw", "accounts": accounts,
+                                                       "eos_legacy_profiles": "1.0.15"})
+
+    record = enrollment.run(runtime, "sw", "3998")
+
+    assert (record["result"], record["enrollment"]) == ("reverted", "valid")
+    assert runtime.store.baseline_document("sw") == {"device": "sw", "accounts": accounts}
 
 
 def test_enrollment_is_refused_when_the_dump_ends_inside_the_thttpd_module(tmp_path):

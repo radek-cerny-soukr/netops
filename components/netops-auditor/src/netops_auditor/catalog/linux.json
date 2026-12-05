@@ -1,0 +1,493 @@
+{
+  "platform": "linux",
+  "rules": [
+    {
+      "id": "linux.mgmt.ssh-root-login",
+      "version": 1,
+      "check": "linux_ssh_root_login",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The SSH daemon permits root login.",
+      "remediation": "Set PermitRootLogin to no; on Proxmox VE keep prohibit-password for the cluster.",
+      "known_false_positives": "sshd -T prints the global configuration; a Match block that permits root for some clients is not read.",
+      "refs": [
+        "https://manpages.debian.org/trixie/openssh-server/sshd_config.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.mgmt.ssh-password-auth",
+      "version": 1,
+      "check": "linux_ssh_password_auth",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The SSH daemon accepts password authentication.",
+      "remediation": "Disable PasswordAuthentication and keyboard-interactive authentication, or declare the exception in audit_intent.",
+      "known_false_positives": "Match blocks are not read. A password that AuthenticationMethods allows only after another method (publickey,password) is not a finding.",
+      "refs": [
+        "https://manpages.debian.org/trixie/openssh-server/sshd_config.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.mgmt.ssh-weak-crypto",
+      "version": 1,
+      "check": "linux_ssh_weak_crypto",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "count",
+        "algorithms"
+      ],
+      "title": "The SSH daemon offers weak ciphers, MACs or key exchange algorithms.",
+      "remediation": "Remove CBC ciphers, MD5, RIPEMD-160, truncated SHA-1 and 64-bit UMAC MACs and SHA-1 Diffie-Hellman key exchange.",
+      "refs": [
+        "https://manpages.debian.org/trixie/openssh-server/sshd_config.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.mgmt.ssh-client-alive",
+      "version": 1,
+      "check": "linux_ssh_client_alive",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "seconds",
+        "state"
+      ],
+      "title": "The SSH daemon does not drop an unresponsive client within ten minutes.",
+      "remediation": "Set both ClientAliveInterval and ClientAliveCountMax to positive values with a product of at most 600 seconds.",
+      "known_false_positives": "This is dead-peer detection, not an idle-session limit: a client that answers keepalives stays connected while its user is idle. ChannelTimeout, shell TMOUT and logind settings are not evaluated.",
+      "refs": [
+        "https://manpages.debian.org/trixie/openssh-server/sshd_config.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.mgmt.ssh-max-auth-tries",
+      "version": 1,
+      "check": "linux_ssh_max_auth_tries",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "tries"
+      ],
+      "title": "The SSH daemon allows more than four authentication attempts per connection.",
+      "remediation": "Set MaxAuthTries to 4 or less.",
+      "refs": [
+        "https://manpages.debian.org/trixie/openssh-server/sshd_config.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.mgmt.ssh-listen-scope",
+      "version": 1,
+      "check": "linux_ssh_listen_scope",
+      "sections": [],
+      "class": "usudek",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "SSH listens on all addresses and the packet filter accepts sources outside the management prefixes.",
+      "remediation": "Restrict the SSH port in the input hook to management_prefixes or bind sshd to a management address.",
+      "known_false_positives": "Only nftables base chains are evaluated; legacy iptables rules, jumps to other chains and unsupported match expressions leave the rule not-evaluated.",
+      "refs": [
+        "https://manpages.debian.org/trixie/openssh-server/sshd_config.5.en.html",
+        "https://manpages.debian.org/trixie/nftables/nft.8.en.html"
+      ]
+    },
+    {
+      "id": "linux.aaa.uid0",
+      "version": 1,
+      "check": "linux_uid0",
+      "sections": [],
+      "class": "fakt",
+      "severity": "high",
+      "evidence_fields": [
+        "uid"
+      ],
+      "title": "An account other than root has UID 0.",
+      "remediation": "Remove the account or give it an unprivileged UID.",
+      "refs": [
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.aaa.empty-password",
+      "version": 1,
+      "check": "linux_empty_password",
+      "sections": [],
+      "class": "fakt",
+      "severity": "high",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "An account has an empty password.",
+      "remediation": "Lock the account or set a password.",
+      "refs": [
+        "https://manpages.debian.org/trixie/passwd/passwd.1.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.aaa.baseline-drift",
+      "version": 1,
+      "check": "linux_baseline_drift",
+      "sections": [],
+      "class": "usudek",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "An account with a login shell or an administrator group membership is outside the declared baseline.",
+      "remediation": "Review the account and add it to account_baseline or remove its shell or group membership.",
+      "known_false_positives": "Only accounts from getent passwd and the sudo, wheel and admin groups are compared.",
+      "refs": [
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.aaa.sudo-nopasswd-all",
+      "version": 1,
+      "check": "linux_sudo_nopasswd_all",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A sudoers rule grants all commands without a password.",
+      "remediation": "Require authentication or restrict the rule to fixed commands; declare NetOps accounts in sudo_nopasswd_accounts.",
+      "known_false_positives": "The flattened policy comes from cvtsudoers; a policy it cannot expand leaves the rule not-evaluated.",
+      "refs": [
+        "https://manpages.debian.org/trixie/sudo/sudoers.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.aaa.sudo-unsafe-dropin",
+      "version": 1,
+      "check": "linux_sudo_unsafe_dropin",
+      "sections": [],
+      "class": "fakt",
+      "severity": "high",
+      "evidence_fields": [
+        "owner",
+        "mode"
+      ],
+      "title": "A sudoers file is not owned by root or is writable by group or others.",
+      "remediation": "Make the file owned by root and not group or world writable.",
+      "refs": [
+        "https://manpages.debian.org/trixie/sudo/sudoers.5.en.html"
+      ]
+    },
+    {
+      "id": "linux.time.no-ntp-source",
+      "version": 1,
+      "check": "linux_no_ntp_source",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The host has no running time service with a configured source.",
+      "remediation": "Run chrony or systemd-timesyncd with at least one server.",
+      "known_false_positives": "ntpd, ntpsec and OpenNTPD leave the rule not-evaluated.",
+      "refs": [
+        "https://manpages.debian.org/trixie/chrony/chronyc.1.en.html",
+        "https://manpages.debian.org/trixie/systemd-timesyncd/timesyncd.conf.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.time.not-synchronized",
+      "version": 1,
+      "check": "linux_not_synchronized",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The system clock is not synchronized.",
+      "remediation": "Check reachability of the time sources.",
+      "refs": [
+        "https://manpages.debian.org/trixie/systemd/timedatectl.1.en.html"
+      ]
+    },
+    {
+      "id": "linux.time.unexpected-server",
+      "version": 1,
+      "check": "linux_unexpected_server",
+      "sections": [],
+      "class": "usudek",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "A time source is outside the declared NTP servers.",
+      "remediation": "Configure only the servers in ntp_servers.",
+      "known_false_positives": "On a chrony host ntp_servers must hold addresses because chronyc -n prints addresses.",
+      "refs": [
+        "https://manpages.debian.org/trixie/chrony/chronyc.1.en.html"
+      ]
+    },
+    {
+      "id": "linux.logging.no-remote",
+      "version": 1,
+      "check": "linux_no_remote",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The inspected logging configuration has no enabled remote forwarding path.",
+      "remediation": "Add a remote rsyslog action or run systemd-journal-upload.",
+      "known_false_positives": "Only /etc/rsyslog.conf and the files its includes load count. A syslog-ng host and rsyslog includes outside /etc/rsyslog.d leave the rule not-evaluated.",
+      "refs": [
+        "https://manpages.debian.org/trixie/rsyslog/rsyslog.conf.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.logging.journald-volatile",
+      "version": 1,
+      "check": "linux_journald_volatile",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The systemd journal is not kept across reboots.",
+      "remediation": "Set Storage=persistent or create /var/log/journal.",
+      "refs": [
+        "https://manpages.debian.org/trixie/systemd/journald.conf.5.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.l3.firewall-none",
+      "version": 1,
+      "check": "linux_firewall_none",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "No packet filter restricts incoming traffic.",
+      "remediation": "Add an input base chain with a default drop policy.",
+      "known_false_positives": "Rules loaded only through ip6tables-legacy are not read.",
+      "refs": [
+        "https://manpages.debian.org/trixie/nftables/nft.8.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.l3.input-accept-any",
+      "version": 1,
+      "check": "linux_input_accept_any",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state",
+        "chains"
+      ],
+      "title": "Incoming traffic is filtered but accepted by default.",
+      "remediation": "Use a default drop policy in the input hook.",
+      "refs": [
+        "https://manpages.debian.org/trixie/nftables/nft.8.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.snmp.v1v2c-community",
+      "version": 1,
+      "check": "linux_v1v2c_community",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "count"
+      ],
+      "title": "The running SNMP agent accepts community strings.",
+      "remediation": "Use SNMPv3 users with authentication and privacy.",
+      "known_false_positives": "Only /etc/snmp/snmpd.conf is read; includes leave the rule not-evaluated.",
+      "refs": [
+        "https://manpages.debian.org/trixie/snmpd/snmpd.conf.5.en.html"
+      ]
+    },
+    {
+      "id": "linux.snmp.rw-access",
+      "version": 1,
+      "check": "linux_rw_access",
+      "sections": [],
+      "class": "fakt",
+      "severity": "high",
+      "evidence_fields": [
+        "count"
+      ],
+      "title": "The running SNMP agent grants write access.",
+      "remediation": "Remove rwcommunity, rwuser and VACM write views.",
+      "known_false_positives": "Only /etc/snmp/snmpd.conf is read; includes leave the rule not-evaluated.",
+      "refs": [
+        "https://manpages.debian.org/trixie/snmpd/snmpd.conf.5.en.html"
+      ]
+    },
+    {
+      "id": "linux.services.unexpected-listener",
+      "version": 1,
+      "check": "linux_unexpected_listener",
+      "sections": [],
+      "class": "usudek",
+      "severity": "medium",
+      "evidence_fields": [
+        "process"
+      ],
+      "title": "A non-loopback socket listens outside the declared listeners.",
+      "remediation": "Stop the service or add it to allowed_listeners.",
+      "known_false_positives": "Loopback-only sockets are ignored.",
+      "refs": [
+        "https://manpages.debian.org/trixie/iproute2/ss.8.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.services.cleartext",
+      "version": 1,
+      "check": "linux_cleartext",
+      "sections": [],
+      "class": "fakt",
+      "severity": "high",
+      "evidence_fields": [
+        "service"
+      ],
+      "title": "A cleartext remote access or file transfer service listens.",
+      "remediation": "Remove telnet, FTP, TFTP and r-services.",
+      "refs": [
+        "https://manpages.debian.org/trixie/iproute2/ss.8.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.l3.ip-forward",
+      "version": 1,
+      "check": "linux_ip_forward",
+      "sections": [],
+      "class": "usudek",
+      "severity": "low",
+      "evidence_fields": [
+        "value"
+      ],
+      "title": "IP forwarding is enabled on a host that is not declared as a router, hypervisor or container host.",
+      "remediation": "Disable forwarding or declare the role in host_roles.",
+      "refs": [
+        "https://github.com/torvalds/linux/blob/master/Documentation/networking/ip-sysctl.rst",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.l3.redirects",
+      "version": 1,
+      "check": "linux_redirects",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "value"
+      ],
+      "title": "The kernel accepts or sends ICMP redirects or accepts source-routed packets.",
+      "remediation": "Set the redirect and source-route parameters to 0.",
+      "known_false_positives": "Per-interface values are not read.",
+      "refs": [
+        "https://github.com/torvalds/linux/blob/master/Documentation/networking/ip-sysctl.rst",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.l3.rp-filter",
+      "version": 1,
+      "check": "linux_rp_filter",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "value"
+      ],
+      "title": "Reverse path filtering is disabled on an interface.",
+      "remediation": "Set net.ipv4.conf.all.rp_filter (or the value of each interface) and default.rp_filter to 1 or 2.",
+      "known_false_positives": "The loopback interface is not reported; default.rp_filter applies only to interfaces created later and is not a finding by itself.",
+      "refs": [
+        "https://github.com/torvalds/linux/blob/master/Documentation/networking/ip-sysctl.rst",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.services.security-updates",
+      "version": 1,
+      "check": "linux_security_updates",
+      "sections": [],
+      "class": "fakt",
+      "severity": "medium",
+      "evidence_fields": [
+        "count"
+      ],
+      "title": "Security updates are waiting to be installed.",
+      "remediation": "Install the pending security updates.",
+      "known_false_positives": "The rule reads the existing package lists and never refreshes them; lists older than seven days leave it not-evaluated.",
+      "refs": [
+        "https://manpages.debian.org/trixie/apt/apt.8.en.html",
+        "https://www.cisecurity.org/benchmark/ubuntu_linux"
+      ]
+    },
+    {
+      "id": "linux.services.no-auto-updates",
+      "version": 1,
+      "check": "linux_no_auto_updates",
+      "sections": [],
+      "class": "usudek",
+      "severity": "info",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "Automatic security updates are not enabled.",
+      "remediation": "Install unattended-upgrades, enable APT::Periodic::Unattended-Upgrade, do not set APT::Periodic::Enable to 0 and keep apt-daily-upgrade.timer enabled.",
+      "refs": [
+        "https://wiki.debian.org/UnattendedUpgrades"
+      ]
+    },
+    {
+      "id": "linux.services.reboot-required",
+      "version": 1,
+      "check": "linux_reboot_required",
+      "sections": [],
+      "class": "fakt",
+      "severity": "low",
+      "evidence_fields": [
+        "state"
+      ],
+      "title": "The host waits for a reboot to finish an update.",
+      "remediation": "Schedule a reboot.",
+      "refs": [
+        "https://manpages.debian.org/trixie/unattended-upgrades/unattended-upgrade.8.en.html"
+      ]
+    }
+  ]
+}

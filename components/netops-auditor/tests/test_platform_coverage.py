@@ -42,7 +42,11 @@ def test_mixed_tenant_mcp_serializer_reads_only_committed_run_coverage(tmp_path,
             return json.loads(result.content[0].text)
     result = asyncio.run(request())
     assert [item["device"] for item in result["devices"]] == ["switch"]
-    assert result["devices"][0]["coverage"]["counts"] == {"evaluated": 1, "not_evaluated": 0, "unsupported": 0}
+    measured = result["devices"][0]["coverage"]
+    assert measured["counts"] == {"evaluated": 1, "not_evaluated": 0, "unsupported": 0}
+    assert measured["outcomes"] == {"pass": 1, "fail": 0, "not_evaluated": 0, "not_applicable": 0}
+    assert measured["rule_outcomes"] == {"exos.mgmt.telnet-enabled": "pass"}
+    assert measured["score"] == 100
     unfiltered = mcp_server.audit_status()
     assert next(item for item in unfiltered["devices"] if item["device"] == "legacy")["coverage"]["counts"] is None
     with pytest.raises(ToolError, match="catalog holds no rule"):

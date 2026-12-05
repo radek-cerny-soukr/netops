@@ -300,7 +300,9 @@ def test_untested_ios_reads(ios):
                  text=(DOCS / "acl4.out").read_text(), version=VERSION.replace("15.9(3)M12", "15.9(3)M99"))
     assert calls == ["show version", command]
     assert reply["status"] == "ok" and reply["firmware_support"]["status"] == "untested"
-    assert 'firmware_untested' not in [w.get('code') for w in reply.get('warnings', ()) if isinstance(w, dict)]
+    [warning] = [item for item in reply['warnings']
+                 if isinstance(item, dict) and item.get('code') == 'firmware_untested']
+    assert warning['device_version'] == '15.9(3)M99'
 
 
 

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from netops_core import vault
+from netops_core.firmware_warnings import firmware_result
 
 from . import management
 from . import checks_fortiadc
@@ -20,19 +21,22 @@ from . import jsontext
 from . import l1_exos
 from . import l1_fortios
 from . import l1_cli
+from . import l1_linux
+from . import l1_ruckus
 from . import platforms
 from . import sarif
 from .engine import NOT_EVALUATED, CatalogError, CheckError, evaluate, is_required, load_catalog_digest
 from .findings import Finding, FingerprintError, checked_component
 from .inputs import InputError, read_regular
 from .state import STATE_GONE, STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED, classify
-from .state import STATE_NOT_EVALUATED, coverage, evaluation_complete, last_evaluated, stored_statuses
+from .state import STATE_NOT_EVALUATED, coverage, evaluation_complete, is_not_applicable, last_evaluated, stored_statuses
 from .state import AGE_FRESH, AGE_STALE, age_state, suppressions_for_device
 from .store import Store, StoreError
 from .suppressions import MOMENT_FORMAT, SuppressionError, load_for_tenant
 
 PLATFORMS = platforms.PLATFORMS
-PARSE_ERRORS = (l1_exos.ParseError, l1_fortios.ParseError, l1_cli.ParseError)
+PARSE_ERRORS = (l1_exos.ParseError, l1_fortios.ParseError, l1_cli.ParseError, l1_linux.ParseError,
+                l1_ruckus.ParseError)
 # Platforms the auditor audits only from an exported file (none since live FortiADC collection).
 RUN_ONLY_PLATFORMS = frozenset()
 
@@ -256,9 +260,10 @@ def _rule_status(platform, rules, states, policy, context=None) -> dict:
                            and reason == checks_fortiadc.CERTIFICATE_UNAVAILABLE
                            and checks_fortiadc.CERTIFICATE_WARNING_FIELD not in (policy or {}))
         optional_policy = platform == collect.PLATFORM_FABRIC_ENGINE and reason == management.POLICY_NOT_CONFIGURED
+        not_applicable = is_not_applicable(reason)
         result[rule.id] = {"status": state, "reason": reason,
                            "required": (name is None or name in required) and not (optional_source or optional_policy)
-                           and is_required(rule, context)}
+                           and not not_applicable and is_required(rule, context)}
     return result
 
 
@@ -479,6 +484,11 @@ def _text_coverage(value) -> list:
     if value is None:
         return ["coverage: unavailable"]
     lines = ["coverage complete: %s" % str(value["complete"]).lower()]
+    if "outcomes" in value:
+        counts = value["outcomes"]
+        lines.append("rule outcomes: " + ", ".join(f"{name} {count}" for name, count in counts.items()))
+        if "score" in value:
+            lines.append("audit score: %g%%" % value["score"])
     for name in ("inherent_gaps", "actionable_gaps"):
         gaps = value[name]
         lines.append("coverage %s: %d" % (name, len(gaps)))
@@ -498,9 +508,13 @@ def _text_report(report: dict) -> str:
         "snapshot-sha256: %s" % report["snapshot_sha256"],
         "rules-version: %s" % report["rules_version"],
     ]
+    lines.extend(warning if isinstance(warning, str) else warning["message"]
+                 for warning in report.get("warnings", ()))
     if COLLECTION_KEY in report:
         gathered = report[COLLECTION_KEY]
         lines.extend("collection-%s: %s" % (name, gathered[name]) for name in COLLECTION_KEYS)
+        if "firmware_support" in gathered:
+            lines.append("collection-firmware-support: %s" % gathered["firmware_support"]["status"])
     lines.extend(
         [
             "findings: %d (%s)" % (summary["total"], counted),
@@ -622,6 +636,12 @@ def _command_run(args) -> int:
     if args.as_json and args.sarif:
         raise Failure("--json and --sarif exclude each other")
     text, digest = _read_config(Path(args.config))
+    if args.platform == collect.PLATFORM_RUCKUS:
+        try:
+            text = l1_ruckus.parse(text).text()
+        except l1_ruckus.ParseError as error:
+            raise Failure(str(error)) from None
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
     rules, rules_version = _load_rules(args.platform)
     suppression_items = suppressions_for_device(_load_suppressions(args.suppressions, args.tenant), args.device)
     policy, coverage, intent = _policy(args, args.platform, text, args.config)
@@ -786,7 +806,8 @@ def _gathered(record, section, credential, max_response_bytes, *, exos_intent=No
         options["before_open"] = authorize
     if exos_intent:
         options["exos_intent"] = exos_intent
-    if key in collect.EXEC_PLATFORMS or key == collect.PLATFORM_FABRIC_ENGINE:
+    if key in collect.EXEC_PLATFORMS or key in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_LINUX,
+                                                  collect.PLATFORM_RUCKUS):
         options["inventory_platform"] = record.platform
     if key == collect.PLATFORM_FABRIC_ENGINE:
         options["delegated"] = delegated
@@ -835,7 +856,8 @@ def _completeness(tenant, record, section, snapshot):
     # command; the marker is reported without parsing them, also with required sections.
     validated_fortiadc = (snapshot.platform == collect.PLATFORM_FORTIADC and metadata is not None
                           and (metadata.tree is not None or metadata.integrity_reason))
-    incomplete_raw = (snapshot.platform in (collect.PLATFORM_EXOS, collect.PLATFORM_FORTIADC, collect.PLATFORM_FABRIC_ENGINE)
+    incomplete_raw = (snapshot.platform in (collect.PLATFORM_EXOS, collect.PLATFORM_FORTIADC, collect.PLATFORM_FABRIC_ENGINE,
+                                            collect.PLATFORM_LINUX)
                       and metadata is not None and metadata.integrity_reason)
     try:
         if incomplete_raw:
@@ -844,7 +866,8 @@ def _completeness(tenant, record, section, snapshot):
             present = platforms.optional_collector(snapshot.platform).present_sections(metadata.tree)
             missing = tuple(dict.fromkeys(name for name in section.required_sections
                                           if " ".join(name.split()) not in present))
-        elif snapshot.platform == collect.PLATFORM_FABRIC_ENGINE and metadata is not None and metadata.tree is not None:
+        elif (snapshot.platform in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS)
+              and metadata is not None and metadata.tree is not None):
             present = metadata.tree
             missing = tuple(dict.fromkeys(name for name in section.required_sections if present.section(name) is None))
         else:
@@ -852,7 +875,7 @@ def _completeness(tenant, record, section, snapshot):
         if metadata is not None:
             missing = tuple(name for name in missing if name not in metadata.sections
                             or metadata.visibility(name).state == platforms.INCOMPLETE)
-            if metadata.complete and snapshot.platform != collect.PLATFORM_FABRIC_ENGINE:
+            if metadata.complete and snapshot.platform not in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS):
                 parser = PLATFORMS[snapshot.platform].parser
                 families = getattr(parser, "SECTIONS", ())
                 missing = tuple(name for name in missing if name not in families)
@@ -916,8 +939,14 @@ def _collection(snapshot, record, credential) -> dict:
         "snapshot_sha256": snapshot.sha256,
         "legacy_ssh": record.legacy_ssh if record.legacy_ssh else LEGACY_NONE,
     }
-    if snapshot.platform == collect.PLATFORM_FABRIC_ENGINE and snapshot.metadata is not None:
+    if snapshot.platform == collect.PLATFORM_LINUX and snapshot.metadata is not None:
         result.update(snapshot.metadata.auxiliary.get("identity", {}))
+    if snapshot.platform in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS) and snapshot.metadata is not None:
+        identity = (snapshot.metadata.tree.section("identity") if snapshot.platform == collect.PLATFORM_RUCKUS
+                    else snapshot.metadata.auxiliary.get("identity"))
+        result.update(identity or {})
+        if "firmware_support" in snapshot.metadata.auxiliary:
+            result["firmware_support"] = snapshot.metadata.auxiliary["firmware_support"]
         result["sections"] = {
             name: {"state": visible.state, "reason": visible.reason}
             for name, visible in snapshot.metadata.sections.items()
@@ -937,6 +966,12 @@ _INSTANCE_COLLECTION = object()
 
 
 def collection_report(args, *, delegated_catalog=_INSTANCE_COLLECTION, authorize=None) -> tuple:
+    with firmware_result() as finish:
+        report, accepted, run_id = _collection_report(args, delegated_catalog, authorize)
+        return finish(report), accepted, run_id
+
+
+def _collection_report(args, delegated_catalog, authorize):
     delegated = delegated_catalog is not _INSTANCE_COLLECTION
     _checked_options(args)
     _checked_budget(args.max_response_bytes)
@@ -958,11 +993,13 @@ def collection_report(args, *, delegated_catalog=_INSTANCE_COLLECTION, authorize
     seen = {}
     try:
         gate = _completeness(args.tenant, record, section, snapshot)
-        if delegated and gate is not None:
+        if delegated and (gate is not None or (
+            platform == collect.PLATFORM_RUCKUS and not snapshot.metadata.complete
+        )):
             raise Failure("delegated snapshot is incomplete")
         policy_tree = {}
         if platform == collect.PLATFORM_FORTIADC or (
-            platform == collect.PLATFORM_FABRIC_ENGINE and snapshot.metadata is not None
+            platform in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS) and snapshot.metadata is not None
         ):
             policy_tree["tree"] = None if gate is not None else snapshot.metadata.tree
         policy, coverage, intent = _policy(args, platform, snapshot.text, snapshot.source, gate is not None,

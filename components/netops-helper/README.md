@@ -1,5 +1,5 @@
-# Helper engine
+# NetOps Helper
 
-This directory contains an internal engine of the single NetOps application. It is not a separately installable or separately released package. Product version and dependencies are declared only in the root pyproject.toml and requirements.lock.
+Helper runs enrolled read queries and returns normalized tables, diagnostics and endpoint locations. Helper runs inside the NetOps image.
 
-Use the [NetOps quickstart](../../docs/quickstart-1.0.md), [architecture](../../docs/architecture-1.0.md), [support boundaries](../../docs/verified-support.md) and [qualification procedure](../../docs/testing-1.0.md). Engine sources are in src; regression tests and their non-production support fixtures are in tests.
+[Helper configuration](../../docs/helper-configuration.md) · [Helper MCP tools](docs/tools.md)

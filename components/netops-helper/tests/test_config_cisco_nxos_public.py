@@ -694,8 +694,8 @@ def test_engine_refuses_options_access_and_platform_before_ssh(env):
     (VERSION.replace(CHASSIS, '  cisco Nexus9000 C9500v Chassis'), {'model': 'Nexus9000 C9500v', 'version': '9.3(12)'}),
     (VERSION.replace(RELEASE, ' NXOS: version 10.3(4a)'), {'model': 'Nexus9000 C9300v', 'version': '10.3(4a)'}),
 ], ids=['derived-other-model', 'derived-other-release'])
-def test_untested_identity_is_read_without_a_warning_through_the_public_chain(env, version, firmware):
-    """STARTUP: an untested identity is read through worker, proxy and engine; same redaction, plus a warning."""
+def test_config_status_and_connection_warning_follow_their_own_evidence(env, version, firmware):
+    """The configuration read retains redaction and per-operation status."""
     wire = _rewire(env, Wire(version=version))
     first = _page(_call(env, 'config_read', _b(limit=200)))
     assert wire.commands() == ['show version', 'show running-config']
@@ -704,13 +704,19 @@ def test_untested_identity_is_read_without_a_warning_through_the_public_chain(en
     assert first['firmware_support'] == {
         'status': 'untested', 'platform': 'Cisco NX-OS', 'device_version': firmware['version'],
         'model': firmware['model'], 'tested_versions': ['Nexus9000 C9300v 9.3(12)'], 'message': message}
-    assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
+    if firmware['version'] != '9.3(12)':
+        [warning] = first['warnings']
+        assert warning['code'] == 'firmware_untested'
+        assert warning['device_version'].startswith(firmware['version'])
+    else:
+        assert 'warnings' not in first
     assert first['redaction_profile'] == adapter.PROFILE
     pages, text = _pages(env, first, _b(), 200)
     assert text == expected(B_SECRET) and len(wire.calls) == 2
     for page in pages:
-        assert page['firmware_support'] == first['firmware_support'] and page.get('warnings') == first.get('warnings')
+        assert page['firmware_support'] == first['firmware_support']
         _assert_clean(page)
+    assert all('warnings' not in page for page in pages[1:])
 
 
 @pytest.mark.parametrize('version, message', [
@@ -804,7 +810,7 @@ def test_cached_snapshot_keeps_profile_and_platform_binding(env):
         configuration._SNAPSHOTS[identity] = replace(stored, profile=profile)
         with pytest.raises(ValueError, match='invalid configuration profile|capture options mismatch'):
             _read(auth, snapshot_id=identity)
-    # STARTUP: a stored untested record pages with its warning; a record of another shape is refused.
+    # A stored untested record retains its status; a record of another shape is refused.
     for firmware in (('Nexus9000 C9300v', '9.3(11)'), ('Nexus9000 C9500v', '9.3(12)')):
         configuration._SNAPSHOTS[identity] = replace(stored, firmware=firmware)
         page = _read(auth, snapshot_id=identity)

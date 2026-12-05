@@ -49,6 +49,7 @@ def test_collect_reads_identity_then_export_in_one_session(tmp_path, monkeypatch
     assert open(log).read().count("ssh\n") == 1
     # netops-audit has an access profile: FortiADC filters system admin rows, the rule stays an action gap.
     assert code == cli.EXIT_INCOMPLETE
+    assert "warnings" not in report
     status = report["rule_status"]
     assert status["fortiadc.mgmt.trusted-hosts-open"] == {
         "status": "not-evaluated", "reason": "visibility:admin-rows-unverified", "required": True}
@@ -143,9 +144,30 @@ def test_another_build_is_evaluated_without_a_scope_finding(tmp_path, monkeypatc
     fake.install(tmp_path, monkeypatch, answers(status=STATUS.replace(b"v7.6.7,build0676", b"v7.6.8,build0700")))
     _code, out, _err, _runs, _events = run_collect(tmp_path, capsys)
     report = json.loads(out)
+    [warning] = report["warnings"]
+    assert warning["code"] == "firmware_untested"
+    assert (warning["target"], warning["device_version"]) == ("adc-a", "7.6.8 build0700")
     assert not any(item["rule_id"].startswith("fortiadc.scope.") for item in report["findings"])
     # The read scope of an access profile is proven only on the measured build.
     assert report["rule_status"]["fortiadc.lb.pool-no-health-check"]["reason"] == "visibility:access-profile-unverified"
+
+
+def test_connection_warning_leaves_fortiadc_findings_and_scoring_unchanged(tmp_path, monkeypatch, capsys):
+    export = fake.with_account(fake.export_text(), system_admin=True)
+    reports = []
+    for case, status in (("verified", STATUS), ("other", STATUS.replace(b"build0676", b"build0700"))):
+        path = tmp_path / case
+        path.mkdir()
+        fake.install(path, monkeypatch, answers(status=status, export=export))
+        _, out, _, _, _ = run_collect(path, capsys)
+        reports.append(json.loads(out))
+    verified, other = reports
+    assert "warnings" not in verified and other["warnings"][0]["code"] == "firmware_untested"
+    for field in ("summary", "states", "coverage", "rule_status"):
+        assert other[field] == verified[field]
+    assert [item["fingerprint"] for item in other["findings"]] == [
+        item["fingerprint"] for item in verified["findings"]
+    ]
 
 
 def test_missing_audit_module_is_a_collect_error(monkeypatch):

@@ -11,6 +11,7 @@ from netops_admin.errors import Rejected, shown
 from netops_admin.jsontext import loads
 from netops_admin.membership import ports as port_list
 from netops_admin.profiles import PLATFORMS
+from netops_core.firmware_warnings import firmware_result
 from netops_core.inputs import InputError, read_regular
 from netops_admin.request import parse_request
 
@@ -90,25 +91,33 @@ def build_runtime(config, *, require_export=True):
     return execute.Runtime(config, factory, notifier=notifier, require_export=require_export)
 
 
-def _operate(args, *, require_export=True) -> int:
+def _operate(args, finish, *, require_export=True) -> int:
     from netops_admin import execute
     from netops_admin.config import load_config
 
+    def emit(document):
+        _emit(finish(document))
+
     config = load_config(args.config)
+    if args.command == "enroll" and (device := config.devices.get(args.device)) is not None:
+        if device.platform == "ruckus_zoneflex" and not args.zoneflex:
+            raise Rejected(["ZoneFlex enrollment requires --zoneflex"])
+        if args.zoneflex and device.platform != "ruckus_zoneflex":
+            raise Rejected(["--zoneflex requires a Ruckus ZoneFlex standalone device"])
     if args.command == "status":
         runtime = build_runtime(config, require_export=require_export)
         store = runtime.store
         if args.change_id is None and args.request_id:
             submitted = store.submission_result(args.request_id, lambda record: execute.status_record(runtime, record))
             if submitted is not None:
-                _emit(submitted)
+                emit(submitted)
                 return 0
             record = store.operation_for_request(args.request_id, strict=False)
         else:
             record = None if args.change_id is None else store.operation(args.change_id)
         if record is None:
             raise Rejected(["no operation matches"])
-        _emit(execute.status_record(runtime, record))
+        emit(execute.status_record(runtime, record))
         return 0
 
     runtime = build_runtime(config) if require_export else build_runtime(config, require_export=False)
@@ -121,11 +130,11 @@ def _operate(args, *, require_export=True) -> int:
             report = readiness.doctor(runtime, args.device, oneshot=True)
         else:
             report = readiness.doctor(runtime, args.device, local=args.local, allow_lab=True)
-        _emit(report)
+        emit(report)
         return 0 if report["local_ready" if args.local else "ready"] else EXIT_NOT_READY
     if args.command == "preview":
         result = execute.preview(runtime, args.device, parse_request(_read(args.request)), allow_lab=True)
-        _emit(result)
+        emit(result)
         return 0 if result["result"] == "ready" else EXIT_REJECTED
     if args.command == "enroll":
         from netops_admin import enrollment
@@ -133,19 +142,21 @@ def _operate(args, *, require_export=True) -> int:
             record = enrollment.run(runtime, args.device, args.probe, oneshot=True)
         elif args.fabric_engine:
             record = enrollment.run(runtime, args.device, args.probe, fabric_engine=True)
+        elif args.linux or args.zoneflex:
+            record = enrollment.run(runtime, args.device, None)
         else:
             record = enrollment.run(runtime, args.device, args.probe)
-        _emit(record)
+        emit(record)
         return 0 if record.get("enrollment") == "valid" else EXIT_NOT_CONFIRMED
     if args.command == "unblock":
-        _emit({"device": args.device, "unblocked": execute.unblock(runtime, args.device, args.reason)})
+        emit({"device": args.device, "unblocked": execute.unblock(runtime, args.device, args.reason)})
         return 0
     if args.command == "notify-retry":
-        _emit(execute.notify_retry(runtime, args.change_id))
+        emit(execute.notify_retry(runtime, args.change_id))
         return 0
     if args.command == "recover":
         settled = execute.recover(runtime, args.device)
-        _emit({"device": args.device, "settled": settled})
+        emit({"device": args.device, "settled": settled})
         if any(record.get("kind") in (execute.FABRIC_ENGINE_KIND, execute.FABRIC_ENGINE_RESTART_KIND)
                and record.get("status") == "running"
                for record in settled):
@@ -171,11 +182,11 @@ def _operate(args, *, require_export=True) -> int:
                                   args.request_id, args.endpoint_impact)
         if args.preview:
             result = cycle_adapter.preview(runtime, args.device, args.command, cycle)
-            _emit(result)
+            emit(result)
             return 0 if result["result"] == "ready" else EXIT_REJECTED
         record = cycle_adapter.apply(runtime, args.device, args.command, cycle,
                                  expected_plan_sha256=args.expect_plan_sha256)
-        _emit(record)
+        emit(record)
         if record.get("result") != "confirmed":
             return EXIT_NOT_CONFIRMED
         if record.get("reason") in execute.BLOCKING_REASONS:
@@ -188,11 +199,11 @@ def _operate(args, *, require_export=True) -> int:
                                  action=args.command, endpoint_impact=args.endpoint_impact)
         if args.preview:
             result = exos_poe.preview(runtime, args.device, cycle, action=args.command)
-            _emit(result)
+            emit(result)
             return 0 if result["result"] == "ready" else EXIT_REJECTED
         record = exos_poe.apply(runtime, args.device, cycle, action=args.command,
                                 expected_plan_sha256=args.expect_plan_sha256)
-        _emit(record)
+        emit(record)
         if record.get("result") != "confirmed":
             return EXIT_NOT_CONFIRMED
         if record.get("reason") in execute.BLOCKING_REASONS:
@@ -202,7 +213,7 @@ def _operate(args, *, require_export=True) -> int:
     if args.command == "undo" and args.preview:
         result = execute.preview_undo(runtime, args.change_id, args.reason, issue=True, allow_lab=True,
                                       endpoint_impact=args.endpoint_impact)
-        _emit(result)
+        emit(result)
         return 0 if result["result"] == "ready" else EXIT_REJECTED
     if args.command == "undo":
         record = execute.undo(runtime, args.change_id, args.reason, expected_plan_sha256=args.expect_plan_sha256,
@@ -210,7 +221,7 @@ def _operate(args, *, require_export=True) -> int:
     else:
         record = execute.apply(runtime, args.device, parse_request(_read(args.request)),
                                expected_plan_sha256=args.expect_plan_sha256, allow_lab=True)
-    _emit(dict(record, lab_measurement=True) if record.get("profile_measurement") else record)
+    emit(dict(record, lab_measurement=True) if record.get("profile_measurement") else record)
     if record.get("result") == "restarting":
         return 0
     if record.get("result") != "confirmed":
@@ -262,8 +273,9 @@ def _changeset(args, *, require_export=True) -> int:
         runtime = build_runtime(config) if require_export else build_runtime(config, require_export=False)
     if args.changeset_command == "apply" or args.changeset_command == "undo" and not args.preview:
         runtime.store.audit_lab_measurement(runtime.audit, config.lab_measurement)
-    document = implementation.cli.run(runtime, args)
-    _emit(document)
+    with firmware_result() as finish:
+        document = implementation.cli.run(runtime, args)
+        _emit(finish(document))
     return changeset.exit_code(args.changeset_command, document)
 
 
@@ -501,6 +513,11 @@ def main(argv=None, *, require_export=True) -> int:
                                   help="verify FortiSwitch one-shot access without an on-device rollback probe")
     enrollment_scope.add_argument("--fabric-engine", action="store_true",
                                   help="verify Fabric Engine identity and both pinned ACLI roles without changing the device")
+    enrollment_scope.add_argument("--linux", action="store_true",
+                                  help="Linux: record the account baseline and let a safeguard with an empty change "
+                                       "expire (self-test, ends as reverted)")
+    enrollment_scope.add_argument("--zoneflex", action="store_true",
+                                  help="ZoneFlex standalone: record AP identity and built-in account without writing")
     enrollment_scope.add_argument("--probe", help="unused IPv4 subnet for FortiOS, unused VLAN tag for EXOS, "
                         "an unused Ethernet interface for EOS, IOS, IOS XE and NX-OS (its description is set and returned), "
                         "POOL:MEMBER:REAL_SERVER:PORT (an unused member number, created disabled) or "
@@ -768,7 +785,8 @@ def main(argv=None, *, require_export=True) -> int:
             return 0
         if args.command in ("apply", "status", "recover", "unblock", "notify-retry", "undo", "enroll",
                             "preview", "doctor", "poe-cycle", "port-bounce"):
-            return _operate(args, require_export=require_export)
+            with firmware_result() as finish:
+                return _operate(args, finish, require_export=require_export)
         if args.command == "changeset":
             return _changeset(args, require_export=require_export)
         if args.command in ("schema-plan", "schema-verify"):

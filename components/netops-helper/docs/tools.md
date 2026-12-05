@@ -157,7 +157,7 @@ A FortiADC target accepts `ping`, `traceroute`, `nslookup`, `http_probe`, `healt
 
 ## Untested firmware
 
-Tools that publish firmware support report an otherwise valid identity outside their tested versions only in `firmware_support`. The function runs and its result carries `firmware_support` (`status` `tested`, `untested` or, when no version can be read, for example on Ruckus Unleashed without `system_info`, `unknown`; `platform`, `device_version`, `model`, `tested_versions`, `message`). Since NetOps 1.0.14 `message` is `null` for `tested` and `untested`; only `unknown` keeps the technical message that the version could not be read (Ruckus Unleashed without `system_info` names the skipped identity read). Since NetOps 1.0.14 no result carries a `warnings` item with `code: "firmware_untested"` (NetOps 1.0.12 and 1.0.13 added one for `untested` and `unknown`, and `network_overview` a finding of that code); the tested versions are documented here and in [verified support](../../../docs/verified-support.md), and using a function outside them is the responsibility of the user. A tested identity returns `status: "tested"`. `schema_read` still requires the identity bound to the installed schema. Refusals that remain are technical: an identity that cannot be read or has an invalid form, another product than the selected platform, and the VDOM scope rules below; they return `config_platform_not_supported`, `product_identity` or a recipe-specific error such as the FortiADC diagnostic failure above. The tested identities named in this document are those lists, not a gate.
+Tools that publish firmware support report an otherwise valid identity outside their tested versions in `firmware_support`. The function runs and its result carries `firmware_support` (`status` `tested`, `untested` or, when no version can be read, for example on Ruckus Unleashed without `system_info`, `unknown`; `platform`, `device_version`, `model`, `tested_versions`, `message`). Since NetOps 1.0.14 `message` is `null` for `tested` and `untested`; only `unknown` keeps the technical message that the version could not be read (Ruckus Unleashed without `system_info` names the skipped identity read). NetOps 1.0.14 through 1.0.16 omitted firmware warnings. From 1.0.17 live results include the applicable [advisory firmware warnings](../../../docs/compatibility-boundaries.md#firmware-support-warnings). The tested versions are documented here and in [verified support](../../../docs/verified-support.md), and using a function outside them is the responsibility of the user. A tested identity returns `status: "tested"`. `schema_read` still requires the identity bound to the installed schema. Refusals that remain are technical: an identity that cannot be read or has an invalid form, another product than the selected platform, and the VDOM scope rules below; they return `config_platform_not_supported`, `product_identity` or a recipe-specific error such as the FortiADC diagnostic failure above. The tested identities named in this document are those lists, not a gate.
 
 ## FortiOS multi-VDOM scope (1.0.9)
 
@@ -1087,6 +1087,8 @@ VLAN membership and tagging, local and remote forwarding, LLDP, MLT and LACP, IP
 routing neighbors, I-SID, and SPBM forwarding. A remote fabric entry reports the tunnel or B-MAC
 and any separately identified egress. With `vlan_id`, `mac_entry` uses `mac_table_backbone_vlan`
 when enabled for the target and otherwise uses `mac_table`. A scoped IP read verifies the device's printed VRF.
+A Fabric Engine LLDP entry distinguishes supported and enabled capabilities. Its legend uses
+uppercase `R` for repeater and lowercase `r` for router.
 Use `ssh_read` for `snapshot` or `snapshot_vlan` with a snapshot-enabled account. See the
 [Fabric Engine profile](vendor-cli-references/extreme-fabric-engine.md) for role and hardware scope.
 
@@ -1229,7 +1231,7 @@ table response; no identity fields are inferred from unrelated output.
 
 | table | Record fields |
 |---|---|
-| interface | name, description, admin_status, oper_status, speed, vlan_id, trunk, mac, mtu |
+| interface | name, description, admin_status, oper_status, speed, vlan_id, trunk, mac, mtu; Linux bonds add kind, bond_mode, members and bond members add master, member_state, member_mii_status |
 | port_vlan | port, mode, access_vlan, native_vlan, tagged_vlans (integer list), oper_status |
 | vlan | vlan_id, name, ports, routing_instance (MX bridge-domain source) |
 | mac_entry | mac, vlan_id, port, type, vlan_name, remote_endpoint (Linux VXLAN entry with a printed destination) |
@@ -1406,7 +1408,7 @@ and check real refusal shapes on every profile.
 
 | Profile | Interface | VLAN / MAC | ARP / ND | LLDP | Route |
 |---|---|---|---|---|---|
-| Linux | `links` (state, flags, MAC); enrolled `interface_link` with `interface` adds MTU | no VLAN table; `bridge_fdb` including multicast/local rows | `neighbors` for ARP and ND; NUD state in `type` | unsupported | `routes` (IPv4 whole table, optional local longest-prefix lookup); IPv6 routes unsupported |
+| Linux | `links` (state, flags, MAC), or enrolled `overview_link_statistics` (adds MTU and bond kind, mode, members and member state); enrolled `interface_link` with `interface` adds MTU and bond fields | no VLAN table; `bridge_fdb` including multicast/local rows | `neighbors` for ARP and ND; NUD state in `type` | unsupported | `routes` (IPv4 whole table, optional local longest-prefix lookup); IPv6 routes unsupported |
 | EXOS | `ports` (display string as description, speed, `trunk` = more than one VLAN); VLAN tag absent | summary VLAN lacks ports (tag 4095 of `Mgmt` included); FDB with VLAN name and tag | yes, with VR | `lldp_neighbors_detail`: capabilities and management address when the neighbour sends them | `route_table` (whole table); `ip` narrows it locally to the longest prefix; IPv6 unsupported |
 | IOS / IOS XE | status, name, speed, VLAN/trunk; admin may be absent | yes; CPU and SVI rows are not hosts | yes | detail | `route_table` (whole table without `ip`); `route_lookup` with `ip`, with whole-table fallback on empty IPv4 lookup |
 | NX-OS | status | yes (`Legend:`, vPC peer-link) | yes | detail (`lldp_neighbors`) | existing address lookup, or the whole default-VRF table (`route_table`) |
@@ -1876,6 +1878,22 @@ IPv4 GSO/GRO limits, bridge-port metadata, VLAN protocol/id and `permaddr`:
 switch_read(target="linux-lab", table="interface", interface="eno1")
 ```
 
+When the target also enrolls `overview_link_statistics`, the whole `interface`
+table reads it instead of `links`: the same single read of `ip -s -d -j link show`
+returns the shared fields with MTU and recognizes bonds from `linkinfo`. No other
+command runs, and without that query `links` remains the source. A bond record
+(`linkinfo.info_kind` `bond`) adds `kind: "bond"`, `bond_mode` (the printed mode,
+for example `active-backup` or `802.3ad`) and `members` (sorted names of the links
+whose `master` is the bond; an empty list for a bond without members). A bond
+member (`info_slave_kind` `bond`) adds `master`, `member_state` (`active` or
+`backup`) and `member_mii_status` (`up`, `down`, `going_down` or `going_back`).
+The `interface_link` detail of one enrolled interface recognizes the `bond` and
+`bond_slave` lines and adds the same fields except `members`, which the detail of
+one link does not print. Other links keep only the shared fields. A malformed JSON
+object, a duplicate name, a bond without a recognized mode, or a member without a
+recognized state or with an absent bond is reported in `unparsed` and makes
+coverage incomplete; the remaining links are still returned.
+
 The shared `interface` selector also supports a local name filter on existing
 summary reads, so Linux detail passes the unchanged proxy argument validation.
 It does not add a device command or query permission on other profiles.
@@ -1927,10 +1945,14 @@ Read-only CLI captures collected on 2026-11-13 cover Ubuntu 24.04.5
 transcribed records. Their replays exercise the real proxy request/response
 paths and engine, including one joined address read per host (26 tests).
 The Proxmox captures include a bridge and bridge-port metadata. No VLAN or bond
-was present there; VLAN metadata and bond interface names are covered by unit tests. The clean
+was present there; VLAN metadata has only unit tests. The clean
 Debian VM had no `bridge` executable: its FDB capture preserves rc 127 and the
 expected `transport_error`, rather than claiming FDB coverage. No package was
-installed for the capture. These new captures do not record an iproute2 version.
+installed for the capture. These new captures do not record an iproute2 version. Bonds are covered by a 2026-12-04 capture on a
+Debian 13 VM (kernel 6.12.111, iproute2 6.15.0) in `tests/fixtures/real/linux-bond-20261204`: an
+active-backup bond with an active and a down backup member, an 802.3ad bond and a bond without
+members, read with `ip -s -d -j link show` and `ip -details link show dev`. The Helper records
+matched a manual `ip -d link` and `/proc/net/bonding` before and after an active-backup failover.
 
 The earlier Ubuntu capture (kernel 6.8.0-147-generic, iproute2 6.1.0)
 is retained in `linux_ubuntu_24.04.5.json`: eight captures and 45 independently

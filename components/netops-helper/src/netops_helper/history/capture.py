@@ -29,6 +29,8 @@ import hashlib
 import time
 from typing import Any
 
+from netops_core.firmware_warnings import firmware_context
+
 from . import kinds, store
 
 # The engine, the catalogue and the overview model are imported when a call runs: the registry imports this
@@ -400,7 +402,7 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
                     item = next(queue, None)
                     if item is None:
                         break
-                    active[executor.submit(execute, *item)] = item[0]
+                    active[executor.submit(firmware_context().run, execute, *item)] = item[0]
                 if not active:
                     break
                 done, _ = wait(active, return_when=FIRST_COMPLETED)

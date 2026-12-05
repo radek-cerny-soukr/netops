@@ -195,7 +195,7 @@ def test_scrub_removes_every_hidden_value_from_a_message():
 
 def _access(answers, key=KEY):
     access = DeviceAccess.__new__(DeviceAccess)
-    access.device = SimpleNamespace(platform="fortios", address="192.0.2.1", port=22, check_address=None)
+    access.device = SimpleNamespace(name="fixture", platform="fortios", address="192.0.2.1", port=22, check_address=None)
     access.credential = SimpleNamespace(login="netops-rw")
     access.check_credential = SimpleNamespace(login="netops-check")
     access.read_seconds = None

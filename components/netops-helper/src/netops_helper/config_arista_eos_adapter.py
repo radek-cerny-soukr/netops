@@ -3,7 +3,7 @@
 Same shape as the Cisco IOS XE and IOS adapters.  The tested
 combination is model ``cEOSLab`` with EOS ``4.36.1F``
 (``tests/fixtures/real/arista_eos/ceos_4.36.1F/version.txt``); another model or release is read too and
-reported as ``firmware_support`` ``untested`` with a warning.  The model is read only from the
+reported as ``firmware_support`` ``untested``.  The model is read only from the
 ``Arista <model>`` line and the release only from the ``Software image version:`` line of ``show
 version``, each of which must occur exactly once; never from image file names, serial numbers or host
 names.  The build suffix of the image version (e.g. ``-48405728.4361F (engineering build)``) is not
@@ -11,6 +11,8 @@ dropped: the whole image version text is the third element of the firmware recor
 configuration goes through the EOS indentation-based redactor. Live comparison captures omit
 the verified command-specific header before comparing the redacted configuration bodies.
 A tested identity does not verify account rights, the full-config format or complete redaction.
+
+Core reports the connection-level firmware warning separately from this field.
 """
 
 import hashlib

@@ -39,7 +39,7 @@ Junos NTS on a committed server statement is recognized as configuration evidenc
 
 ## Verified release
 
-An SSH collection was verified on vJunos-switch running Junos OS 26.2R1.7, using an account in the built-in `read-only` class. Auditor reported the restricted configuration as incomplete and returned the same coverage through HTTPS MCP. The test covered restricted visibility and readback of a configured trunk. It used a virtual switch.
+Automated tests replay privileged configuration captured from vJunos-switch running Junos OS 26.2R1.7. An earlier account of a separate SSH and HTTPS MCP run with the built-in `read-only` class described incomplete configuration visibility and readback of a configured trunk. The evidence overview has no dated record qualifying that live run.
 
 ## Release note
 

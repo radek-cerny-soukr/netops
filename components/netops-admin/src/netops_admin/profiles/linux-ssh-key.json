@@ -1,0 +1,35 @@
+{
+  "platform": "linux",
+  "versions": [
+    "26.04.1"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table": "ssh-key",
+  "key_pattern": "^[a-z_][a-z0-9_-]{0,31}:[a-z][a-z0-9_-]{0,31}$",
+  "protected_keys": [],
+  "attributes": {},
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "The persistent systemd safeguard restores the prior state before confirmation. The independent check account verifies getent passwd and the fingerprint of the named NetOps block; other authorized_keys lines are preserved.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "Ubuntu",
+      "version": "26.04.1",
+      "date": "2026-12-04",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ],
+  "undo_ops": [
+    "create",
+    "delete"
+  ]
+}

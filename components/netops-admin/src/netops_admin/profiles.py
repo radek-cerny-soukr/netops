@@ -15,7 +15,8 @@ from netops_core import tested
 
 from netops_admin import eos_identity, eos_snmp_user
 
-PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine")
+PLATFORMS = ("fortios", "exos", "eos", "ios", "iosxe", "fortiadc", "nxos", "junos", "ruckus", "fabric_engine",
+             "ruckus_zoneflex", "linux")
 OPS = ("create", "update", "delete", "move")
 RUNTIME_TABLES = {"fortios": fortios_scoped_actions.TABLES}
 # ipv4-interface: an interface address with its mask, host bits set (FortiOS system interface ip)
@@ -67,7 +68,9 @@ EXOS_EVIDENCE_BUILD = re.compile(r"([0-9]+(?:\.[0-9]+){3})-patch[0-9]+(?:-[0-9]+
 KEY_ONLY_TABLES = {"exos": ("ntp-server", "dns-server", "dns-suffix", "virtual-router", "dhcp-trusted-port",
                             "netlogin-port"),
                    "ios": ("dhcp-exclusion", "dhcp-relay"),
-                   "iosxe": ("dhcp-exclusion", "dhcp-relay")}
+                   "iosxe": ("dhcp-exclusion", "dhcp-relay"),
+                   "linux": ("ip-address", "vlan", "ntp-server")}
+KEY_ONLY_TABLES["linux"] += ("ssh-key",)
 # a table changed only by its own operation (never by admin_apply or admin_preview)
 # EOS has the PoE cycle and the port bounce
 # Maintenance outside the profile tables, each with its own command and plan_sha256 approval and without an Admin undo
@@ -556,7 +559,8 @@ def find_profile(platform: str, table: str, firmware: str) -> Profile:
 
 PLATFORM_NAMES = {"fortios": "FortiOS", "exos": "ExtremeXOS", "eos": "Arista EOS", "ios": "Cisco IOS",
                   "iosxe": "Cisco IOS XE", "fortiadc": "FortiADC", "nxos": "Cisco NX-OS", "junos": "Junos",
-                  "ruckus": "Ruckus Unleashed", "fabric_engine": "Extreme Networks Fabric Engine"}
+                  "ruckus": "Ruckus Unleashed", "fabric_engine": "Extreme Networks Fabric Engine",
+                  "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
 
 
 def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False) -> dict:

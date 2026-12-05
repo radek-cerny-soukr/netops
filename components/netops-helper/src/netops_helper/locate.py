@@ -7,6 +7,8 @@ import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from netops_core.firmware_warnings import firmware_context
+
 from .audit import AuditPersistenceError
 from . import tables, port_vlan
 from .normalization import normalize_mac, normalize_port, response_envelope, source_record
@@ -524,7 +526,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                 raise
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='locate') as pool:
             # Read every future, including audit errors, before returning to correlation.
-            futures = [pool.submit(work, item) for item in items]
+            futures = [pool.submit(firmware_context().run, work, item) for item in items]
             for future in futures:
                 future.result()
 
@@ -558,7 +560,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                     mac_ready.set()
         # An unrelated slow ARP reader must not hold up a MAC already resolved
         # by another target. The shared transport semaphore caps both phases together.
-        l3_future = l3_background.submit(parallel, l3_auths, read_l3)
+        l3_future = l3_background.submit(firmware_context().run, parallel, l3_auths, read_l3)
         l3_future.add_done_callback(lambda future: mac_ready.set())
         mac_ready.wait()
         if not l3_count and kind == 'ip':

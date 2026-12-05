@@ -78,7 +78,7 @@ EGRESS_POLICY_FIELDS = (
 ACCOUNT_ROLE = "read-only"
 ADMIN_BOUNDED_ROLE = "admin-bounded"
 CATALOGUE_ROLE_BOUNDARY = "catalogue"
-ADMIN_BOUNDED_PLATFORMS = frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "cisco_ios", "cisco_xe", "cisco_nxos", "exos"})
+ADMIN_BOUNDED_PLATFORMS = frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "cisco_nxos", "exos"})
 CONFIG_ONLY_ADMIN_PROFILES = frozenset({"cisco_nxos", "extreme_exos"})
 CATALOG_PLATFORMS = {"fortios": "fortinet", "exos": "extreme_exos"}
 CREDENTIAL_KINDS = ("password", "ssh-key")
@@ -665,6 +665,11 @@ def fabric_engine_privileged_access(queries, roots, read_inventory, snmp_credent
             and not any(value for name, value in read_inventory.items() if name != "config_access"))
 
 
+def zoneflex_catalogue_only(queries, roots, read_inventory, snmp_credential):
+    """Limit a privileged ZoneFlex login to the fixed Helper catalogue."""
+    return bool(queries) and not roots and not any(read_inventory.values()) and snmp_credential is None
+
+
 def configuration_access_only(queries, roots, read_inventory, snmp_credential):
     """A privileged configuration login is enrolled only for the fixed configuration tools."""
     return (not queries and not roots and snmp_credential is None
@@ -849,6 +854,13 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
             raise RoleError("%s: Fabric Engine admin-bounded enrollment is limited to fixed privileged reads" % where)
         if role == ACCOUNT_ROLE and set(queries) & PRIVILEGED_QUERIES:
             raise RoleError("%s: Fabric Engine privileged queries require an admin-bounded enrollment" % where)
+    if platform == "ruckus_zoneflex":
+        if entry.platform != platform or entry.host_key is None:
+            raise InventoryError("%s: ZoneFlex requires the matching device platform and enrolled SSH public key" % where)
+        if kinds is not None and kinds.get(entry.credential) != "password":
+            raise InventoryError("%s: ZoneFlex requires a vault password record" % where)
+        if role == ADMIN_BOUNDED_ROLE and not zoneflex_catalogue_only(queries, roots, read_inventory, snmp_credential):
+            raise RoleError("%s: ZoneFlex admin-bounded enrollment is limited to fixed reads" % where)
     if catalog_platform(platform) in CONFIG_ONLY_ADMIN_PROFILES and role == ADMIN_BOUNDED_ROLE:
         with _field("helper.account_role"):
             if not configuration_access_only(queries, roots, read_inventory, snmp_credential):

@@ -2,13 +2,15 @@
 
 The tested combination is IOSv ``15.9(3)M12`` build ``fc1``, image family ``VIOS-ADVENTERPRISEK9-M``
 (``tests/fixtures/real/cisco_ios/iosv_15.9.3M12/version.txt``).  Another model, release or image family
-(e.g. IOSvL2 or a Catalyst) is read too and reported as ``firmware_support`` ``untested`` with a warning; the line-based stream redactor hides every line it does not know on every
+(e.g. IOSvL2 or a Catalyst) is read too and reported as ``firmware_support`` ``untested``; the line-based stream redactor hides every line it does not know on every
 version.  The model is read from the separate hardware line of ``show version`` only (for the tested
 IOSv also checked against the header), never from file names, serial numbers or host names; when no
 single hardware line is recognized the model is unknown (``None``).  ``show running-config`` is
 privileged EXEC and, without ``all``, omits default values (Cisco command reference); this is not a
 measurement of any device or its privilege.  A tested identity does not verify account rights, the
 full-config format or complete redaction.
+
+Core reports the connection-level firmware warning separately from this field.
 """
 
 import hashlib

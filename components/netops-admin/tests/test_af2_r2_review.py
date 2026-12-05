@@ -85,7 +85,7 @@ def test_a_reference_attribute_on_the_device_is_no_exception_and_rule_7_lets_onl
 
 def _device_access(answers, errors=None):
     access = DeviceAccess.__new__(DeviceAccess)
-    access.device = SimpleNamespace(platform="fortios", address="192.0.2.1", port=22, check_address=None)
+    access.device = SimpleNamespace(name="fixture", platform="fortios", address="192.0.2.1", port=22, check_address=None)
     access.credential = SimpleNamespace(login="netops-rw")
     access.check_credential = SimpleNamespace(login="netops-check")
     access.read_seconds = None

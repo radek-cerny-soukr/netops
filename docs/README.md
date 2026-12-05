@@ -1,16 +1,45 @@
-# NetOps 1.0 documentation
+# NetOps documentation
 
-- [Quickstart](quickstart-1.0.md): verified release files, explicit bind, init, HTTPS clients, role configuration, audit, lifecycle, backup, restore and upgrade from the previous release.
-- [Helper configuration](helper-configuration.md): complete current inventory/vault input and first device operation.
-- [Intent check](helper-configuration.md#intent-check-netops-check-intent): `netops check-intent` plans, exit codes and Discord notification.
-- [Admin configuration](admin-configuration.md): device, safeguard, notification and enrollment input, preview, apply and operator undo.
-- MCP tool references: [Helper tools](../components/netops-helper/docs/tools.md), [Auditor tools](../components/netops-auditor/docs/tools.md) and [Admin tools](admin-configuration.md#mcp-tools).
-- [Troubleshooting by symptom](troubleshooting-by-symptom.md): first Helper calls, how to read their results and their limits for internet/VPN, slowness, FortiADC backend down, TLS errors and Wi-Fi clients.
-- [Architecture](architecture-1.0.md): role UID, peer authentication, audit durability/redaction, certificate and token boundaries.
-- [Verified platform support](verified-support.md#live-verification-of-netops-1012) records the measured builds and automated-only cases. [Compatibility boundaries](compatibility-boundaries.md#firmware-support-warnings) describes how untested builds are reported (`firmware_support`, no warning since 1.0.14).
-- [Device accounts and roles](account-model.md) describes the Helper, Auditor and Admin account requirements.
-- [Auditor configuration](../components/netops-auditor/docs/configuration.md), [collection channels](../components/netops-auditor/docs/channels.md) and [FortiADC snapshots](../components/netops-auditor/docs/tools.md#fortiadc-snapshots) cover operator setup and audit scope.
-- [Qualification](testing-1.0.md) (run from a source checkout of the release commit; the release files do not contain it) and [CIS Docker Benchmark mapping](security/cis-docker-benchmark.md).
-- [Release notes for 1.0.16](../release/notes-1.0.16.md), [changelog](../CHANGELOG.md), [release history](release-history.md) and [changelog archive](changelog-archive.md).
+## Installation and operation
 
-Existing device/parser/schema contracts continue to apply inside the new product. Core inventory and vault schemas, Admin safeguard/enrollment contracts and Auditor findings are maintained with their engine sources. Installation and release procedures in historical component documentation do not replace the NetOps 1.0 Docker quickstart.
+- [Quickstart](quickstart-1.0.md) covers verified installation, HTTPS client setup and device enrollment.
+- [Backup and restore](quickstart-1.0.md#back-up-and-restore-state) covers the state volume and recovery checks.
+- [Upgrade and rollback](quickstart-1.0.md#upgrade-from-the-previous-release) covers moving an existing instance to the current release.
+
+## Roles and tools
+
+- [Helper configuration](helper-configuration.md) covers inventory, credentials, reads and snapshots.
+- [Helper tools](../components/netops-helper/docs/tools.md) lists read, diagnostic and history operations.
+- [Intent checks](helper-configuration.md#intent-check-netops-check-intent) covers plans, exit codes and notifications.
+- [Auditor configuration](../components/netops-auditor/docs/configuration.md) covers collection profiles and stored findings.
+- [Auditor collection channels](../components/netops-auditor/docs/channels.md) describes the supported collection paths.
+- [Auditor tools](../components/netops-auditor/docs/tools.md) covers delegated collection, findings and FortiADC snapshots.
+- [Admin configuration](admin-configuration.md) covers enrollment, safeguards, approval and undo.
+- [Admin tools](admin-configuration.md#mcp-tools) lists the available MCP operations.
+
+## Platforms and limits
+
+- [Supported platforms](../README.md#supported-platforms) shows Helper, Auditor and Admin by platform with the tested firmware.
+- [Verified platform support](verified-support.md) records host, firmware and operation-level qualification.
+- [Compatibility boundaries](compatibility-boundaries.md) explains evidence levels and operational limits.
+
+## Security
+
+- [Security policy](../SECURITY.md) explains how to report vulnerabilities and describes supported releases.
+- [Architecture](architecture-1.0.md) covers role isolation, HTTPS trust, access tokens and audit.
+- [Device accounts and roles](account-model.md) lists the permissions required for each role.
+- [CIS Docker Benchmark mapping](security/cis-docker-benchmark.md) describes how the deployment maps to the benchmark.
+
+## Releases and verification
+
+- [Release notes](../release/notes-1.0.17.md) describe NetOps 1.0.17.
+- [Release verification](testing-1.0.md#release-verification-and-acceptance) explains what the signature covers.
+- [Qualification](testing-1.0.md) explains how to test from a checkout of the release commit.
+- [Changelog](../CHANGELOG.md) lists release changes.
+- [Changelog archive](changelog-archive.md) preserves earlier changelog entries.
+- [Release history](release-history.md) collects release summaries and dated verification records.
+
+## Troubleshooting
+
+- [Troubleshooting by symptom](troubleshooting-by-symptom.md) maps network symptoms to Helper calls and explains their limits.
+- [Source checkout problems](testing-1.0.md#source-checkout-problems) covers build and test setup problems.

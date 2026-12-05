@@ -6,6 +6,7 @@ supplies it. Route attributes outside the shared record schema are ignored.
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 
 from .normalization import normalize_mac
@@ -347,7 +348,7 @@ def _metadata(parts, allowed):
 
 def detail(table, text):
     rows, unknown = [], []
-    current = None
+    current = master = None
     for number, raw in enumerate(text.splitlines(), 1):
         value = raw.strip()
         if not value:
@@ -356,10 +357,11 @@ def detail(table, text):
         try:
             header = re.fullmatch(r'\d+: (\S+): (<[^>]+>) mtu (\d+)(?: (.*))?', value)
             if header:
-                current = None
+                current = master = None
                 meta = (header[4] or '').split()
                 if _metadata(meta, LINK_META):
                     fields = dict(zip(meta[::2], meta[1::2]))
+                    master = fields.get('master')
                     current = t.record('interface', name=name(header[1]), admin_status=_flags(header[2]),
                                        oper_status=_state(fields['state']) if 'state' in fields else None,
                                        mtu=int(header[3]))
@@ -381,11 +383,167 @@ def detail(table, text):
                     recognized = True
                 elif parts[0] == 'vlan' and _vlan_metadata(parts[1:]):
                     recognized = True
+                elif parts[0] == 'dummy' and _metadata(parts[1:], LINK_META):
+                    # A dummy link prints its kind; a bond member prints it alone before `bond_slave`.
+                    recognized = True
+                elif parts[0] == 'bond' and _bond_detail(current, parts[1:]):
+                    recognized = True
+                elif parts[0] == 'bond_slave' and _bond_slave_detail(current, master, parts[1:]):
+                    recognized = True
         except (ValueError, IndexError):
             pass
         if not recognized:
             unknown.append({'line': number, 'text': raw})
     return rows, unknown
+
+
+BOND_MODE = re.compile(r'[a-z0-9][a-z0-9.-]{0,31}')
+BOND_SLAVE_STATES = frozenset({'ACTIVE', 'BACKUP'})
+MII_STATUS = frozenset({'UP', 'GOING_DOWN', 'DOWN', 'GOING_BACK'})
+# `-d` text detail of a bond and of a bond member (iproute2 ip/iplink_bond.c). The adapter reads the mode,
+# member state and MII status; other printed bond options are recognized metadata.
+BOND_META = frozenset('mode active_slave miimon updelay downdelay peer_notify_delay use_carrier arp_interval '
+                      'arp_missed_max arp_validate arp_all_targets arp_ip_target ns_ip6_target primary '
+                      'primary_reselect fail_over_mac xmit_hash_policy resend_igmp num_grat_arp all_slaves_active '
+                      'min_links lp_interval packets_per_slave lacp_active lacp_rate coupled_control ad_select '
+                      'ad_actor_sys_prio ad_user_port_key ad_actor_system tlb_dynamic_lb ad_aggregator ad_num_ports '
+                      'ad_actor_key ad_partner_key ad_partner_mac'.split())
+BOND_SLAVE_META = frozenset('state mii_status link_failure_count perm_hwaddr queue_id prio ad_aggregator_id '
+                            'ad_actor_oper_port_state ad_actor_oper_port_state_str ad_partner_oper_port_state '
+                            'ad_partner_oper_port_state_str'.split())
+
+
+def _bond_metadata(parts, allowed):
+    """`key value` pairs of a bond line; arp_ip_target/ns_ip6_target print one comma-separated value."""
+    values, index = {}, 0
+    while index < len(parts):
+        key = parts[index]
+        if key not in allowed or index + 1 >= len(parts) or key in values:
+            return None
+        values[key] = parts[index + 1]
+        index += 2
+    return values
+
+
+def _bond_detail(current, parts):
+    """`bond mode ...` line of `ip -details link show`; the members are not printed on the bond."""
+    values = _bond_metadata(parts, BOND_META | LINK_META)
+    if values is None or not BOND_MODE.fullmatch(values.get('mode', '')):
+        return False
+    current.update(kind='bond', bond_mode=values['mode'])
+    return True
+
+
+def _bond_slave_detail(current, master, parts):
+    """`bond_slave state ACTIVE mii_status UP ...` line of a bond member; its bond is the `master` header value."""
+    values = _bond_metadata(parts, BOND_SLAVE_META | LINK_META)
+    if (values is None or values.get('state') not in BOND_SLAVE_STATES
+            or values.get('mii_status') not in MII_STATUS or master is None):
+        return False
+    current.update(master=name(master), member_state=values['state'].lower(),
+                   member_mii_status=values['mii_status'].lower())
+    return True
+
+
+LINK_JSON = 'overview_link_statistics'
+
+
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate key in link JSON')
+    return result
+
+
+def _json_link_error(index, reason):
+    return {'line': 1, 'text': f'ip -j link object {index}: {reason}'}
+
+
+def _json_link(row):
+    """One `ip -j -d link` object as an interface record; ValueError for an unsupported shape."""
+    if not isinstance(row, dict):
+        raise ValueError('not an object')
+    record = t.record('interface', name=name(row['ifname']))
+    flags, state, mtu = row.get('flags'), row.get('operstate'), row.get('mtu')
+    if not (isinstance(flags, list) and all(isinstance(flag, str) and re.fullmatch(r'[A-Z0-9_-]+', flag)
+                                            for flag in flags)):
+        raise ValueError('invalid flags')
+    if not isinstance(state, str):
+        raise ValueError('invalid operstate')
+    if type(mtu) is not int or mtu < 0:
+        raise ValueError('invalid mtu')
+    record.update(admin_status='up' if 'UP' in flags else 'down', oper_status=_state(state), mtu=mtu)
+    link_type, address = row.get('link_type'), row.get('address')
+    if link_type in ('ether', 'loopback') and isinstance(address, str):
+        record['mac'] = normalize_mac(address)
+    elif not isinstance(link_type, str):
+        raise ValueError('invalid link_type')
+    linkinfo = row.get('linkinfo')
+    if linkinfo is not None and not isinstance(linkinfo, dict):
+        raise ValueError('invalid linkinfo')
+    linkinfo = linkinfo or {}
+    if linkinfo.get('info_kind') == 'bond':
+        info_data = linkinfo.get('info_data')
+        if info_data is not None and not isinstance(info_data, dict):
+            raise ValueError('invalid bond info_data')
+        mode = (info_data or {}).get('mode')
+        if not isinstance(mode, str) or not BOND_MODE.fullmatch(mode):
+            raise ValueError('bond without a mode')
+        record.update(kind='bond', bond_mode=mode, members=[])
+    if linkinfo.get('info_slave_kind') == 'bond':
+        data, master = linkinfo.get('info_slave_data'), row.get('master')
+        if not isinstance(master, str) or not isinstance(data, dict):
+            raise ValueError('bond member without its bond')
+        member_state, mii = data.get('state'), data.get('mii_status')
+        if member_state not in BOND_SLAVE_STATES or mii not in MII_STATUS:
+            raise ValueError('bond member without a known state')
+        record.update(master=name(master), member_state=member_state.lower(), member_mii_status=mii.lower())
+    return record
+
+
+def link_json(table, text):
+    """`ip -s -d -j link show`: one interface record per link object.
+
+    Bonds add kind, bond_mode and members (names of the links whose master is the bond); bond
+    members add master, member_state and member_mii_status. Other links keep the shared fields.
+    A malformed object, a duplicate name, or a member naming an absent bond is unparsed and the
+    other objects remain.
+    """
+    try:
+        objects = json.loads(text, object_pairs_hook=_unique_object)
+    except (ValueError, RecursionError):
+        return [], [{'line': 1, 'text': 'ip -j link output is not one JSON array'}]
+    if not isinstance(objects, list):
+        return [], [{'line': 1, 'text': 'ip -j link output is not one JSON array'}]
+    rows, unknown = [], []
+    for index, item in enumerate(objects, 1):
+        try:
+            rows.append((index, _json_link(item)))
+        except (KeyError, TypeError, ValueError) as exc:
+            unknown.append(_json_link_error(index, str(exc) if isinstance(exc, ValueError) else 'missing field'))
+    counts = {}
+    for _, row in rows:
+        counts[row['name']] = counts.get(row['name'], 0) + 1
+    duplicates = {key for key, count in counts.items() if count > 1}
+    kept = []
+    for index, row in rows:
+        if row['name'] in duplicates:
+            unknown.append(_json_link_error(index, 'duplicate interface name'))
+        else:
+            kept.append((index, row))
+    bonds = {row['name']: row for _, row in kept if row.get('kind') == 'bond'}
+    result = []
+    for index, row in kept:
+        if 'member_state' in row:
+            bond = bonds.get(row['master'])
+            if bond is None:
+                unknown.append(_json_link_error(index, 'bond member of an absent bond'))
+                continue
+            bond['members'].append(row['name'])
+        result.append(row)
+    for bond in bonds.values():
+        bond['members'].sort()
+    return result, sorted(unknown, key=lambda item: item['text'])
 
 
 def parse(table, text):
@@ -404,6 +562,7 @@ def register(bindings, parsers, query_parsers):
                          'mac_entry': 'bridge_fdb'}
     parsers['linux'] = parse
     query_parsers[('linux', 'interface', 'interface_link')] = detail
+    query_parsers[('linux', 'interface', LINK_JSON)] = link_json
 
 
 # tables imports this module after defining the shared record/scanning helpers.

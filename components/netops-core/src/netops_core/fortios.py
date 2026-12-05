@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 
+
+CONFIG_HEADER = re.compile(
+    r"^#config-version=(?P<model>[A-Z0-9]+(?:-[A-Z0-9]+)*)-(?P<version>[0-9]+\.[0-9]+\.[0-9]+)-FW-build(?P<build>[0-9]+)"
+    r"-[0-9]+:opmode=[0-9]+:vdom=(?P<vdom>[0-9]+)"
+)
 
 MAX_DEPTH = 64
 VDOM_SECTION = "vdom"

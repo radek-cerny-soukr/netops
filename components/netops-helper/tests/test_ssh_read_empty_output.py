@@ -286,7 +286,8 @@ def test_only_catalogue_documented_queries_allow_empty_output():
     # filter that can legitimately return zero rows.
     log_history_profiles = ("cisco_ios", "cisco_xe", "extreme_exos", "juniper_junos", "juniper_junos_els")
     allowed_legacy = {(platform, name) for platform, name in allowed if platform != "fabric_engine"}
-    assert allowed_legacy == set(LEGAL_EMPTY) | {(profile, "log_history") for profile in log_history_profiles}
+    assert allowed_legacy == (set(LEGAL_EMPTY) | {("ruckus_zoneflex", "clients")}
+                              | {(profile, "log_history") for profile in log_history_profiles})
     assert {name for platform, name in allowed if platform == "fabric_engine"} == FABRIC_EMPTY_TABLES
     cisco_notes = (Path(__file__).resolve().parents[1]
                    / "docs/vendor-cli-references/cisco.md").read_text()

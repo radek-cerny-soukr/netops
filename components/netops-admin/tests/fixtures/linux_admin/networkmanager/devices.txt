@@ -1,0 +1,3 @@
+dummy0:connected:spare
+dummy0.42:connected:netops-dummy0.42
+lo:connected (externally):lo

@@ -754,6 +754,7 @@ def check_query_authority_and_typed_pre_auth(
         "juniper_junos": "juniper_junos",
         "juniper_junos_els": "juniper_junos_els",
         "ruckus_unleashed": "ruckus_unleashed",
+        "ruckus_zoneflex": "ruckus_zoneflex",
         "fortiadc": "fortiadc",
     }
     expected_counts = {
@@ -768,6 +769,7 @@ def check_query_authority_and_typed_pre_auth(
         "juniper_junos": 93,
         "juniper_junos_els": 99,
         "ruckus_unleashed": 24,
+        "ruckus_zoneflex": 8,
         "fortiadc": 43,
     }
     assert module.PLATFORM_MAP == expected_aliases
@@ -781,7 +783,7 @@ def check_query_authority_and_typed_pre_auth(
         for name in sorted(names)
     )
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "249c0d29c10a7211d56cce4af93558c555e71a6c4ddc01d04dc49fbe6830469a"
+        "209727d30aeacae409d261f1e39c1f685bd25ed29cf06db80761f3fd33d3ec53"
     )
 
     expected_kind_inventory = {
@@ -928,6 +930,7 @@ def check_query_authority_and_typed_pre_auth(
         "juniper_junos": "version",
         "juniper_junos_els": "version",
         "ruckus_unleashed": "system_info",
+        "ruckus_zoneflex": "system_info",
         "fortiadc": "system_status",
     }
     for canonical_name in module.helper_inventory.core.platforms.PLATFORMS:
@@ -937,7 +940,7 @@ def check_query_authority_and_typed_pre_auth(
         candidate["enabled_queries"] = [query_by_platform[canonical]]
         candidate["read_inventory"] = {}
         device = _device(candidate, canonical_name)
-        if canonical_name == "fabric_engine":
+        if canonical_name in {"fabric_engine", "ruckus_zoneflex"}:
             from netops_core.hostkey import fingerprint_of
 
             key = b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + b"a" * 32).decode()

@@ -183,7 +183,10 @@ def test_health_unverified_identity_stops_and_new_firmware_runs(public):
     public[0]["show version"] = lab("version").replace("17.18.02", "18.09.02").replace("17.18.2", "18.9.2")
     result = public[2]("triage_health", {})
     assert "ok" in result, result
-    assert result["ok"] and 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
+    assert result["ok"]
+    [warning] = [item for item in result["warnings"]
+                 if isinstance(item, dict) and item.get("code") == "firmware_untested"]
+    assert warning["device_version"] == "18.9.2"
     assert "cpu" in result
     public[0]["show version"] = lab("environment")
     public[1].clear()

@@ -13,6 +13,7 @@ from netops_core import fabric_engine, tested
 from netops_core.session import SessionError
 from netops_core.target_lock import target_lock, TargetBusy, TargetLockError
 
+
 from netops_admin import fortiadc_counter_actions as adc_counters
 from netops_admin import fortiadc_ha_action as adc_ha, fortiadc_maintenance as adc_maintenance
 from netops_admin import (
@@ -1231,7 +1232,9 @@ def _budgets(runtime, device, changes=1, *, records=None, own_changes=None) -> N
     if len(records) >= limits["journal_records"]:
         raise BudgetExhausted(["the journal holds its maximum number of operations; archive it before new changes"], reason_details=[{"code": "budget_exhausted", "budget": "journal_records"}])
     counted = [record for record in records if "safeguard" in record or record.get("status") == "running"
-               or any(record.get("pair_transactions", ()))
+               or any(record.get("pair_transactions", ())) or record.get("kind") == "linux-guarded"
+               # a ZoneFlex change has no on-device safeguard; each started change counts
+               or record.get("kind") == ZONEFLEX_KIND
                or (record.get("fabric_engine_transaction") or {}).get("mode") == "account"
                or ((record.get("kind") in (*IRREVERSIBLE_KINDS, fortios_scoped_actions.QUARANTINE_KIND, fortiadc_certificate_import.KIND, *SECRET_KINDS,
                                            *EOS_INDIVIDUAL_KINDS.values())
@@ -1325,6 +1328,9 @@ def _expected_plan(request, expected_plan_sha256):
 
 
 FABRIC_ENGINE_KIND = "fabric-engine-guarded"
+# Ruckus ZoneFlex standalone: compensating return by Admin (zoneflex_admin.KIND, zoneflex_execution)
+ZONEFLEX = "ruckus_zoneflex"
+ZONEFLEX_KIND = "zoneflex-compensated"
 FABRIC_ENGINE_RESTART_KIND = "fabric-engine-restart-restore"
 FABRIC_ENGINE_PAIR_KIND = "fabric-engine-pair"
 
@@ -1968,6 +1974,22 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
             if changeset_owner is not None or expected_before is not ANY_STATE:
                 raise Rejected(["Fabric Engine operations need standalone approval"], reason_codes=["action_unsupported"])
             return _fabric_engine_apply(runtime, device, request, expected_plan)
+        if device is not None and device.platform == "linux":
+            from netops_admin import linux_admin
+
+            _target(runtime, device_name, request)
+            if (changeset_owner is not None or expected_before is not ANY_STATE or not isinstance(request, Request)
+                    or isinstance(request, ProfileBatch)):
+                raise Rejected(["Linux operations need standalone approval"], reason_codes=["action_unsupported"])
+            return linux_admin.apply(runtime, device, request, expected_plan)
+        if device is not None and device.platform == ZONEFLEX:
+            from . import zoneflex_execution
+
+            _target(runtime, device_name, request)
+            if (changeset_owner is not None or expected_before is not ANY_STATE
+                    or isinstance(request, (Transaction, ProfileBatch))):
+                raise Rejected(["ZoneFlex operations need standalone approval"], reason_codes=["action_unsupported"])
+            return zoneflex_execution.apply(runtime, device, request, expected_plan)
         if not isinstance(request, Transaction) and getattr(request, "op", None) == "save" and expected_plan is None:
             device = runtime.config.devices.get(device_name)
             if device is not None and device.platform == "exos":
@@ -2310,6 +2332,19 @@ def preview(runtime, device_name: str, request, *, allow_lab=False) -> dict:
                 with _fabric_engine_session(runtime, device) as (writer, checker):
                     _, _, plan, _ = _fabric_engine_prepared(runtime, device, request, writer, checker)
             return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"]}
+        if device is not None and device.platform == "linux":
+            from netops_admin import linux_admin
+
+            _target(runtime, device_name, request)
+            if not isinstance(request, Request) or isinstance(request, ProfileBatch):
+                raise Rejected(["Linux operations need standalone approval"], reason_codes=["action_unsupported"])
+            return linux_admin.preview(runtime, device, request)
+        if device is not None and device.platform == ZONEFLEX:
+            from . import zoneflex_execution
+
+            if isinstance(request, (Transaction, ProfileBatch)):
+                raise Rejected(["ZoneFlex operations need standalone approval"], reason_codes=["action_unsupported"])
+            return zoneflex_execution.preview(runtime, device, request)
         result, refused = _preview(runtime, device_name, request, ticket=ticket, allow_lab=allow_lab)
     except BudgetExhausted:
         raise
@@ -3229,8 +3264,11 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
                 return known
             _budgets(runtime, device, record["budget_changes"])
             runtime.store.save(record)
-            admin_accounts.save_baseline(runtime, device.name, accounts,
-                                         pending=change_id if admin_accounts.is_plan(plan) else None)
+            # enrollment.complete updates a baseline migrated by 1.0.16 after the verified self-test.
+            if not (enrolling and device.platform == "eos"
+                    and enrollment.eos_1_0_15_baseline(device, runtime.store.baseline_document(device.name))):
+                admin_accounts.save_baseline(runtime, device.name, accounts,
+                                             pending=change_id if admin_accounts.is_plan(plan) else None)
             runtime.store.remember_request(request.request_id, change_id, fingerprint, device.name)
         _audit_start(
             runtime, record,
@@ -4760,6 +4798,9 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
     if record is not None and record.get("kind") in (FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND):
         raise Rejected(["Fabric Engine operations without a registered inverse need a separate restore or save plan"],
                        reason_codes=["undo_not_applicable"])
+    if record is not None and record.get("kind") == ZONEFLEX_KIND:
+        raise Rejected(["a ZoneFlex change is undone through its own approved inverse"],
+                       reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") == eos_snmp_user.KIND:
         raise Rejected([eos_snmp_user.RETURN], reason_codes=["undo_not_applicable"])
     if record is not None and record.get("kind") == eos_maintenance.BOOT_KIND:
@@ -4918,6 +4959,19 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
             raise Rejected(["Fabric Engine pair undo requires its own approval"], reason_codes=["action_unsupported"])
         return fabric_engine_pair.undo(runtime, original, reason, endpoint_impact,
                                        apply=True, expected=expected_plan_sha256)
+    if original is not None and original.get("kind") == ZONEFLEX_KIND:
+        from . import zoneflex_execution
+
+        try:
+            if changeset_owner is not None:
+                raise Rejected(["ZoneFlex undo requires standalone approval"], reason_codes=["action_unsupported"])
+            return zoneflex_execution.undo(runtime, original, reason, _expected_plan(None, expected_plan_sha256),
+                                           endpoint_impact=endpoint_impact)
+        except BudgetExhausted:
+            raise
+        except Rejected:
+            _count_rejection(runtime)
+            raise
     if original is not None and original.get("kind") == FABRIC_ENGINE_KIND:
         try:
             if changeset_owner is not None:
@@ -4925,6 +4979,21 @@ def undo(runtime, change_id: str, reason: str, expected_plan_sha256=None, *, cha
             device, request = _fabric_engine_undo_request(runtime, original, reason, endpoint_impact)
             return _fabric_engine_apply(runtime, device, request, _expected_plan(request, expected_plan_sha256),
                                         original=original)
+        except BudgetExhausted:
+            raise
+        except Rejected as exc:
+            _count_rejection(runtime)
+            if exc.reasons == [REUSED_REQUEST]:
+                raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
+            raise
+    if original is not None and original.get("kind") == "linux-guarded":
+        from netops_admin import linux_admin
+
+        try:
+            if changeset_owner is not None:
+                raise Rejected(["Linux undo requires standalone approval"], reason_codes=["action_unsupported"])
+            return linux_admin.undo(runtime, original, reason, _expected_plan(None, expected_plan_sha256),
+                                    endpoint_impact)
         except BudgetExhausted:
             raise
         except Rejected as exc:
@@ -4985,6 +5054,30 @@ def preview_undo(runtime, change_id: str, reason: str, issue=False, *, allow_lab
         from . import fabric_engine_pair
 
         return fabric_engine_pair.undo(runtime, original, reason, endpoint_impact, issue=issue)
+    if original is not None and original.get("kind") == "linux-guarded":
+        from netops_admin import linux_admin
+
+        try:
+            device, request = linux_admin.undo_request(runtime, original, reason, endpoint_impact)
+            if _known(runtime, device, request) is not None:
+                raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"])
+            return linux_admin.preview(runtime, device, request, original=original, issue=issue)
+        except BudgetExhausted:
+            raise
+        except Rejected:
+            _count_rejection(runtime)
+            raise
+    if original is not None and original.get("kind") == ZONEFLEX_KIND:
+        from . import zoneflex_execution
+
+        try:
+            return zoneflex_execution.preview_undo(runtime, original, reason, issue=issue,
+                                                   endpoint_impact=endpoint_impact)
+        except BudgetExhausted:
+            raise
+        except Rejected:
+            _count_rejection(runtime)
+            raise
     if original is not None and original.get("kind") == FABRIC_ENGINE_KIND:
         try:
             device, request = _fabric_engine_undo_request(runtime, original, reason, endpoint_impact)
@@ -5133,6 +5226,21 @@ def recover(runtime, device_name: str) -> list:
                         settled.append(_fabric_engine_recovery_pending(runtime, record, exc.reason_codes[0]))
                 else:
                     settled.append(_recover_fabric_engine(runtime, device, record))
+                continue
+            if record.get("kind") == "linux-guarded":
+                from netops_admin import linux_admin
+
+                if device.platform != "linux":
+                    record.update(result="unknown", reason_codes=["plan_changed"])
+                    runtime.store.save(record)
+                    settled.append(record)
+                else:
+                    settled.append(linux_admin.recover(runtime, device, record))
+                continue
+            if record.get("kind") == ZONEFLEX_KIND:
+                from . import zoneflex_execution
+
+                settled.append(zoneflex_execution.recover(runtime, device, record))
                 continue
             if record.get("kind") == junos_maintenance.KIND:
                 settled.append(_verify_junos_reboot(runtime, device, record))

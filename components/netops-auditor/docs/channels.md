@@ -10,7 +10,7 @@ does not do and what that costs.
 Both device channels share the same rules:
 
 - the answer is never logged; a `ChannelEvent` carries the request, the sha256 and the length of
-  the raw answer,
+  the answer,
 - every command sent to a device is one `ChannelEvent`, with the request written down verbatim,
   also when a later step fails or the run is refused after the collection (an unparsable dump,
   a mandatory policy rule, a policy history mismatch): with `--store` those events are kept without a run
@@ -27,6 +27,9 @@ Both device channels share the same rules:
 - the transport is injectable, so the test suite never touches the network,
 - the auditor never changes a device. Not a policy, not an interface, not even a console setting.
 
+For Ruckus SSH, event hashes and lengths describe the
+[normalized projection](ruckus.md#collection-and-import).
+
 ## Two things are called a profile
 
 The word turns up on this page in two unrelated meanings, and mixing them up costs a collection:
@@ -42,6 +45,8 @@ inventory names. The report says which account was used in `collection-profile` 
 record opened the session in `collection-credential-kind` (in the JSON report, `profile` and
 `credential-kind` inside the `collection` object); on `file` and `fortios-rest`, which log in as
 nobody, the profile is `unknown`.
+Ruckus Unleashed reports `enrolled-account` and ZoneFlex standalone reports
+`ruckus-zoneflex-standalone` for the SSH profile.
 
 ## Channel `fortios-rest`
 
@@ -133,6 +138,7 @@ the client.
   | `cisco-nxos` | `show running-config` | `show snmp user`, `show user-account`, and `show nxapi` when NX-API is enabled with an unspecified HTTP listener |
   | `arista-eos` | `show running-config` | `show users detail \| json`, and `show snmp user` when an SNMP user or group is configured |
   | `juniper-junos` | `show configuration \| display set \| no-more` | `show cli authorization`, and `show configuration \| display inheritance \| display set \| no-more` when configuration groups are present |
+  | `linux` | none: one fixed read-only command per source, listed in [the Linux audit](linux.md#sources) | each command's exit status and the class of its standard error, never its text |
 
 - Cleans the device prompt out of the answer with `netops_core.prompt`, the rule the family
   shares - see below.

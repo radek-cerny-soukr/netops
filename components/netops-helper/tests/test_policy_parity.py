@@ -372,6 +372,7 @@ class PolicyParityTests(unittest.TestCase):
             "juniper_junos": "juniper_junos",
             "juniper_junos_els": "juniper_junos_els",
             "ruckus_unleashed": "ruckus_unleashed",
+            "ruckus_zoneflex": "ruckus_zoneflex",
             "fortiadc": "fortiadc",
         }
         expected_counts = {
@@ -386,6 +387,7 @@ class PolicyParityTests(unittest.TestCase):
             "juniper_junos": 93,
             "juniper_junos_els": 99,
             "ruckus_unleashed": 24,
+            "ruckus_zoneflex": 8,
             "fortiadc": 43,
         }
         self.assertEqual(read_policy.PLATFORM_MAP, expected_aliases)

@@ -262,7 +262,7 @@ def test_a_populated_platform_preamble_is_still_sent_before_the_query(monkeypatc
 def test_transport_table_matches_the_canonical_authority() -> None:
     assert set(engine._SSH_TRANSPORTS) == set(READ_QUERIES)
     assert {platform for platform, transport in engine._SSH_TRANSPORTS.items() if transport == "pty"} == {
-        "fabric_engine", "ruckus_unleashed",
+        "fabric_engine", "ruckus_unleashed", "ruckus_zoneflex",
     }
     assert set(engine._SSH_TRANSPORTS.values()) == {"exec", "pty"}
     assert engine._PLATFORM_PREAMBLE == {}

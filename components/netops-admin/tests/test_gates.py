@@ -115,6 +115,17 @@ def test_access_stays_closed_to_the_rest_of_netops_core(tree, line, fragment):
     assert any(fragment in error for error in errors), errors
 
 
+@pytest.mark.parametrize(("caller", "other", "statement"), [
+    ("access.py", "cli.py", "from netops_core import firmware_warnings"),
+    ("cli.py", "mcp_server.py", "from netops_core.firmware_warnings import firmware_result"),
+    ("mcp_server.py", "cli.py", "from netops_core.firmware_warnings import with_firmware_warnings"),
+    ("fortios.py", "cli.py", "from netops_core.fortios import CONFIG_HEADER"),
+])
+def test_firmware_warning_imports_are_limited_to_their_callers(tree, caller, other, statement):
+    assert _new_import_errors(tree, caller, statement) == []
+    assert _new_import_errors(tree, other, statement)
+
+
 def test_only_the_backup_module_can_import_the_backup_transport(tree):
     transport = "from http.client import HTTPSConnection"
     assert _new_import_errors(tree, "backup.py", transport) == []

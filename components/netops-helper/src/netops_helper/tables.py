@@ -344,6 +344,11 @@ def request(profile, table, vlan_id=None, mac=None, ip=None, device_types=None, 
         if query == 'non_els_srx_mac' and 'vlan_id' in filters:
             # The documented source prints VLAN names only.
             raise ValueError('vlan_id filter does not apply to this source: the Junos non-ELS SRX/EX MAC table reports VLAN names, not ids')
+    if (profile == 'linux' and table == 'interface' and enabled_queries is not None
+            and _linux_tables.LINK_JSON in enabled_queries):
+        # The enrolled JSON link read adds MTU and bond kind, mode, members and member state with the same
+        # single device read; without it the brief `links` read stays the source.
+        query = _linux_tables.LINK_JSON
     template = read_query_definition(profile, query)
     if template is None:
         return None, {}, filters

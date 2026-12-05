@@ -28,6 +28,7 @@ from netops_helper.auth import (
     TargetAuth,
     _normalize_credential,
 )
+from netops_helper.query_catalog.ruckus_zoneflex import QUERIES as RUCKUS_ZONEFLEX_QUERIES
 from netops_helper.query_catalog import (
     ARISTA_EOS_QUERIES,
     EXTREME_EXOS_QUERIES,
@@ -328,7 +329,7 @@ def test_auth_accepts_every_platform_alias_with_a_known_query() -> None:
     for alias, canonical in PLATFORM_MAP.items():
         query = next(iter(READ_QUERIES[canonical]))
         options = {}
-        if canonical == "fabric_engine":
+        if canonical in {"fabric_engine", "ruckus_zoneflex"}:
             from test_fabric_engine_public import HOST_KEY, PIN
 
             options = {"host_key": HOST_KEY, "host_key_fingerprint": PIN}
@@ -467,6 +468,7 @@ def test_catalog_authority_and_platform_aliases_are_exact() -> None:
         "juniper_junos": JUNIPER_JUNOS_QUERIES,
         "juniper_junos_els": JUNIPER_JUNOS_ELS_QUERIES,
         "ruckus_unleashed": RUCKUS_UNLEASHED_QUERIES,
+        "ruckus_zoneflex": RUCKUS_ZONEFLEX_QUERIES,
         "fortiadc": FORTIADC_QUERIES,
     }
     assert READ_QUERIES is AUTHORITY_READ_QUERIES
@@ -489,6 +491,7 @@ def test_catalog_authority_and_platform_aliases_are_exact() -> None:
         "juniper_junos": "juniper_junos",
         "juniper_junos_els": "juniper_junos_els",
         "ruckus_unleashed": "ruckus_unleashed",
+        "ruckus_zoneflex": "ruckus_zoneflex",
         "fortiadc": "fortiadc",
     }
     assert PLATFORM_MAP == expected_aliases

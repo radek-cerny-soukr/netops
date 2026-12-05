@@ -379,7 +379,7 @@ def test_own_query_reads_with_the_account_it_names(monkeypatch):
     monkeypatch.setattr(access.session, "fortinet_session", open_session)
     monkeypatch.setattr(access.fortinet_cli, "dialog", dialog)
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
-    handle.device = SimpleNamespace(address="192.0.2.1", check_address="198.51.100.1", port=22,
+    handle.device = SimpleNamespace(name="fixture", address="192.0.2.1", check_address="198.51.100.1", port=22,
                                     host_key_fingerprint="SHA256:x", legacy_ssh=None, platform="fortios")
     handle.credential = SimpleNamespace(login="netops-rw")
     handle.check_credential = SimpleNamespace(login="netops-check")

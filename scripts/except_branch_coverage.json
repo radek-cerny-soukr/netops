@@ -1,9 +1,9 @@
 {
   "components": {
     "netops-admin": {
-      "branches": 213,
-      "covered": 163,
-      "min_percent": 76,
+      "branches": 245,
+      "covered": 190,
+      "min_percent": 77,
       "modules": {
         "netops_admin/audit.py": {
           "branches": 8,
@@ -12,10 +12,10 @@
           "min_percent": 87
         },
         "netops_admin/execute.py": {
-          "branches": 175,
-          "branches_in_source": 175,
-          "covered": 130,
-          "min_percent": 74
+          "branches": 204,
+          "branches_in_source": 204,
+          "covered": 154,
+          "min_percent": 75
         },
         "netops_admin/notify.py": {
           "branches": 3,
@@ -24,29 +24,29 @@
           "min_percent": 100
         },
         "netops_admin/state.py": {
-          "branches": 27,
-          "branches_in_source": 27,
-          "covered": 23,
-          "min_percent": 85
+          "branches": 30,
+          "branches_in_source": 30,
+          "covered": 26,
+          "min_percent": 86
         }
       }
     },
     "netops-auditor": {
-      "branches": 91,
-      "covered": 76,
-      "min_percent": 83,
+      "branches": 96,
+      "covered": 81,
+      "min_percent": 84,
       "modules": {
         "netops_auditor/cli.py": {
-          "branches": 42,
-          "branches_in_source": 42,
-          "covered": 31,
-          "min_percent": 73
+          "branches": 43,
+          "branches_in_source": 43,
+          "covered": 32,
+          "min_percent": 74
         },
         "netops_auditor/collect.py": {
-          "branches": 37,
-          "branches_in_source": 37,
-          "covered": 33,
-          "min_percent": 89
+          "branches": 41,
+          "branches_in_source": 41,
+          "covered": 37,
+          "min_percent": 90
         },
         "netops_auditor/store.py": {
           "branches": 12,
@@ -59,7 +59,7 @@
     "netops-core": {
       "branches": 58,
       "covered": 57,
-      "min_percent": 96,
+      "min_percent": 98,
       "modules": {
         "netops_core/audit.py": {
           "branches": 7,
@@ -77,25 +77,25 @@
           "branches": 22,
           "branches_in_source": 22,
           "covered": 21,
-          "min_percent": 90
+          "min_percent": 95
         }
       }
     },
     "netops-helper": {
-      "branches": 347,
-      "covered": 330,
+      "branches": 354,
+      "covered": 337,
       "min_percent": 95,
       "modules": {
         "netops_helper/engine.py": {
-          "branches": 233,
-          "branches_in_source": 233,
-          "covered": 226,
-          "min_percent": 96
+          "branches": 238,
+          "branches_in_source": 238,
+          "covered": 231,
+          "min_percent": 97
         },
         "netops_helper/proxy.py": {
-          "branches": 114,
-          "branches_in_source": 115,
-          "covered": 104,
+          "branches": 116,
+          "branches_in_source": 116,
+          "covered": 106,
           "min_percent": 91
         }
       }

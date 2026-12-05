@@ -1,0 +1,6 @@
+/tmp/np-probe.hFx3NH/etc/netplan/90-netops.yaml:1:70: Error in network definition: eth1.200: interface 'eth9' is not defined
+{"network": {"version": 2, "vlans": {"eth1.200": {"id": 200, "link": "eth9"}}}}
+                                                                     ^
+Failed to send reload request: Permission denied
+Reload daemon failed: Interactive authentication required.
+Command '['systemctl', 'daemon-reload', '--no-ask-password']' returned non-zero exit status 1.

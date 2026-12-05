@@ -145,6 +145,31 @@ def _pagination_refusal_result(refusal):
         payload["restart_offset"] = 0
     return {"content": [{"type": "text", "text": json.dumps(payload, separators=(",", ":"))}], "structuredContent": payload, "isError": True, "_meta": {}}
 
+def _firmware_response(response, finish):
+    """Add observations after the normal Helper refusal or result has been built."""
+    if "error" in response:
+        response["error"] = finish(response["error"])
+        return
+    result = response["result"]
+    document = result.get("structuredContent")
+    original = document if isinstance(document, dict) else {}
+    updated = finish(original)
+    if updated is original:
+        return
+    result["structuredContent"] = updated
+    for item in result["content"]:
+        if item.get("type") != "text":
+            continue
+        try:
+            decoded = json.loads(item["text"])
+        except (ValueError, RecursionError):
+            continue
+        if decoded == original:
+            item["text"] = json.dumps(updated, separators=(",", ":"))
+            return
+    result["content"].append({"type": "text", "text": json.dumps({"warnings": updated["warnings"]})})
+
+
 class HelperBridge:
     def __init__(self):
         from netops_helper import proxy
@@ -200,40 +225,46 @@ class HelperBridge:
             params = json.loads(forwarded)["params"]
             from netops_helper import progress
             reporting = progress.bind_transport(sink) if sink is not None else None
-            try:
-                result = await server.call_tool(params["name"], params["arguments"])
-                structured = result.structured_content
-                metadata = page_metadata(structured, name) if not result.is_error else None
-                if metadata is not None and isinstance(structured.get("untrusted_device_output"), str):
-                    page = {**metadata, "untrusted_device_output": structured["untrusted_device_output"]}
-                elif metadata is not None and name in HISTORY_PAGED_TOOLS:
-                    # A structured store page has no device text field; its protocol metadata must survive too.
-                    page = dict(metadata)
-                payload = {"content": [item.model_dump(by_alias=True, exclude_none=True) for item in result.content], "structuredContent": result.structured_content, "isError": result.is_error, "_meta": result.meta or {}}
-                response = {"jsonrpc": "2.0", "id": request_id, "result": payload}
-            except asyncio.CancelledError:
-                self.proxy._clear_pending(request_id)
-                raise
-            except Exception as error:
-                refusal = _pagination_refusal(error)
-                failure = _configuration_refusal(error) if name == "config_read" else None
-                if failure is not None:
-                    category, message, guidance = failure
-                    response = {"jsonrpc": "2.0", "id": request_id, "error": {
-                        "code": -32602, "message": message,
-                        "data": {"category": category, "reason": category, "guidance": guidance}}}
-                elif refusal is None:
-                    print("Helper operation failed: " + type(error).__name__, file=sys.stderr, flush=True)
-                    response = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32603, "message": "Role operation failed"}}
-                else:
-                    response = {"jsonrpc": "2.0", "id": request_id, "result": _pagination_refusal_result(refusal)}
-            finally:
-                if reporting is not None:
-                    progress.unbind_transport(reporting)
+            from netops_core.firmware_warnings import firmware_result
+
+            with firmware_result() as finish:
+                try:
+                    result = await server.call_tool(params["name"], params["arguments"])
+                    structured = result.structured_content
+                    metadata = page_metadata(structured, name) if not result.is_error else None
+                    if metadata is not None and isinstance(structured.get("untrusted_device_output"), str):
+                        page = {**metadata, "untrusted_device_output": structured["untrusted_device_output"]}
+                    elif metadata is not None and name in HISTORY_PAGED_TOOLS:
+                        # A structured store page has no device text field; its protocol metadata must survive too.
+                        page = dict(metadata)
+                    payload = {"content": [item.model_dump(by_alias=True, exclude_none=True) for item in result.content], "structuredContent": result.structured_content, "isError": result.is_error, "_meta": result.meta or {}}
+                    response = {"jsonrpc": "2.0", "id": request_id, "result": payload}
+                except asyncio.CancelledError:
+                    self.proxy._clear_pending(request_id)
+                    raise
+                except Exception as error:
+                    refusal = _pagination_refusal(error)
+                    failure = _configuration_refusal(error) if name == "config_read" else None
+                    if failure is not None:
+                        category, message, guidance = failure
+                        response = {"jsonrpc": "2.0", "id": request_id, "error": {
+                            "code": -32602, "message": message,
+                            "data": {"category": category, "reason": category, "guidance": guidance}}}
+                    elif refusal is None:
+                        print("Helper operation failed: " + type(error).__name__, file=sys.stderr, flush=True)
+                        response = {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32603, "message": "Role operation failed"}}
+                    else:
+                        response = {"jsonrpc": "2.0", "id": request_id, "result": _pagination_refusal_result(refusal)}
+                finally:
+                    if reporting is not None:
+                        progress.unbind_transport(reporting)
+                _firmware_response(response, finish)
             transformed = self.proxy.response(json.dumps(response).encode())
             response = json.loads(transformed) if transformed else {"error": {"message": "Response refused"}}
         if "error" in response:
-            return {"content": [{"type": "text", "text": json.dumps(response["error"], separators=(",", ":"))}], "isError": True}
+            error = response["error"]
+            return {"content": [{"type": "text", "text": json.dumps(error, separators=(",", ":"))}], "isError": True,
+                    **({"structuredContent": error} if "warnings" in error else {})}
         result = response["result"]
         if name == "helper_status":
             payload = {"version": __version__, "transport": "HTTPS Streamable HTTP", **self.proxy._helper_status_payload()}

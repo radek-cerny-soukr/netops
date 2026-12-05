@@ -826,7 +826,7 @@ def test_nxos_forwarding_preflight_reads_an_interactive_socket_table(monkeypatch
     snapshot = base.snapshot().replace("198.51.100.55/24", "192.0.2.55/24")
     plan = planned("nxos", base.firmware, snapshot, "qos-queue-policy", "ExampleQueue",
                    {"queue-1": "40", "default-queue": "60"}, impact=False)
-    device = SimpleNamespace(platform="nxos", protected={}, audit_policy={})
+    device = SimpleNamespace(name="fixture", platform="nxos", protected={}, audit_policy={})
     access = object.__new__(DeviceAccess)
     access.device = device
     access.read_seconds = None

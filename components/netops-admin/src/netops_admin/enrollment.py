@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import ipaddress
 import json
@@ -8,7 +9,7 @@ import secrets
 from dataclasses import asdict
 from importlib import resources
 
-from netops_admin import __version__, admin_accounts, audit, cisco_accounts, engine, eos_enrollment_1_0_15
+from netops_admin import admin_accounts, audit, cisco_accounts, engine
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
@@ -32,9 +33,38 @@ PROBES = {
 }
 # platforms whose probe argument names the interface whose description the self-test changes
 INTERFACE_PROBES = ("eos", "ios", "iosxe", "nxos", "junos", "ruckus")
+# 1.0.16 marked an EOS baseline it migrated for an enrollment issued by 1.0.15, which 1.0.17 no longer accepts.
+EOS_1_0_15_MARKER = "eos_legacy_profiles"
 
 
-def binding(device, accounts, firmware, config, *, legacy_fortios=False, legacy_eos=False):
+def eos_1_0_15_baseline(device, baseline) -> bool:
+    """Whether an EOS account baseline still carries the 1.0.16 migration of an enrollment issued by 1.0.15."""
+    return device.platform == "eos" and isinstance(baseline, dict) and EOS_1_0_15_MARKER in baseline
+
+
+def _recovered_eos_baseline(runtime, device, accounts):
+    """The baseline to keep after a verified self-test of an EOS device migrated by 1.0.16, or None.
+
+    The live accounts must equal the stored baseline, as at the start of the enrollment. The document keeps every
+    field except the marker; the account inventory names the accounts the new certificate binds."""
+    from netops_admin import execute
+
+    baseline = runtime.store.baseline_document(device.name)
+    if not eos_1_0_15_baseline(device, baseline):
+        return None
+    enrolled = admin_accounts.account_hash(accounts)
+    if baseline.get("accounts") != enrolled:
+        execute._block_accounts(runtime, device)
+        raise Rejected(["the administrator accounts changed since the last operation"])
+    document = copy.deepcopy(baseline)
+    del document[EOS_1_0_15_MARKER]
+    inventory = document.get("cisco_inventory")
+    if isinstance(inventory, dict):
+        inventory["enrolled_accounts"] = enrolled
+    return document
+
+
+def binding(device, accounts, firmware, config, *, legacy_fortios=False):
     fields = asdict(device)
     # The existing fingerprint already binds this public key.
     fields.pop("host_key", None)
@@ -52,44 +82,19 @@ def binding(device, accounts, firmware, config, *, legacy_fortios=False, legacy_
     fields.pop("junos_reboot_return_seconds", None)
     fields.pop("eos_boot_wait_seconds", None)
     fields.pop("fabric_engine_isolated", None)
-    if legacy_eos:
-        profile_hashes = eos_enrollment_1_0_15.PROFILE_HASHES
-    else:
-        profiles = resources.files("netops_admin") / "profiles"
-        # Fabric Engine binds its profiles separately in fabric_engine_evidence.
-        profile_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                          for p in profiles.iterdir() if p.name.endswith(".json")
-                          and not p.name.startswith("fabric-engine-")
-                          and ((device.platform == "fortios" and not legacy_fortios)
-                               or p.name != "fortios-admin-trusthost.json")}
+    profiles = resources.files("netops_admin") / "profiles"
+    # Fabric Engine and ZoneFlex bind their profiles separately (fabric_engine_evidence, zoneflex_execution).
+    profile_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                      for p in profiles.iterdir() if p.name.endswith(".json")
+                      and not p.name.startswith(("fabric-engine-", "ruckus-zoneflex-"))
+                      and ((device.platform == "fortios" and not legacy_fortios)
+                           or p.name != "fortios-admin-trusthost.json")}
     value = {"protocol": PROTOCOL, "device": fields, "accounts": admin_accounts.account_hash(accounts), "firmware": firmware,
              "profiles": profile_hashes, "notify": None if config.notify is None else asdict(config.notify),
              "export_status_file": config.export_status_file}
     if device.platform == "fortios" and not legacy_fortios:
         value["fp_version"] = 2
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-def eos_legacy_enrollment(runtime, device, baseline, accounts, firmware, certificate=None):
-    """Prove the old certificate against its original account hash and profile set."""
-    legacy_release = eos_enrollment_1_0_15.LEGACY_RELEASE
-    # Development trees retain the predecessor's version until the release freeze.
-    if __version__ not in (legacy_release, eos_enrollment_1_0_15.COMPATIBILITY_RELEASE):
-        return False
-    legacy = getattr(accounts, "legacy", None)
-    if legacy is None or baseline.get("eos_legacy_profiles", legacy_release) != legacy_release:
-        return False
-    inventory = baseline.get("cisco_inventory")
-    anchor = baseline["accounts"] if inventory is None else inventory["enrolled_accounts"]
-    if inventory is None:
-        if anchor != legacy:
-            return False
-    elif baseline["accounts"] != accounts and cisco_accounts.transition(runtime, device, baseline, accounts) is None:
-        return False
-    if certificate is None:
-        certificate = runtime.store.enrollment(device.name)
-    return bool(certificate and certificate.get("protocol") == PROTOCOL
-                and certificate.get("binding") == binding(device, anchor, firmware, runtime.config, legacy_eos=True))
 
 
 def require(runtime, device, accounts, firmware, *, migrate=False, oneshot_proof=None):
@@ -105,18 +110,6 @@ def require(runtime, device, accounts, firmware, *, migrate=False, oneshot_proof
                 original = (baseline.get("cisco_inventory") or {}).get("enrolled_accounts", baseline["accounts"])
                 if certificate.get("binding") == binding(device, original, firmware, runtime.config):
                     return
-            if (device.platform == "eos" and baseline
-                    and eos_legacy_enrollment(runtime, device, baseline, accounts, firmware, certificate)):
-                if migrate and "eos_legacy_profiles" not in baseline:
-                    release = eos_enrollment_1_0_15.LEGACY_RELEASE
-                    if "cisco_inventory" in baseline:
-                        runtime.store.save_baseline(device.name, baseline["accounts"],
-                                                    cisco_inventory=baseline["cisco_inventory"],
-                                                    eos_legacy_profiles=release)
-                    else:
-                        cisco_accounts.finalize(runtime, device, {"accounts": accounts, "names": sorted(device.accounts)},
-                                                eos_legacy_profiles=release)
-                return
         if isinstance(accounts, admin_accounts.Fingerprints) and "fp_version" not in certificate:
             baseline = runtime.store.baseline_document(device.name)
             if (baseline and admin_accounts.match(baseline, accounts)
@@ -240,6 +233,17 @@ def run(runtime, device_name, probe, *, oneshot=False, fabric_engine=False):
     device = runtime.config.devices.get(device_name)
     if device is None:
         raise Rejected(["device is not configured"])
+    if device.platform == "linux":
+        if probe is not None or oneshot or fabric_engine:
+            raise Rejected(["Linux enrollment runs its own safeguard self-test without a probe"])
+        from netops_admin import linux_admin
+
+        return linux_admin.enroll(runtime, device)
+    if device.platform == "ruckus_zoneflex":
+        if probe is not None or oneshot or fabric_engine:
+            raise Rejected(["ZoneFlex enrollment records the account and identity evidence only"])
+        from netops_admin import zoneflex_execution
+        return zoneflex_execution.enroll(runtime, device)
     if device.platform == "fabric_engine" or fabric_engine:
         if device.platform != "fabric_engine" or probe is not None or oneshot:
             raise Rejected(["Fabric Engine enrollment requires its own read-only scope"])
@@ -325,6 +329,11 @@ def complete(runtime, device, access, record):
                    "firmware": plan["firmware"], "change_id": record["change_id"], "completed_at": audit.now_utc()}
     if isinstance(accounts, admin_accounts.Fingerprints):
         certificate["fp_version"] = 2
+    recovered = _recovered_eos_baseline(runtime, device, accounts) if device.platform == "eos" else None
+    if recovered is not None:
+        # _apply removed the previous certificate before the self-test. Until save_enrollment, the device has no
+        # certificate and every write requires enrollment.
+        runtime.store.replace_baseline(device.name, recovered)
     runtime.store.save_enrollment(device.name, certificate)
     record["enrollment"] = "valid"
     runtime.store.save(record)

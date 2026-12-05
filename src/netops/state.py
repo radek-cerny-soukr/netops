@@ -6,7 +6,7 @@ from . import __version__
 from .files import STATE, UIDS, read_private
 
 INITIALIZE_HINT = "NetOps is not initialized; run docker compose run --rm netops init first"
-STATE_PREDECESSORS = {"1.0.13": "1.0.12", "1.0.14": "1.0.13", "1.0.15": "1.0.14", "1.0.16": "1.0.15"}
+STATE_PREDECESSORS = {"1.0.13": "1.0.12", "1.0.14": "1.0.13", "1.0.15": "1.0.14", "1.0.16": "1.0.15", "1.0.17": "1.0.16"}
 
 class StateCompatibilityError(ValueError):
     pass

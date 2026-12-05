@@ -483,7 +483,7 @@ def signed_reports_line(line, version):
     `**NetOps <version>:** ...` that names the signed acceptance reports and `netops-<version>-SHA256SUMS`, without
     a phrase of RELEASE_STATE_PHRASES. It stays true before and after the release.
     """
-    return (line.startswith("**NetOps " + version + ":** ")
+    return (line.startswith(("**NetOps " + version + ":** ", "**Acceptance of " + version + ":** "))
             and re.search(r"\bsigned\b", line) is not None
             and re.search(r"\bacceptance reports?\b", line) is not None
             and ("netops-" + version + "-SHA256SUMS") in line
@@ -517,27 +517,56 @@ def client_acceptance_errors(clients, version, notes_exist=True):
     return ["README Tested MCP clients has neither a result table for NetOps " + version + " nor the statement that the signed acceptance reports of NetOps " + version + " hold the client results"]
 
 def support_errors(readme, verified, version, notes_exist=False):
-    supported = section(readme, "## Supported devices and firmware")
-    lines = [line for line in LIVE_LINE.finditer(supported) if line.group(1) == version]
+    legacy_devices = section(readme, "## Supported devices and firmware")
+    supported = legacy_devices or section(readme, "## Supported platforms")
+    evidence_doc = legacy_devices or verified
+    evidence_path = "README" if legacy_devices else "docs/verified-support.md"
+    lines = [line for line in LIVE_LINE.finditer(evidence_doc) if line.group(1) == version]
     evidence_version = version
     if not lines and re.fullmatch(r"1\.0\.[1-9][0-9]*", version):
         previous = "1.0." + str(int(version.rsplit(".", 1)[1]) - 1)
         reference = f"NetOps {version} carries forward the device verification of NetOps {previous}."
-        if any(line.startswith(reference + " ") or line == reference for line in supported.splitlines()):
+        if any(line.startswith(reference + " ") or line == reference for line in evidence_doc.splitlines()):
             evidence_version = previous
-            lines = [line for line in LIVE_LINE.finditer(supported) if line.group(1) == evidence_version]
-    errors = [] if lines else ["README Supported devices has no live verification of NetOps " + version]
+            lines = [line for line in LIVE_LINE.finditer(evidence_doc) if line.group(1) == evidence_version]
+    errors = [] if lines else [evidence_path + " has no live verification of NetOps " + version]
     rows = {row.split("|")[1].strip(): row for row in supported.splitlines() if row.startswith("| ")}
     for line in lines:
         pairs = LIVE_FIRMWARE.findall(line.group(0))
         if len(pairs) != len(re.findall(r"\bbuild\d+\b", line.group(0))):
-            errors.append("README live verification names a build without its platform and firmware version")
-        errors += ["README live verification names " + platform + " " + firmware + " outside the Supported devices table"
+            errors.append(evidence_path + " live verification names a build without its platform and firmware version")
+        errors += [evidence_path + " live verification names " + platform + " " + firmware + " outside the README platform table"
                    for platform, firmware in pairs if not re.search(r"(?<![\w.])" + re.escape(firmware) + r"\b", rows.get(platform, ""))]
     if "NetOps " + evidence_version not in verified:
         errors.append("docs/verified-support.md does not name NetOps " + evidence_version)
-    errors += client_acceptance_errors(section(readme, "#### Tested MCP clients"), version, notes_exist)
+    if legacy_devices:
+        errors += client_acceptance_errors(section(readme, "#### Tested MCP clients"), version, notes_exist)
+    elif not any(signed_reports_line(line, version) for line in section(readme, "## Verification and release").splitlines()):
+        errors.append("README verification must name the signed client acceptance reports of NetOps " + version)
     return errors
+
+
+def generated_support_errors(root):
+    path = Path(__file__).with_name("support_matrix.py")
+    spec = importlib.util.spec_from_file_location("support_matrix", path)
+    matrix = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(matrix)
+    findings = matrix.Findings()
+    try:
+        data = matrix.load_evidence(root / "release/support-evidence.json")
+        matrix.check_copies(root, data, findings)
+    except matrix.EvidenceError as error:
+        return [str(error)]
+    errors = [message for _, message in findings]
+    # The README roles must follow the evidence and the platform registries of the code, not only the data file.
+    roles = matrix.Findings()
+    try:
+        matrix.check_device_roles(root, data, roles)
+    except (matrix.EvidenceError, OSError, SyntaxError, UnicodeError) as error:
+        return errors + ["support overview roles cannot be checked: " + str(error)]
+    return errors + [message for _, message in roles]
+
+
 CANDIDATE_BRANCH = re.compile(r"release/[^\s\"']*-candidate")
 
 def workflow_branch_errors(texts, version):
@@ -666,6 +695,7 @@ def check(root, release=False, until_freeze=False, private_names=None, reports=N
     if release:
         errors.extend(support_errors(readme_text, (root / "docs/verified-support.md").read_text(encoding="utf-8"), version,
                                        (root / "release" / ("notes-" + version + ".md")).is_file()))
+        errors.extend(generated_support_errors(root))
         errors.extend(release_state_text_errors(root, version))
     errors.extend(helper_package_errors(root))
     errors.extend(workflow_branch_errors({name: (root / ".github/workflows" / name).read_text(encoding="utf-8")

@@ -320,7 +320,7 @@ def test_targeted_maintenance_fields_keep_the_fortios_redaction_boundary(monkeyp
     from contextlib import nullcontext
 
     access = DeviceAccess.__new__(DeviceAccess)
-    access.device = SimpleNamespace(platform="fortios", address="192.0.2.1")
+    access.device = SimpleNamespace(name="fixture", platform="fortios", address="192.0.2.1")
     access.credential = object()
     monkeypatch.setattr(access, "_fortinet", lambda *_: nullcontext(object()))
     monkeypatch.setattr(access, "_fortinet_read", lambda *_, **__: SimpleNamespace(rc=0,

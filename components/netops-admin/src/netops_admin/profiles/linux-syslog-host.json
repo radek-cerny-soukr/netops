@@ -1,0 +1,56 @@
+{
+  "platform": "linux",
+  "versions": [
+    "26.04.1"
+  ],
+  "ops": [
+    "create",
+    "delete"
+  ],
+  "table": "syslog-host",
+  "key_pattern": "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$",
+  "protected_keys": [],
+  "attributes": {
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": "514",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    },
+    "protocol": {
+      "type": "text",
+      "max_length": 3,
+      "pattern": "^(udp|tcp)$",
+      "default": "udp",
+      "required_on_create": false,
+      "update": false,
+      "unset": false,
+      "referenced_update": false
+    }
+  },
+  "fixed": {},
+  "volatile": [],
+  "reserved_values": {},
+  "inverse_identity_changes": {},
+  "rollback_evidence": "Admin writes only its own drop-in /etc/rsyslog.d/90-netops.conf. Before the write it saves the drop-in (or its absence) with its sha256 and enables the persistent safeguard netops-guard-<change>.service and .timer (OnActiveSec = safeguard_seconds) and reads the timer back; the service restores the saved drop-in and restarts rsyslog (the new drop-in passes rsyslogd -N1 first). The check account reads systemctl is-active rsyslog (forwarding delivery is not read) and the sha256 of the drop-in; confirmation stops and removes the units. Undo is the inverse operation behind the same safeguard and is refused when the drop-in or the object changed outside Admin.",
+  "measured": true,
+  "measured_evidence": [
+    {
+      "platform": "Ubuntu",
+      "version": "26.04.1",
+      "date": "2026-12-04",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    }
+  ],
+  "undo_ops": [
+    "create",
+    "delete"
+  ]
+}

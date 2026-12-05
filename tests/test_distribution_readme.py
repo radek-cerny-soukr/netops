@@ -136,14 +136,14 @@ class DistributionReadmeTest(unittest.TestCase):
             self.assertEqual(set(downloads), {version})
             self.assertIn(f'netops-{version}-SHA256SUMS.sigstore.json', document)
             self.assertIn(f'netops-{version}-SHA256SUMS', document)
-        self.assertIn('a 1.0.15 instance', readme)
-        self.assertIn('"upgrade":{"from":"1.0.15","to":"1.0.16"}', guide)
+        self.assertIn('a 1.0.16 instance', readme)
+        self.assertIn('"upgrade":{"from":"1.0.16","to":"1.0.17"}', guide)
         self.assertIn('No inventory or credential changes are required', guide)
         for document in (readme, guide):
-            self.assertIn('After upgrading from 1.0.15 to 1.0.16, re-enroll every enrolled device outside EOS before its next Admin change. Matching EOS enrollments can carry over temporarily.', document)
+            self.assertIn('After upgrading from 1.0.16 to 1.0.17, re-enroll every enrolled Admin device before its next change. This includes EOS devices still using an enrollment issued by 1.0.15, even if they ran under 1.0.16.', document)
         self.assertIn('keyboard-interactive', guide)
         self.assertIn('five seconds', guide)
-        self.assertIn('netops-1016', guide)
+        self.assertIn('netops-1017', guide)
 
     def test_current_release_documents_page_boundary_security_fix(self):
         root = Path(__file__).resolve().parents[1]
@@ -203,14 +203,23 @@ class DistributionReadmeTest(unittest.TestCase):
         self.assertIn(f'**{helper} Helper, {auditor} Auditor and {admin} Admin tools**', readme)
         self.assertEqual((helper, auditor, admin), (39, 8, 19))
 
+    def test_readme_is_a_short_presentation(self):
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        version = re.search(r'__version__ = "([^"]+)"', (ROOT / 'src/netops/__init__.py').read_text())[1]
+        self.assertLessEqual(len(readme.encode('utf-8')), 12 * 1024)
+        self.assertIn(f'This README describes NetOps {version}', readme)
+        self.assertIn('## Supported platforms', readme)
+        self.assertIn('(docs/verified-support.md)', readme)
+        self.assertNotIn('**✓**', readme)
+        self.assertNotIn('| OS (profile)', readme)
+        self.assertNotIn('Live verification of NetOps', readme)
+
     def test_normalized_coverage_matrix_and_legend_stay_consistent(self):
-        root = Path(__file__).resolve().parents[1]
-        documents = [(root / name).read_text() for name in ('README.md', 'docs/verified-support.md')]
-        blocks = [text.split('**✓**', 1)[1].split('Catalogue, triage', 1)[0] for text in documents]
-        self.assertEqual(*blocks)
-        header = next(line for line in blocks[0].splitlines() if line.startswith('| OS '))
+        verified = (ROOT / 'docs/verified-support.md').read_text(encoding='utf-8')
+        block = verified.split('**✓**', 1)[1].split('Catalogue, triage', 1)[0]
+        header = next(line for line in block.splitlines() if line.startswith('| OS '))
         lag_column = [cell.strip() for cell in header.split('|')[1:-1]].index('LAG')
-        for line in blocks[0].splitlines():
+        for line in block.splitlines():
             if not line.startswith('| ') or line.startswith('| OS '):
                 continue
             cells = [cell.strip() for cell in line.split('|')[1:-1]]
@@ -218,8 +227,8 @@ class DistributionReadmeTest(unittest.TestCase):
                 self.assertIn('⁶', cells[lag_column], cells[0])
             for label in ('replay', 'transit', 'ARP'):
                 if label in cells[-1]:
-                    self.assertIn(f'**{label}** means', documents[0])
-        self.assertNotIn('shared router reads', blocks[0])
+                    self.assertIn(f'**{label}** means', verified)
+        self.assertNotIn('shared router reads', block)
 
     def test_canonical_value_release_links_resolve_to_the_contract(self):
         root = Path(__file__).resolve().parents[1]

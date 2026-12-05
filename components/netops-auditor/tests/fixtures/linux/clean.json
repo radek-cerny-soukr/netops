@@ -1,0 +1,132 @@
+{
+ "sshd": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "port 22\naddressfamily any\nlistenaddress 0.0.0.0:22\nlistenaddress [::]:22\nusepam yes\npermitrootlogin no\npasswordauthentication no\nkbdinteractiveauthentication no\nauthenticationmethods any\nmaxauthtries 4\nclientaliveinterval 300\nclientalivecountmax 2\nciphers aes128-ctr,aes192-ctr,aes256-ctr\nmacs hmac-sha2-256,hmac-sha2-512\nkexalgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group16-sha512\nhostkey /etc/ssh/ssh_host_ed25519_key\n"
+ },
+ "passwd": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nsshd:x:105:65534::/run/sshd:/usr/sbin/nologin\noperator1:x:1000:1000:Operator:/home/operator1:/bin/bash\nnetops-audit:x:1001:1001::/home/netops-audit:/bin/sh\n"
+ },
+ "group": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "root:x:0:\nsudo:x:27:operator1\noperator1:x:1000:\nnetops-audit:x:1001:\n"
+ },
+ "passwd-status": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "root L 2026-11-01 0 99999 7 -1\ndaemon L 2026-11-01 0 99999 7 -1\nsshd L 2026-11-01 0 99999 7 -1\noperator1 P 2026-11-01 0 99999 7 -1\nnetops-audit L 2026-11-01 0 99999 7 -1\n"
+ },
+ "sudoers": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "Defaults env_reset\nDefaults mail_badpass\nDefaults secure_path=\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\nroot ALL = (ALL : ALL) ALL\n%sudo ALL = (ALL : ALL) ALL\nnetops-audit ALL = (root) NOPASSWD: /usr/sbin/sshd -T, /usr/bin/passwd -S -a\n"
+ },
+ "sudoers-files": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "   131074      4 -r--r-----   1 root     root         1800 Nov  1  2026 /etc/sudoers\n   131075      4 drwxr-x---   2 root     root         4096 Nov  1  2026 /etc/sudoers.d\n   131076      4 -r--r-----   1 root     root          958 Nov  1  2026 /etc/sudoers.d/README\n   131077      4 -r--r-----   1 root     root          300 Nov  1  2026 /etc/sudoers.d/netops-audit\n"
+ },
+ "timedatectl": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "Timezone=Etc/UTC\nLocalRTC=no\nCanNTP=yes\nNTP=yes\nNTPSynchronized=yes\nTimeUSec=Thu 2026-12-03 10:00:00 UTC\nRTCTimeUSec=Thu 2026-12-03 10:00:00 UTC\n"
+ },
+ "timesync": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "LinkNTPServers=\nSystemNTPServers=192.0.2.123\nFallbackNTPServers=ntp.example.org\nServerName=192.0.2.123\nServerAddress=192.0.2.123\nRootDistanceMaxUSec=5s\nPollIntervalMinUSec=32s\nPollIntervalMaxUSec=34min 8s\n"
+ },
+ "chrony": {
+  "rc": 127,
+  "stderr": "command-missing",
+  "text": ""
+ },
+ "rsyslog": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "/etc/rsyslog.conf:module(load=\"imuxsock\")\n/etc/rsyslog.conf:module(load=\"imklog\")\n/etc/rsyslog.conf:$FileOwner syslog\n/etc/rsyslog.conf:$IncludeConfig /etc/rsyslog.d/*.conf\n/etc/rsyslog.d/50-default.conf:auth,authpriv.* /var/log/auth.log\n/etc/rsyslog.d/60-remote.conf:*.* @@192.0.2.50:514\n"
+ },
+ "journald": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "# /etc/systemd/journald.conf\n[Journal]\n#Storage=auto\nStorage=persistent\n"
+ },
+ "journal-dir": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "directory\n"
+ },
+ "nft": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "table inet filter {\n\tset admin_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\telements = { 192.0.2.0/24 }\n\t}\n\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\tct state established,related accept\n\t\tiifname \"lo\" accept\n\t\tip saddr @admin_v4 tcp dport 22 accept\n\t\tip6 saddr 2001:db8::/32 tcp dport 22 accept\n\t\tudp dport 123 accept\n\t\tmeta l4proto ipv6-icmp accept\n\t\tcounter packets 0 bytes 0 drop\n\t}\n\n\tchain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t}\n\n\tchain output {\n\t\ttype filter hook output priority filter; policy accept;\n\t}\n}\n"
+ },
+ "iptables-legacy": {
+  "rc": 1,
+  "stderr": "command-missing",
+  "text": ""
+ },
+ "pve-firewall": {
+  "rc": 1,
+  "stderr": "command-missing",
+  "text": ""
+ },
+ "snmpd": {
+  "rc": 1,
+  "stderr": "file-missing",
+  "text": ""
+ },
+ "listeners": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "udp   UNCONN 0      0              [::1]:323             [::]:*    users:((\"chronyd\",pid=700,fd=6))\ntcp   LISTEN 0      4096         0.0.0.0:22          0.0.0.0:*    users:((\"sshd\",pid=800,fd=3))\ntcp   LISTEN 0      4096            [::]:22             [::]:*    users:((\"sshd\",pid=800,fd=4))\n"
+ },
+ "unit-files": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "ssh.service                            enabled         enabled\nrsyslog.service                        enabled         enabled\nsystemd-timesyncd.service              enabled         enabled\nunattended-upgrades.service            enabled         enabled\nnftables.service                       enabled         enabled\n"
+ },
+ "running": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "ssh.service                 loaded active running OpenBSD Secure Shell server\nrsyslog.service             loaded active running System Logging Service\nsystemd-timesyncd.service   loaded active running Network Time Synchronization\nsystemd-journald.service    loaded active running Journal Service\n"
+ },
+ "sysctl": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "net.ipv4.ip_forward = 0\nnet.ipv6.conf.all.forwarding = 0\nnet.ipv4.conf.all.accept_redirects = 0\nnet.ipv4.conf.default.accept_redirects = 0\nnet.ipv6.conf.all.accept_redirects = 0\nnet.ipv6.conf.default.accept_redirects = 0\nnet.ipv4.conf.all.send_redirects = 0\nnet.ipv4.conf.default.send_redirects = 0\nnet.ipv4.conf.all.accept_source_route = 0\nnet.ipv4.conf.default.accept_source_route = 0\nnet.ipv6.conf.all.accept_source_route = 0\nnet.ipv6.conf.default.accept_source_route = 0\nnet.ipv4.conf.all.rp_filter = 2\nnet.ipv4.conf.default.rp_filter = 2\n"
+ },
+ "rp-filter": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "net.ipv4.conf.all.rp_filter = 2\nnet.ipv4.conf.default.rp_filter = 2\nnet.ipv4.conf.eth0.rp_filter = 2\nnet.ipv4.conf.lo.rp_filter = 2\n"
+ },
+ "apt-upgradable": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "Listing...\n"
+ },
+ "apt-lists": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "1796290800\n"
+ },
+ "apt-config": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "APT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n"
+ },
+ "reboot-required": {
+  "rc": 1,
+  "stderr": "file-missing",
+  "text": ""
+ },
+ "clock": {
+  "rc": 0,
+  "stderr": "none",
+  "text": "1796294400\n"
+ }
+}

@@ -1,0 +1,31 @@
+show sysinfo
+System Overview:
+  Name= host01
+  IP Address= 192.0.2.5
+  MAC Address= 00:00:5e:00:53:01
+  Uptime= 5d 15h 59m
+  Model= r610
+  Serial Number= 000000000001
+  Version= 200.15.6.212.27
+ 
+Devices Overview:
+  Number of APs= 1
+  Number of Client Devices= 13
+  Number of Rogue Devices= 4
+ 
+Usage Summary:
+  Usage of 1 hr:
+    Max. Concurrent Users= 14
+    Bytes Transmitted= 46.35M
+    Number of Rogue Devices= 4
+  Usage of 24 hr:
+    Max. Concurrent Users= 17
+    Bytes Transmitted= 8.49G
+    Number of Rogue Devices= 19
+ 
+Memory Utilization:
+  Used Bytes= 232040(kB)
+  Used Percentage= 50%
+  Free Bytes= 238916(kB)
+  Free Percentage= 50%
+ 

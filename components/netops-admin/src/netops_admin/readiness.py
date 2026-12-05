@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 from netops_admin import audit_gate, engine, enrollment, execute, fortiadc, fortios, fortios_tables, oneshot, prediction, privileges
 from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, operation
 from netops_admin.config import lab_device_enabled, summary as configuration_summary
@@ -255,6 +256,12 @@ def _doctor(runtime, device_name: str, *, local=False, allow_lab=False) -> dict:
         return result
     if device.platform == "fabric_engine":
         return _fabric_engine_doctor(runtime, device, report)
+    if device.platform == "linux":
+        from netops_admin import linux_admin
+
+        return linux_admin.doctor(runtime, device, report)
+    if device.platform == "ruckus_zoneflex":
+        return _zoneflex_doctor(runtime, device, report)
     adapter = execute._adapter(device.platform)
     if device.schema is not None:
         from netops_admin import schema_runtime
@@ -300,6 +307,28 @@ def _fabric_engine_doctor(runtime, device, report):
     if not reached and device.audit_policy is not None:
         report.skip("audit policy")
     return _result(report, device, proof.identity.version if reached else None)
+
+
+def _zoneflex_doctor(runtime, device, report):
+    """Identity and the super account of the write session, an independent check session and the enrollment."""
+    from . import zoneflex_execution
+
+    def inspect():
+        try:
+            with zoneflex_execution._session(runtime, device) as shell:
+                identity, _support = zoneflex_execution._identity(shell)
+            with zoneflex_execution._session(runtime, device, check=True) as checker:
+                zoneflex_execution._identity(checker)
+        except zoneflex_execution.ERRORS:
+            raise zoneflex_execution._unavailable() from None
+        return identity
+
+    reached, identity = report.attempt("ZoneFlex identity, super account and check session", inspect)
+    if reached:
+        report.attempt("enrollment", lambda: zoneflex_execution._require_enrollment(runtime, device, identity))
+    else:
+        report.skip("enrollment")
+    return _result(report, device, identity.version if reached else None)
 
 
 def _remote_checks(runtime, device, report, adapter, access, remote, rights, preflight):

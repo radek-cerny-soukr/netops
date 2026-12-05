@@ -27,6 +27,7 @@ class DeviceRefused(Exception):
 
 class FakeFortiOS:
     firmware = ("8.0.0", "0167")
+    system_status_banner = None
 
     def __init__(self, hostname="fw-lab"):
         self.hostname = hostname
@@ -231,8 +232,8 @@ class FakeFortiOS:
         if command == "diagnose sys uuid allow-manual-set":
             return "allow-manual-set is " + ("enabled" if self.manual_policy_uuid else "disabled") + "\n"
         if command == "get system status":
-            return "Version: FortiGate-60F v%s,build%s,260420 (GA.F)\nSystem time: %s\n" % \
-                (self.firmware + (self.clock.strftime("%a %b %d %H:%M:%S %Y"),))
+            banner = self.system_status_banner or "Version: FortiGate-60F v%s,build%s,260420 (GA.F)" % self.firmware
+            return f"{banner}\nSystem time: {self.clock:%a %b %d %H:%M:%S %Y}\n"
         if command == "get system admin list":
             rows = ["netops-rw            ssh            wan1:192.0.2.1:22        root     netops-rw   192.0.2.9:4000   now"]
             rows += ["%-20s ssh            wan1:192.0.2.1:22        root     super_admin 192.0.2.8:4000   now" % name

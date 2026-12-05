@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from types import MappingProxyType
 
-from . import l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_junos
+from . import l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_junos, l1_linux, l1_ruckus
 
 TAXONOMY = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "l3", "ports", "fabric"})
 VISIBLE = "visible"
@@ -19,7 +19,7 @@ REASONS = {
     HIDDEN: frozenset({"access-denied", "permission-denied"}),
     UNPROVEN: frozenset({"visibility-unproven", "inheritance-unresolved", "admin-visibility-unproven"}),
     INCOMPLETE: frozenset({"pager", "timeout", "output-limit", "truncated", "invalid-utf8", "admin-profile-mismatch",
-                           "authentication-failed", "transport-error", "command-rejected"}),
+                           "authentication-failed", "transport-error", "command-rejected", "unrecognized-output"}),
     NOT_SUPPORTED: frozenset({"command-unavailable", "platform-not-supported"}),
 }
 
@@ -96,6 +96,8 @@ PLATFORMS = MappingProxyType({
     "fortios": Platform(l1_fortios, "checks_fortios", ("file", "ssh", "fortios-rest"), (), "fortios_audit"),
     "juniper-junos": Platform(l1_junos, "checks_juniper_junos", ("file", "ssh"),
                              ("juniper_junos", "juniper_junos_els")),
+    "linux": Platform(l1_linux, "checks_linux", ("file", "ssh"), ()),
+    "ruckus": Platform(l1_ruckus, "checks_ruckus", ("file", "ssh"), ("ruckus_unleashed", "ruckus_zoneflex")),
 })
 
 INVENTORY_ALIASES = MappingProxyType({

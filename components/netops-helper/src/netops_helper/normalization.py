@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from netops_core.cisco_identity import is_ios_xe
+
 # One profile per OS; the device type (switch/router/firewall) is an inventory
 # attribute that only enables template groups, never an identity check.
 IDENTITY_PROFILES = frozenset({
@@ -47,18 +49,6 @@ def _nxos_sku(chassis: str | None) -> str | None:
     """Keep the SKU only: 'Nexus9000 C9336C-FX2' -> 'C9336C-FX2'; 'Nexus5548' stays."""
     match = re.match(r"(?i)nexus[ \t]*[0-9]*[ \t]+(\S+)", chassis or "")
     return match[1] if match else chassis
-
-
-_IOS_XE = re.compile(
-    r"^Cisco IOS (?:XE Software,|Software, IOS[ -]XE\b|Software \[IOSXE\],"
-    r"|Software(?: \[[A-Za-z0-9]+\])?, [^\r\n()]+ Software "
-    r"\([A-Za-z0-9_-]+_IOSXE\),)",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
-def is_ios_xe(output: str) -> bool:
-    return bool(_IOS_XE.search(output))
 
 
 def parse_identity(profile: str, output: str, warnings: list[str] | None = None) -> dict:

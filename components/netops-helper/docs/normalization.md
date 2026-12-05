@@ -373,3 +373,32 @@ Linux does not invent VLAN/trunk membership or administrative state from
 `addresses`, enabled `links` adds MAC and administrative state, and enabled
 `routes` adds the IPv4 default gateway. The public query catalogue preserves
 the 1.0.7 commands and descriptions.
+
+
+## Ruckus ZoneFlex standalone
+
+`ssh_read` returns the shared `normalized` envelope and per-command source status.
+`system_info` populates the standard `identity` fields. The remaining reads
+return `normalized.table` and `normalized.records`. ZoneFlex-specific fields
+such as forwarding mode, tagged VLAN text, configured SNMP
+versions and radio frequency live under `zoneflex` in the relevant row.
+
+| Query | Table or record | Main fields |
+|---|---|---|
+| `system_info` | `identity` | `hostname`, `model`, `serial_number`, `os_version`, `uptime` |
+| `ethernet_info` | `interface_status` | `interface`, `port`, `oper_status`, `physical_link`, `logical_link`, `speed`, `duplex`, `vlan_id` |
+| `management_ip` | `ip_interface` | `interface`, `ip`, `prefix_length`, `vlan_id`, `gateway`, `ip_mode` |
+| `wlans` | `wlans` | `id`, `name`, `ssid`, `service_enabled`, `vlan_id`, `authentication`, `encryption`, `radio`, `bssid` |
+| `clients` | `clients` | `mac`, `ip` if reported, `signal` (CLI RSSI), `wlan`, `ssid`, `bssid`, `radio`, `channel`, `vlan_id` |
+| `radios` | `radios` | `radio`, `band`, `channel`, `country`, `tx_power` (configured value) |
+| `syslog` | `syslog` | `enabled`, `host`, `port`, `protocol` |
+| `snmp` | `snmp` | `version`, `enabled`, `trap_enabled`, `host`, `notification_type` |
+
+A successful WAN read can have a separate management source marked
+`not_applicable`. An all-clear station capture with zero clients has status
+`empty` and complete coverage. Incomplete sources are listed in the envelope
+and available rows are preserved. Missing settings remain null, including
+VLANs for WLAN IDs absent from the interface table and client IPs absent from
+the station listing. WLAN authentication and encryption are null. SNMP
+source evidence contains only allowlisted values and the trap row covers
+SNMPv2c. The agent's configured versions may also include SNMPv3.

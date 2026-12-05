@@ -6,6 +6,7 @@ import pytest
 from netops_core import fabric_engine as fe, hostkey
 from netops_core import fabric_engine_ssh as transport
 from netops_core.fabric_engine_config import Context, parse_config
+from netops_core.firmware_warnings import firmware_result
 from netops_core.session import SessionError
 from test_fabric_engine import capture
 from test_fortinet_session import PUBLIC_KEY, PIN, _device
@@ -64,10 +65,24 @@ def fake(monkeypatch, tmp_path):
         client.write_text(f"#!{sys.executable}\n" + "".join(f"{key} = {value!r}\n" for key, value in values.items())
                           + FAKE)
         client.chmod(0o700)
-        return transport.open_session(_device(platform="fabric_engine", host_key_fingerprint=PIN),
+        return transport.open_session(_device(name="switch-a", platform="fabric_engine", host_key_fingerprint=PIN),
                                       password_credential(), login="ro-sample", **limits)
 
     return install
+
+
+@pytest.mark.parametrize("read_software", [False, True])
+def test_firmware_observation_requires_the_software_read(fake, read_software):
+    steps = [_step(fe.SYS_INFO, capture("sys-info"), USER)]
+    if read_software:
+        steps.append(_step(fe.SOFTWARE, b"unreadable software inventory\n", USER))
+    with firmware_result() as finish, fake(steps) as shell:
+        assert shell.run(fe.SYS_INFO).rc == 0
+        assert finish({}) == {}
+        if read_software:
+            assert shell.run(fe.SOFTWARE).rc == 0
+            [warning] = finish({})["warnings"]
+            assert (warning["target"], warning["code"]) == ("switch-a", "firmware_version_unknown")
 
 
 def test_live_derived_replay_through_core_pty_to_config_parser(fake):

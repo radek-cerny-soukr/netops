@@ -90,7 +90,7 @@ LEGACY_IDENTITIES = {
     "fortiadc": "bb9c6069dd5c44186e40d04e2dc09e8a7fc241cd0d1112a4156dd25070d6a25f",
 }
 FINAL_COUNTS = {"fortios": 43, "exos": 27, "cisco-ios": 22, "cisco-nxos": 19,
-                "arista-eos": 20, "juniper-junos": 19, "fortiadc": 9}
+                "arista-eos": 20, "juniper-junos": 19, "fortiadc": 9, "linux": 28, "ruckus": 19}
 
 
 def fixture_names(identifier):
@@ -111,6 +111,11 @@ DOCUMENTATION_NETWORKS = (
     ipaddress.ip_network("203.0.113.0/24"),
 )
 ALLOWED_DOMAINS = ("example.invalid", "example.com", "example.net", "example.org")
+# SSH algorithm names carry the domain of the project that named them after "@" (RFC 4251, section 6),
+# for example umac-64@openssh.com; they name an algorithm, not a host, and stay in real sshd output.
+ALGORITHM_NAMESPACES = ("openssh.com", "libssh.org")
+# Loopback addresses (RFC 1122) identify no site; local resolvers and services listen on them.
+LOOPBACK_NETWORK = ipaddress.ip_network("127.0.0.0/8")
 RESERVED_TLDS = frozenset(("example", "invalid", "test", "localhost"))
 
 IPV4_PATTERN = re.compile(
@@ -153,7 +158,7 @@ FILE_SUFFIXES = frozenset(
         "tar", "gz", "bz2", "xz", "zip", "tgz", "bak", "tmp", "swp", "out", "err", "sarif",
         "pem", "crt", "cer", "der", "key", "pub", "csr", "sig", "asc",
         "png", "jpg", "jpeg", "gif", "svg", "pdf", "bin", "img", "iso", "diff", "patch",
-        "orig", "rej", "in", "env", "example", "sample", "tmpl", "tpl", "j2", "lst",
+        "orig", "rej", "in", "env", "example", "sample", "tmpl", "tpl", "j2", "lst", "pid",
     )
 )
 
@@ -243,6 +248,8 @@ def _ipv4_verdict(candidate: str):
     for network in DOCUMENTATION_NETWORKS:
         if address in network:
             return True
+    if address in LOOPBACK_NETWORK:
+        return True
     value = int(address)
     inverted = (~value) & 0xFFFFFFFF
     if (inverted & (inverted + 1)) == 0:
@@ -294,6 +301,8 @@ def _text_errors(relative: str, text: str) -> list:
                 )
         for match in DOMAIN_PATTERN.finditer(line):
             candidate = match.group(1)
+            if line[match.start() - 1:match.start()] == "@" and candidate.lower() in ALGORITHM_NAMESPACES:
+                continue
             if _suspect_domain(candidate):
                 errors.append(
                     "%s:%d holds a domain name outside the allowed documentation domains: %s"

@@ -83,7 +83,9 @@ def test_health_keeps_facts_on_refused_and_incomplete_reads_and_runs_on_new_buil
     result = call("triage_health", target="r610")
     assert result["verdict"] == "incomplete"
     assert result["firmware_support"]["status"] == "untested"
-    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
+    [warning] = [item for item in result['warnings']
+                 if isinstance(item, dict) and item.get('code') == 'firmware_untested']
+    assert (warning['target'], warning['device_version']) == ('r610', '200.15.6.212 build 999')
     assert result["chain"]["resources"]["memory"]["used_percent"] == 51
     assert result["chain"]["access_points"][0]["last_reported_restart"]["reason"] == "power cycle detect"
     assert {item["step"] for item in result["missing"]} == {"ethernet_info", "access_points"}

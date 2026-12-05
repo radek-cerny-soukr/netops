@@ -508,10 +508,9 @@ def transition(runtime, device, baseline, fingerprint, names_now=None):
     return matches[0] if len(matches) == 1 else None
 
 
-def finalize(runtime, device, observed, *, eos_legacy_profiles=None):
+def finalize(runtime, device, observed):
     baseline = runtime.store.baseline_document(device.name)
     anchor = (baseline.get("cisco_inventory") or {}).get("enrolled_accounts", baseline["accounts"])
     runtime.store.save_baseline(device.name, observed["accounts"],
                                 cisco_inventory={"names": observed["names"], "configured": sorted(device.accounts),
-                                                 "enrolled_accounts": anchor},
-                                eos_legacy_profiles=eos_legacy_profiles or baseline.get("eos_legacy_profiles"))
+                                                 "enrolled_accounts": anchor})

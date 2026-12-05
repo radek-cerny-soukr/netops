@@ -1,10 +1,14 @@
 """Real proxy -> engine -> isolated worker, with controlled concurrency, timeout plans and audit."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 
 import pytest
 
-from netops_helper import engine, endpoint_worker, locate, proxy as p
+from netops_core import session
+from netops_core.audit import Recorder
+from netops_core.firmware_warnings import firmware_result
+from netops_helper import audit, engine, endpoint_worker, locate, proxy as p
 import test_proxy_contracts as c
 from support.virtual_clock import Clock, install, worker_source
 
@@ -148,6 +152,90 @@ main()
     assert all(r['command'].startswith('show ') for r in reads)
     print('locate targets=%d slow=%s reads=%d max_active=%d unfinished=%s' % (
         count, slow, result['reads'], max(r['active'] for r in reads), result['coverage']['unfinished_targets']), flush=True)
+
+
+@pytest.fixture
+def arp_replay(tmp_path, monkeypatch):
+    from history_support import FG80F_ANSWERS, HOST_KEY_BLOB, HOST_KEY_PIN
+
+    inventory, _, _, _ = c._configure(p, tmp_path)
+    section = c._section()
+    section.update(device_types=['firewall'], enabled_queries=['arp_table'])
+    device = c._device(section)
+    device.update(host_key_fingerprint=HOST_KEY_PIN, host_key="ssh-ed25519 " + HOST_KEY_BLOB)
+    c._write(inventory, c._inventory(device))
+    endpoint = '192.0.2.110'
+    forwarded = p.Proxy().request(c._request(1, 'locate_endpoint', {
+        'targets': ['device-a'], 'endpoint': endpoint}))
+    arguments = json.loads(forwarded)['params']['arguments']
+    audit_path = tmp_path / 'audit.jsonl'
+    monkeypatch.setenv('NETOPS_HELPER_AUDIT_PATH', str(audit_path))
+    monkeypatch.setattr(audit, '_RECORDER', Recorder(audit_path, 'helper'))
+    status = (Path(__file__).parent / 'fixtures/fortios_80f_802_flow_status.txt').read_text()
+    answers = {'get system status': status.replace('build0251', 'build9251'),
+               'get system arp': FG80F_ANSWERS['get system arp']}
+    return arguments, answers
+
+
+def test_arp_firmware_warning_crosses_the_isolated_worker_boundary(monkeypatch, arp_replay):
+    arguments, answers = arp_replay
+    bootstrap = endpoint_worker.command()
+    roots = bootstrap[-1].split('; from netops_helper.endpoint_worker import main; main()')[0]
+    code = '''
+from contextlib import contextmanager
+from netops_core import session
+from netops_helper import engine
+answers = %r
+
+class Terminal:
+    def run(self, command, **options):
+        return session.FortinetResult(0, answers[command].encode(), "", "", "")
+
+@contextmanager
+def terminal(*args, **kwargs):
+    yield Terminal()
+
+engine.core_session.fortinet_session = terminal
+from netops_helper.endpoint_worker import main
+main()
+''' % answers
+    monkeypatch.setattr(endpoint_worker, 'command', lambda: bootstrap[:-1] + [roots + '\n' + code])
+
+    result = engine.locate_endpoint(**arguments)
+    assert result['ok'] and any(row['ip'] == arguments['endpoint'] for row in result['neighbors_l3']), result
+    [warning] = result['warnings']
+    assert (warning['target'], warning['code'], warning['device_version']) == (
+        'device-a', 'firmware_untested', '8.0.2 build9251',
+    )
+
+
+def test_in_process_arp_workers_inherit_only_firmware_observations(monkeypatch, arp_replay):
+    arguments, answers = arp_replay
+    probe_states = {}
+
+    class Terminal:
+        def run(self, command, **options):
+            probe_states[command] = engine._IDENTITY_PROBE.get()
+            return session.FortinetResult(0, answers[command].encode(), "", "", "")
+
+    @contextmanager
+    def terminal(*args, **kwargs):
+        yield Terminal()
+
+    monkeypatch.setattr(engine.core_session, 'fortinet_session', terminal)
+    auths = endpoint_worker.decode(arguments['targets'], arguments['auth_context'])
+    token = engine._IDENTITY_PROBE.set(True)
+    try:
+        with firmware_result() as finish:
+            result = finish(engine._locate_endpoint_run(auths, arguments['endpoint']))
+        assert probe_states == {'get system status': True, 'get system arp': False}
+    finally:
+        engine._IDENTITY_PROBE.reset(token)
+    assert result['ok'] and any(row['ip'] == arguments['endpoint'] for row in result['neighbors_l3']), result
+    [warning] = result['warnings']
+    assert (warning['target'], warning['code'], warning['device_version']) == (
+        'device-a', 'firmware_untested', '8.0.2 build9251',
+    )
 
 
 def test_shared_hostname_supplement_is_read_once_for_parallel_lldp_neighbors():

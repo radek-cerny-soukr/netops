@@ -49,7 +49,7 @@ def device_access(shell):
 @pytest.mark.parametrize("remaining_after_scan", [3, 0])
 def test_query_budget_includes_host_key_scan(monkeypatch, remaining_after_scan):
     reader = device_access(None)
-    reader.device = SimpleNamespace(platform="junos", address="192.0.2.1", port=22, legacy_ssh=None,
+    reader.device = SimpleNamespace(name="fixture", platform="junos", address="192.0.2.1", port=22, legacy_ssh=None,
                                     host_key_fingerprint="SHA256:" + "A" * 43)
     reader.credential = object()
     reader._host_key_lines = {}
@@ -195,7 +195,7 @@ def test_the_check_account_uses_its_own_management_address(monkeypatch):
     monkeypatch.setattr(access.ssh, "run_command", run_command)
     monkeypatch.setattr(access.hostkey, "scan", scan)
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
-    handle.device = SimpleNamespace(address="192.0.2.1", check_address="198.51.100.1", port=22,
+    handle.device = SimpleNamespace(name="fixture", address="192.0.2.1", check_address="198.51.100.1", port=22,
                                     host_key_fingerprint="SHA256:x", legacy_ssh=None, platform="exos")
     handle.credential = SimpleNamespace(login="netops-rw")
     handle.check_credential = SimpleNamespace(login="netops-check")
@@ -219,7 +219,7 @@ def test_query_status_gives_the_exit_status_of_a_port_without_poe(monkeypatch):
     monkeypatch.setattr(access.ssh, "run_command", run_command)
     monkeypatch.setattr(access.hostkey, "scan", lambda address, port, pin, timeout, legacy=None: "%s ssh-rsa AAAA" % address)
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
-    handle.device = SimpleNamespace(address="192.0.2.1", check_address=None, port=22,
+    handle.device = SimpleNamespace(name="fixture", address="192.0.2.1", check_address=None, port=22,
                                     host_key_fingerprint="SHA256:x", legacy_ssh=None, platform="exos")
     handle.credential = SimpleNamespace(login="netops-rw")
     handle._host_key_lines = {}
@@ -250,7 +250,7 @@ def stderr_access(monkeypatch, answers, platform="exos"):
     monkeypatch.setattr(access.ssh, "run_command", run_command)
     monkeypatch.setattr(access.hostkey, "scan", lambda address, port, pin, timeout, legacy=None: "%s ssh-rsa AAAA" % address)
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
-    handle.device = SimpleNamespace(address="192.0.2.1", check_address=None, port=22,
+    handle.device = SimpleNamespace(name="fixture", address="192.0.2.1", check_address=None, port=22,
                                     host_key_fingerprint="SHA256:x", legacy_ssh=None, platform=platform)
     handle.credential = SimpleNamespace(login="netops-rw")
     handle.check_credential = SimpleNamespace(login="netops-check")

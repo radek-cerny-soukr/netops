@@ -12,4 +12,4 @@ Helper queries must remain named, typed and enrollment-bound. No raw shell, arbi
 
 Public release assets are verified against the personally signed checksum list. Candidate source, manifest, image, tool and qualification must identify the same reviewed release. Sanitize public reports before publication; raw internal evidence remains private. Do not rewrite existing published releases or tags without a separate explicit maintainer decision.
 
-Contributions are licensed under the MIT License.
+Contributions use the [MIT license](LICENSE).

@@ -1,0 +1,309 @@
+{
+  "rules": [
+    {
+      "id": "ruckus.mgmt.telnet-enabled",
+      "version": 1,
+      "check": "ruckus_telnet",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Telnet is enabled",
+      "remediation": "Disable Telnet and use SSH for CLI management.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-pdfs/unleashed-200.6-cli-guide-rev-a_20180607-1#page=37"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.mgmt.http-enabled",
+      "version": 1,
+      "check": "ruckus_http",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Cleartext HTTP management is enabled",
+      "remediation": "Disable cleartext HTTP management and use HTTPS.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/ConfiguringaManagementInterfaceGUID-13014E26-8E57-41C1-AA84-ED8E2BD3CEA14en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.mgmt.secure-management-disabled",
+      "version": 1,
+      "check": "ruckus_secure_management",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "HTTPS and SSH management are disabled",
+      "remediation": "Enable HTTPS or SSH as required by management policy.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/ConfiguringaManagementInterfaceGUID-13014E26-8E57-41C1-AA84-ED8E2BD3CEA14en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.aaa.unprotected-admin",
+      "version": 1,
+      "check": "ruckus_admin_credential",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "The privileged login has no credential protection",
+      "remediation": "Configure credential protection for the privileged login.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/%24/ConfigureAdminCommandsGUID-A567835B-506C-4273-8E32-753D2EBAB31A1en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.aaa.unauthorized-admin",
+      "version": 1,
+      "check": "ruckus_admin_account",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "A privileged account is outside the approved account policy",
+      "remediation": "Review privileged roles and remove unauthorized assignments.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/ConfiguringUserRoles_un_rbGUID-17415E04-DFA3-4AE2-B707-48C5AED34C1E4en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.aaa.admin-policy-missing",
+      "version": 1,
+      "check": "ruckus_admin_policy",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "The password or lockout policy is missing",
+      "remediation": "Apply the password and lockout policy for administrative accounts.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/%24/ConfigureAdminCommandsGUID-A567835B-506C-4273-8E32-753D2EBAB31A1en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.snmp.legacy-read-write",
+      "version": 1,
+      "check": "ruckus_snmp_rw",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An active legacy SNMP agent has a read-write community",
+      "remediation": "Disable the v1/v2c agent or migrate monitoring to SNMPv3 authPriv.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/%24/SNMPv2CommandsGUID-4F64390F-0BEE-4471-9B16-DBF96F4B889A1en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.snmp.legacy-read-only",
+      "version": 1,
+      "check": "ruckus_snmp_ro",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An active legacy SNMP agent has a read-only community",
+      "remediation": "Disable the v1/v2c agent or migrate monitoring to SNMPv3 authPriv.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/%24/SNMPv2CommandsGUID-4F64390F-0BEE-4471-9B16-DBF96F4B889A1en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.snmp.v3-authpriv-unavailable",
+      "version": 1,
+      "check": "ruckus_snmp_v3",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "SNMPv3 authPriv is unavailable",
+      "remediation": "Configure authenticated and encrypted SNMPv3 for enabled users.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-commandref/%24/SNMPv3CommandsGUID-16343338-891F-4479-AA00-7524579FD03C1en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.logging.no-syslog-target",
+      "version": 1,
+      "check": "ruckus_syslog",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Remote syslog has no enabled destination",
+      "remediation": "Enable remote syslog and configure a destination.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/EnablingLogDeliverytoRemoteSyslogServer_un_rbGUID-ABFF6565-73CF-4D8A-B287-1A3C3F9473A01en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.time.no-ntp-source",
+      "version": 1,
+      "check": "ruckus_ntp",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "NTP has no enabled time source",
+      "remediation": "Enable NTP and configure an approved source.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/ConfiguringtheSystemTime_un_rbGUID-28A31A2D-394B-40C1-AD50-A2556BE38A405en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.l2.weak-wlan-encryption",
+      "version": 1,
+      "check": "ruckus_encryption",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An active WLAN does not meet the encryption baseline",
+      "remediation": "Use WPA2 with AES/CCMP or stronger and isolate any approved open guest WLAN.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/CreatingaNewWLANGUID-D1AAA04C-9405-457B-95BC-7F94F59040B47en-US",
+        "https://support.ruckuswireless.com/documents/3434-ruckus-unleashed-200-9-ga-cli-reference-guide"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.l2.wpa3-required",
+      "version": 1,
+      "check": "ruckus_wpa3",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An active WLAN does not meet the declared WPA3 requirement",
+      "remediation": "Use WPA3 for the WLAN.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/CreatingaNewWLANGUID-D1AAA04C-9405-457B-95BC-7F94F59040B47en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.l2.pmf-required",
+      "version": 1,
+      "check": "ruckus_pmf",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An active WLAN does not require protected management frames",
+      "remediation": "Require PMF for the WLAN.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/CreatingaNewWLANGUID-D1AAA04C-9405-457B-95BC-7F94F59040B47en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.l2.guest-client-isolation",
+      "version": 1,
+      "check": "ruckus_guest_clients",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An active guest WLAN lacks complete client isolation settings",
+      "remediation": "Enable client isolation within and across access points.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/OtherAdvancedWLANSettings_un_rbGUID-92FB1860-3276-4819-8A0F-781160AB6CD211en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.l2.guest-internal-access",
+      "version": 1,
+      "check": "ruckus_guest_internal",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "An active guest WLAN can reach the internal network",
+      "remediation": "Restrict guest traffic to approved destinations and verify enforcement.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/ConfiguringGuestSubnetRestrictions_un_rbGUID-B26F6E60-D4C4-4170-8477-A2DBB70268DE3en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.mgmt.acl-outside-policy",
+      "version": 1,
+      "check": "ruckus_acl",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Effective management ACL allows a source outside policy",
+      "remediation": "Restrict access to the declared management prefixes, including the default action.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/ConfiguringaManagementAccessControlListGUID-929B5E49-8473-4604-8CF5-98576A9C681E1en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.services.firmware-below-minimum",
+      "version": 1,
+      "check": "ruckus_firmware",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Firmware is below the declared minimum",
+      "remediation": "Select an approved firmware that meets the declared minimum for this model and operating mode.",
+      "refs": [
+        "https://docs.ruckusnetworks.com/prod/ruckus-docs/unleashed-200.15-onlinehelp/%24/Upgrade_un_rbGUID-87041927-931D-472D-BF08-DA430C5588B91en-US"
+      ],
+      "sections": []
+    },
+    {
+      "id": "ruckus.services.firmware-security",
+      "version": 1,
+      "check": "ruckus_firmware_security",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "code"
+      ],
+      "title": "Firmware is affected by an advisory or outside security support",
+      "remediation": "Apply the documented security fix or migrate to supported equipment.",
+      "refs": [
+        "https://support.ruckuswireless.com/security_bulletins/330"
+      ],
+      "sections": []
+    }
+  ]
+}

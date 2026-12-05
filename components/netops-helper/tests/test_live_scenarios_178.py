@@ -8,7 +8,7 @@
 3. N1: a device refusal of the IOS/IOS XE/EXOS read is the same ``device-refused`` answer as on EOS/NX-OS, and an
    unverifiable identity is ``config_platform_not_supported``, not ``-32603 Role operation failed``.  Since STARTUP
    (decision of 2026-11-17) an identity that is read but untested is no refusal: the configuration is read and
-   the reply carries ``firmware_support`` (since 1.0.14 without a ``firmware_untested`` warning, §54).
+   the reply carries ``firmware_support``. Since 1.0.17, a connection may also report ``firmware_untested`` (§72).
 
 End-to-end cases run through the real root ``netops.worker.HelperBridge.call`` -> ``Proxy.request`` -> FastMCP
 ``server.config_read``/``server.config_diff`` -> engine -> ``Proxy.response`` -> the worker (fixture ``env`` of
@@ -375,7 +375,10 @@ def test_refused_identity_read_is_device_refused(env):
                else 'Line has invalid autocommand "show version"')
     _identity(env, **{'show version': refusal})
     error = _error(_read(env))
+    [warning] = error.pop('warnings')
     assert error == DEVICE_REFUSED
+    assert (warning['code'], warning['target'], warning['device_version']) == (
+        'firmware_version_unknown', 'router-b', None)
     assert not _config_commands(env) and not configuration._SNAPSHOTS
     with pytest.raises(ValueError, match='^configuration device-refused during identity read; output withheld$'):
         engine.config_read(family._engine_auth(env), env['platform'], 'all', True, '', 0, 48000, 'full')
@@ -449,7 +452,7 @@ def test_unverifiable_identity_is_config_platform_not_supported(env):
 
 
 @pytest.mark.parametrize('env', ['cisco_xe', 'cisco_nxos', 'arista_eos'], indirect=True)
-def test_other_release_of_the_family_is_read_without_a_warning(env):
+def test_other_release_of_the_family_is_read_with_a_warning(env):
     # DERIVED: the tested identity text with another release number (STARTUP: read, untested warning).
     version = env['spec']['identity']['show version']
     release = {'cisco_xe': '17.18.2', 'cisco_nxos': '9.3(12)', 'arista_eos': '4.36.1F'}[env['platform']]
@@ -458,5 +461,8 @@ def test_other_release_of_the_family_is_read_without_a_warning(env):
     _identity(env, **{'show version': version.replace(release, other)})
     data = _read(env)['structuredContent']
     assert data['ok'] is True and data['firmware']['version'] == other, data
-    assert data['firmware_support']['status'] == 'untested' and 'firmware_untested' not in [w.get('code') for w in data.get('warnings', ()) if isinstance(w, dict)]
+    assert data['firmware_support']['status'] == 'untested'
+    [warning] = data['warnings']
+    firmware_version = data['firmware']['build'].split()[0] if env['platform'] == 'arista_eos' else other
+    assert (warning['code'], warning['device_version']) == ('firmware_untested', firmware_version)
     assert _config_commands(env)

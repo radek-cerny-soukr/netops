@@ -1,0 +1,18 @@
+{
+ "accounts": "56cc01d25c5f6e3744c7f11f19fb3ffcb2bf2452e4a9f042cc10e42281aa5716",
+ "cisco_inventory": {
+  "configured": [
+   "admin",
+   "netops-admin",
+   "netops-ro"
+  ],
+  "enrolled_accounts": "6bcd9f976376b3b73e4887ccdc552b172fe84b734f61a92e7707070759c7752a",
+  "names": [
+   "admin",
+   "netops-admin",
+   "netops-ro"
+  ]
+ },
+ "device": "lab-ceos",
+ "eos_legacy_profiles": "1.0.15"
+}

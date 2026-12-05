@@ -1,0 +1,3 @@
+rsyslogd: version 8.2512.0, config validation run (level 1), master config /tmp/tmp.34lCMQRlHo
+rsyslogd: could not open config file '/tmp/tmp.34lCMQRlHo': Permission denied [v8.2512.0 try https://www.example.com/e/2104 ]
+rsyslogd: run failed with error -2104 (see rsyslog.h or try https://www.example.com/e/2104 to learn what that number means)

@@ -1,3 +1,5 @@
+import importlib.util
+import re
 import subprocess
 import sys
 import unittest
@@ -19,13 +21,38 @@ class FakeGateway:
         return decorate
 
 
+def load_sync_script():
+    spec = importlib.util.spec_from_file_location('sync_troubleshooting_prompts_for_test', ROOT / 'scripts/sync_troubleshooting_prompts.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class RunbookTest(unittest.TestCase):
     def test_packaged_copy_matches_canonical_document(self):
         canonical = ROOT / 'docs/troubleshooting-by-symptom.md'
         packaged = ROOT / 'src/netops/troubleshooting-by-symptom.md'
-        self.assertEqual(packaged.read_bytes(), canonical.read_bytes())
+        sync = load_sync_script()
+        expected = sync.absolute_links(canonical.read_text(encoding='utf-8')).encode('utf-8')
+        self.assertEqual(packaged.read_bytes(), expected)
         result = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/sync_troubleshooting_prompts.py'), '--check'])
         self.assertEqual(result.returncode, 0)
+
+    def test_packaged_copy_has_no_repository_relative_links(self):
+        sync = load_sync_script()
+        self.assertEqual(sync.DOCS_URL, prompts.DOCS_URL)
+        packaged = (ROOT / 'src/netops/troubleshooting-by-symptom.md').read_text(encoding='utf-8')
+        for target in re.findall(r'\]\(([^)\s]+)\)', packaged):
+            self.assertTrue(target.startswith(('#', sync.DOCS_URL)), target)
+            if target.startswith(sync.DOCS_URL):
+                self.assertTrue((ROOT / target[len(sync.DOCS_URL):].split('#')[0]).is_file(), target)
+
+    def test_absolute_links_rewrites_relative_targets_only(self):
+        sync = load_sync_script()
+        text = '[a](x.md#h) [b](../components/c.md) [c](#own) [d](https://example.invalid/p)'
+        base = sync.DOCS_URL
+        self.assertEqual(sync.absolute_links(text),
+                         f'[a]({base}docs/x.md#h) [b]({base}components/c.md) [c](#own) [d](https://example.invalid/p)')
 
     def test_canonical_document_has_expected_headings(self):
         guide = (ROOT / 'docs/troubleshooting-by-symptom.md').read_text(encoding='utf-8')

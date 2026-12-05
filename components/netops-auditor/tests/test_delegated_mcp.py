@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import os
 import stat
@@ -14,13 +15,14 @@ import pytest
 
 from netops import auditor_delegation, gateway, ipc, operator, worker
 from netops.files import write_private
-from netops_auditor import cli, fortios_audit, inventory, mcp_server, store as store_module
+from netops_auditor import cli, fortios_audit, inventory, l1_linux, mcp_server, store as store_module
 from netops_auditor.store import Store
 from test_channel_events_on_failure import CONSOLE, DEVICE, DUMP, LOGIN, stored, write_inventory, write_vault
 from test_fabric_engine_auditor import _fake_transport, _responses
 from netops_auditor import fabric_engine_collect as fabric
 from test_fortinet_ssh_collection import LDAP_COMMAND, PUBLIC_KEY, READBACKS, _fake_client
 from test_fortios_delegated_profile import HIDDEN_RULES, SNAPSHOT, live_replies, restricted_client
+from test_linux_auditor import CANARY, LinuxHost, _canary_sources
 
 OWNER = "synthetic-owner-authentication-token-for-tests"
 COLLECTOR = "synthetic-collector-authentication-token-for-tests"
@@ -98,7 +100,7 @@ def test_legacy_grants_migrate_once_and_require_read_only_group_access(tmp_path,
 
 @pytest.mark.parametrize("case", ("scope", "revoked-before-ssh", "revoked-before-commit",
                                   "changed-collect", "revoked-before-delivery", "cancelled-rpc",
-                                  "catalog", "complete", "fabric-engine"))
+                                  "catalog", "complete", "fabric-engine", "linux"))
 def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplog, capsys, case):
     settings = _settings(tmp_path)
     profiles, grants = operator._delegation_document(settings, OWNER)
@@ -120,6 +122,24 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
         fabric_replies[fabric.RUNNING] = fabric_replies[fabric.RUNNING].replace(
             b"\nend\n", f"\nsnmp-server community {PROFILE_PASSWORD}\nend\n".encode())
         fabric_calls = _fake_transport(monkeypatch, fabric_replies, login=LOGIN, key=PUBLIC_KEY)
+    if case == "linux":
+        entry = profiles["collection"]["inventory"]["devices"][0]
+        entry.update(platform="linux")
+        entry["auditor"]["required_sections"] = ["sshd"]
+        linux_host = LinuxHost(_canary_sources())
+        linux_run = linux_host.run
+
+        def verify_pinned_key(command, **kwargs):
+            option = next(arg for arg in command if arg.startswith("UserKnownHostsFile="))
+            assert Path(option.split("=", 1)[1]).read_text() == f"{entry['address']} {PUBLIC_KEY}\n"
+            return linux_run(command, **kwargs)
+
+        def unexpected_scan(*args, **kwargs):
+            pytest.fail("enrolled Linux host key must be used directly")
+
+        linux_host.run = verify_pinned_key
+        linux_host.scan = unexpected_scan
+        linux_host.install(monkeypatch)
     uid = os.getuid()
     monkeypatch.setitem(worker.UIDS, "gateway", uid)
     monkeypatch.setitem(worker.UIDS, "auditor", uid)
@@ -141,6 +161,8 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
             write_private(private / "config.json", b'{"tenant":"default","catalog":" exos "}')
         if case == "fabric-engine":
             write_private(private / "config.json", b'{"tenant":"default","catalog":"fabric-engine"}')
+        if case == "linux":
+            write_private(private / "config.json", b'{"tenant":"default","catalog":"linux"}')
         operator._prepare_delegated_profiles(private / auditor_delegation.PROFILE_DIR, profiles)
         with Store(private / "store.sqlite") as store:
             owner_id = store.record_run("default", DEVICE, "b" * 64, "owner-only-source", "fortios", ())
@@ -196,9 +218,11 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
             if case == "scope":
                 assert '"auditor_caller":"collector"' in audit and '"auditor_caller":"observer"' in audit
                 assert '"interface":"[REDACTED]"' in audit
-            if case == "fabric-engine":
+            if case in ("fabric-engine", "linux"):
                 assert "audit_collect" in audit and "list_findings" in audit
                 assert PROFILE_PASSWORD not in caplog.text
+            if case == "linux":
+                assert CANARY not in audit and CANARY not in caplog.text
             assert not any(secret in audit for secret in (OWNER, COLLECTOR, OBSERVER, OUTSIDER, PROFILE_PASSWORD))
         finally:
             worker_task.cancel()
@@ -223,6 +247,8 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
                 result = await rpc(bearer, "tools/call", {"name": name, "arguments": arguments},
                                    **{"X-Auditor-Caller": "collector"})
                 assert PROFILE_PASSWORD not in json.dumps(result)
+                if case == "linux":
+                    assert CANARY not in json.dumps(result)
                 return result["structuredContent"], result.get("isError", False)
 
             store_path = private / auditor_delegation.PROFILE_DIR / "collection" / "store.sqlite"
@@ -396,6 +422,64 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
             before = list(fabric_calls)
             assert (await call(OUTSIDER, "audit_collect", device=DEVICE))[1]
             assert fabric_calls == before
+            return
+
+        if case == "linux":
+            assert (await call(OBSERVER, "audit_collect", device=DEVICE))[1]
+            assert (await call(OUTSIDER, "audit_collect", device=DEVICE))[1]
+            refused = await post(COLLECTOR, "tools/call", {
+                "name": "audit_collect", "arguments": {"device": DEVICE, "command": "uname -a"},
+            })
+            assert refused.status_code == 200
+            reply = refused.json()
+            assert "error" in reply or reply["result"]["isError"]
+            assert linux_host.commands == []
+
+            first, error = await call(COLLECTOR, "audit_collect", device=DEVICE)
+            assert not error and first["ok"] and first["device"] == DEVICE
+            assert set(first) == {"ok", "device", "run_id", "evaluation_complete", "coverage"}
+            snmp_command = l1_linux.SOURCES["snmpd"][0]
+            rc, stdout, stderr = linux_host.answers[snmp_command]
+            linux_host.answers[snmp_command] = (rc, stdout.replace(CANARY.encode(), (CANARY + "Longer").encode()), stderr)
+            second, error = await call(COLLECTOR, "audit_collect", device=DEVICE)
+            assert not error and second["ok"] and second["run_id"] != first["run_id"]
+            assert (second["evaluation_complete"], second["coverage"]) == (first["evaluation_complete"], first["coverage"])
+            assert linux_host.commands == [command for command, _ in l1_linux.SOURCES.values()] * 2
+
+            listing, error = await call(OBSERVER, "list_findings", device=DEVICE)
+            assert not error and "linux.snmp.v1v2c-community" in {row["rule_id"] for row in listing["findings"]}
+            rules, error = await call(OBSERVER, "list_rules")
+            assert not error and rules["result"] and all(row["id"].startswith("linux.") for row in rules["result"])
+            with Store(store_path) as store:
+                first_run, second_run = (store.run_for_device("default", DEVICE, receipt["run_id"])
+                                         for receipt in (first, second))
+                first_events, second_events = (store.channel_events_for_run("default", receipt["run_id"])
+                                               for receipt in (first, second))
+            assert first_run["snapshot_sha256"] == second_run["snapshot_sha256"]
+            fields = ("request", "response_sha256", "response_bytes")
+            assert [{key: row[key] for key in fields} for row in first_events] == [
+                {key: row[key] for key in fields} for row in second_events]
+            assert len(first_events) == len(l1_linux.SOURCES)
+            snmp_event = next(row for row in first_events if row["request"].endswith(" " + snmp_command))
+            expected = l1_linux.redact("snmpd", stdout.decode()).encode()
+            assert snmp_event["response_sha256"] == hashlib.sha256(expected).hexdigest()
+            assert snmp_event["response_bytes"] == len(expected)
+            assert CANARY.encode() not in store_path.read_bytes()
+
+            def revoke_after_read(command, **kwargs):
+                result = verify_pinned_key(command, **kwargs)
+                del grants[auditor_delegation.digest(COLLECTOR.encode())]
+                auditor_delegation.publish(state, json.dumps(grants).encode())
+                return result
+
+            with monkeypatch.context() as patch:
+                patch.setattr(linux_host, "run", revoke_after_read)
+                linux_host.commands.clear()
+                revoked = await post(COLLECTOR, "tools/call", params)
+            assert revoked.status_code == 401 and revoked.json()["error"] == "token_rotated"
+            assert linux_host.commands == [l1_linux.SOURCES["os-release"][0]]
+            with Store(store_path) as store:
+                assert len(store.runs_for_device("default", DEVICE)) == 2
             return
 
         if case == "revoked-before-delivery":

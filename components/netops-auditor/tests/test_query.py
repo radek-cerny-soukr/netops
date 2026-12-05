@@ -1021,6 +1021,11 @@ def test_single_history_lookup_gives_the_same_results_as_the_v106_path(store):
             counts = current.pop("counts")
             if device["rule_status"]:
                 assert sum(counts.values()) == len(device["rule_status"])
+                assert sum(current.pop("outcomes").values()) == len(device["rule_status"])
+                assert set(current.pop("rule_outcomes")) == set(device["rule_status"])
+                assert current.pop("not_applicable_reasons") == {}
+                if counts["evaluated"]:
+                    assert 0 <= current.pop("score") <= 100
             else:
                 assert counts is None
             assert current == complete

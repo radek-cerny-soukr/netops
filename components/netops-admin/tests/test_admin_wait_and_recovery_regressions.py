@@ -119,7 +119,7 @@ def test_device_access_queries_take_the_read_limit(monkeypatch):
     from contextlib import nullcontext
 
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
-    handle.device = SimpleNamespace(legacy_ssh=None, address="192.0.2.1", port=22, platform="fortios")
+    handle.device = SimpleNamespace(name="fixture", legacy_ssh=None, address="192.0.2.1", port=22, platform="fortios")
     handle.credential = SimpleNamespace(login="write")
     timeouts = []
 

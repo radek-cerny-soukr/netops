@@ -3,6 +3,7 @@ import hashlib
 import re
 import time
 
+from netops_core import firmware_warnings
 from netops_core import fabric_engine, fabric_engine_ssh, hostkey, ssh
 from netops_core.session import SessionError
 
@@ -114,6 +115,7 @@ def collect_fabric_engine(device, target, credential, timeout, budget, clock, au
                                    events[-1], events)
             software, _, _ = request(fabric_engine.SOFTWARE, "software")
             identity = fabric_engine.identity(description, software) or identity
+            firmware_warnings.observe_fabric_engine(device, identity)
             auxiliary["identity"] = {
                 "model": identity.model, "version": identity.version,
                 "build": identity.build, "firmware_support": identity.firmware_support(),

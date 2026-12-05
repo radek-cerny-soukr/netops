@@ -173,6 +173,14 @@ def _cisco_inventory_valid(document):
                     and document[field] == sorted(set(document[field])) for field in ("names", "configured")))
 
 
+def _baseline_valid(document):
+    return (isinstance(document.get("accounts"), str) and _valid_account_fingerprints(document)
+            and ("cisco_inventory" not in document or _cisco_inventory_valid(document["cisco_inventory"]))
+            and ("pending_trust_change" not in document
+                 or isinstance(document["pending_trust_change"], str)
+                 and CHANGE_NAME.fullmatch(document["pending_trust_change"]) is not None))
+
+
 def _cisco_transition_valid(document, *, before):
     fingerprint = "configured" if before else "target"
     if not isinstance(document, dict) or set(document) != {"accounts", "names", fingerprint}:
@@ -626,14 +634,7 @@ class Store:
         return None if document is None else document.get("accounts")
 
     def baseline_document(self, device: str):
-        def valid(document):
-            return (isinstance(document.get("accounts"), str) and _valid_account_fingerprints(document)
-                    and ("cisco_inventory" not in document or _cisco_inventory_valid(document["cisco_inventory"]))
-                    and ("pending_trust_change" not in document
-                         or isinstance(document["pending_trust_change"], str)
-                         and CHANGE_NAME.fullmatch(document["pending_trust_change"]) is not None))
-
-        return self._document(self.baselines / ("%s.json" % device), valid=valid)
+        return self._document(self.baselines / ("%s.json" % device), valid=_baseline_valid)
 
     def _fingerprints_use_secret_tag_key(self) -> bool:
         if any((self.baseline_document(item.stem) or {}).get("fp_version") == 2
@@ -674,8 +675,7 @@ class Store:
         _fsync_directory(path.parent)
         return True
 
-    def save_baseline(self, device: str, fingerprint: str, trust=None, *, pending=None, cisco_inventory=None,
-                      eos_legacy_profiles=None) -> None:
+    def save_baseline(self, device: str, fingerprint: str, trust=None, *, pending=None, cisco_inventory=None) -> None:
         document = {"device": device, "accounts": fingerprint}
         if trust is not None:
             document.update(trust=trust, fp_version=2)
@@ -683,8 +683,12 @@ class Store:
                 document["pending_trust_change"] = pending
         if cisco_inventory is not None:
             document["cisco_inventory"] = cisco_inventory
-        if eos_legacy_profiles is not None:
-            document["eos_legacy_profiles"] = eos_legacy_profiles
+        write_atomic(self.baselines / ("%s.json" % device), document)
+
+    def replace_baseline(self, device: str, document: dict) -> None:
+        """Write a complete baseline document read by baseline_document; the caller holds the device lock."""
+        if not isinstance(document, dict) or document.get("device") != device or not _baseline_valid(document):
+            raise ValueError("invalid account baseline")
         write_atomic(self.baselines / ("%s.json" % device), document)
 
     def clear_baseline(self, device: str) -> None:

@@ -25,3 +25,11 @@ Byte-exact excerpts of the public repository; nothing is edited. README excerpts
 | `api-1.0.11.json` | `v1.0.11` | `api_compare.py --write-snapshot` | computed |
 | `api-1.0.12.json` | `v1.0.12` | `api_compare.py --write-snapshot` | computed |
 | `api-1.0.13.json` | `v1.0.13` | `api_compare.py --write-snapshot` | computed |
+
+The fixture commit does not record the Python version used to generate the
+enrollment snapshots. All eight stored `binding()` and `require()` code hashes
+match the original `ast.dump` serialization on both Python 3.11.18 and 3.12.16.
+These bodies produce no `type_params=[]` fields under 3.12, so the hashes cannot
+distinguish the two generators. The native dumps on Python 3.13.18 and 3.14.10
+produce different hashes. The canonical serializer reproduces all eight
+fixture hashes on Python 3.11 through 3.14.

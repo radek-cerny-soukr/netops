@@ -82,6 +82,25 @@ def test_capture_stores_one_snapshot_per_unit_with_measured_reads(history):
         assert done["snapshot_id"] == capture.completion_id(intent["snapshot_id"])
 
 
+@pytest.mark.parametrize("patch", [14, 15])
+def test_history_capture_warns_for_observed_firmware_without_storing_the_warning(history, patch):
+    history.configure(exos("switch-a", 10))
+    rc, version = history.answers["show version"]
+    release = f"33.6.1.{patch}"
+    history.answers["show version"] = rc, version.replace("33.6.1.14", release)
+    result = structured(history.call("history_capture", {"targets": ["switch-a"], "kinds": ["arp4"]}))
+    assert result["status"] == "complete"
+    [snapshot] = stored(history.store)["arp4"]
+    assert snapshot["status"] in {"ok", "empty"} and "warnings" not in snapshot
+    if patch == 14:
+        assert "warnings" not in result
+    else:
+        [warning] = result["warnings"]
+        assert (warning["code"], warning["target"], warning["device_version"]) == (
+            "firmware_untested", "switch-a", release,
+        )
+
+
 @pytest.mark.parametrize("capture_name, addresses", [
     ("exos-vm-nd", set()),
     ("x440g2-nd", set()),

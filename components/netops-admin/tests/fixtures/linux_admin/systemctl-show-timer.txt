@@ -1,0 +1,7 @@
+NextElapseUSecMonotonic=2d 23h 40.379225s
+LastTriggerUSec=Thu 2026-12-03 23:43:17 CET
+Result=success
+Id=netops-guard-f1.timer
+LoadState=loaded
+ActiveState=active
+UnitFileState=enabled

@@ -1,0 +1,4 @@
+NEXT                            LEFT LAST                          PASSED UNIT                  ACTIVATES
+Thu 2026-12-03 23:46:17 CET 2min 59s Thu 2026-12-03 23:43:17 CET 16ms ago netops-guard-f1.timer netops-guard-f1.service
+
+1 timers listed.

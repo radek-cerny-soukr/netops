@@ -45,6 +45,7 @@ ALLOWED_DOMAINS = (
     "openssh.org",
     "readthedocs.io",
     "ruckusnetworks.com",  # vendor documentation (Unleashed CLI reference cited by fixtures and docs)
+    "support.ruckuswireless.com",  # vendor security bulletins for Unleashed firmware
     "sigstore.dev",
     "zyxel.com",  # vendor documentation
 )

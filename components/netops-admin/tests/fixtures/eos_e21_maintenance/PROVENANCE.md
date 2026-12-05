@@ -39,3 +39,12 @@ setup were used with the console authentication line, sample role and notificati
 settings from the migration regression. The released Admin observer calculated
 the accounts digest, and the released test helper used the released
 `enrollment.binding` to write the certificate with a deterministic change ID.
+
+`enrollment-baseline__1.0.16-migrated.json` holds the exact bytes of the account
+baseline written by the EOS 1.0.15 migration of the 1.0.16 tree
+(`0257c770a4237847074fc908472add37a78aa1ea`, the parent of the commit that removed it).
+It was captured on 2026-12-03 in the engine test image of that tree. The released
+`FakeEos` and runtime setup used the console authentication line and sample role
+of the migration regression. They loaded the certificate and account digest from
+`enrollment-baseline__1.0.15.json`, ran an approved interface write with Admin
+version 1.0.16 and stored the resulting baseline file.

@@ -174,6 +174,7 @@ PLATFORM_MAP = {
     "juniper_junos": "juniper_junos",
     "juniper_junos_els": "juniper_junos_els",
     "ruckus_unleashed": "ruckus_unleashed",
+    "ruckus_zoneflex": "ruckus_zoneflex",
     "fortiadc": "fortiadc",
 }
 SUPPORTED_SSH_PLATFORMS = set(PLATFORM_MAP)
@@ -1041,6 +1042,8 @@ READ_QUERY_NAMES = {
         "vlans",
         "vrrp_summary",
     )),
+    "ruckus_zoneflex": frozenset({"system_info", "ethernet_info", "management_ip", "wlans",
+                                "clients", "radios", "syslog", "snmp"}),
     "ruckus_unleashed": frozenset((
         "access_point",
         "aaa_servers",
@@ -2096,6 +2099,7 @@ READ_QUERY_SLOTS = {
             },
         },
     },
+    "ruckus_zoneflex": {},
     "ruckus_unleashed": {
         "client_detail": {"mac": {"inventory": "literal", "kind": "wifi_mac_literal"}},
         "client_performance": {"mac": {"inventory": "literal", "kind": "wifi_mac_literal"}},
@@ -4110,6 +4114,8 @@ class Proxy:
             if not condition:
                 refuse(field)
 
+        if section.catalog_platform() == "ruckus_zoneflex" and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE:
+            require(tool == "ssh_read", "account_role")
         if section.catalog_platform() == "cisco_ios" and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE:
             require(tool == "ssh_read" and args.get("query") in IOS_ADMIN_READS, "account_role")
         if section.catalog_platform() == "cisco_xe" and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE:

@@ -64,6 +64,19 @@ class WorkflowCalls(unittest.TestCase):
                 limits = re.findall(r"(?m)^    timeout-minutes: (.+)$", engine)
                 self.assertEqual(limits, [expression])
 
+    def test_engine_jobs_stream_logs_and_keep_the_runner_status(self):
+        steps = (
+            ("candidate.yml", "Engine functional regression on the exact candidate image (docs/testing-1.0.md)",
+             '2>&1 | tee "qualification/$ROLE.log" || status=$?'),
+            ("ci.yml", "Run the installed engine suite", '2>&1 | tee "test-logs/engine-$ROLE.log"'),
+        )
+        for workflow, name, pipeline in steps:
+            with self.subTest(workflow=workflow):
+                with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
+                    step = stream.read().split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
+                self.assertRegex(step, r"(?m)^          set -[a-z]+ pipefail$")
+                self.assertIn(pipeline, step.replace("\\\n", " "))
+
     def test_engine_jobs_share_the_container_memory_and_tmpfs_limits(self):
         for workflow in ("ci.yml", "candidate.yml"):
             with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:

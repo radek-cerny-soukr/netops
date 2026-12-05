@@ -18,6 +18,7 @@ from anyio import CancelScope
 from fastmcp import Context, FastMCP
 from fastmcp.dependencies import CurrentContext
 from fastmcp.exceptions import ToolError
+from netops_core.firmware_warnings import firmware_result, with_firmware_warnings
 from pydantic import Field
 
 from . import __version__, progress, registry, snmp_table
@@ -112,20 +113,20 @@ def _refusals(function):
     if inspect.iscoroutinefunction(function):
         @functools.wraps(function)
         async def refusing_coroutine(*args, **keywords):
-            try:
-                return await function(*args, **keywords)
-            except ValueError as error:
-                raise ToolError(str(error)) from error
-
+            with firmware_result() as finish:
+                try:
+                    return finish(await function(*args, **keywords))
+                except ValueError as error:
+                    raise ToolError(str(error)) from error
         return refusing_coroutine
 
     @functools.wraps(function)
     def refusing(*args, **keywords):
-        try:
-            return function(*args, **keywords)
-        except ValueError as error:
-            raise ToolError(str(error)) from error
-
+        with firmware_result() as finish:
+            try:
+                return finish(function(*args, **keywords))
+            except ValueError as error:
+                raise ToolError(str(error)) from error
     return refusing
 
 
@@ -271,6 +272,7 @@ async def _cancellable(ctx, function, deadline, *arguments):
 
 
 @mcp.tool
+@with_firmware_warnings
 async def network_overview(
     targets: OverviewTargets = Field(default_factory=lambda: None),
     groups: OverviewGroups = Field(default_factory=lambda: None),
@@ -289,6 +291,7 @@ async def network_overview(
 
 
 @mcp.tool
+@with_firmware_warnings
 async def history_capture(
     targets: OverviewTargets = Field(default_factory=lambda: None),
     groups: OverviewGroups = Field(default_factory=lambda: None),
@@ -360,6 +363,7 @@ def config_drift(target: str, platform: str,
 
 
 @mcp.tool
+@with_firmware_warnings
 async def topology(
     targets: OverviewTargets = Field(default_factory=lambda: None),
     groups: OverviewGroups = Field(default_factory=lambda: None),

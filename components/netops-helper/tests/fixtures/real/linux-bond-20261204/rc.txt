@@ -1,0 +1,8 @@
+rc=0
+bond7 rc=0
+bdum0 rc=0
+bdum1 rc=0
+bond8 rc=0
+bdum2 rc=0
+bond9 rc=0
+ens18 rc=0

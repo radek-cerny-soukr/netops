@@ -276,6 +276,31 @@ def test_allowed_documentation_domains_pass(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     assert _passed(result, "fixtures_synthetic"), result.stdout
 
+def test_ssh_algorithm_names_loopback_and_pid_files_pass_but_hosts_do_not(tmp_path):
+    root = _tree(tmp_path)
+    identifier = _rule_identifiers()[0]
+    _fixture(root, identifier, "positive.conf").write_text(
+        _text(
+            (
+                "macs umac-64-etm@openssh.com,hmac-sha2-256",
+                "kexalgorithms curve25519-sha256@libssh.org",
+                "pidfile /run/sshd.pid",
+                "tcp LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*",
+            )
+        ),
+        encoding="utf-8",
+    )
+    result = _run(root)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _passed(result, "fixtures_synthetic"), result.stdout
+    # The namespace exception holds only after "@": the same name as a host is still refused.
+    _fixture(root, identifier, "negative.conf").write_text(
+        _text(("set server openssh.com",)), encoding="utf-8"
+    )
+    result = _run(root)
+    _only_gate_failed(result, "fixtures_synthetic")
+    assert any("openssh.com" in detail for detail in _details(result, "fixtures_synthetic"))
+
 def test_rule_identifiers_are_not_read_as_domains(tmp_path):
     root = _tree(tmp_path)
     identifier = _rule_identifiers()[0]

@@ -30,12 +30,18 @@ class SessionError(Exception):
         self.code = code
 
 
-def argv(host, port, login, known_hosts, *, identity=None, legacy=None, keepalive=False) -> list:
+def argv(host, port, login, known_hosts, *, identity=None, legacy=None, keepalive=False, shell_login=False) -> list:
     name = ssh_module._checked_host(host)
     number = ssh_module._checked_port(port)
     user = ssh_module._checked_login(login)
     ssh_module._checked_client_path("known_hosts", known_hosts)
-    options = ssh_module.OPTIONS if identity is not None else ssh_module.PASSWORD_OPTIONS
+    if shell_login:
+        options = (
+            "PreferredAuthentications=none", "PasswordAuthentication=no",
+            "KbdInteractiveAuthentication=no", "PubkeyAuthentication=no",
+        ) + ssh_module.OPTIONS
+    else:
+        options = ssh_module.OPTIONS if identity is not None else ssh_module.PASSWORD_OPTIONS
     line = [ssh_module.SSH_BINARY, "-F", ssh_module.CONFIG_FILE, TTY_OPTION]
     if keepalive:
         line.extend(("-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"))
@@ -196,6 +202,8 @@ def _checked_patterns(patterns) -> tuple:
 
 
 class Session:
+    _shell_login = False
+
     def _terminal_options(self, workspace):
         return ()
 
@@ -235,8 +243,12 @@ class Session:
             os.chmod(workspace, 0o700)
             owner = ssh_module._claimed(workspace)
             known_hosts = hostkey.known_hosts_file(workspace, host_key_line)
-            identity, environment = ssh_module._prepared(workspace, kind, credential)
-            call = argv(name, number, user, known_hosts, identity=identity, legacy=profile, keepalive=keepalive)
+            if self._shell_login:
+                identity, environment = None, ssh_module._env(workspace)
+            else:
+                identity, environment = ssh_module._prepared(workspace, kind, credential)
+            call = argv(name, number, user, known_hosts, identity=identity, legacy=profile, keepalive=keepalive,
+                        shell_login=self._shell_login)
             call[1:1] = self._terminal_options(workspace)
             if session is not None:
                 try:

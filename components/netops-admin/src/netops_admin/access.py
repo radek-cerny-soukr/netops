@@ -4,11 +4,13 @@ from contextlib import ExitStack, contextmanager, nullcontext
 import errno
 from logging import getLogger
 import re
+from dataclasses import replace
 import time
 from socket import SOCK_STREAM, getaddrinfo
 
 from netops_auditor import collect, fortiadc_audit
-from netops_core import fabric_engine_ssh, hostkey, platforms, prompt, session, ssh, vault, schema
+from netops_core import firmware_warnings
+from netops_core import fabric_engine_ssh, hostkey, platforms, prompt, ruckus_zoneflex_ssh, session, ssh, vault, schema
 from netops_core import fortios as core_fortios
 from netops_admin import fortinet_cli, fortios, fortios_redact, fortios_write_scope, schema_runtime
 from netops_admin.errors import Rejected
@@ -324,6 +326,53 @@ class FabricEngineAdminShell:
         return self._send("boot -y", "privileged_exec")
 
 
+class ZoneFlexAdminShell:
+    """One pinned ZoneFlex CLI session: the Core read commands and the registered family writes.
+
+    A write is one set command of a registered Admin family (zoneflex_admin.writable)
+    framed exactly like a Core read: the echo, an empty answer, OK and the prompt. Anything else is not a written
+    change: an explicit CLI error is a refusal (rc 1), an answer without OK or with other text is unconfirmed (rc 2),
+    and a lost answer raises SessionError; the compensation reads the actual state in each case."""
+
+    def __init__(self, shell, host_key_fingerprint):
+        self.shell = shell
+        self.login = shell.login
+        # the session reached the AP only through this pinned host key (Core refuses another key)
+        self.host_key_fingerprint = host_key_fingerprint
+
+    def run(self, command):
+        from .zoneflex_admin import CLIENT_WLAN, SNMP_READ, snmp_output
+
+        is_snmp = isinstance(command, str) and " ".join(command.split()) == SNMP_READ
+        try:
+            result = self.shell.run(command, additional_read=lambda query: re.fullmatch(
+                rf"get interface {CLIENT_WLAN}", query) is not None)
+        except session.SessionError as exc:
+            if is_snmp:
+                raise session.SessionError("ZoneFlex SSH did not return SNMP contact and location", code=exc.code) from None
+            raise
+        if is_snmp:
+            result = replace(result, stdout=snmp_output(result.stdout))
+        return result
+
+    def inspect_identity(self):
+        return self.shell.inspect_identity()
+
+    def session_identity(self):
+        """The model and serial number the AP of this session announced in its login banner (parsed by Core at
+        login; no command is sent), or None when the banner named none."""
+        banner = self.shell._banner
+        return None if banner is None else (banner[0], banner[1])
+
+    def write(self, command):
+        from .zoneflex_admin import writable
+
+        return self.shell.write(command, writable)
+
+    def close(self):
+        self.shell.close()
+
+
 class DeviceAccess:
     _fortinet_shells = None
     _ssh_connections = None
@@ -357,7 +406,7 @@ class DeviceAccess:
             self.check_credential = store.credential(device.check_credential)
         except Exception as exc:
             raise AccessError("the credentials cannot be loaded (%s)" % type(exc).__name__) from None
-        if self.check_credential.login == self.credential.login and device.platform != "ruckus":
+        if self.check_credential.login == self.credential.login and device.platform not in ("ruckus", "ruckus_zoneflex"):
             # Unleashed has one administrator account in the lab: its check reads run in an independent session
             raise AccessError("the check credential logs in with the write account")
         self._host_key_lines = {}
@@ -381,6 +430,28 @@ class DeviceAccess:
             yield FabricEngineAdminShell(shell, startup_reader=startup_reader)
         finally:
             shell.close()
+
+    @contextmanager
+    def zoneflex_shell(self, *, check=False):
+        """A pinned ZoneFlex session of the write account, or (check) a new independent session for readback."""
+        credential = self.check_credential if check else self.credential
+        address = (self.device.check_address or self.device.address) if check else self.device.address
+        try:
+            shell = ruckus_zoneflex_ssh.open_session(self.device, credential, address=address,
+                                                     timeout_seconds=QUERY_TIMEOUT_SECONDS)
+        except (hostkey.HostKeyError, session.SessionError, ssh.SshError, OSError) as exc:
+            raise AccessError("ZoneFlex pinned CLI session failed (%s)" % getattr(exc, "code", "unavailable")) from None
+        admin_shell = ZoneFlexAdminShell(shell, self.device.host_key_fingerprint)
+        try:
+            yield admin_shell
+        except BaseException:
+            shell.close()
+            raise
+        else:
+            try:
+                shell.logout()
+            except session.SessionError:
+                pass
 
     def fabric_engine_account_login(self, login, password):
         from netops_core.vault import Credential
@@ -616,6 +687,7 @@ class DeviceAccess:
                     raise fortiadc_audit_rejected("transport-error")
                 if budget.remaining_bytes(shell) < 0:
                     raise fortiadc_audit_rejected("output-limit")
+                firmware_warnings.observe_cli(self.device.name, self.device.platform, command, result.rc, result.stdout)
                 return bytes(result.stdout)
 
             try:
@@ -746,6 +818,7 @@ class DeviceAccess:
                 if result.rc or not result.stdout.strip():
                     raise AccessError("show did not return a complete snapshot")
                 text = prompt.cleaned(fortios_redact.decode_config(result.stdout), "fortios")
+                firmware_warnings.observe_fortios_config(self.device.name, text)
                 # the single input boundary; only the public text leaves for every other reader
                 if raw:
                     return text
@@ -790,6 +863,7 @@ class DeviceAccess:
 
     def _require_vdom(self, shell, domain):
         status = self._scoped_show(shell, fortios_write_scope.STATUS)
+        firmware_warnings.observe_cli(self.device.name, "fortios", fortios_write_scope.STATUS, 0, status)
         fortios_write_scope.require_live_mode(status)
         with self._fortios_context(shell, None):
             fortios_write_scope.require_inventory(self._scoped_show(shell, fortios_write_scope.INVENTORY), domain)
@@ -862,6 +936,18 @@ class DeviceAccess:
             raise AccessError("a login of a managed account exists only on ExtremeXOS")
         credential = vault.Credential(name="managed-account", kind="password", value=password, login=login)
         return self._query(credential, command, any_status=True, with_status=True)
+
+    def linux_command(self, command: str, *, check: bool = False) -> tuple:
+        """Exit status, stdout and stderr of one exec request of the Linux write or check account (linux_admin);
+        the caller judges the status."""
+        if self.device.platform != "linux":
+            raise AccessError("a Linux command exists only on a Linux device")
+        if check:
+            rc, text = self._query(self.check_credential, command, any_status=True, with_status=True,
+                                   address=self.device.check_address or self.device.address)
+        else:
+            rc, text = self._query(self.credential, command, any_status=True, with_status=True)
+        return rc, text, self.last_stderr
 
     def check_query(self, command: str) -> str:
         return self._query(self.check_credential, command, any_status=True,
@@ -952,6 +1038,9 @@ class DeviceAccess:
         text = prompt.cleaned(stdout, self.device.platform)
         raw_stderr = getattr(result, "stderr", b"") or b""
         error_text = prompt.cleaned(decode(raw_stderr), self.device.platform)
+        if result.rc != 255:
+            identity_text = (text or error_text) if self.device.platform == "fortiadc" else text
+            firmware_warnings.observe_cli(self.device.name, self.device.platform, command, result.rc, identity_text)
         if config and not raw:
             # Every FortiOS show passes the input boundary, including the error channel.
             scoped = FORTIOS_MAINTENANCE_FIELD.fullmatch(command)
@@ -1014,6 +1103,7 @@ class DeviceAccess:
                 raise AccessError("Ruckus user listing did not return a complete answer") from None
             raise AccessError("query failed: %s" % exc) from None
         text = data.decode("utf-8", "replace")
+        firmware_warnings.observe_cli(self.device.name, self.device.platform, command, 0, text)
         if user_listing:
             text = exec_ruckus.ruckus_users.redact_passwords(text)
         return (0, text) if with_status else text
@@ -1080,6 +1170,7 @@ class DeviceAccess:
                         config = self.device.platform == "fortios" and _fortios_show(command)
                         text = (fortios_redact.decode_config(result.stdout) if config
                                 else result.stdout.decode("utf-8", "replace"))
+                        firmware_warnings.observe_cli(self.device.name, self.device.platform, command, result.rc, text)
                         if result.rc or spec.error("\n" + text) is not None:
                             raise AccessError("interactive query was refused")
                         if config:
@@ -1112,6 +1203,7 @@ class DeviceAccess:
                         echo, separator, body = text.lstrip("\r\n").partition("\n")
                         if separator and echo.strip() == command:
                             text = body
+                    firmware_warnings.observe_cli(self.device.name, self.device.platform, command, 0, text)
                     return text
 
                 return inspect(read)

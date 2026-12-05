@@ -74,6 +74,12 @@
       "vendor": "Extreme Networks",
       "baseline": "Fabric Engine 9.3",
       "reference_document": "docs/vendor-cli-references/extreme-fabric-engine.md"
+    },
+    "ruckus_zoneflex": {
+      "source_type": "official_vendor",
+      "vendor": "Ruckus Networks",
+      "baseline": "ZoneFlex Indoor AP 104.0 / Solo 104.0.0.0.1347",
+      "reference_document": "docs/vendor-cli-references/ruckus-zoneflex.md"
     }
   },
   "sources": {
@@ -2424,6 +2430,24 @@
       "baseline": "Unleashed 200.15",
       "access": "login_required",
       "verified_on_device": "2026-11-18"
+    },
+    "R-ZF-INDOOR-104": {
+      "vendor": "Ruckus Networks",
+      "title": "ZoneFlex Indoor AP 104.0 User Guide (800-71241-001 Rev A)",
+      "baseline": "ZoneFlex Indoor AP 104.0 / Solo 104.0.0.0.1347",
+      "url": "https://support.ruckuswireless.com/documents/1137-zoneflex-indoor-ap-104-0-user-guide"
+    },
+    "R-ZF-STATION-CLI": {
+      "vendor": "Ruckus Networks",
+      "title": "Ruckus Support KB 000008455: station list output",
+      "baseline": "AP CLI output example",
+      "url": "https://support.ruckuswireless.com/articles/000008455"
+    },
+    "R-ZF-WLAN-CLI": {
+      "vendor": "Ruckus Networks",
+      "title": "Ruckus Support KB 000001670: standalone WLAN and encryption CLI",
+      "baseline": "AP CLI output example",
+      "url": "https://support.ruckuswireless.com/articles/000001670"
     }
   },
   "queries": {
@@ -13237,6 +13261,72 @@
         "R-CLI-UNLEASHED-200-13"
       ],
       "source_note": "Vendor guide behind a support login; documented command syntax; verify exact firmware and account permissions."
+    },
+    "ruckus_zoneflex/clients": {
+      "profile": "ruckus_zoneflex",
+      "query": "clients",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104",
+        "R-ZF-STATION-CLI"
+      ]
+    },
+    "ruckus_zoneflex/ethernet_info": {
+      "profile": "ruckus_zoneflex",
+      "query": "ethernet_info",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104"
+      ]
+    },
+    "ruckus_zoneflex/management_ip": {
+      "profile": "ruckus_zoneflex",
+      "query": "management_ip",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104"
+      ]
+    },
+    "ruckus_zoneflex/radios": {
+      "profile": "ruckus_zoneflex",
+      "query": "radios",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104"
+      ]
+    },
+    "ruckus_zoneflex/snmp": {
+      "profile": "ruckus_zoneflex",
+      "query": "snmp",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104"
+      ]
+    },
+    "ruckus_zoneflex/syslog": {
+      "profile": "ruckus_zoneflex",
+      "query": "syslog",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104"
+      ]
+    },
+    "ruckus_zoneflex/system_info": {
+      "profile": "ruckus_zoneflex",
+      "query": "system_info",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104"
+      ]
+    },
+    "ruckus_zoneflex/wlans": {
+      "profile": "ruckus_zoneflex",
+      "query": "wlans",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "R-ZF-INDOOR-104",
+        "R-ZF-WLAN-CLI"
+      ]
     }
   }
 }

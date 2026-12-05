@@ -240,7 +240,9 @@ def test_current_firmware_support_keeps_operational_result(invoke):
     result = invoke('iosv', 'nat_statistics', capture('vendor', 'nat_statistics'), version=version)
     assert result['ok'] and result['status'] == 'ok'
     assert result['firmware_support']['status'] == 'untested'
-    assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
+    [warning] = [item for item in result['warnings']
+                 if isinstance(item, dict) and item.get('code') == 'firmware_untested']
+    assert warning['device_version'] == '15.9(3)M99'
 
 
 def test_short_and_wrapped_sa_keys_are_removed_before_paging(invoke):

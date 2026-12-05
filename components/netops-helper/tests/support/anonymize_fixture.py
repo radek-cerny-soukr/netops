@@ -4,7 +4,7 @@
 Replaces what identifies a site while keeping what a parser needs:
 
 * MAC addresses (colon, dash, Cisco dotted, 8-octet bridge ids, bare hex that is
-  a known MAC) -> 00:00:5e:00:53:NN (RFC 7042 documentation range) in the spelling and
+  a known MAC, the hex of a MAC-derived Linux link name `enx...`) -> 00:00:5e:00:53:NN (RFC 7042 documentation range) in the spelling and
   case of the original; at most 255 distinct addresses per mapping.
   Group/well-known addresses (01-80-c2-.., ff-ff-.., 00-e0-2b-00-00-00) stay.
 * IPv4 -> RFC 5737 documentation space only. The first three /24s seen map to
@@ -22,6 +22,9 @@ Replaces what identifies a site while keeping what a parser needs:
   switch model is still a host name in these fields (SysName, System Name, the LLDP summary name
   column, the prompt) and is replaced there; the model stays in System Type and in hardware
   descriptions.
+* ZoneFlex SNMPv2 communities, system contact and system location are masked.
+  The SNMP version and protocol settings are preserved.
+* ZoneFlex NTP server names use the reserved .example suffix.
 
 Every replacement keeps the column alignment: when the new text has another
 length, the spaces after it are widened or narrowed (never below one space).
@@ -59,9 +62,19 @@ MAC_COLON = r"(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?![0-9A-Fa-f
 MAC_DASH = r"(?<![0-9A-Fa-f-])[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5}(?![0-9A-Fa-f-])"
 MAC_DOT = r"(?<![0-9A-Fa-f.])[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}(?![0-9A-Fa-f.])"
 BRIDGE8 = r"(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){7}(?![0-9A-Fa-f:])"
+ZONEFLEX_SNMP_PRIVATE = re.compile(
+    r"(?mi)^([ \t]*SNMPv2[ \t]+(?:(?:ro|rw)[ \t]+community|sys[ \t]+(?:contact|location))"
+    r"[ \t]*:[ \t]*)[^ \t\r\n][^\r\n]*"
+)
+ZONEFLEX_NTP_NAME = re.compile(
+    r"(?mi)^([ \t]*(?:Active|Backup) NTP Server[ \t]*:[ \t]*)"
+    r"([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,})(\.?)(?=[ \t]*\r?$)"
+)
 HEXDUMP = r"(?P<hexdump_lead>HEX Dump \[[0-9A-Fa-f]+\]:[ \t]*)(?P<hexdump_bytes>(?:[0-9A-Fa-f]{2}[ \t]?)+)"
 HEX16 = _B + r"[0-9A-Fa-f]{16}" + _A
 HEX12 = _B + r"[0-9A-Fa-f]{12}" + _A
+# systemd/udev names a link after its MAC (`altname enx0a1b2c3d4e5f`); the hex digits are the address.
+ENX = _B + r"enx[0-9a-f]{12}" + _A
 IPV4 = r"(?<![0-9A-Za-z_.])\d{1,3}(?:\.\d{1,3}){3}(?![0-9A-Za-z_]|\.\d)"
 IPV6 = r"(?<![0-9A-Za-z_:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:%[A-Za-z0-9_.-]+)?(?![0-9A-Za-z_:.])"
 # EXOS prompt "[* ]<host name>.<n> # ": the host name is replaced even when it equals the model
@@ -238,7 +251,7 @@ class Anonymizer:
 
     def _compile(self):
         parts = [("bridge8", BRIDGE8), ("mac_colon", MAC_COLON), ("mac_dash", MAC_DASH), ("mac_dot", MAC_DOT),
-                 ("hex16", HEX16), ("hex12", HEX12), ("ipv6", IPV6), ("ipv4", IPV4)]
+                 ("enx", ENX), ("hex16", HEX16), ("hex12", HEX12), ("ipv6", IPV6), ("ipv4", IPV4)]
         parts.append(("hexdump", HEXDUMP))
         parts.append(("label", r"(?P<lead>(?<![A-Za-z0-9])(?:" + "|".join(LABEL_VALUES) + r")[ \t]*[:=][ \t]*\"?)(?P<lval>[^\"\r\n]*?)(?=\"?[ \t]*(?:\r?\n|$))"))
         for kind in ("serial", "name", "ssid", "user", "desc"):
@@ -329,6 +342,11 @@ class Anonymizer:
             if digits in KEEP_MACS:
                 return old
             new = ":".join(octets[:2]) + ":" + self._format_mac(self._mac(digits), old.split(":", 2)[2])
+        elif kind == "enx":
+            digits = old[3:]
+            if digits in KEEP_MACS or int(digits[:2], 16) & 1:
+                return old
+            new = "enx" + self._format_mac(self._mac(digits), digits)
         elif kind == "hex16":
             if old[4:].lower() not in self._known_macs:
                 return old
@@ -413,6 +431,8 @@ class Anonymizer:
         return "".join(lines)
 
     def text(self, text: str) -> str:
+        text = ZONEFLEX_SNMP_PRIVATE.sub(r"\1[REDACTED]", text)
+        text = ZONEFLEX_NTP_NAME.sub(self._zoneflex_ntp_name, text)
         self.prime(text)
         self._compile()     # priming may have added names (SysName) that must go everywhere
         text = self._name_columns(text)
@@ -441,6 +461,12 @@ class Anonymizer:
         out.append(text[position:])
         return "".join(out)
 
+    def _zoneflex_ntp_name(self, match: re.Match) -> str:
+        label, name, root_dot = match.groups()
+        if re.fullmatch(r"host[0-9]+\.example", name):
+            return match[0]
+        return label + self._word("name", name, "host{:02d}") + ".example" + root_dot
+
     def _label_value(self, lead: str, value: str) -> str:
         if not value.strip() or value.strip() in ("None", "N/A", "-", "(none)"):
             return value
@@ -448,10 +474,10 @@ class Anonymizer:
         kind = next((k for regex, k in self._label_kinds.items() if regex.fullmatch(label)), "name")
         if kind == "serial":
             return self._word("serial", value, "")
-        if kind == "ssid":
-            return self._word("ssid", value, "ssid{:02d}")
         if PLACEHOLDER.fullmatch(value):
             return value
+        if kind == "ssid":
+            return self._word("ssid", value, "ssid{:02d}")
         return self._word("name", value, "host{:02d}")
 
     # -- verification --------------------------------------------------------
@@ -504,6 +530,10 @@ class Anonymizer:
                 digits = re.sub(r"[:.\-]", "", match[0]).lower()
                 if not digits.startswith(DOC_MAC) and digits not in KEEP_MACS and not int(digits[:2], 16) & 1:
                     found.append("mac " + match[0])
+        for match in re.finditer(ENX, text):
+            digits = match[0][3:]
+            if not digits.startswith(DOC_MAC) and digits not in KEEP_MACS and not int(digits[:2], 16) & 1:
+                found.append("mac-derived name " + match[0])
         for pattern in (HEX16, HEX12):
             for match in re.finditer(pattern, text):
                 digits = match[0][-12:].lower()

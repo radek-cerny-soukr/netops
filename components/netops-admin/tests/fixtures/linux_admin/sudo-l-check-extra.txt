@@ -1,0 +1,6 @@
+Matching Defaults entries for netops-check on host:
+    env_reset, mail_badpass, secure_path=/usr/local/sbin\:/usr/local/bin\:/usr/sbin\:/usr/bin\:/sbin\:/bin\:/snap/bin, use_pty
+
+User netops-check may run the following commands on host:
+    (root) NOPASSWD: /usr/bin/sha256sum /etc/netplan/90-netops.yaml
+    (root) /usr/bin/systemctl

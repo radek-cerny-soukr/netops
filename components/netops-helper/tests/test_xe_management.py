@@ -165,7 +165,9 @@ def test_untested_firmware_runs_without_blocking(device):
     assert calls == ["show version", "show hosts"]
     assert reply["ok"] and "Name servers are" in reply["untrusted_device_output"]
     assert reply["firmware_support"]["status"] == "untested"
-    assert 'firmware_untested' not in [w.get('code') for w in reply.get('warnings', ()) if isinstance(w, dict)]
+    [warning] = [item for item in reply["warnings"]
+                 if isinstance(item, dict) and item.get("code") == "firmware_untested"]
+    assert warning["device_version"] == "17.99.1"
 
 
 @pytest.mark.parametrize("query,label", [

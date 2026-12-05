@@ -99,7 +99,7 @@ def test_ansi_in_another_wlans_secret_field_does_not_change_plan_digests(monkeyp
     from netops_admin import access
 
     device_access = access.DeviceAccess.__new__(access.DeviceAccess)
-    device_access.device = SimpleNamespace(platform="ruckus", address="192.0.2.5", port=22, legacy_ssh=False)
+    device_access.device = SimpleNamespace(name="fixture", platform="ruckus", address="192.0.2.5", port=22, legacy_ssh=False)
     device_access.credential = SimpleNamespace(login="operator", use=lambda: "dummy-login-password")
     monkeypatch.setattr(device_access, "_host_key", lambda _address: "unused")
     listing = measured("show_wlan_all.out")

@@ -233,6 +233,12 @@ def test_shipped_profiles_load():
     ruckus_management = {("ruckus", "wlan-roaming"), ("ruckus", "snmp-trap"), ("ruckus", "local-user")}
     base |= ruckus_management
     base.add(("fabric_engine", "startup-config"))
+    # Linux (1.0.17): the netplan family, timesyncd and rsyslog drop-ins, accounts and inet netops; measured
+    # live on Ubuntu 26.04.1, the network tables also with native systemd-networkd on Debian 13.7
+    linux = {("linux", table) for table in ("ip-address", "vlan", "static-route", "ntp-server", "syslog-host")}
+    linux |= {("linux", table) for table in ("local-user", "ssh-key", "firewall-rule")}
+    base |= linux
+    assert all(loaded[identity].measured for identity in linux)
     added = set(loaded) - base
     assert base <= set(loaded)
     measured_snmp = {("iosxe", "snmp-view"), ("iosxe", "snmpv3-group")}
@@ -247,7 +253,16 @@ def test_shipped_profiles_load():
         assert record.date == "2026-12-02"
         assert record.operations == ("apply", "undo")
     assert all(loaded[identity].ops == ("update",) for identity in ruckus_e23)
-    assert {platform for platform, _table in added} <= {"fortios", "fabric_engine"}
+    zoneflex_tables = {"device-name", "wlan", "wlan-vlan", "radio", "syslog", "snmp"}
+    assert {table for platform, table in added if platform == "ruckus_zoneflex"} == zoneflex_tables
+    for table in sorted(zoneflex_tables):
+        zoneflex = loaded[("ruckus_zoneflex", table)]
+        assert zoneflex.ops == ("update",)
+        assert zoneflex.measured
+        record, = zoneflex.measured_evidence
+        assert (record.platform, record.version, record.operations) == (
+            "Ruckus ZoneFlex 7055 Solo", "104.0.0.0.1347", ("apply", "undo"))
+    assert {platform for platform, _table in added} <= {"fortios", "fabric_engine", "ruckus_zoneflex"}
     assert {table for platform, table in added if platform == "fortios"} <= fortios_tables.PLANNED_TABLES | {"system admin"}
     assert loaded[("fortiadc", "load-balance pool/pool_member")].versions == ("7.6.7 build0676",)
     assert loaded[("fortiadc", "load-balance pool/pool_member")].exact_versions
@@ -324,7 +339,8 @@ def test_every_shipped_profile_states_measured_explicitly():
     raw = {entry.name: json.loads(entry.read_text(encoding="utf-8"))
            for entry in directory.iterdir() if entry.name.endswith(".json")}
     assert all(isinstance(data.get("measured"), bool) for data in raw.values())
-    assert sum(data["measured"] for data in raw.values()) == 237
+    # 251 from 1.0.17: the six ZoneFlex and the eight Linux profiles were measured live
+    assert sum(data["measured"] for data in raw.values()) == 251
     assert all(("measured_evidence" in data) == data["measured"] for data in raw.values())
     loaded = profiles.load_profiles()
     for (platform, table), profile in loaded.items():
@@ -378,8 +394,17 @@ def test_shipped_profile_texts_name_no_internal_documents_or_accounts():
     from importlib import resources
     directory = resources.files("netops_admin") / "profiles"
     names = sorted(entry.name for entry in directory.iterdir() if entry.name.endswith(".json"))
-    assert len([name for name in names if not name.startswith("fabric-engine-")]) == 421
+    assert len([name for name in names if not name.startswith(("fabric-engine-", "linux-", "ruckus-zoneflex-"))]) == 421
+    account_firewall = {"linux-local-user.json", "linux-ssh-key.json", "linux-firewall-rule.json"}
+    assert account_firewall <= set(names)
+    names = sorted(set(names) - account_firewall)
+    assert len([name for name in names if name.startswith("linux-")]) == 5
+    names = sorted(set(names) | account_firewall)
     assert "fabric-engine-startup-config.json" in names
+    assert [name for name in names if name.startswith("ruckus-zoneflex-")] == [
+        "ruckus-zoneflex-device-name.json", "ruckus-zoneflex-radio.json", "ruckus-zoneflex-snmp.json",
+        "ruckus-zoneflex-syslog.json", "ruckus-zoneflex-wlan-vlan.json", "ruckus-zoneflex-wlan.json",
+    ]
     assert {"fortios-firewall-address6.json", "fortios-firewall-addrgrp6.json",
             "fortios-router-static6.json"} <= set(names)
     for name in names:

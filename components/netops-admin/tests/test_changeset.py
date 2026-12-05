@@ -16,6 +16,7 @@ from fake_fortios import FakeFortiOS
 from test_areg_mcp import outcome, tools
 from test_execute import make_runtime as fortios_runtime
 from test_execute_exos import make_runtime as exos_runtime
+from test_fortios_tables_registry import runtime_for  # noqa: F401
 
 from netops import results
 from netops_admin import audit, cli, config, engine, execute, mcp_server
@@ -185,6 +186,46 @@ def test_cli_uses_approved_hash_without_mcp_ticket(lab, document, capsys, tmp_pa
     rc, refused = cli_call(tmp_path, capsys, "status", "nonexistent")
     assert rc == 3
     assert_refusal(refused, "changeset_not_found")
+
+
+def test_cli_changeset_preview_and_apply_with_connection_warnings(lab, document, runtime_for, tmp_path, capsys):
+    runtime, fw, _, _ = lab
+    status = Path(__file__).parent / "fixtures/fortios_oneshot/fg60-version.txt"
+    # Derive an untested identity from the captured FortiGate version line.
+    fw.system_status_banner = status.read_text().strip().replace("v7.6.8,build3744", "v8.0.0,build0167")
+    wired = runtime_for(tmp_path / "wired", fw)
+    runtime.config = dataclasses.replace(
+        runtime.config, devices={**runtime.config.devices, "lab": wired.config.devices["lab"]},
+    )
+    certify(runtime, fw, "lab")
+    existing_factory = runtime.access_factory
+    runtime.access_factory = lambda device: (
+        wired.access_factory(device) if device.name == "lab" else existing_factory(device)
+    )
+    path = tmp_path / "requests.json"
+    path.write_text(json.dumps(document))
+
+    code, result = cli_call(tmp_path, capsys, "preview", path)
+    assert (code, result["result"]) == (0, "ready"), json.dumps(result)
+    [warning] = result["warnings"]
+    assert (warning["target"], warning["code"], warning["device_version"]) == (
+        "lab", "firmware_untested", "8.0.0 build0167",
+    )
+    assert all("warnings" not in step for step in result["steps"])
+    journal = Journal(runtime, document["changeset_id"])
+    approved = journal.read("previews")["current"]
+    digest = result["changeset_sha256"]
+    assert digest == approved["changeset_sha256"]
+    assert digest == model.preview_digest(journal.id, approved["input"], approved["steps"])
+    assert "warnings" not in approved
+
+    code, applied = cli_call(tmp_path, capsys, "apply", path, "--expect-changeset-sha256", digest)
+    assert (code, applied["result"]) == (0, "confirmed"), applied
+    record = journal.read("records")
+    assert record["changeset_sha256"] == digest
+    assert model.preview_digest(journal.id, record["input"], record["steps"]) == digest
+    assert "warnings" not in record
+    assert "m0-host" in wired.lab.device.addresses
 
 
 @pytest.mark.parametrize("edit,expected,index", [

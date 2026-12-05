@@ -1,0 +1,4 @@
+7: bdum2: <BROADCAST,NOARP,SLAVE,UP,LOWER_UP> mtu 1500 qdisc noqueue master bond8 state UNKNOWN mode DEFAULT group default qlen 1000
+    link/ether 00:00:5e:00:53:03 brd ff:ff:ff:ff:ff:ff promiscuity 0 allmulti 0 minmtu 0 maxmtu 0
+    dummy
+    bond_slave state ACTIVE mii_status UP link_failure_count 0 perm_hwaddr 00:00:5e:00:53:07 queue_id 0 prio 0 ad_aggregator_id 1 ad_actor_oper_port_state 77 ad_actor_oper_port_state_str <active,aggregating,in_sync,defaulted> ad_partner_oper_port_state 0 ad_partner_oper_port_state_str <> addrgenmode eui64 numtxqueues 1 numrxqueues 1 gso_max_size 65536 gso_max_segs 65535 tso_max_size 65536 tso_max_segs 65535 gro_max_size 65536 gso_ipv4_max_size 65536 gro_ipv4_max_size 65536

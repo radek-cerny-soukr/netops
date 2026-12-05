@@ -7,7 +7,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import fabric_engine, hostkey, platforms, prompt, session, ssh
+from . import fabric_engine, firmware_warnings, hostkey, platforms, prompt, session, ssh
 
 _PROMPT = re.compile(prompt.FABRIC_ENGINE_PROMPT.encode("ascii"))
 _LOGIN = re.compile(rb"(?m)^" + _PROMPT.pattern + rb"\Z")
@@ -82,6 +82,8 @@ class FabricEngineSession:
             raise session.SessionError("max_pages must be a non-negative integer", code="invalid_limits")
         self._max_pages = max_pages
         self._operation = threading.Lock()
+        self._firmware_target = None
+        self._firmware_answers = {}
         self._clock = ssh._clock(None)
         terminal = _Terminal(address, port, login, credential, key_line, legacy_ssh=legacy,
                              timeout_seconds=timeout_seconds, capture_max_bytes=capture_max_bytes, spawn=spawn)
@@ -195,7 +197,15 @@ class FabricEngineSession:
             raise session.SessionError("Fabric Engine SSH requires a single show command", code="invalid_command")
         if any(_FILTER.fullmatch(part.strip()) is None for part in command.split("|")[1:]):
             raise session.SessionError("Fabric Engine SSH requires a supported show filter", code="invalid_command")
-        return self._run(command)
+        result = self._run(command)
+        if self._firmware_target and command in (fabric_engine.SYS_INFO, fabric_engine.SOFTWARE):
+            self._firmware_answers[command] = result.stdout if result.rc == 0 else None
+            if self._firmware_answers.keys() >= {fabric_engine.SYS_INFO, fabric_engine.SOFTWARE}:
+                firmware_warnings.observe_fabric_engine(self._firmware_target, fabric_engine.identity(
+                    self._firmware_answers[fabric_engine.SYS_INFO],
+                    self._firmware_answers[fabric_engine.SOFTWARE],
+                ))
+        return result
 
     def enable(self) -> Prompt:
         self._terminal._alive()
@@ -282,7 +292,9 @@ def open_session(device, credential, *, address=None, port=None, login=None,
     port = getattr(device, "port", None) if port is None else port
     key_line = hostkey.pinned_line(address, port, getattr(device, "host_key_fingerprint", None),
                                   getattr(device, "host_key", None))
-    return FabricEngineSession(address, port, login, credential, key_line, getattr(device, "legacy_ssh", None),
-                               connect_timeout_seconds=connect_timeout_seconds, timeout_seconds=timeout_seconds,
-                               idle_timeout_seconds=idle_timeout_seconds, capture_max_bytes=capture_max_bytes,
-                               max_pages=max_pages, spawn=spawn)
+    opened = FabricEngineSession(address, port, login, credential, key_line, getattr(device, "legacy_ssh", None),
+                                 connect_timeout_seconds=connect_timeout_seconds, timeout_seconds=timeout_seconds,
+                                 idle_timeout_seconds=idle_timeout_seconds, capture_max_bytes=capture_max_bytes,
+                                 max_pages=max_pages, spawn=spawn)
+    opened._firmware_target = getattr(device, "name", None)
+    return opened
