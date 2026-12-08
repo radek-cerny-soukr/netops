@@ -1,0 +1,9 @@
+show full-configuration switch-controller custom-command
+config switch-controller custom-command
+    edit "fswd1-cc"
+        set description ''
+        set command "config switch interface%0a edit port7%0a end%0a"
+    next
+end
+
+FortiGate-60F $ 

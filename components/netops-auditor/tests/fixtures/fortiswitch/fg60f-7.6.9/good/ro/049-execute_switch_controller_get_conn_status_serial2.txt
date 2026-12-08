@@ -1,0 +1,6 @@
+execute switch-controller get-conn-status S000SSSS00000002
+
+command parse error before 'switch-controller'
+Command fail. Return code -61
+
+FortiGate-60F $ 

@@ -319,7 +319,7 @@ class Privacy(unittest.TestCase):
     def test_protocol_constants_and_derived_solicited_node_groups_are_accepted(self):
         # constants of the Admin fixtures and tests that are not site material
         for sample in ("ff:ff:ff:ff:ff:ff", "FF:FF:FF:FF:FF:FF", "01:00:5e:90:10:01", "01:00:5E:90:10:FF",
-                       "firmware 200.15.6.212 build 27", "permit ip 203.0.113.176 0.0.0.254 any",
+                       "firmware 200.15.6.212 build 27", "ExtremeXOS 31.7.1.4-patch1-56", "permit ip 203.0.113.176 0.0.0.254 any",
                        "FF02::1:FF00:1", "ff02::1:ff00:12", "ff02::1:ff00:0", "FF02::1:FF00:5300"):
             with self.subTest(sample=sample):
                 self.assertEqual(gate.privacy_text(self.rules, "fixtures/sample.txt", sample), [])
@@ -328,7 +328,7 @@ class Privacy(unittest.TestCase):
         # a solicited-node group keeps the low 24 bits of the unicast address: groups whose 24-bit suffix has a
         # non-zero high byte (ff55, fffc, FF12) stay refused, as does the ff05 group outside the solicited-node range
         for sample in ("ff02::1:" + "ff55:0", "ff02::1:" + "fffc:0", "FF02::1:" + "FF12:3456", "ff05::1:" + "ff00:1",
-                       "224.0." + "0.9", "01:00:5e:" + "00:00:09", "01:00:5e:" + "90:11:01", "200.15." + "6.213",
+                       "224.0." + "0.9", "01:00:5e:" + "00:00:09", "01:00:5e:" + "90:11:01", "200.15." + "6.213", "31.7." + "1.5",
                        "0.0." + "0.253", "fe:ff:ff:" + "ff:ff:ff"):
             with self.subTest(sample=sample):
                 self.assertIn("network or domain material in fixtures/sample.txt",
@@ -612,10 +612,10 @@ class BuildInputs(unittest.TestCase):
         self.assertTrue(stage[guard].startswith('RUN case "$SOURCE_DATE_EPOCH" in ""|*[!0-9]*) '))
         self.assertIn("exit 1;; esac", stage[guard])
         commit_time = '--build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"'
-        # candidate.yml builds the product once; ci.yml builds it once in every job that tests it
-        # (the unit shards and the engine roles run as parallel jobs on separate runners)
+        # candidate.yml builds the product once (its arm64 unit shards pull the pushed digest);
+        # ci.yml builds it once in each unit shard (parallel jobs on separate runners)
         for workflow, build, jobs in (("candidate.yml", "docker buildx build ", ("build",)),
-                                      ("ci.yml", "docker build ", ("unit", "engine"))):
+                                      ("ci.yml", "docker build ", ("unit",))):
             with self.subTest(workflow=workflow):
                 text = (ROOT / ".github/workflows" / workflow).read_text().replace("\\\n", " ")
                 sections = re.split(r"(?m)^  ([a-z][a-z0-9_-]*):\n", text.split("\njobs:\n", 1)[1])[1:]
@@ -1089,7 +1089,7 @@ class ReleaseSupportText(unittest.TestCase):
             shutil.copy2(ROOT / name, root / name)
         summary = gate.section(self.readme, "## Supported platforms")
         self.assertTrue(summary)
-        changed = self.readme.replace(summary, summary.replace("Codex CLI 0.173.0", "Codex CLI 0.172.0"))
+        changed = self.readme.replace(summary, summary.replace("Codex CLI 0.174.0", "Codex CLI 0.173.0"))
         self.assertNotEqual(changed, self.readme)
         (root / "README.md").write_text(changed, encoding="utf-8")
         subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
@@ -1144,7 +1144,9 @@ class GeneratedSupportRoles(unittest.TestCase):
 
     def test_role_without_evidence_or_registration_is_refused(self):
         def invent(rows, data):
-            rows["FortiSwitch"]["roles"].insert(1, "Auditor")
+            # FortiSwitch shows Auditor; remove its evidence and registry mapping to exercise both findings.
+            rows["FortiSwitch"]["registry"]["Auditor"] = []
+            data["evidence"] = [row for row in data["evidence"] if row["function"].get("profile") != "fortiswitch"]
         errors = gate.generated_support_errors(self.tree(invent))
         self.assertIn("FortiSwitch: Auditor has no live or replay evidence on the listed builds", errors)
         self.assertIn("FortiSwitch: Auditor is shown but the code registers no Auditor platform for it", errors)
@@ -1175,7 +1177,9 @@ class GeneratedSupportRoles(unittest.TestCase):
         self.assertFalse(any("platform summary differs" in error or "role table differs" in error for error in errors))
         # The regenerated cells themselves state that nothing verifies the new build.
         readme = (self.tree(recorded) / "README.md").read_text(encoding="utf-8")
-        self.assertIn("| Arista EOS | ✓ (no recorded evidence on cEOSLab 4.37.0F) |", readme)
+        self.assertRegex(readme, r"\| Arista EOS \| not verified live[⁰-⁹¹²³]+ \| not verified live[⁰-⁹¹²³]+ \| "
+                                 r"not verified live[⁰-⁹¹²³]+ \| cEOSLab 4.37.0F \|")
+        self.assertIn("Arista EOS Helper: no recorded evidence on cEOSLab 4.37.0F.", readme)
 
     def test_added_build_requires_live_or_replay_evidence_on_that_platform(self):
         version = "4.37.0F"
@@ -1218,14 +1222,21 @@ class GeneratedSupportRoles(unittest.TestCase):
         self.assertNotIn("| FortiSwitch |", (root / "README.md").read_text(encoding="utf-8"))
 
     def test_hand_edited_role_cell_is_refused(self):
-        """Removing the IOS / IOS XE Auditor evidence note from the README alone differs from the evidence and the guide."""
-        root = self.tree(lambda rows, data: None)
+        """Marking the IOS / IOS XE Auditor as live in the README alone differs from the evidence and the guide."""
+        def replay_only(rows, data):
+            for record in data["evidence"]:
+                if record["function"].get("profile") == "cisco_xe" and "iol-l2-xe" in (record.get("build") or {}):
+                    record["kind"] = ["replay"]
+
+        root = self.tree(replay_only)
         self.assertEqual(gate.generated_support_errors(root), [])
         readme = (root / "README.md").read_text(encoding="utf-8")
-        cell = ("✓ (replay on IOSv 15.9(3)M12; no recorded evidence on IOSvL2 15.2(20200924:215240), IOL XE 17.18.2, "
-                "IOL-L2 XE 17.18.2)")
-        self.assertIn(cell, readme)
-        (root / "README.md").write_text(readme.replace(cell, "✓"), encoding="utf-8")
+        row = next(line for line in readme.splitlines() if line.startswith("| Cisco IOS / IOS XE |"))
+        cell = row.split(" | ")[2]
+        self.assertTrue(cell.startswith("not verified live"), row)
+        columns = row.split(" | ")
+        columns[2] = "✓"
+        (root / "README.md").write_text(readme.replace(row, " | ".join(columns)), encoding="utf-8")
         errors = gate.generated_support_errors(root)
         self.assertTrue(any("platform summary differs" in error for error in errors), errors)
         self.assertIn("README.md and docs/verified-support.md: the role tables are not identical", errors)

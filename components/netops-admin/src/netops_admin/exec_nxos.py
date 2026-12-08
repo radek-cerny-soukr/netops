@@ -62,9 +62,10 @@ import time
 from netops_admin import cisco_routing
 from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, jsontext, nxos, nxos_clear, oneshot
 from netops_admin.access import AccessError
-from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings
+from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings, eos_save
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.exec_fortios import PromptSpec
+from netops_helper.secret_syntax import cisco
 
 FIRING_OBSERVED = True
 # the safeguard is watched on the monotonic clock of Admin and by reading the scheduler, never by the device clock
@@ -1273,35 +1274,14 @@ SAVE_DIFF_HEADERS = ("*** Startup-config", "--- Running-config")
 SAVE_DIFF_SEPARATOR = "***************"
 SAVE_OLD_RANGE = re.compile(r"\*\*\* (\d+)(?:,(\d+))? \*\*\*\*")
 SAVE_NEW_RANGE = re.compile(r"--- (\d+)(?:,(\d+))? ----")
-# Preserve ordinary statements, including free-form descriptions, while withholding credential syntax and
-# opaque payloads (for example, an indented key or certificate).
-SAVE_PUBLIC = re.compile(
-    r"(?:!?|end(?:-job)?|(?:no )?(?:shutdown|switchport|ip routing|ip domain-lookup)"
-    r"|(?:description|remark) [^\t]+|(?:no )?(?:feature|hostname) [\w.-]+"
-    r"|(?:interface|vrf context|vrf member|spanning-tree mode|switchport mode) [\w./-]+"
-    r"|(?:ip address|ipv6 address|router-id) [\da-fA-F:./]+(?: secondary)?"
-    r"|(?:ip route|ipv6 route|ip router ospf|router (?:ospf|bgp)|address-family|network|neighbor"
-    r"|route-target|channel-group|spanning-tree (?:port type|priority)|vpc|mtu|speed|duplex)"
-    r"(?: [\w.:/*-]+)+"
-    r"|(?:vlan|switchport (?:access vlan|trunk (?:allowed|native) vlan)) (?:add |remove )?[\d,-]+"
-    r"|(?:ntp (?:server|peer|source-interface)|logging (?:server|source-interface)"
-    r"|ip (?:name-server|domain-name))(?: [\w.:/-]+)+"
-    r"|(?:scheduler (?:job|schedule) name|job name) [\w.-]+"
-    r"|rollback running-config checkpoint [\w.-]+ atomic)"
-)
-SAVE_SECRET = re.compile(
-    r"(?i)(?:\b(?:password|passwd|passphrase|secret|token|community|key(?:-string)?|keychain|psk|enc"
-    r"|encrypted|priv|auth|authentication|authpriv|cookie|localizedv2key)\b"
-    r"|-----BEGIN|-----END)"
-)
 
 
-def _public_save_row(line, secrets):
-    prefix, statement = line[:2], line[2:].strip()
-    if not SAVE_SECRET.search(statement) and not any(secret in statement for secret in secrets) \
-            and SAVE_PUBLIC.fullmatch(statement):
-        return line
-    return prefix + "[redacted]"
+# Every diff row is published as the device printed it; only the values of the secret classes are masked by the
+# shared Cisco dialect rules (netops_helper.secret_syntax.cisco, docs/security/secret-classes.md), together with
+# the login secrets of the session. The state names its public form (eos_save.SNAPSHOT_INPUT, redacted-v2).
+def _public_save_row(line, secrets, masker=None):
+    masker = cisco.Masker("nxos", secrets) if masker is None else masker
+    return line[:2] + masker.command(line[2:])[0]
 
 
 def _save_diff_unreadable():
@@ -1325,12 +1305,13 @@ def parse_save_diff(text, *, secrets=()):
     normalized = text.replace("\r\n", "\n").strip("\n")
     digest = hashlib.sha256(normalized.encode()).hexdigest()
     if not normalized:
-        return {"diff_sha256": digest, "diff": []}
+        return {"diff_sha256": digest, "diff": [], "snapshot_input": eos_save.SNAPSHOT_INPUT}
     header, *hunks = normalized.split("\n" + SAVE_DIFF_SEPARATOR + "\n")
     if tuple(header.split("\n")) != SAVE_DIFF_HEADERS or not hunks or re.search(
             r"[\x00-\x08\x0b-\x1f\x7f\ufffd]", normalized):
         raise _save_diff_unreadable()
     public = list(SAVE_DIFF_HEADERS)
+    masker = cisco.Masker("nxos", secrets)
     for hunk in hunks:
         lines = hunk.split("\n")
         new_index = next((index for index, line in enumerate(lines[1:], 1) if SAVE_NEW_RANGE.fullmatch(line)), None)
@@ -1340,9 +1321,9 @@ def parse_save_diff(text, *, secrets=()):
         new_size = _range_count(SAVE_NEW_RANGE, lines[new_index])
         before, after = lines[1:new_index], lines[new_index + 1:]
         _validate_save_hunk(before, after, old_size, new_size)
-        public.extend((SAVE_DIFF_SEPARATOR, lines[0], *(_public_save_row(line, secrets) for line in before),
-                       lines[new_index], *(_public_save_row(line, secrets) for line in after)))
-    return {"diff_sha256": digest, "diff": public}
+        public.extend((SAVE_DIFF_SEPARATOR, lines[0], *(_public_save_row(line, secrets, masker) for line in before),
+                       lines[new_index], *(_public_save_row(line, secrets, masker) for line in after)))
+    return {"diff_sha256": digest, "diff": public, "snapshot_input": eos_save.SNAPSHOT_INPUT}
 
 
 def _validate_save_hunk(before, after, old_size, new_size):

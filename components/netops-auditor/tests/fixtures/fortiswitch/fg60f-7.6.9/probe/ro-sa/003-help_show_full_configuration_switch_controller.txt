@@ -1,0 +1,46 @@
+show full-configuration switch-controller 
+802-1X-settings             Configure global 802.1X settings.
+acl                         Configure ACL to be applied to FortiSwitch.
+auto-config                 Auto-Config policy for dynamic fabric links.
+custom-command              Configure the FortiGate switch controller to send custom commands to managed FortiSwitch devices.
+dsl                         DSL configuration.
+dynamic-port-policy         Configure Dynamic port policy to be applied on the managed FortiSwitch ports through DPP device.
+flow-tracking               Configure FortiSwitch flow tracking and export via ipfix/netflow.
+fortilink-settings          Configure integrated FortiLink settings for FortiSwitch.
+global                      Configure FortiSwitch global settings.
+igmp-snooping               Configure FortiSwitch IGMP snooping global settings.
+initial-config              Auto-Initial configuration template and settings.
+ip-source-guard-log         Configure FortiSwitch ip source guard log.
+lldp-profile                Configure FortiSwitch LLDP profiles.
+lldp-settings               Configure FortiSwitch LLDP settings.
+location                    Configure FortiSwitch location services.
+mac-policy                  Configure MAC policy to be applied on the managed FortiSwitch devices through NAC device.
+managed-switch              Configure FortiSwitch devices that are managed by this FortiGate.
+network-monitor-settings    Configure network monitor settings.
+ptp                         Global PTP configuration.
+qos                         Configure FortiSwitch QoS.
+remote-log                  Configure logging by FortiSwitch device to a remote syslog server.
+security-policy             Configure FortiSwitch security policies.
+sflow                       Configure FortiSwitch sFlow.
+snmp-community              Configure FortiSwitch SNMP v1/v2c communities globally.
+snmp-sysinfo                Configure FortiSwitch SNMP system information globally.
+snmp-trap-threshold         Configure FortiSwitch SNMP trap threshold values globally.
+snmp-user                   Configure FortiSwitch SNMP v3 users globally.
+storm-control               Configure FortiSwitch storm control.
+storm-control-policy        Configure FortiSwitch storm control policy to be applied on managed-switch ports.
+stp-instance                Configure FortiSwitch multiple spanning tree protocol (MSTP) instances.
+stp-settings                Configure FortiSwitch spanning tree protocol (STP).
+switch-group                Configure FortiSwitch switch groups.
+switch-interface-tag        Configure switch object tags.
+switch-log                  Configure FortiSwitch logging (logs are transferred to and inserted into FortiGate event log).
+switch-profile              Configure FortiSwitch switch profile.
+system                      Configure system-wide switch controller settings.
+traffic-policy              Configure FortiSwitch traffic policy.
+traffic-sniffer             Configure FortiSwitch RSPAN/ERSPAN traffic sniffing parameters.
+virtual-port-pool           Configure virtual pool.
+vlan-policy                 Configure VLAN policy to be applied on the managed FortiSwitch ports through dynamic-port-policy.
+ 
+FortiGate-60F $ show full-configuration switch-controller 
+<<ERASED>>
+[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K
+FortiGate-60F $ 

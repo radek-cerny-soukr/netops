@@ -1,0 +1,25 @@
+diagnose switch-controller switch-info dhcp-snooping database S0 00SSSS00000002
+Vdom: root
+
+S000SSSS00000002:
+
+snoop-enabled-vlans 		: 
+verifysrcmac-enabled-vlans 	:  
+option82-enabled-vlans 		:  
+option82-trust-enabled-intfs	:
+trusted ports 	 : 00005E00530B-0
+untrusted ports	 : port2 port3 port4 port5 port6 port7 port8 port9 port10
+Max Client Database Entries	 : 512
+	Client Database 	 : 0
+Max Server Database Entries	 : 128
+	Server Database 	 : 0
+Limit Database 		 : 0 / 256
+
+DHCP Global Configuration: 
+========================== 
+DHCP Broadcast Mode 		 : Trusted 
+DHCP Allowed Server List 	 : Disable 
+Add hostname in Option82 	 : Disable 
+
+
+FortiGate-60F $ 

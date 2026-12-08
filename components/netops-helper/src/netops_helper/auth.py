@@ -13,7 +13,6 @@ from typing import Any
 
 from netops_core.hostkey import HostKeyError, checked_pin
 from netops_core.legacy_ssh import LegacySshError, checked as checked_legacy_ssh
-from netops_core.platforms import PlatformError, normalize as normalize_canonical_platform
 from netops_core.vault import PRIVATE_KEY_HEADER
 from netops_core.snmp import validate_snmp_usm
 from netops_core.validation import unprintable_character
@@ -60,7 +59,6 @@ class EgressScopeError(PolicyScopeError):
 
 LEGACY_SSH_PROFILES = ("rsa-sha1", "rsa-sha1-dh14")
 CREDENTIAL_KINDS = ("password", "ssh-key")
-_CATALOG_PLATFORMS = {"fortios": "fortinet", "exos": "extreme_exos"}
 ADMIN_BOUNDED_PLATFORMS = frozenset({"fortinet", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "fabric_engine"}) | CONFIG_ONLY_ADMIN_PROFILES
 _ENVELOPE_KEYS = {
     "alias",
@@ -325,10 +323,7 @@ def _normalize_ssh_policy(
     if platform is None:
         normalized_platform = None
     elif isinstance(platform, str):
-        canonical = normalize_canonical_platform(platform)
-        normalized_platform = normalize_platform(
-            _CATALOG_PLATFORMS.get(canonical, canonical)
-        )
+        normalized_platform = normalize_platform(platform)
     else:
         raise TypeError("ssh_platform must be a supported string or null")
 
@@ -551,7 +546,7 @@ class TargetAuth:
             )
         except (
             KeyError, TypeError, ValueError, UnicodeError, RecursionError,
-            HostKeyError, LegacySshError, PlatformError, InventoryError,
+            HostKeyError, LegacySshError, InventoryError,
         ) as exc:
             raise AuthenticationContextError("invalid ephemeral authentication context") from exc
 

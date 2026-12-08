@@ -1,0 +1,6 @@
+show full-configuration switch-controller network-monitor-settin gs
+config switch-controller network-monitor-settings
+    set network-monitoring disable
+end
+
+FortiGate-60F $ 

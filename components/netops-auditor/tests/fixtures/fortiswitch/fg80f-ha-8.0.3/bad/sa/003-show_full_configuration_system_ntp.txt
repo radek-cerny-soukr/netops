@@ -1,0 +1,13 @@
+show full-configuration system ntp
+config system ntp
+    set ntpsync enable
+    set type fortiguard
+    set syncinterval 60
+    set source-ip 0.0.0.0
+    set source-ip6 ::
+    set server-mode enable
+    set authentication disable
+    set interface "fortilink"
+end
+
+SSS00SSS00000001(Primary) # 

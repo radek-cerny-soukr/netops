@@ -17,15 +17,26 @@ $Arches = @("amd64", "arm64")
 $Suites = @("blackbox", "redteam", "failclosed", "syslog", "device", "token-output")
 $RequiredRows = New-Object System.Collections.ArrayList
 foreach ($arch in $Arches) { foreach ($suite in $Suites) { [void]$RequiredRows.Add("actions-$arch-$suite") } }
-foreach ($arch in $Arches) { foreach ($role in @("core", "helper", "auditor", "admin")) { [void]$RequiredRows.Add("actions-$arch-engine-$role") } }
+# Engine regression rows follow the version of the set (Get-EngineRows): up to 1.0.17 one GitHub Actions report per
+# role and architecture, actions-<arch>-engine-<role>; from 1.0.18 one report per role of the run on the exact
+# candidate image index for amd64 outside GitHub Actions, engine-amd64-<role> (Admin merged from its six shards by
+# release/merge_admin_reports.py).
+$EngineRoles = @("core", "helper", "auditor", "admin")
+$LocalEngineVersion = [version]"1.0.18"
+$LocalEngineArches = @("amd64")
+$EngineBlockingCounts = @("failed", "error", "skipped", "deselected")
+# The merged Admin report (1.0.18 on) proves the coverage of its shards: admin_shards, one entry per shard 1 to 6 with the
+# identity and the result of the shard. A report of a direct run of the whole Admin role has none and is refused.
+$AdminShards = 6
+$AdminShardKeys = @("architecture", "candidate_commit", "candidate_image", "counts", "module_count", "modules_sha256", "shard", "status")
 $RequiredChecks = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
 $MinimumVersion = [version]"1.0.13"
 $BlindInstallChecks = @("cosign-verify-blob", "sha256sum-check", "container-healthy", "health-ready", "version-is-candidate", "unauthenticated-401", "mcp-tools-list", "audit-without-token")
 $BlindUpgradeChecks = @("upgrade-steps-from-docs", "health-ready", "version-is-candidate", "data-preserved", "token-preserved", "ca-preserved")
 $BlindRows = @("blind-install-fedora-amd64", "blind-install-debian-amd64", "blind-upgrade-amd64")
 $UpgradeRow = "blind-upgrade-amd64"
-$UpgradeFromVersion = "1.0.16"
-$UpgradeFromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:803d25a89d5e2f2b926f84426767386d1c99adfe60ccd647eded4ae378c68ba6"
+$UpgradeFromVersion = "1.0.17"
+$UpgradeFromImage = "ghcr.io/radek-cerny-soukr/netops@sha256:eb3604eb5c55de1c795b451b8599537c48ce8abceeb9a18d739ed0ffca9b0b59"
 foreach ($row in $BlindRows) {
     [void]$RequiredRows.Add($row)
     if ($row -clike "blind-install-*") { $RequiredChecks[$row] = $BlindInstallChecks } else { $RequiredChecks[$row] = $BlindUpgradeChecks }
@@ -573,6 +584,78 @@ function Test-Vulnerabilities([string]$Dir, $Manifest, $Listed) {
     }
 }
 
+# The engine rows that the set of this (supported) version requires, in a fixed order.
+function Get-EngineRows([string]$Version) {
+    $rows = New-Object System.Collections.ArrayList
+    if ([version]$Version -ge $LocalEngineVersion) {
+        foreach ($arch in $LocalEngineArches) { foreach ($role in $EngineRoles) { [void]$rows.Add([pscustomobject]@{ Row = "engine-$arch-$role"; Arch = $arch; Role = $role; Local = $true }) } }
+    }
+    else {
+        foreach ($arch in $Arches) { foreach ($role in $EngineRoles) { [void]$rows.Add([pscustomobject]@{ Row = "actions-$arch-engine-$role"; Arch = $arch; Role = $role; Local = $false }) } }
+    }
+    return , $rows
+}
+
+function Test-Count($Value) {
+    return ($Value -is [int]) -or ($Value -is [long])
+}
+
+# $null when a local engine report (1.0.18 on) is the report of the whole role on its architecture and states PASS
+# only with every selected test passed; otherwise the reason. Commit and image index are checked for every row.
+function Get-EngineReportProblem($Report, [string]$Arch, [string]$Role) {
+    if (-not (Has-Property $Report "architecture") -or $Report.architecture -isnot [string] -or $Report.architecture -cne $Arch) { return ("engine report did not run on " + $Arch) }
+    if (-not (Has-Property $Report "role") -or $Report.role -isnot [string] -or $Report.role -cne $Role) { return ("engine report is not the report of role " + $Role) }
+    if ((Has-Property $Report "shard") -or (Has-Property $Report "modules")) { return "engine report of a single shard, not of the whole role" }
+    $checks = @($Report.checks)
+    if ($checks.Count -ne 1 -or -not (Has-Property $checks[0] "check") -or $checks[0].check -isnot [string] -or $checks[0].check -cne ($Role + "-functional-regression")) { return ("engine report must have exactly the check " + $Role + "-functional-regression") }
+    $counts = Get-ManifestValue $Report @("counts")
+    if ($counts -isnot [System.Management.Automation.PSCustomObject]) { return "engine report has no test counts" }
+    $passed = Get-ManifestValue $counts @("passed")
+    if (-not (Test-Count $passed) -or $passed -le 0) { return "engine report has no passed test" }
+    foreach ($name in $EngineBlockingCounts) {
+        $value = Get-ManifestValue $counts @($name)
+        if ($null -ne $value -and (-not (Test-Count $value) -or $value -ne 0)) { return ("engine report counts " + $name + " tests") }
+    }
+    $skips = Get-ManifestValue $Report @("conditional_skips")
+    if ($skips -isnot [array] -or $skips.Count -ne 0) { return "engine report has conditional skips" }
+    if ($Role -ceq "admin") { return (Get-AdminShardsProblem $Report $passed) }
+    if (Has-Property $Report "admin_shards") { return ("engine report of role " + $Role + " has admin_shards") }
+    return $null
+}
+
+# $null when admin_shards of the merged Admin report lists the shards 1 to 6 in order, each of the commit, image index
+# and architecture of the report, with its own test modules and every selected test passed, adding up to $Passed.
+function Get-AdminShardsProblem($Report, $Passed) {
+    $shards = Get-ManifestValue $Report @("admin_shards")
+    if ($shards -isnot [array] -or $shards.Count -eq 0) { return "engine report has no admin_shards, not the merge of the six Admin shards" }
+    if ($shards.Count -ne $AdminShards) { return ("engine report admin_shards does not list the " + $AdminShards + " Admin shards") }
+    $hashes = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $total = 0
+    for ($i = 0; $i -lt $AdminShards; $i++) {
+        $entry = $shards[$i]
+        $number = $i + 1
+        if ($entry -isnot [System.Management.Automation.PSCustomObject]) { return ("engine report admin_shards entry " + $number + " is not an object") }
+        $keys = [string[]]@($entry.PSObject.Properties | ForEach-Object { $_.Name })
+        [Array]::Sort($keys, [StringComparer]::Ordinal)
+        if (($keys -join ",") -cne ($AdminShardKeys -join ",")) { return ("engine report admin_shards entry " + $number + " does not have exactly the fields " + ($AdminShardKeys -join ", ")) }
+        if (-not (Test-Count $entry.shard) -or $entry.shard -ne $number) { return "engine report admin_shards does not list the shards 1 to 6 once each in order" }
+        foreach ($key in @("candidate_commit", "candidate_image", "architecture")) {
+            if ($entry.$key -isnot [string] -or -not (Has-Property $Report $key) -or $entry.$key -cne $Report.$key) { return ("engine report Admin shard " + $number + " is of another candidate commit, image index or architecture") }
+        }
+        if (-not (Test-Count $entry.module_count) -or $entry.module_count -le 0 -or $entry.modules_sha256 -isnot [string] -or $entry.modules_sha256 -cnotmatch '\A[0-9a-f]{64}\z' -or -not $hashes.Add($entry.modules_sha256)) { return ("engine report Admin shard " + $number + " has no test modules of its own") }
+        $counts = $entry.counts
+        if ($entry.status -isnot [string] -or $entry.status -cne "PASS" -or $counts -isnot [System.Management.Automation.PSCustomObject]) { return ("engine report Admin shard " + $number + " did not pass every selected test") }
+        $shardPassed = Get-ManifestValue $counts @("passed")
+        if (-not (Test-Count $shardPassed) -or $shardPassed -le 0) { return ("engine report Admin shard " + $number + " did not pass every selected test") }
+        foreach ($property in $counts.PSObject.Properties) {
+            if (-not (Test-Count $property.Value) -or $property.Value -lt 0 -or ($EngineBlockingCounts -ccontains $property.Name -and $property.Value -ne 0)) { return ("engine report Admin shard " + $number + " did not pass every selected test") }
+        }
+        $total += $shardPassed
+    }
+    if ($total -ne $Passed) { return "engine report passed tests differ from the sum of the Admin shards" }
+    return $null
+}
+
 function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     $version = Get-ManifestValue $Manifest @("version")
     $commit = Get-ManifestValue $Manifest @("source", "commit")
@@ -588,7 +671,13 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     }
     $declared = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
     foreach ($entry in $acceptance.reports) { $declared[$entry.row] = $entry }
-    foreach ($row in ($RequiredRows + $OptionalRows)) {
+    $engineRows = Get-EngineRows $version
+    $engines = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+    foreach ($engine in $engineRows) { $engines[$engine.Row] = $engine }
+    foreach ($row in @($declared.Keys | Where-Object { $_ -is [string] -and $_ -cmatch '\A(actions-[a-z0-9]+-engine|engine-[a-z0-9]+)-(core|helper|auditor|admin)\z' -and -not $engines.ContainsKey($_) } | Sort-Object)) {
+        Add-Row ("acceptance " + $row) "FAIL" ("engine row of another release scheme than netops " + $version)
+    }
+    foreach ($row in (@($RequiredRows) + @($engineRows | ForEach-Object { $_.Row }) + $OptionalRows)) {
         $label = "acceptance " + $row
         $optional = $OptionalRows -ccontains $row
         $prefix = ""
@@ -613,10 +702,13 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         if ($RequiredChecks.ContainsKey($row)) { $required = @($RequiredChecks[$row]) }
         $names = @($checks | Where-Object { (Has-Property $_ "check") -and $_.check -is [string] } | ForEach-Object { $_.check })
         $absent = @($required | Where-Object { $name = $_; @($names | Where-Object { $_ -ceq $name }).Count -ne 1 })
+        $engineProblem = $null
+        if ($engines.ContainsKey($row) -and $engines[$row].Local) { $engineProblem = Get-EngineReportProblem $report $engines[$row].Arch $engines[$row].Role }
         if ($unknown.Count -gt 0) { Add-Row $label "FAIL" ("unknown status " + $unknown[0].status) }
         elseif ($failed.Count -gt 0) { Add-Row $label "FAIL" ([string]$failed.Count + " of " + $checks.Count + " checks failed: " + $failed[0].check) }
         elseif ($absent.Count -gt 0) { Add-Row $label "FAIL" ("required check missing or repeated: " + $absent[0]) }
         elseif ($BlindRows -ccontains $row -and $checks.Count -ne $required.Count) { Add-Row $label "FAIL" ("blind report must have exactly " + $required.Count + " checks") }
+        elseif ($null -ne $engineProblem) { Add-Row $label "FAIL" $engineProblem }
         elseif ($ProtocolRows -ccontains $row -and (-not (Has-Property $report "protocol_sha256") -or $report.protocol_sha256 -isnot [string] -or $report.protocol_sha256 -cnotmatch '^[0-9a-f]{64}\z')) { Add-Row $label "FAIL" "no protocol SHA-256 (protocol_sha256)" }
         elseif ($notRun.Count -gt 0) {
             $why = ""

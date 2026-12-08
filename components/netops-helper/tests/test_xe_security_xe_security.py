@@ -273,7 +273,8 @@ def test_redirect_is_redacted_before_ssh_read_paging(xe):
     assert result["ok"], result
     assert "fake-session" not in json.dumps(result) and "token=z" not in json.dumps(result)
     output = result["untrusted_device_output"]
-    assert "URL Redirect: <REDACTED>" in output and "URL Redirect ACL: web_acl" in output
+    assert "URL Redirect: https://example.test/portal?token=<REDACTED>&sessionId=<REDACTED>" in output
+    assert "URL Redirect ACL: web_acl" in output
     assert "mab           Authc Success" in output
 
 

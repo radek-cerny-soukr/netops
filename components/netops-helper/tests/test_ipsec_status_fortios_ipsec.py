@@ -116,7 +116,8 @@ def test_redaction_withholds_every_key_value_and_keeps_every_other_line(name):
     ("  dec: spi=0a0b0c0d esp=aes key=16 0123", "  dec: spi=0a0b0c0d esp=aes key=16 <REDACTED>"),
     ("  SK_d: 00ff", "  SK_d: <REDACTED>"),
     ("  PPK-secret: " + "ab" * 32, "  PPK-secret: <REDACTED>"),
-    ("  material " + " ".join(["a1b2"] * 16), "  material <REDACTED>"),
+    ("  material " + "a1b2" * 16, "  material <REDACTED>"),
+    ("  SK_er: " + "-".join(["a1b2"] * 16), "  SK_er: <REDACTED>"),
     ("        enc:  aes-cb  " + "9f" * 8, "        enc:  aes-cb  <REDACTED>"),
     # not keys: an IKE cookie pair, an SPI, counters and a selector stay
     ("  id/spi: 8 0123456789abcdef/fedcba9876543210", "  id/spi: 8 0123456789abcdef/fedcba9876543210"),
@@ -126,6 +127,17 @@ def test_redaction_withholds_every_key_value_and_keeps_every_other_line(name):
 ])
 def test_redaction_of_derived_short_unknown_and_harmless_forms(line, expected):
     assert redact_fortios_ipsec_keys(line + "\n") == expected + "\n"
+
+
+def test_ipsec_peer_and_certificate_fingerprint_survive_sa_key_masking():
+    peer = "2001:0db8:0000:0000:0000:0000:0000:0001"
+    fingerprint = ":".join(["a1"] * 32)
+    sha256 = "SHA256:" + "a1" * 32
+    key = "a1b2" * 16
+    before = f"remote-gw: {peer}\nfingerprint: {fingerprint}\nfingerprint: {sha256}\n  SK_ei: {key}\n"
+    assert redact_fortios_ipsec_keys(before) == (
+        f"remote-gw: {peer}\nfingerprint: {fingerprint}\nfingerprint: {sha256}\n  SK_ei: <REDACTED>\n"
+    )
 
 
 # ---- parsers on the real text ------------------------------------------------------------------------------------
@@ -363,9 +375,10 @@ def test_r2_redacts_labeled_keys_before_hash_paging_and_parsing(wire):
     output = "".join(pages)
     assert len(pages) > 1
     for label, _ in lines:
-        # The existing general response floor also masks the suffix of an assignment label psksecret.
-        expected = "  psk[REDACTED]" if label == "  psksecret = " else f"{label}<REDACTED>"
-        assert expected in output.splitlines(), label
+        # W1: every label stays and only its value is masked; after psksecret = the worker writes its own marker
+        # over the whole multiword value.
+        expected = re.compile(re.escape(label.rstrip(" ")) + r" ?(?:<REDACTED>|\[REDACTED\])")
+        assert any(expected.fullmatch(line) for line in output.splitlines()), label
     assert wire.sent.count(command) == 1
     assert first["content_sha256"] == hashlib.sha256(output.encode("utf-8")).hexdigest()
     triage = wire("triage_vpn", {"tunnel": UP})

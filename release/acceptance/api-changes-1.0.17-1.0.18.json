@@ -1,0 +1,161 @@
+{
+ "from": "1.0.17",
+ "to": "1.0.18",
+ "changes": [
+  {
+   "tool": "config_read",
+   "kind": "definition",
+   "reason": "Describe configuration reads that mask only secret values and the FortiOS minimal alias. The redaction parameter now defaults to full.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "79232ad6888d722a781a5eb3bc5117fdcc0d9ee6f4d1f2cd677d59fc4e86ad6d"
+    },
+    "/inputSchema/properties/redaction/default": {
+     "sha256": "1e5941238a72b1f89a5d4cfad9164d5d37f08fab209161841ebf39bf057083d4",
+     "value": "full"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "Add the Cisco IOS and IOS XE warning-severity log read log_warnings. Descriptions follow reads that keep device data and mask only secret values (Arista EOS, NX-OS, ExtremeXOS, Fabric Engine, FortiOS, Junos, Ruckus Unleashed and ZoneFlex), the empty ExtremeXOS OSPF interface read, FortiOS 8.0.3 build0253 without configuration revisions and the added ZoneFlex WLAN and SNMP fields. The total and the catalogue digest change accordingly.",
+   "added_keys": {
+    "/queries/cisco_ios/log_warnings": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/cisco_xe/log_warnings": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/query_metadata/cisco_ios/log_warnings": {
+     "sha256": "ea4befe313a7f5de06a94e3a95c5a4e589f8681ea841306ebc60f22c2215c07a"
+    },
+    "/query_metadata/cisco_xe/log_warnings": {
+     "sha256": "ea4befe313a7f5de06a94e3a95c5a4e589f8681ea841306ebc60f22c2215c07a"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "77ca5529f12945864b1621f58bb5c30845d07ff35cb39809c941c223751df5e6",
+     "value": "a117e29b726b52979e03e8953559ca0965ddf1c4c6b7d4ef2c449c355cff4782"
+    },
+    "/query_metadata/arista_eos/radius/description": {
+     "sha256": "663b530edf59e229d1cd23903c7271165bb193dc8632fc4dae03a61b8772a1e6",
+     "value": "Show RADIUS server statistics with shared key values masked."
+    },
+    "/query_metadata/arista_eos/snmp_targets/description": {
+     "sha256": "acc5186a0c8c8e4aa9668a7136bfd57463349a77b3089d77285a9f8c77be5662"
+    },
+    "/query_metadata/arista_eos/tacacs/description": {
+     "sha256": "eb78f6bf20527b6bb0284552e1fb47c304d4f2aa29ecbba6087c2882ff8333f8",
+     "value": "Show TACACS+ server statistics with shared key values masked."
+    },
+    "/query_metadata/cisco_nxos/snmp_statistics/description": {
+     "sha256": "d7f97c85e31186802390233e15c5b920ecc353c5ec0fe517ccc0df739d8c25ad"
+    },
+    "/query_metadata/extreme_exos/management/description": {
+     "sha256": "fe9f3d72eb94c2f8e4ad8838e82c8ea8a0fe5aeb9dbfd5b231c9757b6f43ef94"
+    },
+    "/query_metadata/extreme_exos/ospf_interfaces/description": {
+     "sha256": "3d1f7777d37bc91829754a3bd5539d887766fc7ed278bf073e72a3a14f657847"
+    },
+    "/query_metadata/extreme_exos/radius/description": {
+     "sha256": "6cdae5485bfe65a458ce542444c81d03a7847f33b21a42501d0feeb062ec4d60",
+     "value": "Show RADIUS status with credential values masked."
+    },
+    "/query_metadata/extreme_exos/snmp_targets/description": {
+     "sha256": "9926178437626382c067f95220739e5f0db5b63b92337fc6072cd2c73f45ea4d"
+    },
+    "/query_metadata/extreme_exos/tacacs/description": {
+     "sha256": "59879ba135eb76fca784ded26794ad0bad5173e707de4630c75c89b449f747c3",
+     "value": "Show TACACS status with credential values masked."
+    },
+    "/query_metadata/fabric_engine/accounts/description": {
+     "sha256": "f3386f0946e7b6b83420485b16fbfbac6125bd12cb250441945d972f1951ef90"
+    },
+    "/query_metadata/fabric_engine/log_messages/description": {
+     "sha256": "1b9917919b7554e93eb7ede0c2080c8559182dd6e3686398e1ecdefb53e82c9a"
+    },
+    "/query_metadata/fabric_engine/snapshot/description": {
+     "sha256": "491ccbdd3c6db50844cf1f2589c9fdac7e6d1150cac05206a69c908ed68b59d2"
+    },
+    "/query_metadata/fabric_engine/snapshot_vlan/description": {
+     "sha256": "3cc5258f6498084069d3ef49f88d74b08bc4624f1e6b544f305db4b86ede2360"
+    },
+    "/query_metadata/fabric_engine/snmp/description": {
+     "sha256": "23719d8ab4881706b3d603da0bfdfea8d93cc3929506cfefa8e498827b78c5f7",
+     "value": "Global SNMP settings."
+    },
+    "/query_metadata/fabric_engine/snmp_communities/description": {
+     "sha256": "b3d842aa1990ed157d6744d6eb0790ce67057cf4cbe6f4e2fa7453e185a80b75",
+     "value": "SNMP communities table; their values are masked."
+    },
+    "/query_metadata/fabric_engine/snmp_contexts/description": {
+     "sha256": "965a7125630ad5c5543d7a50923a4a6e0ca04b79749287908afb9f07080127e6",
+     "value": "SNMP context table."
+    },
+    "/query_metadata/fabric_engine/snmp_groups/description": {
+     "sha256": "1a788dcb15e85b0f0a3375ca81e25614e1526fff026a0a2778f2c465887b5219",
+     "value": "SNMP group table."
+    },
+    "/query_metadata/fabric_engine/snmp_hosts/description": {
+     "sha256": "0cdc6d5b9fc88808d2573e583dd2f64ee9827390268afd688240d950af5a265a",
+     "value": "SNMP notification target table; v1/v2c communities are masked."
+    },
+    "/query_metadata/fabric_engine/snmp_notify_filters/description": {
+     "sha256": "292a1628438c0e9241672c9a56a78028ab81e24ef34b42d49fd01a5d83d6dc77",
+     "value": "SNMP notification filter table."
+    },
+    "/query_metadata/fabric_engine/snmp_users/description": {
+     "sha256": "efa8eb392f8790cc58d03e798a61843c8b34acc2641c965fe6a345fa38923996",
+     "value": "SNMPv3 user table with key values masked."
+    },
+    "/query_metadata/fabric_engine/snmp_views/description": {
+     "sha256": "bfce744250c1b1f41dfcae91f3ab6dd0503ccd6325e407343ada27dfa12546f3",
+     "value": "SNMP view table."
+    },
+    "/query_metadata/fabric_engine/ssh_sessions/description": {
+     "sha256": "53ffa40c37e263d66a9ff124424494b2bc02a864355156de06333f8c5cbcf9d9",
+     "value": "SSH session table."
+    },
+    "/query_metadata/fortinet/configuration_revisions/description": {
+     "sha256": "96591064f8893b6f4a2df58aaad34a2550e1d18b9ddc9a7385c6066922d300be"
+    },
+    "/query_metadata/fortinet/extender_modem_status/description": {
+     "sha256": "7ec843a048cb8377b47d887b1be0f17fbd0019009cd6c6b2255a4669d4be6633"
+    },
+    "/query_metadata/fortinet/forticare_contract_expiries/description": {
+     "sha256": "a2b22f2e49d317e8d63f96d645f38620dc0265b9948e3296989419433c8aea91"
+    },
+    "/query_metadata/fortinet/ike_gateway_detail/description": {
+     "sha256": "78c9939804bc11f5b3fec233ce9b261300bbf4d62fa633daaf9c138e2709d45c"
+    },
+    "/query_metadata/fortinet/ipsec_tunnel_detail/description": {
+     "sha256": "898724ca315e5f8e83da634e8c16c1ff4e14ae4d2d0ba4ca1227adf01975394b"
+    },
+    "/query_metadata/juniper_junos/log_history/description": {
+     "sha256": "fafc886f457734d168ebe35b2fb0117599d0a7151072f568c1c87ca585b80756"
+    },
+    "/query_metadata/juniper_junos_els/log_history/description": {
+     "sha256": "fafc886f457734d168ebe35b2fb0117599d0a7151072f568c1c87ca585b80756"
+    },
+    "/query_metadata/ruckus_unleashed/aaa_servers/description": {
+     "sha256": "02e4774435b2a7d52b7618864f531f56c224dcbb7101c9aab5b1161c45555777"
+    },
+    "/query_metadata/ruckus_unleashed/config_settings/description": {
+     "sha256": "ba6a6ab43e9202b1d5d1add466f740f6da375cdd2238c55218a62b10756185d8"
+    },
+    "/query_metadata/ruckus_zoneflex/snmp/description": {
+     "sha256": "899ee79a500b4bdcb6e8d311dba1a27e9471858aa815ba1762727468ad024257"
+    },
+    "/query_metadata/ruckus_zoneflex/wlans/description": {
+     "sha256": "1f7c8c85b58c03e493f5e56a99f2402e037f2fa719d85e907af65d2d0b21ec7b"
+    },
+    "/total": {
+     "sha256": "df4011e630c0cda98a2323d4a528f461abdf6e30f69029dbc6508f6897264bb4",
+     "value": 1299
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+diagnose switch-controller switch-info bpdu-guard-st atus S000SSSS00000003
+Vdom: root
+
+
+  Portname             State      Status       Timeout(m)    Count    Last-Event
+  _________________   _______    _________    ___________    _____   __________________
+
+  port1              disabled       -              -             -            -
+  port3              disabled       -              -             -            -
+  port4              disabled       -              -             -            -
+  port5              disabled       -              -             -            -
+  port6              disabled       -              -             -            -
+  port7              disabled       -              -             -            -
+  port8              disabled       -              -             -            -
+  port9              disabled       -              -             -            -
+  port10             disabled       -              -             -            -
+  port11             disabled       -              -             -            -
+  port12             disabled       -              -             -            -
+  port15             disabled       -              -             -            -
+  port16             disabled       -              -             -            -
+  port17             disabled       -              -             -            -
+  port18             disabled       -              -             -            -
+  port19             disabled       -              -             -            -
+  port20             disabled       -              -             -            -
+  port21             disabled       -              -             -            -
+  port22             disabled       -              -             -            -
+  port24             disabled       -              -             -            -
+  port25             disabled       -              -             -            -
+  port26             disabled       -              -             -            -
+  port27             disabled       -              -             -            -
+  port28             disabled       -              -             -            -
+  SS00SSS00000005    disabled       -              -             -            -
+  SS00SSS00000006    disabled       -              -             -            -
+  _FlInK1_ICL0_      disabled       -              -             -            -
+
+
+SSS00SSS00000001(Primary) $ 

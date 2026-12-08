@@ -207,7 +207,6 @@ _CLASSIC = re.compile(
 _CLASSIC_REPEAT = re.compile(_CLASSIC_HEADER + r"last message repeated [1-9][0-9]* times")
 _FORWARDING_NODE = re.compile(r"(?:fpc|re)[0-9]{1,4}")
 _PRIORITY = re.compile(r"%[A-Z][A-Z0-9_]*-([0-7])(?:-([A-Z][A-Z0-9_]*))?:\s*")
-_TAG = re.compile(r"([A-Z][A-Z0-9_]*):\s*")
 # RFC 5424 section 6.3: adjacent elements and quoted, escaped parameter values.
 _SD_NAME = r"[\x21\x23-\x3c\x3e-\x5c\x5e-\x7e]{1,32}"
 _SD_VALUE = r'(?:[^"\\\]]++|\\["\\\]]|\\(?!["\\\]]))*+'
@@ -222,14 +221,6 @@ _PORT = re.compile(
     r"(?:[a-z][a-z0-9]*-\d{1,3}/\d{1,3}/\d{1,3}(?::\d{1,3})?|(?:ae|irb|reth|lo|fxp|em|me)\d{1,5})"
     r"(?:\.\d{1,5})?(?![A-Za-z0-9_/:-]|\.\d)"
 )
-_SSHD_EVENTS = (
-    ("Accepted ", "sshd_authentication_accepted"),
-    ("Received disconnect from ", "sshd_disconnect_received"),
-    ("Disconnected from ", "sshd_session_disconnected"),
-    ("error: PAM: Authentication error", "sshd_pam_authentication_error"),
-    ("Connection closed by authenticating user ", "sshd_connection_closed_preauth"),
-)
-_UNTAGGED_LEVEL = re.compile(r"(error|fatal|warning|notice|info|debug):")
 _LOG_REORDER_TOLERANCE = timedelta(seconds=5)
 
 
@@ -253,8 +244,7 @@ def _log_record(line, now, clock_zone):
             # The UTC representation cannot be mapped to an unknown local offset.
             raise ValueError("Junos clock offset is unavailable")
         body = (match["body"] or "").removeprefix("\ufeff")
-        return (moment.replace(tzinfo=None), match["host"], match["process"],
-                int(match["priority"]) % 8, match["tag"], body)
+        return moment.replace(tzinfo=None), int(match["priority"]) % 8, body
     match = _CLASSIC.fullmatch(line)
     repeated = not match or not (match["separator"].startswith(":") or _FORWARDING_NODE.fullmatch(match["process"]))
     if repeated:
@@ -267,12 +257,10 @@ def _log_record(line, now, clock_zone):
         year -= 1
     moment = datetime(year, *parts, int(match["millisecond"] or 0) * 1000)
     if repeated:
-        return moment, match["host"], "syslogd", None, "syslog_message_repeated", ""
+        return moment, None, ""
     body = match["body"]
     priority = _PRIORITY.match(body)
-    tag = _TAG.match(body)
-    return (moment, match["host"], match["process"], int(priority[1]) if priority else None,
-            priority[2] if priority else tag[1] if tag else None, body)
+    return moment, int(priority[1]) if priority else None, body
 
 
 def json_lines(records):
@@ -282,7 +270,7 @@ def json_lines(records):
 def log_history(text, parameters, clock, clock_zone, *, truncated, date_reference=None, clock_verified=True):
     start, end = log_window(parameters)
     date_reference = date_reference or clock
-    lines = [line for line in text.splitlines() if line.strip()]
+    lines = [line for line in text.splitlines(keepends=True) if line.strip()]
     unknown = missing_severity = 0
     first = last = None
     in_order = True
@@ -291,9 +279,10 @@ def log_history(text, parameters, clock, clock_zone, *, truncated, date_referenc
     records = []
     port_filter = parameters.get("interface")
     severity_filter = parameters.get("severity")
-    for line in lines:
+    for raw in lines:
+        line = raw.rstrip("\r\n")
         try:
-            moment, host, process, severity, tag, body = _log_record(line, date_reference, clock_zone)
+            moment, severity, body = _log_record(line, date_reference, clock_zone)
         except ValueError:
             unknown += 1
             continue
@@ -315,19 +304,12 @@ def log_history(text, parameters, clock, clock_zone, *, truncated, date_referenc
             continue
         if severity_filter is not None and severity != int(severity_filter):
             continue
-        event = tag if tag != "-" else None
-        if event is None and process == "sshd":
-            event = next((name for prefix, name in _SSHD_EVENTS if body.startswith(prefix)), None)
-        if event is None:
-            level = _UNTAGGED_LEVEL.match(body)
-            event = f"untagged_{level[1]}" if level else "untagged"
-        records.append({"time": moment.isoformat(), "host": host, "process": process, "severity": severity,
-                        "event": event, "interfaces": ports})
+        records.append(raw)
     # A row omitted before the tail may be newer than its first row by up to the reorder tolerance.
     # The device clock is sampled before messages; later entries may be in the same capture.
     complete = (not truncated and clock_verified and not unknown and not missing_severity and within_tolerance
                 and first is not None and start - first > _LOG_REORDER_TOLERANCE and end <= clock)
-    return json_lines(records), {
+    return "".join(records), {
         "source": "messages", "scope": "current_file", "device_time_zone": clock_zone,
         "start": parameters["start"], "end": parameters["end"], "scanned_lines": len(lines),
         "max_lines": LOG_HISTORY_LINES, "matched": len(records), "unparsed_lines": unknown,

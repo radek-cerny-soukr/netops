@@ -1,0 +1,10 @@
+# 4220-12P-4X, Switch Engine 33.7.1.6-patch1-32 (2026-12-06, read-only session ai-login): help at '?' only, the
+# typed line was cleared without Enter. Verbatim except the prompt (shown as 'SW #') and the omitted serial line.
+# show switch:
+System Type:      4220-12P-4X-SwitchEngine
+# show version:
+Image   : Extreme Networks Switch Engine version 33.7.1.6 33.7.1.6-patch1-32 by release-manager
+# SW # create virtual-router netops-tvr ?
+  local-only      Virtual router used only for IP packets to or from switch's local IP addresses
+# SW # create vr netops-tvr ?
+  local-only      Virtual router used only for IP packets to or from switch's local IP addresses

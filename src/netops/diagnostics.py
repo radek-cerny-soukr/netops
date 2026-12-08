@@ -73,6 +73,10 @@ REASONS = {
     "channel-credential": "credential kind must match the collection channel: ssh uses password or ssh-key, fortios-rest uses api-token, file uses no credential",
     "auditor-platform": "the Auditor has no rule catalog for this platform",
     "auditor-run-only": "this platform is not collected through collect; audit an exported snapshot with run --platform",
+    "auditor-only": "is read only by the Auditor through its FortiLink controller; helper and address must be null",
+    "fortilink": "must be an object with exactly controller and serial; a FortiSwitch is read through its FortiLink controller",
+    "fortiswitch-serial": "must be a FortiSwitch serial number: S and 11 to 15 upper-case letters or digits",
+    "inherited": "must be null; a FortiSwitch is reached through its FortiLink controller and inherits its address and pin",
     "snmp-usm": "SNMPv3 authPriv needs auth_protocol sha256, priv_protocol aes128 and a value and priv_value of 8 to 4096 UTF-8 bytes each",
     "tls-ca-path": "must be a canonical absolute path to a PEM file under /etc/netops-helper/certs, not inline PEM",
     "tls-ca-symlink": "symlink leaves the /etc/netops-helper/certs directory",
@@ -97,7 +101,8 @@ FIELDS = {
 FIELDS.update("inventory.devices[]." + field for field in (
     "name", "platform", "address", "port", "role", "credential", "host_key_fingerprint", "host_key",
     "legacy_ssh", "helper", "helper.tls_ca_certificate", "auditor", "auditor.channel", "auditor.source",
-    "auditor.required_sections", "auditor.required_sections[]", "auditor.tls_fingerprint"))
+    "auditor.required_sections", "auditor.required_sections[]", "auditor.tls_fingerprint",
+    "auditor.fortilink", "auditor.fortilink.controller", "auditor.fortilink.serial"))
 FIELDS.update("config.devices[]." + field for field in (
     "name", "platform", "address", "port", "host_key_fingerprint", "host_key", "vault", "credential", "firmware",
     "safeguard_seconds", "confirm_margin_seconds", "protected", "legacy_ssh", "accounts",

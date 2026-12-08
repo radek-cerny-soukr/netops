@@ -1,0 +1,60 @@
+diagnose switch-controller switch-info stp S000SSSS0 0000004 0
+Vdom: root
+
+S000SSSS00000004:
+
+MST Instance Information, primary-Channel:
+
+Instance ID 0 (CST)
+  Config         Priority 20480 
+                 Bridge MAC 00005e00533a, MD5 Digest 9999b43d77cc58bba8854f9991c4a487
+
+  Root           MAC 00005e00533a, Priority 20480, Path Cost 0, Remaining Hops 20
+                 (This bridge is the root)
+
+  Regional Root  MAC 00005e00533a, Priority 20480, Path Cost 0
+                 (This bridge is the regional root)
+
+  Active Times   Forward Time 15, Max Age 20, Remaining Hops 20
+
+  TCN Events     Triggered 1 (0d 23h 26m 10s ago, from _FlInK1_ICL0_), Received 0 (0d 23h 26m 54s ago)
+
+  Port               Speed   Cost       Priority   Role         State        HelloTime  Flags
+  ________________   ______  _________  _________  ___________  __________   _________  _______________
+
+  port2              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port3              1G      20000      128        DESIGNATED   FORWARDING   2          EN ED 
+  port4              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port5              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port6              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port7              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port8              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port9              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port10             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port11             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port12             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port15             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port16             1G      20000      128        DESIGNATED   FORWARDING   2          EN ED 
+  port17             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port18             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port19             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port20             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port21             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port22             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port23             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port25             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port26             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port27             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port28             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  internal           1G      20000      128        DESIGNATED   FORWARDING   2          ED 
+  _FlInK1_ICL0_      2G      1          128        DESIGNATED   FORWARDING   2          EN ED 
+  SS00SSS00000006    2G      10000      128        DESIGNATED   FORWARDING   2          ED 
+  SS00SSS00000005    1G      200000000  128        DISABLED     DISCARDING   2          ED 
+  >>> port24          STP state FORWARDING mismatches trunk `SS00SSS00000005`: Active members in HW: 
+
+  Flags: EN(STP enable), ED(Edge), LP(Loop Protection Triggered)
+  RG(Root Guard Triggered), BG(BPDU Guard Triggered), IC(PVST Port Inconsistent)
+  MV(PVST Port Vlan Mismatch)
+
+
+SSS00SSS00000001(Primary) # 

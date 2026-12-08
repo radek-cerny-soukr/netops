@@ -10,7 +10,7 @@ from typing import Protocol
 from netops_admin import fabric_engine_enrollment as enrollment
 from netops_admin import fabric_engine_execution
 from netops_admin import fabric_engine_save as persistence
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, redaction_changed
 from netops_core import fabric_engine
 from netops_core.fabric_engine_ssh import Prompt, Result
 from netops_core.session import SessionError
@@ -108,15 +108,29 @@ class ChangePlan:
 
     @property
     def plan_sha256(self):
+        return persistence.digest(dict(self._approval_body(), snapshot_input=persistence.SNAPSHOT_INPUT))
+
+    def _approval_body(self):
         body = {key: value for key, value in vars(self).items()
                 if key not in ("predicted_text", "domain_plan", "reverse", "comparison")}
         if self.domain_plan is not None:
             body.update(domain_plan=asdict(self.domain_plan), reverse=self.reverse)
-        return persistence.digest(body)
+        return body
+
+    def check_approval(self, configs, expected):
+        if self.plan_sha256 == expected:
+            return
+        predicted, _ = persistence._parsed(self.predicted_text, "running")
+        for diff in (persistence.diff, persistence.legacy_diff):
+            previous = diff(configs.running, predicted)
+            if persistence.digest(dict(self._approval_body(), diff=previous["diff"],
+                                       changed_lines=previous["changed_lines"])) == expected:
+                raise redaction_changed()
+        raise persistence.reject("plan_changed", "The approved Fabric Engine change plan is missing or stale")
 
     def preview(self):
         return {"plan_sha256": self.plan_sha256, "boot": self.boot, "timer_minutes": self.timer_minutes,
-                "changed_lines": self.changed_lines, "diff": list(self.diff)}
+                "changed_lines": self.changed_lines, "diff": list(self.diff), "snapshot_input": persistence.SNAPSHOT_INPUT}
 
 
 def _config_command(line):
@@ -149,11 +163,12 @@ def plan_change(enrolled, configs, predicted, commands, *, timer_minutes=5, doma
     predicted_snapshot, predicted_hash = persistence._parsed(predicted, "running")
     if predicted_hash == configs.running_sha256 and domain_plan is None:
         raise persistence.reject("fabric_engine_no_change", "Fabric Engine running configuration already matches the plan")
-    preview = persistence.diff(configs.running, predicted_snapshot)
+    predicted_text = predicted.decode("utf-8") if isinstance(predicted, bytes) else predicted
+    preview = persistence.diff(configs.running, predicted_snapshot, before_text=configs.running_text,
+                               after_text=predicted_text)
     return ChangePlan(enrolled.binding, configs.boot, configs.startup_sha256, predicted_hash, timer_minutes,
                       tuple(commands), tuple(preview["diff"]), preview["changed_lines"],
-                      predicted.decode("utf-8") if isinstance(predicted, bytes) else predicted,
-                      domain_plan, reverse, comparison)
+                      predicted_text, domain_plan, reverse, comparison)
 
 
 @dataclass(frozen=True)
@@ -522,7 +537,7 @@ class Executor:
             raise persistence.reject("fabric_engine_recovery_required", "Fabric Engine has an unresolved change or save")
         if enrollment.identity(self.shell) != self.enrolled.identity:
             raise persistence.reject("fabric_engine_identity_changed", "The Fabric Engine identity changed since enrollment")
-        current = persistence.snapshot(self.shell)
+        current = persistence.snapshot(self.shell, allow_unparsed=True)
         plan = persistence.verify_plan(current, self.enrolled.binding, expected_plan_sha256)
         if record is not None and record.phase == "confirmed" and (current.running_sha256 != record.predicted
                                    or current.startup_sha256 != record.baseline or current.boot != record.boot):
@@ -544,7 +559,7 @@ class Executor:
             raise
         try:
             self._answer(self.shell.execute, persistence.COMMAND)
-            persistence.verify_saved(persistence.snapshot(self.shell), plan)
+            persistence.verify_saved(persistence.snapshot(self.shell, allow_unparsed=True), plan)
             self._clean(self.shell)
         except (Rejected, SessionError):
             self._transition(saving, phase="save_unknown")

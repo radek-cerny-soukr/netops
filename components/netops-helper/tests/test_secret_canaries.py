@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from base64 import b64encode, urlsafe_b64encode
+import hashlib
 import importlib.util
 import json
 import os
@@ -37,15 +38,31 @@ RUNNER_HOST_KEY = b64encode(b"canary-runner-host-key-material").decode("ascii")
 EXEC_PORT = 2201
 FAILING_PORT = 2202
 PTY_PORT = 2203
+EXOS_PORT = 2204
 SNMP_ERROR_OID = "1.3.6.1.2.1.1.5.0"
 SNMP_VALUE_OID = "1.3.6.1.2.1.1.1.0"
 LINUX_QUERY = next(name for name, query in sorted(READ_QUERIES["linux"].items()) if not query.slots)
 RUCKUS_QUERY = next(
     name for name, query in sorted(READ_QUERIES["ruckus_unleashed"].items()) if not query.slots
 )
+EXOS_LOG_QUERY = "log_warnings"
+EXOS_VERSION = ROOT / "tests/fixtures/real/exos/x435-8p-4s_33.7.1.6/version.txt"
+EXOS_LOG = (
+    "11/10/2026 10:00:03.03 <Warn:Example.NetworkEvent> "
+    "Neighbor 192.0.2.9 MAC 00:00:5e:00:53:09 VLAN 40 port 1:3 STP discarding\n"
+    "11/10/2026 10:00:02.03 <Warn:SNMP.Master.AuthFail> "
+    "Request from 192.0.2.9 failed: bad community name ({community})\n"
+    "11/10/2026 10:00:01.03 <Warn:AAA.authFail> "
+    "Login failed due to invalid username/password for user {attempted_user} through ssh (192.0.2.9)\n"
+    "11/10/2026 10:00:01.02 <Warn:AAA.LogSsh> "
+    "Msg from Master : Login failed for user {password} through ssh (192.0.2.9)\n"
+    "11/10/2026 10:00:00.03 <Warn:Example.OpaqueDiagnostic> Diagnostic value {password} port 1:3\n"
+    "A total of 5 log messages were displayed.\n"
+)
 SECRET_KINDS = (
     "device_password", "device_key", "pty_password", "community", "snmp_priv_key", "runner_password",
     "runner_key", "vault_api_token", "device_token", "passphrase", "device_private_key",
+    "log_community", "log_attempted_user",
 )
 CLIENT_SUPPLIED = ("argument",)
 PRIVATE_KEY_BEGIN = "-----BEGIN OPENSSH PRIVATE KEY-----"
@@ -170,6 +187,16 @@ if port == fixture["failing_port"]:
     sys.stderr.write("Permission denied (publickey) offered " + " ".join(received.split()) + chr(10))
     sys.stdout.write("partial answer " + received + chr(10))
     sys.exit(255)
+if port == fixture["exos_port"]:
+    if argv[-1] == "show version":
+        sys.stdout.write(fixture["exos_version"])
+    elif argv[-1] == fixture["exos_log_command"]:
+        sys.stdout.write(fixture["exos_log"].format(
+            community=canaries["log_community"], attempted_user=canaries["log_attempted_user"], password=received,
+        ))
+    else:
+        sys.exit(1)
+    sys.exit(0)
 if port == fixture["pty_port"]:
     def say(text):
         sys.stdout.write(text)
@@ -804,7 +831,8 @@ class Harness:
             "egress": self.egress(),
         }
 
-    def write_configuration(self, runner_kind: str, device_credential: str = "canary-a-account") -> None:
+    def write_configuration(self, runner_kind: str, device_credential: str = "canary-a-account",
+                            *, include_log_target: bool = False) -> None:
         pin = fingerprint_of(DEVICE_HOST_KEY)
         devices = [
             ("canary-a", "linux", EXEC_PORT, device_credential,
@@ -814,6 +842,10 @@ class Harness:
             ("canary-r", "ruckus_unleashed", PTY_PORT, "canary-r-account",
              self.section("ruckus_unleashed", RUCKUS_QUERY, [], None)),
         ]
+        if include_log_target:
+            log_section = self.section("exos", EXOS_LOG_QUERY, [], None)
+            log_section["device_types"] = ["switch"]
+            devices.append(("canary-x", "exos", EXOS_PORT, "canary-a-account", log_section))
         inventory = {"version": 2, "devices": [
             {
                 "name": name, "platform": platform, "address": LOOPBACK, "port": port,
@@ -869,6 +901,10 @@ class Harness:
             "private_key_end": PRIVATE_KEY_END,
             "failing_port": FAILING_PORT,
             "pty_port": PTY_PORT,
+            "exos_port": EXOS_PORT,
+            "exos_version": EXOS_VERSION.read_text(encoding="utf-8"),
+            "exos_log_command": READ_QUERIES["extreme_exos"][EXOS_LOG_QUERY].command,
+            "exos_log": EXOS_LOG,
             "snmp_error_oid": SNMP_ERROR_OID,
             "device_bin": str(self.fixtures / "device-bin"),
             "source_path": os.pathsep.join((str(ROOT / "src"), str(CORE_SOURCE))),
@@ -1211,6 +1247,43 @@ def test_the_scanner_finds_every_encoding() -> None:
 
 def test_no_canary_leaves_the_helper(tmp_path: Path) -> None:
     check_no_canary_leaves_the_helper(tmp_path)
+
+
+def test_log_credentials_are_masked_in_all_helper_outputs(tmp_path: Path) -> None:
+    missing = [module for module in SERVER_RUNTIME_MODULES if importlib.util.find_spec(module) is None]
+    if missing:
+        _skip("test_log_credentials_are_masked_in_all_helper_outputs", "the real MCP server needs " + ", ".join(missing))
+        return
+    canaries = make_canaries()
+    harness = Harness(tmp_path, canaries)
+    try:
+        harness.write_configuration("password", include_log_target=True)
+        run = harness.start("log", "server")
+        try:
+            run.initialize()
+            answer = run.call(3, "ssh_read", {"target": "canary-x", "platform": "extreme_exos", "query": EXOS_LOG_QUERY})
+        finally:
+            code = run.finish()
+        assert code == 0
+        log = tool_payload(answer)
+        assert log.get("ok") is True and log.get("complete") is True, log.get("error_code")
+        expected = EXOS_LOG.format(community="<REDACTED>", attempted_user=canaries["log_attempted_user"],
+                                   password="<REDACTED>")
+        # Assertion reports should not include generated credential values.
+        matches = log.get("untrusted_device_output") == expected
+        assert matches, "EXOS log diagnostics or credential masking changed"
+        assert log["content_sha256"] == hashlib.sha256(expected.encode()).hexdigest()
+        mirrored = json.loads(answer["result"]["content"][0]["text"])
+        matches = mirrored.get("untrusted_device_output") == expected
+        assert matches, "EXOS log differs in the text representation"
+        assert log["device_output_trust"] == mirrored["device_output_trust"] == "untrusted"
+        sinks = {"proxy-stdout": bytes(run.stdout), "proxy-stderr": bytes(run.stderr)}
+        for directory in (harness.output, harness.temporary, harness.server_temporary):
+            sinks.update(collect_files(directory, directory.name))
+        leaks = find_leaks(sinks, {name: canaries[name] for name in ("log_community", "device_password")})
+        assert not leaks, "secret canaries leaked in: " + "\n".join(leaks)
+    finally:
+        harness.close()
 
 
 if __name__ == "__main__":

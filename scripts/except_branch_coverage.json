@@ -38,13 +38,13 @@
       "modules": {
         "netops_auditor/cli.py": {
           "branches": 43,
-          "branches_in_source": 43,
+          "branches_in_source": 44,
           "covered": 32,
           "min_percent": 74
         },
         "netops_auditor/collect.py": {
           "branches": 41,
-          "branches_in_source": 41,
+          "branches_in_source": 42,
           "covered": 37,
           "min_percent": 90
         },
@@ -88,7 +88,7 @@
       "modules": {
         "netops_helper/engine.py": {
           "branches": 238,
-          "branches_in_source": 238,
+          "branches_in_source": 235,
           "covered": 231,
           "min_percent": 97
         },

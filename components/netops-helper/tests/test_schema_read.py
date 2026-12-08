@@ -119,8 +119,12 @@ end
     assert len(result["objects"])==1
     rendered=json.dumps(result)
     assert all(value not in rendered for value in ("explicit-secret","not-an-auth-secret","VD2-value",
-              "preshared-material","opaque-material","unknown-material"))
-    assert "token-identifier" in rendered
+              "preshared-material","opaque-material"))
+    # Only secret values are masked: an attribute outside the schema whose name is no secret name is published,
+    # ENC stays in front of the masked ciphertext.
+    assert "token-identifier" in rendered and "unknown-material" in rendered
+    attributes=result["objects"][0]["attributes"]
+    assert attributes["ciphertext"]==["ENC","<REDACTED>"] and attributes["psksecret"]==["<REDACTED>"]
     result=reader.snapshot(library,text,"system sdwan health-check sla","show","VD1",["second","1"])
     assert result["objects"][0]["attributes"]=={"latency-threshold":["20"]}
     assert result["objects"][0]["show"]=='set latency-threshold "20"'
@@ -251,7 +255,7 @@ def test_schema_read_through_exec_preserves_password_and_quoted_labels(tmp_path,
     assert result["ok"] is True and result["complete"] is True
     report = json.loads(result["untrusted_device_output"])
     assert len(report["objects"]) == 1
-    assert snapshots[0]["objects"][0]["attributes"]["password"] == ["<REDACTED>"]
+    assert snapshots[0]["objects"][0]["attributes"]["password"] == ["ENC", "<REDACTED>"]
     # The unchanged final response rules use their own marker for sensitive keys.
     assert report["objects"][0]["attributes"]["password"] == "[REDACTED]"
     assert "description" in report["objects"][0]["attributes"]
@@ -382,3 +386,28 @@ def test_schema_rejects_cli_failure_anywhere_in_control_output(tmp_path, monkeyp
     with pytest.raises(ValueError, match='refused'):
         engine.schema_read(auth(), 'firewall address', 'get', None, None, 0, 1000)
     assert calls == ['get system status'] + ([] if phase == 'identity' else ['show full-configuration'])
+
+
+def test_a_secret_name_that_the_policy_lists_as_a_published_field_is_not_masked():
+    # Review sanit-w6, non-blocking: like configuration.FullConfigPolicy.secret, a field that the policy publishes at
+    # its path (user group / password: auto-generate|specify|disable) is no secret; elsewhere the name stays one.
+    data=document()
+    data["config"]["user group"]={"kind":"table","scope":"vdom","available":True,"attrs":{
+        "password":{"type":"option"},"member":{"type":"string"}}}
+    library=Library(data)
+    text=('config user group\n edit "guests"\n  set password auto-generate\n  set member "guest-1"\n next\nend\n'
+          'config firewall address\n edit "one"\n  set password "KcW6SchemaSyntheticValueQv"\n next\nend\n')
+    group=reader.snapshot(library,text,"user group","get","root",[],current_vdom="root")
+    assert group["objects"][0]["attributes"]["password"]==["auto-generate"]
+    address=reader.snapshot(library,text,"firewall address","get","root",[],current_vdom="root")
+    assert "KcW6SchemaSyntheticValueQv" not in json.dumps(address)
+
+
+def test_free_format_and_inline_header_fields_do_not_overlap_secret_names():
+    from netops_helper import config_fortiadc, config_fortios
+
+    policies = [config_fortios._policy(version) for version in config_fortios._BUILDS]
+    policies.append(config_fortiadc.policy_for(config_fortiadc.SUPPORTED))
+    for policy in policies:
+        listed = policy.unverified_fields | policy.inline_header_fields
+        assert not {field for _, field in listed} & policy.secret_names, policy.identifier

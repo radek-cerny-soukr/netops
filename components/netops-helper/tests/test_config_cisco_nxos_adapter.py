@@ -156,11 +156,16 @@ def test_constants_and_profile_fingerprint():
     assert ad.TESTED == ('Nexus9000 C9300v', '9.3(12)') and ad.TESTED_NAME == 'Cisco NX-OS'
     assert not hasattr(ad, 'IMAGE_FAMILY') and not hasattr(ad, 'firmware_admitted')
     assert ad.VISIBILITY == ('account-rights-not-verified', 'formats-not-verified')
-    desc = ('cisco_nxos', 'config_indented.NxosStreamRedactor', 'nxos-indent-allowlist-1', NXOS_MARKER,
+    desc = ('cisco_nxos', 'config_indented.NxosStreamRedactor', 'nxos-secret-classes-2', NXOS_MARKER,
             'show running-config', ('show version',), ('Nexus9000 C9300v', '9.3(12)'))
-    assert ad.POLICY_DESCRIPTOR == desc
+    assert ad.POLICY_DESCRIPTOR == desc and NXOS_MARKER == '<REDACTED>'
     digest = hashlib.sha256(json.dumps(desc, separators=(',', ':')).encode('ascii')).hexdigest()
-    assert ad.PROFILE == 'cisco_nxos-full-1:' + digest
+    assert ad.PROFILE == 'cisco_nxos-full-2:' + digest
+    previous = ('cisco_nxos', 'config_indented.NxosStreamRedactor', 'nxos-indent-allowlist-1',
+                '<UNVERIFIED:cisco-nxos-opaque-line>', 'show running-config', ('show version',),
+                ('Nexus9000 C9300v', '9.3(12)'))
+    assert ad.PREVIOUS_PROFILES == ('cisco_nxos-full-1:' + hashlib.sha256(
+        json.dumps(previous, separators=(',', ':')).encode('ascii')).hexdigest(),)
     assert ad.PROFILE not in (ios_ad.PROFILE, xe_ad.PROFILE, eos_ad.PROFILE)
 
 
@@ -197,8 +202,8 @@ def test_real_consumer_summary_feeds_assess():
         redactor.close()
     out = ad.assess(ad.metadata(), summary)
     assert out['configuration_complete'] is False
-    assert out['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified',
-                                             'schema-fields-unverified']
-    assert out['unverified_count'] == summary['unverified_count'] == 2
-    assert text == ('!Command: show running-config\n' + NXOS_MARKER + '\n\nhostname host01\n'
-                    'interface Ethernet1/1\n  description uplink\n' + NXOS_MARKER + '\n')
+    assert out['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified']
+    assert out['unverified_count'] == summary['unverified_count'] == 0
+    assert out['credential_redactions'] == 1
+    assert text == ('!Command: show running-config\n!Time: Sat Nov 14 10:05:31 2026\n\nhostname host01\n'
+                    'interface Ethernet1/1\n  description uplink\n  ip ospf authentication-key 3 <REDACTED>\n')

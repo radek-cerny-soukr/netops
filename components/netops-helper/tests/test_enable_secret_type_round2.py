@@ -28,6 +28,7 @@ from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper.sanitize import redact, redact_response
+from support.secret_floor import secret_floor
 from support.work_count import Volume, growth, hard_stop, track
 
 HERE = pathlib.Path(__file__).parent
@@ -288,7 +289,7 @@ def test_proxy_and_product_hide_everything_the_1_0_6_proxy_and_product_hid():
             old = OLD_PRODUCT.redact(OLD_PROXY.sanitize_object(value))[0]
             new = product_redact(sanitize_object(value))[0]
             old, new = (item if isinstance(item, str) else json.dumps(item, ensure_ascii=False) for item in (old, new))
-            missing = _hidden(text, old) - _hidden(text, new)
+            missing = secret_floor(text, _hidden(text, old)) - _hidden(text, new)
             assert not missing, (text, sorted(missing), new)
 
 
@@ -306,7 +307,7 @@ def test_standalone_redact_hides_everything_the_1_0_8_rules_hid():
     release = FLOOR.RULES_1_0_8
     for text in FLOOR_CASES:
         old = release._redact_credentials(text, ())
-        assert not _hidden(text, old) - _hidden(text, redact(text)), (text, redact(text))
+        assert not secret_floor(text, _hidden(text, old)) - _hidden(text, redact(text)), (text, redact(text))
 
 
 def test_nested_document_floor_keeps_only_nested_string_contents():
@@ -327,11 +328,12 @@ def test_nested_document_floor_keeps_only_nested_string_contents():
         assert S._json_value_floor(text, [(0, len(text))], broken) == outer, other
 
 
-def test_nested_key_document_stays_withheld():
-    # the earlier change decision, unchanged by the nested reduction.
+def test_nested_key_document_masks_only_its_values():
+    # W1: the nested document is no longer withheld; the key that held a secret and auth_pwd lose their values.
     inner = json.dumps({'username a secret "set password x"': 1, "auth_pwd": 0}, separators=(",", ":"))
-    with pytest.raises(ValueError, match="output withheld"):
-        redact_response(json.dumps({"output": inner}), ())
+    result = json.loads(json.loads(redact_response(json.dumps({"output": inner}), ()))["output"])
+    values = list(result.values())
+    assert values[0] in (1, "[REDACTED]") and values[1] == "[REDACTED]" and "set password x" not in json.dumps(result)
 
 
 # --- Linear time ---------------------------------------------------------------------------------

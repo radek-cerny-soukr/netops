@@ -71,6 +71,25 @@ def test_another_readback_section_cannot_pass_as_health_check():
     assert refused.value.reason_codes == ["fortiadc_profile_unreadable"]
 
 
+def test_health_check_preview_reports_tested_firmware(tmp_path, monkeypatch):
+    table = "system health-check"
+    device = FakeADC()
+    capture = Capture()
+    for channel in ("query", "check_query"):
+        original = getattr(device, channel)
+        monkeypatch.setattr(device, channel, lambda command, original=original: (
+            capture.query(command) if command == f"show {table}" else original(command)
+        ))
+    runtime = make_runtime(tmp_path, device)
+    preview = execute.preview(runtime, "adc", request(
+        table=table, op="create", key="new-tcp-check", changes={"type": "tcp", "port": 80},
+    ))
+    assert preview["result"] == "ready", preview
+    assert preview["firmware_support"]["device_version"] == "7.6.7 build0676"
+    assert preview["firmware_support"]["status"] == "tested"
+    assert preview["firmware_support"]["tested_versions"] == ["7.6.7 build0676"]
+
+
 def test_snmp_status_readback_tolerates_rotating_ciphertext():
     table = "system snmp user"
     snapshot = exec_fortiadc.snapshot(Stub()) + (

@@ -46,8 +46,10 @@ def test_review_reproductions_are_bounded_and_report_unparsed():
 
 def parser_patterns():
     directory = Path(tables.__file__).parent
+    # fhrp, log_cisco, log_exos and fortiextender hold parsers moved out of triage_health.
     paths = sorted({directory / name for name in ('tables.py', 'normalization.py', 'wifi_parse.py',
-                                                  'page_metadata.py', 'wifi_rest.py', 'ip_interfaces.py')} |
+                                                  'page_metadata.py', 'wifi_rest.py', 'ip_interfaces.py',
+                                                  'fhrp.py', 'log_cisco.py', 'log_exos.py', 'fortiextender.py')} |
                    set(directory.glob('triage_*.py')) | set(directory.glob('switch_*.py')))
     for path in paths:
         tree = ast.parse(path.read_text())

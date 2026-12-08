@@ -174,15 +174,18 @@ def test_restore_preview_compares_ssh_user_key_content_independently_of_order(be
 
     outcome = exos_restore.run(runtime, device, "site-a.cfg")["difference"]
 
+    # redaction version 2 (§83): a user key is a public key, no secret value; the line stays as the switch printed it
+    key01 = next(line[1:].strip() for line in diff("saved-diff.txt").split("\n")
+                 if line.startswith("-create sshd2 user-key example-key01 "))
     expected = {
         "order": [],
-        "key": ["- [redacted: ssh user key]", "+ [redacted: ssh user key]"],
+        "key": ["- " + key01, "+ " + key01.replace("0001=", "1111=")],
         "binding": ["- configure sshd2 user-key example-key01 add user operator01",
                     "+ configure sshd2 user-key example-key01 add user operator04"],
         "mixed": ["+ create vlan DATA"],
-        "outside-ssh": ["- [redacted: ssh user key]",
+        "outside-ssh": ["- " + key01,
                         "- configure sshd2 user-key example-key01 add user operator01",
-                        "+ [redacted: ssh user key]",
+                        "+ " + key01,
                         "+ configure sshd2 user-key example-key01 add user operator01"],
     }[change]
     assert outcome == {"changed_lines": len(expected), "lines": expected, "identical": not expected}

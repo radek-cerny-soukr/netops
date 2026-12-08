@@ -1,0 +1,8 @@
+Switch          : 801107-00-AL SS000000S-S0002 Rev AL BootROM: 3.4.2.11   IMG: 33.7.1.6
+
+Image   : Extreme Networks Switch Engine version 33.7.1.6 33.7.1.6-patch1-32 by release-manager
+          on Fri Sep 18 10:01:42 AM EDT 2026
+BootROM : Default 3.4.2.11  Alternate 3.4.2.11
+Diagnostics : 3.0.1.21
+Certified Version : EXOS Linux 5.10.177, Extreme Networks FIPS Object Module 3.0.10a
+Build Tools Version : exos-arm64-sdk-4.0.11.1.0

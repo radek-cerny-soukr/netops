@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from fake_linux import FIXTURES, Killed, FakeLinux, write_vault
+from fake_linux import FIXTURES, Killed, FakeLinux, copy_tree, write_vault
 from netops_admin import access, enrollment, exec_linux, execute, linux_admin, linux_netplan, readiness
 from netops_admin.config import ADMIN_PLATFORMS, DEFAULT_LIMITS, PLATFORM_NAMES as CONFIG_NAMES, Config, Device
 from netops_admin.errors import BudgetExhausted, Rejected
@@ -41,18 +41,36 @@ def make_runtime(tmp_path, fake, **fields):
     return runtime
 
 
-@pytest.fixture
-def fake(tmp_path, monkeypatch):
-    host = FakeLinux(tmp_path / "device")
-    host.install(monkeypatch)
-    return host
-
-
-@pytest.fixture
-def runtime(tmp_path, fake):
-    runtime = make_runtime(tmp_path, fake)
-    result = enrollment.run(runtime, DEVICE, None)
+@pytest.fixture(scope="module")
+def enrolled(tmp_path_factory):
+    """One enrollment (with its self-test) per module; each test that uses runtime gets its own copy of the enrolled
+    host and of the Admin state and audit directories (the tests of the enrollment itself use fake alone)."""
+    base = tmp_path_factory.mktemp("enrolled")
+    with pytest.MonkeyPatch.context() as patch:
+        host = FakeLinux(base / "device")
+        host.install(patch)
+        result = enrollment.run(make_runtime(base, host), DEVICE, None)
     assert result["enrollment"] == "valid" and result["self_test"] == "reverted"
+    return base, host
+
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch, request):
+    if "runtime" in request.fixturenames:
+        host = FakeLinux.copy(request.getfixturevalue("enrolled")[1], tmp_path / "device")
+    else:
+        host = FakeLinux(tmp_path / "device")
+    host.install(monkeypatch)
+    yield host
+    host.stop_hung()
+
+
+@pytest.fixture
+def runtime(tmp_path, fake, enrolled):
+    base, _host = enrolled
+    for name in ("state", "audit"):
+        copy_tree(base / name, tmp_path / name)
+    runtime = make_runtime(tmp_path, fake)
     fake.log.clear()
     fake.check_log.clear()
     return runtime

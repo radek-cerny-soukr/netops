@@ -40,16 +40,22 @@ async def _owned_thread(function, *args):
         raise asyncio.CancelledError()
     return result
 
-def _redacted_result(result, secrets, metadata=None):
+def _redacted_result(result, secrets, metadata=None, helper_tool=None):
     # Page metadata (hash, sizes, offsets, completion) is engine-computed, not device text; it is
     # kept out of the redaction and put back unchanged.
     restore = None
     if metadata is not None:
         from netops_helper.page_metadata import strip_page_metadata
         result, restore = strip_page_metadata(result, metadata)
+    restore_log = None
+    if helper_tool is not None:
+        from netops_helper.device_logs import strip_log_output
+        result, restore_log = strip_log_output(result, helper_tool, secrets)
     cleaned, paths = redact(result, secrets)
     if restore is not None:
         cleaned = restore(cleaned)
+    if restore_log is not None:
+        cleaned = restore_log(cleaned)
     cleaned.setdefault("_meta", {})["netops/redactions"] = paths
     return cleaned
 
@@ -102,19 +108,33 @@ _CONFIGURATION_FAILURES = {
 }
 
 
-def _configuration_refusal(error):
-    """Accept only complete, fixed safe messages, including through MCP wrappers."""
+def _error_chain(error):
     pending, seen = [error], set()
     while pending:
         current = pending.pop()
         if current is None or id(current) in seen:
             continue
         seen.add(id(current))
+        yield current
+        pending += [current.__cause__, current.__context__]
+
+
+def _configuration_refusal(error):
+    """Accept only complete, fixed safe messages, including through MCP wrappers."""
+    for current in _error_chain(error):
         failure = _CONFIGURATION_FAILURES.get(str(current))
         if failure is not None:
             return failure
-        pending += [current.__cause__, current.__context__]
     return None
+
+
+def _helper_refusal(error, tool):
+    from netops_helper.auth import EgressScopeError
+
+    if any(isinstance(current, EgressScopeError) for current in _error_chain(error)):
+        return (EgressScopeError.error_code, "The requested operation is outside the target egress scope.",
+                "Check the target's enrolled egress policy.")
+    return _configuration_refusal(error) if tool == "config_read" else None
 
 
 def _page_changes(result, page):
@@ -244,7 +264,7 @@ class HelperBridge:
                     raise
                 except Exception as error:
                     refusal = _pagination_refusal(error)
-                    failure = _configuration_refusal(error) if name == "config_read" else None
+                    failure = _helper_refusal(error, name)
                     if failure is not None:
                         category, message, guidance = failure
                         response = {"jsonrpc": "2.0", "id": request_id, "error": {
@@ -270,7 +290,8 @@ class HelperBridge:
             payload = {"version": __version__, "transport": "HTTPS Streamable HTTP", **self.proxy._helper_status_payload()}
             result = {"content": [{"type": "text", "text": json.dumps(payload)}], "structuredContent": payload, "isError": False}
         metadata = page_metadata(result.get("structuredContent"), name) if not result.get("isError") else None
-        result = await _owned_thread(_redacted_result, result, (*self.proxy.session_secrets, *self.proxy.transport_secrets), metadata)
+        result = await _owned_thread(_redacted_result, result, (*self.proxy.session_secrets, *self.proxy.transport_secrets),
+                                     metadata, name)
         if page is not None:
             changed = _page_changes(result, page)
             if changed:

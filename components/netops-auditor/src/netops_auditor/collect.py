@@ -17,6 +17,7 @@ from netops_core import exos_config, fabric_engine, firmware_warnings, hostkey, 
 from netops_core import legacy_ssh as legacy
 from netops_core.ruckus_zoneflex import PLATFORM as ZONEFLEX_PLATFORM
 from netops_core.port_protection import EXOS_PORT
+from netops_core.secret_classes import classify, mask_url_userinfo
 from netops_core.session import FORTINET_LOGIN_SECONDS, SessionError, fortinet_session
 from netops_core.validation import unprintable_character
 
@@ -35,6 +36,7 @@ PLATFORM_FORTIOS = "fortios"
 PLATFORM_EXOS = "exos"
 PLATFORM_FABRIC_ENGINE = "fabric-engine"
 PLATFORM_FORTIADC = "fortiadc"
+PLATFORM_FORTISWITCH = "fortiswitch"
 PLATFORM_LINUX = "linux"
 PLATFORM_RUCKUS = "ruckus"
 OUTCOME_OK = "ok"
@@ -598,6 +600,8 @@ SSH_STEPS = {
                    SSHStep("show users detail | json", section="session role")),
     # The FortiADC steps live in the mandatory fortiadc_audit module (identity, then the export).
     PLATFORM_FORTIADC: (),
+    # The FortiSwitch steps live in fortiswitch_audit (one session on the FortiLink controller).
+    PLATFORM_FORTISWITCH: (),
     PLATFORM_FABRIC_ENGINE: (),
     PLATFORM_RUCKUS: (),
     "juniper-junos": (
@@ -628,11 +632,29 @@ def _checked_platform(value) -> tuple:
     return steps
 
 
-def _described(value, known) -> str:
-    if value in known:
-        return repr(value)
-    raw = value.encode("utf-8", "replace")
-    return "an unrecognized value (%d bytes, sha256 %s)" % (len(raw), hashlib.sha256(raw).hexdigest()[:16])
+_DIAGNOSTIC_SECRET = re.compile(
+    r"(?i)((?<![\w-])ENC[ \t]+|(?<![\w-])(?:password|passwd|passphrase|psk(?:secret)?|secret|"
+    r"(?:access[_-])?token|api[_-]?key)[ \t]*[=:][ \t]*)"
+    r"""("(?:[^"\\]|\\.)*"|'[^']*'|[^\s&#,;)\]}]+)"""
+)
+
+
+_DESCRIBED_CHARACTERS = 120
+
+
+def _described(value, field) -> str:
+    # A device field is a general value, not an APT proxy line: its URL authority ends at the first "/", "?" or "#"
+    # (RFC 3986), so "@" in a query keeps the host. A raw "?" or "#" in a password still masks through the last "@"
+    # when the text before it holds ":" and a value that cannot be a port. The rule is shared with Helper and Admin.
+    masked = mask_url_userinfo(value, lambda: l1_linux.REDACTED)
+    cleaned = _DIAGNOSTIC_SECRET.sub(lambda match: match[1] + l1_linux.REDACTED, masked)
+    if cleaned == value and classify(field + ": ", value).verdict == "secret":
+        return repr(l1_linux.REDACTED)
+    # The value stays visible (§83), but bounded: secrets are masked in the whole value first, then a long value
+    # is cut, so an oversized answer cannot flood the error and the cut never uncovers a masked secret.
+    if len(cleaned) > _DESCRIBED_CHARACTERS:
+        return "%r \u2026 (%d bytes)" % (cleaned[:_DESCRIBED_CHARACTERS], len(value.encode("utf-8", "replace")))
+    return repr(cleaned)
 
 
 def _field(text, name):
@@ -725,18 +747,39 @@ def collect_ssh(
     fortiadc_tls_fingerprint=None,
     before_open=None,
     delegated=False,
+    fortilink=None,
 ) -> tuple:
     """Collect over SSH, optionally borrowing the caller's pinned FortiOS session.
 
     The caller retains ownership of an open session and supplies the matching
     target and credential metadata. Otherwise Core verifies the enrolled key
     before opening a FortiOS session for the collection.
+
+    Platform ``fortiswitch`` takes ``fortilink`` (``serial`` and ``known_switches``) and the
+    address, port and pin of the switch's FortiLink controller, whose pin the switch inherits.
     """
     _checked_text("device", device)
     steps = _checked_platform(platform)
     if platform == PLATFORM_FORTIADC:
         return _collect_fortiadc(device, address, port, credential, host_key_fingerprint, host_key, legacy_ssh,
                                  timeout, session, max_response_bytes, now, fortiadc_tls_fingerprint)
+    if platform == PLATFORM_FORTISWITCH:
+        from .fortiswitch_collect import collect_fortiswitch
+        if fortilink is None:
+            raise CollectError("platform fortiswitch is read through its FortiLink controller; name its serial")
+        _checked_credential(credential)
+        try:
+            profile = legacy.checked(legacy_ssh)
+        except legacy.LegacySshError as error:
+            raise CollectError(str(error)) from None
+        target = types.SimpleNamespace(platform=PLATFORM_FORTIOS, address=address, port=port, legacy_ssh=profile,
+                                       host_key_fingerprint=host_key_fingerprint, host_key=host_key)
+        return collect_fortiswitch(device, target, credential, fortilink.serial,
+                                   known_switches=fortilink.known_switches, timeout=_checked_timeout(timeout),
+                                   budget=_checked_budget(max_response_bytes), clock=_clock(now),
+                                   before_open=before_open, session=session,
+                                   inventory_platform=inventory_platform or PLATFORM_FORTISWITCH,
+                                   controller=fortilink.controller)
     if platform == PLATFORM_FORTIOS:
         implementation = platforms.optional_collector(platform)
         if implementation is not None:
@@ -803,7 +846,10 @@ def collect_ssh(
                         timeout_seconds=seconds, idle_timeout_seconds=min(seconds, SSH_IDLE_TIMEOUT_SECONDS),
                         capture_max_bytes=remaining,
                     ))
-            elif platform == PLATFORM_LINUX and host_key is not None:
+            elif platform in (PLATFORM_LINUX, PLATFORM_EXOS) and host_key is not None:
+                # ExtremeXOS too: the scan asks one key type per ssh-keyscan connection, and a switch with only an
+                # RSA host key logs every other type as a failed key exchange (exsshd.RejctConnKeyExchgFail,
+                # measured on X435-8P-4S); the enrolled key builds the known-hosts line without contacting it.
                 host_key_line = hostkey.pinned_line(address, port, host_key_fingerprint, host_key)
             else:
                 host_key_line = hostkey.scan(
@@ -876,7 +922,7 @@ def _collect_linux(device, inventory_platform, steps, source, login, clock, exec
     standard error, never its text. A refused required read creates no audit; a timeout or the
     byte budget leaves an incomplete snapshot.
     """
-    events, blocks = [], [l1_linux.MAGIC + "\n"]
+    events, blocks = [], []
     for step in steps:
         started = _moment(clock)
         request = "%s %s" % (source, step.command)
@@ -911,7 +957,7 @@ def _collect_linux(device, inventory_platform, steps, source, login, clock, exec
             raise CollectError("%s: the answer holds a line that reads like a snapshot section header" % request,
                                event, events)
         blocks.append(block)
-    text = "".join(blocks)
+    text = l1_linux.compose(blocks)
     try:
         tree = l1_linux.parse(text)
     except l1_linux.ParseError as error:
@@ -980,7 +1026,7 @@ def _collect_ssh_steps(device, platform, steps, source, login, clock, failed, ex
                 raise CollectError(
                     "%s reports %s %s instead of %r; the auditor does not change device"
                     " configuration - %s"
-                    % (source, step.field, _described(seen, step.known), step.expect, step.remedy),
+                    % (source, step.field, _described(seen, step.field), step.expect, step.remedy),
                     refused,
                     tuple(events) + (refused,),
                 )
@@ -1058,7 +1104,7 @@ def _exos_readbacks(device, source, clock, execute, intent, answers, visibility,
             if visibility[exos_readback.SAVED].state == VISIBLE:
                 visibility[exos_readback.SAVED] = _auxiliary_visibility("truncated")
         else:
-            read(exos_readback.SAVED, exos_config.comparison_command(config),
+            read(exos_readback.SAVED, exos_config.counted_comparison_command(config),
                  lambda answer: exos_readback.saved_diff(answer, config))
     ports = [port for port in exos_readback.poe_ports(intent) if re.fullmatch(EXOS_PORT, port)]
     for port in sorted(ports)[:32]:
@@ -1208,7 +1254,12 @@ def _collect_fortiadc(device, address, port, credential, host_key_fingerprint, h
 _EXOS_TERMINAL_MODULES = {
     "X435-8P-4S": "upm",
     "X440G2-12P-10G4": "vpex",
+    # X670G2-48x-4q, ExtremeXOS 31.7.1.4-patch1-56: the live dump ends with the vpex header like X440-G2.
+    "X670G2-48X-4Q": "vpex",
     "EXOS-VM": "vpex",
+    # Universal hardware with Switch Engine 33.7.1.6-patch1-32: the 5320 dump ends with vpex, the 4220 dump with vsm.
+    "5320-48T-8XE-SWITCHENGINE": "vpex",
+    "4220-12P-4X-SWITCHENGINE": "vsm",
 }
 
 
@@ -1374,8 +1425,8 @@ NXOS_END = re.compile(
     r"\n(?:[ \t]*\n){3,}\Z", re.M,
 )
 EXOS_ERROR = re.compile(r"^(?:Error:|%|\^)")
-EXOS_VERSION = re.compile(r"^Image\s*:\s*ExtremeXOS version ([0-9]+(?:\.[0-9]+){3})(?![0-9.])", re.M)
-EXOS_MODEL = re.compile(r"^(?:System Type|Model|Switch)[ \t]*:[ \t]*(EXOS-VM|X[0-9][A-Z0-9]*-[A-Z0-9-]+)(?=[ \t]|$)",
+EXOS_VERSION = re.compile(r"^Image\s*:\s*(?:ExtremeXOS|Extreme Networks Switch Engine) version ([0-9]+(?:\.[0-9]+){3})(?![0-9.])", re.M)
+EXOS_MODEL = re.compile(r"^(?:System Type|Model|Switch)[ \t]*:[ \t]*(EXOS-VM|X[0-9][A-Z0-9]*-[A-Z0-9-]+|[0-9]{4}[A-Z]{0,2}-[A-Z0-9-]+-SwitchEngine)(?=[ \t]|$)",
                         re.M | re.I)
 
 

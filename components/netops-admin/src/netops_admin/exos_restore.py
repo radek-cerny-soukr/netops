@@ -9,8 +9,12 @@ restart).  A restore therefore has three parts, each read back:
    backup (``--backup``) the file must be byte for byte the authenticated backup.  Transferring a backup onto the
    switch is an operator step (backup-exos-unseal and a copy of that private file to the switch); Admin does not
    upload configuration files.
-2. Comparison with the running configuration: ``show configuration difference <name> context 256`` with credential lines
-   redacted (the same preview rules as the save, exos_save).
+2. Comparison with the running configuration: ``show configuration difference <name> context 256 | count`` with
+   credential lines redacted (the same read and preview rules as the save, exos_save.comparison).  The switch answers
+   it for any saved file; the last line ``Total lines: N`` proves the complete answer, so an empty comparison means
+   that the file holds the running configuration (``identical``).  Without that line (the one-shot read without the
+   filter answered nothing for a comparison above about 8 KB, measured on X440-G2) the preview is refused
+   (``exos_maintenance_unreadable``).
 3. Boot choice: ``use configuration <name>``; the readback by the write and the check account requires
    ``Config Selected: <name>.cfg`` with ``Config Booted`` unchanged.  The return is the same command with the file
    selected before, shown as ``return``.
@@ -48,9 +52,19 @@ def _digest(value):
 
 def difference(access, name):
     """The running configuration against the saved file, with the per-session header time left out."""
-    diff, changes = exos_save.comparison(lambda command: exos_maintenance._read(access, command), name)
+    try:
+        diff, changes = exos_save.comparison(lambda command: exos_maintenance._read(access, command), name)
+    except exos_save.IncompleteComparison:
+        raise _reject("exos_maintenance_unreadable", "the switch did not confirm the complete comparison with %s.cfg "
+                      "(no matching Total lines of | count)" % name) from None
     lines, count = exos_save._preview_lines(diff, changes)
     return diff, lines, count
+
+
+def _difference_summary(diff, lines, count):
+    """The comparison shown by the preview: the counted answer of the switch is complete, so an empty one proves that
+    the saved file holds the running configuration, for the selected configuration as for any other file."""
+    return {"changed_lines": count, "lines": lines, "identical": not diff.strip()}
 
 
 def _saved_file(access, device, filename, state, backup):
@@ -66,7 +80,7 @@ def _saved_file(access, device, filename, state, backup):
         raise _reject("exos_restore_model_mismatch", "the saved file was created on another switch model")
     if backup is not None and not compare_digest(_digest(backup_exos.sealed_configuration(backup)), _digest(data)):
         raise _reject("exos_restore_backup_mismatch", "the saved file is not the sealed backup")
-    return {"sha256": _digest(data), "bytes": len(data), "platform": platform, "version": version}
+    return {"sha256": _digest(data), "bytes": len(data), "platform": platform, "version": version}, data
 
 
 def run(runtime, device, filename, *, backup=None, restart=False, console_verified_at=None, confirm=None,
@@ -90,9 +104,10 @@ def run(runtime, device, filename, *, backup=None, restart=False, console_verifi
             state = exos_maintenance.read_state(access)
             if filename not in state["files"]:
                 raise _reject("exos_restore_file_missing", "the switch does not list the saved file %s" % filename)
-            saved = _saved_file(access, device, filename, state, backup)
+            saved, _data = _saved_file(access, device, filename, state, backup)
             diff, lines, count = difference(access, name)
             selected, booted = state["config_selected"], state["config_booted"]
+            summary = _difference_summary(diff, lines, count)
             spec = exos_maintenance._spec(access)
             if restart:
                 exos_maintenance.restart_preflight(access, spec, state)
@@ -106,7 +121,7 @@ def run(runtime, device, filename, *, backup=None, restart=False, console_verifi
                 plan["boot_count"] = state.get("boot_count")
             digest = _digest(plan)
             result = {"device": device.name, "file": filename, "saved": saved,
-                      "difference": {"changed_lines": count, "lines": lines, "identical": not diff.strip()},
+                      "difference": summary,
                       "state": exos_maintenance.public_state(state), "plan": plan, "plan_sha256": digest,
                       "return": None if not commands else {"file": selected, "command": "use configuration "
                                                            + selected[:-len(".cfg")]},

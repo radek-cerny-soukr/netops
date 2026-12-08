@@ -116,7 +116,8 @@ class FullConfigurationFilter(TestCase):
                 self.assertEqual((cert['matched_lines'], cert['untrusted_device_output']),
                                  (1, expected(source, 'PUBLIC-CERT-FIXTURE', 1)[0]))
                 self.assertIn('set certificate "-----BEGIN CERTIFICATE-----', cert['untrusted_device_output'])
-                self.assertIn('set private-key <REDACTED:', source)
+                # The ENC prefix stays; the response rules may write their own marker for a private-key value.
+                self.assertRegex(source, r'set private-key (?:ENC )?(?:<REDACTED|\[REDACTED\])')
                 self.assertEqual((key['matched_lines'], key['untrusted_device_output']), (0, ''))
                 rendered = json.dumps([first, reference, around, secret, cert, key]) + repr(c._SNAPSHOTS)
                 for value in ('fixture-password', 'fixture-private-key'):
@@ -136,7 +137,6 @@ class FullConfigurationFilter(TestCase):
                 lambda: self.fortios(include_defaults=True, **binding),
                 lambda: engine.config_read(enrolled(), 'fortios', 'system interface', True, redaction='full', **binding),
                 lambda: engine.config_read(enrolled(), 'fortiadc', 'all', True, redaction='full', **binding),
-                lambda: engine.config_read(enrolled(), 'fortios', 'all', True, **binding),
                 lambda: self.fortios(**(binding | {'contains': 'password'})),
                 lambda: self.fortios(**(binding | {'contains': None})),
                 lambda: self.fortios(**(binding | {'context': 1})),
@@ -160,11 +160,11 @@ class FullConfigurationFilter(TestCase):
             self.assertEqual(device.call_count, 2)
             parts = self.collect(self.fortiadc, first, 24, contains='[REDACTED]', context=1)
             reference = self.fortiadc(snapshot_id=first['snapshot_id'])
-            marked = self.fortiadc(snapshot_id=first['snapshot_id'], contains='<UNVERIFIED', context=0)
+            marked = self.fortiadc(snapshot_id=first['snapshot_id'], contains='DECODE-FIXTURE', context=0)
             field = self.fortiadc(snapshot_id=first['snapshot_id'], contains='future-decode-mode', context=0)
             cert = self.fortiadc(snapshot_id=first['snapshot_id'], contains='PUBLIC-ADC-CERT', context=1)
             hidden = [self.fortiadc(snapshot_id=first['snapshot_id'], contains=value)
-                      for value in ('SECRET-FIXTURE', 'ADMIN-FIXTURE', 'DECODE-FIXTURE', '--More--')]
+                      for value in ('SECRET-FIXTURE', 'ADMIN-FIXTURE', '--More--')]
             self.assertEqual(device.call_count, 2)
         self.assertGreater(len(parts), 1)
         self.assertIsNone(reference['next_offset'])
@@ -180,8 +180,9 @@ class FullConfigurationFilter(TestCase):
         for response in (marked, field):
             self.fields(response)
             self.assertEqual(response['matched_lines'], 1)
+            # W6: a field outside the policy is published and can be searched.
             self.assertEqual(response['untrusted_device_output'],
-                             '    set future-decode-mode <UNVERIFIED:unclassified-field>\n')
+                             '    set future-decode-mode DECODE-FIXTURE\n')
         self.assertNotEqual(marked['filter_sha256'], field['filter_sha256'])
         self.assertIn('-----BEGIN CERTIFICATE-----', source)
         self.assertEqual((cert['matched_lines'], cert['untrusted_device_output']),
@@ -190,9 +191,9 @@ class FullConfigurationFilter(TestCase):
         for response in hidden:
             self.assertEqual((response['matched_lines'], response['untrusted_device_output']), (0, ''))
         rendered = json.dumps([first, reference, marked, field] + hidden) + repr(c._SNAPSHOTS)
-        for value in ('SECRET-FIXTURE', 'ADMIN-FIXTURE', 'DECODE-FIXTURE', '--More--', '\r'):
+        for value in ('SECRET-FIXTURE', 'ADMIN-FIXTURE', '--More--', '\r'):
             self.assertNotIn(value, rendered)
-        for value in ('SECRET-FIXTURE', 'DECODE-FIXTURE', 'future-decode-mode'):
+        for value in ('SECRET-FIXTURE', 'DECODE-FIXTURE'):
             self.assertNotIn(value, repr(self.events.call_args_list))
 
     def test_fortiadc_continuation_binding_refused_without_ssh(self):

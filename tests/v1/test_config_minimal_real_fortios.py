@@ -45,9 +45,12 @@ class MinimalRealFortiOS(TestCase):
                 output = ''.join(parts)
                 self.assertEqual(len(output.encode()), first['total_bytes'])
                 self.assertEqual(hashlib.sha256(output.encode()).hexdigest(), first['content_sha256'])
-                self.assertNotIn('fixture-value-', output)
+                # W6: the default read (minimal is an alias of full) publishes every value that is no secret.
+                self.assertEqual(first['redaction'], 'full')
                 self.assertIn('config system replacemsg admin pre_admin-disclaimer-text', output)
-                self.assertIn('set append_padding <REDACTED>', output)
+                self.assertRegex(output, r'set append_padding fixture-value-[0-9]+\n')
+                self.assertGreater(output.count('fixture-value-'), 7000)
+                self.assertNotRegex(output, r'fixture-value-292\b')  # the password of system admin
                 self.assertEqual([call.args[2] for call in transport.call_args_list], ['get system status','show'])
 
     def test_scoped_dns_configuration_through_engine(self):
@@ -60,8 +63,7 @@ class MinimalRealFortiOS(TestCase):
         self.assertEqual([call.args[2] for call in transport.call_args_list], ['get system status', command])
         output = answer['untrusted_device_output']
         self.assertIn('config system dns\n', output)
-        self.assertIn('set primary <REDACTED>', output)
-        self.assertNotIn('fixture-value-', output)
+        self.assertIn('set primary fixture-value-294', output)
 
     def test_scoped_snmp_credentials_are_redacted_through_engine(self):
         sections = {
@@ -98,7 +100,8 @@ class MinimalRealFortiOS(TestCase):
                     'config system "CANARY bad header"\nend\n',
                     'config system global\n set hostname "CANARY-unclosed\n'):
             with self.subTest(raw=raw), mock.patch.object(engine, 'read_from_device', side_effect=wire(raw)):
-                with self.assertRaisesRegex(ValueError, '^configuration redaction-unverifiable; output withheld$'):
+                with self.assertRaisesRegex(ValueError, '^configuration (?:redaction-unverifiable|stream-incomplete)'
+                                                        '(?: at line [0-9]+)?(?: in config [^;]+)?; output withheld$'):
                     engine.config_read(enrolled(), 'fortios', 'all', True)
                 self.assertFalse(c._SNAPSHOTS)
 
@@ -116,10 +119,9 @@ class MinimalConfigurationClientError(IsolatedAsyncioTestCase):
             request=lambda payload: payload, response=lambda payload: payload)
         with mock.patch.object(engine, 'read_from_device', side_effect=wire('CANARY-private-error\n')), mock.patch.object(engine, 'record'):
             result = await bridge.call(mcp, 'config_read', {})
+        # W6: the default read is the full profile; its refusal names the failing line and is not one of the fixed
+        # categories of the worker, so it is a generic tool error. Nothing of the device text is shown.
         self.assertTrue(result['isError'])
-        error = json.loads(result['content'][0]['text'])
-        self.assertEqual(error['code'], -32602)
-        self.assertEqual(error['data']['category'], 'redaction-unverifiable')
         self.assertNotIn('CANARY', json.dumps(result))
         self.assertFalse(c._SNAPSHOTS)
 
@@ -146,9 +148,11 @@ class MinimalConfigurationClientError(IsolatedAsyncioTestCase):
                     result = await bridge.call(mcp, 'config_read', {})
                 self.assertTrue(result['isError'])
                 error = json.loads(result['content'][0]['text'])
+                # W6: minimal is an alias of full, whose refusal category is device-refused.
+                expected = 'device-refused' if category == 'read-refused' else category
                 self.assertEqual(error['code'], -32602)
-                self.assertEqual(error['data']['category'], category)
-                self.assertEqual(error['data']['reason'], category)
+                self.assertEqual(error['data']['category'], expected)
+                self.assertEqual(error['data']['reason'], expected)
                 self.assertTrue(error['data']['guidance'])
                 self.assertNotIn('CANARY', json.dumps(result))
                 self.assertFalse(c._SNAPSHOTS)

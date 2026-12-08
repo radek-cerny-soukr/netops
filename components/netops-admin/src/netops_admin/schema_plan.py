@@ -6,7 +6,7 @@ import ipaddress
 import json
 
 from netops_core import fortios, schema
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, redaction_changed
 from netops_admin import fortios_redact, schema_policy
 from netops_admin.fortios import containing_groups, member_closure
 from netops_auditor import schema_checks
@@ -288,8 +288,7 @@ def verify(library,plan,text,expect="after"):
  unsigned={k:v for k,v in plan.items() if k!="plan_sha256"}
  if plan.get("plan_sha256")!=_digest(unsigned):_reject("schema plan digest is invalid")
  if plan.get("snapshot_input")!=fortios_redact.SNAPSHOT_INPUT:
-  # a schema plan of 1.0.13 holds digests of the unredacted file: no expected digest is given for it
-  raise Rejected(["this schema plan was written before 1.0.14 over an unredacted snapshot; run schema-plan again"],reason_codes=[fortios_redact.LEGACY_OFFLINE])
+  raise redaction_changed()
  if not isinstance(text,str) or len(text.encode())>16*1024*1024:_reject("schema snapshot exceeds its limit")
  text=fortios_redact.public_text(text)
  try:tree=fortios.parse(text)

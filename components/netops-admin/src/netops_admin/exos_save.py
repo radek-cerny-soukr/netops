@@ -5,8 +5,10 @@ import re
 
 from netops_admin import exos
 from netops_admin.errors import Rejected
-from netops_core import tested
-from netops_core.exos_config import comparison_command, difference_lines
+from netops_core import exos_config, tested
+from netops_core.exos_config import difference_lines
+from netops_core.secret_classes import ADMIN_SNAPSHOT_INPUTS, SECRET_CLASS_REDACTION_VERSION
+from netops_helper.secret_syntax import exos as exos_syntax
 
 TABLE = "startup-config"
 KIND = "exos-save"
@@ -17,9 +19,24 @@ EVIDENCE = ("ExtremeXOS overwrites the selected startup configuration with the e
 SELECTED = re.compile(r"^Config Selected:[^\S\n]+([A-Za-z0-9][A-Za-z0-9_.-]{0,63})\.cfg\s*$", re.MULTILINE)
 PREVIEW_LIMIT = 100
 RUNNING_HEADER = re.compile(r"^\+\+\+ Running Configuration\s+\w{3} \w{3} +\d{1,2} \d\d:\d\d:\d\d \d{4}\s*$")
-# Match credential-bearing syntax, leaving ordinary commands and key references visible.
-# Patterns operate on the stripped CLI line but do not normalize its internal spacing.
-SECRET_LINES = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in (
+# The public form of the save diff (docs/security/redaction-versions.md, §83): every changed line as the switch printed
+# it, with only the values of the secret classes masked by the ExtremeXOS dialect rules
+# (netops_helper.secret_syntax.exos, the rules of the Helper configuration capture); the user, engine id, algorithms,
+# server, VR and every other word stay visible. A plan previewed with another form (1.0.17 and earlier replaced the
+# whole line by "[redacted: KIND]") is refused before the write with redaction_version_changed and previewed again.
+SNAPSHOT_INPUT = ADMIN_SNAPSHOT_INPUTS[SECRET_CLASS_REDACTION_VERSION]
+REPLAN = ("the save plan was previewed with an earlier redaction of its public diff; run a new preview and approve"
+          " its plan_sha256")
+
+
+def redaction_changed():
+    return Rejected([REPLAN], reason_codes=["redaction_version_changed"])
+
+
+# The public form of 1.0.17 and earlier (no snapshot_input, a line with a secret replaced as a whole by
+# "[redacted: KIND]"), kept only to recognise the plan_sha256 of a preview of that form at the apply
+# (earlier_plan_sha256), never to mask an output.
+EARLIER_SECRET_LINES = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in (
     ("ssh user key", r"^create\s+sshd2\s+user-key\s+\S+\s+\S"),
     ("snmp community", r"^configure\s+snmp(?:v3)?\s+(?:add|delete)\s+"
                        r"(?:community\s+\S|trapreceiver\s+\S+\s+community\s+\S)"),
@@ -36,6 +53,30 @@ SECRET_LINES = tuple((kind, re.compile(pattern, re.IGNORECASE)) for kind, patter
     ("credential", r"^(?:create|configure)\s+\S+\s+(?:[^\"\s]+\s+|\"[^\"]*\"\s+)*?"
                    r"(?:shared-secret|pre-shared-key|passphrase|private-key|localized-key|encrypted)\s+\S"),
 ))
+
+
+def _earlier_lines(diff, changes):
+    """The preview lines of the earlier public form (EARLIER_SECRET_LINES)."""
+    if changes is None:
+        changes = (line for line in diff.splitlines() if line[:1] in ("+", "-"))
+    lines = []
+    for line in changes:
+        if line.startswith(("--- ", "+++ ")):
+            continue
+        value = line[1:].strip()
+        kind = next((kind for kind, pattern in EARLIER_SECRET_LINES if pattern.search(value)), None)
+        lines.append(line[0] + " " + (f"[redacted: {kind}]" if kind else value))
+    return lines[:PREVIEW_LIMIT]
+
+
+def earlier_plan_sha256(plan, earlier_lines):
+    """The plan_sha256 the same save plan had in the earlier public form: an apply with it is refused with
+    redaction_version_changed (run a new preview) instead of plan_changed."""
+    from netops_admin import engine
+
+    before = {name: value for name, value in plan["predicted"]["before"].items() if name != "snapshot_input"}
+    before["diff"] = list(earlier_lines)
+    return engine.plan_digest({**plan, "predicted": {"before": before, "after": plan["predicted"]["after"]}})
 
 
 def _reject(code, message):
@@ -81,12 +122,29 @@ def _diff(access, selected, *, check=False):
     def read(command):
         return _read(access, command, check=check)
 
-    return comparison(read, selected)
+    try:
+        return comparison(read, selected)
+    except IncompleteComparison:
+        code = "exos_save_check_denied" if check else "exos_save_diff_unreadable"
+        raise _reject(code, "The switch did not confirm the complete comparison with the selected ExtremeXOS "
+                            "configuration (no matching Total lines of | count)") from None
+
+
+# The one-shot (SSH exec) answer of show configuration difference is empty both when the files match and when the
+# comparison is longer than about 8 KB (X440-G2, tests/fixtures/exos_live_1018/x440g2-33.7.1.6__difference-exec.txt).
+# Admin reads only the form with the output filter | count and accepts it only with its last line Total lines: N and
+# the matching number of lines (netops_core.exos_config.counted_body, shared with Helper and Auditor): an empty
+# comparison is then a proven one, and an answer without it (a firmware without the filter, a cut answer) is refused
+# instead of being taken as no difference.
+COUNTED = exos_config.COUNTED
+IncompleteComparison = exos_config.IncompleteComparison
+counted_command = exos_config.counted_comparison_command
+counted_body = exos_config.counted_body
 
 
 def comparison(read, selected):
     # Each SSH query timestamps the running-file header independently. Keep all configuration and hunk lines.
-    text = read(comparison_command(selected))
+    text = counted_body(read(counted_command(selected)))
     diff = "\n".join("+++ Running Configuration" if RUNNING_HEADER.fullmatch(line) else line
                      for line in text.strip("\r\n").splitlines())
     if not diff:
@@ -104,12 +162,11 @@ def _preview_lines(diff, changes):
     if changes is None:
         changes = (line for line in diff.splitlines() if line[:1] in ("+", "-"))
     lines = []
+    masker = exos_syntax.Masker()
     for line in changes:
         if line.startswith(("--- ", "+++ ")):
             continue
-        value = line[1:].strip()
-        kind = next((kind for kind, pattern in SECRET_LINES if pattern.search(value)), None)
-        lines.append(line[0] + " " + (f"[redacted: {kind}]" if kind else value))
+        lines.append(line[0] + " " + masker.line(line[1:].strip()))
     if diff.strip() and not lines:
         raise _reject("exos_save_diff_unreadable", "The selected ExtremeXOS configuration diff is unrecognized")
     return lines[:PREVIEW_LIMIT], len(lines)
@@ -121,6 +178,7 @@ def _read_pending(access, spec):
     selected = _selected(access)
     diff, changes = _diff(access, selected)
     lines, count = _preview_lines(diff, changes)
+    earlier = _earlier_lines(diff, changes)
     try:
         dirty = b"*" in access.login_prefix(spec)
     except AccessError as exc:
@@ -128,8 +186,8 @@ def _read_pending(access, spec):
                 else "exos_save_diff_unreadable")
         raise _reject(code, "The ExtremeXOS unsaved indicator could not be read") from None
     before = {"selected": selected + ".cfg", "prompt_dirty": dirty, "unsaved_changes": bool(diff.strip()),
-              "changed_lines": count, "diff": lines}
-    return selected, diff, before
+              "changed_lines": count, "diff": lines, "snapshot_input": SNAPSHOT_INPUT}
+    return selected, diff, before, earlier
 
 
 def _independent(access, selected, diff):
@@ -140,7 +198,7 @@ def _independent(access, selected, diff):
 def prepare(access, device, request, snapshot, spec):
     from netops_admin import engine
 
-    selected, diff, before = _read_pending(access, spec)
+    selected, diff, before, earlier = _read_pending(access, spec)
     support = tested.support("exos", device.firmware, VERSIONS, function="standalone save")
     plan = {
         "format": engine.PLAN_FORMAT, "admin_version": engine.__version__, "platform": "exos",
@@ -154,15 +212,26 @@ def prepare(access, device, request, snapshot, spec):
         "safeguard_id": None,
     }
     plan["plan_sha256"] = engine.plan_digest(plan)
+    earlier_sha256 = earlier_plan_sha256(plan, earlier)
     try:
         _independent(access, selected, diff)
     except Rejected as exc:
-        return plan, exc
-    return plan, None
+        return plan, exc, earlier_sha256
+    return plan, None, earlier_sha256
+
+
+def valid_plan(plan):
+    """A save plan of the current public form; an earlier form (no snapshot_input) is refused to be previewed
+    again (redaction_changed)."""
+    before = plan["predicted"]["before"]
+    if not isinstance(before, dict) or before.get("snapshot_input") != SNAPSHOT_INPUT:
+        raise redaction_changed()
+    return True
 
 
 def prewrite(access, spec, plan):
-    selected, diff, before = _read_pending(access, spec)
+    valid_plan(plan)
+    selected, diff, before, _earlier = _read_pending(access, spec)
     if (before != plan["predicted"]["before"] or _digest(diff) != plan["rest_sha256"]
             or _digest(access.snapshot()) != plan["snapshot_sha256"]):
         raise _reject("plan_changed", "The ExtremeXOS running or saved configuration changed since the approved preview")

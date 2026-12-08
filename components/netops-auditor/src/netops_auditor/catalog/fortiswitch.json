@@ -1,0 +1,573 @@
+{
+  "platform": "fortiswitch",
+  "rules": [
+    {
+      "id": "fortiswitch.scope.custom-command",
+      "version": 1,
+      "check": "fsw_custom_command",
+      "severity": "low",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "command",
+        "body"
+      ],
+      "title": "The FortiGate assigns a custom command to the managed switch, so the effective switch configuration may differ from the FortiGate configuration.",
+      "remediation": "Review the custom-command assignments of the managed switch and remove those that are not approved.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173262/executing-custom-fortiswitch-scripts",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/454027989/config-switch-controller-custom-command"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.mgmt.cleartext-access",
+      "version": 1,
+      "check": "fsw_cleartext_access",
+      "severity": "high",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "attribute",
+        "value",
+        "profile"
+      ],
+      "title": "The local-access profile of the switch allows management over HTTP or Telnet.",
+      "remediation": "Remove http and telnet from mgmt-allowaccess and internal-allowaccess of the local-access profile and use HTTPS or SSH.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173280/optional-fortilink-configuration",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/305574535/config-switch-controller-security-policy-local-access"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.aaa.local-password-unmanaged",
+      "version": 1,
+      "check": "fsw_local_password_unmanaged",
+      "severity": "medium",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "value",
+        "profile"
+      ],
+      "title": "The switch profile does not let the FortiGate manage the admin password of the switch.",
+      "remediation": "Enable login-passwd-override in the switch profile and set the switch admin password from the FortiGate.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173280/optional-fortilink-configuration",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/772820924/config-switch-controller-switch-profile"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.snmp.legacy-community",
+      "version": 1,
+      "check": "fsw_snmp_legacy_community",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "source",
+        "entry",
+        "version",
+        "hosts"
+      ],
+      "title": "An enabled SNMP community answers SNMPv1 or SNMPv2c queries.",
+      "remediation": "Disable v1 and v2c queries on the community or migrate monitoring to SNMPv3 with auth-priv.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173288/configuring-snmp",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/156837068/config-switch-controller-snmp-community"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.snmp.community-any-host",
+      "version": 1,
+      "check": "fsw_snmp_community_any_host",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "source",
+        "entry",
+        "host",
+        "hosts"
+      ],
+      "title": "An enabled SNMP community accepts queries from any host.",
+      "remediation": "Restrict the hosts of the community to the addresses of the monitoring systems.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173288/configuring-snmp",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/156837068/config-switch-controller-snmp-community"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.snmp.v3-below-authpriv",
+      "version": 1,
+      "check": "fsw_snmp_v3_below_authpriv",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "source",
+        "user",
+        "value"
+      ],
+      "title": "An SNMPv3 user with queries enabled uses a security level below auth-priv.",
+      "remediation": "Set security-level to auth-priv for every SNMPv3 user that accepts queries.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173288/configuring-snmp",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/323826479/config-switch-controller-snmp-user"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.logging.no-destination",
+      "version": 1,
+      "check": "fsw_logging_no_destination",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "source",
+        "switch_log",
+        "remote_log"
+      ],
+      "title": "The switch has no enabled log destination: switch-log is disabled and no remote syslog server is enabled.",
+      "remediation": "Enable switch-log towards the FortiGate or enable a remote-log entry with a syslog server.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173269/fortiswitch-log-settings",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/111333988/config-switch-controller-switch-log",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/199563149/config-switch-controller-remote-log"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.logging.severity",
+      "version": 1,
+      "check": "fsw_logging_severity",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "destination",
+        "source",
+        "value",
+        "policy",
+        "server"
+      ],
+      "title": "An enabled log destination of the switch drops messages at the severity declared in the management policy.",
+      "remediation": "Set the severity of the log destination to the level declared in the management policy or a more verbose one.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173269/fortiswitch-log-settings",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/111333988/config-switch-controller-switch-log",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/199563149/config-switch-controller-remote-log"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.stp.access-port-stp-off",
+      "version": 1,
+      "check": "fsw_access_port_stp_off",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "description"
+      ],
+      "title": "STP is disabled on an access port.",
+      "remediation": "Set stp-state to enabled on the access port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173292/configuring-stp-settings",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.stp.edge-without-bpdu-guard",
+      "version": 1,
+      "check": "fsw_edge_without_bpdu_guard",
+      "severity": "medium",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "edge_port",
+        "bpdu_guard",
+        "description"
+      ],
+      "title": "An edge access port has no BPDU guard.",
+      "remediation": "Set stp-bpdu-guard to enabled on edge access ports.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173292/configuring-stp-settings",
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801173/configuring-edge-ports",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.stp.loop-guard-missing",
+      "version": 1,
+      "check": "fsw_loop_guard_missing",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "description"
+      ],
+      "title": "Loop guard is disabled on an access port although the management policy requires it.",
+      "remediation": "Set loop-guard to enabled on the access port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801174/configuring-loop-guard",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.stp.guard-triggered",
+      "version": 1,
+      "check": "fsw_stp_guard_triggered",
+      "severity": "low",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "flag",
+        "description"
+      ],
+      "title": "A port carries a BPDU guard, loop guard or root guard flag in STP instance 0.",
+      "remediation": "Identify the device behind the port that triggered the guard, remove the cause and then recover the port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173292/configuring-stp-settings",
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801174/configuring-loop-guard"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.l2.storm-control-off",
+      "version": 1,
+      "check": "fsw_storm_control_off",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "policy",
+        "mode",
+        "value",
+        "description"
+      ],
+      "title": "Broadcast storm control is not applied to an access port.",
+      "remediation": "Enable broadcast in config switch-controller storm-control, which applies to access ports whose storm-control policy uses the global mode.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173291/configuring-storm-control",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/295749914/config-switch-controller-storm-control-policy",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/206734840/config-switch-controller-storm-control"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.l2.unused-port-enabled",
+      "version": 1,
+      "check": "fsw_unused_port_enabled",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "description"
+      ],
+      "title": "A port declared unused in the management policy is administratively up.",
+      "remediation": "Set status to down on the unused port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801177/configuring-port-speed-and-status",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.l2.idle-port-enabled",
+      "version": 1,
+      "check": "fsw_idle_port_enabled",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "admin",
+        "link",
+        "description"
+      ],
+      "title": "A port is administratively up while its link is down and it has no LLDP neighbor.",
+      "remediation": "Set status to down on the port if it has no planned use.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801177/configuring-port-speed-and-status",
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801198/displaying-resetting-and-restoring-port-statistics",
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/617516/determining-the-network-topology"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.l2.access-default-vlan",
+      "version": 1,
+      "check": "fsw_access_default_vlan",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "vlan_id",
+        "description"
+      ],
+      "title": "An access port uses the default VLAN as its native VLAN.",
+      "remediation": "Assign the access port to a dedicated VLAN instead of _default.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/546342/configuring-vlans",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/317104469/config-system-interface"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.lldp.auto-isl-on-access",
+      "version": 1,
+      "check": "fsw_auto_isl_on_access",
+      "severity": "medium",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "profile",
+        "value",
+        "description"
+      ],
+      "title": "The LLDP profile of an access port allows automatic ISL formation.",
+      "remediation": "Attach an LLDP profile with auto-isl disabled to the access port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/268009/fortilink-secure-fabric",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/323513350/config-switch-controller-lldp-profile"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.lldp.tx-on-access",
+      "version": 1,
+      "check": "fsw_lldp_tx_on_access",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "description"
+      ],
+      "title": "An access port transmits LLDP although the management policy forbids it.",
+      "remediation": "Set lldp-status to rx-only or disable on the access port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173276/configuring-lldp-med-settings",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.lldp.med-outside-voice-ports",
+      "version": 1,
+      "check": "fsw_lldp_med_outside_voice_ports",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "profile",
+        "med_policy",
+        "description"
+      ],
+      "title": "An active LLDP-MED voice network policy is advertised on a port outside the declared voice ports.",
+      "remediation": "Attach an LLDP profile without an active voice network policy to the port, or declare the port in voice_ports.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173276/configuring-lldp-med-settings",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/323513350/config-switch-controller-lldp-profile"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.nac.access-port-unauthenticated",
+      "version": 1,
+      "check": "fsw_access_port_unauthenticated",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "access_mode",
+        "description"
+      ],
+      "title": "An access port has no port security policy and does not use NAC although the management policy requires 802.1X.",
+      "remediation": "Attach an 802.1X port security policy to the access port or set access-mode to nac.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/173271/fortiswitch-network-access-control",
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/756049/fortiswitch-security-policies",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.nac.open-auth",
+      "version": 1,
+      "check": "fsw_open_auth",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "policy",
+        "value",
+        "description"
+      ],
+      "title": "An 802.1X security policy attached to a port enables open authentication.",
+      "remediation": "Set open-auth to disable in the 802.1X security policy.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/756049/fortiswitch-security-policies",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/105117164/config-switch-controller-security-policy-802-1x"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.dhcp.snooping-disabled",
+      "version": 1,
+      "check": "fsw_dhcp_snooping_disabled",
+      "severity": "medium",
+      "class": "usudek",
+      "evidence_fields": [
+        "interface",
+        "vlan_id",
+        "value",
+        "ip"
+      ],
+      "title": "DHCP snooping is disabled on a FortiLink VLAN declared in the management policy.",
+      "remediation": "Set switch-controller-dhcp-snooping to enable on the VLAN interface.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/123179/configuring-the-dhcp-server-access-list",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/317104469/config-system-interface"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.dhcp.trusted-access-port",
+      "version": 1,
+      "check": "fsw_dhcp_trusted_access_port",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "description"
+      ],
+      "title": "An access port is trusted for DHCP snooping.",
+      "remediation": "Set dhcp-snooping to untrusted on the access port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801179/configuring-the-dhcp-trust-setting",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.dhcp.ip-source-guard-off",
+      "version": 1,
+      "check": "fsw_ip_source_guard_off",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "description"
+      ],
+      "title": "IP source guard is disabled on an access port although the management policy requires it.",
+      "remediation": "Set ip-source-guard to enable on the access port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/749330/configuring-ipv4-source-guard",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.poe.unused-port-powered",
+      "version": 1,
+      "check": "fsw_poe_unused_port_powered",
+      "severity": "low",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "description"
+      ],
+      "title": "PoE is enabled on a port declared unused in the management policy.",
+      "remediation": "Set poe-status to disable on the unused port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801176/configuring-poe",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.poe.pre-standard-detection",
+      "version": 1,
+      "check": "fsw_poe_pre_standard_detection",
+      "severity": "low",
+      "class": "usudek",
+      "evidence_fields": [
+        "serial",
+        "port",
+        "value",
+        "description"
+      ],
+      "title": "Pre-standard PoE detection is enabled on a port.",
+      "remediation": "Set poe-pre-standard-detection to disable on the port.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801176/configuring-poe",
+        "https://docs.fortinet.com/document/fortigate/7.6.0/cli-reference/308952696/config-switch-controller-managed-switch"
+      ],
+      "sections": []
+    },
+    {
+      "id": "fortiswitch.services.firmware-below-minimum",
+      "version": 1,
+      "check": "fsw_firmware_below_minimum",
+      "severity": "medium",
+      "class": "fakt",
+      "evidence_fields": [
+        "serial",
+        "model",
+        "version",
+        "build",
+        "minimum"
+      ],
+      "title": "The FortiSwitchOS firmware is below the declared minimum for the model.",
+      "remediation": "Upgrade the switch to a firmware that meets the declared minimum for this model.",
+      "refs": [
+        "https://docs.fortinet.com/document/fortiswitch/7.6.0/fortilink-guide/801184/viewing-and-upgrading-the-fortiswitch-firmware-version"
+      ],
+      "sections": []
+    }
+  ]
+}

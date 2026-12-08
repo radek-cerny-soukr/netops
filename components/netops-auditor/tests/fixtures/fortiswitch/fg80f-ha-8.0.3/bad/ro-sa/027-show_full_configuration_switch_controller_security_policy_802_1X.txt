@@ -1,0 +1,23 @@
+show full-configuration switch-controller security-p olicy 802-1X
+config switch-controller security-policy 802-1X
+    edit "802-1X-policy-default"
+        set security-mode 802.1X
+        set user-group "SSO_Guest_Users"
+        set mac-auth-bypass disable
+        set open-auth disable
+        set eap-passthru enable
+        set eap-auto-untagged-vlans enable
+        set guest-vlan disable
+        set guest-auth-delay 30
+        set auth-fail-vlan disable
+        set framevid-apply enable
+        set radius-timeout-overwrite disable
+        set policy-type 802.1X
+        set authserver-timeout-vlan disable
+        set dacl disable
+        set eap-egress-tagged disable
+        set allow-mac-move enable
+    next
+end
+
+SSS00SSS00000001(Primary) $ 

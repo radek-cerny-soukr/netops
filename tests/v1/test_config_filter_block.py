@@ -111,8 +111,10 @@ class ConfigurationFilterBlock(TestCase):
             first = engine.config_read(auth, 'fortios', 'system interface')
             engine.config_read(auth, 'fortios', 'system interface')
         identity = first['snapshot_id']
-        source = configuration.get_snapshot(auth, identity, 'system interface').text
-        view, _, _ = configuration.filtered_content(source, 'set', 0)
+        # The default read is the full profile (minimal is its alias).
+        source = configuration.get_full_snapshot(auth, identity, 'system interface', platform='fortios',
+                                                 include_defaults=False).text
+        view, _, _ = configuration.filtered_content(source, 'set', 0, False)
         retained = sum(s.memory_bytes for s in configuration._SNAPSHOTS.values())
         with mock.patch.object(configuration, '_BYTE_BUDGET', retained+view.memory_bytes-1):
             with self.assertRaisesRegex(ValueError, 'memory budget exhausted'):
@@ -123,10 +125,10 @@ class ConfigurationFilterBlock(TestCase):
             self.assertLessEqual(sum(s.memory_bytes for s in configuration._SNAPSHOTS.values()),
                                  configuration._BYTE_BUDGET)
         original = configuration.filtered_content
-        def deleted_during_filter(*args):
+        def deleted_during_filter(*args, **kwargs):
             with configuration._LOCK:
                 configuration._SNAPSHOTS.pop(identity)
-            return original(*args)
+            return original(*args, **kwargs)
         with mock.patch.object(configuration, 'filtered_content', side_effect=deleted_during_filter):
             with self.assertRaisesRegex(ValueError, 'snapshot not found or expired'):
                 engine.config_read(auth, 'fortios', 'system interface', snapshot_id=identity, contains='status')

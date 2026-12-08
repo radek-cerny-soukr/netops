@@ -23,6 +23,9 @@ class FakeFortiOSWebhook(FakeFortiOS):
         self.credential = SimpleNamespace(login="netops-rw", kind="password")
         self.interface_lines = {"port1": ["set ip 192.0.2.1 255.255.255.0", "set allowaccess ping https ssh"]}
         self.admin_sport = None
+        # the answer of diagnose ip address list (the addresses the interfaces hold now) and how often it was read
+        self.address_list = ""
+        self.address_reads = 0
         self.webhooks = {}
         self.api_users = {}
         self.accprofiles = {}
@@ -272,6 +275,10 @@ class FakeFortiOSWebhook(FakeFortiOS):
     def query(self, command):
         self._write_session()
         words = command.split()
+        if command == "diagnose ip address list":
+            self._connect()
+            self.address_reads += 1
+            return self.address_list
         if command == "show system global":
             self._connect()
             port = "" if self.admin_sport is None else "    set admin-sport %d\n" % self.admin_sport

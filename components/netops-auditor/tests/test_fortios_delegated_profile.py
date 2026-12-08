@@ -154,6 +154,23 @@ def test_every_read_path_is_proven_on_the_captured_release():
     assert set(fortios_audit.SECTIONS) | set(fortios_audit.PROBES) == fortios_audit.PROVEN_PATHS[release]
 
 
+def test_a_refusal_on_the_successor_60f_build_names_the_access_profile(tmp_path, monkeypatch, capsys):
+    # FortiOS 7.6.9 build3752 on the same FortiGate 60F shows every path of the 7.6.8 proof in
+    # `show full-configuration` (2026-12-05), so its refusals name the access profile as on 7.6.8.
+    status = STATUS.replace(b"v7.6.8,build3744", b"v7.6.9,build3752")
+    assert status != STATUS
+    assert fortios_audit._release({"system status": status.decode()}) == ("FortiGate-60F", "7.6.9", "3752")
+    restricted_client(tmp_path, monkeypatch, live_replies(), status=status)
+    code, report, err, _ = run_collect(tmp_path, capsys)
+
+    assert (code, err) == (cli.EXIT_INCOMPLETE, "")
+    gaps = {gap["rule_id"]: gap["reason"] for gap in report["coverage"]["actionable_gaps"]}
+    assert {rule for rule, reason in gaps.items() if reason == "permission-denied"} == HIDDEN_RULES
+    assert "command-rejected" not in gaps.values()
+    assert fortios_audit.PROVEN_PATHS[("FortiGate-60F", "7.6.9", "3752")] == fortios_audit.PROVEN_PATHS[
+        ("FortiGate-60F", "7.6.8", "3744")]
+
+
 def test_a_probe_only_proves_access_not_the_table_in_show(tmp_path, monkeypatch, capsys):
     # The live probe counts `config antivirus settings`, but the reduced `show` lacks the table.
     # As documented, the rule then evaluates the absent table as on an offline snapshot.

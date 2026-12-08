@@ -12,7 +12,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 COMMANDS = ("import-snapshot", "import-policy")
 POLICY_PLATFORMS = (
     "fortios", "fortiadc", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos", "fabric-engine", "linux",
-    "ruckus",
+    "ruckus", "fortiswitch",
 )
 
 
@@ -32,13 +32,13 @@ def _arguments(arguments):
     if kind == "import-policy":
         parser.add_argument("--platform", required=True, choices=POLICY_PLATFORMS)
     else:
-        parser.add_argument("--platform", choices=("ruckus",))
+        parser.add_argument("--platform", choices=("linux", "ruckus"))
     return parser.parse_args(arguments[1:])
 
 
 def help_text():
     return ("NetOps operator imports:\n"
-            "  import-snapshot --name NAME [--platform ruckus] < snapshot.cfg\n"
+            "  import-snapshot --name NAME [--platform linux|ruckus] < snapshot.cfg\n"
             "  import-policy --name NAME --platform %s < policy.json\n"
             "Imports are private and create-only; use a new name to change an input.\n" % "|".join(POLICY_PLATFORMS))
 
@@ -78,6 +78,14 @@ def _new_name(descriptor, name):
     raise ImportRefused("Auditor input already exists; use a new name")
 
 
+def _linux(platform, text):
+    """A Linux snapshot is stored redacted like a collected one, also when --platform is omitted."""
+    if platform is not None:
+        return platform == "linux"
+    from netops_auditor.l1_linux import MAGIC
+    return text.split("\n", 1)[0].rstrip("\r") == MAGIC
+
+
 def _publish(directory, arguments, stream):
     if os.geteuid() != UIDS["auditor"] or os.getegid() != UIDS["auditor"]:
         raise ImportRefused("Auditor imports require the isolated Auditor UID and GID")
@@ -111,6 +119,14 @@ def _publish(directory, arguments, stream):
                 data = l1_ruckus.parse(text).text().encode("utf-8")
             except l1_ruckus.ParseError:
                 raise ImportRefused("Invalid Ruckus audit snapshot") from None
+        elif not policy and _linux(options.platform, text):
+            from netops_auditor import l1_linux
+            try:
+                data = l1_linux.canonical(text).encode("utf-8")
+            except l1_linux.ParseError:
+                raise ImportRefused("Invalid Linux audit snapshot") from None
+            if len(data) > limit:
+                raise ImportRefused("Auditor input exceeds its supported byte limit")
         candidate = ".import-" + uuid.uuid4().hex
         opened = os.open(candidate, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                          0o600, dir_fd=descriptor)

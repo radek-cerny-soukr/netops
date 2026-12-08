@@ -104,40 +104,34 @@ def test_logging_status_filters_buffer_on_the_switch(monkeypatch):
 
 
 @pytest.mark.parametrize("case", ["radius_admin", "tacacs_admin"])
-def test_backend_status_retains_aligned_numeric_counters_only(monkeypatch, case):
+def test_backend_status_preserves_counter_rows(monkeypatch, case):
     row = CAPTURES[case]
     # Derived populated backend counters appended to the real empty-backend answer.
-    reply = row["text"] + "\nConnection opens   : 2\nSend failures: 1\nSend failures: redaction-canary\n"
+    reply = row["text"] + "\nConnection opens   : 2\nSend failures: 1\n"
     result = replay(monkeypatch, row, reply)
     assert result["ok"] and "Connection opens   : 2" in result["untrusted_device_output"]
     assert "Send failures: 1" in result["untrusted_device_output"]
-    assert "redaction-canary" not in json.dumps(result)
 
 
-@pytest.mark.parametrize("case", ["snmp_status_admin", "snmp_targets_admin", "radius_admin",
-                                 "tacacs_admin", "logging_status_admin", "radius_status_admin",
-                                 "dhcp_server_admin", "dot1x_clients_admin"])
-def test_secret_bearing_management_lines_never_leave_capture(monkeypatch, case):
+@pytest.mark.parametrize("case", ["radius_admin", "tacacs_admin"])
+def test_backend_keeps_label_and_masks_shared_key(monkeypatch, case):
     row = CAPTURES[case]
-    # Synthetic credential canaries appended to the real output, including the documented
-    # SNMP v2c "user" field, a shared-key line, and a syslog event.
-    fake_secret = "canary-value-EOS-MANAGEMENT"
-    additional = (
+    body = row["text"] + "\nShared key: qZ\n"
+    result = replay(monkeypatch, row, body)
+    assert result["ok"] and result["untrusted_device_output"] == body.replace("qZ", "<REDACTED>")
+
+
+@pytest.mark.parametrize("model", ["", "        security model: v1", "        security model: v2c",
+                                  "\n    security model: v3"])
+def test_notification_target_preserves_address_port_and_security_model(monkeypatch, model):
+    row = CAPTURES["snmp_targets_admin"]
+    body = row["text"] + (
         "\nNotification host: 192.0.2.10    udp-port: 162   type: trap   refresh: True"
-        f"\nuser: {fake_secret}        security model: v2c"
-        f"\nShared key: {fake_secret}"
-        f"\nTFTP file: https://user:{fake_secret}@example.invalid/image"
-        f"\nArista-WebAuth: {fake_secret}"
-        f"\nNov 17 08:00:00 device message {fake_secret}\n"
+        f"\n    user: qZ{model}\n"
     )
-    result = replay(monkeypatch, row, row["text"] + additional)
-    assert result["ok"]
-    body = result["untrusted_device_output"]
-    assert fake_secret not in json.dumps(result)
-    if case == "snmp_targets_admin":
-        assert "Notification host: 192.0.2.10" in body
-    else:
-        assert row["text"].splitlines()[0] in body
+    result = replay(monkeypatch, row, body)
+    expected = body if "v3" in model else body.replace("qZ", "<REDACTED>")
+    assert result["ok"] and result["untrusted_device_output"] == expected
 
 
 def test_named_acl_can_read_all_rules_without_a_name():
@@ -157,13 +151,6 @@ def test_populated_radius_monitor_table(monkeypatch):
     )
     result = replay(monkeypatch, CAPTURES["radius_status_admin"], output)
     assert result["untrusted_device_output"] == output
-
-
-def test_unknown_snmp_target_format_is_reported_as_incomplete(monkeypatch):
-    result = replay(monkeypatch, CAPTURES["snmp_targets_admin"], "Undocumented credential line\n")
-    assert result["ok"] is False
-    assert result["error_code"] == "incomplete_output"
-    assert "Undocumented credential line" not in json.dumps(result)
 
 
 def test_eos_dns_with_malformed_response_address_stays_unverified(monkeypatch):

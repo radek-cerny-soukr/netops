@@ -1,0 +1,13 @@
+show full-configuration switch-controller switch-pro file
+config switch-controller switch-profile
+    edit "default"
+        set login-passwd-override enable
+        set login-passwd *
+        set login enable
+        set revision-backup-on-logout disable
+        set revision-backup-on-upgrade disable
+        set private-data-encryption disable
+    next
+end
+
+SSS00SSS00000001(Primary) $ 

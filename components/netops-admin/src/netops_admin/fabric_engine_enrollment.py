@@ -9,8 +9,10 @@ from netops_core import fabric_engine, tested
 from netops_core.session import SessionError
 
 PROTOCOL = "netops-fabric-engine-enrollment/1"
-# Only scheduling and cancel have been verified on this virtual build.
-_GUARD_BUILDS = frozenset({("5520-24T", "FEGNS3.9.3.1.0.GA")})
+# Scheduling and cancel have been verified on these builds: the virtual image and the
+# physical 5320-48T-8XE and 4220-12P-4X (same question, countdown and cancel reply, uptime unchanged).
+_GUARD_BUILDS = frozenset({("5520-24T", "FEGNS3.9.3.1.0.GA"), ("5320-48T-8XE", "9.3.3.0.GA"),
+                           ("4220-12P-4X", "9.3.3.0.GA")})
 
 
 @dataclass(frozen=True)

@@ -133,6 +133,9 @@ def configuration_root() -> Path | None:
 
 
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# A system-owned directory on the way to the Helper state can be search-only for the Helper (the state top directory
+# /var/lib/netops is 0711): it is passed with a path descriptor, which the same owner and mode check verifies.
+_SEARCH_FLAGS = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _OPEN_ROOTS = ContextVar("helper_history_roots", default={})
 
 
@@ -172,11 +175,17 @@ def open_directory(path: Path, *, root: Path, create: bool = False) -> Iterator[
             if create and private:
                 try:
                     os.mkdir(part, mode=0o700, dir_fd=descriptor)
-                    os.fsync(descriptor)
+                    if not fcntl.fcntl(descriptor, fcntl.F_GETFL) & os.O_PATH:
+                        os.fsync(descriptor)
                 except FileExistsError:
                     pass
             try:
                 child = os.open(part, _DIRECTORY_FLAGS, dir_fd=descriptor)
+            except PermissionError:
+                if private:
+                    raise
+                # Only a non-private directory may be search-only; the private tree stays readable by its owner.
+                child = os.open(part, _SEARCH_FLAGS, dir_fd=descriptor)
             except OSError as error:
                 if error.errno in (errno.ELOOP, errno.ENOTDIR):
                     raise StoreError("history_unavailable", "invalid history directory") from None

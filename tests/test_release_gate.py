@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
@@ -131,13 +132,14 @@ def test_except_branch_coverage_of_the_components_keeps_its_floor() -> None:
 
 
 
-def main() -> int:
-    tests = [(name, function) for name, function in sorted(globals().items())
-             if name.startswith("test_") and callable(function)]
-    if len(tests) != 3:
-        raise RuntimeError("Exactly three coverage controls required")
-    for name, function in tests:
-        function()
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run the repository except branch coverage contract")
+    parser.add_argument("--quick", action="store_true", help="skip measuring the component coverage floors")
+    args = parser.parse_args(argv)
+    test_except_branch_coverage_baseline_follows_the_source()
+    test_except_branch_coverage_gate_refuses_a_lower_coverage()
+    if not args.quick:
+        test_except_branch_coverage_of_the_components_keeps_its_floor()
     print("repository_gate_tests=passed")
     return 0
 

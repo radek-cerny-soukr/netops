@@ -296,15 +296,14 @@ def test_log_history_uses_clock_from_before_capture(public):
 
 
 def test_log_history_distinguishes_ssh_events_at_the_same_time(public):
-    public[0][LOG] = (OLD / "log_messages.admin.txt").read_text()
+    capture = (OLD / "log_messages.admin.txt").read_text()
+    public[0][LOG] = capture
     public[0][UPTIME] = (OLD / "uptime.txt").read_text().replace("01:06:21", "01:30:00")
     window = {"start": "2026-11-09T01:09:02", "end": "2026-11-09T01:09:03"}
     result = read(public, "log_history", parameters=window)
-    records = [json.loads(line) for line in result["untrusted_device_output"].splitlines()]
-    assert [row["event"] for row in records if row["process"] == "sshd"] == [
-        "sshd_authentication_accepted", "sshd_disconnect_received", "sshd_session_disconnected",
-    ]
-    assert "user02" not in result["untrusted_device_output"]
+    expected = [line for line in capture.splitlines() if "01:09:02" in line]
+    assert result["untrusted_device_output"].splitlines() == expected
+    assert any("Accepted keyboard-interactive/pam for user02" in line for line in expected)
 
 
 def test_log_history_distinguishes_untagged_authentication_errors(public):
@@ -321,12 +320,12 @@ def test_log_history_distinguishes_untagged_authentication_errors(public):
     window = {"start": "2026-11-09T01:09:02", "end": "2026-11-09T01:09:03"}
     result = read(public, "log_history", parameters=window)
     body = result["untrusted_device_output"]
-    assert [json.loads(line)["event"] for line in body.splitlines()] == [
-        "sshd_pam_authentication_error", "sshd_connection_closed_preauth", "untagged",
+    assert body.splitlines() == [
+        "Nov  9 01:09:02  host05 sshd[32061]: error: PAM: Authentication error for fixture-user",
+        "Nov  9 01:09:02  host05 sshd[32064]: Connection closed by authenticating user fixture-user"
+        " 192.0.2.99 port 42220 [preauth]",
+        "Nov  9 01:09:02  host05 sshd[32065]: unrecognized event token=<REDACTED>",
     ]
-    assert "fixture-user" not in body
-    assert "fixture-password" not in body
-    assert "192.0.2.99" not in body
 
 
 def test_log_refusal_and_filters_use_only_fixed_commands(public):
@@ -343,7 +342,7 @@ def test_log_refusal_and_filters_use_only_fixed_commands(public):
     answer = read(public, "log_history", parameters=WINDOW)
     assert answer["ok"] and answer["log_history"]["matched"] > 0
     assert public[1][-3:] == ["show version", UPTIME, LOG]
-    assert "Accepted keyboard-interactive" not in answer["untrusted_device_output"]
+    assert "Accepted keyboard-interactive" in answer["untrusted_device_output"]
     severity = read(public, "log_history", parameters={**WINDOW, "severity": "6"})
     assert severity["log_history"]["matched"] == 0 and not severity["complete"]
     assert severity["log_history"]["missing_severity"] > 0
@@ -375,7 +374,7 @@ def test_log_history_severity_and_port_require_both_selectors(public):
     ])
     result = read(public, "log_history", parameters={**WINDOW, "severity": "6", "interface": "ge-0/0/3"})
     assert result["log_history"]["matched"] == 1 and result["complete"]
-    assert json.loads(result["untrusted_device_output"])["interfaces"] == ["ge-0/0/3.0"]
+    assert result["untrusted_device_output"].splitlines() == [public[0][LOG].splitlines()[1]]
 
 
 def test_log_history_recognizes_forwarding_node_headers(public):
@@ -385,7 +384,7 @@ def test_log_history_recognizes_forwarding_node_headers(public):
     result = read(public, "log_history", parameters={"start": "2026-11-18T14:15:06", "end": "2026-11-18T14:16:00"})
     assert result["ok"] and result["log_history"]["unparsed_lines"] == 0
     assert result["log_history"]["matched"] == len(text.splitlines())
-    assert all(json.loads(line)["process"] == "fpc0" for line in result["untrusted_device_output"].splitlines())
+    assert result["untrusted_device_output"].splitlines() == text.splitlines()
 
 
 def test_short_snmp_reply_cannot_end_inside_a_counter(public):
@@ -405,9 +404,10 @@ def test_structured_log_uses_only_the_message_for_ssh_event_and_ports(public, sd
     public[0][LOG] = f"<38>1 2026-11-09T01:09:02Z host05 sshd 32064 - {sd} {ssh}\n"
     public[0][UPTIME] = (OLD / "uptime.txt").read_text().replace("01:06:21", "01:30:00")
     result = read(public, "log_history", parameters=WINDOW)
-    row = json.loads(result["untrusted_device_output"])
-    assert row["event"] == "sshd_authentication_accepted"
-    assert row["interfaces"] == []
+    assert result["untrusted_device_output"] == public[0][LOG]
+    if sd != "-":
+        filtered = read(public, "log_history", parameters={**WINDOW, "interface": "ge-0/0/3"})
+        assert filtered["log_history"]["matched"] == 0
 
 
 @pytest.mark.parametrize(("before", "after", "day"), [
@@ -426,7 +426,7 @@ def test_log_year_for_records_written_after_midnight(public, before, after, day)
         "2026-11-09 01:06:21", after + " 00:00:03" if LOG in public[1] else before + " 23:59:59")
     answer = read(public, "log_history", parameters={"start": before + "T23:59:59", "end": after + "T00:00:02"})
     assert answer["log_history"]["matched"] == 1
-    assert json.loads(answer["untrusted_device_output"])["time"] == after + "T00:00:01"
+    assert answer["untrusted_device_output"].splitlines() == [public[0][LOG].splitlines()[1]]
     assert not answer["complete"]
 
 
@@ -479,9 +479,7 @@ def test_log_history_recognizes_only_whole_syslog_repeat_message(public, suffix)
     if suffix:
         assert answer["untrusted_device_output"] == ""
     else:
-        row = json.loads(answer["untrusted_device_output"])
-        assert row["event"] == "syslog_message_repeated"
-        assert row["severity"] is None and row["interfaces"] == []
+        assert answer["untrusted_device_output"].splitlines() == [repeated]
 
 
 def test_junos_counter_transport_failure_withholds_unverified_counters(public):

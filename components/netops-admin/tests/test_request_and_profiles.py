@@ -267,7 +267,10 @@ def test_shipped_profiles_load():
     assert loaded[("fortiadc", "load-balance pool/pool_member")].versions == ("7.6.7 build0676",)
     assert loaded[("fortiadc", "load-balance pool/pool_member")].exact_versions
     assert loaded[("exos", "ports")].implicit_keys and loaded[("exos", "ports")].ops == ("update",)
-    assert loaded[("fortios", "firewall address")].versions == ("8.0.0 build0167", "7.6.8 build3744", "7.6.7 build3704", "8.0.2 build0251")
+    assert loaded[("fortios", "firewall address")].versions == (
+        "8.0.0 build0167", "7.6.8 build3744", "7.6.7 build3704", "8.0.2 build0251",
+        "7.6.9 build3752", "8.0.3 build0253",
+    )
     assert loaded[("fortios", "firewall policy")].versions == ("7.6.8 build3744", "8.0.2 build0251")
     assert loaded[("fortios", "firewall service custom")].versions == ("7.6.8 build3744", "8.0.2 build0251")
     assert not loaded[("fortios", "firewall service custom")].provisional
@@ -339,8 +342,8 @@ def test_every_shipped_profile_states_measured_explicitly():
     raw = {entry.name: json.loads(entry.read_text(encoding="utf-8"))
            for entry in directory.iterdir() if entry.name.endswith(".json")}
     assert all(isinstance(data.get("measured"), bool) for data in raw.values())
-    # 251 from 1.0.17: the six ZoneFlex and the eight Linux profiles were measured live
-    assert sum(data["measured"] for data in raw.values()) == 251
+    # 251 from 1.0.17, plus the measured FortiADC health-check profile.
+    assert sum(data["measured"] for data in raw.values()) == 252
     assert all(("measured_evidence" in data) == data["measured"] for data in raw.values())
     loaded = profiles.load_profiles()
     for (platform, table), profile in loaded.items():

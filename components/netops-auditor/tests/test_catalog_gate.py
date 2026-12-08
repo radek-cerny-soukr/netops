@@ -224,6 +224,46 @@ def test_real_address_outside_the_rule_fixtures_is_rejected(tmp_path):
         for detail in details
     ), details
 
+def test_version_strings_are_not_read_as_addresses(tmp_path):
+    root = _tree(tmp_path)
+    (root / "tests" / "fixtures" / "PROVENANCE.md").write_text(
+        _text(
+            (
+                "Each switch runs (33.7.1.6-patch1-32), the X440-G2 33.7.1.6-patch1-11.",
+                "Build 33.7.1.6.2 of the series and the image summit-33.7.1.6-b2.",
+            )
+        ),
+        encoding="utf-8",
+    )
+    result = _run(root)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _passed(result, "fixtures_synthetic"), result.stdout
+
+def test_real_address_beside_a_version_string_is_rejected(tmp_path):
+    root = _tree(tmp_path)
+    (root / "tests" / "fixtures" / "PROVENANCE.md").write_text(
+        _text(
+            (
+                "Firmware 33.7.1.6-patch1-32 was read from %s." % RFC1918_TEST_ADDRESS,
+                "The range %s - %s-" % (PUBLIC_DNS_SAMPLE, RFC1918_TEST_ADDRESS),
+            )
+        ),
+        encoding="utf-8",
+    )
+    result = _run(root)
+    _only_gate_failed(result, "fixtures_synthetic")
+    details = _details(result, "fixtures_synthetic")
+    assert any(
+        "tests/fixtures/PROVENANCE.md:1" in detail and RFC1918_TEST_ADDRESS in detail for detail in details
+    ), details
+    assert any(
+        "tests/fixtures/PROVENANCE.md:2" in detail and PUBLIC_DNS_SAMPLE in detail for detail in details
+    ), details
+    assert any(
+        "tests/fixtures/PROVENANCE.md:2" in detail and detail.endswith(RFC1918_TEST_ADDRESS) for detail in details
+    ), details
+    assert not any("33.7.1.6" in detail for detail in details), details
+
 def test_documentation_addresses_and_masks_pass(tmp_path):
     root = _tree(tmp_path)
     identifier = _rule_identifiers()[0]

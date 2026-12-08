@@ -4,12 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from conftest import _target
+from conftest import FORTIOS_STATUS, _target
 from netops_helper import engine, fortiswitch_ports as ports, port_vlan, tables
 from netops_helper.auth import PolicyScopeError
 
 REAL = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.2_build0251/captures_20261110'
 SERIAL = 'S000SSSS00000001'
+FSW_802 = Path(__file__).parent / 'fixtures/real/fortinet/fortiswitch_224e_8.0.2_build0107/port-stats-port3.out'
 
 
 def fixture(name):
@@ -96,3 +97,26 @@ def test_serial_port_enrolment_is_checked_before_any_device_read(monkeypatch, ta
         with pytest.raises((ValueError,PolicyScopeError)):
             engine.switch_read(auth, table, managed_switch=SERIAL, interface='port4')
     assert not calls
+
+
+@pytest.mark.parametrize('table', ['interface', 'interface_errors'])
+def test_fortiswitchos_8_0_hardware_port_header_reads_through_switch_read(monkeypatch, table):
+    # FortiSwitchOS 8.0.2 build0107 names the hardware port: `Port(port3, hwport 3) is HW Admin up, ...`.
+    auth = replace(_target('fortinet', ports.STATS),
+                   read_inventory={'managed_switches': (SERIAL,), 'managed_switch_ports': ('port3',)})
+    calls = []
+    def read(auth, profile, command):
+        calls.append(command)
+        return 0, FORTIOS_STATUS if command == 'get system status' else FSW_802.read_text()
+    monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
+    monkeypatch.setattr(engine, 'read_from_device', read)
+    result = engine.switch_read(auth, table, managed_switch=SERIAL, interface='port3')
+    assert calls[-1] == 'diagnose switch-controller switch-info port-stats ' + SERIAL + ' port3'
+    assert result['status'] == 'ok' and result['unparsed'] == [], result
+    assert len(result['records']) == 1
+    row = result['records'][0]
+    if table == 'interface':
+        assert (row['name'], row['admin_status'], row['oper_status'], row['speed']) == ('port3', 'up', 'up', '1000M')
+    else:
+        assert (row['port'], row['rx_octets'], row['tx_octets'], row['rx_errors'], row['discards_in']) == (
+            'port3', 123915792, 58049771, 0, 0)

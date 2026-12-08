@@ -53,9 +53,9 @@ class FullConfigurationRedaction(TestCase):
         self.assertIn('set ip 192.0.2.1 255.255.255.0', visible)
         self.assertIn('set allowaccess ping https ssh', visible)
         self.assertIn('set status up', visible)
-        self.assertIn('set unknown <UNVERIFIED:unclassified-field>', visible)
-        self.assertNotIn('PRIVATE-UNKNOWN', visible)
-        self.assertEqual((len(hidden), count), (0, 1))
+        # W6: a field outside the policy is published unless its name is a secret name of the policy.
+        self.assertIn('set unknown PRIVATE-UNKNOWN', visible)
+        self.assertEqual((len(hidden), count), (0, 0))
 
         fortios_policy = config_fortios.policy_for(('FortiGate-60F', '7.6.8', '3744'))
         port_raw = ('config switch-controller managed-switch\n edit "SYNTHETIC-SWITCH"\n'
@@ -89,7 +89,9 @@ class FullConfigurationRedaction(TestCase):
             for size in (1, 7, 65536):
                 with self.subTest(value=value[:12], chunk=size):
                     result, hidden, count = render(raw, selected, size, ('PRIVATE-FORBIDDEN',))
-                    self.assertEqual(text(result), 'config system global\n    set hostname <REDACTED:credential#1>\nend\n')
+                    # The ENC prefix of FortiOS ciphertext stays visible in front of the masked value.
+                    masked = ('ENC ' if value.startswith('ENC ') else '') + '<REDACTED:credential#1>'
+                    self.assertEqual(text(result), 'config system global\n    set hostname ' + masked + '\nend\n')
                     self.assertFalse(hidden.data)
                     self.assertEqual(count, 1)
 
@@ -149,8 +151,9 @@ class FullConfigurationRedaction(TestCase):
             self.assertIn('set status enable', text(out))
             self.assertNotIn('ADC #', text(out))
             self.assertEqual((len(hidden), count), (0, 0))
-        minimal, _, _ = c.redact('config system global\n set bad_field value\nend\n', (), 'all')
-        self.assertIn('set bad_field <REDACTED>', text(minimal))
+        # The former minimal profile is an alias of full: the default policy publishes the value.
+        default, _, _ = c.redact('config system global\n set bad_field value\nend\n', (), 'all')
+        self.assertIn('set bad_field value', text(default))
         with self.assertRaises(ValueError):
             policy(fields=[(('system global',), 'bad;field')])
 
@@ -162,9 +165,11 @@ class FullConfigurationRedaction(TestCase):
                'config other\n config inner\n set value PRIVATE-OPAQUE\nend\nend\n'
                'config inner\n set value PRIVATE-WRONG-CONTEXT\nend\n')
         out, hidden, count = render(raw, selected)
+        # W6: no section is opaque any more and a field outside its mapped context is published.
         self.assertIn('set value visible', text(out))
-        self.assertNotIn('PRIVATE-', text(out))
-        self.assertEqual((len(hidden), count), (0, 2))
+        self.assertIn('set value PRIVATE-OPAQUE', text(out))
+        self.assertIn('set value PRIVATE-WRONG-CONTEXT', text(out))
+        self.assertEqual((len(hidden), count), (0, 0))
 
     def test_header_and_vdom_admission_are_explicit(self):
         raw = '#config-version=PRIVATE-HEADER\nconfig system global\nend\n'
@@ -183,16 +188,18 @@ class FullConfigurationRedaction(TestCase):
         raw = ('config load-balance client-ssl-profile\n set local-cert "cert-production"\nend\n'
                'config other\n set local-cert "PRIVATE-UNLISTED"\nend\n')
         out, _, _ = render(raw, selected)
+        # A certificate reference is a name, in any context; key material is a secret field or a private key.
         self.assertIn('set local-cert cert-production', text(out))
-        self.assertNotIn('PRIVATE-UNLISTED', text(out))
+        self.assertIn('set local-cert PRIVATE-UNLISTED', text(out))
 
-    def test_legacy_redaction_remains_conservative_and_records_changes(self):
+    def test_former_minimal_redaction_is_the_full_profile(self):
+        # W6: the default (formerly minimal) capture publishes object names and addresses; nothing is hidden.
         raw = 'config system interface\n edit "PRIVATE-OBJECT"\n set ip 192.0.2.1 255.255.255.0\n set status up\nnext\nend\n'
         out, hidden, count = c.redact(raw, (), 'all')
-        self.assertNotIn('PRIVATE-OBJECT', text(out))
-        self.assertNotIn('192.0.2.1', text(out))
+        self.assertIn('edit PRIVATE-OBJECT', text(out))
+        self.assertIn('set ip 192.0.2.1 255.255.255.0', text(out))
         self.assertIn('set status up', text(out))
-        self.assertEqual((len(hidden), count), (2, 2))
+        self.assertEqual((len(hidden), count), (0, 0))
 
     def test_truncated_malformed_policy_and_multiline_object_never_leak(self):
         for raw in ('config system global\n set hostname "unfinished',

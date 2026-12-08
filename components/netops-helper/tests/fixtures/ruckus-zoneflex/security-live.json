@@ -1,0 +1,17 @@
+{
+  "firmware": "104.0.0.0.1347",
+  "model": "7055",
+  "shapes": {
+    "wep": {
+      "get encryption wlan1": "get encryption wlan1\n\nSSID             : ssid01\nNet Security     : WEP\nAuthentication   : Open\nCipher Algorithm : WEP\n\tKey 1:128-bit HEX   \"[REDACTED]\"\n\tdefault transmit key: 1\n\nOK\n\r\u001b[Jrkscli: "
+    },
+    "wpa2-eap": {
+      "get encryption wlan1": "get encryption wlan1\n\nSSID             : ssid01\nNet Security     : WPA\nProtocol Version : WPA2\nAuthentication   : 802.1X EAP (Radius)\nCipher Algorithm : AES-CCMP\n(Radius) NAS-ID  : ssid01\nAuth(P) IP       : 192.0.2.137\nAuth(P) Port     : 1812\nAuth(P) Secret   : [REDACTED]\nAcct(P) IP       : 192.0.2.137\nAcct(P) Port     : 1813\nAcct(P) Secret   : [REDACTED]\n\nOK\n\r\u001b[Jrkscli: ",
+      "get pmf wlan1": "get pmf wlan1\nPMF mode: 0\n\tAssociation Comeback Time: 1200 milliseconds\n\tSA Query maximum timeout: 1000 milliseconds\nOK\n\r\u001b[Jrkscli: "
+    },
+    "wpa2-psk": {
+      "get encryption wlan1": "get encryption wlan1\n\nSSID             : ssid01\nNet Security     : WPA\nProtocol Version : WPA2\nAuthentication   : Open\nCipher Algorithm : AES-CCMP\nWPA PassPhrase   : [REDACTED]\n\nOK\n\r\u001b[Jrkscli: ",
+      "get pmf wlan1": "get pmf wlan1\nPMF mode: 0\n\tAssociation Comeback Time: 1200 milliseconds\n\tSA Query maximum timeout: 1000 milliseconds\nOK\n\r\u001b[Jrkscli: "
+    }
+  }
+}

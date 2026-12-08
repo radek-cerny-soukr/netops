@@ -40,6 +40,7 @@ def fixture(name):
 class Wire:
     def __init__(self):
         self.commands = []
+        self.writes = []
         self.startup = fixture("startup-derived")
         self.running = fixture("running-changed-derived")
         self.armed = False
@@ -97,6 +98,7 @@ class Wire:
 
             def execute(self, command):
                 assert not check
+                wire.writes.append(command)
                 wire.commands.append((self.login, command))
                 if command == "reset -cancel":
                     assert wire.armed
@@ -111,6 +113,7 @@ class Wire:
             def arm_reset(self, minutes):
                 assert not check and not wire.armed and minutes == 1
                 wire.armed = True
+                wire.writes.append("reset -in 1")
                 wire.commands.append((self.login, "reset -in 1"))
                 return fabric_engine_ssh.Result(0, b"", "", "t0", "t1", prompt=PRIVILEGED)
 
@@ -127,6 +130,7 @@ class Wire:
 
             def run_config(self, command, *, confirmation):
                 assert not check and wire.armed
+                wire.writes.append(command)
                 wire.commands.append((self.login, command))
                 return wire.configure_profile(command)
 
@@ -405,6 +409,80 @@ def test_guarded_restore_verifies_running_and_leaves_save_separate(admin, monkey
     assert not wire.armed and wire.running != wire.startup
 
 
+def test_restore_requires_the_approved_hash_before_any_journal_or_write(admin, monkeypatch):
+    runtime, wire, source = admin
+    device = replace(runtime.config.devices["example"], confirm_margin_seconds=1)
+    runtime.config.devices["example"] = device
+    enrollment.run(runtime, device.name, None, fabric_engine=True)
+    wire.startup = wire.running
+    original = backup_fabric_engine.accept_configuration(fixture("running-derived"), "startup")
+    current = backup_fabric_engine.accept_configuration(wire.running, "running")
+    started = backup_fabric_engine.Snapshot(
+        "192.0.2.1:22", device.host_key_fingerprint, fe.identity(fixture("sys-info"), fixture("software-idle")),
+        "2026-12-02T00:00:00Z", (("primary", "config-file", "/intflash/config.cfg"),),
+        current, current, (), False,
+    )
+    saved = replace(started, startup=original)
+    observed = {"snapshot": started}
+    native = fabric_engine_restore.run
+    monkeypatch.setattr(fabric_engine_restore, "run", lambda *args, **kwargs: native(
+        *args, **kwargs, collect=lambda *_: observed["snapshot"], load=lambda *_: saved,
+        read_candidate=lambda *_: original,
+    ))
+    known = []
+    real_known = execute._known
+    monkeypatch.setattr(execute, "_known", lambda *args, **kwargs: known.append(args) or real_known(*args, **kwargs))
+    request = fabric_engine_restore_request(device.name, "/intflash/maintenance.cfg", "Restore the switch",
+                                            "Return the standalone VLAN", "restore-approval")
+    console = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    enrolled = len(runtime.store.records())
+
+    # None is the read-only preview: no write, no record and no journal lookup
+    preview = execute.fabric_engine_restore(runtime, device, source, request, console_verified_at=console)
+    assert preview["result"] == "ready" and preview["activation"] == "guarded-running"
+    approval = preview["plan_sha256"]
+    assert wire.writes == [] and known == [] and len(runtime.store.records()) == enrolled
+
+    # empty, non-string or malformed: refused before the journal and before the device is opened
+    commands = len(wire.commands)
+    for supplied in ("", 0, b"0" * 64, ["0" * 64], approval.upper(), approval[:-1], " " + approval):
+        with pytest.raises(Rejected) as refused:
+            execute.fabric_engine_restore(runtime, device, source, request, expected_plan=supplied,
+                                          console_verified_at=console)
+        assert refused.value.reason_codes == ["plan_changed"], supplied
+    assert known == [] and len(wire.commands) == commands
+
+    # a well-formed but different hash, or the approved hash after the switch changed: no write, no record
+    for supplied in ("0" * 64, approval):
+        if supplied == approval:
+            observed["snapshot"] = replace(started, choices=started.choices + (
+                ("primary", "backup-config-file", "/intflash/other.cfg"),))
+        with pytest.raises(Rejected) as refused:
+            execute.fabric_engine_restore(runtime, device, source, request, expected_plan=supplied,
+                                          console_verified_at=console)
+        assert refused.value.reason_codes == ["plan_changed"], supplied
+    assert wire.writes == [] and len(runtime.store.records()) == enrolled
+    assert ("example-writer", "vlan delete " + VLAN) not in wire.commands
+    assert runtime.store.operation_for_request(request.request_id) is None
+
+    # the approved hash of the unchanged switch writes; a repeat with another hash is refused without a write
+    observed["snapshot"] = started
+    finished = execute.fabric_engine_restore(runtime, device, source, request, expected_plan=approval,
+                                             console_verified_at=console)
+    assert finished["result"] == "confirmed", finished
+    assert wire.commands.count(("example-writer", "vlan delete " + VLAN)) == 1
+    writes = list(wire.writes)
+    for supplied in ("", "0" * 64):
+        with pytest.raises(Rejected) as refused:
+            execute.fabric_engine_restore(runtime, device, source, request, expected_plan=supplied,
+                                          console_verified_at=console)
+        assert refused.value.reason_codes == ["plan_changed"]
+    again = execute.fabric_engine_restore(runtime, device, source, request, expected_plan=approval,
+                                          console_verified_at=console)
+    assert again["change_id"] == finished["change_id"]
+    assert wire.writes == writes and wire.commands.count(("example-writer", "vlan delete " + VLAN)) == 1
+
+
 def test_restart_restore_requires_approval_and_recovers_without_replaying_boot(admin, monkeypatch, capsys):
     runtime, wire, source = admin
     device = runtime.config.devices["example"]
@@ -451,6 +529,8 @@ def test_restart_restore_requires_approval_and_recovers_without_replaying_boot(a
 
 @pytest.mark.parametrize("challenge", [
     b"Are you sure you want to perform a scheduled reset? (y/n) ?",
+    # Measured on a physical 5320-48T-8XE, 9.3.3.0: the question ends with a space.
+    b"Are you sure you want to perform a scheduled reset? (y/n) ? ",
     b"Are you sure you want to erase the startup file? (y/n) ?",
 ])
 def test_acli_adapter_answers_only_the_scheduled_reset_challenge(challenge):
@@ -493,6 +573,106 @@ def configure_vlan(wire, command):
         assert command == f"vlan delete {VLAN}"
         wire.running = baseline
     return fabric_engine_ssh.Result(0, b"", "", "t0", "t1", prompt=PRIVILEGED)
+
+
+@pytest.mark.parametrize("body_factory", [save_body, vlan_body])
+@pytest.mark.parametrize("supplied", [None, "", "0" * 64, "approved"], ids=["missing", "empty", "wrong", "approved"])
+def test_fabric_engine_apply_requires_approved_hash(admin, body_factory, supplied):
+    runtime, wire, _ = admin
+    if body_factory is vlan_body:
+        wire.running = fixture("running-derived")
+        wire.configure_profile = lambda command: configure_vlan(wire, command)
+    enrollment.run(runtime, "example", None, fabric_engine=True)
+    request = parse_request(json.dumps(body_factory()).encode())
+    plan = execute.preview(runtime, "example", request)
+    assert wire.writes == []
+    if supplied != "approved":
+        with pytest.raises(Rejected) as refused:
+            execute.apply(runtime, "example", request, expected_plan_sha256=supplied)
+        assert wire.writes == []
+        assert runtime.store.request(request.request_id) is None
+        assert refused.value.reason_codes == ["plan_changed"]
+        return
+    result = execute.apply(runtime, "example", request, expected_plan_sha256=plan["plan_sha256"])
+    assert result["result"] == "confirmed"
+    expected_writes = plan["plan"]["commands"]
+    if body_factory is vlan_body:
+        expected_writes = ["reset -in 1", *expected_writes, "reset -cancel"]
+    assert wire.writes == expected_writes
+
+
+def applied_vlan(runtime, wire):
+    wire.running = fixture("running-derived")
+    wire.configure_profile = lambda command: configure_vlan(wire, command)
+    enrollment.run(runtime, "example", None, fabric_engine=True)
+    request = parse_request(json.dumps(vlan_body()).encode())
+    plan = execute.preview(runtime, "example", request)
+    result = execute.apply(runtime, "example", request, expected_plan_sha256=plan["plan_sha256"])
+    return request, plan, result
+
+
+def test_fabric_engine_repeated_request_id_checks_the_recorded_hash(admin):
+    runtime, wire, _ = admin
+    request, plan, result = applied_vlan(runtime, wire)
+    assert result["result"] == "confirmed"
+    writes = list(wire.writes)
+    for supplied in (None, "", "0" * 64):
+        with pytest.raises(Rejected) as refused:
+            execute.apply(runtime, "example", request, expected_plan_sha256=supplied)
+        assert refused.value.reason_codes == ["plan_changed"]
+    again = execute.apply(runtime, "example", request, expected_plan_sha256=plan["plan_sha256"])
+    assert again["change_id"] == result["change_id"] and again["result"] == "confirmed"
+    # an older record without a plan is returned as it is, never a KeyError and never run again
+    record = runtime.store.operation(result["change_id"])
+    del record["plan"]
+    runtime.store.save(record)
+    legacy = execute.apply(runtime, "example", request, expected_plan_sha256=plan["plan_sha256"])
+    assert legacy["change_id"] == result["change_id"] and "plan" not in legacy
+    assert wire.writes == writes
+
+
+def test_fabric_engine_undo_requires_the_approved_undo_hash(admin):
+    runtime, wire, _ = admin
+    _, _, result = applied_vlan(runtime, wire)
+    assert result["result"] == "confirmed"
+    save = mcp_server.admin_preview(**save_body())
+    assert mcp_server.admin_apply(**save_body(), expected_plan_sha256=save["plan_sha256"])["result"] == "confirmed"
+    inverse = mcp_server.admin_undo_preview(result["change_id"], "Restore baseline")
+    assert inverse["result"] == "ready", inverse
+    writes = list(wire.writes)
+    for supplied in (None, "", "0" * 64):
+        with pytest.raises(Rejected) as refused:
+            execute.undo(runtime, result["change_id"], "Restore baseline", supplied)
+        assert refused.value.reason_codes == ["plan_changed"]
+        assert wire.writes == writes
+    assert [record["change_id"] for record in runtime.store.records() if record.get("undo_of")] == []
+    undone = mcp_server.admin_undo(result["change_id"], "Restore baseline", inverse["plan_sha256"])
+    assert undone["result"] == "confirmed", undone
+    assert wire.writes[len(writes):] == ["reset -in 1", *inverse["plan"]["commands"], "reset -cancel"]
+    assert wire.running == fixture("running-derived")
+    # the same undo again with another hash: the recorded undo plan refuses it without a write
+    writes = list(wire.writes)
+    with pytest.raises(Rejected) as refused:
+        execute.undo(runtime, result["change_id"], "Restore baseline", "0" * 64)
+    assert refused.value.reason_codes == ["plan_changed"]
+    assert wire.writes == writes
+
+
+def test_fabric_engine_recover_settles_without_running_the_plan(admin):
+    runtime, wire, _ = admin
+    wire.ambiguous_cancel = True
+    request, plan, result = applied_vlan(runtime, wire)
+    assert result["result"] == "unknown"
+    assert runtime.store.operation(result["change_id"])["status"] == "running"
+    writes = list(wire.writes)
+    assert writes.count(plan["plan"]["commands"][0]) == 1
+    wire.ambiguous_cancel = False
+    execute.recover(runtime, "example")
+    after = wire.writes[len(writes):]
+    assert not set(after) & set(plan["plan"]["commands"])
+    assert execute.apply(runtime, "example", request,
+                         expected_plan_sha256=plan["plan_sha256"])["change_id"] == result["change_id"]
+    assert wire.writes[len(writes):] == after
 
 
 @pytest.mark.parametrize("ambiguous_cancel", (False, True))

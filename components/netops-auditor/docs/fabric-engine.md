@@ -37,9 +37,27 @@ collection. The configured credential is the only one used.
 Identity, active software, role, security mode and session mode appear in
 the JSON collection metadata. A missing boot flag remains `unknown`.
 A confirmed Enhanced Secure Mode returns an unsupported configuration
-view. An account with a proven classic role can provide explicit evidence
-even if it cannot read the boot flag. In that case the collector leaves
-defaults unproven.
+view. A `ro` account cannot read `show boot config flags` (`% Invalid input`
+on 9.3.1.0 and 9.3.3.0). The collector then reads
+`show running-config verbose` once: the measured line
+`no boot config flags enhancedsecure-mode` proves classic mode, and the same
+read supplies the defaults. Any other form of that line leaves the security
+mode `unknown`, and the collector leaves defaults unproven. On a physical
+5320-48T-8XE with 9.3.3.0 the verbose output continues after a second
+`configure terminal` block, and on a physical 4220-12P-4X with 9.3.3.0 it has
+many lines outside the configuration grammar, so on both the parse is
+incomplete and the collection reports `defaults` as `truncated`. The default
+values measured in that verbose read on these builds (the same six as on the
+virtual 9.3.1.0 image) then apply from the built-in profile of the build.
+
+The optional synchronization check uses `show ntp`. On a physical
+5320-48T-8XE with 9.3.3.0, `ro` received `% Invalid input` for `show ntp`,
+while the `rwa` account read it. With a `ro` collection account the
+`ntp status` readback stays `command-rejected` and the synchronization rule
+remains unevaluated; the configured NTP rules still use the configuration.
+The 5320 and the 4220 have no `show virtual-ist` command, so their `vIST status`
+readback is `command-rejected`; on the 4220 `ntp status` is `command-rejected`
+for `ro` as on the 5320.
 
 For gateway delegation, use a dedicated read-only credential in the delegated
 profile and configure that Auditor instance with the `fabric-engine` catalog.

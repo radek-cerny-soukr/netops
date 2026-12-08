@@ -5,47 +5,14 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from types import MappingProxyType
 
-from . import l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_junos, l1_linux, l1_ruckus
+from . import l1_cli, l1_exos, l1_fabric_engine, l1_fortios, l1_fortiswitch, l1_junos, l1_linux, l1_ruckus
+# Re-exported: the section types live in section_types so that registered parsers can use them.
+from .section_types import (  # noqa: F401
+    HIDDEN, INCOMPLETE, NOT_SUPPORTED, REASONS, UNPROVEN, VISIBLE, SectionVisibility, SSHStep,
+)
 
-TAXONOMY = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "l3", "ports", "fabric"})
-VISIBLE = "visible"
-HIDDEN = "hidden"
-UNPROVEN = "unproven"
-INCOMPLETE = "incomplete"
-NOT_SUPPORTED = "not-supported"
-
-REASONS = {
-    VISIBLE: frozenset({"content", "verified-profile", "auxiliary-output"}),
-    HIDDEN: frozenset({"access-denied", "permission-denied"}),
-    UNPROVEN: frozenset({"visibility-unproven", "inheritance-unresolved", "admin-visibility-unproven"}),
-    INCOMPLETE: frozenset({"pager", "timeout", "output-limit", "truncated", "invalid-utf8", "admin-profile-mismatch",
-                           "authentication-failed", "transport-error", "command-rejected", "unrecognized-output"}),
-    NOT_SUPPORTED: frozenset({"command-unavailable", "platform-not-supported"}),
-}
-
-
-@dataclass(frozen=True)
-class SectionVisibility:
-    state: str
-    reason: str
-
-    def __post_init__(self):
-        if self.reason not in REASONS.get(self.state, ()):
-            raise ValueError("invalid section visibility or reason")
-
-
-@dataclass(frozen=True)
-class SSHStep:
-    command: str
-    field: str = ""
-    expect: str = ""
-    known: tuple = ()
-    remedy: str = ""
-    snapshot: bool = False
-    prompt: bool = False
-    section: str = ""
-    # A required first step whose answer must prove the device identity before any further command.
-    identity: bool = False
+TAXONOMY = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "l3", "ports", "fabric",
+                      "scope", "stp", "lldp", "nac", "dhcp", "poe"})
 
 
 @dataclass(frozen=True)
@@ -69,6 +36,9 @@ class AuditContext:
     snapshot: SnapshotMetadata | None = None
     live: bool = False
     management_policy: dict | None = None
+    # False for a caller that reads no audit intent (the Admin audit gate): checks the intent would
+    # request stay evaluated there instead of not-evaluated with policy-not-configured.
+    intent_read: bool = True
 
     def visibility(self, section):
         if self.snapshot is not None:
@@ -94,6 +64,8 @@ PLATFORMS = MappingProxyType({
                               ("fabric_engine", "voss")),
     "fortiadc": Platform(l1_fortios, "checks_fortiadc", ("ssh",), (), "fortiadc_audit"),
     "fortios": Platform(l1_fortios, "checks_fortios", ("file", "ssh", "fortios-rest"), (), "fortios_audit"),
+    # Read through the FortiLink controller (FortiGate) over SSH; `run` takes the controller configuration.
+    "fortiswitch": Platform(l1_fortiswitch, "checks_fortiswitch", ("ssh",), (), "fortiswitch_collect"),
     "juniper-junos": Platform(l1_junos, "checks_juniper_junos", ("file", "ssh"),
                              ("juniper_junos", "juniper_junos_els")),
     "linux": Platform(l1_linux, "checks_linux", ("file", "ssh"), ()),

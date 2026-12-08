@@ -8,8 +8,8 @@ three lines of ``show version``, each of which must occur exactly once: the soft
 Nexus Operating System (NX-OS) Software``, the release line (``NXOS: version`` or legacy ``system: version``)
 and the hardware line ``cisco <model> Chassis``; never from the image file name, serial numbers, package names
 or host names.  The running configuration goes through the indentation-based
-``config_indented.NxosStreamRedactor`` (verification: two-space indentation allowlist, every other line one
-``NXOS_MARKER``, the ``!Command: show running-config`` frame required).  NX-OS prints no ``end``, so
+``config_indented.NxosStreamRedactor`` (every line returned, the values of the secret classes masked; the
+``!Command: show running-config`` frame required).  NX-OS prints no ``end``, so
 completeness is never claimed.  A tested identity does not verify account rights, the full-config
 format or complete redaction.
 
@@ -23,7 +23,7 @@ import re
 from netops_core import tested
 from netops_core.nxos_config import IDENTITY_MAX_BYTES, firmware_record, line_count, version_identity
 
-from .config_indented import NXOS_MARKER, NxosStreamRedactor
+from .config_indented import NXOS_MARKER, REDACTION_VERSION, NxosStreamRedactor
 from . import config_cisco_projection
 from .configuration import ConfigurationRefusedError
 
@@ -37,10 +37,17 @@ IDENTITY_COMMANDS = ('show version',)
 TESTED = ('Nexus9000 C9300v', '9.3(12)')
 TESTED_NAME = 'Cisco NX-OS'
 
-POLICY_DESCRIPTOR = (PLATFORM, 'config_indented.NxosStreamRedactor', 'nxos-indent-allowlist-1', NXOS_MARKER,
-                     COMMAND, IDENTITY_COMMANDS, TESTED)
-PROFILE = PLATFORM + '-full-1:' + hashlib.sha256(
+POLICY_DESCRIPTOR = (PLATFORM, 'config_indented.NxosStreamRedactor', 'nxos-secret-classes-%d' % REDACTION_VERSION,
+                     NXOS_MARKER, COMMAND, IDENTITY_COMMANDS, TESTED)
+PROFILE = PLATFORM + '-full-%d:' % REDACTION_VERSION + hashlib.sha256(
     json.dumps(POLICY_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest()
+
+_PREVIOUS_DESCRIPTOR = (PLATFORM, 'config_indented.NxosStreamRedactor', 'nxos-indent-allowlist-1',
+                        '<UNVERIFIED:cisco-nxos-opaque-line>', COMMAND, IDENTITY_COMMANDS, TESTED)
+# Redaction version 1 (allowlist with opaque-line markers). Its saved snapshots, backups and baselines are
+# refused as redaction_version_changed: take a fresh capture or backup (docs/security/redaction-versions.md).
+PREVIOUS_PROFILES = (PLATFORM + '-full-1:' + hashlib.sha256(
+    json.dumps(_PREVIOUS_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest(),)
 
 VISIBILITY = ('account-rights-not-verified', 'formats-not-verified')
 

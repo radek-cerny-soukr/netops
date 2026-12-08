@@ -1,23 +1,26 @@
-"""Conservative ExtremeXOS ``show configuration`` stream consumer (verification-06).
+"""ExtremeXOS and Switch Engine ``show configuration`` stream consumer (secret classes, redaction version 2).
 
 This is a building block only.  It is not registered as a platform, stream or I/O path and it does
 not decide whether a capture is complete or whether the account could see everything; the engine
 integration that follows decides that from rc, raw identity and flags.
 
-Policy (explicit and conservative, not a claim of full EXOS knowledge):
+Policy (docs/security/secret-classes.md, the decision that no network fact is hidden):
 
-* Only a short list of VLAN, physical-port and service state sentences is verified as safe. A line is copied
-  unchanged (original ASCII text, original order, including trailing blanks) only when the whole
-  sentence matches one of those shapes; there is no prefix pass.
-* Empty lines are kept.  Every other line -- comments, unknown commands, credential statements,
-  quoted records that span lines, opaque multi-line blocks (PEM, UPM profiles), non-ASCII names --
-  is replaced by the constant ``MARKER``.  The marker, the summary, ``repr`` and errors never carry
-  an original word, name or value.  A masked line is an admitted unverified part, not a claim that
-  it held a password.
-* A verified sentence that contains a registered forbidden value is masked as well; the
-  ``ContentBuilder`` additionally refuses forbidden values and serialized secret markers.
-* An obvious CLI refusal, error or pager prompt withholds the whole output, as does a stream with
-  no verified sentence at all.
+* Every line is copied in its original order with its original text, including comments, banners,
+  descriptions, unknown commands, quoted records that span lines, UPM profiles and trailing blanks.
+* Only the value of a secret is replaced by ``MASK``: the dialect rules of
+  ``secret_syntax.exos`` (account passwords and hashes, SNMP communities and the snmpv3 community
+  index, SNMPv3 authentication and privacy keys, RADIUS/TACACS shared secrets, NTP, OSPF, VRRP, BGP
+  and MACsec keys, ``configure ssh2 key``, private key blocks, ``$5$``/``$6$`` and ``#$`` values) and
+  every known secret of the target (``forbidden``: inventory and vault).  The command, the user, the
+  key id, addresses, names and the rest of the line stay.
+* A non-ASCII character is written as its Python backslash escape (``\xe1``), so the stored text
+  stays ASCII for paging by byte offsets.
+* The ``ContentBuilder`` still refuses a known secret in the result (a value that collides with
+  the mask itself withholds the capture).
+* An obvious CLI refusal, error or pager prompt withholds the whole output, as does a stream that
+  ends inside a quoted value, a private key or a UPM profile, and a stream with no configuration
+  command at all.
 """
 
 import codecs
@@ -28,37 +31,25 @@ from .config_buffers import ContentBuilder, ContentLimitError, HiddenRecords
 from .config_limits import ConfigurationLimits
 from .configuration import (ConfigurationBudgetError, ConfigurationRedactionError,
                             ConfigurationRefusedError, _budget)
+from .secret_syntax import exos as exos_syntax
 
-MARKER = '<UNVERIFIED:exos-opaque-line>'
+MASK = exos_syntax.MASK
+# The redaction scheme of docs/security/redaction-versions.md this consumer writes (the profile names it).
+REDACTION_VERSION = 2
 
 _CONTROL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f  �]')
+
 _PAGER = re.compile(r'--\s*More\s*--|Press\s*<\s*SPACE\s*>\s*to\s+continue', re.I)
 _REFUSAL = re.compile(r'%%|(?:Error|ERROR)[ \t]*:|Permission denied\b')
 # The read-only account refusal of 'show configuration' (rc 254; live 178) is a device refusal as well, but only
 # as the exact whole answer with no other non-blank content: inside a quoted multi-line
-# value, a UPM/PEM block or after any configuration line it is configuration content (hidden like the rest).
+# value, a UPM/PEM block or after any configuration line it is configuration content.
 _READ_ONLY_REFUSAL = re.compile(r'This user does not have permissions for this command\.')
 _QUOTED_STOP = re.compile(r'[\\"]')
 _NEWLINE = re.compile('[\r\n]')
-_BLANK = re.compile(r'[ \t]*')
 _UPM_OPEN = re.compile(r'create[ \t]+upm[ \t]+profile(?:[ \t]|$)')
-
-_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_.:-]{0,63}')
-_NUMBER = re.compile(r'[1-9][0-9]{0,5}')
-_PORT = r'[1-9][0-9]{0,3}(?::[1-9][0-9]{0,3})?'
-_PORT_ITEM = _PORT + '(?:-' + _PORT + ')?'
-_PORTS = re.compile(_PORT_ITEM + '(?:,' + _PORT_ITEM + '){0,127}')
-_OCTET = r'(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
-_IPV4 = re.compile(_OCTET + r'(?:\.' + _OCTET + '){3}')
-_PREFIX = re.compile(r'(?:3[0-2]|[12]?[0-9])')
-_SPEEDS = frozenset(('10', '100', '1000', '2500', '5000', '10000', '25000', '40000', '50000',
-                     '100000', '400000'))
-_SERVICE_STATES = frozenset(('enable ssh2', 'disable ssh2', 'enable telnet', 'disable telnet'))
-
-_COMMENT, _UNSUPPORTED, _MULTILINE, _BLOCK, _RESERVED = (
-    'exos / comment', 'exos / unsupported-statement', 'exos / multiline-record',
-    'exos / opaque-block', 'exos / reserved-marker-collision')
-_FORMAT_LABELS = frozenset((_MULTILINE, _BLOCK))
+# A configuration command: the stream holds at least one, otherwise it is not a configuration.
+_COMMAND = re.compile(r'(?:configure|create|enable|disable|unconfigure|delete)[ \t]+\S')
 
 # One feed is decoded and split in internal slices of at most _SLICE_BYTES raw bytes (smaller when
 # the remaining memory budget is low).  Before a slice is touched, a conservative upper bound of its
@@ -68,83 +59,6 @@ _FORMAT_LABELS = frozenset((_MULTILINE, _BLOCK))
 _SLICE_BYTES = 4096
 _WORK_BASE = 512
 _WORK_PER_BYTE = 12
-
-
-def _name(token):
-    if len(token) > 2 and token[0] == token[-1] == '"':
-        token = token[1:-1]
-    return _NAME.fullmatch(token) is not None
-
-
-def _number(token, low, high):
-    return _NUMBER.fullmatch(token) is not None and low <= int(token) <= high
-
-
-def _ports(token):
-    return token == 'all' or _PORTS.fullmatch(token) is not None
-
-
-def _netmask(token):
-    if not _IPV4.fullmatch(token):
-        return False
-    value = int.from_bytes(bytes(int(part) for part in token.split('.')), 'big')
-    inverted = ~value & 0xffffffff
-    return inverted & (inverted + 1) == 0
-
-
-def _address(words):
-    if len(words) == 2:
-        return _IPV4.fullmatch(words[0]) is not None and _netmask(words[1])
-    if len(words) == 1 and words[0].count('/') == 1:
-        address, prefix = words[0].split('/')
-        return _IPV4.fullmatch(address) is not None and _PREFIX.fullmatch(prefix) is not None
-    return False
-
-
-def _port_options(words):
-    seen, index = set(), 0
-    while index < len(words):
-        if index + 1 >= len(words) or words[index] in seen:
-            return False
-        key, value = words[index], words[index + 1]
-        if not ((key == 'auto' and value in ('on', 'off')) or
-                (key == 'speed' and value in _SPEEDS) or
-                (key == 'duplex' and value in ('full', 'half')) or
-                (key == 'max-frame-size' and _number(value, 1500, 9216))):
-            return False
-        seen.add(key)
-        index += 2
-    return bool(seen)
-
-
-def verified_sentence(line):
-    """True only when the whole ASCII line matches a verified configuration statement."""
-    if not line.isascii() or _CONTROL.search(line) or line[:1] in (' ', '\t'):
-        return False
-    if line.rstrip(' \t') in _SERVICE_STATES:
-        return True
-    words = line.split()
-    if not words:
-        return False
-    if words[:2] == ['create', 'vlan']:
-        return ((len(words) == 3 and _name(words[2])) or
-                (len(words) == 5 and _name(words[2]) and words[3] == 'tag' and _number(words[4], 1, 4095)))
-    if words[:2] == ['configure', 'vlan'] and len(words) >= 5 and _name(words[2]):
-        rest = words[3:]
-        if rest[0] == 'tag':
-            return len(rest) == 2 and _number(rest[1], 1, 4095)
-        if rest[0] in ('add', 'delete') and len(rest) in (3, 4) and rest[1] == 'ports':
-            return _ports(rest[2]) and (len(rest) == 3 or rest[3] in ('tagged', 'untagged'))
-        if rest[0] == 'ipaddress':
-            return _address(rest[1:])
-        return False
-    if words[0] in ('enable', 'disable') and len(words) >= 2:
-        if words[1] == 'ipforwarding':
-            return len(words) == 2 or (len(words) == 4 and words[2] == 'vlan' and _name(words[3]))
-        return words[1] == 'ports' and len(words) == 3 and _ports(words[2])
-    if words[:2] == ['configure', 'ports'] and len(words) >= 5:
-        return _ports(words[2]) and _port_options(words[3:])
-    return False
 
 
 class StreamRedactor:
@@ -159,8 +73,11 @@ class StreamRedactor:
         forbidden = tuple(forbidden)
         if any(type(value) is not str for value in forbidden):
             raise ValueError('invalid forbidden configuration values')
-        self._secrets = tuple(value.encode('utf-8') for value in forbidden if value)
-        self._builder = ContentBuilder(self.limits.all_bytes, forbidden, serialized_markers=True)
+        self._secrets = tuple(value for value in forbidden if value)
+        # Serialized forms (-----BEGIN, $6$ ...) are no longer refused as such: a certificate or a public key is
+        # configuration; private keys and hashes are masked by the dialect rules before the builder sees them.
+        self._builder = ContentBuilder(self.limits.all_bytes, forbidden, serialized_markers=False)
+        self._masker = exos_syntax.Masker(MASK)
         self._decoder = codecs.getincrementaldecoder('utf-8')('strict')
         self._state = 'open'
         self._raw_bytes = 0
@@ -174,18 +91,18 @@ class StreamRedactor:
         self._preamble = True     # no non-blank line seen yet (no record, value or block open)
         self._read_only_refusal = False
         self._verified = self._lines = 0
-        self.credential_count = self.unverified_count = self.unsupported_format_count = 0
-        self._labels = []
+        self.credential_count = 0
 
     def __repr__(self):
         return '<exos configuration stream state=%s lines=%d masked=%d>' % (
-            self._state, self._lines, self.credential_count + self.unverified_count)
+            self._state, self._lines, self.credential_count)
 
     def summary(self):
+        # Same keys as the other consumers; no line is hidden, so nothing is unverified.
         return {'credential_redactions': self.credential_count,
-                'unverified_count': self.unverified_count,
-                'unsupported_format_count': self.unsupported_format_count,
-                'unverified_fields': list(self._labels),
+                'unverified_count': 0,
+                'unsupported_format_count': 0,
+                'unverified_fields': [],
                 'unverified_truncated': False}
 
     def close(self):
@@ -200,6 +117,7 @@ class StreamRedactor:
         self._work = 0
         self._secrets = ()
         self._block = None
+        self._masker = exos_syntax.Masker(MASK)
 
     def _failure(self, reason):
         line = self._line_number if reason == 'stream-incomplete' else self._error_line
@@ -317,10 +235,10 @@ class StreamRedactor:
             self._preamble = False
         if _REFUSAL.match(stripped):
             raise ConfigurationRefusedError()
-        if self._block is not None:
+        if self._block is not None or self._masker.open:
             self._block_line(line, stripped)
         elif not self._pending and stripped.startswith('#'):
-            self._mask(1, _COMMENT)
+            self._copy(line)
         else:
             self._logical(line)
         self._lines += 1
@@ -328,14 +246,10 @@ class StreamRedactor:
             _budget(self._memory())
 
     def _block_line(self, line, stripped):
-        if self._block == 'pem' and '-----END' in line:
+        """A line of a private key (masked by the dialect) or of a UPM profile (a script, copied)."""
+        if not self._masker.open and self._block == 'upm' and stripped == '.':
             self._block = None
-        elif self._block == 'upm' and stripped == '.':
-            self._block = None
-        if not stripped:
-            self._emit(line + '\n')
-        else:
-            self._mask(1, _BLOCK)
+        self._copy(line)
 
     def _logical(self, line):
         size = len(line.encode('utf-8')) + 1
@@ -348,13 +262,14 @@ class StreamRedactor:
         self._in_quote = self._quote_state(line, self._in_quote)
         if self._in_quote:
             return
-        lines = list(self._pending)
+        record = '\n'.join(self._pending)
         self._pending.clear()
         self._pending_bytes = self._pending_memory = 0
-        if len(lines) > 1:
-            self._mask(len(lines), _MULTILINE)
-        else:
-            self._record(lines[0])
+        if _UPM_OPEN.match(record):
+            self._block = 'upm'
+        if _COMMAND.match(record):
+            self._verified += 1
+        self._copy(record)
 
     @staticmethod
     def _quote_state(line, in_quote):
@@ -380,36 +295,14 @@ class StreamRedactor:
                 in_quote = True
                 position += 1
 
-    def _record(self, line):
-        if _BLANK.fullmatch(line):
-            self._emit(line + '\n')
-        elif verified_sentence(line):
-            data = line.encode('ascii')
-            if any(secret in data for secret in self._secrets):
-                self.credential_count += 1
-                self._emit(MARKER + '\n')
-            elif any(marker in data + b'\n' for marker in self._builder.forbidden):
-                self._mask(1, _RESERVED)
-            else:
-                self._emit(line + '\n')
-                self._verified += 1
-        elif '-----BEGIN' in line and '-----END' not in line:
-            self._block = 'pem'
-            self._mask(1, _BLOCK)
-        elif _UPM_OPEN.match(line):
-            self._block = 'upm'
-            self._mask(1, _BLOCK)
-        else:
-            self._mask(1, _UNSUPPORTED)
-
-    def _mask(self, lines, label):
-        self.unverified_count += lines
-        if label in _FORMAT_LABELS:
-            self.unsupported_format_count += lines
-        if label not in self._labels:
-            self._labels.append(label)
-        for _ in range(lines):
-            self._emit(MARKER + '\n')
+    def _copy(self, text):
+        """One line or logical record: the dialect masks secret values, then the known secrets of the target are
+        masked; a non-ASCII character becomes its backslash escape."""
+        before = self._masker.count
+        text = self._masker.line(text)
+        text, known = exos_syntax.mask_values(text, self._secrets, MASK)
+        self.credential_count += self._masker.count - before + known
+        self._emit(text.encode('ascii', 'backslashreplace') + b'\n')
 
     def _emit(self, text):
         self._builder.add(text)
@@ -429,12 +322,12 @@ class StreamRedactor:
             self._line()
         if self._read_only_refusal:
             raise ConfigurationRefusedError()
-        if self._pending or self._in_quote or self._block is not None:
+        if self._pending or self._in_quote or self._block is not None or self._masker.open:
             raise self._failure('stream-incomplete')
         if not self._verified:
-            raise ValueError('no verified configuration sentence')
+            raise ValueError('no configuration command')
         _budget(self._memory())
-        count = self.credential_count + self.unverified_count
+        count = self.credential_count
         content = self._builder.finish()
         self._state = 'finished'
         return content, HiddenRecords(), count

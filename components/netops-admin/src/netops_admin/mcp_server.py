@@ -8,6 +8,7 @@ import threading
 from hmac import compare_digest, digest
 from inspect import signature
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 try:
@@ -159,6 +160,28 @@ def _release_operation():
         _ACTIVE.release()
 
 
+def _firmware_support(plan, record):
+    """firmware_support of the plan; on ExtremeXOS with the model that this result read from show switch, as the
+    preview reply has it (the plan and its digest stay without a model), or else the model the operation kept in its
+    record (device_model: admin_status in a later call)."""
+    if plan.get("platform") != "exos" or not record.get("device"):
+        return plan.get("firmware_support")
+    support = execute._support_model(plan, SimpleNamespace(name=record["device"]))
+    if isinstance(support, dict) and support.get("model") is None and isinstance(record.get("device_model"), str):
+        return dict(support, model=record["device_model"])
+    return support
+
+
+def _configuration_saved(record, steps) -> bool:
+    """ExtremeXOS: whether this operation wrote the running configuration to the selected startup file. Admin keeps
+    the outcome of its save as the step configuration_saved; running_configuration_only, persist_failed or a change
+    that never reached the save leave the startup file as it was. The explicit startup-config save saved it when its
+    write was accepted and read back."""
+    if record.get("kind") == execute.exos_save.KIND:
+        return "change_applied" in steps and "postcheck_passed" in steps
+    return "configuration_saved" in steps
+
+
 def summary(record) -> dict[str, Any]:
     plan = record.get("plan") or {}
     differences = list(record.get("differences") or [])
@@ -179,7 +202,7 @@ def summary(record) -> dict[str, Any]:
         "key": plan.get("key"),
         "commands": (sum(len(peer["commands"]) for peer in plan["peers"])
                      if record.get("kind") == execute.FABRIC_ENGINE_PAIR_KIND else len(plan.get("commands") or [])),
-        "firmware_support": plan.get("firmware_support"),
+        "firmware_support": _firmware_support(plan, record),
         "status": record.get("status"),
         "result": record.get("result"),
         "reason": record.get("reason"),
@@ -214,6 +237,7 @@ def summary(record) -> dict[str, Any]:
         **({"return_mechanism": "undo", "readback": record.get("readback")}
            if plan.get("platform") == "fortios" and plan.get("table") == fortios_scoped_actions.QUARANTINE else {}),
         "steps": steps,
+        **({"configuration_saved": _configuration_saved(record, steps)} if plan.get("platform") == "exos" else {}),
         "foreign_sessions": record.get("foreign_sessions"),
         "notification": record.get("notification"),
         "audit_delivery": record.get("audit_delivery"),

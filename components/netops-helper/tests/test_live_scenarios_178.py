@@ -206,25 +206,38 @@ def test_fortios_compare_is_a_line_diff(monkeypatch):
 
 # ---------------------------------------------------- 1. line diff, public path with the 178 captures
 
+# Redaction version 2 returns every line: the device's own change comments (IOS ``! Last configuration change``,
+# NX-OS ``!Running configuration last done``/``!Time:``) are part of the comparison.
+IOS_LAST = '! Last configuration change at %s UTC Sat Nov 14 2026 by user02'
+XE_LAST = '! Last configuration change at %s CET Sat Nov 14 2026 by user02'
+XE_FIRST = '! Last configuration change at 16:38:46 CET Mon Nov 9 2026'
+NX_DONE, NX_TIME = '!Running configuration last done at: %s 2026', '!Time: Sat Nov 14 %s 2026'
 LIVE_DIFFS = {
     'cisco_ios': {
         ('base', 'changed'): ['-', '-Current configuration : 3803 bytes', '+Current configuration : 3827 bytes',
-                              '+ description netops-178'],
+                              '-' + IOS_LAST % '15:55:02', '+' + IOS_LAST % '15:56:30', '+ description netops-178'],
         ('changed', 'reverted'): ['-Current configuration : 3827 bytes', '+Current configuration : 3803 bytes',
-                                  '- description netops-178'],
-        ('base', 'reverted'): ['-'],   # the exec channel printed three, then two leading empty lines
+                                  '-' + IOS_LAST % '15:56:30', '+' + IOS_LAST % '15:57:06', '- description netops-178'],
+        # the exec channel printed three, then two leading empty lines
+        ('base', 'reverted'): ['-', '-' + IOS_LAST % '15:55:02', '+' + IOS_LAST % '15:57:06'],
     },
     'cisco_xe': {
         ('base', 'changed'): ['-', '-Current configuration : 4822 bytes', '+Current configuration : 4863 bytes',
-                              '+ description netops-178'],
+                              '-' + XE_FIRST, '+' + XE_LAST % '19:23:09', '+ description netops-178'],
         ('changed', 'reverted'): ['-Current configuration : 4863 bytes', '+Current configuration : 4839 bytes',
-                                  '- description netops-178'],
-        ('base', 'reverted'): ['-', '-Current configuration : 4822 bytes', '+Current configuration : 4839 bytes'],
+                                  '-' + XE_LAST % '19:23:09', '+' + XE_LAST % '19:23:42', '- description netops-178'],
+        ('base', 'reverted'): ['-', '-Current configuration : 4822 bytes', '+Current configuration : 4839 bytes',
+                               '-' + XE_FIRST, '+' + XE_LAST % '19:23:42'],
     },
     'cisco_nxos': {
-        ('base', 'changed'): ['+  description netops-178'],
-        ('changed', 'reverted'): ['-  description netops-178'],
-        ('base', 'reverted'): None,     # only hidden header lines (!Running configuration..., !Time:) changed
+        ('base', 'changed'): ['-' + NX_DONE % 'Wed Nov 11 17:50:33', '-' + NX_TIME % '18:01:27',
+                              '+' + NX_DONE % 'Sat Nov 14 18:01:46', '+' + NX_TIME % '18:02:00',
+                              '+  description netops-178'],
+        ('changed', 'reverted'): ['-' + NX_DONE % 'Sat Nov 14 18:01:46', '-' + NX_TIME % '18:02:00',
+                                  '+' + NX_DONE % 'Sat Nov 14 18:02:22', '+' + NX_TIME % '18:02:36',
+                                  '-  description netops-178'],
+        ('base', 'reverted'): ['-' + NX_DONE % 'Wed Nov 11 17:50:33', '-' + NX_TIME % '18:01:27',
+                               '+' + NX_DONE % 'Sat Nov 14 18:02:22', '+' + NX_TIME % '18:02:36'],
     },
 }
 
@@ -240,7 +253,7 @@ def test_live_178_change_and_revert_show_only_the_change(env):
         data = result['structuredContent']
         assert data['hidden_lines_compared'] is False and data['secrets_changed'] == []
         family._assert_clean(result, env['spec']['b_secret'])
-    # Same counts of hidden lines in all three captures (only visible lines changed), no device contact.
+    # No hidden lines in any of the three captures, no device contact.
     assert len({capture['unverified_count'] for capture in captures.values()}) == 1
     assert env['wire'].calls == ssh
 
@@ -357,11 +370,11 @@ def test_ios_autocommand_refusal_is_device_refused(env):
 
 @pytest.mark.parametrize('env', ['cisco_ios'], indirect=True)
 def test_autocommand_line_inside_a_configuration_is_not_a_refusal(env):
-    # Only the answer before any configuration line is the refusal; inside the body the line is just hidden.
+    # Only the answer before any configuration line is the refusal; inside the body the line is returned.
     spec = env['spec']
     config = family._edit(spec['config'], 'hostname lab-r1', 'hostname lab-r1\nLine has invalid autocommand "x"')
     data = family._ok(_read_with(env, config))
-    assert 'Line has invalid autocommand' not in data['untrusted_device_output']
+    assert 'hostname lab-r1\nLine has invalid autocommand "x"\n' in data['untrusted_device_output']
 
 
 def _read_with(env, config):

@@ -1,0 +1,4 @@
+diagnose switch-controller switch-info status S000SS SS00000003
+Unknown action 0
+
+SSS00SSS00000001(Primary) $ 

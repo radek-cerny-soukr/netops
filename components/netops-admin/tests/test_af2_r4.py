@@ -142,7 +142,7 @@ def test_r4_2_the_service_scope_refusal_names_only_attributes_and_comes_before_a
     refusal = _server_plan("        set ddns-key ENC CANARY_42\n", {"status": "disable", "ddns-key": "ENC CANARY_43"})
     assert refusal.reason_codes == ["fortios_redacted_in_plan"]
     # a secret of the target outside the excluded names keeps the code of rule 7 too
-    refusal = _server_plan('        set comments "token CANARY_44"\n', {"status": "disable"})
+    refusal = _server_plan('        set comments "token=CANARY_44"\n', {"status": "disable"})
     assert refusal.reason_codes == ["fortios_redacted_in_plan"]
 
 
@@ -163,7 +163,7 @@ def test_r4_3_l3_a_nested_target_named_by_interface_and_mac_is_checked_before_an
         engine.build_plan("fortios", (HEADER + SERVER_TEXT % (RESERVATION % "printer")).encode(), request)
     assert caught.value.reason_codes == [fortios.NO_REST_INVERSE]
     with pytest.raises(Rejected) as caught:
-        engine.build_plan("fortios", (HEADER + SERVER_TEXT % (RESERVATION % "token CANARY_42")).encode(), request)
+        engine.build_plan("fortios", (HEADER + SERVER_TEXT % (RESERVATION % "token=CANARY_42")).encode(), request)
     assert caught.value.reason_codes == ["fortios_redacted_in_plan"] and not _canaries(str(caught.value))
 
 
@@ -198,7 +198,7 @@ def test_r4_3_l3_a_target_in_another_vdom_is_refused_with_the_snapshot_before_ru
     assert not _canaries(str(caught.value) + repr(caught.value.reasons))
 
 
-BARE = CLEAN + "password CANARY_42\n"
+BARE = CLEAN + "ENC CANARY_42\n"
 
 
 def test_r4_3_n1_a_bare_secret_after_the_last_end_refuses_the_schema_snapshot_and_observation(monkeypatch):
@@ -210,9 +210,9 @@ def test_r4_3_n1_a_bare_secret_after_the_last_end_refuses_the_schema_snapshot_an
         _n1_access(monkeypatch, BARE)._observe(OBSERVED)
     with pytest.raises(fortios_redact.SecretUnredacted):
         _n1_access(monkeypatch, BARE).query("show")
-    # a line without any marker becomes the fixed device message and is cut off with the rest outside the block
-    unmarked = CLEAN + "CANARY_42\n"
-    assert not _canaries(_n1_access(monkeypatch, unmarked)._snapshot(False))
+    # An ordinary reply is outside the composed configuration.
+    unmarked = CLEAN + "Command fail: peer 192.0.2.42\n"
+    assert _n1_access(monkeypatch, unmarked).query("show") == CLEAN
     assert _n1_access(monkeypatch, unmarked)._observe(OBSERVED) == {"objects": []}
 
 
@@ -244,6 +244,9 @@ def test_r4_4_only_the_measured_vap_ciphertext_stays_out_of_the_secret_digest():
     measured = fortios_redact.firmware_identity("FortiGate-60F", "7.6.8", "3744")
     other = fortios_redact.firmware_identity("FortiGate-60F", "8.0.2", "0251")
     assert _digest(one, firmware=measured) == _digest(two, firmware=measured)
+    # the successor build of the same 60F (7.6.9 build3752) was measured volatile too (2026-12-05)
+    successor = fortios_redact.firmware_identity("FortiGate-60F", "7.6.9", "3752")
+    assert _digest(one, firmware=successor) == _digest(two, firmware=successor)
     assert _digest(one, firmware=other) != _digest(two, firmware=other)
     # the comparison after a write keeps the firmware of the read
     guard = ('config system automation-action\n    edit "netops-sg-0123456789ab-a"\n'

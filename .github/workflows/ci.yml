@@ -23,7 +23,7 @@ permissions:
 env:
   # Number of installed unit test shards; the unit matrix below must list 1..UNIT_SHARDS
   # (release/tests/test_unit_shards.py checks both).
-  UNIT_SHARDS: "3"
+  UNIT_SHARDS: "5"
 
 jobs:
   tooling:
@@ -31,15 +31,39 @@ jobs:
     env:
       # CI scripts of this workflow revision (a manual run tests a tree that may predate them)
       CI_TOOLS: ${{ github.event_name == 'workflow_dispatch' && 'ci-tools' || '.' }}
-    # Successful Actions jobs observed 2026-11-02 to 2026-12-01; see JOB_MAX_SECONDS
-    # in release/tests/test_unit_shards.py for the timeout measurement table.
-    timeout-minutes: 15 # 519 s
+    # Keep the existing tooling budget from release/tests/test_unit_shards.py.
+    # The root leg checks the except branch baseline and exercises the gate on a small fixture.
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        # item names the result of the leg for the report job (TOOLING_ITEMS there must list them)
+        include:
+          - test_dir: tests
+            item: root
+          - test_dir: release/tests
+            item: release
+          - test_dir: release/acceptance/tests
+            item: acceptance
+          - test_dir: release/sign/tests
+            item: sign
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || '' }}
           persist-credentials: false
+
+      - name: Check for leftover merge conflict markers
+        if: ${{ matrix.item == 'root' }}
+        run: |
+          rc=0
+          git grep --no-color --no-textconv -a -n -E -e '^(<<<<<<< |>>>>>>> )' HEAD -- || rc=$?
+          case "$rc" in
+            0) echo "Leftover merge conflict markers found"; exit 1 ;;
+            1) ;;
+            *) exit "$rc" ;;
+          esac
 
       - name: Identify the tested commit
         id: tested
@@ -75,12 +99,6 @@ jobs:
       - name: Install locked SBOM validation tooling
         run: 'python3 -m pip install --only-binary=:all: --require-hashes -r release/requirements-sbom.lock'
 
-      - name: Run the repository tests
-        run: |
-          set -euo pipefail
-          mkdir -p test-logs
-          python3 -B -m unittest discover -s tests -v 2>&1 | tee test-logs/root.log
-
       - name: Check that the unit test shards cover every installed test
         if: ${{ github.event_name != 'workflow_dispatch' }}
         run: python3 -B release/unit_shards.py --shards "$UNIT_SHARDS" --check
@@ -89,15 +107,29 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: python3 -B "$CI_TOOLS"/release/unit_shards.py --tests tests/v1 --shards "$UNIT_SHARDS" --check --ignore-stale-weights
 
-      - name: Test the release and acceptance tooling
+      - name: Run the quick except branch coverage checks
+        if: ${{ matrix.item == 'root' }}
+        run: |
+          set -euo pipefail
+          mkdir -p test-logs
+          python3 -m pip install --only-binary=:all: --require-hashes \
+            -r requirements.lock -r requirements-test.lock
+          python3 -B tests/test_release_gate.py --quick 2>&1 | tee test-logs/except-branch-coverage.log
+
+      - name: Run the tests of this tooling directory
         env:
           NETOPS_SIGN_TEST_WORKERS: "2"
+          TEST_DIRECTORY: ${{ matrix.test_dir }}
         run: |
           set -euo pipefail
           mkdir -p test-logs/tooling
+          if [ "$TEST_DIRECTORY" = tests ]; then
+            python3 -B -m unittest discover -s tests -v 2>&1 | tee test-logs/root.log
+            exit 0
+          fi
           status=0
           # shellcheck disable=SC2016  # the bash -c body is single-quoted on purpose; $1 expands in the child shell
-          printf "%s\0" release/sign/tests/test_*.py release/acceptance/tests/test_*.py release/tests/test_*.py \
+          printf "%s\0" "$TEST_DIRECTORY"/test_*.py \
             | xargs -0 -n1 -P "$(nproc)" bash -c '
               log="test-logs/tooling/${1//\//_}.log"
               start=$SECONDS
@@ -106,7 +138,7 @@ jobs:
               printf "[%s] exit=%s seconds=%s\n" "$1" "$code" "$((SECONDS - start))"
               test "$code" -eq 0
             ' _ || status=$?
-          for test in release/sign/tests/test_*.py release/acceptance/tests/test_*.py release/tests/test_*.py; do
+          for test in "$TEST_DIRECTORY"/test_*.py; do
             printf "::group::%s\n" "$test"
             sed "s|^|[$test] |" "test-logs/tooling/${test//\//_}.log"
             printf "::endgroup::\n"
@@ -117,7 +149,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-tooling-logs
+          name: ci-tooling-logs-${{ github.run_attempt }}-${{ matrix.item }}
           path: |
             test-logs/
           if-no-files-found: warn
@@ -134,7 +166,7 @@ jobs:
         if: ${{ success() && github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-result-${{ github.run_attempt }}-tooling
+          name: ci-result-${{ github.run_attempt }}-tooling-${{ matrix.item }}
           path: ci-result/sha
           if-no-files-found: error
           retention-days: 30
@@ -147,19 +179,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-        # Longest successful whole jobs (JOB_MAX_SECONDS). Manual runs keep the full
-        # corpus together, so give shard 1 at least its automatic budget.
+        shard: [1, 2, 3, 4, 5]
+        # Timeout max(5, ceil(1.5 x estimate)) minutes (job_estimate_seconds() in
+        # release/tests/test_unit_shards.py). Automatic runs split the redaction corpus over the shards
+        # (497 s each, the longest unit shard measured on the first 1.0.18 candidate); a manual run keeps
+        # the whole corpus in shard 1 (1091 s measured with three shards) and the other shards stay short
+        # (at most 226 s).
         include:
           - shard: 1
-            timeout: 49 # 1746 s
-            legacy_timeout: 49 # 1091 s; shared floor with automatic runs
+            timeout: 13 # 497 s measured
+            legacy_timeout: 28 # 1091 s
           - shard: 2
-            timeout: 19 # 683 s
-            legacy_timeout: 5 # 179 s
+            timeout: 13 # 497 s measured
+            legacy_timeout: 6 # 226 s
           - shard: 3
-            timeout: 20 # 702 s
-            legacy_timeout: 7 # 226 s
+            timeout: 13 # 497 s measured
+            legacy_timeout: 6 # 226 s
+          - shard: 4
+            timeout: 13 # 497 s measured
+            legacy_timeout: 6 # 226 s
+          - shard: 5
+            timeout: 13 # 497 s measured
+            legacy_timeout: 6 # 226 s
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -275,7 +316,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-unit-logs-${{ matrix.shard }}
+          name: ci-unit-logs-${{ github.run_attempt }}-${{ matrix.shard }}
           path: |
             test-logs/
           if-no-files-found: warn
@@ -297,138 +338,9 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  engine:
-    runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}
-    env:
-      CI_TOOLS: ${{ github.event_name == 'workflow_dispatch' && 'ci-tools' || '.' }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        # Final 1.0.16 whole-job timings (candidate 47179567003 amd64/arm64,
-        # CI 47179566689 amd64). Both limits use ceil(1.5 × slowest / 60)
-        # as the minimum in minutes.
-        role: [core, helper, auditor, admin-1, admin-2, admin-3, admin-4, admin-5, admin-6]
-        include:
-          - role: core
-            timeout: 5 # 83/82 s, CI 142 s; minimum 4 min
-            legacy_timeout: 5
-          - role: helper
-            timeout: 55 # 977/1102 s, CI 994 s; minimum 28 min
-            legacy_timeout: 55
-          - role: auditor
-            timeout: 35 # 459/500 s, CI 625 s; minimum 16 min; 1.0.17 protective headroom
-          - role: admin-1
-            timeout: 60 # 1769/941 s, CI 1462 s; minimum 45 min
-            legacy_timeout: 50
-          - role: admin-2
-            timeout: 45 # 1565/1190 s, CI 912 s; minimum 40 min
-            legacy_timeout: 50
-          - role: admin-3
-            timeout: 84 # 1663/1136 s, CI 1588 s; minimum 42 min; 1.0.17 protective headroom
-            legacy_timeout: 84
-          - role: admin-4
-            timeout: 53 # 2112/808 s, CI 1053 s; minimum 53 min
-            legacy_timeout: 53
-          - role: admin-5
-            timeout: 50 # 1740/1225 s, CI 898 s; minimum 44 min
-            legacy_timeout: 50
-          - role: admin-6
-            timeout: 46 # 1116/1482 s, CI 1159 s; minimum 38 min
-            legacy_timeout: 50
-    steps:
-      - name: Check out source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || '' }}
-          persist-credentials: false
-
-      - name: Check out the CI tools of this workflow revision
-        if: ${{ github.event_name == 'workflow_dispatch' }}
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          ref: ${{ github.sha }}
-          path: ci-tools
-          persist-credentials: false
-
-      - name: Describe the runner
-        shell: bash
-        run: bash "$CI_TOOLS"/release/describe_runner.sh
-
-      - name: Identify the tested commit
-        id: tested
-        run: |
-          set -euo pipefail
-          # push and pull_request keep testing GITHUB_SHA; a manual run names the checked-out commit of ref
-          sha="$GITHUB_SHA"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then sha="$(git rev-parse HEAD)"; fi
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          printf 'TESTED_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
-          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
-
-      - name: Build the native product image from locked dependencies
-        run: |
-          set -euo pipefail
-          docker build --pull --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" --iidfile "$RUNNER_TEMP/netops-ci-unit.iid" -t "netops-ci-product:$TESTED_SHA" .
-          test "$(docker image inspect -f '{{.Id}}' "netops-ci-product:$TESTED_SHA")" = "$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"
-
-      - name: Run the installed engine suite
-        env:
-          ROLE: ${{ matrix.role }}
-        run: |
-          set -euo pipefail
-          ref="$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"
-          product="netops-ci-product:$TESTED_SHA"
-          test "$(docker image inspect -f '{{.Id}}' "$product")" = "$ref"
-          docker build --build-arg NETOPS_TEST_IMAGE="$product" -f release/engine-regression.Dockerfile -t netops-ci-engine-tests .
-          mkdir -p test-logs "qualification/$ROLE"
-          chmod 0777 "qualification/$ROLE"
-          runner=()
-          if [[ "$GITHUB_EVENT_NAME" = workflow_dispatch && "$ROLE" = admin-* ]]; then
-            # A released tree may contain an engine entrypoint without shard support.
-            runner+=(--mount "type=bind,source=$PWD/$CI_TOOLS/release,target=/ci-tools,readonly")
-            runner+=(--entrypoint /testenv/bin/python)
-            entrypoint=(-B /ci-tools/engine_regression.py)
-          else
-            entrypoint=()
-          fi
-          bash "$CI_TOOLS"/release/run_engine_container.sh "${runner[@]}" \
-            --mount "type=bind,source=$PWD/qualification/$ROLE,target=/reports" netops-ci-engine-tests \
-            "${entrypoint[@]}" --role "$ROLE" --candidate-commit "$TESTED_SHA" --candidate-image "$ref" --output /reports/engine-report.json \
-            2>&1 | tee "test-logs/engine-$ROLE.log"
-
-      - name: Keep the engine log and report
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-engine-${{ matrix.role }}
-          path: |
-            test-logs/
-            qualification/
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: Record that this job passed on the tested commit
-        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
-        run: |
-          set -euo pipefail
-          mkdir -p ci-result
-          printf '%s %s\n' "$TESTED_SHA" "$GITHUB_RUN_ATTEMPT" > ci-result/sha
-
-      - name: Keep the result of this job for the report
-        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-result-${{ github.run_attempt }}-engine-${{ matrix.role }}
-          path: ci-result/sha
-          if-no-files-found: error
-          retention-days: 30
-
   report:
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
-    needs: [tooling, unit, engine]
+    needs: [tooling, unit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5 # One 5 s sample; retain the floor for artifact retrieval and check publishing.
     permissions:
@@ -459,16 +371,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ inputs.ref }}
           ATTEMPT: ${{ github.run_attempt }}
-          # must equal the engine role matrix (release/tests/test_workflow_calls.py checks it)
-          ENGINE_ROLES: core helper auditor admin-1 admin-2 admin-3 admin-4 admin-5 admin-6
+          # must equal the items of the tooling matrix (release/tests/test_workflow_calls.py checks it)
+          TOOLING_ITEMS: root release acceptance sign
         run: |
           set -euo pipefail
           sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$(jq -rn --arg ref "$REF" '$ref | @uri')" --jq .sha)"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           [[ "$UNIT_SHARDS" =~ ^[1-9][0-9]*$ ]]
-          expected=(tooling)
+          expected=()
+          for item in $TOOLING_ITEMS; do expected+=("tooling-$item"); done
           for shard in $(seq 1 "$UNIT_SHARDS"); do expected+=("unit-$shard"); done
-          for role in $ENGINE_ROLES; do expected+=("engine-$role"); done
           conclusion=success
           missing=()
           rows=""

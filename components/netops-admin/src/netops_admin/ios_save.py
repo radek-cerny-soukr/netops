@@ -1,4 +1,11 @@
-"""Approval and readback for IOS running-config to startup-config saves."""
+"""Approval and readback for IOS running-config to startup-config saves.
+
+The plan shows the whole running/startup diff. Its public text is the configuration as the device printed it,
+with only the values of the secret classes masked by the shared Cisco dialect rules
+(``netops_helper.secret_syntax.cisco``, docs/security/secret-classes.md): banner text, macro bodies, crypto
+stanzas, trustpoint names and the rest of every line stay. ``snapshot_input`` names that public form
+(``redacted-v2``); the digests are computed over the unredacted lines.
+"""
 from __future__ import annotations
 
 from difflib import SequenceMatcher
@@ -7,6 +14,8 @@ import re
 
 from netops_admin import ios, ios_acl
 from netops_admin.errors import Rejected
+from netops_core.secret_classes import ADMIN_SNAPSHOT_INPUTS, SECRET_CLASS_REDACTION_VERSION
+from netops_helper.secret_syntax import cisco
 
 TABLE = "startup-config"
 KIND = "ios-save"
@@ -19,22 +28,15 @@ STARTUP_HEADER = re.compile(r"Using [0-9]+ out of [0-9]+ bytes")
 STARTUP_COMPRESSED = re.compile(r"Uncompressed configuration from [0-9]+ bytes to [0-9]+ bytes")
 HASH = re.compile(r"[0-9a-f]{64}")
 CONTROL = re.compile(r"[^\S \n\r\t]|[\x00-\x08\x0e-\x1f\x7f\ufffd]")
-SECRET = re.compile(
-    r"\b(?:password|secret|key-string|authentication-key|message-digest-key|pre-shared-key|"
-    r"preshared-key|pre-share|passphrase|pass-phrase|private-key|keyring|shared-secret|auth-key|priv-key|"
-    r"community|community-string|psk|wep-key|sae-password|encrypted-password|token|idtoken)\b"
-    r"|^(?:(?:no )?snmp-server (?:host|user)|ntp authentication-key|crypto (?:isakmp|ikev2) key|"
-    r"enable (?:password|secret)|(?:key|server-key)\s+\S+|(?:tacacs-server|radius-server) (?:key|host)|"
-    r"standby\s+(?:\d+\s+)?authentication|vrrp\s+\d+\s+authentication|"
-    r"isdn spid[12]|ip ftp username|ip http client username)(?: |$)",
-    re.IGNORECASE,
-)
-OPAQUE = re.compile(r"^(?:crypto pki certificate chain |(?:ip ssh|crypto key) pubkey-chain\b|"
-                    r"crypto key (?:generate|import)\b|event manager applet )")
-RADIUS_COA_KEY = re.compile(r"(?:^|\s)(?:server-key|key)(?:\s|$)", re.IGNORECASE)
-AAA_GROUP = re.compile(r"aaa group server (?:radius|tacacs\+) \S+", re.IGNORECASE)
-SERVER_PRIVATE_KEY = re.compile(r"^server-private[ \t]+\S+.*?[ \t]key(?:[ \t]|$)", re.IGNORECASE)
-SAFE_PASSWORD_COMMAND = re.compile(r"(?:no )?service password-encryption|security passwords min-length [0-9]+")
+# The public form of the save diffs (docs/security/redaction-versions.md). A plan previewed with another form is
+# refused before approval: it is previewed again, its hashes cannot be recomputed without the device.
+SNAPSHOT_INPUT = ADMIN_SNAPSHOT_INPUTS[SECRET_CLASS_REDACTION_VERSION]
+REPLAN = ("the save plan was previewed with an earlier redaction of its public diff; run a new preview and approve"
+          " its plan_sha256")
+
+
+def redaction_changed():
+    return Rejected([REPLAN], reason_codes=["redaction_version_changed"])
 
 
 def _sha(text):
@@ -46,7 +48,7 @@ def _unreadable():
                     reason_codes=[UNREADABLE])
 
 
-def _lines(text, firmware, *, startup=False):
+def _lines(text, firmware, *, startup=False, secrets=()):
     text = text.replace("\r\n", "\n")
     if CONTROL.search(text) or "\r" in text or "--More--" in text or ios.refused(text):
         raise _unreadable()
@@ -66,45 +68,38 @@ def _lines(text, firmware, *, startup=False):
         snapshot = ios.load("\n".join(framed), firmware)
     except Rejected:
         raise _unreadable() from None
+    masker = cisco.Masker("ios", secrets)
     private, public = [], []
-    opaque, radius_coa, aaa_group = False, False, False
     delimiter, macro = None, False
     for line in snapshot.source_lines:
-        if delimiter is not None or macro:
+        if delimiter is not None:
             private.append(line)
-            public.append("[redacted multiline content]")
-            if delimiter is not None and delimiter in line:
+            public.append(masker.text(line)[0])
+            if delimiter in line:
                 delimiter = None
-            if macro and line.strip() == "@":
+            continue
+        if macro:
+            private.append(line)
+            public.append(masker.command(line)[0])
+            if line.strip() == "@":
                 macro = False
             continue
         if (not line.strip() or line.strip() == "!" or line.startswith(ios.VOLATILE_HEADER)
                 or (not startup and (line == ios.VLAN_DATABASE or line.startswith(
                     ("! netops-vlan ", ios_acl.LISTING_MARK, ios_acl.MARK))))):
             continue
-        stripped = line.lstrip()
-        if stripped == line:
-            opaque = bool(OPAQUE.match(line))
-            radius_coa = line == "aaa server radius dynamic-author"
-            aaa_group = AAA_GROUP.fullmatch(line.rstrip(" \t")) is not None
         banner = ios.BANNER.match(line)
         if banner:
             marker = banner.group(1)
             if marker not in line[banner.end():]:
                 delimiter = marker
-            safe = " ".join(line.split()[:2]) + " [redacted banner]"
-        elif line.startswith("macro name "):
-            macro = True
-            safe = "macro name [redacted]"
-        elif (opaque or (radius_coa and RADIUS_COA_KEY.search(stripped))
-              or (aaa_group and SERVER_PRIVATE_KEY.search(stripped))
-              or (SECRET.search(stripped) and not SAFE_PASSWORD_COMMAND.fullmatch(stripped))):
-            safe = line[:len(line) - len(stripped)] + "[redacted]"
+            safe = masker.text(line)[0]
         else:
-            safe = line
+            macro = line.startswith("macro name ")
+            safe = masker.command(line)[0]
         private.append(line)
         public.append(safe)
-    if delimiter is not None or macro:
+    if delimiter is not None or macro or masker.open:
         raise _unreadable()
     return private, public
 
@@ -142,22 +137,27 @@ def read(access, firmware, running=None):
         raise _unreadable() from None
     if status != 0:
         raise _unreadable()
-    old, new = _lines(startup, firmware, startup=True), _lines(running, firmware)
+    credentials = (getattr(access, "credential", None), getattr(access, "check_credential", None))
+    secrets = tuple(item.use() for item in credentials if getattr(item, "kind", None) == "password")
+    old = _lines(startup, firmware, startup=True, secrets=secrets)
+    new = _lines(running, firmware, secrets=secrets)
     return {"startup_sha256": _sha("\n".join(old[0])), "running_sha256": _sha("\n".join(new[0])),
-            "diff": _diff(old, new)}
+            "diff": _diff(old, new), "snapshot_input": SNAPSHOT_INPUT}
 
 
 def after(before):
     digest = before["running_sha256"]
-    return {"startup_sha256": digest, "running_sha256": digest, "diff": []}
+    return {"startup_sha256": digest, "running_sha256": digest, "diff": [], "snapshot_input": SNAPSHOT_INPUT}
 
 
 def valid_plan(plan):
     before = plan["predicted"]["before"]
+    if isinstance(before, dict) and before.get("snapshot_input") != SNAPSHOT_INPUT:
+        raise redaction_changed()
     return (plan["platform"] in ios.PLATFORMS and plan["table"] == plan["key"] == TABLE
             and plan["commands"] == [COMMAND] and not plan["inverse"] and plan["safeguard_id"] is None
             and "endpoint_impact" not in plan and isinstance(before, dict)
-            and set(before) == {"startup_sha256", "running_sha256", "diff"}
+            and set(before) == {"startup_sha256", "running_sha256", "diff", "snapshot_input"}
             and all(isinstance(before[key], str) and HASH.fullmatch(before[key])
                     for key in ("startup_sha256", "running_sha256"))
             and isinstance(before["diff"], list) and all(isinstance(line, str) for line in before["diff"])

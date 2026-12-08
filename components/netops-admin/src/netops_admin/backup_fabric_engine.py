@@ -6,9 +6,10 @@ from hashlib import sha256
 import json
 import re
 
-from netops.redaction import redact
 from netops_core import fabric_engine as fe, fabric_engine_config as config, fabric_engine_ssh, hostkey, session, ssh
+from netops_core.secret_classes import ADMIN_SNAPSHOT_INPUTS, SECRET_CLASS_REDACTION_VERSION
 from netops_core.sftp import FABRIC_ENGINE_CONFIG_PATH, SftpError, read_fabric_engine_configuration
+from netops_helper.secret_syntax import voss
 
 from . import backup, exec_fabric_engine
 from .errors import Rejected
@@ -23,13 +24,8 @@ _BOOT_CHOICE = re.compile(r'choice (primary|secondary) (config-file|backup-confi
 _HEADER = re.compile(r"(?im)^[ \t]*(?:config|configure) terminal[ \t\r]*$")
 _END = re.compile(r"(?m)^[ \t]*end[ \t\r]*$")
 _CONTROL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)")
-_SECTION = re.compile(r"# [A-Z][A-Z0-9 /_-]* CONFIGURATION")
-_SENSITIVE = re.compile(
-    r"(?i)(?:^|[^a-z0-9])(?:aaa|auth(?:entication)?|certificates?|communities|community|credential|"
-    r"enc|encrypted|key(?:-?string)?|local(?:ized)?-?key|passwd|passphrase|password|"
-    r"passwords|pre-?shared-?key|private|priv(?:acy)?|psk|radius|radsec|secret|snmp-server|"
-    r"tacacs\+?|token|username|usm)(?:$|[^a-z0-9])"
-)
+# The preview of an archive is version 2 of the redaction: every line, only secret values masked.
+PREVIEW_REDACTION = ADMIN_SNAPSHOT_INPUTS[SECRET_CLASS_REDACTION_VERSION]
 
 
 @dataclass(frozen=True)
@@ -208,25 +204,14 @@ def capture(device, credential, *, session_factory=fabric_engine_ssh.open_sessio
 
 
 def redact_configuration(configuration):
-    """Produce a readable preview. Unrecognized syntax and credential lines stay in the sealed archive."""
-    unknown = {entry.line for entry in configuration.parsed.unparsed}
-    lines = []
-    private_block = False
-    for number, raw in enumerate(configuration.data.decode("utf-8").split("\n"), 1):
-        line = raw.removesuffix("\r")
-        stripped = line.strip()
-        if "-----BEGIN " in stripped:
-            private_block = True
-        if private_block:
-            lines.append("[REDACTED]")
-            if "-----END " in stripped:
-                private_block = False
-        elif (number in unknown or _SENSITIVE.search(stripped)
-              or stripped.startswith(("#", "!")) and not _SECTION.fullmatch(stripped)):
-            lines.append("[REDACTED]")
-        else:
-            lines.append(redact(line)[0])
-    return lines
+    """Produce a readable preview: every line of the sealed text, with only the values of the secret classes masked.
+
+    The VOSS dialect rules mask the values (and PEM private key bodies); comments, section headings and lines that the
+    Core grammar does not type are copied like every other line. Lines are split on newlines only, so the preview
+    keeps the parser's line numbers.
+    """
+    text = voss.mask_text(configuration.data.decode("utf-8"))
+    return [line.removesuffix("\r") for line in text.split("\n")]
 
 
 def _archive(snapshot):
@@ -280,7 +265,7 @@ def load(source):
 
 def inspect(source):
     snapshot = load(source)
-    return {**snapshot.metadata(), "configuration": {
+    return {**snapshot.metadata(), "preview_redaction": PREVIEW_REDACTION, "configuration": {
         origin: redact_configuration(value) if value else None
         for origin, value in (("running", snapshot.running), ("startup", snapshot.startup))
     }}

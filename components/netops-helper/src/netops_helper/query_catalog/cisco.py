@@ -50,6 +50,9 @@ def _campus_queries(physical_interface) -> dict[str, Query]:
         "stack_members": Query("show switch", NO_SLOTS, "Show stack members with role, priority and state."),
         "stack_ports": Query("show switch stack-ports summary", NO_SLOTS, "Show stack port link state and neighbors."),
         "log_messages": Query("show logging", NO_SLOTS, "Show the logging configuration summary and the in-memory log buffer (bounded by the configured buffer size).", high_volume=True),
+        "log_warnings": Query("show logging", NO_SLOTS,
+                              "Show in-memory log messages at warning severity or higher, with their continuation lines. "
+                              "An empty output means there are no matching messages.", high_volume=True, empty_allowed=True),
     }
 
 
@@ -392,7 +395,7 @@ NXOS_MANAGEMENT_QUERIES = frozenset({
 NXOS_QUERIES: dict[str, Query] = {
     # nxos management: independently enrolled management diagnostics.
     "dns_hosts": Query("show hosts", NO_SLOTS, "Show the switch DNS resolver settings and host cache.", high_volume=True),
-    "snmp_statistics": Query("show snmp", NO_SLOTS, "Show SNMP agent request and notification counters with credential sections redacted."),
+    "snmp_statistics": Query("show snmp", NO_SLOTS, "Show SNMP agent request and notification counters, communities and users with community names and other credential values masked."),
     "snmp_engine_id": Query("show snmp engineID", NO_SLOTS, "Show the local SNMP engine identifier."),
     "aaa_authentication": Query("show aaa authentication", NO_SLOTS, "Show AAA authentication method lists."),
     "radius_statistics": Query("show radius-server statistics {address}", IPV4_ADDRESS, "Show RADIUS authentication, accounting, timeout and error counters."),

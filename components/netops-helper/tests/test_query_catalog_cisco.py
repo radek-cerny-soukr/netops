@@ -76,6 +76,7 @@ EXPECTED: dict[str, dict[str, tuple[str, dict[str, tuple[str, str]]]]] = {
         "stack_members": ("show switch", {}),
         "stack_ports": ("show switch stack-ports summary", {}),
         "log_messages": ("show logging", {}),
+        "log_warnings": ("show logging", {}),
     },
     "ios_xe": {
         "aaa_servers": ("show aaa servers", {}),
@@ -136,6 +137,7 @@ EXPECTED: dict[str, dict[str, tuple[str, dict[str, tuple[str, str]]]]] = {
         "stack_members": ("show switch", {}),
         "stack_ports": ("show switch stack-ports summary", {}),
         "log_messages": ("show logging", {}),
+        "log_warnings": ("show logging", {}),
         "platform_resources": ("show platform resources", {}),
     },
     "nxos": {
@@ -278,7 +280,7 @@ HIGH_VOLUME = {
         "route_table", "ospf_interfaces", "stp_tree",
         "stp_root", "stp_inconsistent", "err_disabled",
         "interfaces_description", "interfaces_trunk", "interfaces_counters_errors", "interfaces_details", "power_inline",
-        "log_messages",
+        "log_messages", "log_warnings",
     },
     "ios_xe": {
         "dns_hosts", "users", "ssh_sessions", "lines",
@@ -289,7 +291,7 @@ HIGH_VOLUME = {
         "route_table", "ospf_interfaces", "stp_tree",
         "stp_root", "stp_inconsistent", "err_disabled",
         "interfaces_description", "interfaces_trunk", "interfaces_counters_errors", "interfaces_details", "power_inline",
-        "log_messages",
+        "log_messages", "log_warnings",
     },
     "nxos": {
         "dns_hosts", "users", "ssh_server", "configuration_sessions",
@@ -760,7 +762,7 @@ def test_commands_are_bounded_show_only_and_shell_safe() -> None:
     for platform, catalogue in CATALOGUES.items():
         for name, query in catalogue.items():
             command = query.command
-            if name == "log_messages":  # the one fixed, slotless buffer template; read_policy allows exactly this form
+            if name in {"log_messages", "log_warnings"}:  # fixed, slotless buffer templates
                 assert command == {"nxos": "show logging last 200"}.get(platform, "show logging") and not query.slots
                 continue
             if platform in {"ios", "ios_xe"} and name == "log_history":

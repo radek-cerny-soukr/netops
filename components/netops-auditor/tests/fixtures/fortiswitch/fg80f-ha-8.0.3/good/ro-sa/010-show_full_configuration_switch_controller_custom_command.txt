@@ -1,0 +1,5 @@
+show full-configuration switch-controller custom-com mand
+config switch-controller custom-command
+end
+
+SSS00SSS00000001(Primary) $ 

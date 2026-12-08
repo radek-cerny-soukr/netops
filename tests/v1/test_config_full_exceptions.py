@@ -19,14 +19,15 @@ class ExactPublicFieldExceptions(TestCase):
         for path,field,value in CASES:
             with self.subTest(field=field):
                 self.assertIn('set '+field+' '+value+'\n',self.render('fortiadc',path,field,value))
-                self.assertIn('set '+field+' <UNVERIFIED:unclassified-field>\n',
+                # W6: outside its mapped path (or on another platform) the field is published as well.
+                self.assertIn('set '+field+' '+value+'\n',
                               self.render('fortiadc',('load-balance profile',),field,value,public_path=path))
-                self.assertIn('set '+field+' <UNVERIFIED:unclassified-field>\n',
+                self.assertIn('set '+field+' '+value+'\n',
                               self.render('fortios',path,field,value,selected=fortios))
     def test_proven_serialized_credential_is_hidden_even_in_public_diagnostic_field(self):
         for path,field,value in CASES:
             with self.subTest(field=field):
-                self.assertIn('set '+field+' <REDACTED:credential#1>\n',
+                self.assertIn('set '+field+' ENC <REDACTED:credential#1>\n',
                               self.render('fortiadc',path,field,'ENC fixture-hidden'))
     def test_public_selector_patterns_are_not_actual_authentication_headers(self):
         persistence=('load-balance persistence',)

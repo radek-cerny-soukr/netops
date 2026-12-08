@@ -1,6 +1,7 @@
 """Keep the historical classification contract and current fixture count separate."""
 from pathlib import Path
 import json
+import re
 import unittest
 import tomllib
 
@@ -10,9 +11,16 @@ RELEASED_CAPTURE_COUNTS = {"1.0.13": 1102}
 
 class ClassificationDocumentation(unittest.TestCase):
     def test_fixed_boundaries_are_documented(self):
-        for document in ('components/netops-helper/docs/tools.md',
-                         'components/netops-helper/docs/normalization.md',
-                         'docs/changelog-archive.md', 'release/notes-1.0.7.md'):
+        current = ('components/netops-helper/docs/tools.md', 'components/netops-helper/docs/normalization.md')
+        historical = ('docs/changelog-archive.md', 'release/notes-1.0.7.md')
+        catalog = ROOT / 'components/netops-helper/src/netops_helper/query_catalog/junos.py'
+        commands = dict(re.findall(
+            r'"(log_messages|log_interactive_commands)": Query\("show log [\w-]+ (\| last \d+ \| no-more)"',
+            catalog.read_text(),
+        ))
+        self.assertEqual(set(commands), {'log_messages', 'log_interactive_commands'})
+
+        for document in (*current, *historical):
             text = (ROOT / document).read_text()
             with self.subTest(document=document):
                 for term in ('ReDoS', 'permission_denied', 'unsupported', 'not_applicable',
@@ -22,8 +30,14 @@ class ClassificationDocumentation(unittest.TestCase):
                              'historical', '1023',
                              'coverage.warnings', 'refusal_like_line_in_data',
                              'command', '72', 'transport_error', 'unparsed', 'coverage.complete',
-                             '200', '198', 'final data line', '1012', 'endpoint_not_seen_on_neighbor_target'):
+                             'final data line', '1012', 'endpoint_not_seen_on_neighbor_target'):
                     self.assertIn(term, text)
+                if document in current:
+                    for command in commands.values():
+                        self.assertIn(f'`{command}`', text)
+                else:
+                    self.assertIn('preserving all 200 messages', text)
+                    self.assertIn('instead of returning 198', text)
                 self.assertRegex(text, r'historical (?:classifier )?matrix covers 1023 texts')
                 for obsolete in ('first response line', 'first-line', 'standalone terminal',
                                  'stricter control-output rule', '768 captures'):

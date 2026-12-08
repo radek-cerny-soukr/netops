@@ -55,6 +55,7 @@ def test_port_bounce_audits_the_same_show_on_ha(tmp_path, changing_reread):
     wire._fortinet_read = lambda shell, command, seconds: SimpleNamespace(
         rc=0, stdout=(original() if command == "show" else "output : standard\n").encode())
     switch.secret_tag_key = wire.secret_tag_key
+    switch.fortios_redaction_values = wire.fortios_redaction_values
     switch.snapshot = wire.snapshot
     switch.snapshot_for_audit = getattr(wire, "snapshot_for_audit", None)
     switch.raw_snapshot = lambda: wire.raw_snapshot()
@@ -103,6 +104,7 @@ def test_audit_mismatch_diagnostic_contains_only_the_class(changed, kind):
     if changed == "already redacted":
         candidate = captured
     with pytest.raises(Rejected) as caught:
-        exec_fortios.audit_source(SimpleNamespace(secret_tag_key=key), captured, candidate)
+        exec_fortios.audit_source(SimpleNamespace(secret_tag_key=key, fortios_redaction_values=()), captured,
+                                  candidate)
     assert caught.value.reason_details == [{"code": "fortios_audit_snapshot_mismatch", "class": kind}]
     assert FIXTURE_SECRET not in str(caught.value)

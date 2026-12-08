@@ -2,7 +2,8 @@
   "platform": "exos",
   "table": "vrrp",
   "versions": [
-    "33.6.1.14"
+    "33.6.1.14",
+    "33.7.1.6"
   ],
   "ops": [
     "create",
@@ -49,6 +50,7 @@
   "rollback_evidence": "Key: <vlan>:<vrid> (VRID 1-255, the VLAN name as configured). Create: 'create vrrp vlan V vrid N', 'configure vrrp vlan V vrid N priority P' (100 is the default and not printed), 'configure vrrp vlan V vrid N add VIP', 'enable vrrp vlan V vrid N' unless admin-state is disabled (the per-instance form; the global 'enable vrrp' would enable every instance). Update: priority, a new virtual address is added before the old one is deleted, enable/disable. Delete: 'delete vrrp vlan V vrid N' removes the instance with its address, priority and state. One IPv4 virtual address; a second address, IPv6, tracking, timers, preempt, accept mode, version or authentication lines are outside the profile and refused. An instance without a virtual address (create vrrp vlan V vrid N alone) is read with its priority and state; its priority is changed and it is deleted or recreated without an address, but it is not enabled (the switch refuses: 'VR must have at least 1 virtual IP address!') and a first address is not added to it. Refused before any write: Default, Mgmt and protected VLANs, a VLAN with a protected member port (protected.ports and the audit policy protected_ports), a VLAN without an IPv4 address, a virtual address outside its subnet or equal to the VLAN address (address owner, priority 255). A VLAN with VRRP is referenced and is not deleted, and its IPv4 address is not changed. The check account reads show vrrp vlan V and show vrrp (rows equal to the total) for an absent instance. The timed UPM safeguard returns an unconfirmed change; undo applies the inverse and the check account reads the object back.",
   "measured": true,
   "measured_evidence": [
-    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-18", "operations": ["apply", "undo"]}
+    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-18", "operations": ["apply", "undo"]},
+    {"platform": "X440-G2", "version": "33.7.1.6-patch1-11", "date": "2026-12-06", "operations": ["apply", "undo"]}
   ]
 }

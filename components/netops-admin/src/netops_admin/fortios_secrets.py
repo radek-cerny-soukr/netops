@@ -113,14 +113,15 @@ class SecretBundle:
             try:
                 value = access.secret_value(entry)
             except Rejected as exc:
-                raise Rejected(["%s: the vault entry %s cannot be used (%s)" % (name, entry, "; ".join(exc.reasons))],
+                raise Rejected(["For %s, the vault entry %s cannot be used (%s)"
+                                % (name, entry, "; ".join(exc.reasons))],
                                reason_codes=[REF_UNUSABLE]) from None
             except Exception as exc:
-                raise Rejected(["%s: the vault entry %s cannot be read (%s)" % (name, entry, type(exc).__name__)],
+                raise Rejected(["For %s, the vault entry %s cannot be read (%s)" % (name, entry, type(exc).__name__)],
                                reason_codes=[REF_UNUSABLE]) from None
             if not secret_value_valid(attribute, value):
                 low, high = attribute.length
-                raise Rejected(["%s: the value of the vault entry %s is not %d to %d characters of the alphabet %s"
+                raise Rejected(["For %s, the value of the vault entry %s is not %d to %d characters of the alphabet %s"
                                 % (name, entry, low, high, attribute.alphabet)], reason_codes=[VALUE_UNSUPPORTED])
             values[entry] = value
         return cls(refs, values)

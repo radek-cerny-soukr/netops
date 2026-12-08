@@ -33,22 +33,33 @@ class EmbeddedCLIConfiguration(TestCase):
                     self.assertEqual(summary['unverified_count'], 0)
 
     def test_unrecognized_commands_do_not_escape_the_configuration_parser(self):
-        for script in ('execute reboot', 'set password fixture-private', 'config system global\nset unclassified fixture-private\nend'):
+        # W6: a script is published as printed; only secret values inside it are masked. Its lines never become
+        # configuration of the capture (they stay inside the quoted script value).
+        for script, shown, hidden in (('execute reboot', 'set script "execute reboot"', None),
+                                      ('set password fixture-private', 'set script "set password <REDACTED:credential#1>"',
+                                       'fixture-private'),
+                                      ('config system global\nset unclassified fixture-public\nend',
+                                       'set unclassified fixture-public', None)):
             with self.subTest(script=script):
                 output, summary = self.render(script)
-                self.assertIn('UNVERIFIED:unsupported-format', output)
-                self.assertNotIn('fixture-private', output)
-                self.assertEqual(summary['unsupported_format_count'], 1)
+                self.assertIn(shown, output)
+                if hidden:
+                    self.assertNotIn(hidden, output)
+                self.assertNotIn('UNVERIFIED', output)
+                self.assertEqual(summary['unsupported_format_count'], 0)
+                self.assertEqual(output.count('\nconfig '), 0)
 
     def test_nested_scripts_are_bounded(self):
         script = 'config system interface\nedit wan1\nset ip 192.0.2.1 255.255.255.0\nnext\nend'
         for unused in range(4):
             script = 'config system auto-script\nedit nested\nset script ' + shlex.quote(script) + '\nnext\nend'
         output, summary = self.render(script, 1)
-        self.assertIn('UNVERIFIED:unsupported-format', output)
-        self.assertEqual(summary['unsupported_format_count'], 1)
+        # Beyond the nesting bound the innermost script is published as printed (secret values masked).
+        self.assertIn('192.0.2.1 255.255.255.0', output)
+        self.assertNotIn('UNVERIFIED', output)
+        self.assertEqual(summary['unsupported_format_count'], 0)
 
     def test_embedded_script_does_not_strip_ssh_prompt_like_text(self):
         output, summary = self.render('FG # config system global\nend\n', 1)
-        self.assertIn('UNVERIFIED:unsupported-format', output)
-        self.assertEqual(summary['unsupported_format_count'], 1)
+        self.assertIn('set script "FG # config system global\\nend\\n"', output)
+        self.assertEqual(summary['unsupported_format_count'], 0)

@@ -72,9 +72,13 @@ class ConfigurationBlock(TestCase):
         rendered = json.dumps([first, second, diff], default=str) + repr(self.events.call_args_list)
         from netops_helper import configuration
         rendered += repr(configuration._SNAPSHOTS)
-        for value in (A, B, auth.secret, 'port1', 'shortK4'):
+        for value in (A, B, auth.secret):
             self.assertNotIn(value, rendered, 'H1_SECRET_LEAK')
-        self.assertTrue(diff['secrets_changed'])
+        # W6: the default read is the full profile: names and unlisted fields are published, and it keeps no
+        # secret fingerprints (secrets_changed stays empty).
+        for value in ('edit port1', 'set x-unlisted-attr shortK4'):
+            self.assertIn(value, first['untrusted_device_output'])
+        self.assertEqual(diff['secrets_changed'], [])
         with mock.patch.object(engine, 'read_from_device', side_effect=reading(fixture('down', B))):
             third = engine.config_read(auth, 'fortios', 'system interface')
         self.assertTrue(engine.config_diff(auth, 'fortios', second['snapshot_id'],
@@ -82,9 +86,10 @@ class ConfigurationBlock(TestCase):
         with mock.patch.object(engine, 'read_from_device', side_effect=reading(fixture('down', A))):
             fourth = engine.config_read(auth, 'fortios', 'system interface')
         secret_diff = engine.config_diff(auth, 'fortios', third['snapshot_id'], fourth['snapshot_id'])
-        self.assertFalse(secret_diff['identical'])
+        # A change of a secret value alone is not visible in the full profile (no secret fingerprints are kept).
+        self.assertTrue(secret_diff['identical'])
         self.assertEqual(secret_diff['untrusted_device_output'], '')
-        self.assertTrue(secret_diff['secrets_changed'])
+        self.assertEqual(secret_diff['secrets_changed'], [])
 
     def test_inventory_proxy_mcp_block(self):
         import asyncio
@@ -240,11 +245,17 @@ class ConfigurationBlock(TestCase):
 
     def test_multi_vdom_and_unknown_status_stop_before_show(self):
         auth = enrolled()
-        variants = [STATUS.replace('disable', 'enable'),
-                    STATUS.replace('disable', 'unknown'),
-                    STATUS.replace('Virtual domain configuration: disable\n', ''),
-                    STATUS + 'Virtual domain configuration: disable\n',
-                    STATUS.replace('FortiGate-VM64-KVM', 'FortiADC-VM'),
+        # W6: minimal is an alias of full; full reads an unverified VDOM scope and says so.
+        for status in (STATUS.replace('disable', 'enable'), STATUS.replace('disable', 'unknown'),
+                       STATUS.replace('Virtual domain configuration: disable\n', ''),
+                       STATUS + 'Virtual domain configuration: disable\n'):
+            with self.subTest(case='VDOM-scope'), mock.patch.object(
+                    engine, 'read_from_device', side_effect=reading(fixture('up', A), status=status)):
+                result = engine.config_read(auth, 'fortios', 'system interface')
+                self.assertIn('vdom-coverage-not-verified', result['visibility_limitations'])
+                self.assertFalse(result['identity_scope_verified'])
+                self.assertNotIn(A, json.dumps(result))
+        variants = [STATUS.replace('FortiGate-VM64-KVM', 'FortiADC-VM'),
                     STATUS.replace('Version:', 'Malformed:')]
         for status in variants:
             with self.subTest(case='VDOM-status'), mock.patch.object(
@@ -314,11 +325,13 @@ class ConfigurationBlock(TestCase):
             a = engine.config_read(auth, 'fortios', 'system interface')
             b = engine.config_read(auth, 'fortios', 'system interface')
         d = engine.config_diff(auth, 'fortios', a['snapshot_id'], b['snapshot_id'])
-        self.assertFalse(d['identical'])
-        self.assertTrue(d['secrets_changed'])
+        # W6: the multi-line description is published; the password line inside it is masked as a secret value.
+        self.assertEqual(d['secrets_changed'], [])
         rendered = json.dumps([a,b,d]) + repr(configuration._SNAPSHOTS)
-        for secret in ('first', 'CANARY-continuation', 'last', 'CANARY-changed-tail', 'port1'):
+        for secret in ('CANARY-continuation',):
             self.assertNotIn(secret, rendered)
+        for public in ('#config-version=synthetic', 'edit port1', 'set description "first', 'set status up'):
+            self.assertIn(public, a['untrusted_device_output'])
         with self.assertRaises(TypeError):
             configuration.redact(raw, ())
         single = fixture('up', A).replace('set password "' + A + '"',
@@ -374,6 +387,8 @@ class ConfigurationBlock(TestCase):
 
 
     def test_keyed_insert_reorder_and_secret_change_block(self):
+        # W6: the default (full) profile publishes object names and masks only the secret values; it keeps no
+        # secret fingerprints, so a change of a secret value alone is not reported (secrets_changed stays empty).
         from netops_helper import configuration
         auth = enrolled()
         def body(rows, visible=False):
@@ -382,40 +397,40 @@ class ConfigurationBlock(TestCase):
                 ' set password "' + password + '"\n next\n' for name, password in rows) + 'end\n'
         original = [('private-port-a', A), ('private-port-b', B)]
         variants = [
-            ('insert', [('private-new-port', 'UniqueInsertCanary77')] + original, False, 2),
-            ('reorder', list(reversed(original)), False, 0),
-            ('one-secret', [('private-port-a', 'UniqueChangedCanary88'), original[1]], False, 1),
-            ('visible-only', original, True, 0),
+            ('insert', [('private-new-port', 'UniqueInsertCanary77')] + original, False, '+edit private-new-port'),
+            ('reorder', list(reversed(original)), False, 'edit private-port-b'),
+            ('one-secret', [('private-port-a', 'UniqueChangedCanary88'), original[1]], True, None),
+            ('visible-only', original, True, '+    set status up'),
         ]
-        for name, rows, visible, expected in variants:
+        for name, rows, visible, shown in variants:
             with self.subTest(case=name):
                 configuration._SNAPSHOTS.clear()
                 with mock.patch.object(engine, 'read_from_device',
-                        side_effect=reading(body(original), body(rows, visible))):
+                        side_effect=reading(body(original), body(rows, visible and name != 'one-secret'))):
                     left = engine.config_read(auth, 'fortios', 'system interface')
                     right = engine.config_read(auth, 'fortios', 'system interface')
                 result = engine.config_diff(auth, 'fortios', left['snapshot_id'], right['snapshot_id'])
-                self.assertFalse(result['identical'])
-                self.assertEqual(result['secrets_changed_count'], expected,
-                                 'H1_POSITIONAL_IDENTITY_FALSE_CHANGE')
-                if name == 'reorder':
-                    self.assertIn('record order changed', result['untrusted_device_output'],
-                                  'H1_REORDER_MUST_REMAIN_VISIBLE')
+                self.assertEqual(result['secrets_changed_count'], 0)
+                self.assertEqual(result['identical'], shown is None)
+                if shown is not None:
+                    self.assertIn(shown, result['untrusted_device_output'])
                 rendered = json.dumps(result) + repr(configuration._SNAPSHOTS)
-                for private in (A, B, 'private-port-a', 'private-port-b',
-                                'private-new-port', 'UniqueInsertCanary77', 'UniqueChangedCanary88'):
+                for private in (A, B, 'UniqueInsertCanary77', 'UniqueChangedCanary88'):
                     self.assertNotIn(private, rendered)
 
-    def test_duplicate_hidden_identity_withholds_snapshot(self):
+    def test_duplicate_secret_lines_are_each_masked(self):
+        # W6: the full profile keeps no record identity of hidden values, so a repeated field is no ambiguity;
+        # each value is masked in place.
         from netops_helper import configuration
         configuration._SNAPSHOTS.clear()
         auth = enrolled()
         raw = fixture('up', A).replace(' set password "' + A + '"',
                                       ' set password "' + A + '"\n set password "' + B + '"')
         with mock.patch.object(engine, 'read_from_device', side_effect=reading(raw)):
-            with self.assertRaises(ValueError, msg='H1_AMBIGUOUS_RECORD_MUST_WITHHOLD'):
-                engine.config_read(auth, 'fortios', 'system interface')
-        self.assertEqual(len(configuration._SNAPSHOTS), 0)
+            result = engine.config_read(auth, 'fortios', 'system interface')
+        self.assertEqual(result['credential_redactions'], 2)
+        self.assertNotIn(A, json.dumps(result))
+        self.assertNotIn(B, json.dumps(result))
 
 
     def test_snapshot_and_diff_pages_without_device_reread(self):
@@ -495,8 +510,10 @@ class StreamingConfigurationBlock(TestCase):
         raw = ('#config-version=synthetic\r\nconfig system interface\r\n'
                ' edit "private-é"\r\n set description "CANARY-first\r\n'
                'set password CANARY-continuation\r\nlast"\r\n set status up\r\n next\r\nend\r\n')
-        expected = ('# configuration\nconfig system interface\nedit <REDACTED>\n'
-                    '    set description <REDACTED>\n    set status up\nnext\nend\n')
+        # W6: the default (full) profile keeps the header and the object name; only the password value inside
+        # the multi-line description is a secret.
+        expected = ('#config-version=synthetic\nconfig system interface\nedit "private-\\u00e9"\n'
+                    '    set description "CANARY-first\\nset password ')
         for size in (1, 2, 7, 4096):
             configuration._SNAPSHOTS.clear()
             def wire(target, platform, command, **kwargs):
@@ -511,11 +528,11 @@ class StreamingConfigurationBlock(TestCase):
                 return 0, ''
             with mock.patch.object(engine, 'read_from_device', side_effect=wire):
                 first = engine.config_read(auth, 'fortios', 'system interface')
-            self.assertEqual(first['untrusted_device_output'], expected)
-            self.assertEqual(first['redacted_count'], 2)
+            self.assertTrue(first['untrusted_device_output'].startswith(expected), first['untrusted_device_output'])
+            self.assertTrue(first['untrusted_device_output'].endswith('    set status up\nnext\nend\n'))
+            self.assertEqual(first['redacted_count'], 1)
             rendered = json.dumps(first) + repr(configuration._SNAPSHOTS)
-            for value in ('private-é', 'CANARY-first', 'CANARY-continuation', 'last'):
-                self.assertNotIn(value, rendered)
+            self.assertNotIn('CANARY-continuation', rendered)
         for data, rc, extra in (
                 (raw.encode()[:-5], 0, ''),
                 (raw.encode()+b'\xff', 0, ''),
@@ -568,19 +585,15 @@ class ConfigurationCapacityPolicyBlock(TestCase):
                 engine,'read_from_device',side_effect=reading(fixture_many(A),fixture_many(B))) as wire:
             left=engine.config_read(auth,'fortios','system interface')
             right=engine.config_read(auth,'fortios','system interface')
-            pages=[];offset=0
-            while True:
-                page=engine.config_diff(auth,'fortios',left['snapshot_id'],right['snapshot_id'],secret_offset=offset)
-                self.assertEqual(page['untrusted_device_output'],'')
-                self.assertFalse(page['identical'])
-                self.assertEqual(page['secrets_changed_count'],600)
-                self.assertLessEqual(len(page['secrets_changed']),256)
-                pages.extend(page['secrets_changed'])
-                if page['next_secret_offset'] is None:break
-                offset=page['next_secret_offset']
-            self.assertEqual(len(set(pages)),600)
+            # W6: the default (full) profile keeps no secret fingerprints: 600 changed secret values alone give an
+            # empty, identical diff and no secrets_changed pages.
+            page=engine.config_diff(auth,'fortios',left['snapshot_id'],right['snapshot_id'])
+            self.assertEqual(page['untrusted_device_output'],'')
+            self.assertTrue(page['identical'])
+            self.assertEqual((page['secrets_changed_count'],page['secrets_changed'],page['next_secret_offset']),(0,[],None))
             self.assertEqual(wire.call_count,4)
-            for bad in (-1,True,'1',601):
+            self.assertNotIn(A,repr(configuration._SNAPSHOTS));self.assertNotIn(B,repr(configuration._SNAPSHOTS))
+            for bad in (-1,True,'1',1):
                 with self.assertRaises(ValueError):
                     engine.config_diff(auth,'fortios',left['snapshot_id'],right['snapshot_id'],secret_offset=bad)
         gateway=proxy.Proxy()

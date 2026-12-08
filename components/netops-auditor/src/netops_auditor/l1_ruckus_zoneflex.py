@@ -23,7 +23,7 @@ MANAGEMENT = {
     "telnet": r"Telnet service is (enabled|disabled)",
 }
 WLAN_FIELDS = {
-    "ssid": (), "state": ("active",), "encryption": ("encryption", "cipher"),
+    "ssid": ("ssid",), "state": ("active",), "encryption": ("encryption", "cipher"),
     "ci": ("isolation_per_ap",), "pmf": ("pmf",), "interface": ("vlan_id",),
 }
 
@@ -41,6 +41,17 @@ _SNMP_V3_FIELDS = _SNMP_COMMON | {
     *(f"snmpv3 {role} {field}" for role in ("ro", "rw", "trap")
       for field in ("username", "auth type", "auth key", "privacy type", "privacy key")),
 }
+# Labels of `get encryption` on the 7055 (Solo 104.0.0.0.1347) for a WPA 802.1X and a WEP WLAN.
+_RADIUS_LABELS = {f"{role}(p) {field}" for role in ("auth", "acct") for field in ("ip", "port", "secret")}
+_WEP_LABELS = {"key 1", "default transmit key"}
+_SECRET_LABELS = {
+    "wpa passphrase", "snmpv2 ro community", "snmpv2 rw community", "auth(p) secret", "acct(p) secret", "key 1",
+    *(f"snmpv3 {role} {field}" for role in ("ro", "rw", "trap") for field in ("auth key", "privacy key")),
+}
+_PUBLIC_VALUE_LABELS = {
+    "active ntp server", "backup ntp server", "ntp sync interval", "server ip", "server port",
+    "server protocol", "network log level", "local log level", "snmpv2 sys contact", "snmpv2 sys location",
+}
 
 
 def text(data, secret):
@@ -51,8 +62,14 @@ def text(data, secret):
         return None, "invalid-utf8"
     if l1_ruckus.PAGER.search(body):
         return None, "pager"
-    if any(line.strip() == secret for line in body.splitlines()):
-        return None, "authentication-failed"
+    for line in body.splitlines():
+        if line.strip() == secret:
+            return None, "authentication-failed"
+        label, colon, value = line.partition(":")
+        if colon and value.strip() == secret:
+            label = " ".join(label.lower().split())
+            if label in _PUBLIC_VALUE_LABELS or re.fullmatch(r"wlan[0-9]+ ssid", label):
+                return None, "authentication-failed"
     if any(not char.isprintable() and char not in "\n\t" for char in body) or re.search(
             r"(?mi)^\s*(?:Please login:|Password:|rkscli:)", body):
         return None, "unrecognized-output"
@@ -72,7 +89,8 @@ def _fields(body, allowed):
         label = " ".join(label.lower().split())
         if not colon or label not in allowed or label in fields:
             return None
-        fields[label] = value.strip()
+        value = value.strip()
+        fields[label] = l1_ruckus._mask_secret(value) if label in _SECRET_LABELS else value
     return fields
 
 
@@ -115,7 +133,7 @@ def wlans(body):
 def _encryption(body):
     fields = _fields(body, {
         "ssid", "net security", "authentication", "encryption", "protocol version",
-        "cipher algorithm", "wpa passphrase",
+        "cipher algorithm", "wpa passphrase", "(radius) nas-id", *_RADIUS_LABELS, *_WEP_LABELS,
     })
     if not fields or not {"ssid", "net security", "authentication"} <= fields.keys():
         return None
@@ -141,8 +159,8 @@ def _encryption(body):
 
 
 def wlan_fields(family, wlan, body):
-    if family == "ssid":
-        return {} if _match(rf"{wlan} SSID:(?:[^\n]*)", body) else None
+    if family == "ssid" and (match := _match(rf"{wlan} SSID:[ \t]*([^\n]*)", body)):
+        return {"ssid": match[1]}
     if family == "state" and (match := _match(rf"{wlan} State:\s*(up|down)", body)):
         return {"active": match[1].lower() == "up"}
     if family == "encryption":
@@ -217,6 +235,9 @@ def snmp(body, *, v3=False):
         for mode in ("ro", "rw"):
             if f"snmpv2 {mode} community" in fields:
                 facts[f"{mode}_present"] = bool(fields[f"snmpv2 {mode} community"])
+        for name in ("contact", "location"):
+            if f"snmpv2 sys {name}" in fields:
+                facts[name] = fields[f"snmpv2 sys {name}"]
     return facts
 
 
@@ -239,7 +260,14 @@ def syslog(body):
     })
     if not fields or "server ip" not in fields or (present := _target(fields["server ip"])) is None:
         return None
-    return {"enabled": match[1].lower() == "enabled", "target_present": present}
+    facts = {"enabled": match[1].lower() == "enabled", "target_present": present}
+    if present:
+        facts["target"] = fields["server ip"]
+    for label, key in (("server port", "port"), ("server protocol", "protocol"),
+                       ("network log level", "network_log_level"), ("local log level", "local_log_level")):
+        if label in fields:
+            facts[key] = fields[label]
+    return facts
 
 
 def ntp(body):
@@ -248,10 +276,15 @@ def ntp(body):
     if not fields or not {"active ntp server", "backup ntp server", "ntp enabled"} <= fields.keys():
         return None
     enabled = fields["ntp enabled"].lower()
-    present = tuple(_target(fields[f"{name} ntp server"]) for name in ("active", "backup"))
-    if enabled not in ("yes", "no") or None in present:
+    servers = {f"{name}_server": fields[f"{name} ntp server"] for name in ("active", "backup")}
+    presence = {name: _target(server) for name, server in servers.items()}
+    if enabled not in ("yes", "no") or None in presence.values():
         return None
-    return {"enabled": enabled == "yes", "target_present": any(present)}
+    facts = {"enabled": enabled == "yes", "target_present": any(presence.values())}
+    facts.update({name: server for name, server in servers.items() if presence[name]})
+    if "ntp sync interval" in fields:
+        facts["sync_interval"] = fields["ntp sync interval"]
+    return facts
 
 
 def auxiliary(command, body):

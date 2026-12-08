@@ -1,0 +1,10 @@
+{
+ "7.6.8": {
+  "backup": "fortios-full-2:eebb48e5fd1d98eee923d9171548dff7a2fcfe45c0b2b57fd16a2a9ed8273196",
+  "read": "fortios-full-2:91504194343b62b5c33b8cd27af0b74f21d15829e563fbb45c495ffff636fc2a"
+ },
+ "8.0.2": {
+  "backup": "fortios-full-2:199ea612faab832d07c115aa412a764c91bc23d327c39d17402b76d5870909c1",
+  "read": "fortios-full-2:d4cb42644942244140cf1eeadccabafd5ee54f264722b4ad70117fdb92536da2"
+ }
+}

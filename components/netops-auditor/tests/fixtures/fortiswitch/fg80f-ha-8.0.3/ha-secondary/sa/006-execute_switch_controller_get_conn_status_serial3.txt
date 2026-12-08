@@ -1,0 +1,17 @@
+execute switch-controller get-conn-status S000SSSS 00000003
+
+Get managed-switch S000SSSS00000003 connection status:
+Admin Status: Authorized 
+Connection: Idle (capwap)
+
+
+Diagnosing...
+FGT can not detect S000SSSS00000003 at fortilink.
+Please Check FortiGate:
+	CAPWAP in fortilink is enabled.
+Please Check FortiSwitch:
+	1. S000SSSS00000003 is in FortiLink mode.
+	2. S000SSSS00000003 is managed via fortilink.
+	3. Execute 'execute switch-controller diagnose-connection S000SSSS00000003' for further details.
+
+SSS00SSS00000002(Secondary) # 

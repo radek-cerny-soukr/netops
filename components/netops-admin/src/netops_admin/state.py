@@ -35,7 +35,7 @@ REQUEST_FIELDS = ("request_id", "change_id", "request_sha256", "device")
 OPERATION_FIELDS = ("change_id", "request_id", "device", "status")
 OPERATION_STATUSES = ("running", "finished")
 OPERATION_TEXTS = ("result", "reason", "notification", "audit_delivery", "hostname", "kind", "accounts",
-                   "created_at", "request_sha256")
+                   "created_at", "request_sha256", "device_model")
 OPERATION_NUMBERS = ("created_at_epoch", "finished_at_epoch", "budget_at_epoch", "requested_at", "device_requested_at")
 OPERATION_LISTS = ("differences", "postcheck_differences", "final_check_differences", "reason_details")
 SAFE_TEXT = re.compile(r"^[\x20-\x7e]{0,200}$")

@@ -236,10 +236,11 @@ VERIFIED = 'enable ports 1\n'   # a verified EXOS sentence: a capture without an
     REFUSAL_LINE + '.\n',
     'x ' + EXOS_REFUSAL,
 ])
-def test_exos_refusal_text_in_configuration_content_is_hidden_not_a_refusal(data):
+def test_exos_refusal_text_in_configuration_content_is_content_not_a_refusal(data):
+    # Since redaction version 2 configuration content is returned as it is; the text is not a refusal here.
     text = _exos(data + VERIFIED)
-    assert 'does not have permissions' not in text and 'enable ports 1\n' in text
-    assert config_exos.MARKER in text
+    assert text == data.replace('\r\n', '\n') + VERIFIED
+    assert 'does not have permissions' in text and 'enable ports 1\n' in text
 
 
 @pytest.mark.parametrize('data', [
@@ -256,7 +257,8 @@ def test_exos_refusal_text_inside_a_quoted_value_keeps_the_snapshot(env):
     config = family._edit(env['spec']['config'], 'disable ports 12',
                           'disable ports 12\nconfigure snmp sysLocation "first\n' + EXOS_REFUSAL + 'last"')
     data = family._capture(env, config)
-    assert 'does not have permissions' not in data['untrusted_device_output']
+    # Inside the quoted value the text is configuration content; since redaction version 2 it is returned.
+    assert 'configure snmp sysLocation "first\n' + EXOS_REFUSAL + 'last"\n' in data['untrusted_device_output']
     assert len(configuration._SNAPSHOTS) == 1
 
 

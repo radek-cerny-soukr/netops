@@ -41,20 +41,23 @@ _ISIS_MODE_COMMANDS = frozenset(("is-type", "manual-area", "sys-name", "system-i
 
 # Recognized command families. Their operands remain lossless tokens; a consumer
 # must validate the exact variant it uses.
+# A physical 5320-48T-8XE on 9.3.3.0 also printed access-policy, DNS client, port
+# auto-negotiation and IQAgent lines in its normal running configuration; a physical
+# 4220-12P-4X on 9.3.3.0 printed SONMP (no autotopology) and untagged-frames-discard on a tagged port.
 _COMMANDS = frozenset((
-    "auto-sense", "boot config", "c-vid", "c-vlan", "cfm", "cli", "default-vlan-id",
+    "access-policy", "auto-negotiate", "auto-sense", "autotopology", "boot config", "c-vid", "c-vlan", "cfm", "cli", "default-vlan-id",
     "description", "duplex", "eapol", "encapsulation", "exit-vrf", "fa", "flex-uni",
     "forwarding", "hostname", "i-sid", "i-sid name", "ip address", "ip arp", "ip bgp",
-    "ip default-gateway", "ip dhcp-relay", "ip dhcp-server", "ip dns", "ip igmp",
+    "ip default-gateway", "ip dhcp-relay", "ip dhcp-server", "ip dns", "ip domain-name", "ip igmp",
     "ip interface", "ip ospf", "ip ospf apply", "ip pim", "ip rip", "ip route",
-    "ip routing", "ip source-address", "ip vrf", "ip vpn", "ipv6 address", "ipv6 nd",
-    "ipv6 ospf", "ipv6 route", "ipv6 routing", "ipvpn", "isis", "lacp", "lldp",
+    "ip name-server", "ip routing", "ip source-address", "ip vrf", "ip vpn", "ipv6 address", "ipv6 nd",
+    "ipv6 ospf", "ipv6 route", "ipv6 routing", "ipvpn", "iqagent", "isis", "lacp", "lldp",
     "logging", "mac-address-table", "maximum-paths", "mgmt dhcp-client", "mgmt enable",
     "mtu", "name", "neighbor", "network", "ntp", "password", "prompt", "qos",
     "redistribute", "route-policy", "router-id", "router bgp",
     "router isis", "router ospf", "router rip", "shutdown", "snmp-server",
     "spanning-tree", "spbm", "speed", "ssh", "syslog", "system", "tagging",
-    "telnet", "untagged-frames", "username", "virtual-ist", "vrf", "vtep", "web-server",
+    "telnet", "untagged-frames", "untagged-frames-discard", "username", "virtual-ist", "vrf", "vtep", "web-server",
 ))
 _VLAN_COMMANDS = frozenset(("create", "delete", "name", "members", "mlt", "i-sid", "ports", "type", "enable",
                             "disable", "spanning-tree", "private-vlan"))

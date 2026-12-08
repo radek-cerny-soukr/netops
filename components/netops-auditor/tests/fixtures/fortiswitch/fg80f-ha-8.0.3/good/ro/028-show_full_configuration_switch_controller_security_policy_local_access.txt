@@ -1,0 +1,9 @@
+show full-configuration switch-controller security-p olicy local-access
+config switch-controller security-policy local-access
+    edit "default"
+        set mgmt-allowaccess https ping ssh
+        set internal-allowaccess https ping ssh
+    next
+end
+
+SSS00SSS00000001(Primary) $ 

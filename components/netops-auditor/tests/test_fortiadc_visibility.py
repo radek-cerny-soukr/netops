@@ -335,3 +335,93 @@ def test_review_scope_refuses_merged_administrator_reference(tmp_path, capsys, m
                            admin_password_file="reference")
     assert fortiadc_measure.scope(args) == 3
     assert json.loads(capsys.readouterr().out)["result"] == "unverified"
+
+
+@pytest.mark.parametrize("section,field", [
+    ("router ospf\nconfig ospf-interface", "authentication-text"),
+    *[("system global", field) for field in (
+        "acme-eab-key-hmac", "auth-password", "auth-password-l1", "auth-password-l2",
+        "auth-server-secret", "authentication-key", "authkey", "authpasswd",
+        "aws-api-key", "azure-api-key", "captcha-secret-key", "ddns-password",
+        "eab-key-hmac", "eap-password", "enckey", "est-http-password", "est-srp-password",
+        "group-authentication-secret", "group-password", "http-password", "key-string", "keytab",
+        "ldap-password", "login-passwd", "login-password", "logon-password", "mfa-password",
+        "passphrase", "passwd-value", "passwd1", "passwd2", "passwd3", "password2", "password3",
+        "password4", "password5", "pre-shared-key", "preshared-key", "private-data-encryption-key",
+        "private-key-password", "privatekey", "proxy-password", "psksecret", "psksecret-remote",
+        "secondary-secret", "scep-password", "sso-password", "tertiary-secret", "uploadpass",
+        "alicloud-access-key-secret", "apcfg-auto-cert-est-http-password",
+        "apcfg-auto-cert-scep-password", "apcfg-lte-auth-password", "auth-string",
+        "ble-rtls-server-token", "cloud-authentication-access-key", "connection-request-password",
+        "cups-api-key", "ddns-key", "fortipresence-secret", "gck-private-key",
+        "inter-controller-key", "n-mhae-key", "openai-api-key", "openai-api-key-part2", "pin-init",
+        "policy-saskey", "ppk-secret", "pptp-password", "rsso-secret", "sae-password",
+        "sae-private-key", "sam-cwp-password", "sam-password", "sam-private-key-password",
+        "secondary-key", "seed", "server-key", "sim-pin", "sim1-pin", "sim1-pin-code", "sim2-pin",
+        "sim2-pin-code", "sip-password", "ssh-hsk-password", "tc-api-key", "tertiary-key",
+        "vcenter-password", "wan-port-auth-password", "wifi-key", "wifi-passphrase",
+        "wifi-private-key-password",
+    )],
+])
+def test_review_fortiadc_secret_names_keep_structure_and_normalize_values(section, field):
+    pytest.importorskip("netops_helper")
+    from live import fortiadc_measure
+    from netops_helper import config_fortiadc, configuration
+
+    before = f"config {section}\nset {field} SyntheticCredentialOne\n" + "end\n" * (1 + section.count("\n"))
+    after = before.replace("SyntheticCredentialOne", "SyntheticCredentialTwo")
+    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+    content, hidden, count = configuration.redact(before, (), "all", policy=policy)
+    public = content.page(0, content.total)[0]
+    assert public == before.replace("SyntheticCredentialOne", "<REDACTED:credential#1>").replace("\nset ", "\n    set ")
+    assert not len(hidden) and count == 1
+    assert content.sha256 == fortiadc_measure.normalized(before) == fortiadc_measure.normalized(after)
+
+
+def test_review_fortiadc_reference_fields_remain_public():
+    pytest.importorskip("netops_helper")
+    from live import fortiadc_measure
+    from netops_helper import config_fortiadc, configuration
+
+    before = (
+        "config router ospf\nconfig ospf-interface\n"
+        "    set authentication text\n    set authentication-md5 MD5Profile\nend\nend\n"
+        "config user radius\n    set auth-type pap\nend\n"
+        "config system time ntp\nconfig ntp-server\n    set key-id 42\n    set key-type sha256\nend\nend\n"
+        "config system certificate local\n    set private-key-file KeyFileName\nend\n"
+        "config system sdn-connector\n    set aws-accesskey SyntheticAccessKeyId\n"
+        "    set oci-cert CertificateObject\nend\n"
+        "config global-dns-server general\n    set certificate DNSCertificate\nend\n"
+        "config user saml-sp\n    set local-cert SAMLCertificate\nend\n"
+        "config load-balance profile\nconfig mysql-sharding\n    set key PartitionColumn\nend\nend\n"
+        "config load-balance pool\nconfig pool_member\n    set pool_member_cookie RoutingCookie\nend\nend\n"
+        'config load-balance persistence\n    set cookie-custom-attr-value "SameSite=Strict"\nend\n'
+        "config system health-check\n    set password-type user-password\nend\n"
+    )
+    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+    content, hidden, count = configuration.redact(before, (), "all", policy=policy)
+    assert content.page(0, content.total)[0] == before
+    assert not len(hidden) and count == 0
+    assert fortiadc_measure.normalized(before) != fortiadc_measure.normalized(before.replace("KeyFileName", "OtherFile"))
+
+
+@pytest.mark.parametrize("name_first", [False, True])
+def test_review_fortiadc_rewrite_masks_only_credential_header_values(name_first):
+    pytest.importorskip("netops_helper")
+    from live import fortiadc_measure
+    from netops_helper import config_fortiadc, configuration
+
+    lines = ["    set header-name Authorization\n", '    set header-value "Bearer SyntheticCredentialOne"\n']
+    if not name_first:
+        lines.reverse()
+    before = (
+        "config load-balance content-rewriting\nedit protected\n" + "".join(lines)
+        + "next\nedit ordinary\n    set header-value BranchWest\n    set header-name X-Branch\nnext\n"
+        + 'edit inline\n    set header-value "X-Branch: BranchEast"\nnext\nend\n'
+    )
+    after = before.replace("SyntheticCredentialOne", "SyntheticCredentialTwo")
+    policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+    content, hidden, count = configuration.redact(before, (), "all", policy=policy)
+    assert content.page(0, content.total)[0] == before.replace("SyntheticCredentialOne", "<REDACTED:credential#1>")
+    assert not len(hidden) and count == 1
+    assert content.sha256 == fortiadc_measure.normalized(before) == fortiadc_measure.normalized(after)

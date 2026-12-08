@@ -196,6 +196,14 @@ def rest_digest(table, key, commands):
     return hashlib.sha256(SNMP_KEY.sub(r"\1<encrypted>", kept).encode()).hexdigest()
 
 
+def module_rest_digest(table, key, commands):
+    """The rest of the module of a secret object (aaa: accounts, RADIUS and TACACS+ servers and their enable lines;
+    snmpMaster: SNMPv3 users, groups and targets) without its own lines: an undo of its create stays the exact undo
+    when another module (a VLAN, a port) changed since, and not when this module changed (live test 5320-B: an
+    unrelated VLAN made the undo of a RADIUS server secret_object_delete_refused)."""
+    return rest_digest(table, key, [command for command in commands if command.module == MODULES[table]])
+
+
 # -- validation ------------------------------------------------------------------------------------------------------
 
 def _address(value, name):
@@ -248,7 +256,8 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
         return
     if table in (RADIUS, TACACS):
         if before is not None and after is None and not undo:
-            raise Rejected(["%s %s holds a secret: it is removed only by the undo of the operation that created it"
+            raise Rejected(["%s %s holds a secret and is removed only by the undo of the operation that "
+                            "created it"
                             % (table, key)], reason_codes=[DELETE_REFUSED])
         state = after or before
         _address(state["server"], "server")
@@ -272,8 +281,8 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
             raise Rejected(["snmpv3-user %s is named by %s: remove them first (their undo), a removed user would "
                             "leave them without a user" % (key, ", ".join(users))], reason_codes=[DELETE_REFUSED])
         if before is not None and after is None and not undo:
-            raise Rejected(["snmpv3-user %s holds a secret: it is removed only by the undo of the operation that"
-                            " created it" % key], reason_codes=[DELETE_REFUSED])
+            raise Rejected(["snmpv3-user %s holds a secret and is removed only by the undo of the "
+                            "operation that created it" % key], reason_codes=[DELETE_REFUSED])
         return
     state = after or before
     if table == SNMP_GROUP:

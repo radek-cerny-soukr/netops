@@ -195,7 +195,10 @@ TEMP_FILE = (
 # remove/remove-dir), base64 data, and the next path, if any.
 def write_script(family=None, paths=()):
     """The write step; the reload runs under timeout RELOAD_SECONDS without the lock descriptor (a hanging reload
-    neither keeps the lock nor outlives the timeout). paths are the further files of the digest of the other files."""
+    neither keeps the lock nor outlives the timeout). paths are the further files of the digest of the other files.
+    The reload's stderr goes to a file of the guard state, not to the session (a reload that cuts the session must not
+    fail on its output); its lines with the prefix netops-reload- (the warnings the ifupdown2 syntax check passed) are
+    printed after the reload."""
     return (
         'trap "" HUP PIPE; id=$1; f=$2; d=/var/lib/netops-admin/$id; ' + _locked(LOCK_SECONDS, 51) +
         '[ -d "$d" ] && [ ! -e "$d/restored" ] && [ ! -e "$d/confirmed" ] || exit 50; '
@@ -213,7 +216,9 @@ def write_script(family=None, paths=()):
         'chmod "$1" -- "$t" && mv -fT -- "$t" "$f" || { rm -f -- "$t"; exit 43; };; esac; '
         'if [ "$#" -eq 2 ]; then break; fi; f=$3; shift 3; done; '
         'if [ "$family" = account ]; then ' + _bounded('"$reload"') + ' >/dev/null 2>&1 9>&- || exit 43; '
-        'else ' + _bounded('"$reload"') + ' >/dev/null 2>&1 9>&- || exit 60; fi; '
+        'else ' + _bounded('"$reload"') + ' >/dev/null 2>"$d/reload.err" 9>&-; r=$?; '
+        'sed -n "s/^netops-reload-//p" "$d/reload.err" 2>/dev/null; rm -f -- "$d/reload.err"; '
+        '[ "$r" = 0 ] || exit 60; fi; '
         'for l in $links; do if ip link show dev "$l" >/dev/null 2>&1; then ip link delete dev "$l" || exit 62; fi; '
         'done; exit 0')
 
@@ -648,6 +653,7 @@ class Transaction:
     files_sha256: str | None = None  # digest of the other files the reload reads, checked again before the reload
     other_paths: tuple = ()  # further files of that digest (the main rsyslog file the service names with -f)
     restored_proven: bool = False  # the guard's return was read back before the cleanup removed its marker
+    warnings: tuple = ()  # the warnings of the reload's syntax check that did not stop it (ifupdown2), journaled
 
 
 # phases in which the own drop-in was not written yet: a recovery removes the guard and refuses the change
@@ -780,6 +786,9 @@ class Executor:
             code, message = WRITE_REFUSED[rc]
             self._cancel(tx, code)
             raise Rejected([message], reason_codes=[code])
+        warnings = tuple(line for line in _out.splitlines() if line.startswith("warning: "))
+        if warnings:
+            tx.warnings = warnings
         if rc != 0:
             return self.revert(tx, change, "linux_reload_failed" if rc >= 60 else "linux_write_failed")
         self._set(tx, "reloaded")
@@ -920,13 +929,13 @@ class Executor:
 
 def transaction(data) -> Transaction:
     data = dict(data)
-    for name in ("links_created", "links_removed", "restore_reload", "other_paths"):
+    for name in ("links_created", "links_removed", "restore_reload", "other_paths", "warnings"):
         data[name] = tuple(data.get(name, ()))
     return Transaction(**data)
 
 
 def transaction_data(tx) -> dict:
     data = asdict(tx)
-    for name in ("links_created", "links_removed", "restore_reload", "other_paths"):
+    for name in ("links_created", "links_removed", "restore_reload", "other_paths", "warnings"):
         data[name] = list(data[name])
     return data

@@ -36,7 +36,7 @@ def test_rule_fixture_triplet(suffix, intent, section, reason):
         assert state == (engine.EVALUATED, "")
         assert len(findings) == (name == "positive")
         if intent:
-            assert evaluate(rule, tree, {}) == ((), (engine.EVALUATED, ""))
+            assert evaluate(rule, tree, {}) == ((), (engine.NOT_EVALUATED, "policy-not-configured"))
 
     partial = (fixtures / "not-evaluated.conf").read_text()
     if section == "system admin":

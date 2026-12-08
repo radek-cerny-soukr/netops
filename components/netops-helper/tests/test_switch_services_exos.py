@@ -126,7 +126,7 @@ def test_service_credentials_removed_before_paging(monkeypatch):
     assert answer['ok'] is True
     encoded = json.dumps(answer)
     assert 'switch-services-credential' not in encoded and 'switch-services-unlabelled-community' not in encoded
-    assert 'SNMP access' in encoded and 'snmp_targets' in encoded
+    assert 'SNMP access' in encoded and 'SNMP Notification Receivers' in encoded
 
 
 @pytest.mark.parametrize('table,query,capture', [

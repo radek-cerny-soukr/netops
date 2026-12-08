@@ -75,7 +75,8 @@ def test_rule_fixtures(short_id, form):
 @pytest.mark.parametrize("short_id", INTENTS)
 def test_missing_intent_precedes_visibility(short_id):
     metadata, _ = replay(fixture(short_id, "not-evaluated"))
-    assert evaluate(short_id, metadata, intent={}) == ((), ("evaluated", ""))
+    # A rule the intent does not request reads nothing: not evaluated, never a pass.
+    assert evaluate(short_id, metadata, intent={}) == ((), ("not-evaluated", "policy-not-configured"))
 
 
 @pytest.mark.parametrize("short_id", ["mgmt.lockout", "time.no-ntp-source", "logging.no-syslog-target",

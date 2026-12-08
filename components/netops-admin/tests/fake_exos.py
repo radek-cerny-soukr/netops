@@ -22,6 +22,15 @@ def fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
+def counted(answer: str) -> str:
+    """The answer of show configuration difference ... | count: the comparison followed by Total lines: N, the
+    number of its lines (Total lines: 0 when the files match), measured on X440-G2 33.7.1.6-patch1-11
+    (fixtures/exos_live_1018/x440g2-33.7.1.6__difference-exec.txt)."""
+    if answer and not answer.endswith("\n"):
+        answer += "\n"
+    return answer + "Total lines: %d\n" % len(answer.splitlines())
+
+
 def without_management_vr(listing: str) -> str:
     listing = re.sub(r"^VR-Mgmt .*\n", "", listing, flags=re.M)
     return re.sub(r"^(Total (?:System )?VRs +: +)3\b", r"\g<1>2", listing, flags=re.M)

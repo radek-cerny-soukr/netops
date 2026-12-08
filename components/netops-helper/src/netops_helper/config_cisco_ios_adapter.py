@@ -2,8 +2,8 @@
 
 The tested combination is IOSv ``15.9(3)M12`` build ``fc1``, image family ``VIOS-ADVENTERPRISEK9-M``
 (``tests/fixtures/real/cisco_ios/iosv_15.9.3M12/version.txt``).  Another model, release or image family
-(e.g. IOSvL2 or a Catalyst) is read too and reported as ``firmware_support`` ``untested``; the line-based stream redactor hides every line it does not know on every
-version.  The model is read from the separate hardware line of ``show version`` only (for the tested
+(e.g. IOSvL2 or a Catalyst) is read too and reported as ``firmware_support`` ``untested``; on every version the
+stream consumer returns every line and masks only the values of the secret classes (redaction version 2).  The model is read from the separate hardware line of ``show version`` only (for the tested
 IOSv also checked against the header), never from file names, serial numbers or host names; when no
 single hardware line is recognized the model is unknown (``None``).  ``show running-config`` is
 privileged EXEC and, without ``all``, omits default values (Cisco command reference); this is not a
@@ -19,7 +19,7 @@ import re
 
 from netops_core import tested
 
-from .config_cisco_ios import MARKER
+from .config_cisco_ios import MARKER, REDACTION_VERSION
 from . import config_cisco_projection
 
 PLATFORM = 'cisco_ios'
@@ -34,10 +34,17 @@ TESTED_NAME = 'Cisco IOS'
 IMAGE_FAMILY = 'VIOS-ADVENTERPRISEK9-M'
 IDENTITY_MAX_BYTES = 65536
 
-POLICY_DESCRIPTOR = (PLATFORM, 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1', MARKER,
-                     COMMAND, IDENTITY_COMMANDS, IMAGE_FAMILY, TESTED)
-PROFILE = PLATFORM + '-full-1:' + hashlib.sha256(
+POLICY_DESCRIPTOR = (PLATFORM, 'config_cisco_ios.StreamRedactor', 'ios-secret-classes-%d' % REDACTION_VERSION,
+                     MARKER, COMMAND, IDENTITY_COMMANDS, IMAGE_FAMILY, TESTED)
+PROFILE = PLATFORM + '-full-%d:' % REDACTION_VERSION + hashlib.sha256(
     json.dumps(POLICY_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest()
+
+_PREVIOUS_DESCRIPTOR = (PLATFORM, 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1',
+                        '<UNVERIFIED:cisco-ios-opaque-line>', COMMAND, IDENTITY_COMMANDS, IMAGE_FAMILY, TESTED)
+# Redaction version 1 (allowlist with opaque-line markers). Its saved snapshots, backups and baselines are
+# refused as redaction_version_changed: take a fresh capture or backup (docs/security/redaction-versions.md).
+PREVIOUS_PROFILES = (PLATFORM + '-full-1:' + hashlib.sha256(
+    json.dumps(_PREVIOUS_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest(),)
 
 VISIBILITY = ('account-rights-not-verified', 'formats-not-verified')
 

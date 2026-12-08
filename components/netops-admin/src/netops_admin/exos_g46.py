@@ -167,9 +167,16 @@ def precheck(snapshot, table, key, before, after, entry_type):
         tokens = {token.casefold() for token in command.tokens[2:]}
         if command.tokens[:3] == ("configure", proto, "routerid") and len(command.tokens) == 4:
             continue
+        if _edge_priority(command):
+            continue
         if _decode(command, proto) is None and (
                 table in (OSPF, BGP) or name.casefold() in tokens or "all" in tokens or tokens & {"vr", "vrf"}):
             refuse(f"line {command.line} has {proto} settings outside this routing profile")
+    if table == OSPF and proto == OSPF and (after or {}).get("admin-state") == "enabled" \
+            and (before or {}).get("admin-state") != "enabled" and not _routing_interface(snapshot):
+        refuse("OSPF can be enabled only with an IPv4 interface in routing mode: no VLAN in VR-Default has an IPv4 "
+               "address with IP forwarding enabled, and the switch refuses enable ospf with 'No IP interface is in "
+               "routing mode' (measured on 5320, 33.7.1.6-patch1-32)")
     if table == AREA and after is None:
         if any(name in command.tokens[2:] and not owns(command, table, key) for command in _module(snapshot, proto)):
             refuse("the OSPF area still has routing settings or interfaces")
@@ -182,6 +189,27 @@ def precheck(snapshot, table, key, before, after, entry_type):
     if table == PEER and after:
         if any(after.get(attr, "").casefold() in ("all", "none") for attr in POLICIES):
             refuse("a named BGP policy is required; remove the attachment with null")
+
+
+def _edge_priority(command):
+    """The priority-0 line that Switch Engine with the OSPF Edge license writes for a routed VLAN by itself
+    (exos.ospf_edge_line); it belongs to the IP configuration of the VLAN, not to an OSPF profile object."""
+    from netops_admin.exos import ospf_edge_line
+    return ospf_edge_line(command)
+
+
+def _routing_interface(snapshot):
+    """A VLAN of VR-Default (the VR of the OSPF profile) other than Mgmt with an IPv4 address and enabled IPv4
+    forwarding (an interface in routing mode). A routed VLAN of a user VR does not let OSPF of VR-Default start."""
+    from netops_admin.exos import MANAGEMENT_VLAN, l3_owner, outside_default_vr
+    kinds, names = {}, {}
+    for command in snapshot.commands:
+        owner = l3_owner(command)
+        if owner is not None and owner[0].casefold() != MANAGEMENT_VLAN.casefold():
+            kinds.setdefault(owner[0].casefold(), set()).add(owner[1])
+            names.setdefault(owner[0].casefold(), owner[0])
+    return any({"ipv4", "forwarding"} <= found and not outside_default_vr(snapshot, names[folded])
+               for folded, found in kinds.items())
 
 
 def _ospf_membership(proto, vlan, state):

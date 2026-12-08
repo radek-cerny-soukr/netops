@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from netops_auditor import l1_exos
 
-from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
+from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, shown
 from netops_admin import (endpoint_neighbors, exos_aaa, exos_access_profiles, exos_acl, exos_g44, exos_g46,
                           exos_netlogin, exos_port_controls, exos_secrets, exos_services, exos_vlan_vr, membership)
 from netops_core import tested
@@ -89,6 +89,8 @@ class Snapshot:
         self.firmware = firmware
         self.acl_file_observation = text.split("\n", 1)[0]
         self.inventory = None
+        # System Type of show switch read by this operation (exos_g44.without_mlag), None when not read
+        self.model = None
         try:
             self.configuration = l1_exos.parse(text)
         except l1_exos.ParseError as exc:
@@ -158,9 +160,13 @@ class Snapshot:
                 return entry, tokens[3], tokens[4]
         return None
 
-    def _is_own(self, command, key: str, l3=True) -> bool:
+    def _is_own(self, command, key: str, l3=True, edge=False) -> bool:
         folded = key.casefold()
         tokens = command.tokens
+        if edge_excluded(edge, command, folded):
+            # the OSPF Edge priority line is the side effect of a plan that gives or takes the IPv4 address or the
+            # IPv4 or IPv6 routing of the VLAN (edge_expected); for any other plan it stays outside the VLAN
+            return True
         if command.starts_with("create", "vlan") and len(tokens) >= 3 and tokens[2].casefold() == folded:
             return True
         owner = self._owner(command)
@@ -231,7 +237,7 @@ class Snapshot:
         return sorted(
             "line %d (module %s)" % (command.line, command.module or "-")
             for command in self.commands
-            if self._mentions(command, key) and not self._is_own(command, key)
+            if self._mentions(command, key) and not self._is_own(command, key, edge=True)
         )
 
     def in_use(self, key: str) -> bool:
@@ -240,8 +246,14 @@ class Snapshot:
     def tags(self) -> set:
         return {entry.attributes["tag"] for entry in self.vlans.values() if "tag" in entry.attributes}
 
+    def aaa_rest_digest(self, table: str, key: str, safeguard_id=None) -> str:
+        """The rest of the module of a secret object (exos_aaa.module_rest_digest), prepared as rest_digest."""
+        commands = tuple(command for command in _without_safeguards(self.configuration.commands, safeguard_id=safeguard_id)
+                         if not _default_recovery(command))
+        return exos_aaa.module_rest_digest(table, key, commands)
+
     def rest_digest(self, table: str, key: str, safeguard_id=None, port_description=True, *,
-                    scope=(), expected=None, require_default=True) -> str:
+                    scope=(), expected=None, require_default=True, edge=False) -> str:
         commands = tuple(command for command in _without_safeguards(self.configuration.commands, safeguard_id=safeguard_id)
                          if not _default_recovery(command))
         if table in SCOPED_TABLES:
@@ -273,7 +285,8 @@ class Snapshot:
             lines = [command.text for command in commands if not exos_g46.owns(command, table, key)]
         else:
             owns_l3 = self.owns_vlan_l3(key)
-            lines = [command.text for command in commands if not self._is_own(command, key, l3=owns_l3)]
+            lines = [command.text for command in commands if not self._is_own(command, key, l3=owns_l3, edge=edge)]
+            lines += edge_marker_lines(edge)
         return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
@@ -357,6 +370,8 @@ def absent(snapshot, table: str, key: str) -> list:
             if key not in snapshot.inventory:
                 return ["port %s is not reported by the switch" % key]
             return [membership.NATIVE_REFUSAL]
+    if table == exos_services.NAME:
+        exos_services.factory_name()
     return ["object %r does not exist" % key]
 
 
@@ -673,7 +688,14 @@ TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 SWITCH_CLOCK_FORMAT = "%a %b %d %H:%M:%S %Y"
 SWITCH_TIME = re.compile(r"^Current Time:\s+(\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s*$", re.MULTILINE)
 SYSNAME = re.compile(r"^SysName:\s+(\S+)\s*$", re.MULTILINE)
-IMAGE_VERSION = re.compile(r"^Image[ \t]*:[ \t]*ExtremeXOS version (?P<base>\S+)"
+SYSTEM_TYPE = re.compile(r"^System Type:[ \t]+(\S+)[ \t]*$", re.MULTILINE)
+
+
+def system_type(text: str):
+    """The model of show switch (``System Type:      X435-8P-4S``), or None when the switch printed no single one."""
+    found = set(SYSTEM_TYPE.findall(text))
+    return found.pop() if len(found) == 1 else None
+IMAGE_VERSION = re.compile(r"^Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version (?P<base>\S+)"
                            r"(?:[ \t]+(?P<token>\S+))?", re.MULTILINE)
 TIMER_ROW = re.compile(r"^(\S+)\s+(\S+)\s+([edop]+)(?:\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}))?\s*$", re.MULTILINE)
 UPM_SEPARATOR = re.compile(r"\s*(?:={3,}|-{3,})\s*")
@@ -744,10 +766,23 @@ def _clear_unreadable():
                     reason_codes=["clear_readback_unreadable"])
 
 
+OFF_LINK_ND = re.compile(r"Error:\s*IPv6 subnet not on an interface\.?")
+
+
 def clear_observation(table: str, target: ClearTarget, text: str) -> dict:
-    if any(line.strip().startswith(ERROR_PREFIXES) for line in text.splitlines()):
-        raise _clear_unreadable()
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if table == "neighbor-discovery" and any(OFF_LINK_ND.fullmatch(line) for line in lines):
+        # measured on EXOS-VM 33.6.1.14 (fixture nd-miss), 5320 (33.7.1.6-patch1-32) and X440-G2 (33.7.1.6-patch1-11):
+        # the cache of an address outside every IPv6 subnet of the VR is an empty table with this error line; such
+        # an address has no neighbor entry to clear
+        rest = [line for line in lines if not OFF_LINK_ND.fullmatch(line)]
+        if len(rest) != len(lines) - 1 or any(line.startswith(ERROR_PREFIXES) for line in rest) \
+                or _clear_neighbors(rest, target, False):
+            raise _clear_unreadable()
+        raise Rejected(["IPv6 address %s is not on a subnet of an IPv6 interface in %s, so the switch keeps no "
+                        "neighbor entry for it" % (target.value, target.vr)], reason_codes=["clear_no_entry"])
+    if any(line.startswith(ERROR_PREFIXES) for line in lines):
+        raise _clear_unreadable()
     if table == "port-counters":
         return _clear_port_counters(lines, target.value)
     entries = _clear_fdb(lines, target) if table == "fdb" else _clear_neighbors(lines, target, table == "iparp")
@@ -1052,6 +1087,13 @@ def poe_not_capable_answer(rc, text: str, key: str) -> bool:
     return rc == POE_NOT_CAPABLE_RC and lines == ["Port %s is not inline-power capable" % key]
 
 
+def poe_not_capable_line(rc, text: str, key: str) -> bool:
+    """The single line ``Port N is not inline-power capable`` of show inline-power configuration ports N, with exit
+    status 0 or the 250 of show inline-power info (the X435 live test recorded the line, not its status)."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return rc in (0, POE_NOT_CAPABLE_RC) and lines == ["Port %s is not inline-power capable" % key]
+
+
 def poe_detail(text: str, key: str) -> dict:
     """show inline-power info detail ports N: the configured admin state and the inline power state."""
     refused = POE_NOT_CAPABLE.search(text)
@@ -1191,7 +1233,8 @@ def references_without_members(snapshot, key: str) -> list:
     return sorted(
         "line %d (module %s)" % (command.line, command.module or "-")
         for command in snapshot.commands
-        if snapshot._mentions(command, key) and not snapshot._is_own(command, key) and not _own_membership(command, key)
+        if snapshot._mentions(command, key) and not snapshot._is_own(command, key, edge=True)
+        and not _own_membership(command, key)
     )
 
 
@@ -1308,7 +1351,7 @@ def touched_untagged(before, after) -> list:
                   | set(_port_list((after or {}).get("untagged-ports"))), key=port_order)
 
 
-def g43_rest_digest(snapshot, kind: str, name: str, touched=(), safeguard_id=None) -> str:
+def g43_rest_digest(snapshot, kind: str, name: str, touched=(), safeguard_id=None, edge=False) -> str:
     """The configuration outside a switch rest VLAN plan.
 
     rename: every line except the own lines of the VLAN, with the current name of the VLAN (the old one before,
@@ -1343,9 +1386,13 @@ def g43_rest_digest(snapshot, kind: str, name: str, touched=(), safeguard_id=Non
                 other[port] = kept
         owns_l3 = snapshot.owns_vlan_l3(name)
         lines = [command.text for command in commands
-                 if not snapshot._is_own(command, name, l3=owns_l3) and not _is_membership(command)
+                 if not snapshot._is_own(command, name, l3=owns_l3, edge=edge) and not _is_membership(command)
                  and not membership.default_rendering(snapshot, command)]
         body = {"configuration": lines, "other_memberships": other}
+        if isinstance(edge, dict):
+            for module in EDGE_MODULES:
+                if module in edge:
+                    body[module + "_edge_priority"] = edge[module]
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -1389,8 +1436,9 @@ def predicted_text(snapshot, plan, text: str) -> str:
                 modes["untagged"] = set()
             modes[mode].add(key)
     owns_l3 = snapshot.owns_vlan_l3(key)
+    edge = edge_expected(before, after)
     kept = [command for command in snapshot.commands
-            if not snapshot._is_own(command, key, l3=owns_l3) and not _is_membership(command)]
+            if not snapshot._is_own(command, key, l3=owns_l3, edge=edge) and not _is_membership(command)]
     added = []
     if after is not None:
         added += ['create vlan "%s"' % key]
@@ -1512,6 +1560,138 @@ def l3_owner(command):
     return None
 
 
+EDGE_MODULES = ("ospf", "ospfv3")
+
+
+def edge_line_module(command):
+    """The module ("ospf" or "ospfv3") of an OSPF Edge priority line ``configure ospf vlan <vlan> priority 0`` in
+    module ospf or ``configure ospfv3 vlan <vlan> priority 0`` in module ospfv3, otherwise None. Switch Engine with
+    the OSPF Edge license (4220 and X440-G2 with 33.7.1.6) writes the ospf line by itself when a VLAN gets an IPv4
+    routing interface (X440-G2 already for an IPv4 address without IP forwarding) and the ospfv3 line when it gets an IPv6 routing interface (enable ipforwarding ipv6 vlan, X440-G2
+    measured 2026-12-06), and removes them with the VLAN. The lines carry no attribute of the VLAN profile: they are
+    not references of the VLAN, and only a plan that turns routing of that family on or off may add or remove its
+    line (edge_expected, edge_moves); otherwise the rest digest keeps it."""
+    tokens = command.tokens
+    if (command.module in EDGE_MODULES and len(tokens) == 6 and tokens[:3] == ("configure", command.module, "vlan")
+            and tokens[4:] == ("priority", "0")):
+        return command.module
+    return None
+
+
+def ospf_edge_line(command) -> bool:
+    """An OSPF Edge priority line of either family (edge_line_module)."""
+    return edge_line_module(command) is not None
+
+
+def edge_excluded(edge, command, folded) -> bool:
+    """The OSPF Edge priority line of the VLAN that a digest or prediction leaves out: edge True leaves out the line
+    of both families (references), a tuple or dict of modules (edge_expected, edge_marker) only those families."""
+    module = edge_line_module(command)
+    if module is None or command.tokens[3].casefold() != folded or not edge:
+        return False
+    return edge is True or (not isinstance(edge, str) and module in edge)
+
+
+def ipv4_routed(state) -> bool:
+    """A VLAN state with an IPv4 address and enabled IPv4 forwarding (an IPv4 interface in routing mode)."""
+    return bool(state) and "ipaddress" in state and state.get("ipforwarding") == ENABLED
+
+
+def ipv6_routed(state) -> bool:
+    """A VLAN state with an IPv6 address and enabled IPv6 forwarding (an IPv6 interface in routing mode)."""
+    return bool(state) and "ipv6-address" in state and state.get("ipforwarding-ipv6") == ENABLED
+
+
+EDGE_FAMILIES = (("ospf", ipv4_routed), ("ospfv3", ipv6_routed))
+
+
+def ipv4_addressed(state) -> bool:
+    """A VLAN state with an IPv4 address (with or without IPv4 forwarding)."""
+    return bool(state) and "ipaddress" in state
+
+
+def edge_moves(module, before, after) -> tuple:
+    """(appear, disappear): whether the switch may add or remove the OSPF Edge priority line of module with the plan.
+
+    ospf: the line may appear when the VLAN gets an IPv4 address or IPv4 routing and has an address after the plan,
+    and may disappear when the VLAN loses its IPv4 address or IPv4 routing. X440-G2 with 33.7.1.6-patch1-11 writes it
+    for a VLAN with only an IPv4 address, without IP forwarding (live tests 2026-12-06), Switch Engine with routing;
+    both keep it for a change that touches neither. ospfv3: the line follows IPv6 routing (enable ipforwarding ipv6
+    vlan, measured on X440-G2)."""
+    if module == "ospf":
+        had, has = ipv4_addressed(before), ipv4_addressed(after)
+        was, now = ipv4_routed(before), ipv4_routed(after)
+        return has and (not had or (now and not was)), (had and not has) or (was and not now)
+    was, now = ipv6_routed(before), ipv6_routed(after)
+    return now and not was, was and not now
+
+
+def edge_expected(before, after) -> tuple:
+    """The modules of the OSPF Edge priority lines that the VLAN plan may add or remove (edge_moves): "ospf" when it
+    gives the VLAN an IPv4 address or turns IPv4 routing on (create of an addressed or routed VLAN, address or
+    forwarding added) or takes it away (delete, address or forwarding removed), "ospfv3" when it turns IPv6 routing on
+    or off. Any other change of the VLAN (a replaced address, a description, ports) keeps those lines as they were.
+    Empty: the plan moves no line."""
+    return tuple(module for module in EDGE_MODULES if any(edge_moves(module, before, after)))
+
+
+# The rest digest of a plan with edge_expected leaves the OSPF Edge priority lines of those families out and records
+# instead whether each line was there before the change (a marker per module). The check after the change accepts
+# only the markers that its own snapshot may follow (edge_markers), so the direction of the change is compared, not
+# the line dropped. The IPv4 marker line keeps its earlier text, so a plan of an IPv4 change keeps its digest.
+EDGE_PRESENT, EDGE_ABSENT = "present", "absent"
+EDGE_MARKERS = (EDGE_PRESENT, EDGE_ABSENT)
+EDGE_MARKER_LINE = "# admin: ospf edge priority line %s before the change"
+EDGE_MARKER_LINES = {"ospf": EDGE_MARKER_LINE, "ospfv3": "# admin: ospfv3 edge priority line %s before the change"}
+
+
+def edge_marker_lines(edge) -> list:
+    """The marker lines of a marker dict (module -> present/absent) in the order of EDGE_MODULES."""
+    if not isinstance(edge, dict):
+        return []
+    return [EDGE_MARKER_LINES[module] % edge[module] for module in EDGE_MODULES if module in edge]
+
+
+def edge_line_present(snapshot, key, module="ospf") -> bool:
+    """The snapshot holds the OSPF Edge priority line of the VLAN in module (ospf or ospfv3)."""
+    folded = key.casefold()
+    return any(edge_line_module(command) == module and command.tokens[3].casefold() == folded
+               for command in snapshot.commands)
+
+
+def edge_marker(snapshot, key, modules=("ospf",)) -> dict:
+    """The markers of the snapshot read before the change (the plan digest), one per module of edge_expected."""
+    return {module: EDGE_PRESENT if edge_line_present(snapshot, key, module) else EDGE_ABSENT for module in modules}
+
+
+def edge_markers(snapshot, key, before, after, expect) -> list:
+    """The plan markers (dicts as edge_marker) that the snapshot read after the change (expect "after") may follow.
+    Per family (edge_moves): a plan that gives the VLAN an address or routing lets the line appear or stay but not
+    disappear; one that takes it away lets the line disappear or stay but not appear. A snapshot of the original state (expect "before":
+    rollback, timed safeguard) returns routing to its state before the plan, and the switch adds or removes the line
+    with it: either marker."""
+    choices = []
+    for module in EDGE_MODULES:
+        appear, disappear = edge_moves(module, before, after)
+        if not (appear or disappear):
+            continue
+        if expect != "after":
+            allowed = EDGE_MARKERS
+        elif edge_line_present(snapshot, key, module):
+            # present after the change: it stayed, or it appeared when the plan may add it
+            allowed = EDGE_MARKERS if appear else (EDGE_PRESENT,)
+        else:
+            # absent after the change: it stayed absent, or it disappeared when the plan may remove it
+            allowed = EDGE_MARKERS if disappear else (EDGE_ABSENT,)
+        choices.append([(module, marker) for marker in allowed])
+    # every combination of the allowed markers (the order of itertools.product, without the import outside the
+    # planning modules of tests/support/check_gates.py)
+    combinations = [()]
+    for options in choices:
+        combinations = [combination + (option,) for combination in combinations for option in options]
+    return [dict(combination) for combination in combinations] if choices else []
+
+
 def vlan_interfaces(snapshot) -> dict:
     """VLAN name -> {"vr", "ipv4": [IPv4Interface], "ipv6": [IPv6Interface]} of every VLAN with an address,
     the built-in Mgmt VLAN (VR-Mgmt) included."""
@@ -1530,6 +1710,30 @@ def vlan_interfaces(snapshot) -> dict:
         except ValueError:
             continue
     return found
+
+
+def vlan_vr(command, folded):
+    """The VR that a line of module vlan assigns the VLAN to: ``create vlan "NAME" vr VR`` (saved so by the switch,
+    the only way a VLAN joins a user VR, exos_vlan_vr) or ``configure vr VR add vlan NAME``; VR-Default for
+    ``create vlan NAME`` alone, "" for another option of create vlan (an unknown placement), None for any other line.
+    Only the position of the VLAN name counts: ``configure vr test-vr add protocol ospf`` names no VLAN ospf."""
+    tokens = command.tokens
+    lower = tuple(token.casefold() for token in tokens)
+    if lower[:2] == ("create", "vlan") and len(tokens) >= 3 and lower[2] == folded:
+        if len(tokens) == 3:
+            return DEFAULT_VR
+        return tokens[4] if len(tokens) == 5 and lower[3] == "vr" else ""
+    if len(tokens) == 6 and lower[:2] == ("configure", "vr") and lower[3:5] == ("add", "vlan") and lower[5] == folded:
+        return tokens[2]
+    return None
+
+
+def outside_default_vr(snapshot, name) -> bool:
+    """A line of module vlan puts the VLAN into another VR than VR-Default (vlan_vr); an unknown option of its
+    create vlan line counts as outside, so OSPF of VR-Default does not rely on it."""
+    folded = name.casefold()
+    return any((vr := vlan_vr(command, folded)) is not None and vr.casefold() != DEFAULT_VR.casefold()
+               for command in snapshot.commands if command.module == "vlan")
 
 
 def routing_scope(snapshot, table, key, protected):
@@ -2100,7 +2304,9 @@ VR_LIST_TABLE = re.compile(
     r"-{3,}[^\S\n]*\n(?P<rows>.*?)^-{3,}[^\S\n]*$",
     re.MULTILINE | re.DOTALL,
 )
-VR_LIST_ROW = re.compile(rf"({VR_NAME.pattern})\s+\d+\s+\d+\s+[A-Za-z0-9-]{{8}}([DSUFN])[A-Za-z0-9-]{{3}}")
+# Flags: eight protocol columns, the VR type and the admin state. Older ExtremeXOS builds print the admin state in three
+# columns (--------S-46, bopri-ORS-46); Switch Engine 33.7.1.6-patch1-32 (5320) prints two (--------S46, bopri-ORS46).
+VR_LIST_ROW = re.compile(rf"({VR_NAME.pattern})\s+\d+\s+\d+\s+[A-Za-z0-9-]{{8}}([DSUFN])[A-Za-z0-9-]{{2,3}}")
 VR_LIST_LEGEND = frozenset((
     "Flags: Routing protocols configured on the Virtual Router",
     "(b) BGP, (i) ISIS, (m) MPLS, (o) OSPF, (O) OSPFv3, (p) PIM,",
@@ -2144,9 +2350,12 @@ def listed_virtual_routers(text: str) -> set[str]:
                 or total[3] != VR_LIST_TOTAL_LABELS[total[1]] or total[1] in totals):
             raise Rejected(["the virtual-router inventory contains an unrecognised footer"])
         totals[total[1]] = int(total[2])
-    rows = [VR_LIST_ROW.fullmatch(line.strip()) for line in table["rows"].splitlines()]
-    if any(row is None for row in rows):
-        raise Rejected(["the virtual-router inventory contains an unrecognised row"])
+    lines = table["rows"].splitlines()
+    rows = [VR_LIST_ROW.fullmatch(line.strip()) for line in lines]
+    for line, row in zip(lines, rows):
+        if row is None:
+            raise Rejected(["the virtual-router inventory contains an unrecognised row: %s"
+                            % shown(" ".join(line.split()))])
     names = [row[1] for row in rows]
     user_count = sum(row[2] in ("U", "D") for row in rows)
     system_count = sum(row[2] == "S" for row in rows)

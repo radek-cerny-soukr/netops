@@ -10,6 +10,7 @@ import ssl
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
 
 import pytest
 
@@ -378,6 +379,29 @@ def test_borrowed_session_counts_only_its_own_bytes_and_passes_the_remaining_bud
         assert "respect_session_limits" not in second_limits
         # The borrowed session stays open for its owner.
         assert session.run("get system status").rc == 0
+
+
+def test_slow_identity_exhausts_the_collection_deadline_before_the_export(tmp_path, monkeypatch):
+    log = fake.install(tmp_path, monkeypatch, answers())
+    elapsed = 0.0
+    deadline = 3.0
+    monkeypatch.setattr(fortiadc_audit, "Budget", partial(fortiadc_audit.Budget, clock=lambda: elapsed))
+
+    class SlowIdentity(Spy):
+        def run(self, command, **limits):
+            nonlocal elapsed
+            result = super().run(command, **limits)
+            elapsed = deadline
+            return result
+
+    with fortinet_session(fake.target(), fake.Credential()) as session:
+        with pytest.raises(collect.CollectError, match="show full-configuration: timeout") as caught:
+            collect.collect_ssh("adc-a", "fortiadc", fake.HOST, 22, fake.Credential(), fake.KEY_PIN,
+                                session=SlowIdentity(session), timeout=deadline)
+
+    assert fake.commands(log) == ["get system status"]
+    identity, export = caught.value.events
+    assert (identity.outcome, export.outcome, export.response_bytes) == ("ok", "failed", 0)
 
 
 def test_history_keeps_live_identities_across_a_marker_run(tmp_path, monkeypatch, capsys):

@@ -55,7 +55,7 @@ def _entry(lines, prefix):
             path['best'] = 'best' in (part.strip() for part in line.split(',')[1:])
             result['paths'].append(path)
             path = None
-        elif line == '[REDACTED]' or re.fullmatch(
+        elif re.fullmatch(
                 r'(?:Last update|Community|Extended Community|Advertised Path ID|Received Path ID): .+', line):
             if not result['paths'] or path is not None or pending_path is not None:
                 unparsed = True

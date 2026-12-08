@@ -1,0 +1,18 @@
+show full-configuration switch-controller flow-tracking
+config switch-controller flow-tracking
+    set sample-mode perimeter
+    set sample-rate 512
+    set format netflow9
+    set level ip
+    set max-export-pkt-size 512
+    set template-export-period 5
+    set timeout-general 3600
+    set timeout-icmp 300
+    set timeout-max 604800
+    set timeout-tcp 3600
+    set timeout-tcp-fin 300
+    set timeout-tcp-rst 120
+    set timeout-udp 300
+end
+
+FortiGate-60F $ 

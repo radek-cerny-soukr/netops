@@ -1,0 +1,16 @@
+show full-configuration switch-controller system
+config switch-controller system
+    set parallel-process-override disable
+    set data-sync-interval 60
+    set iot-weight-threshold 1
+    set iot-scan-interval 60
+    set iot-holdoff 5
+    set iot-mac-idle 1440
+    set nac-periodic-interval 60
+    set dynamic-periodic-interval 60
+    set tunnel-mode compatible
+    set caputp-echo-interval 30
+    set caputp-max-retransmit 5
+end
+
+FortiGate-60F # 

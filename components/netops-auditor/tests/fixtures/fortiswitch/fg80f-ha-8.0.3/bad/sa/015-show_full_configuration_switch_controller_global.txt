@@ -1,0 +1,29 @@
+show full-configuration switch-controller global
+config switch-controller global
+    set mac-aging-interval 300
+    set https-image-push enable
+    set vlan-optimization configured
+    set vlan-identity name
+    set mac-retention-period 24
+    set default-virtual-switch-vlan ''
+    set dhcp-server-access-list disable
+    set dhcp-option82-format ascii
+    set dhcp-option82-circuit-id intfname vlan mode
+    set dhcp-option82-remote-id mac
+    set dhcp-snoop-client-req drop-untrusted
+    set dhcp-snoop-client-db-exp 86400
+    set dhcp-snoop-db-per-port-learn-limit 64
+    set log-mac-limit-violations disable
+    set sn-dns-resolution enable
+    set mac-event-logging disable
+    set bounce-quarantined-link disable
+    set quarantine-mode by-vlan
+    set update-user-device mac-cache lldp dhcp-snooping l2-db l3-db
+    set fips-enforce enable
+    set firmware-provision-on-authorization disable
+    set switch-on-deauth no-op
+    set firewall-auth-user-hold-period 5
+    set switch-custom-cmd on-replay
+end
+
+SSS00SSS00000001(Primary) # 

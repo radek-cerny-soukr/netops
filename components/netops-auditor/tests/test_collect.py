@@ -1120,9 +1120,9 @@ LEGACY_OPTIONS = ("HostKeyAlgorithms=+ssh-rsa", "PubkeyAcceptedAlgorithms=+ssh-r
 
 def test_ssh_steps_are_a_table_per_platform():
     assert set(SSH_STEPS) == {"fortios", "exos", "cisco-ios", "cisco-nxos", "arista-eos", "juniper-junos",
-                              "fortiadc", "fabric-engine", "linux", "ruckus"}
-    # FortiADC takes its steps from the mandatory audit module only.
-    assert SSH_STEPS["fortiadc"] == ()
+                              "fortiadc", "fortiswitch", "fabric-engine", "linux", "ruckus"}
+    # FortiADC takes its steps from the mandatory audit module only, FortiSwitch from fortiswitch_audit.
+    assert SSH_STEPS["fortiadc"] == () == SSH_STEPS["fortiswitch"]
     assert [step.command for step in SSH_STEPS["fortios"]] == ["get system console", "show"]
     assert [step.command for step in SSH_STEPS["exos"]] == ["show configuration", "show version", "show switch"]
     assert (SSH_STEPS["fortios"][0].field, SSH_STEPS["fortios"][0].expect) == ("output", "standard")
@@ -1139,6 +1139,13 @@ def test_ssh_steps_are_a_table_per_platform():
             # Each pinned interactive collector owns its read plan.
             assert not steps
             continue
+        if platform == "fortiswitch":
+            # Identity, then the switch's configuration and operational reads; no dump step.
+            from netops_auditor import fortiswitch_audit
+            steps = fortiswitch_audit.ssh_steps("S000SSSS00000002")
+            assert [step.identity for step in steps].count(True) == 1 and steps[0].identity
+            assert not any(step.snapshot for step in steps) and all(step.section for step in steps)
+            continue
         if platform == "fortiadc":
             from netops_auditor import fortiadc_audit
             steps = fortiadc_audit.SSH_STEPS
@@ -1152,7 +1159,7 @@ def test_ssh_steps_are_a_table_per_platform():
 
 @pytest.mark.parametrize(
     "platform",
-    ("fortiswitch", "ios", "junos", "FortiOS", "EXOS", "", "   ", None, 1, True, ["exos"]),
+    ("fortiswitch2", "ios", "junos", "FortiOS", "EXOS", "", "   ", None, 1, True, ["exos"]),
 )
 def test_ssh_refuses_a_platform_without_a_step_table(platform):
     runner = FakeRunner()
@@ -1231,6 +1238,40 @@ def test_ssh_fortios_pager_stops_the_collection_and_changes_nothing():
     assert error.event.outcome == "failed"
     assert error.event.response_sha256 == hashlib.sha256(CONSOLE_MORE).hexdigest()
     assert CANARY_KEY not in str(error)
+
+
+@pytest.mark.parametrize(("field", "value"), [("model", "Switch-7400"), ("version", "9.6.1 build 208")])
+def test_unrecognized_diagnostic_field_preserves_the_value(field, value):
+    from netops_auditor.collect import _described
+
+    assert _described(value, field) == repr(value)
+
+
+def test_ssh_preflight_error_preserves_the_value_with_credentials_masked():
+    console = CONSOLE_MORE.replace(b": more", b": alternate ENC " + CANARY.encode() + b" for 192.0.2.9")
+    error = ssh_failure(FakeRunner(console=console))
+    assert "'alternate ENC NETOPS_REDACTED for 192.0.2.9'" in str(error)
+    assert CANARY not in str(error)
+
+
+def test_diagnostic_masks_proxy_userinfo_with_delimiters():
+    from netops_auditor.collect import _described
+
+    url = "http://audit:pa?ss#1@extra@proxy.example.org:3128"
+    assert _described(url, "proxy") == repr("http://NETOPS_REDACTED@proxy.example.org:3128")
+
+
+@pytest.mark.parametrize(("value", "described"), [
+    ("https://api.example.test?to=ops@example.org", "https://api.example.test?to=ops@example.org"),
+    ("https://api.example.test:8443?user=ops@example.org", "https://api.example.test:8443?user=ops@example.org"),
+    ("https://api.example.test#ops@example.org", "https://api.example.test#ops@example.org"),
+    ("https://T0KEN@api.example.test?to=ops@example.org", "https://NETOPS_REDACTED@api.example.test?to=ops@example.org"),
+    ("https://user:pa?ss#1@api.example.test", "https://NETOPS_REDACTED@api.example.test"),
+])
+def test_diagnostic_field_url_keeps_the_rfc_authority(value, described):
+    from netops_auditor.collect import _described
+
+    assert _described(value, "url") == repr(described)
 
 
 def test_ssh_console_answer_without_the_output_field_stops_the_collection():
@@ -1473,6 +1514,26 @@ def test_ssh_host_key_mismatch_stops_before_the_connection():
     assert error.event.request == EXOS_REQUEST
     assert error.event.response_bytes == 0
     assert error.event.response_sha256 == EMPTY_SHA256
+
+
+def test_exos_with_the_enrolled_public_key_is_not_scanned():
+    # X435-8P-4S with only an RSA host key logged a pair of exsshd.RejctConnKeyExchgFail for every scan: ssh-keyscan
+    # asks ed25519 and ecdsa before rsa. With host_key the known-hosts line is the enrolled key, as for Linux.
+    runner = FakeRunner(platform="exos")
+    ssh_call(runner, platform="exos", host_key="ssh-ed25519 " + KEY_BLOB)
+    assert runner.commands() and "ssh-keyscan" not in runner.commands()
+    assert HOST + " ssh-ed25519 " + KEY_BLOB in runner.known_hosts
+    unpinned = FakeRunner(platform="exos")
+    ssh_call(unpinned, platform="exos")
+    assert unpinned.commands()[0] == "ssh-keyscan"
+
+
+def test_exos_enrolled_public_key_of_another_device_stops_before_the_connection():
+    runner = FakeRunner(platform="exos")
+    credential = SshCredential()
+    error = ssh_failure(runner, credential=credential, platform="exos", host_key="ssh-ed25519 " + OTHER_BLOB)
+    assert runner.calls == [] and credential.uses == 0
+    assert error.event.outcome == "failed"
 
 
 def test_ssh_host_key_scan_is_bounded_and_targets_the_device():

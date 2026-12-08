@@ -34,7 +34,7 @@ BENIGN_ROWS = [
 
 
 @pytest.mark.parametrize("query", sorted(LEGACY_LOGS))
-def test_common_operational_log_rows_are_not_withheld(public, query):  # noqa: F811
+def test_common_operational_log_rows_are_complete(public, query):  # noqa: F811
     """Booting and telemetry-agent rows are ordinary; they must not make every log read incomplete."""
     public[1][LEGACY_LOGS[query]] = "\n".join(BENIGN_ROWS) + "\n"
     result = public[0]("ssh_read", platform=PROFILE, query=query)
@@ -45,7 +45,7 @@ def test_common_operational_log_rows_are_not_withheld(public, query):  # noqa: F
 
 @pytest.mark.parametrize("query", sorted(LEGACY_LOGS))
 @pytest.mark.parametrize("event", ["AAA.authFail", "AAA.LogSsh", "exsshd.KeyAuthFail"])
-def test_failed_ssh_login_redacts_attempted_user_before_output_and_hash(public, query, event):  # noqa: F811
+def test_failed_ssh_login_preserves_attempted_user_in_output_and_hash(public, query, event):  # noqa: F811
     if event == "AAA.authFail":
         rows = EXOSVM_LOG if query == "log_messages" else EXOSVM_WARNINGS
         row = real_row(rows, "<Warn:AAA.authFail>")
@@ -54,22 +54,20 @@ def test_failed_ssh_login_redacts_attempted_user_before_output_and_hash(public, 
         row = real_row(X435_WARNINGS, "<Warn:exsshd.KeyAuthFail>")
         captured_user = "user02"
     else:
-        # Derived from the X435 diagnostic using the allowlisted failure wording.
+        # Derived from the measured X435 login diagnostic.
         row = real_row(X435_LOG, "<Info:AAA.LogSsh> Msg from Master : Login passed for user ")
         row = row.replace("Login passed", "Login failed", 1)
         captured_user = "user01"
 
     attempted_user = "Fixture.Pass-42@Lab"
     assert f"for user {captured_user} " in row
-    public[1][LEGACY_LOGS[query]] = row.replace(captured_user, attempted_user, 1) + "\n"
-    expected = row.replace(captured_user, "<user-redacted>", 1) + "\n"
+    expected = row.replace(captured_user, attempted_user, 1) + "\n"
+    public[1][LEGACY_LOGS[query]] = expected
     result = public[0]("ssh_read", platform=PROFILE, query=query)
 
     assert result.get("ok") is True
     assert result.get("complete") is not False and result["status"] != "incomplete"
-    user_redacted = attempted_user not in json.dumps(result)
-    safe_digest = result["content_sha256"] == hashlib.sha256(expected.encode()).hexdigest()
-    assert (user_redacted, safe_digest) == (True, True)
+    assert result["content_sha256"] == hashlib.sha256(expected.encode()).hexdigest()
     assert result["untrusted_device_output"] == expected
 
 
@@ -88,15 +86,12 @@ def test_successful_ssh_login_and_logout_keep_account_names(public):  # noqa: F8
     assert result["content_sha256"] == hashlib.sha256(expected.encode()).hexdigest()
 
 
-@pytest.mark.parametrize("tail", [" secret ~q", "; community ~q", " password: ~q"])
-def test_extended_log_rows_still_withhold_anything_else(public, tail):  # noqa: F811
-    """The new rows are exact shapes; a variant carrying extra text stays withheld."""
-    rows = [row + tail for row in BENIGN_ROWS]
-    public[1][LEGACY_LOGS["log_messages"]] = "\n".join(rows) + "\n"
+def test_extended_log_rows_preserve_unrecognized_diagnostics(public):  # noqa: F811
+    expected = "".join(row + " Port 11 VLAN 42 peer 192.0.2.99\n" for row in BENIGN_ROWS)
+    public[1][LEGACY_LOGS["log_messages"]] = expected
     result = public[0]("ssh_read", platform=PROFILE, query="log_messages")
-    assert result.get("ok") is True, result
-    assert "~q" not in str(result)
-    assert result["status"] == "incomplete" or result.get("complete") is False, result
+    assert result["ok"] and result["complete"], result
+    assert result["untrusted_device_output"] == expected
 
 
 def test_access_list_counter_without_counters_is_an_empty_read(public):  # noqa: F811

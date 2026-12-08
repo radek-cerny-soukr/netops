@@ -241,15 +241,38 @@ def test_buffer_filter_and_redaction_before_pagination(public):
     for secret in ("az", "bx"):
         answers[CLI["log_history"]] = lab("log_history", role="admin").rstrip() + (
             f"\n*Nov 19 22:00:01.500: %PARSER-5-CFGLOG_LOGGEDCMD: User:fixture logged command: key 0 {secret}\n"
+            f"*Nov 19 22:00:02.500: %PARSER-5-CFGLOG_LOGGEDCMD: User:fixture logged command: key-string {secret}\n"
         )
         reports.append(ask("log_history", window, admin=True, max_bytes=12000))
     assert reports[0]["content_sha256"] == reports[1]["content_sha256"]
-    assert "key <REDACTED>" in reports[0]["untrusted_device_output"]
+    assert "key 0 <REDACTED>" in reports[0]["untrusted_device_output"]
+    assert "key-string <REDACTED>" in reports[0]["untrusted_device_output"]
     assert not reports[0]["complete"] and reports[0]["log_history"]["unreadable_lines"] > 0
     page = ask("log_history", window, admin=True, max_bytes=1000)
     calls.clear()
     remaining = ask("log_history", window, admin=True, offset=page["next_offset"], content_sha256=page["content_sha256"])
     assert remaining["log_history"] == page["log_history"] and not calls
+
+
+def test_log_history_filters_interface_with_mixed_year_formats(public):
+    answers, calls, ask = public
+    first = "2026 Nov 19 21:59:59: %SYS-5-RESTART: System restarted"
+    link = "42: *Nov 19 2026 22:00:01.500 UTC: %LINK-3-UPDOWN: Interface GigabitEthernet0/1, changed state to up"
+    other = "43: Nov 19 22:00:02: %LINK-3-UPDOWN: Interface GigabitEthernet0/2, changed state to up"
+    answers[CLI["clock"]] = "23:30:00.000 UTC Thu Nov 19 2026\n"
+    answers[CLI["log_history"]] = f"Log Buffer (4096 bytes):\n{first}\n{link}\n{other}\n"
+
+    window = log_window(start="22:00:00", end="22:01:00", severity="errors", interface="Gi0/1")
+    result = ask("log_history", window, admin=True)
+
+    assert result["ok"] and result["complete"]
+    assert result["untrusted_device_output"].splitlines() == [link]
+    coverage = result["log_history"]
+    assert coverage["unreadable_lines"] == 0
+    assert coverage["by_severity"]["errors"] == 1
+    assert coverage["buffer_start"] == "2026-11-19T21:59:59"
+    assert coverage["buffer_end"] == "2026-11-19T22:00:02"
+    assert calls == ["show version", "show clock", "show logging"]
 
 
 def test_ios_audit_snmp_values_are_absent_from_the_snapshot(public):
@@ -279,34 +302,31 @@ def test_ios_audit_snmp_values_are_absent_from_the_snapshot(public):
 
 
 @pytest.mark.parametrize("query", ["hsrp_detail", "vrrp_detail"])
-def test_ios_gateway_authentication_continuation_is_absent_from_the_snapshot(public, query):
+def test_ios_gateway_authentication_continuation_masks_only_the_key(public, query):
     answers, _, ask = public
-    measured_empty = lab(query)
     example = docs(query).replace("  Authentication MD5, key-string\n", "")
+    continuation = "  Authentication MD5\n    key-string {}\n"
+    expected = example + continuation.format("<REDACTED>")
     snapshots = []
     for value in ("fhrpZ9", "xz"):
-        answers[CLI[query]] = measured_empty + example + (
-            "  Authentication MD5\n"
-            f"    Unrecognized detail: {value}\n"
-            "  Virtual MAC address is 0000.5e00.0101\n"
-        )
+        answers[CLI[query]] = example + continuation.format(value)
         reply = ask(query)
         assert reply["ok"] and not reply["complete"]
-        snapshots.append((reply["content_sha256"], reply["untrusted_device_output"]))
+        assert reply["untrusted_device_output"].splitlines() == expected.splitlines()
+        assert value not in json.dumps(reply)
+        snapshots.append(reply["content_sha256"])
     assert snapshots[0] == snapshots[1]
-    assert "fhrpZ9" not in snapshots[0][1]
-    assert "Virtual MAC address" in snapshots[0][1]
 
 
-def test_ios_gateway_pager_on_hidden_continuation_marks_capture_truncated(public):
+def test_ios_gateway_pager_after_authentication_key_marks_capture_truncated(public):
     answers, _, ask = public
-    answers[CLI["hsrp_detail"]] = docs("hsrp_detail") + (
-        "  Authentication MD5\n    Unrecognized detail: fixtureHidden --More--"
-    )
+    before_auth, _, _ = docs("hsrp_detail").partition("  Authentication MD5, key-string\n")
+    answers[CLI["hsrp_detail"]] = before_auth + "  Authentication MD5\n    key-string fhrpZ9 --More--"
     reply = ask("hsrp_detail")
     assert reply["ok"] and not reply["complete"]
     assert reply["status"] == "truncated"
-    assert "fixtureHidden" not in reply["untrusted_device_output"]
+    assert "  Authentication MD5\n    key-string <REDACTED>" in reply["untrusted_device_output"]
+    assert "fhrpZ9" not in json.dumps(reply)
 
 
 def test_ios_gateway_last_page_is_not_a_verified_capture(public):

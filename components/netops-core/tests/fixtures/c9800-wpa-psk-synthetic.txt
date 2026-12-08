@@ -1,0 +1,8 @@
+ security wpa akm psk set-key ascii 0 {secret}
+ security wpa akm psk set-key ascii 8 {secret}
+ security wpa akm psk set-key hex 0 {secret}
+ security wpa akm psk set-key hex 8 {secret}
+ security wpa psk set-key ascii 0 {secret}
+ security wpa psk set-key ascii 8 {secret}
+ security wpa psk set-key hex 0 {secret}
+ security wpa psk set-key hex 8 {secret}

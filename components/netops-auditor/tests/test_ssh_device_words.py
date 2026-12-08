@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import sqlite3
@@ -81,12 +80,13 @@ def test_a_known_pager_value_is_named():
     assert "set console output to standard first" in str(error)
 
 
-def test_the_words_of_the_device_never_reach_the_refusal():
+def test_the_words_of_the_device_reach_the_refusal_only_as_the_quoted_field_value():
+    # §83: the refusal names the value of the device field as it was read (secrets masked), but only as a quoted
+    # value of the named field, apart from the words of the product, and nothing the device said is acted on.
     device = Device(INJECTED)
     error = refusal(device)
-    raw = INJECTED.encode("utf-8")
-    assert CANARY not in str(error) and "IGNORE" not in str(error)
-    assert "an unrecognized value (%d bytes, sha256 %s)" % (len(raw), hashlib.sha256(raw).hexdigest()[:16]) in str(error)
+    assert "reports output %r instead of 'standard'" % INJECTED in str(error)
+    assert str(error).count(CANARY) == 1 and str(error).count("IGNORE") == 1
     assert "set console output to standard first" in str(error)
     assert device.sent == ["get system console"]
     assert [(event.request, event.outcome) for event in error.events] == [(PREFLIGHT, "failed")]
@@ -94,9 +94,17 @@ def test_the_words_of_the_device_never_reach_the_refusal():
 
 def test_an_oversized_device_value_is_summarised_not_repeated():
     error = refusal(Device("x" * 100000))
-    assert "x" * 64 not in str(error)
-    assert "(100000 bytes, sha256 " in str(error)
+    assert "reports output %r \u2026 (100000 bytes) instead of 'standard'" % ("x" * 120) in str(error)
+    assert "x" * 121 not in str(error)
+    assert "set console output to standard first" in str(error)
     assert len(str(error)) < 400
+
+
+def test_a_secret_beyond_the_cut_of_a_long_value_stays_masked():
+    value = "x" * 110 + " password=Kv1-SYNTHETIC " + "y" * 200
+    error = refusal(Device(value))
+    assert "Kv1-SYNTHETIC" not in str(error) and "Kv1" not in str(error)
+    assert "(%d bytes)" % len(value) in str(error)
 
 
 def write_inventory(directory):

@@ -1,0 +1,5 @@
+diagnose switch-controller switch-info status S000SS SS00000003
+Vdom: root
+Managed Switch : S000SSSS00000003     0
+Version: FortiSwitch-224E-POE v8.0.2,build0107,261116 (GA)
+--More-- 

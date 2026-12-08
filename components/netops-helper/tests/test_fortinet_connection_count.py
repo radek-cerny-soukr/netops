@@ -130,7 +130,8 @@ def test_config_read(replay):
                    {"config_access": ("read",)})
     result = engine.config_read(auth, "fortios", section)
     assert result["ok"], result
-    assert "set description <REDACTED>" in result["untrusted_device_output"]
+    # The default read publishes every value that is not a secret (minimal is an alias of full).
+    assert "set description example" in result["untrusted_device_output"]
     assert verify() == ["get system status", command]
 
 

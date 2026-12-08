@@ -153,7 +153,8 @@ def test_certificate_projection_keeps_private_diagnostic_text_out_of_response(mo
     _fake(monkeypatch, body)
     result = _read('certificate_inventory')
     assert result['status'] == 'unparsed' and not result['complete']
-    assert 'private-value' not in json.dumps(result)
+    assert 'fixture-private-value' not in json.dumps(result)
+    assert result['coverage']['unparsed_lines_text'] == ['unrecognized-field: another-private-value']
 
 
 def test_fortios_projected_refusal_withholds_device_reply(monkeypatch):
@@ -214,12 +215,13 @@ def test_ipv6_bgp_link_local_next_hop(monkeypatch, link_local_text, accepted):
         assert entry["best_path"] is None and entry["paths"] == []
 
 
-def test_unknown_ban_reason_is_incomplete_and_hidden(monkeypatch):
+def test_unknown_ban_reason_is_incomplete_and_visible_in_coverage(monkeypatch):
     body = fixture("banned_ip_documented").replace(" APP", " UNVERIFIED-CAUSE")
     _fake(monkeypatch, body)
     result = _read("banned_ip_list")
     assert result["status"] == "unparsed" and not result["complete"]
-    assert "UNVERIFIED-CAUSE" not in json.dumps(result)
+    assert "UNVERIFIED-CAUSE" not in result["untrusted_device_output"]
+    assert result["coverage"]["unparsed_lines_text"] == [line for line in body.splitlines() if "UNVERIFIED-CAUSE" in line]
 
 
 def test_lldp_details_assigns_projected_rows_using_the_same_session_membership(monkeypatch):
@@ -594,6 +596,15 @@ def test_802_configuration_revisions_are_unavailable_not_a_profile_gap(monkeypat
     _fake_status(monkeypatch, STATUS_802, "command parse error before 'revision'\nCommand fail. Return code -61\n")
     refused = _read("configuration_revisions")
     assert refused["status"] == "permission_denied" and refused["reason"] == "administrator_profile_required"
+
+
+def test_803_configuration_revisions_are_unavailable_like_802(monkeypatch):
+    # super_admin on FortiGate-80F 8.0.3 build0253 was rejected at 'config' as on 8.0.2 build0251 (2026-12-05).
+    command, body = capture_802("revision_list_config_super_admin")
+    sent = _fake_status(monkeypatch, "Version: FortiGate-80F v8.0.3,build0253,261125 (GA.F)\n" + NO_VDOMS, body)
+    result = _read("configuration_revisions")
+    assert sent == ["get system status", command]
+    assert result["status"] == "unsupported" and result["reason"] == "command_not_available_on_firmware"
 
 
 @pytest.mark.parametrize(("status", "query", "body"), [

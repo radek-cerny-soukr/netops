@@ -122,13 +122,16 @@ def test_rogues_distinguish_device_lists_and_require_all_sections(device):
 def test_retained_activities_and_truncated_record(device):
     call, answers, _ = device
     def read():
-        return call("ssh_read", target="r610", platform=PROFILE, query="events_activities")["wifi"]
-    result = read()
+        return call("ssh_read", target="r610", platform=PROFILE, query="events_activities")
+    answer = read()
+    command = QUERIES["events_activities"]
+    assert answer["untrusted_device_output"] == answers[command].removeprefix(command + "\n").strip("\n")
+    result = answer["wifi"]
     assert result["complete"] and len(result["records"]) == 5
     assert result["records"][0]["message"].startswith("Activities= Radio [5G]")
     assert "last reboot reason [power cycle detect]" in result["records"][2]["message"]
     answers[QUERIES["events_activities"]] = answers[QUERIES["events_activities"]].rsplit("    Activities=", 1)[0]
-    result = read()
+    result = read()["wifi"]
     assert not result["complete"] and result["unparsed_count"] == 1
     assert result["records"][-1]["message"] is None
 

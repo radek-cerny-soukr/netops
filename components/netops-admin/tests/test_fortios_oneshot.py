@@ -27,10 +27,12 @@ from netops_admin import audit_gate, enrollment, engine, exec_fortios, execute, 
 from netops_admin.config import Notify
 from netops_admin.errors import Rejected
 from netops_auditor.management import load_policy
+from netops_core import vault
 from netops_core.session import SessionError, _FortinetSession, _fortinet_prompt
 
 
 CAPTURES = Path(__file__).parent / "fixtures" / "fortios_oneshot"
+DHCP_CAPTURES = CAPTURES.with_name("fortios_webhook_dhcp")
 AP_SERIAL = "FAPEXAMPLE0000001"
 AP_MAC = "00:00:5e:00:53:01"
 
@@ -413,17 +415,46 @@ def test_real_powered_bridge_advertising_router_is_protected_for_poe(tmp_path):
     assert not switch.applied_blocks
 
 
-@pytest.mark.parametrize("failure", [None, "dynamic-address", "other-serial", "read-only", "no-notification"])
-def test_scoped_enrollment_without_a_webhook(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize(("path", "failure"), [
+    ("management-ip", None),
+    ("dhcp", None),
+    ("dhcp-check-address", None),
+    ("dhcp", "missing-address"),
+    ("dhcp", "multiple-holders"),
+    ("dhcp", "no-ssh"),
+    ("management-ip", "other-serial"),
+    ("management-ip", "read-only"),
+    ("management-ip", "no-notification"),
+])
+def test_scoped_enrollment_without_a_webhook(tmp_path, monkeypatch, path, failure):
     switch = Switch("fg80-spare")
-    managed_ip = "192.0.2.3"
-    # FortiOS 8.0.2 HA reports a DHCP address and a separate management-ip on wan1.
-    switch.snapshot_extra += ["config system interface", '    edit "wan1"', "        set mode dhcp",
-                              "        set management-ip 192.0.2.3 255.255.255.0",
-                              "        set allowaccess ping https ssh", "    next", "end"]
-    status = capture("fg80-version") + "Serial-Number: FOSLABEXAMPLE001\nCurrent virtual domain: root\n"
+    interface = (DHCP_CAPTURES / "interface_wan1.txt").read_text()
+    addresses = (DHCP_CAPTURES / "diagnose_ip_address_list.txt").read_text()
+    lease, management_ip = "192.0.2.206", "192.0.2.204"
+    address = lease if path == "dhcp" else management_ip
+    check_address = lease if path == "dhcp-check-address" else None
+    if failure == "missing-address":
+        addresses = "\n".join(line for line in addresses.splitlines() if not line.startswith(f"IP={lease}->"))
+    elif failure == "multiple-holders":
+        interface += interface.replace('"wan1"', '"wan2"').replace(management_ip, "192.0.2.205")
+        addresses = addresses.replace("IP=198.51.100.1->198.51.100.1", f"IP={lease}->{lease}")
+    elif failure == "no-ssh":
+        interface = interface.replace(" https ssh http", " https http")
+    switch.snapshot_extra += interface.splitlines()
+    switch.firmware = ("8.0.3", "0253")
+    status = "Version: FortiGate-80F v8.0.3,build0253\nSerial-Number: FOSLABEXAMPLE001\nCurrent virtual domain: root\n"
     write_query, own_query = switch.query, switch.own_query
-    monkeypatch.setattr(switch, "query", lambda command: status if command == "get system status" else write_query(command))
+    address_reads = []
+
+    def query(command):
+        if command == "get system status":
+            return status
+        if command == "diagnose ip address list":
+            address_reads.append(command)
+            return addresses
+        return write_query(command)
+
+    monkeypatch.setattr(switch, "query", query)
     def check(command):
         if command == "get system status":
             return status.replace("FOSLABEXAMPLE001", "FOSLABEXAMPLE002") if failure == "other-serial" else status
@@ -438,8 +469,7 @@ def test_scoped_enrollment_without_a_webhook(tmp_path, monkeypatch, failure):
                         if command == 'show full-configuration system accprofile "netops-write"' and not check else own_query(command, check))
     status_file = tmp_path / "export.json"
     status_file.write_text('{"pending": 0, "updated_at": %s}' % time.time())
-    runtime = make_runtime(tmp_path, switch, export_status=str(status_file),
-                           address="192.0.2.1" if failure == "dynamic-address" else managed_ip)
+    runtime = make_runtime(tmp_path, switch, export_status=str(status_file), address=address, check_address=check_address)
     runtime.config = replace(runtime.config, notify=Notify("https://example.test", "/unused", 5, True))
     runtime.store.clear_enrollment("lab")
     sent = []
@@ -447,18 +477,23 @@ def test_scoped_enrollment_without_a_webhook(tmp_path, monkeypatch, failure):
     if failure:
         result = enrollment.run(runtime, "lab", None, oneshot=True)
         assert result["enrollment"] == "refused" and runtime.store.enrollment("lab", oneshot=True) is None, result
-        code = {"dynamic-address": "enrollment_management_path_unverified", "other-serial": "enrollment_identity_unverified",
-                "read-only": "fortiswitch_write_permission_required", "no-notification": "notification_unavailable"}[failure]
+        code = {"other-serial": "enrollment_identity_unverified", "read-only": "fortiswitch_write_permission_required",
+                "no-notification": "notification_unavailable"}.get(failure, "enrollment_management_path_unverified")
         assert code in result.get("reason_codes", []) + [code for item in result["checks"]
                                                          for code in item.get("reason_codes", [])], result["checks"]
         assert not switch.applied_blocks
         return
     assert not readiness.doctor(runtime, "lab", oneshot=True)["ready"]
+    address_reads.clear()
     result = enrollment.run(runtime, "lab", None, oneshot=True)
     assert result["enrollment"] == "valid", [check for check in result["checks"] if check["status"] != "ok"]
+    assert len(address_reads) == (0 if path == "management-ip" else 1)
     scoped = readiness.doctor(runtime, "lab", oneshot=True)
     assert scoped["ready"] and set(scoped["operations"]) == {"port-bounce", "poe-cycle"}
-    assert any(item["detail"] == f"{managed_ip} via wan1" for item in scoped["checks"])
+    detail = f"{address} via wan1"
+    if check_address is not None:
+        detail += f", {check_address} via wan1"
+    assert any(item["detail"] == detail for item in scoped["checks"])
     assert not readiness.doctor(runtime, "lab")["ready"]
     assert runtime.store.enrollment("lab") is None and not switch.applied_blocks
     assert len(sent) == 1
@@ -976,7 +1011,11 @@ def test_live_verification_identifies_the_switch_behind_one_controller(tmp_path,
     chosen = call("admin_preview", request)
     assert chosen["result"] == "ready", chosen
     assert chosen["firmware_support"]["status"] == "tested"
-    assert chosen["firmware_support"]["tested_versions"] == ["7.6.8 build3744", "8.0.2 build0251"]
+    expected_versions = ["7.6.8 build3744", "8.0.2 build0251"]
+    if action == "port-bounce":
+        expected_versions.append("7.6.9 build3752")
+    expected_versions.append("8.0.3 build0253")
+    assert chosen["firmware_support"]["tested_versions"] == expected_versions
     assert _unqualified(chosen)
 
     second_key = other + ":" + switch.port
@@ -1018,7 +1057,9 @@ def wired_802(tmp_path, monkeypatch):
     switch.restore_link = True
     switch.ap_is_bridge = False
     runtime = runtime_for(tmp_path, switch)
-    credentials = {alias: SimpleNamespace(login=account.login, kind="ssh_key")
+    # The vault returns netops_core.vault.Credential records: DeviceAccess reads their values with use() for the
+    # FortiOS known-value masking (fail closed without them), so the fixture uses that type with synthetic values.
+    credentials = {alias: vault.Credential(alias, "password", f"Synthetic-W13-{alias}-802", login=account.login)
                    for alias, account in (("rw", switch.credential), ("ro", switch.check_credential))}
     monkeypatch.setattr(transport.vault, "load", lambda *_args, **_options:
                         SimpleNamespace(credential=credentials.__getitem__))

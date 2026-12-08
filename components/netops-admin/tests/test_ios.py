@@ -864,7 +864,7 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
                 fake.query_override[command] = measured + "User: another-operator\n"
             else:
                 fake.query_override[command] = measured if scenario.endswith("unreadable") else active
-            if scenario == "max_active" and fake.uptime == nominal + 55:
+            if scenario == "max_active" and fake.uptime == 2 * nominal + 55:
                 assert fake.read_seconds == 5
                 fake.advance(fake.read_seconds)
 
@@ -913,9 +913,10 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
     if scenario == "missing_minutes":
         assert device.uptime < nominal
         return
-    # The last read starts with five seconds of the one-minute reserve left.
-    assert code in steps(record) and last_observations[-1] == nominal + 55
-    assert device.uptime == (960 if scenario == "max_active" else nominal + 55)
+    # The device decides: a pending own timer is read up to one more full timer past the nominal end plus the
+    # one-minute reserve; the last read starts with five seconds left.
+    assert code in steps(record) and last_observations[-1] == 2 * nominal + 55
+    assert device.uptime == (1860 if scenario == "max_active" else 2 * nominal + 55)
     if scenario.endswith("active"):
         for identity in (timer["configured"].strftime("%Y-%m-%d %H:%M:%S"),
                          timer["zone"], timer["user"], f"{timer['minutes']} min"):
@@ -930,7 +931,7 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
 
 
 @pytest.mark.parametrize("node,snapshot_seconds,result", [
-    ("iolxe-l2", 2, "reverted"), ("iolxe-l2", 8, "reverted"), ("iolxe-l2", 10, "unknown"),
+    ("iolxe-l2", 2, "reverted"), ("iolxe-l2", 10, "reverted"), ("iolxe-l2", 45, "unknown"),
     ("iosv", 10, "reverted"),
 ])
 def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
@@ -969,13 +970,12 @@ def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
     monkeypatch.setattr(device, "snapshot", snapshot)
     record = enrollment.run(runtime, "lab-ios", device.port)
 
+    # A timer that ends late (here 50 s after nominal) gives the grace and the readback the reserve from the read
+    # that saw it gone (60 s, IOSv 90 s), not only what was left of the nominal end plus the reserve.
+    reserve = 90 if node == "iosv" else 60
     assert observations["timer_read"] == 950
-    if node == "iosv":
-        assert observations["snapshot"] >= observations["timer_read"] + 1
-        assert observations["settlement_snapshot_end"] <= 990
-    else:
-        assert observations["snapshot"] == observations["timer_read"] + 1
-        assert observations["settlement_snapshot_end"] <= 960
+    assert observations["snapshot"] == observations["timer_read"] + 1 + execute.EXPIRY_GRACE_SECONDS
+    assert observations["settlement_snapshot_end"] <= observations["timer_read"] + reserve
     assert record["result"] == result, record["steps"]
     assert CONFIRM not in device.applied_blocks and device.timer is None
     assert original_snapshot() == before

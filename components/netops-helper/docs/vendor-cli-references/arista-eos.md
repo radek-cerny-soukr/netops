@@ -79,6 +79,11 @@ A candidate becomes eligible only after source confirmation and a wire test of t
 
 ## High-volume and operational limitations
 
+Management reads preserve device lines, including DHCP options and AAA
+counters. In `snmp_targets`, the destination's `user` value is masked when
+the security model is v1, v2c or unknown. SNMPv3 user names stay visible.
+DHCP URLs retain the user name, host and path while masking the password.
+
 High-volume queries are `interfaces`, `ip_interfaces`, `ipv6_interfaces`, `vlans`, `mac_table`, `arp_table`, `ipv6_neighbors`, `lldp_neighbors`, `lag_summary`, `lacp_peers`, `stp_root`, `bgp_summary`, `ipv6_bgp_summary`, `ospf_neighbors`, and `ospfv3_neighbors`.
 
 `high-volume` is only a maintainer scheduling advisory; it changes no authorization, policy opt-in, rate accounting, timeout, snapshot or cache behavior, or the 2,000,000-byte capture cap. A query not listed as high-volume is not promised to be small, cheap, or bounded.
@@ -239,6 +244,18 @@ Every template was run on the lab images with the read-only account; the stored 
 <!-- lab-measurements:end -->
 
 The `logging_status` cell comes from the earlier read-only run of plain `show logging`; the current fixed `| include` form was verified later in a CLI read with the admin account.
+
+In `log_summary` of `log_messages_last` and `log_messages_range`, `unparsed_lines_text: list[str]`
+lists the unreadable lines (already redacted) that an `interface` filter removed from the returned
+text; they are also counted in `unreadable_lines` and make the summary incomplete. Without the filter
+unreadable lines stay in the text, are only counted and the list is empty.
+The proxy and the NetOps worker return the list like `untrusted_device_output` (the label and the
+Helper's `<REDACTED>` stay; only enrolled secret values are masked again), and a secret learned after
+the first page that a listed line contains expires the paged snapshot (restart at offset 0).
+
+The CPU, reload cause, NTP and environment summaries leave `unparsed_lines_text`
+empty. Their CLI text, with credential values masked, is already available in
+`untrusted_device_output` across the response pages.
 
 ## Routing redundancy source additions
 

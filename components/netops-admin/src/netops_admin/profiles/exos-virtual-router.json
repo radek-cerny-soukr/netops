@@ -16,7 +16,7 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "A user local-only virtual router (the only user VR type this switch offers). Delete is refused while a VLAN, port or other line names the VR. The check account reads show virtual-router (U and L flags). Changes stay in the running configuration. Undo of a create deletes the VR; undo of a delete creates it again.",
+  "rollback_evidence": "A user local-only virtual router; on 5320, which offers no local-only VR, a user VR created without an option (create virtual-router NAME). Delete is refused while a VLAN, port or other line names the VR. The check account reads show virtual-router (U flag, L where the switch shows it). Changes stay in the running configuration. Undo of a create deletes the VR; undo of a delete creates it again.",
   "measured": true,
   "measured_evidence": [
     {

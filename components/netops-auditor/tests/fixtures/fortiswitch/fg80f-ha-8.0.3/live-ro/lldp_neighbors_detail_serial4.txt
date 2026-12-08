@@ -1,0 +1,252 @@
+Vdom: root
+Managed Switch : S000SSSS00000004	0
+
+Capability codes:
+	R:Router, B:Bridge, T:Telephone, C:DOCSIS Cable Device
+	W:WLAN Access Point, P:Repeater, S:Station, O:Other
+
+MED TLV Capability codes:
+	C:Capabilities, P:Network Policies, L:Location, S:MDI PSE
+	D:MDI PD, I:Inventory
+
+_______________________________________________________________
+Neighbor learned on port port1 by LLDP protocol
+Last change 140082 seconds ago
+Last packet received 2 seconds ago
+
+Chassis ID: 00:00:5e:00:53:01 (mac)
+System Name: SSS00SSS00000001
+System Description:
+FortiGate-80F v8.0.3,build0253,261125 (GA.F)
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: R
+MED type: Network Connectivity Device
+MED Capabilities: CPI
+Software Rev: FortiGate-80F v8.0.3,build0253,2
+Manufacturer: Fortinet
+Model: FGT_80F
+
+Port ID: b (ifname)
+IEEE802.1, VLAN Names:
+ ID: 1 Name: _default
+ ID: 100 Name: ap-mgmt
+ ID: 60 Name: site-iot
+ ID: 50 Name: site-lab
+ ID: 45 Name: site-mgmt
+ ID: 70 Name: site-ot
+ ID: 71 Name: site-ot-l2
+ ID: 4088 Name: nac_segment
+ ID: 4089 Name: onboarding
+ ID: 4093 Name: quarantine
+ ID: 4092 Name: rspan
+ ID: 4090 Name: video
+ ID: 4091 Name: voice
+
+_______________________________________________________________
+Neighbor learned on port port3 by LLDP protocol
+Last change 139999 seconds ago
+Last packet received 5 seconds ago
+
+Chassis ID: 00:00:5e:00:53:07 (mac)
+System Name: FortiAP-231K
+System Description:
+FortiAP-231K v8.0.1,build0085,261103 (GA)
+
+Time To Live: 120 seconds
+System Capabilities: BRWS
+Enabled Capabilities: BW
+Management IP Address: 192.0.2.2
+Management IP Interface Subtype: ifindex, Index: 20
+Management IP Address: 2001:db8:1::2
+Management IP Interface Subtype: ifindex, Index: 20
+
+Port ID: 00:00:5e:00:53:07 (mac)
+Port description: eth0
+IEEE802.3, MAC/PHY Configuration/Status:
+ Autoneg support: Supported
+ Autoneg enabled: Enabled
+ Autoneg advertised: 0x401
+	1000BASE-T(full duplex mode)
+	100BASE-T(full duplex mode)
+ MAU type: 1000BASETFD - Four-pair Category 5 UTP, full duplex mode
+IEEE802.3, Power via MDI:
+ Power devicetype: PD
+ PSE MDI Power: Not Supported
+ PSE MDI Power Enabled: No
+ PSE Pair Selection: Can not be controlled
+ PSE power pairs: unknown power pairs 0x00
+ Power class: 4 (class-3)
+ Power type: 802.3at type1
+ Power source: PSE
+ Power priority: Critical
+ Power requested: 13.0W
+ Power allocated: 0.0W
+LLDP-MED, Extended Power-via-MDI:
+ Power type: PD
+ Power source: PSE
+ Power priority: critical
+ Power value: 13.0W
+
+_______________________________________________________________
+Neighbor learned on port port13 by LLDP protocol
+Last change 140112 seconds ago
+Last packet received 3 seconds ago
+
+Chassis ID: 00:00:5e:00:53:08 (mac)
+System Name: S000SSSS00000003
+System Description:
+FortiSwitch-224E-POE v8.0.2,build0107,261116 (GA)
+System Serial-num: S000SSSS00000003
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: BR
+Management IP Address: 198.51.100.2
+Management IP Interface Subtype: ifindex, Index: 30
+
+Port ID: port13 (ifname)
+Port description: port13
+IEEE802.3, MAC/PHY Configuration/Status:
+ Autoneg support: Supported
+ Autoneg enabled: Enabled
+ Autoneg advertised: 0x6c81
+	1000BASE-T(full duplex mode)
+	PAUSE(for full duplex links)
+	100BASE-T(full duplex mode)
+	100BASE-T(half duplex mode)
+	10BASE-T(full duplex mode)
+	10BASE-T(half duplex mode)
+ MAU type: 1000BASETFD - Four-pair Category 5 UTP, full duplex mode
+IEEE802.3, Link Aggregation Port ID: 2
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 1
+ Info: (17 bytes)
+  [S000SSSS00000003]   5330 3030 5353 5353 3030 3030 3030 3033 
+  [.]                  00
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 2
+ Info: (16 bytes)
+  [S000SSSS00000003]   5330 3030 5353 5353 3030 3030 3030 3033 
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 3
+ Info: (22 bytes)
+  [......S000SSSS00]   0000 0202 0010 5330 3030 5353 5353 3030 
+  [000003]             3030 3030 3033 
+
+_______________________________________________________________
+Neighbor learned on port port14 by LLDP protocol
+Last change 140112 seconds ago
+Last packet received 3 seconds ago
+
+Chassis ID: 00:00:5e:00:53:08 (mac)
+System Name: S000SSSS00000003
+System Description:
+FortiSwitch-224E-POE v8.0.2,build0107,261116 (GA)
+System Serial-num: S000SSSS00000003
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: BR
+Management IP Address: 198.51.100.2
+Management IP Interface Subtype: ifindex, Index: 30
+
+Port ID: port14 (ifname)
+Port description: port14
+IEEE802.3, MAC/PHY Configuration/Status:
+ Autoneg support: Supported
+ Autoneg enabled: Enabled
+ Autoneg advertised: 0x6c81
+	1000BASE-T(full duplex mode)
+	PAUSE(for full duplex links)
+	100BASE-T(full duplex mode)
+	100BASE-T(half duplex mode)
+	10BASE-T(full duplex mode)
+	10BASE-T(half duplex mode)
+ MAU type: 1000BASETFD - Four-pair Category 5 UTP, full duplex mode
+IEEE802.3, Link Aggregation Port ID: 2
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 1
+ Info: (17 bytes)
+  [S000SSSS00000003]   5330 3030 5353 5353 3030 3030 3030 3033 
+  [.]                  00
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 2
+ Info: (16 bytes)
+  [S000SSSS00000003]   5330 3030 5353 5353 3030 3030 3030 3033 
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 3
+ Info: (22 bytes)
+  [......S000SSSS00]   0000 0202 0010 5330 3030 5353 5353 3030 
+  [000003]             3030 3030 3033 
+
+_______________________________________________________________
+Neighbor learned on port port16 by LLDP protocol
+Last change 140089 seconds ago
+Last packet received 1 seconds ago
+
+Chassis ID: 00:00:5e:00:53:04 (mac)
+System Name: host10
+System Description:
+Debian GNU/Linux 13 (trixie) Linux 6.18.65+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.18.65-1+rpt1 (2026-11-27) aarch64
+
+Time To Live: 120 seconds
+System Capabilities: BRWS
+Enabled Capabilities: BRW
+Management IP Address: 203.0.113.1
+Management IP Interface Subtype: ifindex, Index: 7
+Management IP Address: fe80::10
+Management IP Interface Subtype: ifindex, Index: 2
+
+Port ID: 00:00:5e:00:53:09 (mac)
+Port description: eth2
+IEEE802.3, MAC/PHY Configuration/Status:
+ Autoneg support: Unsupported
+ Autoneg enabled: Disabled
+ Autoneg advertised: 0x0
+ MAU type: 1000BASETHD - Four-pair Category 5 UTP, half duplex mode
+
+_______________________________________________________________
+Neighbor learned on port port24 by LLDP protocol
+Last change 140089 seconds ago
+Last packet received 19 seconds ago
+
+Chassis ID: 00:00:5e:00:53:06 (mac)
+System Name: SSS00SSS00000002
+System Description:
+FortiGate-80F v8.0.3,build0253,261125 (GA.F)
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: R
+MED type: Network Connectivity Device
+MED Capabilities: CPI
+Software Rev: FortiGate-80F v8.0.3,build0253,2
+Manufacturer: Fortinet
+Model: FGT_80F
+
+Port ID: a (ifname)
+IEEE802.1, VLAN Names:
+ ID: 1 Name: _default
+ ID: 100 Name: ap-mgmt
+ ID: 60 Name: site-iot
+ ID: 50 Name: site-lab
+ ID: 45 Name: site-mgmt
+ ID: 70 Name: site-ot
+ ID: 71 Name: site-ot-l2
+ ID: 4088 Name: nac_segment
+ ID: 4089 Name: onboarding
+ ID: 4093 Name: quarantine
+ ID: 4092 Name: rspan
+ ID: 4090 Name: video
+ ID: 4091 Name: voice
+
+
+SSS00SSS00000001(Primary) $ 

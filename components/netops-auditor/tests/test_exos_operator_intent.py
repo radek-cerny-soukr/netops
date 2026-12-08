@@ -20,7 +20,15 @@ SAVED = "exos.mgmt.unsaved-configuration"
 POE = "exos.ports.poe-admin-state"
 LAG = "exos.l2.lag-membership"
 BPDU = "exos.l2.bpdu-guard"
-COMPARE = "show configuration difference primary context 256"
+# the counted comparison (netops_core.exos_config.counted_comparison_command, Total lines: N)
+COMPARE = "show configuration difference primary context 256 | count"
+X440_EXEC = (Path(__file__).parents[2] / "netops-admin" / "tests" / "fixtures" / "exos_live_1018"
+             / "x440g2-33.7.1.6__difference-exec.txt")
+
+
+def counted(diff):
+    """The | count answer of a comparison: its lines and Total lines: N."""
+    return diff + b"Total lines: %d\n" % len(diff.decode().splitlines())
 POWER = "show inline-power info detail ports 8"
 POWER_INTENT = {"ports": {"8": {"poe_enabled": True}}}
 LAG_INTENT = {"lag_members": {"10": ["10", "8"]}}
@@ -86,7 +94,7 @@ def assert_rule(report, rule_id, state, evidence):
     ("not-evaluated", "not-evaluated", None, "failed"),
 ])
 def test_compare_saved_from_operator_policy(tmp_path, monkeypatch, capsys, scenario, state, evidence, outcome):
-    diff = b"" if scenario == "negative" else fixture(SAVED, scenario)
+    diff = counted(b"" if scenario == "negative" else fixture(SAVED, scenario))
     transport = Transport(EXOS_SHOW, VM_DUMP, {EXOS_VERSION: VM_VERSION, EXOS_SWITCH: fixture(SAVED, "negative"),
                                                COMPARE: diff})
     _, output, database = collect_report(tmp_path, monkeypatch, capsys, transport, {"compare_saved": True})
@@ -123,6 +131,7 @@ def test_compare_saved_distinguishes_ssh_key_order_from_a_binding_change(tmp_pat
                             b"+configure sshd2 user-key example-key01 add user operator04")
     if case == "outside-ssh":
         diff = diff.replace(b"# Module exsshd configuration.", b"# Module upm configuration.")
+    diff = counted(diff)
     transport = Transport(EXOS_SHOW, VM_DUMP, {EXOS_VERSION: VM_VERSION, EXOS_SWITCH: fixture(SAVED, "negative"),
                                                COMPARE: diff})
     _, output, _ = collect_report(tmp_path, monkeypatch, capsys, transport, {"compare_saved": True})
@@ -214,6 +223,22 @@ def test_poe_compares_configured_state(tmp_path, monkeypatch, capsys, scenario, 
     assert transport.commands[-1] == POWER
 
 
+def test_saved_comparison_without_intent_is_not_evaluated(tmp_path, monkeypatch, capsys):
+    # without compare_saved nothing is read; the rule was reported pass and scored.
+    answer = fixture(POE, "negative")
+    transport = Transport(EXOS_SHOW, X435_DUMP, {EXOS_VERSION: X435_VERSION, EXOS_SWITCH: X435_SWITCH,
+                                                 POWER: answer})
+    rc, output, _ = collect_report(tmp_path, monkeypatch, capsys, transport, POWER_INTENT)
+    report = json.loads(output.out)
+    assert rc == 0 and not output.err
+    assert report["rule_status"][SAVED] == {"status": "not-evaluated", "reason": "policy-not-configured",
+                                            "required": False}
+    assert report["coverage"]["rule_outcomes"][SAVED] == "not_evaluated"
+    assert report["coverage"]["complete"] is True
+    assert COMPARE not in transport.commands
+    assert [item for item in report["findings"] if item["rule_id"] == SAVED] == []
+
+
 class SnapshotFailureTransport(Transport):
     def __init__(self, rc, stdout, answers=None):
         super().__init__(EXOS_SHOW, stdout, answers)
@@ -235,7 +260,7 @@ def test_x440_read_only_account_audits_independent_readbacks(
     tmp_path, monkeypatch, capsys, expected, poe_finding, saved_finding,
 ):
     power = "show inline-power info detail ports 5"
-    diff = fixture(SAVED, "positive") if saved_finding else b""
+    diff = counted(fixture(SAVED, "positive") if saved_finding else b"")
     transport = SnapshotFailureTransport(
         254, (X440_READ_ONLY / "configuration-denied.txt").read_bytes(),
         {EXOS_SWITCH: fixture(SAVED, "negative"), COMPARE: diff,
@@ -318,3 +343,39 @@ def test_auditor_mcp_lists_new_rules_from_existing_catalog(tmp_path, monkeypatch
     result = asyncio.run(mcp_server.mcp.call_tool("list_rules", {}))
     assert {SAVED, POE, LAG} <= {rule["id"] for rule in result.structured_content["result"]}
     assert "collect" not in mcp_server.TOOL_NAMES
+
+
+@pytest.mark.parametrize("answer, state, evidence, outcome", [
+    # the measured X440-G2 one-shot answer without the filter: 0 bytes although 2 or 20 lines differed
+    (b"", "not-evaluated", None, "failed"),
+    # the complete comparison without its Total lines (a firmware without the filter) or a cut one
+    ("positive", "not-evaluated", None, "failed"),
+    ("cut", "not-evaluated", None, "failed"),
+    # the measured counted answer with no difference: Total lines: 0 (15 bytes)
+    (b"Total lines: 0\n", "evaluated", None, "ok"),
+], ids=["x440-empty-exec-answer", "uncounted", "count-mismatch", "x440-counted-no-difference"])
+def test_compare_saved_needs_the_counted_comparison(tmp_path, monkeypatch, capsys, answer, state, evidence, outcome):
+    # before: an empty answer was evaluated as no difference (no finding), the X440 answer above about 8 KB
+    if answer == "positive":
+        answer = fixture(SAVED, "positive")
+    elif answer == "cut":
+        whole = fixture(SAVED, "positive")
+        answer = whole.rsplit(b"\n", 2)[0] + b"\nTotal lines: %d\n" % len(whole.decode().splitlines())
+    transport = Transport(EXOS_SHOW, VM_DUMP, {EXOS_VERSION: VM_VERSION, EXOS_SWITCH: fixture(SAVED, "negative"),
+                                               COMPARE: answer})
+    _, output, database = collect_report(tmp_path, monkeypatch, capsys, transport, {"compare_saved": True})
+    assert_rule(json.loads(output.out), SAVED, state, evidence)
+    assert transport.commands == [EXOS_SHOW, EXOS_VERSION, EXOS_SWITCH, COMPARE]
+    runs, events = stored(database)
+    assert events[-1] == (f"{LOGIN}@{HOST} {COMPARE}", outcome, runs[-1])
+
+
+def test_the_measured_x440_exec_answers_need_the_count():
+    rows = []
+    for line in X440_EXEC.read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, context, pipe, size, changed = line.split()
+            rows.append((name, context, pipe == "count", int(size), int(changed)))
+    assert any(not filtered and size == 0 and changed for _n, _c, filtered, size, changed in rows)
+    assert all(size for _n, _c, filtered, size, _x in rows if filtered)
+    assert ("site-a", "256", True, len(b"Total lines: 0\n"), 0) in rows

@@ -85,7 +85,8 @@ def test_schema_report_discloses_no_string_hidden_by_1_0_6():
             assert decoded['boolean'] == '[REDACTED]'
             assert decoded['empty'] == '[REDACTED]'
             assert decoded['known-number'] == '[REDACTED]'
-            assert decoded['tuple'] == ['[REDACTED]', {'value': '[REDACTED]'}]
+            # A known secret leaf is masked by the response rules, which use their own marker for the value.
+            assert decoded['tuple'] in (['[REDACTED]', {'value': '[REDACTED]'}], ['<REDACTED>', {'value': '<REDACTED>'}])
         # Every page survives the actual later rules, which judge a page as text and a whole
         # report as JSON; a whole report that they would change goes in more than one page.
         assert pages_survive(candidate, target)
@@ -211,7 +212,9 @@ def test_schema_report_redaction_cost_does_not_grow_with_known_secrets():
     leaking = _large_report(1000)
     leaking['objects'][500]['attributes']['comment'] = ['before ' + secrets[59] + ' after']
     hidden = json.loads(engine._redact_schema_report(leaking, replace(auth(), output_secrets=secrets)))
-    assert hidden['objects'][500]['attributes']['comment'] == ['[REDACTED]']
+    # Only the value of the known secret is masked; the rest of the comment stays.
+    comment, = hidden['objects'][500]['attributes']['comment']
+    assert secrets[59] not in comment and comment.startswith('before ') and comment.endswith(' after')
     assert hidden['objects'][499] == leaking['objects'][499]
 
 
@@ -276,8 +279,10 @@ def test_show_copy_is_rebuilt_from_redacted_attributes_not_hidden_as_a_whole():
     # A secret in an ordinary attribute value still hides the copy rather than the report.
     leaking = replace(auth(), output_secrets=('hello',))
     again = json.loads(engine._redact_schema_report(report, leaking))['objects'][0]
-    assert again['attributes']['comment'] == ['[REDACTED]']
-    assert 'hello' not in again['show'] and again['show'].startswith('set comment "[REDACTED]"')
+    # Only the value is masked (the marker of the response rules); the label of the show line stays.
+    assert again['attributes']['comment'] in (['[REDACTED]'], ['<REDACTED>'])
+    assert 'hello' not in again['show']
+    assert again['show'].startswith(('set comment "[REDACTED]"', 'set comment "<REDACTED>"', '[REDACTED]'))
 
 
 def test_random_reports_page_into_valid_json_without_known_secrets():

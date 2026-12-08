@@ -23,6 +23,12 @@ NXOS_IMPACT_TIMEOUT_SECONDS = 300.0
 JUNOS_QUERY_TIMEOUT_SECONDS = 180.0
 SHARED_SSH_IDLE_SECONDS = 20
 SHARED_SSH_PLATFORMS = ("junos", "eos", "ios", "iosxe")
+# The platforms whose exec reads share one OpenSSH connection (ControlMaster) within an operation. IOS and IOS XE
+# close the SSH transport after the end of the first exec channel (measured on IOSv 15.9(3)M12, IOSvL2
+# 15.2(20200924:215240), IOL XE and IOL-L2 XE 17.18.2): a further channel raced the closing transport (IOSvL2 closes
+# it up to a second later, "the device closed the connection" or "SSH command session closed"), so every IOS and
+# IOS XE exec read opens its own connection, as Helper and Auditor read the same images.
+MULTIPLEXED_SSH_PLATFORMS = ("junos", "eos")
 JUNOS_SSH_REPLACEMENTS = 3
 SSH_REFUSAL_PROBE_SECONDS = 4.0
 SNAPSHOT_TIMEOUT_SECONDS = 180.0
@@ -114,6 +120,11 @@ def fresh_ssh_readback(access):
             access.fresh_ssh_readback()
         except Exception as exc:
             _LOGGER.warning("SSH readback reset failed (%s)", type(exc).__name__)
+
+
+def observed_model(device_name):
+    """The model that the identity reads of the current result observed for the device (Core firmware warnings)."""
+    return firmware_warnings.observed_model(device_name)
 
 
 def fortios_version_record(status):
@@ -397,6 +408,7 @@ class DeviceAccess:
     # The HMAC key of the FortiOS secret tags (execute.Runtime sets it from the state directory); without
     # it a FortiOS read is still redacted, but its secret_digest is None
     secret_tag_key = None
+    fortios_redaction_values = ()
 
     def __init__(self, device):
         self.device = device
@@ -404,6 +416,9 @@ class DeviceAccess:
             store = vault.load(device.vault, names=[device.credential, device.check_credential])
             self.credential = store.credential(device.credential)
             self.check_credential = store.credential(device.check_credential)
+            if device.platform == "fortios":
+                self.fortios_redaction_values = fortios_redact.known_values(
+                    (self.credential.use(), self.check_credential.use()))
         except Exception as exc:
             raise AccessError("the credentials cannot be loaded (%s)" % type(exc).__name__) from None
         if self.check_credential.login == self.credential.login and device.platform not in ("ruckus", "ruckus_zoneflex"):
@@ -411,6 +426,10 @@ class DeviceAccess:
             raise AccessError("the check credential logs in with the write account")
         self._host_key_lines = {}
         self.last_stderr = ""
+
+    def _public_fortios(self, answer):
+        return fortios_redact.public_text(answer, self.secret_tag_key,
+                                          forbidden=self.fortios_redaction_values)
 
     @contextmanager
     def fabric_engine_shell(self, *, check=False):
@@ -482,7 +501,7 @@ class DeviceAccess:
 
     @contextmanager
     def operation(self):
-        if self.device.platform in SHARED_SSH_PLATFORMS and self._ssh_connections is None:
+        if self.device.platform in MULTIPLEXED_SSH_PLATFORMS and self._ssh_connections is None:
             ssh._abandoned_removed()
             self._ssh_stack = ExitStack()
             self._ssh_connections = {}
@@ -617,7 +636,7 @@ class DeviceAccess:
             if result.rc and not (allow_missing and fortios._answers_not_found(answer)):
                 raise AccessError("the new FortiOS session could not read the administrator configuration" if allow_missing
                                   else "the new FortiOS session could not read the administrator slots")
-            return fortios_redact.public_text(answer, self.secret_tag_key)
+            return self._public_fortios(answer)
 
     def renew_lost_session(self) -> bool:
         """Forget the held write session of this operation when it was lost (closed), so the next command of the
@@ -700,7 +719,12 @@ class DeviceAccess:
 
     def _host_key(self, address=None) -> str:
         address = address or self.device.address
-        if self._is_fortinet or (self.device.platform in SHARED_SSH_PLATFORMS and getattr(self.device, "host_key", None)):
+        # A configured host_key (an OpenSSH public key whose SHA-256 is the pin, checked by the configuration) builds
+        # the known-hosts line without contacting the device. ExtremeXOS uses it too since 1.0.18: the scan asks one key
+        # type per ssh-keyscan connection, and a switch with only an RSA host key logs every other type as a failed
+        # key exchange (exsshd.RejctConnKeyExchgFail, measured on X435-8P-4S); without host_key the scan stays.
+        if self._is_fortinet or (self.device.platform in (*SHARED_SSH_PLATFORMS, "exos")
+                                 and getattr(self.device, "host_key", None)):
             try:
                 return hostkey.pinned_line(address, self.device.port, self.device.host_key_fingerprint,
                                            getattr(self.device, "host_key", None))
@@ -782,7 +806,7 @@ class DeviceAccess:
             taken, _events = collect.collect_ssh(
                 self.device.name, self.device.platform, self.device.address, self.device.port,
                 self.credential, self.device.host_key_fingerprint, legacy_ssh=self.device.legacy_ssh,
-                timeout=SNAPSHOT_TIMEOUT_SECONDS,
+                timeout=SNAPSHOT_TIMEOUT_SECONDS, host_key=getattr(self.device, "host_key", None),
             )
         except collect.CollectError as exc:
             raise AccessError("snapshot collection failed: %s" % exc) from None
@@ -805,7 +829,7 @@ class DeviceAccess:
                     text = self._vdom_snapshot(shell)
                     if raw:
                         return text
-                    public = fortios_redact.public_text(text, self.secret_tag_key)
+                    public = self._public_fortios(text)
                     return (public, text) if for_audit else public
                 console = self._fortinet_read(shell, "get system console", SNAPSHOT_TIMEOUT_SECONDS)
                 answer = prompt.cleaned(console.stdout.decode("utf-8", "replace"), "fortios")
@@ -822,7 +846,7 @@ class DeviceAccess:
                 # the single input boundary; only the public text leaves for every other reader
                 if raw:
                     return text
-                public = fortios_redact.public_text(text, self.secret_tag_key)
+                public = self._public_fortios(text)
                 # a record of 1.0.13 is compared over a new raw read of this held session
                 public.legacy_match = lambda plan, expect, **options: _legacy_match(self, plan, expect, **options)
                 return (public, text) if for_audit else public
@@ -1048,8 +1072,8 @@ class DeviceAccess:
                 # The device's grep omits config frames. Supply the section from
                 # the allow-listed command so its selected lines can be redacted.
                 text = f"config {scoped[1]}\n{text}\nend\n"
-            text = fortios_redact.public_text(text, self.secret_tag_key)
-            error_text = fortios_redact.public_text(error_text)
+            text = self._public_fortios(text)
+            error_text = fortios_redact.public_text(error_text, forbidden=self.fortios_redaction_values)
         if self.device.platform == "junos":
             # Scoped AAA reads use only server settings. The full snapshot stays in memory for configuration hashes.
             if JUNOS_AAA_QUERY.match(command):
@@ -1115,7 +1139,7 @@ class DeviceAccess:
         credential = self.check_credential if check else self.credential
         # Keep Cisco IOS configuration and timer checks in their existing interactive sessions.
         control = ((self._ssh_connections or {}).get((address, credential.login))
-                   if self.device.platform in ("junos", "eos") else None)
+                   if self.device.platform in MULTIPLEXED_SSH_PLATFORMS else None)
         if control is not None:
             control = self._ssh_connection(credential, address)
         options = {"session": control} if control is not None else {}
@@ -1175,7 +1199,7 @@ class DeviceAccess:
                             raise AccessError("interactive query was refused")
                         if config:
                             # a show of an interactive reader is public too
-                            return fortios_redact.public_text(text, self.secret_tag_key)
+                            return self._public_fortios(text)
                         return text
 
                     return inspect(read)
@@ -1840,6 +1864,16 @@ class SchemaAccess:
         self.firmware=fortios_redact.firmware_identity(identity[0],identity[1],identity[2])
         self.spec=schema_runtime.exec_fortios.prompt_spec(self.hostname)
 
+    @property
+    def fortios_redaction_values(self):
+        # the known values of the DeviceAccess this schema session reads through: every schema read and readback
+        # (schema_runtime, exec_fortios) masks and digests with the same values as the base read
+        return self.base.fortios_redaction_values
+
+    def _public_fortios(self, answer, *, prompt_hostname=None):
+        return fortios_redact.public_text(answer, self.base.secret_tag_key, getattr(self, "firmware", None),
+                                          prompt_hostname=prompt_hostname, forbidden=self.fortios_redaction_values)
+
     def _require_vdom(self,domain):
         if domain not in self.device.schema["vdoms"]:
             raise Rejected(["schema live VDOM is outside the declared binding"])
@@ -1859,8 +1893,7 @@ class SchemaAccess:
         answer=self._context_raw(domain, command, check, allow_not_found)
         if raw or not _fortios_show(command):
             return answer
-        return fortios_redact.public_text(answer,self.base.secret_tag_key,getattr(self,"firmware",None),
-                                          prompt_hostname=getattr(self,"hostname",None))
+        return self._public_fortios(answer, prompt_hostname=getattr(self, "hostname", None))
 
     def _context_raw(self, domain, command, check=False, allow_not_found=False):
         if domain is not None:
@@ -1936,7 +1969,7 @@ class SchemaAccess:
         text+="end\n"
         # the live schema snapshot composed of the global and VDOM show passes the boundary too
         composed=text
-        text=fortios_redact.public_text(text,self.base.secret_tag_key,getattr(self,"firmware",None))
+        text=self._public_fortios(text)
         tree=schema_runtime._parse(text)
         schema_runtime.scoped_fortios.views(self.lib,tree)
         if for_audit:
@@ -1957,7 +1990,7 @@ class SchemaAccess:
             if domain is not None:
                 text+="edit "+schema.quoted(domain)+"\n"+self._body(self._context(domain,"show",True,raw=True))+"next\n"
         text+="end\n"
-        text=fortios_redact.public_text(text,self.base.secret_tag_key,getattr(self,"firmware",None))
+        text=self._public_fortios(text)
         tree=schema_runtime._parse(text)
         schema_runtime._generated(tree,plan,"after")
         objects=[]
@@ -1970,7 +2003,8 @@ class SchemaAccess:
         # Check the whole reply before cutting out its blocks. Keep the original values internally so the composed
         # snapshot can bind them to their global or VDOM paths.
         lines=[]
-        fortios_redact.redact(answer, normalized_lines=lines, prompt_hostname=getattr(self,"hostname",None))
+        fortios_redact.redact(answer, normalized_lines=lines, prompt_hostname=getattr(self,"hostname",None),
+                              forbidden=self.fortios_redaction_values)
         start=next((i for i,x in enumerate(lines) if re.match(r"[ \t]*config[ \t]+",x)),None)
         end=max((i for i,x in enumerate(lines) if x.strip()=="end"),default=-1)
         if start is not None and end>=start:
@@ -1987,7 +2021,7 @@ class SchemaAccess:
         body=self._body(answer, required=False)
         if raw:
             return body
-        return fortios_redact.public_text(body,self.base.secret_tag_key,getattr(self,"firmware",None))
+        return self._public_fortios(body)
 
     def raw_query(self,command):
         """The unredacted answer for the own safeguard check of exec_fortios (DeviceAccess.raw_query)."""

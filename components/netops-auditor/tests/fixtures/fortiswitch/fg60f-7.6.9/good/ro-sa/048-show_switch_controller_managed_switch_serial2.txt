@@ -1,0 +1,93 @@
+show switch-controller managed-switch S000SSSS00000002
+config switch-controller managed-switch
+    edit "S000SSSS00000002"
+        set sn "S000SSSS00000002"
+        set fsw-wan1-peer "fortilink"
+        set fsw-wan1-admin enable
+        set poe-detection-type 3
+        set version 1
+        set max-allowed-trunk-members 8
+        set dynamic-capability 0x00000000000000029101267594c2b9d7
+        config ports
+            edit "port1"
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:01
+            next
+            edit "port2"
+                set vlan "_default"
+                set lldp-profile "default"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:02
+            next
+            edit "port3"
+                set vlan "PVE-MGMT"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set lldp-profile "default"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:03
+                set description "desc-redacted"
+            next
+            edit "port4"
+                set vlan "PVE-MGMT"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set lldp-profile "default"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:04
+                set description "desc-redacted"
+            next
+            edit "port5"
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:05
+            next
+            edit "port6"
+                set status down
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:06
+            next
+            edit "port7"
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:07
+            next
+            edit "port8"
+                set pd-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:08
+            next
+            edit "port9"
+                set speed 1000full
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:09
+            next
+            edit "port10"
+                set speed 1000full
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:0a
+            next
+        end
+    next
+end
+
+FortiGate-60F $ 

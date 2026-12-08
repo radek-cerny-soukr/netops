@@ -62,8 +62,14 @@ class FullConfigurationEngine(TestCase):
                 self.assertEqual(page['configuration_complete'],first['configuration_complete'])
                 with self.assertRaises(ValueError):
                     self.read(snapshot_id=first['snapshot_id'],include_defaults=not defaults)
-                with self.assertRaises(ValueError):
-                    engine.config_read(enrolled(),'fortios','all',True,snapshot_id=first['snapshot_id'])
+                # W6: minimal is an alias of full; it pages the same snapshot when the defaults option matches.
+                if defaults:
+                    with self.assertRaises(ValueError):
+                        engine.config_read(enrolled(),'fortios','all',True,snapshot_id=first['snapshot_id'])
+                else:
+                    alias=engine.config_read(enrolled(),'fortios','all',True,snapshot_id=first['snapshot_id'],
+                                             offset=first['next_offset'],redaction='minimal')
+                    self.assertEqual((alias['redaction'],alias['untrusted_device_output']),('full',page['untrusted_device_output']))
             self.assertNotIn('fixture-password',json.dumps(page)+repr(c._SNAPSHOTS)+repr(self.events.call_args_list))
     def test_full_diff_has_no_secret_oracle_and_binds_defaults(self):
         raw = (FW_CONFIG.replace('ENC fixture-password', '"FG-PLAIN-A"') +
@@ -170,7 +176,7 @@ class FullConfigurationEngine(TestCase):
                            'ADC-HASH-A','ADC-HASH-B',auth.secret,'--More--','\r'):
                 self.assertNotIn(marker,rendered)
         with self.assertRaises(ValueError):
-            engine.config_read(auth,'fortiadc','all',True)
+            engine.config_read(auth,'fortiadc','all',True,redaction='minimal')
     def test_fortiadc_transport_accepts_bounded_stream(self):
         auth=replace(enrolled(),ssh_platform='fortiadc')
         consumer=mock.Mock()

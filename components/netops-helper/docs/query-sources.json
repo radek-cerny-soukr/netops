@@ -1011,7 +1011,7 @@
       "vendor": "Extreme Networks",
       "title": "Switch Engine v33.7.1 Command References",
       "baseline": "Switch Engine 33.7.1",
-      "url": "https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/"
+      "url": "https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/structure_of_this_guide_1.shtml"
     },
     "E-IPARP": {
       "vendor": "Extreme Networks",
@@ -1114,6 +1114,12 @@
       "title": "Switch Engine v33.7.1 Command References: show process",
       "baseline": "Switch Engine 33.7.1",
       "url": "https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_process.shtml"
+    },
+    "E-SNMPV3-TARGET": {
+      "vendor": "Extreme Networks",
+      "title": "Switch Engine v33.7.1 Command References: show snmpv3 target-addr",
+      "baseline": "Switch Engine 33.7.1",
+      "url": "https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_snmpv3_target_addr.shtml"
     },
     "E-STACK-GUIDE": {
       "vendor": "Extreme Networks",
@@ -4271,6 +4277,14 @@
         "C-FFD149196371"
       ]
     },
+    "cisco_ios/log_warnings": {
+      "profile": "cisco_ios",
+      "query": "log_warnings",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-FFD149196371"
+      ]
+    },
     "cisco_ios/mac_table": {
       "profile": "cisco_ios",
       "query": "mac_table",
@@ -7126,6 +7140,14 @@
         "C-6F1D28B2FE79"
       ]
     },
+    "cisco_xe/log_warnings": {
+      "profile": "cisco_xe",
+      "query": "log_warnings",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "C-6F1D28B2FE79"
+      ]
+    },
     "cisco_xe/mac_table": {
       "profile": "cisco_xe",
       "query": "mac_table",
@@ -8554,7 +8576,7 @@
       "query": "snmp_targets",
       "source_type": "official_vendor",
       "source_ids": [
-        "E-INDEX"
+        "E-SNMPV3-TARGET"
       ]
     },
     "extreme_exos/sntp_client": {

@@ -88,6 +88,45 @@ def probe(arch, **changes):
 
 
 DELETE = object()
+ENGINE_ROLES = ("core", "helper", "auditor", "admin")
+# The engine rows of the 1.0.13 to 1.0.17 sets (GitHub Actions, both architectures) and of the sets from 1.0.18
+# (one run on the exact candidate image index for amd64 outside GitHub Actions).
+ACTIONS_ENGINE_ROWS = tuple("actions-%s-engine-%s" % (arch, role) for arch in ("amd64", "arm64") for role in ENGINE_ROLES)
+LOCAL_ENGINE_ROWS = tuple("engine-amd64-%s" % role for role in ENGINE_ROLES)
+
+
+def admin_shards(report, total=6165):
+    """admin_shards of the merged Admin report (merge_admin_reports.py): shards 1 to 6 of the report's candidate and
+    architecture, with their own test modules, adding up to total passed tests."""
+    return [{"shard": number, "candidate_commit": report.get("candidate_commit"),
+             "candidate_image": report.get("candidate_image"), "architecture": report.get("architecture"),
+             "module_count": 10 + number, "modules_sha256": sha256(b"admin-shard-%d" % number),
+             "counts": {"passed": total // 6 + (1 if number <= total % 6 else 0)}, "status": "PASS"}
+            for number in range(1, 7)]
+
+
+def engine(row, **changes):
+    """A local engine report as release/engine_regression.py writes it (the Admin row as merge_admin_reports.py,
+    with admin_shards of the report's candidate adding up to its passed tests unless changes give them)."""
+    arch, role = row.split("-")[1:]
+    passed = {"core": 1618, "helper": 12686, "auditor": 2642, "admin": 6165}[role]
+    report = {
+        "candidate_commit": COMMIT, "candidate_image": INDEX, "architecture": arch, "role": role,
+        "counts": {"passed": passed}, "conditional_skips": [],
+        "checks": [{"check": role + "-functional-regression", "status": "PASS",
+                    "detail": json.dumps({"passed": passed}) + "; installed source and runtime data bytes verified; "
+                              "skipped or deselected tests block acceptance"}],
+    }
+    for key, value in changes.items():
+        if value is DELETE:
+            del report[key]
+        else:
+            report[key] = value
+    if role == "admin" and "admin_shards" not in changes:
+        counts = report.get("counts")
+        total = counts.get("passed") if isinstance(counts, dict) else None
+        report["admin_shards"] = admin_shards(report, total if type(total) is int and total > 0 else passed)
+    return report
 
 
 def stand_in(name):
@@ -179,6 +218,23 @@ class AcceptanceDir:
                     digest = sha256(stream.read())
             lines.append("%s  %s" % (digest, name))
         self.write(SUMS, "\n".join(lines) + "\n")
+
+    def use_local_engine_rows(self):
+        """Replace the eight GitHub Actions engine reports with the four local amd64 rows of a 1.0.18 set."""
+        manifest = self.load(ACCEPTANCE_MANIFEST)
+        manifest["reports"] = [entry for entry in manifest["reports"] if entry["row"] not in ACTIONS_ENGINE_ROWS]
+        self.write(ACCEPTANCE_MANIFEST, manifest)
+        for row in ACTIONS_ENGINE_ROWS:
+            self.remove("acceptance-%s.json" % row)
+        for row in LOCAL_ENGINE_ROWS:
+            self.set_report(row, engine(row), sign=False)
+            self.sign(row, manifest_only=True)
+        with open(self.file(SUMS), encoding="utf-8") as stream:
+            sums = [line for line in stream.read().splitlines()
+                    if line.split("  ", 1)[1] not in {"acceptance-%s.json" % row for row in ACTIONS_ENGINE_ROWS}]
+        self.write(SUMS, "\n".join(sums) + "\n")
+        self.resum()
+        return self
 
     def complete(self):
         """The 1.0.13 set with the reports that 1.0.14 requires: structured blind installations and image probes."""

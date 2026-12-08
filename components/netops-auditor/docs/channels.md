@@ -410,6 +410,26 @@ no paging command. Prompt cleaning runs before snapshot hashing.
 Full EXOS configuration collection requires administrator privilege. When a target offers only `ssh-rsa`, configure the explicit per-target legacy profile. Sequential host-key-type probing follows the same configured timeout and host-key pin policy. Apply configured input and response-size limits; no measured collection duration is a product guarantee. Documented ExtremeXOS examples include firmware `33.7.1.6`, `33.6.1.14`.
 
 A failed collection step is not a successful complete capture. Snapshot comparison does not promise byte-identical encrypted fields.
+
+### FortiSwitch through the FortiLink controller
+
+A `fortiswitch` device has no address and no pin of its own. Collection opens one interactive SSH
+session on its FortiLink controller with the controller's address, port and host key pin, and sends
+only this allowlist for the validated serial of the inventory entry:
+
+- `get system status`, `get system ha status`;
+- `show full-configuration switch-controller managed-switch <serial>`, eleven controller tables and
+  `show full-configuration system interface`;
+- exactly five diagnose reads: `diagnose switch-controller switch-info status <serial>`,
+  `stp <serial> 0`, `port-stats <serial>`, `lldp neighbors-summary <serial>` and
+  `lldp neighbors-detail <serial>`.
+
+There are no free arguments and no `execute` command. The account needs `cli-diagnose` for the five
+diagnose reads; without it they are `permission-denied` and the configuration is still evaluated.
+The session never answers a `--More--` marker: FortiOS 8.0.3 relays the switch's pager inside the
+diagnose answers and erases it itself, and a marker that stays last until the idle limit ends the
+session as `pager`. Each step is complete only with its closing prompt and the documented format of
+its answer. [FortiSwitch Auditor](fortiswitch.md#collection)
 ## Channel `file`
 
 Reads a configuration snapshot from a local file. No credential, no fingerprint, no network. It is
@@ -540,10 +560,11 @@ the exact model. The firmware column lists the captures used to verify each layo
 | --- | --- | --- |
 | X435-8P-4S | 33.7.1.6-patch1-11 | `upm` |
 | X440G2-12p-10G4 | 33.7.1.6-patch1-11 | `vpex` |
+| X670G2-48x-4q | 31.7.1.4-patch1-56 | `vpex` |
 | EXOS-VM | 33.6.1.14 | `vpex` |
 
-These are the recognized end formats. Other model variants, including other X435 and
-X440G2 models, yield `unknown-end-format`.
+These are the recognized end formats. Other model variants, including other X435,
+X440G2 and X670 models, yield `unknown-end-format`.
 
 The collector reads the model from `show version` when available and uses `show switch`
 when the version output omits the model. The dump must

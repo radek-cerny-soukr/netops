@@ -14,7 +14,7 @@ import re
 from typing import Any
 from netops.redaction_spans import Marked, edits, sub, replace, loads, dumps
 
-from netops_helper.sanitize import _wtp_128_length_password_capability, redact_snmp_credentials, _replace_credential, _SNMP_PREFIX
+from release_1_0_8_chain import _wtp_128_length_password_capability, redact_snmp_credentials, _replace_credential, _SNMP_PREFIX
 
 
 FORTI_ENC = re.compile(r"\bENC\s+[^\s\\]+")
@@ -157,7 +157,7 @@ def _contains_snmp(value):
 
 def sanitize_object(value: Any, secrets: Iterable[object] = ()) -> Any:
     if _contains_snmp(value):
-        from netops_helper.sanitize import _snmp_response
+        from release_1_0_8_chain import _snmp_response
         return _snmp_response(value, tuple(secrets))
     return _sanitize_object(value, secrets)
 

@@ -2,8 +2,10 @@
 """Review regressions for the unregistered EXOS consumer ``config_exos`` (verification).
 
 73-N1 (P1): inside a quoted value a backslash escapes the very next real character, also an ordinary
-one such as ``b``/``t``/``c``; it must not swallow a later quote.  Otherwise an unknown multi-line
-quoted payload falls apart into an apparently separate verified sentence that is released verbatim.
+one such as ``b``/``t``/``c``; it must not swallow a later quote.  Otherwise a multi-line quoted payload
+falls apart into apparently separate commands.  Since redaction version 2 every line is returned; the
+quote state still decides what one logical record is, so a secret command after it is masked and the
+record itself comes back unchanged.
 
 73-N2 (P2): ``memory_bytes`` must cover the consumer's own live working memory of one ``feed``
 (decoded text, line pieces), not only the builder and pending buffers.  One large ``feed`` must be
@@ -34,7 +36,7 @@ LEAK_CASE = bytes.fromhex(
 CONTACT_CASE = bytes.fromhex(
     "656e61626c6520706f72747320310a636f6e66696775726520736e6d7020737973436f6e7461637420226f70735c"
     "7465616d220a")
-MARKER = config_exos.MARKER
+SECRET_AFTER = b'configure account admin encrypted "FAKEafter\\"QUOTEnotreal"\n'
 
 
 def test_hex_payloads_hold_literal_backslash_followed_by_ordinary_character():
@@ -94,39 +96,38 @@ def fragments(value, minimum=4):
 # 73-N1 escaped ordinary character inside a quoted value
 # ---------------------------------------------------------------------------------------------
 
-def test_n1_escaped_ordinary_character_keeps_multiline_quoted_record_opaque():
-    expected = "enable ports 1\n" + (MARKER + "\n") * 3
+def test_n1_escaped_ordinary_character_keeps_multiline_quoted_record_whole():
+    data = LEAK_CASE + SECRET_AFTER
+    # the quoted account value keeps its quotes around the mask, escaped quote included
+    expected = LEAK_CASE.decode("ascii") + 'configure account admin encrypted "<REDACTED>"\n'
     results = {}
-    for name, chunks in splittings(LEAK_CASE).items():
-        assert b"".join(chunks) == LEAK_CASE
+    for name, chunks in splittings(data).items():
+        assert b"".join(chunks) == data
         content, hidden, count, summary, rendered = run(chunks)
         page = text_of(content)
         assert page == expected, name
         assert content.sha256 == hashlib.sha256(page.encode("ascii")).hexdigest()
-        assert count == summary["unverified_count"] == 3
-        assert summary["credential_redactions"] == 0
-        assert summary["unsupported_format_count"] == 3
-        assert summary["unverified_fields"] == ["exos / multiline-record"]
+        assert count == summary["credential_redactions"] == 1
+        assert summary["unverified_count"] == summary["unsupported_format_count"] == 0
+        assert summary["unverified_fields"] == []
         assert isinstance(hidden, HiddenRecords) and len(hidden) == 0
         joined = "\n".join((page, json.dumps(summary), rendered, repr(content), repr(hidden)))
-        for fragment in fragments("LEAKED_VALUE") | {"LEAK", "ALUE", "vlan", "head", "tail", "unknown"}:
+        for fragment in fragments("FAKEafter", 6) | fragments("QUOTEnotreal", 6):
             assert fragment not in joined, (name, fragment)
         results[name] = (content.sha256, count, page, summary)
     assert len(set(map(repr, results.values()))) == 1
 
 
 def test_n1_closed_quoted_value_with_escaped_ordinary_character_finishes():
-    expected = "enable ports 1\n" + MARKER + "\n"
+    expected = CONTACT_CASE.decode("ascii")
     results = set()
     for name, chunks in splittings(CONTACT_CASE).items():
         content, hidden, count, summary, rendered = run(chunks)
         page = text_of(content)
         assert page == expected, name
-        assert count == summary["unverified_count"] == 1
-        assert summary["unverified_fields"] == ["exos / unsupported-statement"]
-        assert summary["unsupported_format_count"] == 0
+        assert count == summary["credential_redactions"] == 0
+        assert summary["unverified_fields"] == [] and summary["unsupported_format_count"] == 0
         assert len(hidden) == 0
-        assert "team" not in page + json.dumps(summary) + rendered
         results.add((content.sha256, count, page))
     assert len(results) == 1
 

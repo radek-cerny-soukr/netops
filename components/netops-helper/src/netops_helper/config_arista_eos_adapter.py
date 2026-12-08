@@ -8,7 +8,7 @@ reported as ``firmware_support`` ``untested``.  The model is read only from the
 version``, each of which must occur exactly once; never from image file names, serial numbers or host
 names.  The build suffix of the image version (e.g. ``-48405728.4361F (engineering build)``) is not
 dropped: the whole image version text is the third element of the firmware record (``build``).  The
-configuration goes through the EOS indentation-based redactor. Live comparison captures omit
+configuration goes through the EOS consumer (every line returned, the values of the secret classes masked). Live comparison captures omit
 the verified command-specific header before comparing the redacted configuration bodies.
 A tested identity does not verify account rights, the full-config format or complete redaction.
 
@@ -21,7 +21,7 @@ import re
 
 from netops_core import tested
 
-from .config_indented import EOS_MARKER
+from .config_indented import EOS_MARKER, REDACTION_VERSION
 
 PLATFORM = 'arista_eos'
 COMMAND = 'show running-config'
@@ -34,10 +34,17 @@ TESTED = ('cEOSLab', '4.36.1F')
 TESTED_NAME = 'Arista EOS'
 IDENTITY_MAX_BYTES = 65536
 
-POLICY_DESCRIPTOR = (PLATFORM, 'config_indented.EosStreamRedactor', 'eos-indent-allowlist-2', EOS_MARKER,
-                     COMMAND, IDENTITY_COMMANDS, TESTED)
-PROFILE = PLATFORM + '-full-1:' + hashlib.sha256(
+POLICY_DESCRIPTOR = (PLATFORM, 'config_indented.EosStreamRedactor', 'eos-secret-classes-%d' % REDACTION_VERSION,
+                     EOS_MARKER, COMMAND, IDENTITY_COMMANDS, TESTED)
+PROFILE = PLATFORM + '-full-%d:' % REDACTION_VERSION + hashlib.sha256(
     json.dumps(POLICY_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest()
+
+_PREVIOUS_DESCRIPTOR = (PLATFORM, 'config_indented.EosStreamRedactor', 'eos-indent-allowlist-2',
+                        '<UNVERIFIED:arista-eos-opaque-line>', COMMAND, IDENTITY_COMMANDS, TESTED)
+# Redaction version 1 (allowlist with opaque-line markers). Its saved snapshots, backups and baselines are
+# refused as redaction_version_changed: take a fresh capture or backup (docs/security/redaction-versions.md).
+PREVIOUS_PROFILES = (PLATFORM + '-full-1:' + hashlib.sha256(
+    json.dumps(_PREVIOUS_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest(),)
 
 VISIBILITY = ('account-rights-not-verified', 'formats-not-verified')
 

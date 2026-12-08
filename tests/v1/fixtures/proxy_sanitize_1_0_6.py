@@ -7,7 +7,12 @@ import json
 import re
 from typing import Any
 
-from netops_helper.sanitize import _wtp_128_length_password_capability
+def _wtp_128_length_password_capability(match: re.Match[str]) -> bool:
+    value = match.string
+    start = value.rfind("\n", 0, match.start()) + 1
+    end = value.find("\n", match.end())
+    line = value[start:len(value) if end < 0 else end]
+    return re.fullmatch(r"[ \t]*128-length passwd[ \t]*:[ \t]*enabled[ \t]*\r?", line) is not None
 
 
 FORTI_ENC = re.compile(r"\bENC\s+[^\s\\]+")

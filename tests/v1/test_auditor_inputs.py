@@ -66,6 +66,28 @@ class AuditorImports(unittest.TestCase):
         self.assertEqual(path.read_bytes(), data)
         self.assert_clean_staging()
 
+    def test_linux_snapshot_is_stored_redacted_and_invalid_one_is_refused(self):
+        from netops_auditor import l1_linux
+        blocks = [l1_linux.block("os-release", 0, "none", 'ID=debian\nVERSION_ID="13"\n'),
+                  l1_linux.block("sshd", 0, "none", "permitrootlogin no\n"),
+                  l1_linux.block("passwd", 0, "none", "root:x:0:0::/root:/bin/sh\nop:$6$%s:1000:1000::/home/op:/bin/sh" % CANARY)]
+        stored = l1_linux.compose(blocks).encode()
+        self.assertNotIn(CANARY.encode(), stored)
+        data = stored.replace(b"NETOPS_REDACTED", b"$6$" + CANARY.encode())
+        code, output, errors = self.invoke("import-snapshot", data, options=("--platform", "linux"))
+        self.assertEqual((code, errors), (0, ""))
+        self.assertEqual(Path(output.strip()).read_bytes(), stored)
+        code, output, errors = self.invoke("import-snapshot", data, name="plain")
+        self.assertEqual((code, errors), (0, ""))
+        self.assertEqual(Path(output.strip()).read_bytes(), stored)
+        for name, invalid, options in (("bad1", COMPLETE_SNAPSHOT, ("--platform", "linux")),
+                                       ("bad2", data.replace(b"sshd rc=0", b"sshd rc=1"), ())):
+            code, output, errors = self.invoke("import-snapshot", invalid, name=name, options=options)
+            self.assertEqual((code, output), (2, ""))
+            self.assertIn("Invalid Linux audit snapshot", errors)
+            self.assertFalse((self.root / "inputs" / (name + ".conf")).exists())
+        self.assert_clean_staging()
+
     def test_validated_policy_is_private_and_create_only(self):
         from netops_auditor.management import load_policy
         code, output, errors = self.invoke("import-policy", self.policy(), options=("--platform", "fortios"))

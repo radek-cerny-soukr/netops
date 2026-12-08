@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from fake_linux import Killed
+from fake_linux import Killed, copy_tree
 from fake_networkmanager import CAPTURE, FakeNetworkManager
 from netops_admin import access, enrollment, exec_linux, execute, linux_networkmanager as nm
 from netops_admin.errors import Rejected
@@ -17,21 +17,39 @@ ROUTE = "198.51.100.128/25"
 GATEWAY = {"via": "192.0.2.1", "interface": VLAN}
 
 
+@pytest.fixture(scope="module")
+def enrolled(tmp_path_factory):
+    """One enrollment (with its self-test) per module; each test that uses runtime gets its own copy of the enrolled
+    host and of the Admin state and audit directories (the tests of the enrollment itself use fake alone)."""
+    base = tmp_path_factory.mktemp("enrolled")
+    with pytest.MonkeyPatch.context() as patch:
+        host = FakeNetworkManager(base / "device")
+        host.install(patch)
+        runtime = make_runtime(base, host)
+        result = enrollment.run(runtime, DEVICE, None)
+    assert result["self_test"] == "reverted"
+    assert result["firmware"] == "43"
+    assert runtime.store.enrollment(DEVICE)["baseline"]["groups"]["wheel"] == ["operator"]
+    assert not any("connection reload" in command for command in host.log)
+    return base, host
+
+
 @pytest.fixture
-def fake(tmp_path, monkeypatch):
-    host = FakeNetworkManager(tmp_path / "device")
+def fake(tmp_path, monkeypatch, request):
+    if "runtime" in request.fixturenames:
+        host = FakeNetworkManager.copy(request.getfixturevalue("enrolled")[1], tmp_path / "device")
+    else:
+        host = FakeNetworkManager(tmp_path / "device")
     host.install(monkeypatch)
     return host
 
 
 @pytest.fixture
-def runtime(tmp_path, fake):
+def runtime(tmp_path, fake, enrolled):
+    base, _host = enrolled
+    for name in ("state", "audit"):
+        copy_tree(base / name, tmp_path / name)
     runtime = make_runtime(tmp_path, fake)
-    result = enrollment.run(runtime, DEVICE, None)
-    assert result["self_test"] == "reverted"
-    assert result["firmware"] == "43"
-    assert runtime.store.enrollment(DEVICE)["baseline"]["groups"]["wheel"] == ["operator"]
-    assert not any("connection reload" in command for command in fake.log)
     fake.log.clear()
     fake.check_log.clear()
     return runtime

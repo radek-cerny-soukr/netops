@@ -1,0 +1,269 @@
+show switch-controller managed-switch S000SSSS000000 04
+config switch-controller managed-switch
+    edit "S000SSSS00000004"
+        set sn "S000SSSS00000004"
+        set access-profile "fswd1-la"
+        set fsw-wan1-peer "fortilink"
+        set fsw-wan1-admin enable
+        set poe-detection-type 2
+        set version 1
+        set max-allowed-trunk-members 8
+        set dynamic-capability 0x0000000000000033551027757dddfff7
+        config ports
+            edit "port1"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:1d
+            next
+            edit "port2"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:1e
+            next
+            edit "port3"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "ap-mgmt"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set lldp-profile "default"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:1f
+            next
+            edit "port4"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:20
+            next
+            edit "port5"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:21
+            next
+            edit "port6"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:22
+            next
+            edit "port7"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:23
+            next
+            edit "port8"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:24
+            next
+            edit "port9"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:25
+            next
+            edit "port10"
+                set ptp-status disable
+                set poe-pre-standard-detection enable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set dhcp-snooping trusted
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:26
+            next
+            edit "port11"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "ap-mgmt"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:27
+            next
+            edit "port12"
+                set ptp-status disable
+                set poe-capable 1
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:28
+            next
+            edit "port13"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set lldp-profile "default-auto-mclag-icl"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:29
+            next
+            edit "port14"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set lldp-profile "default-auto-mclag-icl"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:2a
+            next
+            edit "port15"
+                set ptp-status disable
+                set vlan "site-mgmt"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:2b
+                set description "desc-redacted"
+            next
+            edit "port16"
+                set ptp-status disable
+                set vlan "site-iot"
+                set allowed-vlans "quarantine" "site-lab" "rspan" "ap-mgmt" "site-iot" "site-ot" "site-ot-l2"
+                set untagged-vlans "site-iot"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:2c
+                set description "desc-redacted"
+            next
+            edit "port17"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:2d
+            next
+            edit "port18"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:2e
+            next
+            edit "port19"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:2f
+            next
+            edit "port20"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:30
+            next
+            edit "port21"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:31
+            next
+            edit "port22"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:32
+            next
+            edit "port23"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:33
+            next
+            edit "port24"
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:34
+            next
+            edit "port25"
+                set speed 1000full
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:35
+            next
+            edit "port26"
+                set speed 1000full
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:36
+            next
+            edit "port27"
+                set speed 1000full
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:37
+            next
+            edit "port28"
+                set speed 1000full
+                set ptp-status disable
+                set vlan "_default"
+                set allowed-vlans "quarantine"
+                set untagged-vlans "quarantine"
+                set export-to "root"
+                set mac-addr 00:00:5e:00:53:38
+            next
+        end
+        config custom-command
+            edit "fswd1-entry"
+                set command-name "fswd1-cc"
+            next
+        end
+    next
+end
+
+SSS00SSS00000001(Primary) $ 

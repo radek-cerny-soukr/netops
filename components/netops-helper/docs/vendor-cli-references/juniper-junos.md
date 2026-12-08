@@ -71,6 +71,10 @@ The [Junos CLI reference](https://www.juniper.net/documentation/us/en/software/j
 
 ## Accepted firewall and SRX operational reads
 
+When `triage_health` rejects a routing engine, environment, alarm or NTP
+capture, `coverage.<query>.unparsed_lines_text` gives the rejected CLI text
+with credential values masked. The step retains its existing `missing` reason.
+
 The first three queries apply to both Junos profiles. The SRX queries require `juniper_junos`, a declared `firewall` device type and individual query enrollment.
 
 | Query | Juniper reference |

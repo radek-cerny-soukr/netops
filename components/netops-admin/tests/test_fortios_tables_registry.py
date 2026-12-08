@@ -883,26 +883,54 @@ CANARY_DIGESTS = {
     (fortios.DHCP_TABLE, "1:1"): "fba8b86e3e6d9dcfe9551a5c358e7ee8ac0778d9d2d3c2ac0faf0b51999eac7e",
     ("firewall policy", "1"): "b00d58d4eadcf010bf727ca8d02c3ba7e5208aa7eb11fe753bf5ecb10c59fb7e",
 }
+# W13 (commit de093c30 "Zachovej popisy FortiOS a maskuj hodnoty tajemství uvnitř textu", §83: only the value of a
+# secret is masked) changed the canary fixture itself: three free-text comments now hold the secret as key=value.
+# The raw text differs, so its digests differ; the 1.0.13 text (CANARY_1013_EDITS undone) keeps CANARY_DIGESTS.
+CANARY_1013_EDITS = (('"original password CANARY-SECRET-03"', '"original password=CANARY-SECRET-03"'),
+                     ('"shared secret CANARY-SECRET-18"', '"shared secret=CANARY-SECRET-18"'),
+                     ('"api token CANARY-SECRET-19"', '"api token=CANARY-SECRET-19"'))
+CANARY_DIGESTS_W13 = {
+    "snapshot_sha256": "32c7982724cfd89a13f142aad0e3c96c345ea9b309a560990f300f81c2c75381",
+    ("firewall address", "office-net"): "d089f9ac9f55e518cf4ea65f67777f5ab8a25e4cd056c33a54406ed52288e063",
+    ("system snmp community", "1"): "e9522fe7a5d061368073a39c0bbd2cd44cd708edf5f58a497c72814e715dca30",
+    ("system admin", "auditor"): "809138abebae62ff03c73ad84e5f75e8817e19f532b68a3fadfd8897fdc09562",
+    (fortios.DHCP_TABLE, "1:1"): "aa2f3ca0e66abd20cb7098aee731cdf9863195012a01eb5c37775920de910d0f",
+    ("firewall policy", "1"): "77e8542682b661f39323ab3d81ac02118f61bd052717b194e2b88639fcf56ed3",
+}
+
+
+def _canary_1013(text):
+    for old, new in CANARY_1013_EDITS:
+        assert text.count(new) == 1
+        text = text.replace(new, old)
+    return text
 
 
 @pytest.mark.parametrize("with_registry", [False, True])
-def test_the_hashes_of_a_configuration_with_secrets_are_unchanged(request, with_registry):
-    """The registry does not change the digest of the rest (the digests over the raw text stay those of 1.0.13); since
-    A plan hashes the public text from the input boundary."""
+@pytest.mark.parametrize("form", ["1.0.13", "w13"])
+def test_the_hashes_of_a_configuration_with_secrets_are_unchanged(request, with_registry, form):
+    """The registry does not change the digest of the rest (the digests over the raw 1.0.13 text stay those of
+    1.0.13); since A plan hashes the public text from the input boundary."""
     if with_registry:
         request.getfixturevalue("registered")
     header = "#config-version=FGT60F-7.6.8-FW-build3744-260420:opmode=1:vdom=0:user=netops-rw\n"
-    raw = (header + CANARY.read_text()).encode()
+    text = CANARY.read_text()
+    digests = CANARY_DIGESTS if form == "1.0.13" else CANARY_DIGESTS_W13
+    raw = (header + (_canary_1013(text) if form == "1.0.13" else text)).encode()
     assert b"ENC CANARY-SECRET" in raw and b'set name "CANARY-SECRET-05"' in raw
-    plan = engine.build_plan("fortios", raw, parse_request(request_bytes(key="canary-new")))
-    public = fortios_redact.public_text(raw.decode())
-    assert b"CANARY-SECRET" not in public.encode()
-    assert hashlib.sha256(raw).hexdigest() == CANARY_DIGESTS["snapshot_sha256"]
-    assert plan["snapshot_sha256"] == hashlib.sha256(public.encode()).hexdigest() != CANARY_DIGESTS["snapshot_sha256"]
-    assert plan["rest_sha256"] == fortios.Snapshot(str(public)).rest_digest("firewall address", "canary-new")
-    assert plan["snapshot_input"] == "redacted-v1" and plan["secret_digest"] is None
+    assert hashlib.sha256(raw).hexdigest() == digests["snapshot_sha256"]
+    if form == "w13":
+        # The plan reads the public text. The 1.0.13 comments without key=value are free text that W13 keeps
+        # (de093c30), so only the current fixture is checked for a hidden canary.
+        plan = engine.build_plan("fortios", raw, parse_request(request_bytes(key="canary-new")))
+        public = fortios_redact.public_text(raw.decode())
+        assert b"CANARY-SECRET" not in public.encode()
+        assert plan["snapshot_sha256"] == hashlib.sha256(public.encode()).hexdigest() != digests["snapshot_sha256"]
+        assert plan["rest_sha256"] == fortios.Snapshot(str(public)).rest_digest("firewall address", "canary-new")
+        # redacted-v2 since W13 (commit 27cbfc53); a plan of the redacted-v1 form ends with redaction_version_changed
+        assert plan["snapshot_input"] == fortios_redact.SNAPSHOT_INPUT == "redacted-v2" and plan["secret_digest"] is None
     snapshot = fortios.Snapshot(raw.decode())
-    for (table, key), digest in ((item, value) for item, value in CANARY_DIGESTS.items() if isinstance(item, tuple)):
+    for (table, key), digest in ((item, value) for item, value in digests.items() if isinstance(item, tuple)):
         assert snapshot.rest_digest(table, key) == digest, (table, key)
 
 

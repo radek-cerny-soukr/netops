@@ -21,7 +21,9 @@ _SYS_DESCR = re.compile(
 )
 _FAMILY = re.compile(r"^VSP(?:[0-9]|\b)|(?:^|[- ])(?:VOSS|Fabric[ -]?Engine)$", re.I)
 _FAMILY_SUFFIX = re.compile(r"[- ](?:VOSS|Fabric[ -]?Engine)$", re.I)
-_IMAGE = r"(?P<image>[A-Za-z][A-Za-z0-9-]*\.(?P<version>" + _VERSION + r")\.[A-Za-z0-9.-]+)"
+# Virtual images print a name prefix (FEGNS3.9.3.1.0.GA); physical 9.3.3.0 prints only the
+# release (9.3.3.0.GA), and the model then comes from SysDescr alone.
+_IMAGE = r"(?P<image>(?:[A-Za-z][A-Za-z0-9-]*\.)?(?P<version>" + _VERSION + r")\.[A-Za-z0-9.-]+)"
 _RELEASE = re.compile(
     r"\s*(?:(?P<label>Active|Running|Current) (?:Image|Release)\s*:\s*)?" + _IMAGE
     + r"(?P<tags>(?:\s+\((?:Active|Running|Current|Primary|Backup|Signed|Unsigned) Release\))*)\s*", re.I
@@ -29,6 +31,10 @@ _RELEASE = re.compile(
 _ACTIVE = re.compile(r"\((?:Active|Running|Current) Release\)", re.I)
 _CLI_ROLE = re.compile(r"\s*(?:access[ -]?level|user[ -]?role)\s*:\s*([A-Za-z0-9-]+)\s*", re.I)
 _ESM_FLAG = re.compile(r"\s*flags\s+enhancedsecure-mode\s+(\S+)\s*", re.I)
+# A ro account cannot read the boot flags (% Invalid input on 9.3.1.0 and 9.3.3.0), but its verbose
+# running configuration prints the measured classic form "no boot config flags enhancedsecure-mode".
+# Any other form of that line stays unknown.
+_ESM_CONFIG = re.compile(r"\s*(no\s+)?boot\s+config\s+flags\s+enhancedsecure-mode\b.*", re.I)
 _PRINTED_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,19}")
 
 _CLASSIC_SCOPES = {
@@ -107,9 +113,17 @@ def account_query(login) -> str:
     return "show cli username " + login
 
 
+def _security_flag(line):
+    if match := _ESM_FLAG.fullmatch(line):
+        return match[1].casefold()
+    if _ESM_CONFIG.fullmatch(line):
+        return "false" if " ".join(line.split()).casefold() == "no boot config flags enhancedsecure-mode" else "unmeasured"
+    return None
+
+
 def capabilities(cli_info, boot_flags, *, login=None, accounts=None) -> Capabilities:
     """Report role-derived capability. Per-command access requires a successful read in its own mode."""
-    flags = [match[1].casefold() for line in _lines(boot_flags) if (match := _ESM_FLAG.fullmatch(line))]
+    flags = [flag for line in _lines(boot_flags) if (flag := _security_flag(line))]
     security_mode = {"false": "classic", "jitc": "jitc", "non-jitc": "non-jitc",
                      "true": "enhanced"}.get(flags[0], "unknown") if len(flags) == 1 else "unknown"
 

@@ -47,9 +47,13 @@ class EmbeddedOperationalCLI(TestCase):
         for script in scripts:
             for chunk in CHUNKS:
                 with self.subTest(script=script, chunk=chunk):
+                    # W6: the script is published; the positional password (and the value after a secret
+                    # name) is masked in place, the rest of the command stays.
                     output, summary = self.render(script, chunk)
                     self.assertNotIn('fixture-unknown-pass', output)
-                    self.assertGreater(summary['unsupported_format_count'], 0)
+                    self.assertIn('<REDACTED:credential#1>', output)
+                    self.assertEqual(summary['credential_redactions'], 1)
+                    self.assertEqual(summary['unsupported_format_count'], 0)
 
     def test_forbidden_secret_as_operational_argument_never_appears(self):
         secret = 'fixture-forbidden-secret'
@@ -142,5 +146,7 @@ class EmbeddedOperationalPayloadAndTopLevel(TestCase):
                             sorted(policy.opaque_sections), sorted(policy.header_keys), policy.allow_vdom,
                             sorted(policy.secret_fields), sorted(policy.unverified_fields), 'embedded-cli-6',
                             sorted(policy.inline_header_fields), sorted(policy.sibling_header_fields))
+                # W6 (redaction version 2): the secret names and the value rules are part of the identifier.
+                material = (*material, sorted(policy.secret_names), c._VALUE_RULES)
                 digest = hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
-                self.assertEqual(policy.identifier, policy.platform + '-full-2:' + digest)
+                self.assertEqual(policy.identifier, policy.platform + '-full-3:' + digest)

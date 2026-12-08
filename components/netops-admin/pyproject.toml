@@ -5,4 +5,4 @@ release = "shared-root-version"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "../netops-auditor/src", "../netops-core/src"]
+pythonpath = ["src", "../netops-auditor/src", "../netops-core/src", "../netops-helper/src"]

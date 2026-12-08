@@ -5,8 +5,8 @@ document inside a string value keeps its structure: account secrets are hidden b
 `set password` rule, the other values stay, and `_meta.netops/redactions` names every changed path once, the
 inner paths before the string that holds them. Redaction parses an embedded document once, serialises it once only
 when it changed and copies nothing of a string it leaves unchanged. A document that names a key twice in one object
-is withheld as a whole: the decoder keeps only the last value, so the decoded object does not show every value that
-the string carries. All values are synthetic.
+is read as its pairs in document order: every value is redacted as in any other object and the document keeps all
+its pairs (1.0.18: only the affected value is masked, the document is not withheld). All values are synthetic.
 """
 import json
 import tracemalloc
@@ -111,33 +111,41 @@ class RedactionCopies(unittest.TestCase):
 
 
 class DuplicateKeysInEmbeddedJson(unittest.TestCase):
-    """A repeated key must not return the original string with the earlier value (review finding of N34)."""
+    """A repeated key must not return the original string with the earlier value (review finding of N34), and the
+    document keeps every pair: only the affected values are masked (1.0.18)."""
 
     def rendered(self, output, secrets=()):
         result = {"device": "fw-example", "output": output, "complete": True}
         rendered = worker._encode_response(worker._redacted_result(result, secrets))
         return rendered, json.loads(rendered)
 
-    def test_a_repeated_account_key_withholds_the_whole_document(self):
-        for label, output, value in (
-                ("secret then null", '{"password":"' + FIELD_VALUE + '","password":null}', FIELD_VALUE),
+    def test_a_repeated_key_masks_each_value_and_keeps_the_document(self):
+        for label, output, value, expected in (
+                ("secret then null", '{"password":"' + FIELD_VALUE + '","password":null}', FIELD_VALUE,
+                 [("password", "[REDACTED]"), ("password", None)]),
                 ("null first", '{"password":null,"name":"ops","password":null,"secret":"' + FIELD_VALUE + '","secret":null}',
-                 FIELD_VALUE),
+                 FIELD_VALUE, [("password", None), ("name", "ops"), ("password", None), ("secret", "[REDACTED]"),
+                               ("secret", None)]),
                 ("nested account", json.dumps({"accounts": [{"name": "ops"}]})[:-3]
-                 + ', "token": "' + FIELD_VALUE + '", "token": null}]}', FIELD_VALUE),
+                 + ', "token": "' + FIELD_VALUE + '", "token": null}]}', FIELD_VALUE,
+                 [("accounts", [[("name", "ops"), ("token", "[REDACTED]"), ("token", None)]])]),
                 ("FortiOS text, later clean value",
-                 '{"config":' + json.dumps(CONFIG) + ',"config":"config system admin\\nend"}', ENC_VALUE),
+                 '{"config":' + json.dumps(CONFIG) + ',"config":"config system admin\\nend"}', ENC_VALUE,
+                 [("config", CONFIG.replace("ENC " + ENC_VALUE, "[REDACTED]")), ("config", "config system admin\nend")]),
                 ("session secret, later clean value",
-                 '{"note":"rotated with ' + SESSION_SECRET + '","note":"none"}', SESSION_SECRET),
+                 '{"note":"rotated with ' + SESSION_SECRET + '","note":"none"}', SESSION_SECRET,
+                 [("note", "rotated with [REDACTED]"), ("note", "none")]),
                 ("key of the session secret, later clean value",
-                 '{"' + SESSION_SECRET + '":1,"' + SESSION_SECRET + '":2}', SESSION_SECRET)):
+                 '{"' + SESSION_SECRET + '":1,"' + SESSION_SECRET + '":2}', SESSION_SECRET,
+                 [("[REDACTED]", "[REDACTED]"), ("[REDACTED]", "[REDACTED]")])):
             with self.subTest(label=label):
                 self.assertIn(value, output)
                 rendered, response = self.rendered(output, (SESSION_SECRET,))
                 # neither the body nor the metadata of the response carries the value
                 self.assertEqual(rendered.count(value.encode()), 0)
-                self.assertEqual(response["output"], json.dumps("[REDACTED]"))
-                self.assertEqual(response["_meta"]["netops/redactions"], [["output"]])
+                pairs = json.loads(response["output"], object_pairs_hook=lambda items: [tuple(item) for item in items])
+                self.assertEqual(json.loads(json.dumps(pairs)), json.loads(json.dumps(expected)))
+                self.assertEqual(response["_meta"]["netops/redactions"][-1], ["output"])
                 self.assertEqual(response["device"], "fw-example")
                 self.assertIs(response["complete"], True)
 
@@ -146,8 +154,8 @@ class DuplicateKeysInEmbeddedJson(unittest.TestCase):
         text = '{"password":"' + FIELD_VALUE + '","password":null}'
         cleaned, paths = redact({"output": text})
         self.assertEqual(calls["loads"], [text])
-        self.assertEqual(cleaned["output"], json.dumps("[REDACTED]"))
-        self.assertEqual(paths, [["output"]])
+        self.assertEqual(cleaned["output"], '{"password":"[REDACTED]","password":null}')
+        self.assertEqual(paths, [["output", "$json", "password"], ["output"]])
 
     def test_a_marked_string_with_a_repeated_key_is_withheld(self):
         text = '{"password":"' + FIELD_VALUE + '","password":null}'
@@ -164,6 +172,56 @@ class DuplicateKeysInEmbeddedJson(unittest.TestCase):
         cleaned, paths = redact({"output": '{"name":"ops","password":"' + FIELD_VALUE + '","name2":"ops"}'})
         self.assertEqual(json.loads(cleaned["output"]), {"name": "ops", "password": "[REDACTED]", "name2": "ops"})
         self.assertEqual(paths, [["output", "$json", "password"], ["output"]])
+
+
+
+class OnlyTheAffectedValue(unittest.TestCase):
+    """1.0.18 (secret classes): an embedded document is never withheld for one value; only that value is masked."""
+
+    def test_a_key_that_holds_a_secret_hides_its_own_value(self):
+        text = json.dumps({"name": "ops", "set password x": "y", "rotated with " + SESSION_SECRET: "z"})
+        cleaned, _ = redact({"output": text}, (SESSION_SECRET,))
+        document = json.loads(cleaned["output"])
+        self.assertEqual(document["name"], "ops")
+        self.assertNotIn(SESSION_SECRET, cleaned["output"])
+        self.assertIn("[REDACTED]", document.values())
+
+    def test_distinct_secret_keys_keep_all_records_after_masking(self):
+        source = {"synthetic-one": 1, "synthetic-two": 2, "[REDACTED] (2)": "keep"}
+        cleaned, _ = redact(json.dumps(source), ("synthetic-one", "synthetic-two"))
+        self.assertEqual(list(json.loads(cleaned).items()),
+                         [("[REDACTED]", "[REDACTED]"), ("[REDACTED] (3)", "[REDACTED]"),
+                          ("[REDACTED] (2)", "keep")])
+
+    def test_a_private_key_across_string_tokens_masks_those_tokens(self):
+        body = "SYNTHETICKEYBODY0004"
+        text = json.dumps({"lines": ["-----BEGIN PRIVATE KEY-----", body, "-----END PRIVATE KEY-----"],
+                           "host": "fw-example"})
+        cleaned, paths = redact({"output": text})
+        document = json.loads(cleaned["output"])
+        self.assertNotIn(body, cleaned["output"])
+        self.assertEqual(document["host"], "fw-example")
+        self.assertEqual(document["lines"], ["[REDACTED]", "[REDACTED]", "[REDACTED]"])
+        self.assertEqual(paths[-1], ["output"])
+
+    def test_a_known_secret_across_string_tokens_masks_those_tokens(self):
+        secret = 'ab","cd'
+        text = json.dumps(["xx ab", "cd yy", "visible"], separators=(",", ":"))
+        self.assertIn(secret, text)
+        cleaned, _ = redact({"output": text}, (secret,))
+        self.assertNotIn(secret, cleaned["output"])
+        self.assertEqual(json.loads(cleaned["output"]), ["xx [REDACTED]", "[REDACTED] yy", "visible"])
+
+    def test_a_known_secret_across_string_and_number_tokens_masks_every_value(self):
+        secret = 'a!",-123.45,"b?'
+        text = '["visible a!",-123.45,"b? visible",907]'
+        cleaned, _ = redact({"output": text}, (secret,))
+        self.assertEqual(json.loads(cleaned["output"]), ["visible [REDACTED]", "[REDACTED]", "[REDACTED] visible", 907])
+
+    def test_a_secret_in_the_punctuation_alone_still_withholds(self):
+        # A known secret made of JSON punctuation cannot be masked in a value: the document is withheld.
+        cleaned, _ = redact({"output": '["a","b"]'}, ('","',))
+        self.assertEqual(cleaned["output"], json.dumps("[REDACTED]"))
 
 
 if __name__ == "__main__":

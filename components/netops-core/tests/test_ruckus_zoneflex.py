@@ -298,13 +298,26 @@ def test_shell_login_options_take_precedence_in_the_ssh_client(fake_ap, monkeypa
 ])
 def test_silent_ap_stops_at_the_command_deadline_or_idle_limit(fake_ap, timeout_seconds, idle_timeout_seconds, reason):
     device, credential, events = fake_ap([("get eth", None)], logout=False)
-    with transport.open_session(device, credential, timeout_seconds=timeout_seconds,
-                                idle_timeout_seconds=idle_timeout_seconds) as cli:
+    with transport.open_session(device, credential, timeout_seconds=timeout_seconds) as cli:
+        # The measured idle limit applies to the command only: the login keeps the default idle limit, so a fake AP
+        # that answers the login slowly on a loaded runner does not end the test before the command.
+        cli._idle = idle_timeout_seconds
         with pytest.raises(session.SessionError) as caught:
             cli.run("get eth")
         assert caught.value.code == reason
         assert caught.value.transcript_bytes == 0
     assert not events.exists()
+
+
+def test_open_session_passes_the_public_idle_limit_to_the_session(fake_ap):
+    # The idle case above sets the measured limit after the login; this checks that the public parameter reaches the
+    # session that reads the command replies.
+    command = "get version"
+    device, credential, events = fake_ap([(command, COMMANDS[command])])
+    with transport.open_session(device, credential, timeout_seconds=5, idle_timeout_seconds=7.5) as cli:
+        assert cli._idle == 7.5
+        assert cli.run(command).rc == 0
+    assert events.read_text() == "exit"
 
 
 def test_write_without_a_reply_closes_the_pty(fake_ap):

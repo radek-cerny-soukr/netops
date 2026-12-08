@@ -1,0 +1,21 @@
+show full-configuration switch-controller traffic-po licy
+config switch-controller traffic-policy
+    edit "quarantine"
+        set description "desc-redacted"
+        set policer-status enable
+        set guaranteed-bandwidth 163840
+        set guaranteed-burst 8192
+        set maximum-burst 163840
+        set cos-queue 0
+    next
+    edit "sniffer"
+        set description "desc-redacted"
+        set policer-status enable
+        set guaranteed-bandwidth 50000
+        set guaranteed-burst 8192
+        set maximum-burst 163840
+        set cos-queue 0
+    next
+end
+
+SSS00SSS00000001(Primary) $ 

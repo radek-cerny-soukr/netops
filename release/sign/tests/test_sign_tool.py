@@ -1,6 +1,8 @@
+import argparse
 import concurrent.futures
 import contextlib
 from datetime import datetime, timedelta, timezone
+import importlib
 import io
 import multiprocessing
 import sys
@@ -30,14 +32,28 @@ COMMIT = "a" * 40
 IMAGE = "ghcr.io/radek-cerny-soukr/netops"
 A = "sha256:" + "1" * 64
 B = "sha256:" + "2" * 64
-V = "1.0.17"
+V = "1.0.18"
 ARCHES = ("amd64", "arm64")
 SUITES = ("blackbox", "redteam", "failclosed", "syslog", "device", "token-output")
 BLIND_INSTALL_ROWS = ("blind-install-fedora-amd64", "blind-install-debian-amd64")
 BLIND_ROWS = BLIND_INSTALL_ROWS + ("blind-upgrade-amd64",)
-ROWS = (["actions-%s-%s" % (a, s) for a in ARCHES for s in SUITES]
-        + ["actions-%s-engine-%s" % (a, r) for a in ARCHES for r in ("core", "helper", "auditor", "admin")]
-        + list(BLIND_ROWS) + ["code-review"])
+ENGINE_ROLES = ("core", "helper", "auditor", "admin")
+# From 1.0.18 the set signs the engine regression of the exact candidate image index on amd64 outside GitHub Actions;
+# the sets of 1.0.13 to 1.0.17 signed one GitHub Actions engine report per role and architecture.
+LOCAL_ENGINE_ROWS = ["engine-amd64-%s" % r for r in ENGINE_ROLES]
+ACTIONS_ENGINE_ROWS = ["actions-%s-engine-%s" % (a, r) for a in ARCHES for r in ENGINE_ROLES]
+BASE_ROWS = ["actions-%s-%s" % (a, s) for a in ARCHES for s in SUITES] + list(BLIND_ROWS) + ["code-review"]
+
+
+def local_engine(version):
+    return tuple(int(part) for part in version.split(".")) >= (1, 0, 18)
+
+
+def rows_for(version):
+    return BASE_ROWS + (LOCAL_ENGINE_ROWS if local_engine(version) else ACTIONS_ENGINE_ROWS)
+
+
+ROWS = rows_for(V)
 OPTIONAL_ROWS = ("codex-cli-e2e",)
 OLD_ROWS = (["%s-%s-%s" % (o, a, d) for o in ("ubuntu", "debian", "fedora") for a in ARCHES for d in ("rootful", "rootless")]
             + ["rpios-arm64-%s" % d for d in ("rootful", "rootless")]
@@ -46,8 +62,8 @@ INSTALL_CHECKS = ("cosign-verify-blob", "sha256sum-check", "container-healthy", 
                   "unauthenticated-401", "mcp-tools-list", "audit-without-token")
 UPGRADE_CHECKS = ("upgrade-steps-from-docs", "health-ready", "version-is-candidate", "data-preserved", "token-preserved", "ca-preserved")
 UPGRADE_ROW = "blind-upgrade-amd64"
-FROM_VERSION = "1.0.16"
-FROM_IMAGE = IMAGE + "@sha256:803d25a89d5e2f2b926f84426767386d1c99adfe60ccd647eded4ae378c68ba6"
+FROM_VERSION = "1.0.17"
+FROM_IMAGE = IMAGE + "@sha256:eb3604eb5c55de1c795b451b8599537c48ce8abceeb9a18d739ed0ffca9b0b59"
 
 
 def release_docs():
@@ -68,11 +84,64 @@ def default_report(row):
         report = {"version": V, "rehearsal": False, "checks": [{"check": c, "status": "PASS"} for c in blind_checks(row)]}
         if row == UPGRADE_ROW:
             report.update(from_version=FROM_VERSION, from_image=FROM_IMAGE)
+    elif row in LOCAL_ENGINE_ROWS:
+        report = engine_report(row)
     else:
         report = {"checks": [{"check": "x", "status": "PASS"}]}
     if row in BLIND_ROWS or row == "code-review":
         report["protocol_sha256"] = "3" * 64
     return report
+
+
+def engine_report(row, passed=None, shards=True):
+    """The report of release/engine_regression.py for a local engine row; the Admin row as merge_admin_reports.py
+    writes it, with admin_shards (shards=False: the direct run of the whole role, engine_regression.py --role admin).
+    build() gives the report and its shard entries the candidate commit and image index unless they name others."""
+    arch, role = row.split("-")[1:]
+    passed = (6165 if role == "admin" else 1618) if passed is None else passed
+    report = {"architecture": arch, "role": role, "counts": {"passed": passed}, "conditional_skips": [],
+              "checks": [{"check": role + "-functional-regression", "status": "PASS",
+                          "detail": '{"passed": %d}; installed source and runtime data bytes verified; '
+                                    'skipped or deselected tests block acceptance' % passed}]}
+    if role == "admin" and shards:
+        report["admin_shards"] = admin_shards(passed, arch)
+    return report
+
+
+def admin_shards(total, arch="amd64"):
+    """admin_shards of the merged Admin report: shards 1 to 6 with their own modules, adding up to total."""
+    return [{"shard": n, "architecture": arch, "module_count": 10 + n, "modules_sha256": sha(b"admin-shard-%d" % n),
+             "counts": {"passed": total // 6 + (1 if n <= total % 6 else 0)}, "status": "PASS"} for n in range(1, 7)]
+
+
+def release_module(name):
+    """A module of release/ (engine_regression, merge_admin_reports), imported from this checkout."""
+    release = str(Path(HERE).resolve().parents[1])
+    if release not in sys.path:
+        sys.path.insert(0, release)
+    return importlib.import_module(name)
+
+
+def direct_admin_run():
+    """The report of engine_regression.py --role admin; build() adds the candidate commit and image index."""
+    engine = release_module("engine_regression")
+    report = engine.engine_report(argparse.Namespace(candidate_commit=None, candidate_image=None), "admin",
+                                  {"passed": 6165}, [], True, "amd64")
+    del report["candidate_commit"], report["candidate_image"]
+    return report
+
+
+def merged_admin_report(commit, index):
+    """acceptance-engine-amd64-admin.json as merge_admin_reports.py writes it from six shard reports of the candidate."""
+    engine = release_module("engine_regression")
+    merge = release_module("merge_admin_reports")
+    args = argparse.Namespace(candidate_commit=commit, candidate_image=index)
+    with tempfile.TemporaryDirectory() as directory:
+        for number, modules in enumerate(engine.admin_partitions(Path(HERE).resolve().parents[2] / "components/netops-admin"), 1):
+            report = engine.engine_report(args, "admin", {"passed": 1000 + number}, [], True, "amd64")
+            report.update(shard=number, modules=modules)
+            Path(directory, "admin-%d.json" % number).write_text(json.dumps(report), encoding="utf-8")
+        return merge.merge(directory, commit, index, "amd64")
 
 
 FINDING = {"id": "CVE-1", "package": "libx", "version": "1.0", "type": "apk"}
@@ -170,7 +239,7 @@ class SignTool(unittest.TestCase):
         self.set_index([(A, "amd64"), (B, "arm64")])
         self.findings = {a: [dict(FINDING, severity="Medium", state="not-fixed")] for a in ARCHES}
         self.assessments = [dict(FINDING, exploitable=False, reasoning="unreachable", evidence="not imported")]
-        self.reports = {row: default_report(row) for row in ROWS + list(OPTIONAL_ROWS)}
+        self.reports = {row: default_report(row) for row in rows_for(V) + list(OPTIONAL_ROWS)}
         self.gate_status = "needs-assessment"
         self.db_built = "2026-10-15T00:00:00Z"
         self.db_age = 1.0
@@ -235,6 +304,12 @@ class SignTool(unittest.TestCase):
         for row, report in self.reports.items():
             body = {"candidate_commit": self.commit, "candidate_image": self.index_digest}
             body.update(report)
+            body = {key: value for key, value in body.items() if value is not MISSING}
+            if isinstance(body.get("admin_shards"), list):
+                body["admin_shards"] = [
+                    {key: value for key, value in dict({"candidate_commit": self.commit, "candidate_image": self.index_digest},
+                                                       **entry).items() if value is not MISSING}
+                    if isinstance(entry, dict) else entry for entry in body["admin_shards"]]
             name = "acceptance-%s.json" % row
             entries.append({"row": row, "file": name, "sha256": self.write(name, body)})
         self.write("netops-%s-acceptance-manifest.json" % V, self.patch("acceptance", {"schema": "netops-acceptance-manifest/1", "candidate_commit": self.commit,
@@ -375,7 +450,7 @@ class SignTool(unittest.TestCase):
         rc, out = self.run_tool()
         self.assertEqual(rc, 0, out)
         self.assertEqual(sorted(set(re.findall(r"(?m)^acceptance (\S+)", out))), sorted(ROWS + list(OPTIONAL_ROWS)))
-        self.assertEqual(len(ROWS), 24)
+        self.assertEqual(len(ROWS), 20 if local_engine(V) else 24)
         for old in OLD_ROWS:
             self.assertNotRegex(out, r"(?m)^acceptance %s\s" % re.escape(old))
 
@@ -384,12 +459,197 @@ class SignTool(unittest.TestCase):
         out = self.assert_refused("OVERALL: NOT RUN")
         self.assertRegex(out, r"(?m)^acceptance blind-install-fedora-amd64\s+NOT RUN\s+no report")
 
+    def use_version(self, version):
+        """Run the rest of the test with a candidate of this version and the complete reports of its set."""
+        global V
+        saved = V
+
+        def restore():
+            global V
+            V = saved
+        self.addCleanup(restore)
+        V = version
+        self.reports = {row: default_report(row) for row in rows_for(V) + list(OPTIONAL_ROWS)}
+
     def test_engine_rows_are_required(self):
-        del self.reports["actions-arm64-engine-admin"]
+        self.use_version("1.0.18")
+        for row in LOCAL_ENGINE_ROWS:
+            with self.subTest(row=row):
+                reports = self.reports
+                self.reports = {r: v for r, v in reports.items() if r != row}
+                rc, out = self.run_tool()
+                self.reports = reports
+                self.assertEqual(rc, 1, out)
+                self.assertRegex(out, r"(?m)^acceptance %s\s+NOT RUN\s+no report" % re.escape(row))
+                self.assertIn("OVERALL: NOT RUN", out)
+
+    def test_new_set_signs_the_local_amd64_engine_rows_only(self):
+        self.use_version("1.0.18")
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        for row in LOCAL_ENGINE_ROWS:
+            self.assertRegex(out, r"(?m)^acceptance %s\s+PASS\s+1 checks" % re.escape(row))
+        for row in ACTIONS_ENGINE_ROWS:
+            self.assertNotRegex(out, r"(?m)^acceptance %s\s" % re.escape(row))
+        # GitHub Actions engine reports neither replace the local rows nor may join the 1.0.18 set.
+        self.reports = {r: v for r, v in self.reports.items() if r not in LOCAL_ENGINE_ROWS}
+        for row in ACTIONS_ENGINE_ROWS:
+            self.reports[row] = {"checks": [{"check": "x", "status": "PASS"}]}
+        out = self.assert_refused("OVERALL: FAIL")
+        for row in LOCAL_ENGINE_ROWS:
+            self.assertRegex(out, r"(?m)^acceptance %s\s+NOT RUN\s+no report" % re.escape(row))
+        for row in ACTIONS_ENGINE_ROWS:
+            self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+engine row of another release scheme than netops %s"
+                             % (re.escape(row), re.escape(V)))
+
+    def test_local_engine_report_of_another_candidate_refuses(self):
+        cases = (("candidate_image", "sha256:" + "9" * 64, "report is not for this image index"),
+                 ("candidate_image", MISSING, "report is not for this image index"),
+                 ("candidate_image", None, "report is not for this image index"),
+                 ("candidate_commit", "b" * 40, "report is not for this commit"),
+                 ("candidate_commit", MISSING, "report is not for this commit"))
+        self.use_version("1.0.18")
+        for row in LOCAL_ENGINE_ROWS:
+            for field, value, text in cases:
+                with self.subTest(row=row, field=field, value=value):
+                    self.reports[row] = dict(engine_report(row), **{field: value})
+                    rc, out = self.run_tool()
+                    self.reports[row] = engine_report(row)
+                    self.assertEqual(rc, 1, out)
+                    self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+%s" % (re.escape(row), re.escape(text)))
+                    self.assertIn("OVERALL: FAIL", out)
+
+    def test_local_engine_report_must_pass_the_whole_role_on_amd64(self):
+        self.use_version("1.0.18")
+        row = "engine-amd64-admin"
+
+        def changed(**changes):
+            return dict(engine_report(row), **changes)
+
+        def check(name="admin-functional-regression", status="PASS"):
+            return {"check": name, "status": status}
+        cases = ((changed(architecture="arm64"), "engine report did not run on amd64"),
+                 (changed(architecture=MISSING), "engine report did not run on amd64"),
+                 (changed(role="helper"), "engine report is not the report of role admin"),
+                 (changed(shard=1), "engine report of a single shard, not of the whole role"),
+                 (changed(modules=["tests/test_x.py"]), "engine report of a single shard, not of the whole role"),
+                 (changed(checks=[check("core-functional-regression")]), "engine report must have exactly the check admin-functional-regression"),
+                 (changed(checks=[check(), check("extra")]), "engine report must have exactly the check admin-functional-regression"),
+                 (changed(counts=MISSING), "engine report has no test counts"),
+                 (changed(counts={"passed": 0}), "engine report has no passed test"),
+                 (changed(counts={"passed": "6165"}), "engine report has no passed test"),
+                 (changed(counts={"passed": 6165, "skipped": 1}), "engine report counts skipped tests"),
+                 (changed(counts={"passed": 6165, "deselected": 2}), "engine report counts deselected tests"),
+                 (changed(counts={"passed": 6165, "error": "0"}), "engine report counts error tests"),
+                 (changed(conditional_skips=[{"nodeid": "tests/test_x.py::t", "reason": "r"}]), "engine report has conditional skips"),
+                 (changed(conditional_skips=MISSING), "engine report has conditional skips"),
+                 (changed(checks=[check(status="FAIL")], counts={"passed": 6164, "failed": 1}), "1 of 1 checks failed: admin-functional-regression"))
+        for report, text in cases:
+            with self.subTest(text=text, report=report):
+                self.reports[row] = report
+                rc, out = self.run_tool()
+                self.reports[row] = engine_report(row)
+                self.assertEqual(rc, 1, out)
+                self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+%s" % (re.escape(row), re.escape(text)))
+                self.assertIn("OVERALL: FAIL", out)
+        self.reports[row] = changed(counts={"passed": 6165, "failed": 0, "error": 0, "skipped": 0, "deselected": 0})
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"(?m)^acceptance %s\s+PASS" % re.escape(row))
+
+    def test_admin_row_is_not_the_direct_run_of_the_whole_role(self):
+        # engine_regression.py --role admin passes the whole role at once: without admin_shards it is not the merge
+        # of the six shards that the row engine-amd64-admin signs.
+        self.use_version("1.0.18")
+        row = "engine-amd64-admin"
+        self.reports[row] = direct_admin_run()
         rc, out = self.run_tool()
         self.assertEqual(rc, 1, out)
-        self.assertIn("actions-arm64-engine-admin", out)
-        self.assertIn("OVERALL: NOT RUN", out)
+        self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+engine report has no admin_shards, not the merge of the six "
+                              r"Admin shards" % re.escape(row))
+        self.assertIn("OVERALL: FAIL", out)
+
+    def test_admin_row_requires_the_coverage_of_the_six_shards(self):
+        self.use_version("1.0.18")
+        row = "engine-amd64-admin"
+        shards = admin_shards(6165)
+
+        def entry(number, **changes):
+            return dict(engine_report(row), admin_shards=[dict(item, **changes) if item["shard"] == number else item
+                                                          for item in shards])
+        order = "engine report admin_shards does not list the shards 1 to 6 once each in order"
+        cases = ((dict(engine_report(row), admin_shards=[]), "engine report has no admin_shards, not the merge of the six Admin shards"),
+                 (dict(engine_report(row), admin_shards={"1": shards[0]}), "engine report has no admin_shards, not the merge of the six Admin shards"),
+                 (dict(engine_report(row), admin_shards=shards[:5]), "engine report admin_shards does not list the 6 Admin shards"),
+                 (dict(engine_report(row), admin_shards=shards + [dict(shards[0], shard=7)]), "engine report admin_shards does not list the 6 Admin shards"),
+                 (dict(engine_report(row), admin_shards=shards[:5] + ["admin-6"]), "engine report admin_shards entry 6 is not an object"),
+                 (entry(1, shard=True), order),
+                 (entry(6, shard=7), order),
+                 (entry(2, shard="2"), order),
+                 (entry(2, shard=1), order),
+                 (dict(engine_report(row), admin_shards=list(reversed(shards))), order),
+                 (entry(3, candidate_commit="b" * 40), "engine report Admin shard 3 is of another candidate commit, image index or architecture"),
+                 (entry(4, candidate_image="sha256:" + "9" * 64), "engine report Admin shard 4 is of another candidate commit, image index or architecture"),
+                 (entry(4, candidate_image=MISSING), "engine report admin_shards entry 4 does not have exactly the fields"),
+                 (entry(5, architecture="arm64"), "engine report Admin shard 5 is of another candidate commit, image index or architecture"),
+                 (entry(1, modules=["tests/test_x.py"]), "engine report admin_shards entry 1 does not have exactly the fields"),
+                 (entry(2, modules_sha256=shards[0]["modules_sha256"]), "engine report Admin shard 2 has no test modules of its own"),
+                 (entry(2, module_count=0), "engine report Admin shard 2 has no test modules of its own"),
+                 (entry(2, module_count=True), "engine report Admin shard 2 has no test modules of its own"),
+                 (entry(3, status="FAIL"), "engine report Admin shard 3 did not pass every selected test"),
+                 (entry(3, counts={"passed": 1027, "failed": 1}), "engine report Admin shard 3 did not pass every selected test"),
+                 (entry(3, counts={"passed": 0}), "engine report Admin shard 3 did not pass every selected test"),
+                 (entry(3, counts={"passed": 1028, "skipped": True}), "engine report Admin shard 3 did not pass every selected test"),
+                 (entry(3, counts={"passed": 1}), "engine report passed tests differ from the sum of the Admin shards"))
+        for report, text in cases:
+            with self.subTest(text=text, report=report):
+                self.reports[row] = report
+                rc, out = self.run_tool()
+                self.reports[row] = engine_report(row)
+                self.assertEqual(rc, 1, out)
+                self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+%s" % (re.escape(row), re.escape(text)))
+                self.assertIn("OVERALL: FAIL", out)
+        core = "engine-amd64-core"
+        self.reports[core] = dict(engine_report(core), admin_shards=admin_shards(1618))
+        out = self.assert_refused("OVERALL: FAIL")
+        self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+engine report of role core has admin_shards" % re.escape(core))
+
+    def test_admin_row_signs_the_report_of_merge_admin_reports(self):
+        # The report that release/merge_admin_reports.py writes from six shard reports of this candidate.
+        self.use_version("1.0.18")
+        row = "engine-amd64-admin"
+        merged = merged_admin_report(self.commit, self.index_digest)
+        self.assertEqual([entry["shard"] for entry in merged["admin_shards"]], [1, 2, 3, 4, 5, 6])
+        self.reports[row] = merged
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0, out)
+        self.assertRegex(out, r"(?m)^acceptance %s\s+PASS\s+1 checks" % re.escape(row))
+
+    def test_historical_sets_keep_the_actions_engine_rows(self):
+        global V
+        saved = V
+        try:
+            for version in ("1.0.13", "1.0.16", "1.0.17"):
+                with self.subTest(version=version):
+                    V = version
+                    self.reports = {row: default_report(row) for row in rows_for(V) + list(OPTIONAL_ROWS)}
+                    rc, out = self.run_tool()
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn("OVERALL: PASS", out)
+                    for row in ACTIONS_ENGINE_ROWS:
+                        self.assertRegex(out, r"(?m)^acceptance %s\s+PASS" % re.escape(row))
+                    for row in LOCAL_ENGINE_ROWS:
+                        self.assertNotRegex(out, r"(?m)^acceptance %s\s" % re.escape(row))
+                    # The local rows of 1.0.18 do not replace the Actions rows of an earlier release.
+                    self.reports = {r: v for r, v in self.reports.items() if r not in ACTIONS_ENGINE_ROWS}
+                    self.reports.update((row, engine_report(row)) for row in LOCAL_ENGINE_ROWS)
+                    out = self.assert_refused("OVERALL: FAIL")
+                    for row in ACTIONS_ENGINE_ROWS:
+                        self.assertRegex(out, r"(?m)^acceptance %s\s+NOT RUN\s+no report" % re.escape(row))
+                    for row in LOCAL_ENGINE_ROWS:
+                        self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+engine row of another release scheme" % re.escape(row))
+        finally:
+            V = saved
 
     def test_device_row_is_required(self):
         del self.reports["actions-amd64-device"]
@@ -544,10 +804,10 @@ class SignTool(unittest.TestCase):
         saved = V
         try:
             for version, expected in (("1.0.12", 1), ("1.0.4", 1), ("0.9.9", 1), ("0.2.12", 1), ("1.1.0", 1), ("2.0.0", 1),
-                                      ("1.0.13", 0), ("1.0.14", 0), ("1.0.15", 0), ("1.0.16", 0), (V, 0)):
+                                      ("1.0.13", 0), ("1.0.14", 0), ("1.0.15", 0), ("1.0.16", 0), ("1.0.17", 0), (V, 0)):
                 with self.subTest(version=version):
                     V = version
-                    self.reports = {row: default_report(row) for row in ROWS + list(OPTIONAL_ROWS)}
+                    self.reports = {row: default_report(row) for row in rows_for(V) + list(OPTIONAL_ROWS)}
                     rc, out = self.run_tool()
                     self.assertEqual(rc, expected, out)
                     if expected:
@@ -734,17 +994,17 @@ class SignTool(unittest.TestCase):
     def test_null_matches_fail(self):
         self.build()
         for arch in ARCHES:
-            name = "netops-1.0.17-linux-%s-grype.json" % arch
+            name = "netops-1.0.18-linux-%s-grype.json" % arch
             scan = json.loads(Path(self.dir, name).read_text())
             scan["matches"] = None
             self.write(name, scan)
-        manifest = json.loads(Path(self.dir, "netops-1.0.17-manifest.json").read_text())
+        manifest = json.loads(Path(self.dir, "netops-1.0.18-manifest.json").read_text())
         for arch in ARCHES:
-            name = "netops-1.0.17-linux-%s-grype.json" % arch
+            name = "netops-1.0.18-linux-%s-grype.json" % arch
             manifest["image"]["platforms"][arch]["files"]["scan"]["sha256"] = sha(__import__('pathlib').Path(os.path.join(self.dir, name)).read_bytes())
-        self.write("netops-1.0.17-manifest.json", manifest)
-        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.17-SHA256SUMS"]
-        self.write("netops-1.0.17-SHA256SUMS", "\n".join(lines) + "\n")
+        self.write("netops-1.0.18-manifest.json", manifest)
+        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.18-SHA256SUMS"]
+        self.write("netops-1.0.18-SHA256SUMS", "\n".join(lines) + "\n")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("matches is not a JSON array", out)
@@ -776,7 +1036,7 @@ class SignTool(unittest.TestCase):
         self.assert_refused("not in the signed checksum list")
 
     def test_traversal_absolute_and_duplicate_lines_fail(self):
-        for line in ("%s  ../outside.json" % ("0" * 64), "%s  /etc/passwd" % ("0" * 64), "%s  netops-1.0.17-manifest.json" % ("0" * 64)):
+        for line in ("%s  ../outside.json" % ("0" * 64), "%s  /etc/passwd" % ("0" * 64), "%s  netops-1.0.18-manifest.json" % ("0" * 64)):
             self.extra_lines = [line]
             self.assert_refused("checksums")
 
@@ -796,13 +1056,13 @@ class SignTool(unittest.TestCase):
     def test_bundle_name_link_fails(self):
         for target in ("compose.yaml", "missing-target"):
             self.build()
-            os.symlink(target, os.path.join(self.dir, "netops-1.0.17-SHA256SUMS.sigstore.json"))
+            os.symlink(target, os.path.join(self.dir, "netops-1.0.18-SHA256SUMS.sigstore.json"))
             rc, out = self.run_tool(build=False)
             self.assertEqual(rc, 1, out)
             self.assertIn("is a link or reparse point", out)
 
     def test_linked_sums_and_manifest_fail_before_reading(self):
-        for name in ("netops-1.0.17-SHA256SUMS", "netops-1.0.17-manifest.json"):
+        for name in ("netops-1.0.18-SHA256SUMS", "netops-1.0.18-manifest.json"):
             self.build()
             path = os.path.join(self.dir, name)
             os.rename(path, path + ".real")
@@ -813,7 +1073,7 @@ class SignTool(unittest.TestCase):
 
     def test_directory_in_candidate_fails(self):
         self.build()
-        os.mkdir(os.path.join(self.dir, "netops-1.0.17-SHA256SUMS.sigstore.json"))
+        os.mkdir(os.path.join(self.dir, "netops-1.0.18-SHA256SUMS.sigstore.json"))
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("is a directory", out)
@@ -827,7 +1087,7 @@ class SignTool(unittest.TestCase):
 
     def test_existing_bundle_passes_check_but_is_never_overwritten(self):
         self.build()
-        self.write("netops-1.0.17-SHA256SUMS.sigstore.json", "{}")
+        self.write("netops-1.0.18-SHA256SUMS.sigstore.json", "{}")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 0, out)
         rc, out = self.run_tool(check_only=False, stdin="SIGN\n", build=False)
@@ -837,7 +1097,7 @@ class SignTool(unittest.TestCase):
 
     def test_manifest_version_with_path_fails(self):
         self.build()
-        path = os.path.join(self.dir, "netops-1.0.17-manifest.json")
+        path = os.path.join(self.dir, "netops-1.0.18-manifest.json")
         manifest = json.loads(Path(path).read_text())
         manifest["version"] = "../" + V
         with open(path, "w") as stream:
@@ -848,7 +1108,7 @@ class SignTool(unittest.TestCase):
 
     def test_tampered_file_fails(self):
         self.build()
-        self.write("netops-1.0.17-linux-arm64.cdx.json", '{"x":1}')
+        self.write("netops-1.0.18-linux-arm64.cdx.json", '{"x":1}')
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("SHA-256 differs", out)
@@ -860,15 +1120,15 @@ class SignTool(unittest.TestCase):
     def test_scan_of_other_digest_fails(self):
         self.digests = {"amd64": A, "arm64": B}
         self.build()
-        scan_name = "netops-1.0.17-linux-amd64-grype.json"
+        scan_name = "netops-1.0.18-linux-amd64-grype.json"
         scan = json.loads(Path(self.dir, scan_name).read_text())
         scan["source"]["target"]["userInput"] = IMAGE + "@" + B
         self.write(scan_name, scan)
-        manifest = json.loads(Path(self.dir, "netops-1.0.17-manifest.json").read_text())
+        manifest = json.loads(Path(self.dir, "netops-1.0.18-manifest.json").read_text())
         manifest["image"]["platforms"]["amd64"]["files"]["scan"]["sha256"] = sha(__import__('pathlib').Path(os.path.join(self.dir, scan_name)).read_bytes())
-        self.write("netops-1.0.17-manifest.json", manifest)
-        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.17-SHA256SUMS"]
-        self.write("netops-1.0.17-SHA256SUMS", "\n".join(lines) + "\n")
+        self.write("netops-1.0.18-manifest.json", manifest)
+        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.18-SHA256SUMS"]
+        self.write("netops-1.0.18-SHA256SUMS", "\n".join(lines) + "\n")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("raw scan is not of", out)
@@ -1208,11 +1468,11 @@ class SignTool(unittest.TestCase):
     def test_unpinned_env_fails(self):
         self.build()
         self.write("env.example", "NETOPS_IMAGE=%s:latest\n" % IMAGE)
-        manifest = json.loads(Path(self.dir, "netops-1.0.17-manifest.json").read_text())
+        manifest = json.loads(Path(self.dir, "netops-1.0.18-manifest.json").read_text())
         manifest["release_files"]["env.example"] = sha(__import__('pathlib').Path(os.path.join(self.dir, "env.example")).read_bytes())
-        self.write("netops-1.0.17-manifest.json", manifest)
-        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.17-SHA256SUMS"]
-        self.write("netops-1.0.17-SHA256SUMS", "\n".join(lines) + "\n")
+        self.write("netops-1.0.18-manifest.json", manifest)
+        lines = ["%s  %s" % (sha(__import__('pathlib').Path(os.path.join(self.dir, n)).read_bytes()), n) for n in sorted(os.listdir(self.dir)) if n != "netops-1.0.18-SHA256SUMS"]
+        self.write("netops-1.0.18-SHA256SUMS", "\n".join(lines) + "\n")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("does not pin", out)

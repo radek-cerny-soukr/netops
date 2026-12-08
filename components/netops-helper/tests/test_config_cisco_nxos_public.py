@@ -25,6 +25,7 @@ full-config format or any hardware/firmware.
 import asyncio
 from dataclasses import replace
 import hashlib
+import re
 import json
 from pathlib import Path
 
@@ -64,37 +65,38 @@ SENTINELS = ('SECRET-PASSWORD-SENTINEL', 'SECRET-SNMP-SENTINEL', 'SECRET-TACACS-
              'SECRET-BANNER-SENTINEL', B_SECRET)
 IDENTITY_TEXT = ('0SSSSS0001S', 'Processor Board ID', 'host01', 'nxos.9.3.12.bin', 'Kernel uptime', 'bootflash')
 
-# SYNTHETIC NX-OS running-config (not a live capture).  'k' kept unless it (or its block header) holds a
-# forbidden value, 'h' one hidden record, 'c' a further hidden physical line of the same record.
+# SYNTHETIC running-config (not a live capture).
+# Every line is returned (redaction version 2); a SECRET-*-SENTINEL token stands in a secret position and is
+# masked, a known secret of the target is masked where it appears (see consumer()).
 ROWS = (
     ('k', ''),
     ('k', '!Command: show running-config'),
-    ('h', '!Running configuration last done at: Sat Nov 14 09:12:44 2026'),
-    ('h', '!Time: Sat Nov 14 10:05:31 2026'),
+    ('k', '!Running configuration last done at: Sat Nov 14 09:12:44 2026'),
+    ('k', '!Time: Sat Nov 14 10:05:31 2026'),
     ('k', ''),
-    ('h', 'version 9.3(12) Bios:version'),
+    ('k', 'version 9.3(12) Bios:version'),
     ('k', 'hostname lab-n9k1'),
-    ('h', 'vdc lab-n9k1 id 1'),
-    ('h', '  limit-resource vlan minimum 16 maximum 4094'),
-    ('h', '  limit-resource vrf minimum 2 maximum 4096'),
+    ('k', 'vdc lab-n9k1 id 1'),
+    ('k', '  limit-resource vlan minimum 16 maximum 4094'),
+    ('k', '  limit-resource vrf minimum 2 maximum 4096'),
     ('k', ''),
     ('k', 'feature tacacs+'),
     ('k', 'feature ospf'),
     ('k', 'feature bgp'),
     ('k', 'feature interface-vlan'),
     ('k', ''),
-    ('h', 'username admin password 5 $5$salt$SECRET-PASSWORD-SENTINEL  role network-admin'),
-    ('h', 'ip domain-lookup'),
-    ('h', 'tacacs-server key 7 "SECRET-TACACS-SENTINEL"'),
-    ('h', 'tacacs-server host 192.0.2.10'),
-    ('h', 'aaa group server tacacs+ TACACS'),
-    ('h', '    server 192.0.2.10'),
-    ('h', 'snmp-server user admin network-admin auth md5 0xSECRET-SNMP-SENTINEL priv 0xSECRET-SNMP-SENTINEL'
+    ('k', 'username admin password 5 $5$salt$SECRET-PASSWORD-SENTINEL  role network-admin'),
+    ('k', 'ip domain-lookup'),
+    ('k', 'tacacs-server key 7 "SECRET-TACACS-SENTINEL"'),
+    ('k', 'tacacs-server host 192.0.2.10'),
+    ('k', 'aaa group server tacacs+ TACACS'),
+    ('k', '    server 192.0.2.10'),
+    ('k', 'snmp-server user admin network-admin auth md5 0xSECRET-SNMP-SENTINEL priv 0xSECRET-SNMP-SENTINEL'
           ' localizedkey'),
-    ('h', 'snmp-server community SECRET-COMMUNITY-SENTINEL group network-operator'),
-    ('h', 'banner motd #'),
-    ('c', 'SECRET-BANNER-SENTINEL'),
-    ('c', '#'),
+    ('k', 'snmp-server community SECRET-COMMUNITY-SENTINEL group network-operator'),
+    ('k', 'banner motd #'),
+    ('k', 'hash $9$SECRET-BANNER-SENTINEL'),
+    ('k', '#'),
     ('k', ''),
     ('k', 'vlan 1,10,20'),
     ('k', 'vlan 10'),
@@ -102,25 +104,25 @@ ROWS = (
     ('k', 'vlan 20'),
     ('k', '  name SERVERS'),
     ('k', ''),
-    ('h', 'key chain OSPF-KEYS'),
-    ('h', '  key 1'),
-    ('h', '    key-string 7 SECRET-CHAIN-SENTINEL'),
+    ('k', 'key chain OSPF-KEYS'),
+    ('k', '  key 1'),
+    ('k', '    key-string 7 SECRET-CHAIN-SENTINEL'),
     ('k', 'vrf context management'),
     ('k', '  ip route 0.0.0.0/0 192.0.2.1'),
     ('k', ''),
     ('k', 'interface Vlan10'),
     ('k', '  no shutdown'),
     ('k', '  ip address 203.0.113.1/24'),
-    ('h', '  ip router ospf 1 area 0.0.0.0'),
+    ('k', '  ip router ospf 1 area 0.0.0.0'),
     ('k', ''),
     ('k', 'interface Ethernet1/1'),
     ('k', '  description uplink-core'),
     ('k', '  description circuit ' + B_SECRET),
     ('k', '  no switchport'),
     ('k', '  ip address 198.51.100.1/30'),
-    ('h', '  ip ospf authentication-key 3 SECRET-OSPF-SENTINEL'),
-    ('h', '  ip ospf message-digest-key 1 md5 3 SECRET-MD5-SENTINEL'),
-    ('h', '  ip router ospf 1 area 0.0.0.0'),
+    ('k', '  ip ospf authentication-key 3 SECRET-OSPF-SENTINEL'),
+    ('k', '  ip ospf message-digest-key 1 md5 3 SECRET-MD5-SENTINEL'),
+    ('k', '  ip router ospf 1 area 0.0.0.0'),
     ('k', '  no shutdown'),
     ('k', ''),
     ('k', 'interface Ethernet1/2'),
@@ -133,9 +135,9 @@ ROWS = (
     ('k', 'interface mgmt0'),
     ('k', '  vrf member management'),
     ('k', '  ip address 192.0.2.5/24'),
-    ('h', 'line console'),
-    ('h', 'line vty'),
-    ('h', 'boot nxos bootflash:/nxos.9.3.12.bin'),
+    ('k', 'line console'),
+    ('k', 'line vty'),
+    ('k', 'boot nxos bootflash:/nxos.9.3.12.bin'),
     ('k', 'router ospf 1'),
     ('k', '  router-id 192.0.2.254'),
     ('k', ''),
@@ -145,12 +147,12 @@ ROWS = (
     ('k', '  router-id 192.0.2.254'),
     ('k', '  address-family ipv4 unicast'),
     ('k', '    network 203.0.113.0/24'),
-    ('h', '    maximum-paths 4'),
+    ('k', '    maximum-paths 4'),
     ('k', '  neighbor 198.51.100.2'),
     ('k', '    remote-as 65001'),
-    ('h', '    password 3 SECRET-BGP-SENTINEL'),
-    ('h', '    address-family ipv4 unicast'),
-    ('h', '      send-community'),
+    ('k', '    password 3 SECRET-BGP-SENTINEL'),
+    ('k', '    address-family ipv4 unicast'),
+    ('k', '      send-community'),
 )
 CONFIG = ''.join(text + '\n' for _, text in ROWS)
 # Readable statements of the SYNTHETIC configuration (verification goal): verbatim in every fresh read.
@@ -160,46 +162,32 @@ READABLE = ('!Command: show running-config', 'hostname lab-n9k1', 'feature ospf'
             'router ospf 1', '  router-id 192.0.2.254', 'router bgp 65000', '    network 203.0.113.0/24',
             '  neighbor 198.51.100.2', '    remote-as 65001', 'spanning-tree mode mst',
             '  switchport trunk allowed vlan 10,20')
-LABELS = ['cisco-nxos / comment-line', 'cisco-nxos / unsupported-statement', 'cisco-nxos / opaque-mode-line',
-          'cisco-nxos / opaque-block', 'cisco-nxos / unsupported-sub-line']
 
 
-def _indent(text):
-    return len(text) - len(text.lstrip(' '))
+# A token holding a SECRET-*-SENTINEL (quotes, a crypt prefix and 0x included) stands in a secret position.
+SECRET_TOKEN = re.compile(r'(?:(?<=[\s,])|^)[^\s,]*SECRET-[A-Z0-9]+-SENTINEL\S*')
 
 
-def _model(*secrets):
-    """[(line, outcome)] with outcome 'kept', 'credential', 'hidden' (new record) or 'continued'.
-
-    A kept candidate holding a forbidden value is masked and its block becomes opaque: every later
-    non-blank line indented deeper than it is hidden, until a less or equally indented statement."""
-    rows, opaque = [], None
-    for kind, text in ROWS:
-        body = text.strip(' ')
-        if opaque is not None and body and _indent(text) <= opaque:
-            opaque = None
-        if kind == 'c':
-            rows.append((text, 'continued'))
-        elif kind == 'h' or (opaque is not None and body and _indent(text) > opaque):
-            rows.append((text, 'hidden'))
-        elif any(secret in text for secret in secrets):
-            rows.append((text, 'credential'))
-            opaque = _indent(text)
-        else:
-            rows.append((text, 'kept'))
-    return rows
+def consumer(*secrets):
+    """The consumer text (redaction version 2): every line, secret values and the known secrets masked."""
+    lines = []
+    for unused, text in ROWS:
+        out = SECRET_TOKEN.sub(M, text)
+        for secret in secrets:
+            out = out.replace(secret, M)
+        lines.append(out + '\n')
+    return ''.join(lines)
 
 
 def expected(*secrets):
-    """The consumer-safe text: kept lines unchanged, every other physical line one NX-OS marker."""
-    return ''.join((text if outcome == 'kept' else M) + '\n' for text, outcome in _model(*secrets))
+    """What the client receives and the snapshot stores: the consumer text after the response chain."""
+    from netops_helper import sanitize
+    return sanitize.redact_response(consumer(*secrets), tuple(secrets))
 
 
 def summary(*secrets):
-    outcomes = [outcome for _, outcome in _model(*secrets)]
-    return {'credential_redactions': outcomes.count('credential'),
-            'unverified_count': outcomes.count('hidden'),
-            'unsupported_format_count': 1, 'unverified_fields': list(LABELS), 'unverified_truncated': False}
+    return {'credential_redactions': consumer(*secrets).count(M), 'unverified_count': 0,
+            'unsupported_format_count': 0, 'unverified_fields': [], 'unverified_truncated': False}
 
 
 def sha(text):
@@ -411,25 +399,24 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert 'firmware_support' not in first and 'warnings' not in first
     assert first['capture_complete'] is True and first['configuration_complete'] is False
     assert first['identity_scope_verified'] is False and first['config_scope'] == 'device-account-visible'
-    assert first['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified',
-                                               'schema-fields-unverified']
+    assert first['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified']
     assert {key: first[key] for key in summary(B_SECRET)} == summary(B_SECRET)
-    assert first['credential_redactions'] == 1
-    assert first['redacted_count'] == 1 + summary()['unverified_count']
-    assert first['unsupported_format_count'] == 1
-    # hostname, features, descriptions, addresses, VLAN names and static/BGP/OSPF statements stay readable;
-    # version/AAA/SNMP/TACACS/key chain/line/banner lines and every secret are masked (one marker per line).
+    assert first['credential_redactions'] == summary(B_SECRET)['credential_redactions']
+    assert first['redacted_count'] == summary(B_SECRET)['credential_redactions']
+    assert first['unsupported_format_count'] == 0
+    # Every line is returned (redaction version 2); only the secret values are masked.
     lines = text_expected.splitlines()
-    assert lines[:4] == ['', '!Command: show running-config', M, M]
+    assert lines[:4] == ['', '!Command: show running-config', ROWS[2][1], ROWS[3][1]]
     for line in READABLE + ('interface Ethernet1/2', '  switchport access vlan 10', 'interface Ethernet1/3'):
         assert line in lines
-    assert text_expected.count(M) == sum(kind != 'k' for kind, _ in ROWS) + 1
+    assert consumer(B_SECRET).count(M) == summary(B_SECRET)['credential_redactions'] == 1 + len(
+        [token for _, text in ROWS for token in SECRET_TOKEN.findall(text)])
     # The real profile consumer, run directly, gives the same text and summary as the public path.
     direct = NxosStreamRedactor((B_SECRET,), 'all')
     try:
         direct.feed(CONFIG.encode())
         content = direct.finish()[0]
-        assert content.page(0, content.total)[0] == text_expected
+        assert content.page(0, content.total)[0] == consumer(B_SECRET)
         assert direct.summary() == summary(B_SECRET)
     finally:
         direct.close()
@@ -453,7 +440,7 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert stored.profile == adapter.PROFILE and stored.firmware == FIRMWARE
     assert stored.scope[1:3] == ('cisco_nxos', 'running') and len(stored.hidden) == 0
     # The caller credential became a marker, not a raw value or <REDACTED>.
-    assert 'circuit' not in text and '<REDACTED' not in text and config_cisco_ios.MARKER not in text
+    assert 'description circuit ' + M in text and B_SECRET not in text
     for page in pages:
         _assert_clean(page)
     _assert_clean(repr(stored) + str(dict(stored.metadata)))
@@ -463,7 +450,7 @@ def test_crlf_capture_is_paged_with_line_feeds(env):
     _rewire(env, Wire(config=CONFIG.replace('\n', '\r\n').encode(), chunk=5))
     first = _page(_call(env, 'config_read', _b(limit=48000)))
     assert first['untrusted_device_output'] == expected(B_SECRET) and first['next_offset'] is None
-    assert first['configuration_complete'] is False and first['credential_redactions'] == 1
+    assert first['configuration_complete'] is False and first['credential_redactions'] == summary(B_SECRET)['credential_redactions']
     _assert_clean(first)
 
 
@@ -486,10 +473,10 @@ def test_session_secret_collision_is_redacted_before_store_hash_and_final_respon
     _assert_clean(first, A_SECRET)
     safe = expected(B_SECRET, A_SECRET)
     assert 'interface Ethernet1/1\n' in safe and 'interface Ethernet1/2' not in safe
-    # A's credential hides B's 'interface Ethernet1/2' header and, as an opaque block, its sub-line.
-    assert '  switchport access vlan 10' not in safe.splitlines()
-    assert data['credential_redactions'] == 2
-    assert data['unverified_count'] == summary()['unverified_count'] + 1
+    # A's credential masks the value in B's 'interface Ethernet1/2' header; its sub-lines stay.
+    assert 'interface ' + M in safe.splitlines() and '  switchport access vlan 10' in safe.splitlines()
+    assert data['credential_redactions'] == summary(B_SECRET, A_SECRET)['credential_redactions']
+    assert data['unverified_count'] == 0
     assert env['wire'].commands('router-b') == ['show version', 'show running-config']
     assert any(target == 'router-b' and A_SECRET in secrets for target, secrets in env['paged'])
 
@@ -574,7 +561,7 @@ def test_nxos_vlan_selection_includes_range_membership(env):
     assert wire.commands() == ['show version', 'show running-config']
 
 
-def test_nxos_projection_retains_opaque_children_and_stops_at_hidden_header(env):
+def test_nxos_projection_returns_every_child_and_stops_at_the_next_top_level_line(env):
     # Derived from the synthetic NX-OS capture above: there is no separator between these stanzas.
     stanza = ('interface Vlan10\n'
               '  description Připojení\n'
@@ -589,8 +576,10 @@ def test_nxos_projection_retains_opaque_children_and_stops_at_hidden_header(env)
     pages, text = _pages(env, first, args, 44)
     assert len(pages) > 1
     assert first['configuration_complete'] is False
-    assert first['unverified_count'] == 5
-    assert text.splitlines() == ['interface Vlan10', ' ' + M, ' ' + M, '  no shutdown']
+    assert first['unverified_count'] == 0
+    # The stored content is ASCII: non-ASCII text is written as backslash escapes.
+    assert text.splitlines() == ['interface Vlan10', '  description P\\u0159ipojen\\xed',
+                                 '  ip router ospf 1 area 0.0.0.0', '  no shutdown']
     assert wire.commands() == ['show version', 'show running-config']
 
 
@@ -766,8 +755,6 @@ def _replace_row(old, new):
     (lambda: Wire(config=_replace_row('SECRET-BANNER-SENTINEL\n#\n', 'SECRET-BANNER-SENTINEL\n')), 'stream-incomplete'),
     (lambda: Wire(config=_replace_row('hostname lab-n9k1\n', 'hostname lab-n9k1\n  banner motd #SECRET-BANNER-SENTINEL#\n')),
      'redaction-unverifiable'),
-    (lambda: Wire(config=_replace_row('  description uplink-core\n', '\tdescription SECRET-PASSWORD-SENTINEL\n')),
-     'redaction-unverifiable'),
     (lambda: Wire(config=_replace_row('hostname lab-n9k1\n', 'hostname lab-n9k1\n --More-- SECRET-PASSWORD-SENTINEL\n')),
      'redaction-unverifiable'),
     (lambda: Wire(config=CONFIG.encode()[:60] + b'\xff\xfe' + CONFIG.encode()[60:]), 'redaction-unverifiable'),
@@ -778,7 +765,7 @@ def _replace_row(old, new):
     (lambda: Wire(config=_replace_row('hostname lab-n9k1\n', 'hostname ' + 'a' * 5000 + '\n')),
      'capture-limit-exceeded'),
 ], ids=['unterminated-last-line', 'empty', 'no-header', 'other-header', 'unclosed-banner', 'indented-banner',
-        'tab-indent', 'pager', 'bad-utf8', 'device-refusal', 'rc', 'accumulated-raw', 'line-limit'])
+        'pager', 'bad-utf8', 'device-refusal', 'rc', 'accumulated-raw', 'line-limit'])
 def test_damaged_or_incomplete_capture_is_refused_without_store_or_leak(env, wire, message):
     auth = _engine_auth(env)
     wire = _rewire(env, wire())

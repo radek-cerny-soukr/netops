@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 import shlex
 
+from netops_core.fortios import SWITCH_PORT_HEADER
+
 from .read_policy import _validate_slot
 
 STATS = 'managed_switch_port_stats'
@@ -39,7 +41,7 @@ def parse(table, text):
         value = raw.strip()
         if not value or re.fullmatch(r'Vdom:\s*\S+|S[A-Z0-9]{11,15}:', value):
             continue
-        head = re.fullmatch(r'Port\(([^()\s]+)\) is HW Admin (up|down), SW Admin (up|down), line protocol is (up|down)', value)
+        head = SWITCH_PORT_HEADER.fullmatch(value)
         if head:
             close(number)
             current = tables.record(table, **({'name': head[1], 'admin_status': 'up' if head[2] == head[3] == 'up' else 'down',

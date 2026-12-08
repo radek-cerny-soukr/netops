@@ -13,7 +13,7 @@ from netops_core.sftp import FABRIC_ENGINE_CONFIG_PATH
 
 from . import backup_fabric_engine as archive
 from . import backup
-from .errors import Rejected
+from .errors import Rejected, redaction_changed
 
 MAX_DIFF_LINES = 100
 MAX_DIFF_INPUT_LINES = 4000
@@ -169,7 +169,7 @@ def run(device, credential, source, candidate, *, expected_plan_sha256=None, col
         "candidate": candidate, "candidate_sha256": staged.metadata()["sha256"],
         "running_sha256": _running_sha256(current.running),
         "startup_sha256": current.startup.metadata()["sha256"], "boot_config_choices": current.choices,
-        "may_interrupt_service": True,
+        "may_interrupt_service": True, "snapshot_input": archive.PREVIEW_REDACTION,
     }
     if vlan is not None:
         plan.update(activation=activation, vlan=vlan, binding=guarded.binding,
@@ -185,6 +185,9 @@ def run(device, credential, source, candidate, *, expected_plan_sha256=None, col
     digest = sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     if expected_plan_sha256 is not None:
         if not compare_digest(expected_plan_sha256, digest):
+            previous = {key: value for key, value in plan.items() if key != "snapshot_input"}
+            if compare_digest(expected_plan_sha256, sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()):
+                raise redaction_changed()
             raise _reject("plan_changed", "Fabric Engine target, configuration or staged file changed since preview")
         if restart is not None:
             return restart.activate(plan, digest, current, staged)

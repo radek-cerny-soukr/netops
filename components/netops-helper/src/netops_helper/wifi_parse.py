@@ -41,7 +41,7 @@ def fortios_wtp_count(output: str, vdom: str | None = None) -> int | None:
     return count
 
 
-def fortios_station_signal(lines, requested_mac, vdom_index):
+def fortios_station_signal(lines, requested_mac, vdom_index, unparsed):
     """Project the documented STA detail fields for one station and verified VDOM.
 
     FortiOS prints nothing for a station that is not associated (measured on 7.6.8 and 8.0.2): no record.
@@ -51,20 +51,26 @@ def fortios_station_signal(lines, requested_mac, vdom_index):
     if lines[0] != "STA:" or lines.count("STA:") != 1:
         return [], 1
     fields = {}
+    rejected = []
     patterns = {
         "mac": _MAC, "vf": r"[0-9]{1,5}", "online": r"yes|no", "signal": r"-[0-9]{1,3}",
         "noise": r"-[0-9]{1,3}", "RSSI": r"-?[0-9]{1,3} dB",
     }
-    for line in lines[1:]:
+    for index, line in enumerate(lines[1:], 1):
         key, separator, value = line.partition(":")
         key, value = key.strip(), value.strip()
         if not separator or key not in patterns:
             continue
         if key in fields or not re.fullmatch(patterns[key], value):
-            return [], 1
+            if key in {"mac", "vf"}:
+                return [], 1
+            rejected.append(index)
+            continue
         fields[key] = value
-    if (fields.get("mac", "").lower() != requested_mac or fields.get("vf") != str(vdom_index)
-            or not {"signal", "online"} <= fields.keys()):
+    if fields.get("mac", "").lower() != requested_mac or fields.get("vf") != str(vdom_index):
+        return [], 1
+    if rejected or not {"signal", "online"} <= fields.keys():
+        unparsed.extend(rejected)
         return [], 1
     return [{
         "mac": requested_mac, "online": fields["online"] == "yes", "signal_dbm": int(fields["signal"]),
@@ -77,8 +83,13 @@ def _lines(text: str) -> list[str]:
     return [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
 
 
-def _result(records: list[dict[str, Any]], unparsed: list[int], **extra: Any) -> dict[str, Any]:
-    return {"records": records, "unparsed": unparsed[:MAX_UNPARSED_REPORTED], "unparsed_count": len(unparsed), **extra}
+def _result(records: list[dict[str, Any]], unparsed: list[int], *, source: str | None = None,
+            **extra: Any) -> dict[str, Any]:
+    result = {"records": records, "unparsed": unparsed[:MAX_UNPARSED_REPORTED], "unparsed_count": len(unparsed), **extra}
+    if source is not None:
+        raw_lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        result["unparsed_lines_text"] = [raw_lines[number - 1] for number in sorted(set(unparsed))]
+    return result
 
 
 def _split(line: str) -> tuple[int, str, str] | None:
@@ -917,7 +928,7 @@ def parse_ruckus_clients(text: str) -> dict[str, Any]:
                    incomplete=headings != 1 or any(not row["mac"] for row in records))
 
 
-def parse_ruckus_access_points(text: str, *, allow_empty: bool = False) -> dict[str, Any]:
+def parse_ruckus_access_points(text: str, *, allow_empty: bool = False, keep_unparsed: bool = False) -> dict[str, Any]:
     """`show ap all|mac <mac>|devname <name>`: identity, radios (channel, width, power) and LAN ports per AP."""
     records: list[dict[str, Any]] = []
     unparsed: list[int] = []
@@ -986,15 +997,15 @@ def parse_ruckus_access_points(text: str, *, allow_empty: bool = False) -> dict[
             unparsed.append(number)
     empty_listing = allow_empty and (
         not headings or headings == [((), "AP"), (("AP",), "ID")])
-    return _result(records, unparsed, ap_count=len(records),
+    return _result(records, unparsed, ap_count=len(records), source=text if keep_unparsed else None,
                    incomplete=(not records and not empty_listing) or any(not row["mac"] for row in records))
 
 
-def _ruckus_ap_inventory(text: str) -> dict[str, Any]:
-    return parse_ruckus_access_points(text, allow_empty=True)
+def _ruckus_ap_inventory(text: str, *, keep_unparsed: bool = False) -> dict[str, Any]:
+    return parse_ruckus_access_points(text, allow_empty=True, keep_unparsed=keep_unparsed)
 
 
-def parse_ruckus_ethinfo(text: str) -> dict[str, Any]:
+def parse_ruckus_ethinfo(text: str, *, keep_unparsed: bool = False) -> dict[str, Any]:
     """`show ethinfo` (wireless path, RP09): the Ethernet ports of the device the CLI runs on (the master AP).
 
     One record per `Port N:` with interface, MAC, physical link and speed as printed. The output names no VLAN,
@@ -1029,6 +1040,7 @@ def parse_ruckus_ethinfo(text: str) -> dict[str, Any]:
     partial = [row["interface"] or "port %d" % row["port"] for row in records
                if not (row["interface"] and row["physical_link"])]
     return _result(records, unparsed, port_count=len(records), partial_ports=partial,
+                   source=text if keep_unparsed else None,
                    incomplete=not records or bool(partial))
 
 
@@ -1171,14 +1183,14 @@ def parse_ruckus_rogues(text: str) -> dict[str, Any]:
                    blocked_count=sizes["blocked"], incomplete=incomplete)
 
 
-def parse_ruckus_events(text: str) -> dict[str, Any]:
+def parse_ruckus_events(text: str, *, keep_unparsed: bool = False) -> dict[str, Any]:
     """`show events` and `show events-activities`: retained records, newest first."""
     items = list(_ruckus_walk(text))
     headings = sum(not path and value is None and key == _RUCKUS_EVENTS for _, path, key, value in items)
     unparsed = [number for number, path, key, value in items
                 if not path and not (value is None and key == _RUCKUS_EVENTS)]
     events, event_unparsed = _ruckus_events([item for item in items if item[1]], _lines(text))
-    return _result(events, sorted(set(unparsed + event_unparsed)),
+    return _result(events, sorted(set(unparsed + event_unparsed)), source=text if keep_unparsed else None,
                    incomplete=headings != 1 or len(events) > 300)
 
 
@@ -1187,7 +1199,7 @@ _MESH_MEMBER = re.compile(rf"(Root|Mesh) Access Points\s*=\s*({_MAC})")
 _MESH_SIGNAL = re.compile(r"Signal \(dB\) Downlink\s*=\s*(-?\d+)?\s*/\s*Uplink\s*=\s*(-?\d+)?")
 
 
-def parse_ruckus_mesh(text: str) -> dict[str, Any]:
+def parse_ruckus_mesh(text: str, *, keep_unparsed: bool = False) -> dict[str, Any]:
     """Current members and signal according to the documented Unleashed mesh topology read."""
     records: list[dict[str, Any]] = []
     unparsed: list[int] = []
@@ -1229,7 +1241,7 @@ def parse_ruckus_mesh(text: str) -> dict[str, Any]:
         else:
             unparsed.append(number)
     incomplete |= bool(records) and seen != {"signal", "channel", "ip"}
-    return _result(records, unparsed, incomplete=incomplete or headers != 1)
+    return _result(records, unparsed, incomplete=incomplete or headers != 1, source=text if keep_unparsed else None)
 
 
 _PING_IPV4 = r"\d{1,3}(?:\.\d{1,3}){3}"
@@ -1463,15 +1475,14 @@ def parse_ruckus_static_routes(text: str) -> dict[str, Any]:
 
 
 def parse_ruckus_config(text: str) -> dict[str, Any]:
-    """wireless network services (RP08): `show config` after the section allowlist: one record per kept section with its settings.
+    """The redacted `show config` with one record per section and its settings.
 
     A settings path is the nested headings and the label joined by ` / `; repeated labels (station lists) are
-    collected in order. Withheld sections are counted, not read. The result is `incomplete` when an allowlisted section
-    emitted by the R610 is missing, including either of the two complete SNMP Trap blocks.
+    collected in order. The result is `incomplete` when a required R610 section is missing, including either
+    of the two complete SNMP Trap blocks.
     """
     records: list[dict[str, Any]] = []
     unparsed: list[int] = []
-    withheld = 0
     for number, path, key, value in _ruckus_walk(text):
         if value is None and not path:
             records.append({"section": key, "settings": {}})
@@ -1480,9 +1491,6 @@ def parse_ruckus_config(text: str) -> dict[str, Any]:
             if not records or records[-1]["section"] != "(global)":
                 records.append({"section": "(global)", "settings": {}})
             records[-1]["settings"][key] = value
-            continue
-        if value == "\0" and key.startswith("[section withheld]"):
-            withheld += 1
             continue
         if not records or value is None or value == "\0":
             if value is None and records:
@@ -1502,7 +1510,7 @@ def parse_ruckus_config(text: str) -> dict[str, Any]:
             not all(record["settings"].get(field) for field in ("Format", "Status"))
             for record in records if record["section"] == "SNMP Trap"):
         missing.append("SNMP Trap")
-    return _result(records, unparsed, section_count=len(records), withheld_sections=withheld, missing_sections=missing,
+    return _result(records, unparsed, section_count=len(records), withheld_sections=0, missing_sections=missing,
                    incomplete=bool(missing))
 
 

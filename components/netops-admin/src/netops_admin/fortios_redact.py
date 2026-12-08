@@ -1,60 +1,29 @@
-"""The single input boundary of FortiOS configuration reads.
+"""Redact FortiOS configuration before parsing, planning, hashing or publishing it.
 
-``redact(text, key)`` turns a FortiOS ``show`` answer into three results:
+Whole secret fields use the same placeholder for encrypted and plain values. Free-form values retain their text
+with each credential replaced in place. The returned marks describe whole secret fields, and keyed tags bind
+redacted attributes to their configuration path without storing their original values.
 
-* ``public`` - the text every later step uses (parser, plan, hashes, evidence, errors, CLI and MCP output); a secret
-  value is ``ENC <redacted-secret>`` in every form (its form is in ``marks``), a free text that names a secret is
-  ``<redacted-text>``;
-* ``marks`` - ``{(path, attribute): "enc" | "plain" | "malformed"}`` for each secret attribute, without values (the
-  vault-backed object readback asks whether the device holds an encrypted value);
-* ``tags`` - ``{(path, attribute): HMAC-SHA256(key, path|attribute|value)}``; the key is ``secret-tag.key`` of the
-  state directory, which never leaves the process. Tags only leave the process inside ``secret_digest``.
-
-The rules of ``public``:
-
-1. every ``ENC`` value in any section and depth;
-2. attributes named ``*password*``, ``*passwd*``, ``*secret*``, ``*psk*``, ``*token*``, ``*key*``, ``passphrase``,
-   ``auth-pwd`` or ``priv-pwd`` anywhere, with or without ``ENC``; the explicitly allowed non-secret names stay (an ``ENC`` value is
-   hidden even there, rule 1 comes first). A vault reference ``*-ref`` is no exception on the device: only rule 7
-   lets a reference through, and only one the profile declares (type ``secret-ref``);
-3. by section: SNMP community names in the system, switch and wireless tables; ``system automation-action`` ``http-headers``, ``headers``,
-   ``http-body``, ``script``, ``uri`` (also every attribute of a secret header sub-table); ``vpn certificate *``
-   ``private-key``, ``certificate``, ``password``; opaque parameter values in ``rule iotd`` and ``rule otdt``;
-   command text in auto-scripts, switch custom commands and wireless APCFG command lists;
-4. URLs with credentials in ``uri``, ``url`` and ``resource``; a free text (``comment``, ``comments``,
-   ``description``) holding a word of the candidate set of core redaction;
-5. a quoted value over several lines is replaced as a whole when it is a secret or holds a PEM block; comment
-   headers pass only when their name and value match a supported FortiOS header;
-6. fail-closed: an unterminated quote, a continuation line, a ``set``/``unset`` line whose attribute name is not a
-   plain word, an ``unset`` with a value, a secret attribute without a value, an ``ENC`` that is not the first word
-   of a two-word value (also ``ENC`` inside one quoted token) and, outside a configuration block, a line that names
-   ``ENC`` or a word of rule 4 raise ``SecretUnredacted`` (reason ``snapshot_secret_unredacted``) without any part of
-   the text; the original line is never the answer to a form this module cannot read; a second, different secret or
-   free-text value of the same attribute in one object is refused too (one value would remain unbound). Repeating the
-   same value binds the same tag and mark. An unrecognized line outside a block becomes
-   ``<redacted-device-message>``; a ``config`` line after the device prompt outside a block is read as
-   that ``config`` line without the prompt; a sensitive-looking prefix requires a verified hostname. The rest of
-   a ``config`` line, with or without the prompt and in any block, must name a table from the shipped FortiOS
-   inventories. A known table followed by extra words or a ``config`` line containing an ``ENC`` marker raises
-   ``SecretUnredacted``. Unknown table names raise ``UnknownTable`` (reason ``fortios_unknown_table``). The
-   ``rule iotd`` and ``rule otdt`` sections can include a signature name.
-   An ``edit`` line names exactly one object, ``next`` and ``end`` close their
-   matching blocks, and ``set`` and ``unset`` require a block and a readable attribute;
-7. ``plan_refusal`` names a plan target or requested change that holds a redacted attribute or value, or that
-   changes an attribute of rules 2-4 in its section (``fortios_redacted_in_plan``).
+Only the supported configuration headers are published. Malformed commands, ambiguous ENC representations and
+unbalanced blocks are refused. Diagnostics outside configuration blocks pass through the value masker.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import hmac
 import json
 import re
+from functools import lru_cache
 from logging import getLogger
 from urllib.parse import unquote
 
 from netops.redaction import SECRET_FIELDS
 from netops_auditor import l1_fortios as core_fortios
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
+from netops_core.secret_classes import (ADMIN_SNAPSHOT_INPUTS, SECRET_CLASS_REDACTION_VERSION, URL_USERINFO,
+                                       _AUTHORIZATION_SCHEMES, mask_url_userinfo)
+from netops_helper import config_fortios, configuration
 
 SECRET = "<redacted-secret>"
 TEXT = "<redacted-text>"
@@ -62,19 +31,15 @@ TEXT = "<redacted-text>"
 # ENC word keeps it a secret for every reader of the public text (schema_checks treats an ENC value as one)
 PLACEHOLDER = "ENC " + SECRET
 # the value of snapshot_input of a FortiOS plan whose hashes were computed over the public text
-SNAPSHOT_INPUT = "redacted-v1"
+SNAPSHOT_INPUT = ADMIN_SNAPSHOT_INPUTS[SECRET_CLASS_REDACTION_VERSION]
 SECRET_UNREDACTED = "snapshot_secret_unredacted"
 UNKNOWN_TABLE = "fortios_unknown_table"
 REDACTED_IN_PLAN = "fortios_redacted_in_plan"
 LEGACY_OFFLINE = "fortios_legacy_plan_offline"
-# The fixed public form of an unknown device line outside a configuration block
-DEVICE_MESSAGE = "<redacted-device-message>"
-_RETURN_CODE = re.compile(r"Command fail\. Return code -?[0-9]+")
-# A config line the device echoes after its prompt (<hostname> [(<context>)] $|# config <table>) outside any
-# block; only the config command is kept, the prompt prefix never reaches the public text
+# A configuration command echoed outside a block still goes through structural validation.
 _PROMPTED_CONFIG = re.compile(
     r"(?P<hostname>[A-Za-z0-9][A-Za-z0-9._-]{0,63})(?: \([A-Za-z0-9._-]{1,64}\))? [$#] "
-    r"(?P<command>config(?:[ \t].*)?)")
+    r"(?P<command>(?:config|set|unset)(?:[ \t].*)?)")
 # FortiOS quotes the last identifier of replacement-message and route redistribution sections.
 _TABLE_NAME = re.compile(r'config((?:[ \t]+[A-Za-z0-9][A-Za-z0-9_.+-]*)+)(?:[ \t]+"([A-Za-z0-9][A-Za-z0-9_.+-]*)")?')
 _DIAGNOSTIC_TABLE_WORD = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -88,62 +53,52 @@ _SIGNATURE_TABLE = re.compile(
 _NUMERIC_HEADER = re.compile(r"#(?:conf_file_ver|buildno)=[0-9]+|#global_vdom=[01]")
 _VERSION_HEADER_SUFFIX = re.compile(r"(?::user=[^\r\n]*)?")
 _PUBLIC_VERSION_HEADER_SUFFIX = re.compile(r"(?::user=[A-Za-z0-9_.@+-]+)?")
-NAME_PARTS = ("password", "passwd", "secret", "psk", "token", "key")
-NAME_EXACT = frozenset(("passphrase", "auth-pwd", "priv-pwd"))
-# Key identifiers, types and lifetimes are metadata. The FortiToken Cloud region is a region name.
-# The keyword and keyboard layout fields are filters and display settings in the shipped inventories.
-# A vault reference of a profile (*-ref) is no exception here.
-NOT_SECRET = frozenset((
-    "keepalive", "key-id", "key-type", "keylife", "keylife-type", "keylifekbs", "keylifeseconds",
-    "fortitoken-cloud-region",
-    "keyword", "keyword-match", "keyboard-layout", "vnc-keyboard-layout",
-    # the time of the last password change of a local user (FortiOS 7.6.8 shows it once a password is set); a
-    # timestamp, never the password, and without it no update of such a user could be planned (E15, measured)
-    "passwd-time",
-))
-SECTION_ATTRIBUTES = {
-    "system snmp community": frozenset(("name",)),
-    "system automation-action": frozenset(("http-headers", "headers", "http-body", "script", "uri")),
-}
 CONTEXT_ATTRIBUTES = {
+    ("system snmp community",): frozenset(("name",)),
+    ("system health-check",): frozenset(("community",)),
     ("switch-controller snmp-community",): frozenset(("name",)),
     ("switch-controller managed-switch", "snmp-community"): frozenset(("name",)),
     ("wireless-controller snmp", "community"): frozenset(("community", "name")),
 }
 COMMAND_ATTRIBUTES = {
-    ("system auto-script",): "script",
-    ("switch-controller custom-command",): "command",
-    ("wireless-controller apcfg-profile", "command-list"): "value",
+    ("system auto-script",): frozenset(("script",)),
+    ("switch-controller custom-command",): frozenset(("command",)),
+    ("wireless-controller apcfg-profile", "command-list"): frozenset(("value",)),
+    ("system automation-action",): frozenset(("http-headers", "headers", "http-body", "script", "uri")),
 }
-CERTIFICATE_ATTRIBUTES = frozenset(("private-key", "certificate", "password"))
+_HEADER_TABLES = frozenset(("http-headers", "headers"))
+_QUOTED_VALUES = re.compile(r'(?:[ \t]+"(?:[^"\\]|\\.)*")+\s*', re.S)
 SECRET_SUBTABLES = {
-    "system automation-action": frozenset(("http-headers", "headers")),
     "rule iotd": frozenset(("parameters",)),
     "rule otdt": frozenset(("parameters",)),
 }
-FREE_TEXT = frozenset(("comment", "comments", "description"))
+_DESCRIPTIONS = frozenset(("comment", "comments", "description"))
 URL_ATTRIBUTES = frozenset(("uri", "url", "resource"))
 _URL_CREDENTIAL_PARAM_PARTS = ("token", "key", "secret", "pass", "pwd", "auth", "jwt", "sig")
 _URL_AUTHORITY = re.compile(r"^(?:[a-z][a-z0-9+.-]*:)?//([^/?#]*)", re.I)
+# RFC 3986 authority, shared with Helper and Auditor: the whole userinfo is masked, host, port and query stay.
+_URL_USERINFO = URL_USERINFO
 # Exclude tags from secret_digest only for the measured model, firmware, table and attribute.
 # On an FG-60F running FortiOS 7.6.8 build3744, two reads differed only in the VAP sae-password
-# and #conf_file_ver. See docs/admin-configuration.md for the measurement.
-VOLATILE = frozenset((("FGT60F", "7.6.8 build3744", "wireless-controller vap", "sae-password"),))
+# and #conf_file_ver. See docs/admin-configuration.md for the measurement. The same FG-60F on 7.6.9 build3752 printed
+# another sae-password ciphertext in each of two show of one session (2026-12-05).
+VOLATILE = frozenset((("FGT60F", "7.6.8 build3744", "wireless-controller vap", "sae-password"),
+                      ("FGT60F", "7.6.9 build3752", "wireless-controller vap", "sae-password")))
 # the model code of the #config-version header (FGT60F) from the hardware of a Version record (FortiGate-60F); any
 # other hardware name has no code here, so a read of it binds every secret
 _HARDWARE = re.compile(r"(?P<family>FortiGate|FortiWiFi)-(?P<model>[0-9]{2,4}[A-Z]{0,2})")
 _HARDWARE_CODES = {"FortiGate": "FGT", "FortiWiFi": "FWF"}
 _MODEL_CODE = re.compile(r"[A-Z0-9]{2,16}")
 WRAPPERS = ("global", "vdom")
-# rule 4: the words of the candidate set of core redaction (src/netops/redaction.py CANDIDATE) without its backslash,
-# which marks an escape of a JSON document there and is no word (a comment C:\\temp is no secret)
-SECRET_WORDS = re.compile(
+# Prompt prefixes and unknown table names are unverified structure.
+_UNVERIFIED_NAME = re.compile(
     r"-----BEGIN |passwd|community|"
     + "|".join(re.escape(field).replace("_", "[-_]") for field in sorted(SECRET_FIELDS)), re.I)
 _SET = re.compile(r"^([ \t]*)(set|unset)[ \t]+([A-Za-z0-9_.-]+)(?=[ \t]|$)")
 # rule 1: ENC as a word of a token (a value "ENC xyz" in one quoted token, ENC after other words)
 _ENC_WORD = re.compile(r"(?<![A-Za-z0-9_-])ENC(?![A-Za-z0-9_-])")
 _KEYWORDS = ("config", "edit", "set", "unset", "next", "end")
+_CONFIG_LINE = re.compile(r"^(?:" + "|".join(_KEYWORDS) + r")(?=[ \t]|$)")
 
 
 class SecretUnredacted(SnapshotRejected):
@@ -162,26 +117,108 @@ class UnknownTable(SnapshotRejected):
         super().__init__(["a FortiOS configuration read contains an unknown table"], SNAPSHOT_INCOMPLETE)
 
 
+@lru_cache(maxsize=1)
+def _field_policy():
+    # Scoped reads and embedded CLI can lack an identity. Apply both shipped field tables consistently.
+    policies = tuple(config_fortios._policy(version) for version in config_fortios._BUILDS)
+    return replace(config_fortios.default_policy(),
+                   secret_fields=frozenset.union(*(policy.secret_fields for policy in policies)),
+                   public_fields=frozenset.union(*(policy.public_fields for policy in policies)),
+                   unverified_fields=frozenset.union(*(policy.unverified_fields for policy in policies)),
+                   secret_names=frozenset.union(*(policy.secret_names for policy in policies)))
+
+
 def secret_name(section: str | None, name: str, levels=()) -> bool:
-    """Rules 2 and 3 for an attribute in a top section and its nested tables. A name ending with ``-ref``
-    is judged like any other name (rule 7 alone lets a declared vault reference of a profile through)."""
+    """The Helper policies classify an exact field path or an unlisted field with an exact secret name."""
     folded = name.casefold()
-    if folded in NOT_SECRET:
-        return False
-    if folded in NAME_EXACT or any(part in folded for part in NAME_PARTS):
-        return True
-    if section is None:
-        return False
-    path = (section, *levels)
-    if (folded in SECTION_ATTRIBUTES.get(section, ()) or folded in CONTEXT_ATTRIBUTES.get(path, ())
-            or folded == COMMAND_ATTRIBUTES.get(path)):
-        return True
-    return section.startswith("vpn certificate ") and folded in CERTIFICATE_ATTRIBUTES
+    path = (section, *levels) if section is not None else ()
+    return _field_policy().secret((path, folded)) or folded in CONTEXT_ATTRIBUTES.get(path, ())
 
 
-def secret_text(value: str) -> bool:
-    """Rule 4: a free text that holds a word of the candidate set of core redaction."""
-    return SECRET_WORDS.search(value) is not None
+_ASSIGNMENT = re.compile(
+    r"(?i)(?<![\w?&#./-])((?:password|passwd|passphrase|psk|psksecret|secret|token|"
+    r"access_token|refresh_token|api[_-]key|auth-pwd|priv-pwd)[ \t]*[=:][ \t]*)"
+    r"""("(?:[^"\\]|\\.)*"|'[^']*'|[^ \t\r\n"'<>,;)&\]}]+)"""
+)
+_DIAGNOSTIC_CREDENTIAL = re.compile(
+    r"(?i)((?:^|\(|\b(?:the|for|set)[ \t]+|(?<=:[ \t]))"
+    r"(?:password|passwd|passphrase|api[_-]key|auth-pwd|priv-pwd|psksecret)[ \t]+)"
+    r"""("(?:[^"\\]|\\.)*"|'[^']*'|[^ \t\r\n()<>=:]+)(?=\)|[ \t]*(?:$|is wrong\b))"""
+)
+
+
+def _remember_hidden(hidden, values, *, credential_pair=False):
+    """Add hidden values and their words to ``hidden``. ``credential_pair``: the values are URL userinfo or credential
+    header values, hidden whole, whose part after ":" (the password of user:password) a message can quote alone; any
+    other value (a known credential such as admin:fortigate, a secret attribute) is not split there, so a message keeps
+    a word such as "fortigate" (review sanit-w13-r3, N7)."""
+    for value in values:
+        hidden.add(value)
+        if credential_pair:
+            password = value.partition(":")[2]
+            if len(password) >= 4:
+                hidden.add(password)
+        hidden.update(word for word in re.split(r'[\s"]+', value) if len(word) >= 4 and word != "ENC")
+    hidden.discard("")
+
+
+# the public text before a masked credential header value: its name, separator and a scheme
+_CREDENTIAL_HEADER_BEFORE = re.compile(r"(?<!" + configuration._HEADER_NAME_CHARS + ")(" +
+                                       configuration._HEADER_NAME_CHARS + r"+)[ \t]*:[ \t]*(?:" +
+                                       configuration._HEADER_NAME_CHARS + r"+[ \t]+)?\Z")
+
+
+def _credential_pair(before: str, after: str) -> bool:
+    """Whether a placeholder between ``before`` and ``after`` masks URL userinfo or a credential header value."""
+    if before.endswith("://") and after.startswith("@"):
+        return True
+    header = _CREDENTIAL_HEADER_BEFORE.search(before)
+    return header is not None and configuration._credential_header(header[1])
+
+
+def _mask_header_value(name, value):
+    # name None: a line that continues the value of the header before it, masked whole
+    scheme = (configuration._HTTP_AUTH_SCHEME.fullmatch(value)
+              if name is not None and name.lower() in configuration._HTTP_SCHEME_HEADERS else None)
+    prefix = scheme[1] if scheme and scheme[1].strip().lower() in _AUTHORIZATION_SCHEMES else ""
+    return prefix + SECRET
+
+
+def mask_text(value: str, *, cli=False, diagnostic=False, masker=None, hidden=None, headers=None) -> str:
+    """Mask secret-class syntax in readable text using Helper's value rules.
+
+    ``headers`` (a dict) carries the credential header of a diagnostic line whose value continues on the next
+    diagnostic line (an obs-fold, review w13-dopl, 2): ``headers["continues"]`` before and after the call."""
+    if masker is None:
+        masker = configuration.StreamRedactor((), "all", policy=_field_policy())
+    parts = configuration._CLI_LINE_END.split(value)
+    # a credential header of the whole line or after a prefix ("Warning: Proxy-Authorization: Basic ..."), also with
+    # its value on the following lines
+    parts[0::2], continues = configuration.mask_credential_headers(
+        parts[0::2], _mask_header_value, folded=bool(headers and headers.get("continues")))
+    if headers is not None:
+        headers["continues"] = continues
+    text = mask_url_userinfo("".join(parts), lambda: SECRET)
+    masked, _ = masker._mask_text(text, cli=cli, enc=True, headers=False)
+    masked = _ASSIGNMENT.sub(lambda match: match[1] + SECRET, masked)
+    if diagnostic:
+        masked = _DIAGNOSTIC_CREDENTIAL.sub(lambda match: match[1] + SECRET, masked)
+    masked = configuration._MARKER_TEXT.sub(SECRET, masked)
+    if hidden is not None and masked != value:
+        # A diagnostic derived from the unredacted read may quote one of these values on its own.
+        parts = masked.split(SECRET)
+        pattern = r"(.+?)".join(re.escape(part) for part in parts)
+        match = re.fullmatch(pattern, value, re.S)
+        if match is None:
+            raise SecretUnredacted()
+        for index, item in enumerate(match.groups()):
+            _remember_hidden(hidden, (item.strip("\"'"),),
+                             credential_pair=_credential_pair(parts[index], parts[index + 1]))
+    return masked
+
+
+def _quoted_text(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def _credential_url(value: str) -> bool:
@@ -189,8 +226,15 @@ def _credential_url(value: str) -> bool:
     value = value.lstrip()
     authority = _URL_AUTHORITY.match(value)
     if authority is not None:
-        # A raw delimiter in a password can look like the end of the authority.
-        if authority[1].rpartition("@")[0] or re.match(r"\S*@", value[authority.start(1):]):
+        # The RFC 3986 userinfo of the shared rule (URL_USERINFO, as for uri): an "@" in the path, query or fragment
+        # of a URL without userinfo keeps the host and the query public (§83); a mistyped password with a raw "?" or
+        # "#" after ":" is still userinfo. An authority whose port is no number (user:Pa before a raw "/") followed by
+        # an "@" is a mistyped password too: no host has such a port, so nothing public is hidden.
+        if authority[1].rpartition("@")[0] or _URL_USERINFO.match(value):
+            return True
+        port = authority[1].rpartition("]")[2].partition(":")[2]
+        word = value[authority.end():].split(None, 1)
+        if port and not port.isdigit() and word and "@" in word[0]:
             return True
         value = value[authority.end():]
     path, _, query = value.partition("#")[0].partition("?")
@@ -267,19 +311,19 @@ def community_tag(public, community_id):
     return getattr(public, "_community_tags", {}).get(community_id)
 
 
-def _mark(values, *, quoted_command=False) -> str:
+def _mark(values) -> str:
     """``enc`` for ``ENC <value>``, ``plain`` for a value without ENC; any other form of a secret attribute (no value,
     ENC with no or more than one word, ENC inside a token) is unreadable (rule 6) and refused."""
     if values[:1] == ["ENC"] and len(values) == 2 and values[1] and _ENC_WORD.search(values[1]) is None:
         return "enc"
-    if values and (quoted_command or not any(_ENC_WORD.search(value) for value in values)):
+    if values and not any(_ENC_WORD.search(value) for value in values):
         return "plain"
     raise SecretUnredacted()
 
 
 def _sensitive(text: str) -> bool:
-    """Rule 6 outside a configuration block: a line that names ENC or a word of rule 4 is no known form."""
-    return _ENC_WORD.search(text) is not None or secret_text(text)
+    """Check whether an unverified table name or prompt may contain a secret label."""
+    return _ENC_WORD.search(text) is not None or _UNVERIFIED_NAME.search(text) is not None
 
 
 def _has_known_table_prefix(words, frames) -> bool:
@@ -334,15 +378,6 @@ def _table_name(stripped: str, frames=()) -> str:
     return name
 
 
-def _known_message(stripped: str) -> bool:
-    """A fixed device diagnostic that Admin knows and keeps outside a configuration block."""
-    if stripped == "Unknown action 0" or _RETURN_CODE.fullmatch(stripped):
-        return True
-    from netops_admin import fortios  # fortios imports this module
-
-    return stripped == fortios.NOT_FOUND
-
-
 def _logical(text):
     """Logical lines (a quoted value may span lines); an unterminated quote or a continuation line is refused."""
     buffer, state = None, (False, False)
@@ -351,6 +386,10 @@ def _logical(text):
             header = line.lstrip(" \t\ufeff")
             if header.startswith("#config-version=") and _version_header(header) is not None:
                 # The username is literal text through the end of this physical line.
+                yield line
+                continue
+            if not (_CONFIG_LINE.match(header) or _PROMPTED_CONFIG.fullmatch(header)):
+                # Device messages may quote a fragment of a command; their quotes do not open a CLI value.
                 yield line
                 continue
             buffer, state = line, core_fortios._quote_state(line)
@@ -394,7 +433,7 @@ def _header_firmware(text: str):
 
 
 def redact(text, key: bytes | None = None, firmware: str | None = None, *,
-           normalized_lines=None, prompt_hostname=None):
+           normalized_lines=None, prompt_hostname=None, forbidden=(), _hidden=None):
     """``(public, marks, tags)`` of one FortiOS answer; ``tags`` is empty without a key. ``firmware`` names the firmware
     of a read without a header (a composed schema read); otherwise the header of the text names it.
     Schema composition can collect the normalized logical lines internally and redact the assembled scope."""
@@ -409,7 +448,21 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
 
     out, marks, tags, frames, bound = [], {}, {}, [], {}
     community_tags = {}
+    masker = configuration.StreamRedactor(known_values(forbidden), "all", policy=_field_policy())
+
+    def bind(path, name, raw_value, mark=None):
+        binding = (path.frames, raw_value)
+        if bound.setdefault((path, name), binding) != binding:
+            raise SecretUnredacted()
+        if mark is not None:
+            marks[(path, name)] = mark
+        if key is not None:
+            tags[(path, name)] = _tag(key, path, name, raw_value)
+
+    header_names, header_values = {}, []
+    diagnostic_header = {}   # a credential header of the diagnostic line just before, whose value may continue
     for line in _logical(text):
+        continued, diagnostic_header = diagnostic_header, {}
         stripped = line.strip()
         if stripped.startswith("\ufeff#config-version="):
             line = stripped = stripped[1:]
@@ -445,12 +498,11 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
             raise SecretUnredacted() from None
         command = tokens[0] if tokens else ""
         if command not in _KEYWORDS:
-            if frames or "\n" in line or _sensitive(line):
-                # inside a block only configuration lines are expected; anything else may continue a value. Outside
-                # a block (an error line of the device) a line that names ENC or a secret word is no known form.
+            if frames or _ENC_WORD.search(line) or configuration._PRIVATE_PEM.search(line):
+                # Inside a block anything else may continue a value. An ENC marker in a diagnostic is ambiguous.
                 raise SecretUnredacted()
-            # Use the same placeholder for every unrecognized device message.
-            out.append(line if _known_message(stripped) else DEVICE_MESSAGE)
+            diagnostic_header = continued
+            out.append(mask_text(line, diagnostic=True, masker=masker, hidden=_hidden, headers=diagnostic_header))
             continue
         if command == "config":
             frames.append(("config", _table_name(stripped, frames)))
@@ -495,30 +547,32 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
             out.append(line)
             continue
         indent, name, values = match.group(1), tokens[1], tokens[2:]
-        section, *levels = _table_path(frames) or (None,)
+        tables = _table_path(frames)
+        section, *levels = tables or (None,)
+        folded = name.casefold()
+        raw_value = line[match.end():]
+        in_headers = section == "system automation-action" and levels and levels[-1] in _HEADER_TABLES
+        if in_headers and folded in configuration._HEADER_NAME_FIELDS and len(values) == 1:
+            if configuration._credential_header(values[0]):
+                header_names[tuple(frames)] = values[0].lower()
         in_secret_table = secret_section(section, levels)
-        credential_url = name.casefold() in URL_ATTRIBUTES and any(_credential_url(value) for value in values)
-        # rule 1 comes before every exception of rule 2: an ENC word anywhere in the value makes it a secret
-        secret = (any(_ENC_WORD.search(value) for value in values) or secret_name(section, name, levels) or in_secret_table
-                  or credential_url or ("\n" in line and "-----BEGIN " in line))
-        free_text = not secret and name.casefold() in FREE_TEXT and secret_text(" ".join(values))
-        if secret or free_text:
-            # Record one value per secret attribute and object; a second, different one would leave a value
-            # unbound by its tag. The same value repeated gives the same tag and mark, so nothing stays unbound. The
-            # raw value stays in this local map only and never leaves the function.
-            path = _ConfigPath(frames)
-            binding = (path.frames, line[match.end():])
-            if bound.setdefault((path, name), binding) != binding:
-                raise SecretUnredacted()
+        embedded = folded in COMMAND_ATTRIBUTES.get(tables, ())
+        quoted_headers = embedded and folded in _HEADER_TABLES and _QUOTED_VALUES.fullmatch(raw_value) is not None
+        credential_url = not embedded and folded in URL_ATTRIBUTES and any(_credential_url(value) for value in values)
+        quoted_text = (quoted_headers or ((embedded or folded in _DESCRIPTIONS) and len(values) == 1
+                                          and raw_value.lstrip().startswith('"')))
+        # ENC on a structured field keeps the existing validation. In a quoted script or description it is text.
+        secret = ((not quoted_text and any(_ENC_WORD.search(value) for value in values))
+                  or secret_name(section, name, levels) or in_secret_table or credential_url)
         if secret:
-            # ENC within one quoted command is part of the command text.
-            quoted_command = (COMMAND_ATTRIBUTES.get((section, *levels)) == name.casefold() and len(values) == 1
-                              and line[match.end():].lstrip().startswith('"'))
-            marks[(path, name)] = _mark(values, quoted_command=quoted_command)
+            path = _ConfigPath(frames)
+            mark = _mark(values)
+            bind(path, name, raw_value, mark)
+            if _hidden is not None:
+                _remember_hidden(_hidden, (value for value in values if value != "ENC"))
             if key is not None:
-                tags[(path, name)] = _tag(key, path, name, line[match.end():])
                 if (section == SNMP_COMMUNITY and not levels and name == "name"
-                        and marks[(path, name)] == "plain" and len(values) == 1
+                        and mark == "plain" and len(values) == 1
                         and len(frames) == 2 and frames[-1][0] == "edit"):
                     from netops_admin.fortios_secrets import value_tag
 
@@ -527,14 +581,28 @@ def redact(text, key: bytes | None = None, firmware: str | None = None, *,
             # the same attribute changes its mark and its tag (secret_digest), never the public text or its hash
             out.append("%sset %s %s" % (indent, name, PLACEHOLDER))
             continue
-        if name.casefold() in FREE_TEXT and secret_text(" ".join(values)):
-            if key is not None:
-                tags[(path, name)] = _tag(key, path, name, line[match.end():])
-            out.append('%sset %s "%s"' % (indent, name, TEXT))
+        if in_headers and folded in configuration._HEADER_VALUE_FIELDS:
+            header_values.append((len(out), _ConfigPath(frames), name, raw_value, line[:match.end()], values))
+        # A header or an embedded command can also be emitted with unquoted words.
+        words = [" ".join(values)] if embedded and len(values) > 1 and not quoted_headers else values
+        cleaned = [mask_text(value, cli=embedded and folded not in URL_ATTRIBUTES, masker=masker, hidden=_hidden)
+                   for value in words]
+        if cleaned != words:
+            bind(_ConfigPath(frames), name, raw_value)
+            out.append(line[:match.end()] + " " + " ".join(map(_quoted_text, cleaned)))
             continue
         out.append(line)
     if frames:
         raise SecretUnredacted(reason="FortiOS snapshot is cut off: a configuration block remains open")
+    for index, path, name, raw_value, prefix, values in header_values:
+        header_name = header_names.get(path.frames)
+        value = " ".join(values)
+        if header_name and value:
+            bind(path, name, raw_value)
+            masked = _mask_header_value(header_name, value)
+            out[index] = prefix + " " + _quoted_text(masked)
+            if _hidden is not None:
+                _remember_hidden(_hidden, (value[len(masked.removesuffix(SECRET)):],), credential_pair=True)
     public = Public("\n".join(out) + ("\n" if text.endswith("\n") else ""))
     public.marks = dict(marks)
     public._tags = dict(tags)
@@ -605,8 +673,9 @@ def observed_digest(public, safeguard_id=None):
     return secret_digest(tags, public.marks, safeguard_id, getattr(public, "firmware", None))
 
 
-def public_text(text, key: bytes | None = None, firmware: str | None = None, *, prompt_hostname=None) -> Public:
-    return redact(text, key, firmware, prompt_hostname=prompt_hostname)[0]
+def public_text(text, key: bytes | None = None, firmware: str | None = None, *, prompt_hostname=None,
+                forbidden=()) -> Public:
+    return redact(text, key, firmware, prompt_hostname=prompt_hostname, forbidden=forbidden)[0]
 
 
 def decode_config(raw: bytes) -> str:
@@ -627,16 +696,13 @@ def public_bytes(raw) -> PublicBytes:
 
 
 def plan_refusal(before, after, changes, section=None, references=(), secret_table=False, levels=()) -> list:
-    """Rule 7: a plan target (its state before or after) or requested change that holds a redacted attribute or
-    value, or a change of an attribute of rules 2-4 in its table path (``section`` and nested ``levels``);
-    inside a secret sub-table (``secret_table``, the headers of an automation action) every change is a secret. Only
-    a vault reference the profile declares (``references``, type secret-ref) is no secret; any other ``*-ref`` is
-    judged by its name like every attribute."""
+    """Identify secret-bearing targets and changes that need a dedicated write path."""
     found = []
+    path = (section, *levels)
     declared = {name.casefold() for name in references}
     for state in (before, after):
         for name, value in (state or {}).items():
-            if _redacted(value) or (isinstance(name, str) and _secret_value(name, value)):
+            if _redacted(value) or (isinstance(name, str) and _secret_value(name, value, path)):
                 found.append(name)
     for name, value in (changes or {}).items():
         if not isinstance(name, str):
@@ -644,21 +710,27 @@ def plan_refusal(before, after, changes, section=None, references=(), secret_tab
             continue
         if name.casefold() in declared and not _redacted(value):
             continue
-        if secret_table or secret_name(section, name, levels) or _redacted(value) or _secret_value(name, value):
+        unknown_header_value = (section == "system automation-action" and levels and levels[-1] in _HEADER_TABLES
+                                and name.casefold() in configuration._HEADER_NAME_FIELDS |
+                                configuration._HEADER_VALUE_FIELDS)
+        if (secret_table or unknown_header_value or secret_name(section, name, levels)
+                or _redacted(value) or _secret_value(name, value, path)):
             found.append(name)
     return sorted(set(found))
 
 
-def _secret_value(name: str, value) -> bool:
+def _secret_value(name: str, value, path=()) -> bool:
     """A value of rule 1 or 4, in any nesting of the value."""
     if isinstance(value, str):
         folded = name.casefold()
-        return (_ENC_WORD.search(value) is not None or (folded in FREE_TEXT and secret_text(value))
-                or (folded in URL_ATTRIBUTES and _credential_url(value)))
+        embedded = folded in COMMAND_ATTRIBUTES.get(path, ())
+        return (_ENC_WORD.search(value) is not None
+                or mask_text(value, cli=embedded and folded not in URL_ATTRIBUTES) != value
+                or (not embedded and folded in URL_ATTRIBUTES and _credential_url(value)))
     if isinstance(value, (list, tuple)):
-        return any(_secret_value(name, item) for item in value)
+        return any(_secret_value(name, item, path) for item in value)
     if isinstance(value, dict):
-        return any(_secret_value(name if not isinstance(key, str) else key, item) or (
+        return any(_secret_value(name if not isinstance(key, str) else key, item, path) or (
             isinstance(key, str) and secret_name(None, key)) for key, item in value.items())
     return False
 
@@ -676,7 +748,7 @@ def node_redacted(node, section=None, secret_table=False, levels=()) -> list:
         return []
     found = [name for name, attr in node.attrs.items()
              if secret_table or _redacted(list(attr.values)) or secret_name(section, name, levels)
-             or _secret_value(name, list(attr.values))]
+             or _secret_value(name, list(attr.values), (section, *levels))]
     for name, child in node.sub.items():
         found.extend(node_redacted(child, section, secret_table or secret_section(section, (name,)), (*levels, name)))
     for child in node.entries.values():
@@ -695,36 +767,41 @@ def _redacted(value) -> bool:
 
 
 def refuse_in_plan(names):
-    raise Rejected(["the plan target or the requested changes hold an attribute that Admin treats as a secret: "
-                    + ", ".join(names)], reason_codes=[REDACTED_IN_PLAN])
+    raise Rejected(["the plan target or the requested changes hold attributes that Admin treats as secrets (%s)"
+                    % ", ".join(names)], reason_codes=[REDACTED_IN_PLAN])
 
 
-def _hidden_values(raw: str) -> set:
-    """The values ``redact`` hides in ``raw``: each whole value, its tokens and the words of a secret value (the lines
-    of a quoted value over several lines); of a free text only the words that are no plain word (a digit or a sign)."""
-    values = set()
-    # logical lines: a quoted value over several lines that redact keeps (a replacement message) is not hidden
-    kept = set(_logical(redact(raw)[0]))
-    for line in _logical(raw):
-        match = None if line in kept else _SET.match(line)
-        if match is None:
-            continue
-        tail = line[match.end():].strip()
-        words = [word for word in re.split(r'[\s"]+', tail) if word != "ENC" and len(word) >= 4]
-        if match.group(3).casefold() in FREE_TEXT and "ENC" not in tail.split():
-            words = [word for word in words if not word.isalpha()]
-        values.add(tail)
-        values.update(words)
-    return {value for value in values if value}
+def known_values(forbidden) -> tuple:
+    """The known credential values a read masks as non-empty text. None or an empty value names nothing, so it can
+    neither break a message nor mask every position of it. A value in bytes is decoded as UTF-8, so a vault value
+    of that type is still masked; bytes that are not UTF-8 or a value of another type cannot be matched against the
+    text and are refused (fail closed) instead of being dropped."""
+    values = []
+    for value in forbidden or ():
+        if isinstance(value, (bytes, bytearray)):
+            value = bytes(value).decode("utf-8")
+        elif value is not None and not isinstance(value, str):
+            raise TypeError("a known credential value must be text")
+        if value:
+            values.append(value)
+    return tuple(values)
 
 
-def scrub(message: str, raw: str) -> str:
+def _hidden_values(raw: str, forbidden) -> set:
+    """Collect the hidden values while scrubbing a diagnostic from a raw read."""
+    forbidden = known_values(forbidden)
+    values = set(forbidden)
+    redact(raw, forbidden=forbidden, _hidden=values)
+    return values
+
+
+def scrub(message: str, raw: str, *, forbidden=()) -> str:
     """A message of a check over the raw text (audit gate, own safeguard) without any value ``redact`` hides in that
     text; core redaction then runs over the result (O5/N34). An unreadable raw text withholds the whole message."""
     from netops.redaction import redact as core_redact
 
     try:
-        values = _hidden_values(raw)
+        values = _hidden_values(raw, forbidden)
     except SnapshotRejected:
         return "a FortiOS check failed (details withheld)"
     if values:

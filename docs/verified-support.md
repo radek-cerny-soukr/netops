@@ -8,98 +8,132 @@ The Core `VERIFIED_FIRMWARE` registry for connection warnings follows the live f
 
 ## Roles by platform
 
-This table is generated from the same evidence overview as the [README platform summary](../README.md#supported-platforms) and is identical to it.
+This summary also appears in the [README platform summary](../README.md#supported-platforms).
 
 | Platform | Helper | Auditor | Admin | Tested firmware |
 |---|---|---|---|---|
-| FortiOS | ✓ | ✓ (live on FortiGate 60F 7.6.8 build3744; no recorded evidence on FortiGate 80F 8.0.2 build0251) | ✓ | FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0251 |
-| FortiSwitch | ✓ | – | ✓ (through FortiOS: live port bounce on 108E and 224E-POE, live PoE cycle on 224E-POE only. The 108E refused PoE cycle. The exact switch builds were not recorded for these Admin operations; live without a recorded build on 108E series 7.4.9 build0946, 224E-POE 8.0.1 build0069) | 108E series 7.4.9 build0946, 224E-POE 8.0.1 build0069, managed through FortiLink |
+| FortiOS | ✓ | ✓ | ✓ | FortiGate 60F 7.6.9 build3752, FortiGate 80F 8.0.3 build0253 |
+| FortiSwitch | ✓ | ✓¹ | ✓² | 108E series 7.4.9 build0946, 224E-POE 8.0.2 build0107, managed through FortiLink |
 | FortiADC | ✓ | ✓ | ✓ | FortiADC-KVM 7.6.7 build0676 |
-| ExtremeXOS | ✓ (live on EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11; replay on X440-G2 33.7.1.6) | ✓ (live on X440-G2 33.7.1.6; no recorded evidence on EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11) | ✓ (live on EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11; no recorded evidence on X440-G2 33.7.1.6) | EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11, X440-G2 33.7.1.6 |
-| Cisco IOS / IOS XE | ✓ | ✓ (replay on IOSv 15.9(3)M12; no recorded evidence on IOSvL2 15.2(20200924:215240), IOL XE 17.18.2, IOL-L2 XE 17.18.2) | ✓ | IOSv 15.9(3)M12, IOSvL2 15.2(20200924:215240), IOL XE 17.18.2, IOL-L2 XE 17.18.2 |
-| Cisco NX-OS | ✓ | ✓ (replay on Nexus 9000v (N9K-C9300v) 9.3(12)) | ✓ | Nexus 9000v (N9K-C9300v) 9.3(12) |
-| Arista EOS | ✓ | ✓ (replay on cEOSLab 4.36.1F) | ✓ | cEOSLab 4.36.1F |
-| Juniper Junos | ✓ | ✓ (replay on vJunos-switch 26.2R1.7) | ✓ | vJunos-switch 26.2R1.7 |
+| ExtremeXOS | ✓ | ✓ | ✓³ | EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11 |
+| Switch Engine | ✓ | ✓ | ✓ | 4220-12P-4X 33.7.1.6-patch1-32, 5320-48T-8XE 33.7.1.6-patch1-32 |
+| Cisco IOS / IOS XE | ✓ | ✓ | ✓⁴ | IOSv 15.9(3)M12, IOSvL2 15.2(20200924:215240), IOL XE 17.18.2, IOL-L2 XE 17.18.2 |
+| Cisco NX-OS | ✓ | ✓ | ✓ | Nexus 9000v (N9K-C9300v) 9.3(12) |
+| Arista EOS | ✓ | ✓ | ✓ | cEOSLab 4.36.1F |
+| Juniper Junos | ✓ | ✓ | ✓ | vJunos-switch 26.2R1.7 |
 | Ruckus Unleashed | ✓ | ✓ | ✓ | R610 200.15.6.212.27 |
 | Ruckus ZoneFlex standalone | ✓ | ✓ | ✓ | ZoneFlex 7055 Solo 104.0.0.0.1347 |
-| Linux | ✓ (live on Ubuntu 24.04.5; replay on Debian 13.7, Proxmox VE on Debian 13.7; no recorded evidence on Ubuntu 26.04.1, Proxmox VE on Debian 13.8) | ✓ (live on Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, Proxmox VE on Debian 13.8; no recorded evidence on Proxmox VE on Debian 13.7) | ✓ (live on Ubuntu 26.04.1, Debian 13.7; no recorded evidence on Ubuntu 24.04.5, Proxmox VE on Debian 13.7, Proxmox VE on Debian 13.8) | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, Proxmox VE on Debian 13.7, Proxmox VE on Debian 13.8 |
-| Fabric Engine (VOSS) | ✓ | ✓ | ✓ | Virtual 9.3.1.0 |
+| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, Proxmox VE 9.3.1 on Debian 13.8 |
+| Fabric Engine (VOSS) | ✓ | ✓ | ✓ | Virtual 9.3.1.0, 5320-48T-8XE 9.3.3.0, 4220-12P-4X 9.3.3.0 |
 
-✓ means that NetOps provides the role for the platform. Without a note, live evidence of the role is recorded on every build in the Tested firmware column. Otherwise the note names its scope and the evidence on each listed build: *live on* means that the role ran against the device; *live without a recorded build on* means that the role ran against that model, but the build was not recorded; *replay on* means that automated tests replay configurations or outputs captured live from that build; *no recorded evidence on* means that the support evidence overview contains no qualifying record for the role on that build. – means that NetOps has no such role for the platform.
+¹ FortiSwitch Auditor: FortiLink collection on each switch. The 108E result leaves six required port-role rules unproven.
+
+² FortiSwitch Admin: FortiLink port bounce on 108E 7.4.9 build0946 and 224E-POE 8.0.2 build0107. PoE cycle was measured on the 224E-POE only.
+
+³ ExtremeXOS Admin: The 1.0.18 runs covered EXOS-VM and both patched physical models. The X435 changes were limited to one empty port.
+
+⁴ Cisco IOS / IOS XE Admin: IOSvL2 verified empty VLAN preview, apply, independent readback and undo plus recovery of an interrupted create.
+
+The Tested firmware column lists current builds. ✓ means that the role was tested live on every current build. Its note, if any, gives the scope of the live tests. *not verified live* means that NetOps provides the role, but at least one current build has no live evidence of it. The note names these builds and shows the available evidence as *live without a recorded build on* (the role ran against that model and the build was not recorded), *replay only on* (automated tests replay outputs captured from that build) or *no recorded evidence on*. – means that NetOps has no such role for the platform.
+
+Historical evidence on FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0251, 224E-POE 8.0.1 build0069, X440-G2 33.7.1.6 and Proxmox VE on Debian 13.7 is listed in [Role evidence by build](#role-evidence-by-build).
 
 ### Role evidence by build
 
-One line per role and listed build, generated from the evidence overview: the strongest recorded evidence, the number of evidence records, their dates and the NetOps releases they were recorded with. The sections below give the scope and limits of each result.
+Each row gives the strongest recorded evidence for a role and build, the number of evidence records, their dates, the NetOps releases they were recorded with and the build's current or historical status. The sections below give the scope and limits of each result.
 
-| Platform | Role | Build | Evidence | Records | Dates | Releases |
-|---|---|---|---|---|---|---|
-| FortiOS | Helper | FortiGate 60F 7.6.8 build3744 | live | 14 | 2026-11-12 to 2026-11-27 | 1.0.8, 1.0.12, 1.0.14 |
-| FortiOS | Helper | FortiGate 80F 8.0.2 build0251 | live | 37 | 2026-11-08 to 2026-12-01 | 1.0.7, 1.0.8, 1.0.12, 1.0.14, 1.0.16 |
-| FortiOS | Auditor | FortiGate 60F 7.6.8 build3744 | live | 3 | 2026-12-01 to 2026-12-02 | 1.0.16 |
-| FortiOS | Auditor | FortiGate 80F 8.0.2 build0251 | none | 0 | – | – |
-| FortiOS | Admin | FortiGate 60F 7.6.8 build3744 | live | 1 | 2026-11-27 | 1.0.14 |
-| FortiOS | Admin | FortiGate 80F 8.0.2 build0251 | live | 3 | 2026-11-28 to 2026-12-02 | 1.0.14, 1.0.16 |
-| FortiSwitch | Helper | 108E series 7.4.9 build0946 | live | 3 | 2026-11-27 | 1.0.14 |
-| FortiSwitch | Helper | 224E-POE 8.0.1 build0069 | live | 3 | 2026-11-27 | 1.0.14 |
-| FortiSwitch | Admin | 108E series 7.4.9 build0946 | live, build not recorded | 1 | 2026-11-27 | 1.0.14 |
-| FortiSwitch | Admin | 224E-POE 8.0.1 build0069 | live, build not recorded | 2 | 2026-11-28 | 1.0.14 |
-| FortiADC | Helper | FortiADC-KVM 7.6.7 build0676 | live | 6 | 2026-11-27 | 1.0.14 |
-| FortiADC | Auditor | FortiADC-KVM 7.6.7 build0676 | live | 1 | 2026-12-01 | 1.0.16 |
-| FortiADC | Admin | FortiADC-KVM 7.6.7 build0676 | live | 10 | 2026-12-02 | 1.0.16 |
-| ExtremeXOS | Helper | EXOS-VM 33.6.1.14 | live | 32 | 2026-11-08 to 2026-11-27 | 1.0.7, 1.0.8, 1.0.11, 1.0.13, 1.0.14 |
-| ExtremeXOS | Helper | X435/X440-G2 33.7.1.6-patch1-11 | live | 22 | 2026-11-08 to 2026-11-27 | 1.0.7, 1.0.8, 1.0.11, 1.0.14 |
-| ExtremeXOS | Helper | X440-G2 33.7.1.6 | replay | 2 | 2026-11-08 to 2026-11-09 | 1.0.7 |
-| ExtremeXOS | Auditor | EXOS-VM 33.6.1.14 | none | 0 | – | – |
-| ExtremeXOS | Auditor | X435/X440-G2 33.7.1.6-patch1-11 | none | 0 | – | – |
-| ExtremeXOS | Auditor | X440-G2 33.7.1.6 | live | 2 | 2026-12-01 | 1.0.16 |
-| ExtremeXOS | Admin | EXOS-VM 33.6.1.14 | live | 1 | 2026-11-27 to 2026-11-28 | 1.0.14 |
-| ExtremeXOS | Admin | X435/X440-G2 33.7.1.6-patch1-11 | live | 2 | 2026-11-27 to 2026-11-28 | 1.0.14 |
-| ExtremeXOS | Admin | X440-G2 33.7.1.6 | none | 0 | – | – |
-| Cisco IOS / IOS XE | Helper | IOSv 15.9(3)M12 | live | 19 | 2026-11-08 to 2026-11-27 | 1.0.7, 1.0.8, 1.0.14 |
-| Cisco IOS / IOS XE | Helper | IOSvL2 15.2(20200924:215240) | live | 22 | 2026-11-08 to 2026-11-27 | 1.0.7, 1.0.8, 1.0.14 |
-| Cisco IOS / IOS XE | Helper | IOL XE 17.18.2 | live | 18 | 2026-11-08 to 2026-11-27 | 1.0.7, 1.0.8, 1.0.14 |
-| Cisco IOS / IOS XE | Helper | IOL-L2 XE 17.18.2 | live | 16 | 2026-11-19 to 2026-11-27 | 1.0.12, 1.0.14 |
-| Cisco IOS / IOS XE | Auditor | IOSv 15.9(3)M12 | replay | 1 | 2026-11-25 | 1.0.14 |
-| Cisco IOS / IOS XE | Auditor | IOSvL2 15.2(20200924:215240) | none | 0 | – | – |
-| Cisco IOS / IOS XE | Auditor | IOL XE 17.18.2 | none | 0 | – | – |
-| Cisco IOS / IOS XE | Auditor | IOL-L2 XE 17.18.2 | none | 0 | – | – |
-| Cisco IOS / IOS XE | Admin | IOSv 15.9(3)M12 | live | 1 | 2026-11-16 | 1.0.10 |
-| Cisco IOS / IOS XE | Admin | IOSvL2 15.2(20200924:215240) | live | 2 | 2026-11-16 to 2026-11-28 | 1.0.10, 1.0.14 |
-| Cisco IOS / IOS XE | Admin | IOL XE 17.18.2 | live | 1 | 2026-11-16 | 1.0.10 |
-| Cisco IOS / IOS XE | Admin | IOL-L2 XE 17.18.2 | live | 2 | 2026-11-16 to 2026-11-27 | 1.0.10, 1.0.14 |
-| Cisco NX-OS | Helper | Nexus 9000v (N9K-C9300v) 9.3(12) | live | 23 | 2026-11-08 to 2026-11-27 | 1.0.7, 1.0.8, 1.0.14 |
-| Cisco NX-OS | Auditor | Nexus 9000v (N9K-C9300v) 9.3(12) | replay | 1 | 2026-11-25 | 1.0.14 |
-| Cisco NX-OS | Admin | Nexus 9000v (N9K-C9300v) 9.3(12) | live | 1 | 2026-11-27 | 1.0.14 |
-| Arista EOS | Helper | cEOSLab 4.36.1F | live | 23 | 2026-11-08 to 2026-11-27 | 1.0.7, 1.0.8, 1.0.14 |
-| Arista EOS | Auditor | cEOSLab 4.36.1F | replay | 1 | 2026-11-25 | 1.0.14 |
-| Arista EOS | Admin | cEOSLab 4.36.1F | live | 1 | 2026-11-27 | 1.0.14 |
-| Juniper Junos | Helper | vJunos-switch 26.2R1.7 | live | 26 | 2026-11-08 to 2026-11-27 | 1.0.7, 1.0.8, 1.0.14 |
-| Juniper Junos | Auditor | vJunos-switch 26.2R1.7 | replay | 1 | 2026-11-25 | 1.0.14 |
-| Juniper Junos | Admin | vJunos-switch 26.2R1.7 | live | 2 | 2026-11-27 to 2026-12-02 | 1.0.14, 1.0.16 |
-| Ruckus Unleashed | Helper | R610 200.15.6.212.27 | live | 6 | 2026-11-27 | 1.0.14 |
-| Ruckus Unleashed | Auditor | R610 200.15.6.212.27 | live | 1 | 2026-12-03 | 1.0.17 |
-| Ruckus Unleashed | Admin | R610 200.15.6.212.27 | live | 2 | 2026-11-20 | 1.0.12 |
-| Ruckus ZoneFlex standalone | Helper | ZoneFlex 7055 Solo 104.0.0.0.1347 | live | 1 | 2026-12-03 | 1.0.17 |
-| Ruckus ZoneFlex standalone | Auditor | ZoneFlex 7055 Solo 104.0.0.0.1347 | live | 1 | 2026-12-03 to 2026-12-04 | 1.0.17 |
-| Ruckus ZoneFlex standalone | Admin | ZoneFlex 7055 Solo 104.0.0.0.1347 | live | 2 | 2026-12-04 | 1.0.17 |
-| Linux | Helper | Ubuntu 24.04.5 | live | 6 | 2026-11-13 | 1.0.8 |
-| Linux | Helper | Ubuntu 26.04.1 | none | 0 | – | – |
-| Linux | Helper | Debian 13.7 | replay | 6 | 2026-11-13 to 2026-12-04 | 1.0.8, 1.0.17 |
-| Linux | Helper | Proxmox VE on Debian 13.7 | replay | 5 | 2026-11-13 | 1.0.8 |
-| Linux | Helper | Proxmox VE on Debian 13.8 | none | 0 | – | – |
-| Linux | Auditor | Ubuntu 24.04.5 | live | 1 | 2026-12-03 | 1.0.17 |
-| Linux | Auditor | Ubuntu 26.04.1 | live | 1 | 2026-12-03 | 1.0.17 |
-| Linux | Auditor | Debian 13.7 | live | 1 | 2026-12-03 | 1.0.17 |
-| Linux | Auditor | Proxmox VE on Debian 13.7 | none | 0 | – | – |
-| Linux | Auditor | Proxmox VE on Debian 13.8 | live | 1 | 2026-12-03 | 1.0.17 |
-| Linux | Admin | Ubuntu 24.04.5 | none | 0 | – | – |
-| Linux | Admin | Ubuntu 26.04.1 | live | 10 | 2026-12-04 | 1.0.17 |
-| Linux | Admin | Debian 13.7 | live | 6 | 2026-12-04 | 1.0.17 |
-| Linux | Admin | Proxmox VE on Debian 13.7 | none | 0 | – | – |
-| Linux | Admin | Proxmox VE on Debian 13.8 | none | 0 | – | – |
-| Fabric Engine (VOSS) | Helper | Virtual 9.3.1.0 | live | 2 | 2026-12-03 | 1.0.16 |
-| Fabric Engine (VOSS) | Auditor | Virtual 9.3.1.0 | live | 1 | 2026-12-03 | 1.0.16 |
-| Fabric Engine (VOSS) | Admin | Virtual 9.3.1.0 | live | 19 | 2026-12-02 to 2026-12-03 | 1.0.16 |
+| Platform | Role | Build | Evidence | Records | Dates | Releases | Build status |
+|---|---|---|---|---|---|---|---|
+| FortiOS | Helper | FortiGate 60F 7.6.8 build3744 | live | 14 | 2026-11-12 to 2026-11-27 | 1.0.8, 1.0.12, 1.0.14 | historical |
+| FortiOS | Helper | FortiGate 60F 7.6.9 build3752 | live | 5 | 2026-12-07 | 1.0.18 | current |
+| FortiOS | Helper | FortiGate 80F 8.0.2 build0251 | live | 37 | 2026-11-08 to 2026-12-01 | 1.0.7, 1.0.8, 1.0.12, 1.0.14, 1.0.16 | historical |
+| FortiOS | Helper | FortiGate 80F 8.0.3 build0253 | live | 2 | 2026-12-07 | 1.0.18 | current |
+| FortiOS | Auditor | FortiGate 60F 7.6.8 build3744 | live | 3 | 2026-12-01 to 2026-12-02 | 1.0.16 | historical |
+| FortiOS | Auditor | FortiGate 60F 7.6.9 build3752 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| FortiOS | Auditor | FortiGate 80F 8.0.2 build0251 | none | 0 | – | – | historical |
+| FortiOS | Auditor | FortiGate 80F 8.0.3 build0253 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| FortiOS | Admin | FortiGate 60F 7.6.8 build3744 | live | 1 | 2026-11-27 | 1.0.14 | historical |
+| FortiOS | Admin | FortiGate 60F 7.6.9 build3752 | live | 2 | 2026-12-07 | 1.0.18 | current |
+| FortiOS | Admin | FortiGate 80F 8.0.2 build0251 | live | 3 | 2026-11-28 to 2026-12-02 | 1.0.14, 1.0.16 | historical |
+| FortiOS | Admin | FortiGate 80F 8.0.3 build0253 | live | 3 | 2026-12-07 | 1.0.18 | current |
+| FortiSwitch | Helper | 108E series 7.4.9 build0946 | live | 6 | 2026-11-27 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| FortiSwitch | Helper | 224E-POE 8.0.1 build0069 | live | 3 | 2026-11-27 | 1.0.14 | historical |
+| FortiSwitch | Helper | 224E-POE 8.0.2 build0107 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| FortiSwitch | Auditor | 108E series 7.4.9 build0946 | live | 2 | 2026-12-05 to 2026-12-07 | 1.0.18 | current |
+| FortiSwitch | Auditor | 224E-POE 8.0.1 build0069 | none | 0 | – | – | historical |
+| FortiSwitch | Auditor | 224E-POE 8.0.2 build0107 | live | 2 | 2026-12-05 to 2026-12-07 | 1.0.18 | current |
+| FortiSwitch | Admin | 108E series 7.4.9 build0946 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| FortiSwitch | Admin | 224E-POE 8.0.1 build0069 | live, build not recorded | 2 | 2026-11-28 | 1.0.14 | historical |
+| FortiSwitch | Admin | 224E-POE 8.0.2 build0107 | live | 2 | 2026-12-07 | 1.0.18 | current |
+| FortiADC | Helper | FortiADC-KVM 7.6.7 build0676 | live | 8 | 2026-11-27 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| FortiADC | Auditor | FortiADC-KVM 7.6.7 build0676 | live | 2 | 2026-12-01 to 2026-12-07 | 1.0.16, 1.0.18 | current |
+| FortiADC | Admin | FortiADC-KVM 7.6.7 build0676 | live | 11 | 2026-12-02 to 2026-12-07 | 1.0.16, 1.0.18 | current |
+| ExtremeXOS | Helper | EXOS-VM 33.6.1.14 | live | 33 | 2026-11-08 to 2026-12-07 | 1.0.7, 1.0.8, 1.0.11, 1.0.13, 1.0.14, 1.0.18 | current |
+| ExtremeXOS | Helper | X435/X440-G2 33.7.1.6-patch1-11 | live | 25 | 2026-11-08 to 2026-12-06 | 1.0.7, 1.0.8, 1.0.11, 1.0.14, 1.0.18 | current |
+| ExtremeXOS | Helper | X440-G2 33.7.1.6 | replay | 2 | 2026-11-08 to 2026-11-09 | 1.0.7 | historical |
+| ExtremeXOS | Auditor | EXOS-VM 33.6.1.14 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| ExtremeXOS | Auditor | X435/X440-G2 33.7.1.6-patch1-11 | live | 1 | 2026-12-06 | 1.0.18 | current |
+| ExtremeXOS | Auditor | X440-G2 33.7.1.6 | live | 2 | 2026-12-01 | 1.0.16 | historical |
+| ExtremeXOS | Admin | EXOS-VM 33.6.1.14 | live | 2 | 2026-11-27 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| ExtremeXOS | Admin | X435/X440-G2 33.7.1.6-patch1-11 | live | 10 | 2026-11-27 to 2026-12-06 | 1.0.14, 1.0.18 | current |
+| ExtremeXOS | Admin | X440-G2 33.7.1.6 | none | 0 | – | – | historical |
+| Switch Engine | Helper | 4220-12P-4X 33.7.1.6-patch1-32 | live | 3 | 2026-12-06 | 1.0.18 | current |
+| Switch Engine | Helper | 5320-48T-8XE 33.7.1.6-patch1-32 | live | 3 | 2026-12-06 | 1.0.18 | current |
+| Switch Engine | Auditor | 4220-12P-4X 33.7.1.6-patch1-32 | live | 1 | 2026-12-06 | 1.0.18 | current |
+| Switch Engine | Auditor | 5320-48T-8XE 33.7.1.6-patch1-32 | live | 1 | 2026-12-06 | 1.0.18 | current |
+| Switch Engine | Admin | 4220-12P-4X 33.7.1.6-patch1-32 | live | 1 | 2026-12-06 | 1.0.18 | current |
+| Switch Engine | Admin | 5320-48T-8XE 33.7.1.6-patch1-32 | live | 2 | 2026-12-05 to 2026-12-06 | 1.0.18 | current |
+| Cisco IOS / IOS XE | Helper | IOSv 15.9(3)M12 | live | 21 | 2026-11-08 to 2026-12-07 | 1.0.7, 1.0.8, 1.0.14, 1.0.18 | current |
+| Cisco IOS / IOS XE | Helper | IOSvL2 15.2(20200924:215240) | live | 24 | 2026-11-08 to 2026-12-07 | 1.0.7, 1.0.8, 1.0.14, 1.0.18 | current |
+| Cisco IOS / IOS XE | Helper | IOL XE 17.18.2 | live | 20 | 2026-11-08 to 2026-12-07 | 1.0.7, 1.0.8, 1.0.14, 1.0.18 | current |
+| Cisco IOS / IOS XE | Helper | IOL-L2 XE 17.18.2 | live | 18 | 2026-11-19 to 2026-12-07 | 1.0.12, 1.0.14, 1.0.18 | current |
+| Cisco IOS / IOS XE | Auditor | IOSv 15.9(3)M12 | live | 2 | 2026-11-25 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| Cisco IOS / IOS XE | Auditor | IOSvL2 15.2(20200924:215240) | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Cisco IOS / IOS XE | Auditor | IOL XE 17.18.2 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Cisco IOS / IOS XE | Auditor | IOL-L2 XE 17.18.2 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Cisco IOS / IOS XE | Admin | IOSv 15.9(3)M12 | live | 3 | 2026-11-16 to 2026-12-07 | 1.0.10, 1.0.18 | current |
+| Cisco IOS / IOS XE | Admin | IOSvL2 15.2(20200924:215240) | live | 4 | 2026-11-16 to 2026-12-07 | 1.0.10, 1.0.14, 1.0.18 | current |
+| Cisco IOS / IOS XE | Admin | IOL XE 17.18.2 | live | 3 | 2026-11-16 to 2026-12-07 | 1.0.10, 1.0.18 | current |
+| Cisco IOS / IOS XE | Admin | IOL-L2 XE 17.18.2 | live | 4 | 2026-11-16 to 2026-12-07 | 1.0.10, 1.0.14, 1.0.18 | current |
+| Cisco NX-OS | Helper | Nexus 9000v (N9K-C9300v) 9.3(12) | live | 24 | 2026-11-08 to 2026-12-07 | 1.0.7, 1.0.8, 1.0.14, 1.0.18 | current |
+| Cisco NX-OS | Auditor | Nexus 9000v (N9K-C9300v) 9.3(12) | live | 2 | 2026-11-25 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| Cisco NX-OS | Admin | Nexus 9000v (N9K-C9300v) 9.3(12) | live | 2 | 2026-11-27 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| Arista EOS | Helper | cEOSLab 4.36.1F | live | 24 | 2026-11-08 to 2026-12-07 | 1.0.7, 1.0.8, 1.0.14, 1.0.18 | current |
+| Arista EOS | Auditor | cEOSLab 4.36.1F | live | 2 | 2026-11-25 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| Arista EOS | Admin | cEOSLab 4.36.1F | live | 2 | 2026-11-27 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| Juniper Junos | Helper | vJunos-switch 26.2R1.7 | live | 27 | 2026-11-08 to 2026-12-07 | 1.0.7, 1.0.8, 1.0.14, 1.0.18 | current |
+| Juniper Junos | Auditor | vJunos-switch 26.2R1.7 | live | 2 | 2026-11-25 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| Juniper Junos | Admin | vJunos-switch 26.2R1.7 | live | 4 | 2026-11-27 to 2026-12-07 | 1.0.14, 1.0.16, 1.0.18 | current |
+| Ruckus Unleashed | Helper | R610 200.15.6.212.27 | live | 7 | 2026-11-27 to 2026-12-07 | 1.0.14, 1.0.18 | current |
+| Ruckus Unleashed | Auditor | R610 200.15.6.212.27 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Ruckus Unleashed | Admin | R610 200.15.6.212.27 | live | 3 | 2026-11-20 to 2026-12-07 | 1.0.12, 1.0.18 | current |
+| Ruckus ZoneFlex standalone | Helper | ZoneFlex 7055 Solo 104.0.0.0.1347 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Ruckus ZoneFlex standalone | Auditor | ZoneFlex 7055 Solo 104.0.0.0.1347 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Ruckus ZoneFlex standalone | Admin | ZoneFlex 7055 Solo 104.0.0.0.1347 | live | 3 | 2026-12-04 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Helper | Ubuntu 24.04.5 | live | 7 | 2026-11-13 to 2026-12-07 | 1.0.8, 1.0.18 | current |
+| Linux | Helper | Ubuntu 26.04.1 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Linux | Helper | Debian 13.7 | live | 7 | 2026-11-13 to 2026-12-07 | 1.0.8, 1.0.17, 1.0.18 | current |
+| Linux | Helper | Proxmox VE on Debian 13.7 | replay | 5 | 2026-11-13 | 1.0.8 | historical |
+| Linux | Helper | Proxmox VE 9.3.1 on Debian 13.8 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Linux | Auditor | Ubuntu 24.04.5 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Auditor | Ubuntu 26.04.1 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Auditor | Debian 13.7 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Auditor | Proxmox VE on Debian 13.7 | none | 0 | – | – | historical |
+| Linux | Auditor | Proxmox VE 9.3.1 on Debian 13.8 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Admin | Ubuntu 24.04.5 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Linux | Admin | Ubuntu 26.04.1 | live | 11 | 2026-12-04 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Admin | Debian 13.7 | live | 7 | 2026-12-04 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Admin | Proxmox VE on Debian 13.7 | none | 0 | – | – | historical |
+| Linux | Admin | Proxmox VE 9.3.1 on Debian 13.8 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Fabric Engine (VOSS) | Helper | Virtual 9.3.1.0 | live | 5 | 2026-12-03 to 2026-12-07 | 1.0.16, 1.0.18 | current |
+| Fabric Engine (VOSS) | Helper | 5320-48T-8XE 9.3.3.0 | live | 4 | 2026-12-07 | 1.0.18 | current |
+| Fabric Engine (VOSS) | Helper | 4220-12P-4X 9.3.3.0 | live | 5 | 2026-12-07 | 1.0.18 | current |
+| Fabric Engine (VOSS) | Auditor | Virtual 9.3.1.0 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.16, 1.0.18 | current |
+| Fabric Engine (VOSS) | Auditor | 5320-48T-8XE 9.3.3.0 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Fabric Engine (VOSS) | Auditor | 4220-12P-4X 9.3.3.0 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Fabric Engine (VOSS) | Admin | Virtual 9.3.1.0 | live | 20 | 2026-12-02 to 2026-12-07 | 1.0.16, 1.0.18 | current |
+| Fabric Engine (VOSS) | Admin | 5320-48T-8XE 9.3.3.0 | live | 3 | 2026-12-07 | 1.0.18 | current |
+| Fabric Engine (VOSS) | Admin | 4220-12P-4X 9.3.3.0 | live | 3 | 2026-12-07 | 1.0.18 | current |
 
 ## Helper qualification
 
@@ -159,9 +193,12 @@ Generated from the evidence overview. Rows of earlier releases are historical ev
 
 | Status | Release | Date | Host OS | Architecture | Docker | Evidence | Scope and limits |
 |---|---|---|---|---|---|---|---|
-| previous release | 1.0.16 | 2026-12-03 (changelog date) | Debian 13 | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-blind-install-debian-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
-| previous release | 1.0.16 | 2026-12-03 (changelog date) | Debian 13 | arm64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-blind-install-debian-arm64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
-| previous release | 1.0.16 | 2026-12-03 (changelog date) | Fedora 44 Server | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-blind-install-fedora-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| previous release | 1.0.17 | 2026-12-05 (changelog date) | Debian 13 | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-blind-install-debian-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| previous release | 1.0.17 | 2026-12-05 (changelog date) | Debian 13 | arm64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-blind-install-debian-arm64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| previous release | 1.0.17 | 2026-12-05 (changelog date) | Fedora 44 Server | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-blind-install-fedora-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| historical | 1.0.16 | 2026-12-03 (changelog date) | Debian 13 | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-blind-install-debian-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| historical | 1.0.16 | 2026-12-03 (changelog date) | Debian 13 | arm64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-blind-install-debian-arm64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| historical | 1.0.16 | 2026-12-03 (changelog date) | Fedora 44 Server | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-blind-install-fedora-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
 | historical | 1.0.15 | 2026-12-01 | Debian 13 | amd64 | rootful | blind installation, release candidate files, test signature | Docker Engine 29.10.1, Compose 5.8.1; PASS 8/8. Signature verified with the TEST key |
 | historical | 1.0.15 | 2026-12-01 | Fedora 44 Server | amd64 | rootful | blind installation, release candidate files, test signature | SELinux enforcing, SELinux support in the Docker daemon; Docker Engine 29.10.1, Compose 5.8.1; PASS 8/8. Signature verified with the TEST key |
 | historical | 1.0.15 | 2026-12-01 | Debian 13 | arm64 | rootful | blind installation, release candidate files, test signature | Docker Engine 29.10.1, Compose 5.8.1; PASS 8/8. Signature verified with the TEST key |
@@ -192,8 +229,10 @@ Generated from the evidence overview. Rows of earlier releases are historical ev
 
 | Status | Release | Date | Client | Version | Client host | Architecture | Evidence | Result |
 |---|---|---|---|---|---|---|---|---|
-| previous release | 1.0.16 | 2026-12-03 | Codex CLI | 0.173.0 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-codex-cli-e2e.json) | PASS 99/99 |
-| previous release | 1.0.16 | 2026-12-03 | Claude Code | 2.1.336 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-claude-code-e2e.json) | PASS 99/99 |
+| previous release | 1.0.17 | 2026-12-05 | Codex CLI | 0.174.0 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-codex-cli-e2e.json) | PASS 99/99 |
+| previous release | 1.0.17 | 2026-12-05 | Claude Code | 2.1.337 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-claude-code-e2e.json) | PASS 99/99 |
+| historical | 1.0.16 | 2026-12-03 | Codex CLI | 0.173.0 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-codex-cli-e2e.json) | PASS 99/99 |
+| historical | 1.0.16 | 2026-12-03 | Claude Code | 2.1.336 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-claude-code-e2e.json) | PASS 99/99 |
 | historical | 1.0.15 | 2026-12-01 | Codex CLI | 0.172.0 | Linux (Debian 13) | amd64 | release candidate image (acceptance report) | PASS 99/99 |
 | historical | 1.0.15 | 2026-12-01 | Claude Code | 2.1.333 | Linux (Debian 13) | amd64 | release candidate image (acceptance report) | PASS 99/99 |
 | historical | 1.0.14 | 2026-11-29 | Codex CLI | 0.172.0 | Linux (Debian 13 VM) | amd64 | release candidate image (acceptance report) | PASS 99/99 |
@@ -215,7 +254,7 @@ The following profiles carry `measured: false`: unless an entry names a live res
 - Arista EOS: `inline-power`, `poe-port`, `snmp-host`, `storm-control`. PoE and DHCP snooping packet enforcement require a physical switch.
 - Arista EOS: `account-ssh-key`, `boot-image`, `config-restore`, `local-account`, `management-aaa`, `management-role` and `snmpv3-user`. Automated tests cover identity and SNMPv3 changes and restore. Native cEOSLab captures cover login fallback, SNMPv3 user listings, boot settings and configuration-session formats. Boot image selection and reload have automated tests. Physical switch verification is pending. See [EOS identity and SNMPv3](admin-configuration.md#eos-identity-and-snmpv3-credentials) and [EOS maintenance](admin-configuration.md#eos-restore-boot-image-and-model-qualification).
 - FortiOS: `wireless-controller vap`, `wireless-controller wtp`, `wireless-controller wtp-profile`. The [FortiAP results](#fortios) describe replay of VAP removal on one manual radio and profile assignment of a disconnected AP, including both undos, from FortiOS 8.0.2 captures.
-- FortiADC: `load-balance pool`, `load-balance virtual-server/rollout`, `log setting global_remote`, `router static`, `system dns`, `system health-check`, `system interface`, `system snmp user`, `system snmp user/lifecycle`, `system time ntp`. Live Admin writes with independent readback and their return on a standalone FortiADC-KVM 7.6.7 build0676 are recorded in the release evidence; physical FortiADC has no live Admin verification.
+- FortiADC: `load-balance pool`, `load-balance virtual-server/rollout`, `log setting global_remote`, `router static`, `system dns`, `system interface`, `system snmp user`, `system snmp user/lifecycle`, `system time ntp`. Live Admin writes with independent readback and their return on a standalone FortiADC-KVM 7.6.7 build0676 are recorded in the release evidence; physical FortiADC has no live Admin verification.
 - Cisco IOS and IOS XE: `acl-network-object`, `acl-service-object`, `bfd-ospf`, `bfd-timers`, `bgp-neighbor`, `cisco-boot`, `eigrp-interface`, `hsrp`, `igmp-snooping`, `inline-power`, `ip-sla`, `ip-sla-track`, `ipsec-tunnel`, `ipsec-tunnel-route`, `l2-guard`, `l2-trust`, `l2-vlan-security`, `link-profile`, `local-account`, `management-ssh`, `management-vty`, `nat-interface`, `nat-pat`, `ospf-interface`, `poe-cycle`, `policy-route-interface`, `port-authentication`, `port-discovery`, `qos-interface`, `qos-policy`, `routed-link-profile`, `snmpv3-host`, `snmpv3-user`, `span-session`, `static-arp`, `static-mac`, `stp-vlan-priority`, `tracked-static-route`, `vrf-interface`, `vrrp`.
 - Cisco IOS (IOSv and IOSvL2): `snmpv3-group`, `bgp-network`, `eigrp-process`, `interface-track`, `ip-prefix-list`, `ospf-process`, `route-map`, `vrf`.
 - Cisco IOS (IOSv and IOSvL2): `port-bounce`. The profile stays `measured: false`, but the [live acceptance of 1.0.14](#live-acceptance-of-admin-in-netops-1014) confirmed a bounce of an unused access port on IOSvL2 15.2(20200924:215240); IOSv has no switchports.
@@ -308,7 +347,7 @@ Up to NetOps 1.0.13 the `rollback_evidence` text of an Admin profile, which the 
 - `elrp`: Live write and return on ExtremeXOS 33.6.1.14 / 33.7.1.6 (2026-11-19): The ELRP session, port link settings, LAG or STP configuration was changed, read back and undone.
 - `inline-power`: Live write and return on ExtremeXOS 33.7.1.6 (2026-11-14 / 2026-11-19): The physical switch accepted permanent PoE disable and its undo; the cycle restored the starting state. Measured on X435-8P-4S and X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11: 'disable inline-power ports N' adds that line in module poe and 'enable inline-power ports N' removes it (configuration equal to before); the port state reads searching for about 1 s after disable, then disabled, and searching again 3-4 s after enable; a port without PoE answers 'Error: Port N is not inline-power capable'. reset inline-power ports N is not used: it is silent (empty output, rc 0) on a port without PoE and its off time varied from 3 s to 40 s. Not measured: the delivering state with a real powered device and the time until such a device is powered again; the operation then waits for it with at most 60 s of pauses between reads of the check account and reports the observed state; the time of each read comes on top of the pauses (with 31 reads budgeted at 2 s each about 122 s), so 60 s is not an upper bound of the wait.
 - `inline-power-port`: Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02): PoE priority high and operator limit 25000 mW on the port of a powered switch were applied, read back from show inline-power configuration and undone; the device kept delivering power.
-- `iproute`: Live write and return on ExtremeXOS 33.6.1.14 (2026-11-17–18): The static route was created or changed and the configuration restored by undo. 1.0.12 switch ip routing (X12), measured on EXOS-VM 33.6.1.14 in the virtual topology. Lines: 'configure iproute add|delete &lt;net&gt;/&lt;len&gt;|default &lt;gateway&gt; [vr &lt;VR&gt;]'; show configuration prints IPv4 as 'configure iproute add A M GW', IPv6 as 'P/L GW', the default route as 'default GW' (IPv4 and IPv6, measured in verification) and omits vr VR-Default. A user VR was not measured live (the lab has none).
+- `iproute`: Live write and return on ExtremeXOS 33.6.1.14 (2026-11-17–18): The static route was created or changed and the configuration restored by undo. 1.0.12 switch ip routing (X12), measured on EXOS-VM 33.6.1.14 in the virtual topology. Lines: 'configure iproute add|delete &lt;net&gt;/&lt;len&gt;|default &lt;gateway&gt; [vr &lt;VR&gt;]'; show configuration prints IPv4 as 'configure iproute add A M GW', IPv6 as 'P/L GW', the default route as 'default GW' (IPv4 and IPv6, measured in verification) and omits vr VR-Default. A user VR was not measured live (the lab has none). In the 1.0.18 live tests (2026-12-06) on X440-G2 with ExtremeXOS 33.7.1.6-patch1-11, IPv4 routes were created, changed (a new gateway) and deleted and an IPv6 route was created and deleted, each read back with show iproute [ipv6] and returned by undo (apply and undo).
 - `jumbo-frame-size`: Measured on ExtremeXOS VM 33.6.1.14 with no jumbo-enabled port: Admin set the switch-wide frame size to 9000 (the switch saves configure jumbo-frame-size size 9000), the check account read the size from the Jumbo Size column of show ports information (it may not read show configuration), and undo returned the default 9216 and the original running configuration SHA-256. A size change with jumbo-enabled ports is covered by automated tests only; the frame size applies to the entire switch and the scope checks include every configured jumbo port.
 - `lldp-voice`: Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02): the LLDP-MED voice policy (VLAN tagged on the port, DSCP 46) was advertised on the port of a powered switch, read back from show lldp ports detailed and undone; a change without endpoint_impact was refused.
 - `mirror`: Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02): a mirror from a port with an access point to a monitor port without VLAN membership was created, read back from show mirror and deleted by undo; a monitor port that is a VLAN member was refused.
@@ -331,7 +370,7 @@ Up to NetOps 1.0.13 the `rollback_evidence` text of an Admin profile, which the 
 - `snmpv3-group`: Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02): a group with its access row and MIB view was created for a USM user, read back from show snmpv3 group, access and mib-view and undone; a default group name was refused.
 - `snmpv3-target`: Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02): a trap target (target-params and target-addr with tag defaultNotify) was created, read back from show snmpv3 target-addr and target-params and undone.
 - `snmpv3-user`: Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02): a USM user with SHA and AES-128 passwords from vault entries was created, read back from show snmpv3 user and removed by undo; a direct delete was refused.
-- `sntp-server`: Measured on ExtremeXOS VM 33.6.1.14.
+- `sntp-server`: Measured on ExtremeXOS VM 33.6.1.14, and in the 1.0.18 live tests (2026-12-05 and 2026-12-06) on 5320-48T-8XE with Switch Engine 33.7.1.6-patch1-32 and on X440-G2 with ExtremeXOS 33.7.1.6-patch1-11 (apply and undo).
 - `stpd`: Live write and return on ExtremeXOS 33.6.1.14 / 33.7.1.6 (2026-11-19): The ELRP session, port link settings, LAG or STP configuration was changed, read back and undone.
 - `stpd-port`: Live write and return on ExtremeXOS 33.6.1.14 / 33.7.1.6 (2026-11-19): The ELRP session, port link settings, LAG or STP configuration was changed, read back and undone.
 - `syslog-target`: Live write and return on ExtremeXOS 33.6.1.14 / 33.7.1.6 (2026-11): The resolver, NTP server or syslog target was changed, verified and undone.
@@ -342,7 +381,7 @@ Up to NetOps 1.0.13 the `rollback_evidence` text of an Admin profile, which the 
 - `vlan-membership`: Live write and return on ExtremeXOS 33.7.1.6 / 33.6.1.14 (2026-11-19): VLAN and port membership changes were observed, then undone. Tagged VLAN membership operations require the profile-specific read-back and rollback evidence for the exact firmware and privilege role. Treat missing or ambiguous clock or configuration-state evidence as unknown and keep write operations blocked. 1.0.16: measured on X440-G2-12p-10G4 with 33.7.1.6-patch1-11 (2026-12-02): a tagged-only trunk on a port and on a LAG master (returned by a following change after the policy switch), and a tagged addition and a native change on the LAG master with undo; every member port reported the VLANs of the master.
 - `vlan-tag`: Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02): the tag of a test VLAN with tagged member ports was changed in place with endpoint_impact, read back from show vlan and undone; the member ports stayed unchanged.
 - `vr-vlan`: Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02): a tagged VLAN was created in a local-only VR, read back from show vlan and deleted by undo.
-- `vrrp`: 1.0.12 switch ip routing (X39), measured on EXOS-VM 33.6.1.14 in the virtual topology. An instance without a virtual address (create vrrp vlan V vrid N alone, measured) is read with its priority and state; its priority is changed and it is deleted or recreated without an address, but it is not enabled (the switch refuses: 'VR must have at least 1 virtual IP address!') and a first address is not added to it (its return is not measured).
+- `vrrp`: 1.0.12 switch ip routing (X39), measured on EXOS-VM 33.6.1.14 in the virtual topology. An instance without a virtual address (create vrrp vlan V vrid N alone, measured) is read with its priority and state; its priority is changed and it is deleted or recreated without an address, but it is not enabled (the switch refuses: 'VR must have at least 1 virtual IP address!') and a first address is not added to it (its return is not measured). In the 1.0.18 live tests (2026-12-06) on X440-G2 with ExtremeXOS 33.7.1.6-patch1-11, an instance with a virtual address was created disabled, its priority changed and enabled, and it was deleted, each read back with show vrrp and returned by undo (apply and undo).
 
 ExtremeXOS maintenance commands have automated coverage for restore preview, file selection and readback, both restart paths, their preflight refusals and download preview. Native readbacks from X440-G2-12p-10G4 running ExtremeXOS 33.7.1.6-patch1-11 (2026-12-02) cover boot state, both images and configuration comparison. A native reboot capture records the confirmation and subsequent SSH disconnect. See [ExtremeXOS maintenance](admin-configuration.md#extremexos-maintenance).
 
@@ -706,6 +745,8 @@ Live verification of NetOps 1.0.16 on 2026-12-01: development builds exercised H
 
 Live verification of NetOps 1.0.17 on 2026-12-04: development builds, not a release candidate, were measured on 2026-12-03 and 2026-12-04. They exercised the eight Helper reads, the Auditor rules and scoped Admin changes with undo on a Ruckus ZoneFlex 7055 with Solo 104.0.0.0.1347; the Auditor rules on a Ruckus R610 with Unleashed 200.15.6.212.27 and on Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7 and Proxmox VE on Debian 13.8; and Linux Admin changes with undo on Ubuntu 26.04.1 (IPv4 address, VLAN, static route, NTP server, syslog destination, local user creation, SSH key and firewall rule) and on Debian 13.7 (IPv4 address, VLAN and static route). These results do not replace the release acceptance of 1.0.17. [Role evidence by build](#role-evidence-by-build)
 
+Live verification of NetOps 1.0.18 on 2026-12-07: development builds of the 1.0.18 source, not a release candidate, were measured from 2026-12-05 to 2026-12-07. They exercised Helper, Auditor and Admin on every current build of the [platform table](#roles-by-platform): FortiGate 60F with FortiOS 7.6.9 build3752 and FortiGate 80F with FortiOS 8.0.3 build0253; 108E with FortiSwitch 7.4.9 build0946 and 224E-POE with FortiSwitch 8.0.2 build0107, managed through FortiLink; FortiADC-KVM 7.6.7 build0676; EXOS-VM 33.6.1.14 and X435/X440-G2 with ExtremeXOS 33.7.1.6-patch1-11; 4220-12P-4X and 5320-48T-8XE with Switch Engine 33.7.1.6-patch1-32; IOSv 15.9(3)M12, IOSvL2 15.2(20200924:215240), IOL XE 17.18.2 and IOL-L2 XE 17.18.2; Nexus 9000v (N9K-C9300v) 9.3(12); cEOSLab 4.36.1F; vJunos-switch 26.2R1.7; R610 with Unleashed 200.15.6.212.27 and ZoneFlex 7055 Solo 104.0.0.0.1347; Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7 and Proxmox VE 9.3.1 on Debian 13.8; and Fabric Engine Virtual 9.3.1.0 and physical 5320-48T-8XE and 4220-12P-4X with 9.3.3.0. The scope and limits of each result are in the role evidence and the 1.0.18 sections below. These results do not replace the release acceptance of 1.0.18. [Role evidence by build](#role-evidence-by-build)
+
 **✓** the command's output was captured live from that OS with a read-only account unless the note states another role, and the tests parse that output · **docs** the output layout comes from the vendor documentation only, because the measured device had nothing to show (feature not configured, empty table, or command missing on the virtual image) · **unit** shared-parser or synthetic test coverage · **–** not provided. Unless a cell or its lettered note names a later date, live captures used development builds of the 1.0.7 source on 2026-11-08 and 2026-11-09, and the Linux row comes from the 1.0.8 checks described below the table; virtual images do not establish hardware behavior (PoE, optics, stacking, forwarding), and no hardware Cisco, Arista or Juniper device was tested. A check mark records a dated capture or live acceptance result, not the current lab configuration; the endpoint column has the narrower scope in note ⁵. **replay** means offline replay of live captures; **transit** means a transit hop in a completed live endpoint search; **ARP** means captured IPv4 router/firewall input, without an end-to-end endpoint result. Measurement quality limits are in note ⁷.
 
 Normalized tables (`switch_read`) and endpoint location:
@@ -813,7 +854,7 @@ IOS / IOS XE IPv4 route lookups use the authorized whole routing table as a fall
 
 **Admin acceptance by platform.** The live acceptance of Admin in NetOps 1.0.14 confirmed port bounce and PoE cycle on ExtremeXOS, port bounce on IOSvL2, IOL-L2 XE, Nexus 9000v, cEOSLab and vJunos-switch, and port bounce and PoE cycle of managed FortiSwitch ports through FortiOS, with the refusals named in the [acceptance table](#live-acceptance-of-admin-in-netops-1014). Earlier live Admin measurements cover interface changes on IOSv, IOSvL2, IOL XE and IOL-L2 XE (NetOps 1.0.10) and DHCP relay and WLAN changes on Ruckus R610 with Unleashed 200.15.6.212.27 (NetOps 1.0.12).
 
-**Auditor replay of live captures.** Configurations read live on 2026-11-25 from cEOSLab 4.36.1F, IOSv 15.9(3)M12, Nexus 9000v 9.3(12) and vJunos-switch 26.2R1.7 are replayed by the Auditor tests at the SSH boundary. No dated live Auditor collection is recorded for these platforms. Of the Cisco IOS / IOS XE images, only the IOSv capture is replayed this way. The tests also evaluate selected rules on running configurations captured for Admin from IOSvL2, IOL XE and IOL-L2 XE; the overview does not count these as Auditor evidence for those images, so the role table shows no recorded evidence there.
+**Auditor live collection and replay.** NetOps 1.0.18 records live Auditor collections on IOSv, IOSvL2, IOL XE, IOL-L2 XE, cEOSLab, Nexus 9000v and vJunos-switch. The role evidence table identifies the builds and dates. The Auditor tests also replay SSH captures from 2026-11-25 for cEOSLab 4.36.1F, IOSv 15.9(3)M12, Nexus 9000v 9.3(12) and vJunos-switch 26.2R1.7.
 
 **FortiADC CLI evidence.** Standalone FortiADC-KVM 7.6.7 build0676 captures cover source-selected diagnostics, IPv6 neighbors, administrator terminals, an empty traffic-group detail response and refused interface description and scheduler commands.
 
@@ -824,6 +865,30 @@ IOS / IOS XE IPv4 route lookups use the authorized whole routing table as a fall
 **Fortinet and ExtremeXOS operational evidence.** The FortiOS captures establish the scope of CLI and REST reads and a confirmed managed-switch PoE cycle. ExtremeXOS native maintenance captures and replay cover the boot reads and reboot dialog.
 
 **Ruckus and Linux Helper and Auditor evidence (1.0.17).** ZoneFlex 7055 Solo 104.0.0.0.1347 evidence covers the eight Helper catalogue reads and live Auditor collection with findings and restores. ZoneFlex Admin evidence covers six live families and an integrated undo run. Unleashed 200.15.6.212.27 evidence covers live read-only Auditor collection on an R610. Linux Auditor evidence covers live readings with a development build on Debian 13.7, Ubuntu 26.04.1, Ubuntu 24.04.5 and Proxmox VE on Debian 13.8. The live captures predate the per-interface rp_filter read. Later rule changes have offline coverage. Helper bond recognition replays answers captured live on Debian 13.7. Admin Linux evidence covers live operation on Ubuntu 26.04.1 and Debian 13.7 and offline coverage of the rest. Scope and limits: [Ruckus Auditor](../components/netops-auditor/docs/ruckus.md) · [Linux Auditor](../components/netops-auditor/docs/linux.md#what-is-verified).
+
+**FortiSwitch Auditor replay (1.0.18).** Sessions captured live through the FortiLink controllers are replayed by the Auditor tests for a 108E with FortiSwitchOS 7.4.9 build0946 and two 224E-POE units with 8.0.2 build0107.
+
+**ExtremeXOS and Switch Engine Helper and Auditor (1.0.18).** Live reads of 2026-12-06 cover X435-8P-4S and X440G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 and 5320-48T-8XE and 4220-12P-4X with Switch Engine 33.7.1.6-patch1-32: all 119 `ssh_read` catalogue queries with a read-only account, `config_read` and the counted `config_diff` comparison with an administrator account, and the Auditor SSH collection with an enrolled host key.
+
+**Physical ExtremeXOS and Switch Engine Admin (1.0.18).** On ExtremeXOS 33.7.1.6-patch1-11, the X440-G2 runs covered ACLs, port topology, routing, network services, AAA and dual-stack VLAN changes with apply, independent readback and undo. LAG and unpowered PoE operations were refused, BGP was unavailable under the tested license, and configuration restore was previewed only. On the X435, all changes were restricted to empty port 12. The port-link retest confirmed per-port jumbo with startup-config save and undo, and autonegotiation was refused in preview because no media was present. On Switch Engine 33.7.1.6-patch1-32, the 4220 confirmed RADIUS and TACACS changes and saved a VLAN change after a port bounce. The 5320 confirmed virtual router, VR VLAN and Network Login port changes and an SNTP server update with undo. These runs used the source commits recorded for each test. The tests did not exercise Admin recover.
+
+**FortiOS and managed FortiSwitch live role evidence (1.0.18).** On FortiGate 60F 7.6.9 build3752 and HA FortiGate 80F 8.0.3 build0253, Helper read identity and interfaces, Auditor evaluated 38 rules per build, and Admin created, independently read back and undid an isolated firewall address. The 60F used the CLI safeguard and the 80F used the HA webhook safeguard. On the 108E 7.4.9 build0946, Helper verified FortiLink inventory, port and VLAN data and learned MAC entries. Auditor evaluated 10 rules, with six required port-role rules still unproven. A later one-shot Admin enrollment succeeded through a DHCP management address after an earlier refusal. Port bounce restored the active client link and PoE was outside scope. On two 224E-POE units with 8.0.2 build0107, Helper parsed port VLAN, MAC, LLDP and PoE data, with interface parsing incomplete. Auditor evaluated 17 rules per switch with complete coverage for the supplied intent. Admin verified administrative state down and back up on disconnected ports, and PoE cycle restored power and access-point connectivity. Independent readback verified restoration. One-shot actions have no undo. Interrupted recovery remains unverified for these runs.
+
+**FortiADC live role evidence (1.0.18).** On FortiADC-KVM 7.6.7 build0676, Helper read system status and the configured load-balancing pool. Runtime SLB statistics required greater access. Auditor evaluated six rules with three unevaluated and incomplete administrator, certificate and factory-origin visibility. Admin independently verified creation and undo of a TCP health check without attaching it to a load-balancing service. Interrupted recovery remains unverified.
+
+**Cisco IOS and IOS XE live role evidence (1.0.18).** Helper verified interfaces on all four images, plus IP interfaces on the routers and VLANs on the switch images. Auditor collection was complete on IOSv, IOSvL2 and IOL-L2 XE for the tested configuration. On IOL XE a required SNMPv3 mapping remained unproven. Admin verified temporary interface descriptions on IOSv and IOL XE and an empty VLAN on IOL-L2 XE, including independent readback, undo and interrupted recovery. A later IOSvL2 run completed enrollment and verified preview, apply, independent readback and undo of an empty VLAN. A separate create interrupted after transaction start returned reverted with the baseline present. Doctor verified the privilege-1 check account on all four images.
+
+**Cisco NX-OS, Arista EOS and ExtremeXOS virtual live role evidence (1.0.18).** On Nexus 9000v 9.3(12), cEOSLab 4.36.1F-48405728.4361F and EXOS-VM 33.6.1.14, Helper read interfaces and VLANs, with access-port tagged VLAN data missing on cEOSLab. Auditor collection was complete on each tested configuration. Admin verified independent readback, undo and interrupted recovery of an empty VLAN on all three. The latest Nexus 9000v test used the network-operator check role.
+
+**Junos and Fabric Engine virtual live role evidence (1.0.18).** Helper read identity, interfaces and VLANs. On vJunos-switch 26.2R1.7, Auditor evaluated 8 of 19 rules and Admin verified an empty-VLAN create, independent readback, undo and interrupted recovery. On Fabric Engine 9.3.1.0, Auditor evaluated 8 of 24 rules with required I-SID and SNMP visibility unproven. Admin verified an empty-VLAN create and undo with independent readback and matching running and startup baselines. Interrupted recovery remains unverified on Fabric Engine.
+
+**Fabric Engine hardware live role evidence (1.0.18).** On a physical 5320-48T-8XE with Fabric Engine 9.3.3.0 (release 9.3.3.0.GA), Helper ran all 97 catalogue queries (99 reads) and 29 table reads with a read-only and an admin-bounded target. Auditor proved classic security mode for a read-only account and evaluated 7 of 24 rules. Admin measured the reset safeguard, then created, saved, undid and saved an isolated VLAN with independent readback; the running configuration hash returned to its starting value.
+
+**Fabric Engine 4220 hardware live role evidence (1.0.18).** On a physical 4220-12P-4X with Fabric Engine 9.3.3.0 (release 9.3.3.0.GA, with a backup release of another version on the switch), Helper ran all 97 catalogue queries (99 reads) and 29 table reads with a read-only and an admin-bounded target, including the PoE status of its twelve PoE ports. Auditor proved classic security mode for a read-only account and evaluated 7 of 24 rules. Admin measured the reset safeguard, then created, saved, undid and saved an isolated VLAN with independent readback; the running configuration hash returned to its starting value.
+
+**Linux live role evidence (1.0.18).** Helper checked raw link and IPv4 route output against native reads on Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7 and Proxmox VE 9.3.1 on Debian 13.8. Auditor evaluated 21 to 24 rules per host. Admin verified apply, independent readback and undo for systemd-timesyncd on Ubuntu 24.04.5, rsyslog on Ubuntu 26.04.1 and a temporary systemd-networkd address on Debian 13.7. Interrupted recovery remains unverified for these runs. On Proxmox VE 9.3.1, a later Admin run verified ifupdown2 address preview, apply, independent readback and undo. Recovery reported an empty settled list. Debian 13.7 on Proxmox VE retains its historical evidence.
+
+**Ruckus wireless live role evidence (1.0.18).** On ZoneFlex 7055 Solo 104.0.0.0.1347 and Unleashed R610 200.15.6.212.27, Helper completed eight and six catalogue reads respectively and Auditor evaluated eight rules per build. Admin verified a change to the SSID of a disabled ZoneFlex WLAN, and creation of a new disabled WPA2 WLAN on Unleashed, with independent readback, undo and interrupted recovery on both. Active WLANs were outside scope.
 
 **Operational qualifications**
 
@@ -1044,9 +1109,34 @@ return after the reset timer expired or after a hypervisor reload. The switch be
 loaded the unchanged startup configuration, so the test did not establish
 that the timer reset completed. Automated Admin tests cover VLAN rename and
 the other profile operations with live dispatch closed. SMLT forwarding and
-failover with member ports and a dual-homed client, physical Fabric Engine
-9.3.3.0 and automatic rollback of configuration changes after timer expiry
-remain unverified.
+failover with member ports and a dual-homed client, physical models other
+than the 5320-48T-8XE and the 4220-12P-4X and automatic rollback of configuration changes after
+timer expiry remain unverified.
+
+A physical 5320-48T-8XE with Fabric Engine 9.3.3.0 (release `9.3.3.0.GA`,
+printed without an image name) was verified live in NetOps 1.0.18 for all
+three roles. Helper ran the whole catalogue through a read-only target and
+an `admin-bounded` catalogue target for the privileged reads and snapshots.
+Auditor collected with a `ro` account and proved classic security mode from
+the verbose running configuration. `show ntp` and `show virtual-ist` are not
+available to that account or on that model, and SNMP and I-SID visibility
+stayed unproven for `ro`. Admin measured the reset question, countdown and
+cancellation, then created, saved, undid and saved an isolated VLAN with
+independent readback; the running configuration hash returned to its
+starting value. VRF-scoped reads used the management VRF `MgmtRouter`, which
+`show ip vrf` on this switch does not list; it had one IP interface and no
+routing protocol instances.
+
+A physical 4220-12P-4X with Fabric Engine 9.3.3.0 (release `9.3.3.0.GA`, with
+the newer release it was converted with kept as backup release) was verified live in NetOps
+1.0.18 for all three roles in the same way, with the same Auditor result
+(7 of 24 rules evaluated). Helper read the PoE status of its twelve PoE ports
+(`show poe-port-status` names the management port and the uplinks
+1/13-1/16 with `Port … does not support DTE power`) and a BGP summary without
+BGP configured (`rcIpBgpConfederationGrp not found!`); both were left
+incomplete or unparsed before the parser fix of this release. Its running
+configuration printed `no autotopology` and `untagged-frames-discard` on a
+tagged port, which the configuration grammar now recognizes.
 
 Client forwarding and restart-based recovery for paired vIST and SMLT still require hardware verification.
 

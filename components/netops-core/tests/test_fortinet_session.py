@@ -288,6 +288,56 @@ def test_large_output_and_a_long_line_stream_in_bounded_chunks(fake_ssh):
     assert events() == ["ssh"]
 
 
+FSW_STATUS = COMPONENTS / ("netops-auditor/tests/fixtures/fortiswitch/fg80f-ha-8.0.3/good/ro/"
+                           "050-diagnose_switch_controller_switch_info_status_serial3.txt")
+
+
+def _relayed_status():
+    """The FortiOS 8.0.3 answer whose FortiSwitch pager relay (`--More-- \\r<blanks>\\r`) is captured."""
+    data = FSW_STATUS.read_bytes()
+    echo, _, rest = data.partition(b"\r\r\n")
+    prompt = rest[rest.rindex(b"\n") + 1:]
+    return echo, rest[:-len(prompt)], prompt
+
+
+@pytest.mark.parametrize("cut", [b"--More-- ", b"--More-- \r", b"--More-- \r    ", b"--Mo"])
+def test_relayed_switch_pager_split_across_reads_is_never_answered(fake_ssh, cut):
+    # The erase of the relay arrives in a later read, after more than the quiet interval; the
+    # marker at the end of the bytes read so far is undecided and is not answered with a space.
+    echo, body, prompt = _relayed_status()
+    command = echo.replace(b" \x08", b"")
+    split = body.index(b"--More-- ") + len(cut)
+    events = fake_ssh(prompt, [(command, [body[:split], 0.4, body[split:], prompt])], echoes={command: echo})
+    with session.fortinet_session(_device(), key_credential()) as shell:
+        answer = shell.run(command.decode(), keep_refusal=True, relayed_pager=True, max_pages=0)
+    assert answer.rc == 0 and answer.prompt == prompt
+    assert answer.stdout == body.replace(b"\r\n", b"\n")
+    assert b"--More-- \r         \rSerial-Number: S000SSSS00000003\n" in answer.stdout
+    # A stray space would have reached the device ahead of the prompt probe.
+    assert events() == ["ssh"]
+
+
+def test_relayed_pager_mode_proves_a_prompt_only_at_the_idle_limit(fake_ssh):
+    prompt = b"FortiGate-60F $ "
+    events = fake_ssh(prompt, [(b"show", [b"config system interface\r\n--More-- "])])
+    with session.fortinet_session(_device(), key_credential()) as shell:
+        with pytest.raises(session.SessionError) as error:
+            shell.run("show", relayed_pager=True, max_pages=128, idle_timeout_seconds=0.5)
+    assert error.value.code == "page_limit"
+    assert events() == ["ssh"]
+
+
+def test_kept_refusal_text_reaches_the_caller(fake_ssh):
+    prompt = b"FortiGate-60F $ "
+    events = fake_ssh(prompt, [(b"diagnose switch-controller switch-info status S000SSSS00000002",
+                                [b"Unknown action 0\r\n\r\n", prompt])])
+    with session.fortinet_session(_device(), key_credential()) as shell:
+        answer = shell.run("diagnose switch-controller switch-info status S000SSSS00000002", keep_refusal=True)
+    assert answer.rc == 1 and answer.refusal == "device_cli_error"
+    assert answer.stdout == b"Unknown action 0\n\n" and answer.prompt == prompt
+    assert events() == ["ssh"]
+
+
 @pytest.mark.parametrize(("actions", "options", "code"), [
     (["idle"], {"idle_timeout_seconds": 0.22}, "idle_timeout"),
     (["drip"], {"timeout_seconds": 0.28}, "timeout"),

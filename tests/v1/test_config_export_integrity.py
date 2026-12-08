@@ -114,9 +114,10 @@ class ConfigurationExportIntegrity(unittest.IsolatedAsyncioTestCase):
                         self.assertRegex(joined, rb"(?m)^[+-]? *set password \[REDACTED\]$")
                         self.assertEqual(joined.count(b"\n    set password [REDACTED]\n"), 402)
                         self.assertEqual(joined.count(b"    unset password\n    set x-unmapped-"), 400)
-                        self.assertIn(b"set hostname " + (b"ADC-LAB" if hostname == "ADC-LAB" else
-                                                          b"<REDACTED:credential#" if "password" in hostname
-                                                          else b'"lab [REDACTED]'), joined)
+                        # 1.0.18: the response redaction keeps the label (`token:`) and hides its value.
+                        self.assertRegex(joined, rb"set hostname " + (rb"ADC-LAB" if hostname == "ADC-LAB" else
+                                                                      rb"<REDACTED:credential#" if "password" in hostname
+                                                                      else rb'"lab token: ?\[REDACTED\]'))
                         self.assertEqual(pages[0]["credential_redactions"], 402 + ("password" in hostname))
                         for page in pages[:-1]:
                             self.assertTrue(page["untrusted_device_output"].endswith("\n"))
@@ -137,7 +138,8 @@ class ConfigurationExportIntegrity(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(text, r"(?m)^ *set password \[REDACTED\]$")
         self.assertEqual(text.count("    unset password\n"), export.count("    unset password\n"))
         for line in re.findall(r"    unset password\n.*\n", export):
-            self.assertIn(line, text)
+            # The export holds former marker text as values; they are ordinary (quoted) values now.
+            self.assertIn(re.sub(r" (<UNVERIFIED:[a-z-]+>)\n$", r' "\1"\n', line), text)
         # Limits whose byte cut falls inside each hidden password line, so a page ends right before it.
         limits = {1000, 1777, 4096}
         for start in hidden:
@@ -147,8 +149,10 @@ class ConfigurationExportIntegrity(unittest.IsolatedAsyncioTestCase):
                 joined, pages = await self.pages("config_read", dict(arguments, limit=limit), live(export))
                 self.assertEqual(joined, reference)
         metadata = {name: value for name, value in pages[0].items() if name not in PAGE_FIELDS}
-        self.assertEqual(metadata["visibility_limitations"], ["schema-fields-unverified"])
-        self.assertEqual(metadata["credential_redactions"], 5)
+        # W6: no field is hidden as unverified any more; the visibility of the administrator account is complete.
+        self.assertEqual(metadata["visibility_limitations"], [])
+        self.assertEqual(metadata["unverified_count"], 0)
+        self.assertGreaterEqual(metadata["credential_redactions"], 5)
         with tempfile.TemporaryDirectory() as directory:
             snapshot, meta = Path(directory) / "snapshot.conf", Path(directory) / "meta.json"
             snapshot.write_bytes(reference)

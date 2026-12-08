@@ -1,0 +1,54 @@
+# 5320-48T-8XE, Switch Engine 33.7.1.6-patch1-32 (live test 5320-B, 2026-12-06, session ai-login, evidence
+# manual/04-nlport-manual-inverse.txt): show netlogin port 48 with MAC-based network login on the port (enabled) and
+# right after 'disable netlogin ports 48 mac' (disabled); the port stays the untagged member of its VLAN.
+# Verbatim, the pager prompt removed; anonymised: the test VLAN is named netops-tnl. Sections start with a line '# SW # <state>'.
+# SW # enabled
+Port                          : 48
+Port Restart                  : Disabled
+Allow Egress                  : None
+Vlan                          : netops-tnl
+Authentication                : mac-based
+Port State                    : Enabled
+Authentication Mode           : Required (Policy Enabled only)
+Max Supported Users           : 768 (Policy Enabled only)
+Allowed Users                 : 128 (Policy Enabled only)
+Current Users                 : 0 (Policy Enabled only)
+Auth Failure Vlan             : Disabled
+Auth Service-Unavailable Vlan : Disabled
+------------------------------------------------
+        MAC Mode Port Configuration
+------------------------------------------------
+Re-authentication period      : 3600
+Re-authentication             : Off
+Authentication Delay          : 0 seconds (Default)
+------------------------------------------------
+        Netlogin Clients
+------------------------------------------------
+MAC                IP address       Authenticated     Type    ReAuth-Timer   User          
+-----------------------------------------------
+(B) - Client entry Blackholed in FDB
+
+
+Number of Clients Authenticated  : 0
+# SW # disabled
+Port                          : 48
+Port Restart                  : Disabled
+Allow Egress                  : None
+Vlan                          : netops-tnl
+Authentication                : Disabled
+Port State                    : Administratively Disabled
+Authentication Mode           : Required (Policy Enabled only)
+Max Supported Users           : 768 (Policy Enabled only)
+Allowed Users                 : 128 (Policy Enabled only)
+Current Users                 : 0 (Policy Enabled only)
+Auth Failure Vlan             : Disabled
+Auth Service-Unavailable Vlan : Disabled
+------------------------------------------------
+        Netlogin Clients
+------------------------------------------------
+MAC                IP address       Authenticated     Type    ReAuth-Timer   User          
+-----------------------------------------------
+(B) - Client entry Blackholed in FDB
+
+
+Number of Clients Authenticated  : 0

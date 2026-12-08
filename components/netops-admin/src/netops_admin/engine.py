@@ -17,7 +17,7 @@ from netops_admin import (
 from netops_admin import eos_clear, exec_fortios, fortios_ap, fortios_lease, fortios_redact, fortios_scoped_actions, fortios_secrets, fortios_tab_admin, fortios_tab_snmp, fortios_tab_wifi, fortios_tables, nxos_clear, oneshot
 from netops_admin.config import PIN
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
-from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable
+from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable, redaction_changed
 from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, PLATFORM_NAMES, RUNTIME_TABLES, find_profile, firmware_support
 from netops_core import tested
 from netops_admin import fortios_write_scope
@@ -309,6 +309,10 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, undo=False):
                 and value == "0"):
             canonical[name] = value
             continue
+        if (profile.platform, profile.table, name) == ("exos", "port-flood-limit", "qosprofile") and isinstance(value, str):
+            # the switch lists its profiles as QP1-QP8 and saves them as qp1-qp8: either spelling names the profile,
+            # compared in lower case; the command writes the upper-case name (exos_port_controls.render)
+            value = value.lower()
         if (profile.platform, profile.table) == ("iosxe", cisco_snmp_vacm.VIEW) and name in cisco_snmp_vacm.MODES:
             canonical[name] = cisco_snmp_vacm.oid_list(value, undo=undo)
             continue
@@ -405,6 +409,10 @@ def _digest(value) -> str:
 # the prechecks verify against the live `show version` before any write.
 PLAN_DIGEST_SINCE = (1, 0, 10)
 
+
+# the save mode of an ExtremeXOS change, bound when the plan has it (execute.EXOS_SAVE_MODE)
+EXOS_SAVE_MODE = "exos_save_mode"
+EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
 
 # For firmware outside the tested versions, the digest binds the firmware_support status (no message, §54).
 # Plans for tested firmware retain the digest format used in 1.0.10 and 1.0.11.
@@ -542,6 +550,8 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     if "exos_secret" in plan:
         # the vault references, the tags of their values and of the encrypted device values (exos_secrets)
         bound["exos_secret"] = plan["exos_secret"]
+    if EXOS_AAA_REST in plan:
+        bound[EXOS_AAA_REST] = plan[EXOS_AAA_REST]
     if "oneshot" in plan:
         bound.update(oneshot=plan["oneshot"], table=plan["table"], key=plan["key"], op=plan["op"])
     if "acl_attachment_links" in plan:
@@ -580,6 +590,9 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
         bound["port_impact"] = plan["port_impact"]
     if "cycle_action" in plan:
         bound["cycle_action"] = plan["cycle_action"]
+    if EXOS_SAVE_MODE in plan:
+        # whether the confirmed ExtremeXOS change is saved or stays in the running configuration (execute._persist)
+        bound[EXOS_SAVE_MODE] = plan[EXOS_SAVE_MODE]
     if "lab_measurement_pin" in plan:
         bound["lab_measurement_pin"] = plan["lab_measurement_pin"]
     if "secret_operation" in plan:
@@ -595,14 +608,39 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
             if plan["table"] == cisco_snmp_profile.USER:
                 bound["snapshot_sha256"] = plan["snapshot_sha256"]
     if "snapshot_input" in plan:
-        # the hashes of a FortiOS plan are over the public text; the plan binds that form and the hash of
-        # the secret tags, so a secret that changes between preview and apply changes the plan_sha256
-        # a missing secret_digest reads as None here; _read_plan then refuses the incomplete form
-        bound.update(snapshot_input=plan["snapshot_input"], secret_digest=plan.get("secret_digest"))
+        bound["snapshot_input"] = plan["snapshot_input"]
+        if plan["platform"] != "ruckus":
+            # the hashes are over the public text; the plan binds that form and the hash of the secret tags,
+            # so a secret that changes between preview and apply changes the plan_sha256. A missing
+            # secret_digest reads as None here, as before 1.0.18; _read_plan then refuses an incomplete form.
+            # A Ruckus plan carries no secret tags (its marker is the redacted-v2 Unleashed listing).
+            bound["secret_digest"] = plan.get("secret_digest")
     status = (plan.get("firmware_support") or {}).get("status", tested.TESTED)
     if status != tested.TESTED:
         bound["firmware_support"] = status
     return _digest(bound)
+
+
+def _ruckus_wlan_without_security(plan) -> bool:
+    return plan["table"] == ruckus.TABLE and all(
+        ruckus.SECURITY_FIELDS.keys().isdisjoint(side or {}) for side in plan["predicted"].values()
+    )
+
+
+def _ruckus_rest_options(plan) -> dict:
+    if "snapshot_input" in plan:
+        return {}
+    return {"legacy": True, "mask_disabled": _ruckus_wlan_without_security(plan)}
+
+
+def matches_legacy_ruckus_approval(plan, snapshot_text, expected) -> bool:
+    """Recognize a v1 preview hash so it can be refused with the re-preview reason."""
+    if plan.get("platform") != "ruckus" or expected is None or expected == plan["plan_sha256"]:
+        return False
+    snapshot = ruckus.load(snapshot_text, plan["firmware"])
+    legacy = {key: value for key, value in plan.items() if key != "snapshot_input"}
+    legacy["rest_sha256"] = snapshot.rest_digest(plan["table"], plan["key"], legacy=True)
+    return expected == plan_digest(legacy)
 
 
 def _legacy_plan_digest(plan) -> str | None:
@@ -632,7 +670,8 @@ def _fortios_plan_input(raw, vdom):
 def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None = None,
                protected: dict | None = None, enrollment_probe=False, ports=None, undo=False,
                device: str | None = None, undo_plan=None, batch_step=False, manual_policy_uuid=False,
-               batch_volatile=(), trusthost_key=None, live_fortiadc_snmp=False, vdom=None, snmp_notify=None) -> dict:
+               batch_volatile=(), trusthost_key=None, live_fortiadc_snmp=False, vdom=None, snmp_notify=None,
+               exos_sysname=None, exos_model=None) -> dict:
     from netops_admin.schema_request import Transaction
     if isinstance(request, Transaction):
         raise Rejected(["schema transaction planning requires schema-plan with a pinned library and calibration"])
@@ -663,6 +702,12 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         if platform != "exos":
             raise Rejected(["a port list applies only to ExtremeXOS"])
         snapshot.inventory = frozenset(ports)
+    if platform == "exos":
+        # System Type of show switch read by this operation (a platform without MLAG, exos_g44.without_mlag; the
+        # create option of a virtual router, exos_vlan_vr.vr_type)
+        snapshot.model = exos_model
+        if request.table == exos.exos_vlan_vr.VR:
+            snapshot.vr_type = exos.exos_vlan_vr.vr_type(exos_model)
     profile = find_profile(platform, request.table, snapshot.firmware)
     junos_target = platform == "junos" and profile.table in junos_aaa.TARGETS
     if batch_step and platform == "junos" and profile.table in junos_aaa.TABLES:
@@ -698,7 +743,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         # A secret is written only on create; its object is removed only by the undo of that
         # create (secret-remove, secret_object), never by a delete request
         if request.op == "delete" and not undo:
-            raise Rejected(["%s %s holds a secret: it is removed only by the undo of the operation that created it"
+            raise Rejected(["%s %s holds a secret and is removed only by the undo of the operation that "
+                            "created it"
                             % (profile.table, request.key)], reason_codes=["secret_object_delete_refused"])
         rotated = sorted(name for name in _secret_references(profile) if name in (request.changes or {}))
         if request.op == "update" and rotated:
@@ -818,6 +864,12 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     if exos_routing:
         exos.exos_g46.require_module(snapshot, profile.table, key)
     checks.append("key is valid and not protected")
+    if platform == "ruckus" and undo_plan is not None and "snapshot_input" not in undo_plan:
+        # A legacy record must match the listing format that produced its original digest.
+        # A fresh undo plan binds the current listing and the operator's endpoint impact.
+        rest_digest = snapshot.rest_digest(profile.table, key, **_ruckus_rest_options(undo_plan))
+        if rest_digest != undo_plan["rest_sha256"]:
+            raise Rejected(["configuration outside the planned object changed"], reason_codes=["plan_changed"])
     snmp_group = (platform, profile.table) == ("iosxe", cisco_snmp_vacm.GROUP)
     if cisco_snmp_vacm.manages(platform, profile.table) and not undo:
         cisco_snmp_vacm.check_name(profile.table, key, snapshot.lines)
@@ -879,6 +931,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         exos_refs = {profile.attributes[name].writes: changes.pop(name) for name in list(changes)
                      if profile.attributes[name].type == "secret-ref" and changes[name] is not None}
         exos.exos_aaa.check_refs(profile.table, op, exos_refs)
+    if platform == "exos" and profile.table == exos_services.SYSLOG:
+        changes = exos_services.canonical_changes(profile.table, changes)
     exos_dhcp = platform == "exos" and profile.table in exos.DHCP_TABLES
     if exos_dhcp and changes.get("ports") == "":
         changes["ports"] = None
@@ -948,6 +1002,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
             checks.append("key is unused in the table of the snapshot")
         else:
             checks.append("name is unused among the object names and references of the snapshot")
+        if (platform, profile.table) == ("ruckus", ruckus.TABLE):
+            changes.setdefault("service", "disabled")
         _check_create_values(profile, changes)
         if profile.create_values:
             checks.append("new object is created with %s; change it with a separate update"
@@ -987,7 +1043,11 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
             # same name after a crash); its return is the undo secret-remove
             inverse = [] if secret_table else adapter.render_delete(profile, key)
     else:
-        if entry is None and not profile.implicit_keys:
+        # ExtremeXOS with its factory system name: no configure snmp sysName line; the name in effect is the SysName
+        # of show switch that this operation read (exos_sysname), and the inverse writes it back explicitly
+        exos_factory = (exos_services.factory_state(exos_sysname)
+                        if platform == "exos" and profile.table == exos_services.NAME and entry is None else None)
+        if entry is None and not profile.implicit_keys and exos_factory is None:
             missing_port = (platform, profile.table) == ("eos", "vlan-membership")
             raise Rejected(adapter.absent(snapshot, profile.table, key),
                            reason_codes=["port_usage_unreadable"] if missing_port else None)
@@ -1005,6 +1065,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
             before = full_state(profile, attributes, opaque=policy)
         else:
             before, unsupported = ({}, []) if entry is None else _entry_state(snapshot, profile, entry)
+        if exos_factory is not None:
+            before = exos_factory
         if vlan_change == "rename" or (platform == "exos" and profile.table == "vlan" and op == "update"
                                and not snapshot.owns_vlan_l3(key) and set(exos.L3_ATTRIBUTES).isdisjoint(changes)):
             before, unsupported = exos.without_l3(before, unsupported, entry)
@@ -1332,6 +1394,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     if exos_aggregation:
         scope = exos_g44.validate(snapshot, profile.table, key, before, after, protected, exos.Entry)
         checks.append("affected EXOS ports: " + (", ".join(sorted(scope, key=exos.port_order)) or "none"))
+        if profile.table != exos_g44.STPD and exos_g44.without_mlag(snapshot):
+            checks.append("no MLAG binding: %s has no MLAG and its configuration no vsm module" % snapshot.model)
         if profile.table == exos_g44.JUMBO:
             checks.append("switch-wide frame size for every jumbo-enabled port")
         commands = exos_g44.render(profile.table, key, before, after)
@@ -1365,13 +1429,16 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         scoped = exos.scoped_module(profile.table)
         scoped.validate(snapshot, profile.table, key, before, after,
                         impact=request.endpoint_impact is not None,
-                        undo=bool(undo_plan and snapshot.rest_digest(profile.table, key) == undo_plan["rest_sha256"]),
+                        undo=bool(undo_plan and _exos_exact_undo(snapshot, profile.table, key, undo_plan)),
                         protected=protected or {})
         if exos_secret_table:
             commands = scoped.render(profile.table, key, before, after, refs=exos_refs)
             inverse = scoped.safeguard_inverse(profile.table, key, before, after)
             if inverse is None:
                 inverse = scoped.render(profile.table, key, after, before)
+        elif scoped is exos.exos_vlan_vr:
+            commands = scoped.render(profile.table, key, before, after, model=snapshot.model)
+            inverse = scoped.render(profile.table, key, after, before, model=snapshot.model)
         else:
             commands = scoped.render(profile.table, key, before, after)
             inverse = scoped.render(profile.table, key, after, before)
@@ -1591,7 +1658,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
                             else {"renamed": True} if address_rename
                             else _lag_scope(profile, before, after, before)),
                             **({"batch": True, "ignore_uuid": frozenset(tuple(item) for item in batch_volatile)}
-                               if batch_step and platform == "fortios" else {}), **admin_rest)),
+                               if batch_step and platform == "fortios" else {}),
+                            **_exos_edge(platform, profile.table, snapshot, key, before, after), **admin_rest)),
         "prechecks": checks,
         "commands": commands,
         "inverse": inverse,
@@ -1601,6 +1669,10 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         "rollback_evidence": profile.rollback_evidence,
         "plan_sha256": None,
     }
+    if platform == "exos" and profile.table == exos_services.NAME:
+        factory = exos_services.factory_of(snapshot, before, after, undo_plan)
+        if factory is not None:
+            document[exos_services.FACTORY_FIELD] = factory
     if platform == "exos" and profile.table == "vlan-membership" and membership.lag_masters(snapshot).get(key):
         # the readback compares every other port of the aggregation with its master
         document["lag_members"] = sorted(membership.lag_masters(snapshot)[key] - {key}, key=exos.port_order)
@@ -1749,6 +1821,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
             document["secret_refs"] = {profile.attributes[name].writes: value for name, value in sorted(changes.items())
                                        if name in _secret_references(profile)}
     if exos_secret_table:
+        # the undo of a secret object compares the rest of its own module only (_exos_exact_undo)
+        document[EXOS_AAA_REST] = snapshot.aaa_rest_digest(profile.table, key)
         document["exos_secret"] = {"refs": dict(sorted(exos_refs.items())), "tags": {},
                                    "device_tags": {name: "" for name in exos.exos_aaa.device_attributes(
                                        profile.table, before, after)}}
@@ -1761,6 +1835,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     if platform == "ruckus":
         # Old journaled plans omit this marker and keep their original digest when read.
         document["ruckus_rest_bound"] = True
+        document["snapshot_input"] = ruckus.SNAPSHOT_INPUT
     document["plan_sha256"] = plan_digest(document)
     if ports is not None:
         document["ports"] = sorted(snapshot.inventory, key=exos.port_order)
@@ -1887,7 +1962,7 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
     for field in ("endpoint_impact", "port_impact", "state_schema", "ports", "cycle_action", "member_digests",
                   "service_outage", "cycle_state", "acl_attachment_links", "link_before", "junos_lag_capacity",
                   "lag_members", "junos_rstp_root", "policy_order", "policy_move_sha256", "policy_uuid_generated", "ios_batch_step",
-                  cisco_edge_gateway.NAT_VFR_FIELD):
+                  cisco_edge_gateway.NAT_VFR_FIELD, EXOS_SAVE_MODE):
         plan.pop(field, None)
     if platform == "fortios":
         # the one device safeguard script returns every step: all inverses together must fit its limit
@@ -2402,20 +2477,26 @@ def _admin_version(value) -> tuple:
 
 
 def _read_snapshot_input(plan) -> None:
-    """a FortiOS plan of 1.0.14 names the form its hashes were computed over (redacted-v1) and the hash
-    of the secret tags. Another form, or no form in a plan of 1.0.14 or later, is not readable; a plan of 1.0.13 without
-    the field is a legacy plan that only legacy_match checks in a live session."""
+    """Validate the public snapshot form, with support for journal records from older Admin versions.
+
+    FortiOS plans that use a configuration snapshot must carry the current public form."""
     marked = "snapshot_input" in plan or "secret_digest" in plan
+    if plan.get("platform") == "ruckus":
+        if marked and (plan.get("snapshot_input") != ruckus.SNAPSHOT_INPUT or "secret_digest" in plan):
+            raise StateUnreadable(["the plan names a snapshot input form this Admin does not read"])
+        return
+    has_snapshot = (plan.get("platform") == "fortios" and plan.get("op") not in ("clear", "save")
+                    and plan.get("table") not in RUNTIME_TABLES["fortios"])
+    # Any FortiOS plan that names redaction version 1 (1.0.14-1.0.17) needs a new preview, whatever its operation.
+    if (plan.get("platform") == "fortios" and plan.get("snapshot_input") == "redacted-v1") or (
+            has_snapshot and not marked and _admin_version(plan.get("admin_version")) >= SNAPSHOT_INPUT_SINCE):
+        raise redaction_changed()
     if marked:
         digest = plan.get("secret_digest")
         if (plan.get("platform") != "fortios" or "snapshot_input" not in plan or "secret_digest" not in plan
                 or plan["snapshot_input"] != fortios_redact.SNAPSHOT_INPUT
                 or not (digest is None or (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)))):
             raise StateUnreadable(["the plan names a snapshot input form this Admin does not read"])
-    elif (plan.get("platform") == "fortios" and plan.get("op") not in ("clear", "save")
-          and plan.get("table") not in RUNTIME_TABLES["fortios"]
-          and _admin_version(plan.get("admin_version")) >= SNAPSHOT_INPUT_SINCE):
-        raise StateUnreadable(["a FortiOS plan of this Admin version must name its snapshot input form"])
 
 
 # the first Admin version whose FortiOS plans carry snapshot_input
@@ -2452,11 +2533,12 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
                             "secret_digest", "accounts_fp", "trust_before", "trust_after", "host_key_fingerprint",
                             "lab_measurement_pin", "cisco_link_was_up", cisco_accounts.FIELD, "ruckus_community_tag",
                             "ruckus_rest_bound", cisco_edge_gateway.NAT_VFR_FIELD, cisco_snmp_vacm.OPERATIONAL_NOTIFY,
-                            "exos_secret", junos_aaa.STATE, junos_aaa.AUTHORIZATION,
+                            "exos_secret", EXOS_AAA_REST, exos_services.FACTORY_FIELD, junos_aaa.STATE, junos_aaa.AUTHORIZATION,
                             junos_maintenance.WINDOW, "wireless_impact", "vdom", "api_checksum", "api_return_checksum",
                             eos_snmp_user.VAULT,
                             "ruckus_smart_roam_bound", "ruckus_user_login", "ruckus_user_password_tag",
-                            *SECRET_PLAN_FIELDS} != PLAN_FIELDS
+                            EXOS_SAVE_MODE, *SECRET_PLAN_FIELDS} != PLAN_FIELDS
+            or plan.get(EXOS_SAVE_MODE, EXOS_SAVE_MODES[0]) not in EXOS_SAVE_MODES
             or plan.get("format") != PLAN_FORMAT):
         raise Rejected(["plan is not a %s document" % PLAN_FORMAT])
     predicted = plan["predicted"]
@@ -2539,6 +2621,9 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
         raise Rejected(["plan holds an invalid ExtremeXOS ACL file digest"])
     if "exos_secret" in plan and not exos.exos_secrets.valid_plan_field(plan):
         raise Rejected(["plan holds an invalid ExtremeXOS secret binding"])
+    if EXOS_AAA_REST in plan and ("exos_secret" not in plan or not isinstance(plan[EXOS_AAA_REST], str)
+                                  or not re.fullmatch(r"[0-9a-f]{64}", plan[EXOS_AAA_REST])):
+        raise Rejected(["plan holds an invalid ExtremeXOS secret object module digest"])
     if "batch_volatile" in plan and (
             plan.get("platform") != "fortios" or not isinstance(plan["batch_volatile"], list)
             or any(not isinstance(item, list) or len(item) != 2 or not _texts(item) for item in plan["batch_volatile"])):
@@ -2782,6 +2867,8 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
         raise Rejected(["plan holds an invalid Cisco checkpoint operation"])
     if plan["op"] == cisco_maintenance.OP and not cisco_maintenance.valid_upgrade_plan(plan):
         raise Rejected(["plan holds an invalid Cisco upgrade plan"])
+    if plan["op"] == "save" and plan["platform"] == "exos" and plan["table"] == exos_save.TABLE:
+        exos_save.valid_plan(plan)
     if plan["op"] == "save" and plan["platform"] not in ("eos", "nxos", *ios.PLATFORMS) and (
             plan["platform"] != "exos" or plan["table"] != exos_save.TABLE
             or plan["key"] != exos_save.TABLE or plan["commands"] != [exos_save.COMMAND]
@@ -3017,7 +3104,9 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
         # unmarked plan of 1.0.14 is state_unreadable, never a plan of 1.0.13
         _read_plan(plan, allow_legacy_poe_reset=allow_legacy_poe_reset)
         matcher = getattr(snapshot_raw, "legacy_match", None)
-        if matcher is None or offline:
+        if offline:
+            raise redaction_changed()
+        if matcher is None:
             raise Rejected(["this FortiOS plan was written before 1.0.14 and hashes the unredacted configuration; it"
                             " is compared only on the device (admin recover or the undo preview)"],
                            reason_codes=[fortios_redact.LEGACY_OFFLINE])
@@ -3151,6 +3240,9 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     if plan["platform"] == "exos" and profile.table in exos.exos_g46.TABLES:
         exos.exos_g46.require_module(snapshot, profile.table, plan["key"])
     platform, table, key = plan["platform"], profile.table, plan["key"]
+    if platform == "exos" and table == exos.exos_vlan_vr.VR:
+        # the VR line of the option this plan creates (on 5320 none, exos_vlan_vr.vr_type)
+        snapshot.vr_type = exos.exos_vlan_vr.plan_type(plan)
     if cisco_routing.registered(platform, table):
         entries = cisco_routing.entries(platform, snapshot, table, key, adapter.Entry)
     elif platform in cisco_port_settings.PLATFORMS and table in cisco_port_settings.TABLES:
@@ -3183,6 +3275,9 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
         if plan["platform"] == "exos" and profile.table == "vlan" and _preserves_exos_vlan_l3(plan, snapshot):
             actual, unsupported = exos.without_l3(actual, unsupported, entry)
         differences.extend("object holds configuration outside the profile: %s" % item for item in unsupported)
+    if entry is None and plan.get(exos_services.FACTORY_FIELD) is not None:
+        # no configure snmp sysName line: the factory system name that the plan read from show switch is in effect
+        actual = {"sysname": plan[exos_services.FACTORY_FIELD]}
     legacy_exos_port = plan["platform"] == "exos" and profile.table == "ports" and "state_schema" not in plan
     if legacy_exos_port and actual is not None:
         actual.pop("description-string", None)
@@ -3208,9 +3303,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     if ("policy_order" in plan and plan["op"] == "delete" and expect == "before"
             and not tracks_policy_uuid(plan)):
         differences.append("the original firewall policy UUID was not recorded")
-    legacy_ruckus = plan["platform"] == "ruckus" and profile.table == ruckus.TABLE and all(
-        ruckus.SECURITY_FIELDS.keys().isdisjoint(side or {}) for side in plan["predicted"].values()
-    )
+    legacy_ruckus = plan["platform"] == "ruckus" and _ruckus_wlan_without_security(plan)
     if legacy_ruckus and wanted is not None:
         if plan["op"] == "create":
             wanted = {**wanted, **ruckus.CREATE_SECURITY}
@@ -3263,11 +3356,13 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
         differences.append("the IOS NAT virtual reassembly state differs from the planned state")
     object_matches = not differences
     rest_options = {"port_description": False} if legacy_exos_port else {}
-    if legacy_ruckus:
-        rest_options["legacy"] = True
+    if plan["platform"] == "ruckus":
+        rest_options.update(_ruckus_rest_options(plan))
     if plan.get("state_schema") == fortios.SWITCH_PORT_STATE_SCHEMA:
         rest_options["switch_port_g18"] = True
     rest_options.update(_lag_scope(profile, plan["predicted"]["before"], plan["predicted"]["after"], wanted))
+    edge_markers = _exos_edge_markers(plan["platform"], profile.table, snapshot, plan["key"],
+                                      plan["predicted"]["before"], plan["predicted"]["after"], expect)
     if plan["platform"] == "fortios" and fortios_tables.hooks(profile.table) is not None:
         rest_options.update(_fortios_rest_scope(profile, plan["predicted"]["before"], plan["predicted"]["after"]))
     if "policy_order" in plan:
@@ -3281,6 +3376,10 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
         if nat_vfr is not None:
             rest_digest = cisco_routing.digest(platform, snapshot, profile.table, key,
                                               omit_path=("interface " + key, cisco_edge_gateway.NAT_VFR))
+        elif edge_markers:
+            rest_digest = _matching_digest(plan["rest_sha256"], (
+                snapshot.rest_digest(profile.table, plan["key"], plan.get("safeguard_id"), edge=marker, **rest_options)
+                for marker in edge_markers))
         else:
             rest_digest = snapshot.rest_digest(profile.table, plan["key"], plan.get("safeguard_id"), **rest_options)
     except Rejected:
@@ -3333,11 +3432,58 @@ def _lag_scope(profile, before, after, expected):
     return {}
 
 
-def _g43_rest(snapshot, key, before, after, expect, safeguard_id=None) -> str:
+# the rest of the module of an ExtremeXOS secret object at its plan (exos_aaa.module_rest_digest)
+EXOS_AAA_REST = "exos_aaa_rest_sha256"
+
+
+def _exos_exact_undo(snapshot, table, key, undo_plan) -> bool:
+    """Whether a plan is the exact undo of undo_plan: the rest of the configuration is that of the original plan. For
+    a secret object (account, RADIUS or TACACS+ server, SNMPv3 user) only the rest of its own module counts, so an
+    unrelated change (a VLAN, a port) between the create and its undo keeps the undo; a plan written before 1.0.18
+    without that digest compares the whole rest as before."""
+    if EXOS_AAA_REST in undo_plan and table in exos.exos_aaa.SECRET_TABLES:
+        return snapshot.aaa_rest_digest(table, key) == undo_plan[EXOS_AAA_REST]
+    return snapshot.rest_digest(table, key) == undo_plan["rest_sha256"]
+
+
+def _exos_edge(platform, table, snapshot, key, before, after) -> dict:
+    """An ExtremeXOS VLAN plan that turns IPv4 or IPv6 routing on or off leaves the OSPF Edge priority line of that
+    family (ospf, ospfv3) out of the rest digest and records instead whether the line was there before
+    (exos.edge_marker): the switch may add the line when routing goes on and remove it when routing goes off
+    (exos.edge_expected, exos.edge_markers)."""
+    modules = exos.edge_expected(before, after) if platform == "exos" and table == "vlan" else ()
+    return {"edge": exos.edge_marker(snapshot, key, modules)} if modules else {}
+
+
+def _exos_edge_markers(platform, table, snapshot, key, before, after, expect) -> list:
+    """The plan markers of the OSPF Edge priority lines that the checked snapshot may follow (empty: no tolerance)."""
+    if platform == "exos" and table == "vlan" and exos.edge_expected(before, after):
+        return exos.edge_markers(snapshot, key, before, after, expect)
+    return []
+
+
+def _matching_digest(planned, digests) -> str:
+    """The digest equal to the planned one, otherwise the first one (a difference)."""
+    digests = list(digests)
+    return planned if planned in digests else digests[0]
+
+
+def _g43_rest(snapshot, key, before, after, expect, safeguard_id=None, planned=None) -> str:
+    """The switch rest digest of an ExtremeXOS VLAN plan. Without planned (the plan) it records the OSPF Edge marker
+    of the snapshot; with planned (the check) it returns the digest of an allowed marker equal to planned, if any."""
     kind = exos.plan_kind(before, after)
     state = after if expect == "after" else before
     name = (state or {}).get(exos.RENAME, key) if kind == "rename" else key
-    return exos.g43_rest_digest(snapshot, kind, name, exos.touched_untagged(before, after), safeguard_id)
+    touched = exos.touched_untagged(before, after)
+    modules = exos.edge_expected(before, after)
+    if not modules:
+        return exos.g43_rest_digest(snapshot, kind, name, touched, safeguard_id)
+    if planned is None:
+        return exos.g43_rest_digest(snapshot, kind, name, touched, safeguard_id,
+                                    edge=exos.edge_marker(snapshot, name, modules))
+    return _matching_digest(planned, (
+        exos.g43_rest_digest(snapshot, kind, name, touched, safeguard_id, edge=marker)
+        for marker in exos.edge_markers(snapshot, name, before, after, expect)))
 
 
 def _preserves_exos_vlan_l3(plan, snapshot) -> bool:
@@ -3379,7 +3525,8 @@ def _g43_verify(plan, snapshot, profile, entries, expect, snapshot_raw, kind) ->
     if kind == "ports":
         differences.extend(exos.native_differences(snapshot, key, exos.touched_untagged(before, after), wanted))
     object_matches = not differences
-    rest_matches = _g43_rest(snapshot, key, before, after, expect, plan.get("safeguard_id")) == plan["rest_sha256"]
+    rest_matches = _g43_rest(snapshot, key, before, after, expect, plan.get("safeguard_id"),
+                             plan["rest_sha256"]) == plan["rest_sha256"]
     if not rest_matches:
         differences.append("configuration outside the planned object changed")
     return {

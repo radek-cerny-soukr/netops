@@ -1,0 +1,7 @@
+get switch-controller managed-switch
+== [ S000SSSS00000003 ]
+switch-id: S000SSSS00000003   
+== [ S000SSSS00000004 ]
+switch-id: S000SSSS00000004   
+
+SSS00SSS00000002(Secondary) $ 

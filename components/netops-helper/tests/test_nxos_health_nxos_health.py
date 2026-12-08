@@ -1,6 +1,7 @@
 """NXOS-HEALTH through the MCP server and its production proxy, using captured CLI replies."""
 
 import asyncio
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -105,7 +106,7 @@ def test_local_log_filter_cap_and_destination_status(public):
     window = {"begin_date": "2026-11-20", "begin_time": "06:58:00", "end_date": "2026-11-20", "end_time": "06:59:32"}
     result = ask(query="log_history", parameters={"count": "40", "severity": "errors", **window})
     assert result["complete"] and result["log_history"]["scanned_events"] == 40
-    assert result["log_history"]["matched_events"] > 0
+    assert result["log_history"]["matched_events"] > 0 and result["log_history"]["unparsed_lines_text"] == []
     assert "%VSHD-5-" not in result["untrusted_device_output"]
     assert "06:59:32" not in result["untrusted_device_output"]
     result = ask(query="log_history", parameters={"count": "40"})
@@ -195,15 +196,17 @@ def test_documented_populated_gateway(public, query, field, expected):
     assert result["ok"] and result["status"] == "incomplete" and not result["complete"]
 
 
-def test_log_audit_credentials_and_unknown_continuation_are_withheld(public):
+def test_log_audit_masks_the_password_and_preserves_surrounding_diagnostics(public):
     ask, replies, _ = public
     events = lab("log")
-    logs = events.replace("<REDACTED>", "logged command: username demo password xy")
-    replies["show logging last 40"] = 0, logs + "continuation with invented-secret-tail\n--More--"
+    audit = "logged command: username demo password xy"
+    logs = events.replace("<REDACTED>", audit)
+    replies["show logging last 40"] = 0, logs + "\n--More--"
     result = ask(query="log_history", parameters={"count": "40"})
     output = result["untrusted_device_output"]
     assert result["log_history"]["status"] == "incomplete"
-    assert "password xy" not in output and "invented-secret-tail" not in output
+    assert audit.replace("xy", "<REDACTED>") in output
+    assert "password xy" not in output
     assert "%KERN-3-SYSTEM_MSG:" in output
 
 
@@ -244,29 +247,37 @@ def test_documented_enabled_syslog_destination_and_incomplete_row(public):
 
 
 @pytest.mark.parametrize("template", [
+    "snmp-server community {auth} group readers password: {priv}",
     "snmp-server user observer readers auth sha {auth} priv aes-128 {priv}",
+    "snmp-server user observer readers auth md5 {auth} priv {priv}",
+    "snmp-server user observer readers auth sha {auth} priv {priv}",
     "auth: {auth} priv: {priv}",
     "key={auth} secret={priv}",
 ])
-def test_nxos_log_credentials_from_arbitrary_facility_are_absent_from_the_snapshot(public, template):
+def test_nxos_bare_vshd_credentials_are_absent_from_the_snapshot(public, template):
     ask, replies, _ = public
     original = lab("log")
     snapshots = []
     for auth_value, priv_value in (("authZ9", "privZ9"), ("ax", "px")):
         replies["show logging last 40"] = 0, (
-            "2026 Nov 20 06:57:00 %OTHER-5-NOTICE: "
+            "2026 Nov 20 06:57:00 switch %VSHD-5-VSHD_SYSLOG_CONFIG_I: "
             + template.format(auth=auth_value, priv=priv_value) + "\n" + original
         )
         first = ask(query="log_history", parameters={"count": "40"}, max_bytes=1024)
         assert first["next_offset"] is not None
+        key = next(key for key in engine._SSH_PAGE_CACHE if key[-1] == first["content_sha256"])
+        cached = engine._SSH_PAGE_CACHE[key][2]
+        assert template.format(auth="<REDACTED>", priv="<REDACTED>") in cached
+        assert hashlib.sha256(cached.encode()).hexdigest() == first["content_sha256"]
         snapshots.append((first["content_sha256"], first["untrusted_device_output"]))
     assert snapshots[0] == snapshots[1]
-    assert "%OTHER-5-NOTICE:" in snapshots[0][1]
+    assert "%VSHD-5-VSHD_SYSLOG_CONFIG_I:" in snapshots[0][1]
+    assert template.format(auth="<REDACTED>", priv="<REDACTED>") in snapshots[0][1]
     assert all(value not in snapshots[0][1] for value in ("authZ9", "privZ9"))
 
 
 @pytest.mark.parametrize("query", ["hsrp_detail", "vrrp_detail", "vrrpv3_detail"])
-def test_nxos_gateway_authentication_continuation_is_absent_from_the_snapshot(public, query):
+def test_nxos_gateway_authentication_continuation_masks_only_key_string(public, query):
     ask, replies, calls = public
     denied = ask(query=query)
     assert not denied["ok"] and calls[-1] == COMMANDS[query]
@@ -275,14 +286,14 @@ def test_nxos_gateway_authentication_continuation_is_absent_from_the_snapshot(pu
     for value in ("fhrpZ9", "xz"):
         replies[COMMANDS[query]] = 0, example + (
             "  Authentication MD5\n"
-            f"    Unrecognized detail: {value}\n"
+            f"    key-string {value}\n"
             "  Virtual MAC address is 0000.5e00.0101\n"
         )
         reply = ask(query=query)
-        assert reply["ok"] and not reply["complete"]
+        assert reply["ok"]
         snapshots.append((reply["content_sha256"], reply["untrusted_device_output"]))
     assert snapshots[0] == snapshots[1]
-    assert "fhrpZ9" not in snapshots[0][1]
+    assert "Authentication MD5\n    key-string <REDACTED>" in snapshots[0][1]
     assert "Virtual MAC address" in snapshots[0][1]
 
 

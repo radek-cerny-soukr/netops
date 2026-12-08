@@ -1,0 +1,13 @@
+config system interface
+    edit "wan1"
+        set vdom "root"
+        set mode dhcp
+        set management-ip 192.0.2.204 255.255.255.0
+        set allowaccess ping https ssh http
+        set type physical
+        set role wan
+        set snmp-index 1
+        set defaultgw disable
+        set dns-server-override disable
+    next
+end

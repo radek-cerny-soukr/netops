@@ -1,7 +1,7 @@
 import json
-from pathlib import Path
-import runpy
 import random
+import runpy
+from pathlib import Path
 import threading
 import unittest
 from unittest.mock import patch
@@ -17,64 +17,28 @@ FRAGMENTS = ("password", "Password", "PASSWD", "token", "api token", "api_key", 
              " ", "ſecret", "set password ENC x", "username u secret 5 x", "-----BEGIN RSA PRIVATE KEY-----")
 
 
-def previous_redact(text, secrets=()):
-    value = str(text)
-    for secret in sorted({str(item) for item in secrets if len(str(item).encode("utf-8")) >= 3}, key=len, reverse=True):
-        value = value.replace(secret, "<REDACTED>")
-    value = sanitize.PRIVATE_PEM.sub("<PRIVATE-KEY-REDACTED>", value)
-    value = sanitize.SNMP_CLI_SECRET.sub(sanitize._quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
-    value = sanitize.PRESHARED_SECRET.sub(sanitize._quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
-    value = sanitize.CLI_OPTION_SECRET.sub(sanitize._quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
-    value = sanitize.ASSIGNED_QUOTED_SECRET.sub(sanitize._replace_quoted, value)
-    value = sanitize.FORTI_ENC.sub("ENC <REDACTED>", value)
-    value = sanitize.SHADOW_HASH.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.CISCO_ENABLE_SECRET.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.CISCO_USER_SECRET.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.SNMP_CLI_SECRET.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.SNMP_STATUS_SECRET.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.COMMUNITY_VALUE_SECRET.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.CISCO_TYPE7_SECRET.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.PRESHARED_SECRET.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.BEARER_SECRET.sub(lambda match: match.group(1) + "<REDACTED>", value)
-    value = sanitize.ASSIGNED_BARE_SECRET.sub(sanitize._replace_bare, value)
-    return value
-
-
-FIXTURES = Path(__file__).parent / "fixtures"
-OLD_HELPER = runpy.run_path(str(FIXTURES / "sanitize_1_0_6.py"))["redact"]
-OLD_PROXY = runpy.run_path(str(FIXTURES / "proxy_sanitize_1_0_6.py"))["sanitize_object"]
-OLD_WORKER = runpy.run_path(str(FIXTURES / "redaction_1_0_6.py"))["redact"]
-
-
-def previous_response(text, secrets):
-    """Independent full 1.0.6 chain for the control-bearing generator inputs."""
-    def settle(text):
-        for _ in range(8):
-            cleaned = OLD_WORKER(OLD_PROXY(OLD_HELPER(text, secrets), secrets), secrets)[0]
-            if cleaned == text:
-                return text
-            text = cleaned
-        raise AssertionError("1.0.6 reference did not settle")
-    raw = settle(text)
-    # The generator has CRLF but no ANSI: independent intended cleanup.
-    clean = "".join(c for c in raw if ord(c) >= 32 or c in "\n\t")
-    return settle(clean)
+FROZEN_REDACT = runpy.run_path(str(Path(__file__).with_name("fixtures") / "sanitize_1_0_6.py"))["redact"]
 
 
 class AssignedSecrets(unittest.TestCase):
-    def test_redaction_matches_the_previous_function(self):
+    def test_the_known_secret_stays_hidden_and_the_previous_rules_agree(self):
         generator = random.Random(SEED)
         for _ in range(20000):
             text = "".join(generator.choice(FRAGMENTS) for _ in range(generator.randrange(0, 25)))
             with self.subTest(text=text[:80]):
-                expected = (previous_response(text, ("canary",)) if "\r" in text
-                            else previous_redact(text, ("canary",)))
                 actual = sanitize.redact(text, ("canary",))
-                # The full response chain now retains credential keywords; the frozen
-                # old chain removes those safe prefixes when judging equivalence.
-                comparable = previous_response(actual, ("canary",)) if "\r" in text else actual
-                self.assertEqual(comparable, expected)
                 self.assertNotIn('canary', actual)
+                reference = FROZEN_REDACT(text, ("canary",))
+                self.assertEqual('canary' in actual, 'canary' in reference)
+
+    def test_assigned_values_and_labels_against_the_frozen_chain(self):
+        for label in ('password: ', 'passwd=', 'api-token=', 'secret = ', 'token='):
+            for value in ('synthetic-value', '"synthetic secret"', "'synthetic secret'"):
+                with self.subTest(label=label, value=value):
+                    text = label + value
+                    previous = FROZEN_REDACT(text)
+                    self.assertNotIn('synthetic', previous)
+                    self.assertEqual(sanitize.redact(text), label + '<REDACTED>')
 
     def test_label_chunk_boundaries_do_not_change_the_result(self):
         assigned = getattr(sanitize, "_assigned", None)

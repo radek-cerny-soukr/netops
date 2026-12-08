@@ -1,0 +1,37 @@
+diagnose switch-controller switch-info loop-guard S0 00SSSS00000004
+Vdom: root
+
+
+  Portname             State     Status     Timeout(m)   MAC-Move   Count    Last-Event
+  _________________   _______   _________   __________   ________   _____   __________________
+
+  port2              disabled    -             -           -         -            -
+  port3              disabled    -             -           -         -            -
+  port4              disabled    -             -           -         -            -
+  port5              disabled    -             -           -         -            -
+  port6              disabled    -             -           -         -            -
+  port7              disabled    -             -           -         -            -
+  port8              disabled    -             -           -         -            -
+  port9              disabled    -             -           -         -            -
+  port10             disabled    -             -           -         -            -
+  port11             disabled    -             -           -         -            -
+  port12             disabled    -             -           -         -            -
+  port15             disabled    -             -           -         -            -
+  port16             disabled    -             -           -         -            -
+  port17             disabled    -             -           -         -            -
+  port18             disabled    -             -           -         -            -
+  port19             disabled    -             -           -         -            -
+  port20             disabled    -             -           -         -            -
+  port21             disabled    -             -           -         -            -
+  port22             disabled    -             -           -         -            -
+  port23             disabled    -             -           -         -            -
+  port25             disabled    -             -           -         -            -
+  port26             disabled    -             -           -         -            -
+  port27             disabled    -             -           -         -            -
+  port28             disabled    -             -           -         -            -
+  _FlInK1_ICL0_      disabled    -             -           -         -            -
+  SS00SSS00000006    disabled    -             -           -         -            -
+  SS00SSS00000005    disabled    -             -           -         -            -
+
+
+SSS00SSS00000001(Primary) $ 

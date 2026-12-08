@@ -1,0 +1,8 @@
+show full-configuration switch-controller snmp-trap- threshold
+config switch-controller snmp-trap-threshold
+    set trap-high-cpu-threshold 80
+    set trap-low-memory-threshold 80
+    set trap-log-full-threshold 90
+end
+
+SSS00SSS00000001(Primary) $ 

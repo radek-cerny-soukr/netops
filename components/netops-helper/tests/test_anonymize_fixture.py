@@ -390,7 +390,7 @@ SYNTHETIC_NAMES = frozenset((
     "S224EP0000000001", "S224EP0000000003"))
 NAME_FINDINGS = ("name ", "SysName ", "System Name ", "Hostname ", "IOS hostname ", "Device ID ", "FQDN ", "prompt ")
 # Anonymized Fabric Engine names recorded in fixtures/fabric_engine/PROVENANCE.md.
-FABRIC_SYNTHETIC_NAMES = frozenset(("node-1", "node-2", "node-3", "switch-b"))
+FABRIC_SYNTHETIC_NAMES = frozenset(("node-1", "node-2", "node-3", "switch-b", "switch-hw"))
 _VENDOR_GUID_URL = re.compile(
     r"https://documentation\.extremenetworks\.com/FABRICENGINE/SW/902/FabricEngineUserGuide/"
     r"GUID-[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\.shtml"

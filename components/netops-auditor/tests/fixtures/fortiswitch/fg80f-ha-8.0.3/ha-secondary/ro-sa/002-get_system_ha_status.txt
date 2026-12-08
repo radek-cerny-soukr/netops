@@ -1,0 +1,47 @@
+get system ha status
+HA Health Status: OK
+Model: FortiGate-80F
+Mode: HA A-P
+Group Name: ha-group01
+Group ID: 20
+Debug: 0
+Cluster Uptime: 1 days 2h:10m:43s
+Cluster state change time: 2026-12-04 16:41:46
+Primary selected using:
+    <2026/12/04 16:41:46> vcluster-1: SSS00SSS00000001 is selected as the primary because its override priority is larger than peer member SSS00SSS00000002.
+    <2026/12/04 16:32:01> vcluster-1: SSS00SSS00000002 is selected as the primary because it's the only member in the cluster.
+    <2026/12/04 16:31:54> vcluster-1: SSS00SSS00000002 is selected as the primary because UPGRADE_SECONDARY flag is set on peer member SSS00SSS00000001.
+    <2026/12/04 16:31:29> vcluster-1: SSS00SSS00000001 is selected as the primary because UPGRADE_PRIMARY flag is unset on peer member SSS00SSS00000002.
+ses_pickup: enable, ses_pickup_delay=disable
+override: disable
+Configuration Status:
+    SSS00SSS00000002(updated 3 seconds ago): in-sync
+    SSS00SSS00000002 chksum dump: 27 2b f0 76 0c 2f 7d 31 8d eb 39 18 e1 e8 ca 92 
+    SSS00SSS00000001(updated 4 seconds ago): in-sync
+    SSS00SSS00000001 chksum dump: 27 2b f0 76 0c 2f 7d 31 8d eb 39 18 e1 e8 ca 92 
+System Usage stats:
+    SSS00SSS00000002(updated 3 seconds ago):
+        sessions=4, average-cpu-user/nice/system/idle=1%/0%/0%/98%, memory=58%
+    SSS00SSS00000001(updated 4 seconds ago):
+        sessions=69, average-cpu-user/nice/system/idle=4%/0%/2%/92%, memory=62%
+HBDEV stats:
+    SSS00SSS00000002(updated 3 seconds ago):
+        internal5: physical/1000auto, up, rx-bytes/packets/dropped/errors=755499769/1662025/0/0, tx=378770049/1473998/0/0
+        internal6: physical/1000auto, up, rx-bytes/packets/dropped/errors=213845781/467854/0/0, tx=212229240/469469/0/0
+    SSS00SSS00000001(updated 4 seconds ago):
+        internal5: physical/1000auto, up, rx-bytes/packets/dropped/errors=377689594/1471536/0/0, tx=754419059/1660160/0/0
+        internal6: physical/1000auto, up, rx-bytes/packets/dropped/errors=211892231/468728/0/0, tx=213707798/467551/0/0
+MONDEV stats:
+    SSS00SSS00000002(updated 3 seconds ago):
+        wan1: physical/1000auto, up, rx-bytes/packets/dropped/errors=99310235/741415/0/0, tx=22570387/87178/0/0
+    SSS00SSS00000001(updated 4 seconds ago):
+        wan1: physical/1000auto, up, rx-bytes/packets/dropped/errors=665109059/2243750/0/0, tx=320949838/1672815/0/0
+number of member: 2
+SSS00SSS00000002, SSS00SSS00000002, HA cluster index = 1
+SSS00SSS00000001, SSS00SSS00000001, HA cluster index = 0
+number of vcluster: 1
+vcluster 1: standby 192.0.2.1
+Secondary: SSS00SSS00000002, HA operating index = 1
+Primary: SSS00SSS00000001, HA operating index = 0
+
+SSS00SSS00000002(Secondary) $ 

@@ -271,9 +271,14 @@ def _device(index: int, item) -> Device:
     host_key_fingerprint = _checked_host_key(where, item["host_key_fingerprint"], address)
     sections = tuple(_checked_section(where, name, item[name]) for name in CONSUMERS)
     _checked_sections(where, sections)
+    platform = _checked_platform(where, item["platform"])
+    if platform in platforms.AUDITOR_PLATFORMS and (sections[1] is not None or address is not None):
+        raise InventoryError(
+            "%s: platform %s is read only by the auditor through its controller, helper and address must be null"
+            % (where, platform), field="inventory.devices[].platform", code="auditor-only")
     return Device(
         name=_checked_text(where, "name", item["name"]),
-        platform=_checked_platform(where, item["platform"]),
+        platform=platform,
         address=address,
         port=port,
         role=_checked_choice(where, "role", item["role"], ROLES),

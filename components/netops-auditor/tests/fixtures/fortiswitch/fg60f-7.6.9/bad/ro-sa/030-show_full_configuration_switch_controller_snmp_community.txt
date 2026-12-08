@@ -1,0 +1,25 @@
+show full-configuration switch-controller snmp-community
+config switch-controller snmp-community
+    edit 1
+        set name "<community-redacted>"
+        set status enable
+        config hosts
+            edit 1
+                set ip 0.0.0.0 0.0.0.0
+            next
+        end
+        set query-v1-status enable
+        set query-v1-port 161
+        set query-v2c-status enable
+        set query-v2c-port 161
+        set trap-v1-status enable
+        set trap-v1-lport 162
+        set trap-v1-rport 162
+        set trap-v2c-status enable
+        set trap-v2c-lport 162
+        set trap-v2c-rport 162
+        set events cpu-high mem-low log-full intf-ip ent-conf-change l2mac
+    next
+end
+
+FortiGate-60F $ 

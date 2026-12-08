@@ -1,0 +1,7 @@
+execute switch-controller 
+command parse error before 'switch-controller'
+
+SSS00SSS00000001(Primary) $ execute switch-controller 
+<<ERASED>>
+[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K
+SSS00SSS00000001(Primary) $ 

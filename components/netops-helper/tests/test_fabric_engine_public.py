@@ -89,11 +89,13 @@ def public(tmp_path, monkeypatch):
     inventory, vault, _, _ = _paths(tmp_path, monkeypatch)
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
 
-    def enroll(tool, *, queries, admin=False, raw=False, **arguments):
+    def enroll(tool, *, queries, admin=False, raw=False, tcp_ports=None, **arguments):
         listing = json.loads(inventory.read_text())
         device = listing["devices"][0]
         device.update(platform=PLATFORM, host_key_fingerprint=PIN, host_key=HOST_KEY)
         section = device["helper"]
+        if tcp_ports is not None:
+            section["egress"]["tcp_ports"] = tcp_ports
         for field in ("snmp_credential", "fortios_output_standard_verified", "role_boundary"):
             section.pop(field, None)
         section.update(account_role="admin-bounded" if admin else "read-only", ssh_platform=PLATFORM,
@@ -159,7 +161,7 @@ def test_catalogue_templates_have_measured_evidence():
 
 
 def test_public_identity_and_wrong_personality(public, monkeypatch):
-    auth = public("ssh_read", queries=["version"], platform="voss", query="version")
+    auth = public("ssh_read", queries=["version"], platform="voss", query="version", tcp_ports=[])
     assert isinstance(auth, TargetAuth)
     wire = Wire()
     monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
@@ -170,6 +172,45 @@ def test_public_identity_and_wrong_personality(public, monkeypatch):
     assert wire.commands == [fabric_engine.SYS_INFO, fabric_engine.SOFTWARE]
     wire.evidence[fabric_engine.SYS_INFO] = "SysDescr : 5520 Switch Engine (33.7.1.0)\n"
     assert engine.ssh_read(auth, PLATFORM, "version", None, 0, 1000)["status"] == "unparsed"
+
+
+@pytest.mark.parametrize("capture", ["virtual-recapture", "vm"])
+def test_ssh_read_ports_covers_the_complete_inventory(public, monkeypatch, capture):
+    entry = (json.loads((FIXTURES / "ports-virtual-9.3.1.json").read_text()) if capture == "virtual-recapture"
+             else VM["ports"])
+    command, text = entry["command"], entry["text"]
+    auth = public("ssh_read", queries=["ports"], platform=PLATFORM, query="ports")
+    wire = Wire(output={command: text})
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
+
+    first = engine.ssh_read(auth, PLATFORM, "ports", None, 0, 48000)
+    coverage = first["normalized"]["coverage"]
+    assert coverage["parsed_records"] == 26
+    assert coverage["unparsed_lines"] == 0
+    assert coverage["complete"]
+    assert first["status"] == "ok"
+
+    last = engine.ssh_read(auth, PLATFORM, "ports", None, first["next_offset"], 48000,
+                           first["content_sha256"])
+    assert last["complete"] and last["next_offset"] is None
+    assert first["untrusted_device_output"] + last["untrusted_device_output"] == text
+    assert wire.commands.count(command) == 1
+
+
+def test_ssh_read_ports_rejects_an_incomplete_fdb_selection(public, monkeypatch):
+    entry = VM["ports"]
+    lines = entry["text"].splitlines(keepends=True)
+    missing = next(index for index, line in enumerate(lines) if line.startswith("4051 self"))
+    del lines[missing]
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: "".join(lines)}))
+    auth = public("ssh_read", queries=["ports"], platform=PLATFORM, query="ports")
+
+    answer = engine.ssh_read(auth, PLATFORM, "ports", None, 0, 48000)
+    assert answer["status"] == "incomplete"
+    coverage = answer["normalized"]["coverage"]
+    assert coverage["parsed_records"] == 26
+    assert not coverage["complete"]
+    assert coverage["unparsed_lines"] == 1
 
 
 @pytest.mark.parametrize(("query", "capture", "expected"), (
@@ -570,26 +611,38 @@ def test_snapshot_scope_redaction_and_named_continuation(public, monkeypatch):
     text = VM["snapshot"]["text"].replace(
         "end\n", 'vlan create 42 name "raw-name with spaces" type port-mstprstp 0\n'
         'username reader password raw-config-password\n'
-        'snmp-server community ab\n' + "hostname never-copy-this\n" * 50 + "end\n",
+        'snmp-server community ab\n' + "hostname kept-host-name\n" * 50 + "end\n",
     )
     wire = Wire(output={command: text}, admin=True)
     monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
     first = engine.ssh_read(auth, PLATFORM, "snapshot", None, 0, 1000)
     assert first["status"] == "ok" and first["next_offset"]
     seen = list(wire.commands)
-    second = engine.ssh_read(auth, PLATFORM, "snapshot", None, first["next_offset"], 1000,
-                             first["content_sha256"])
+    pages = [first]
+    while pages[-1]["next_offset"] is not None:
+        pages.append(engine.ssh_read(auth, PLATFORM, "snapshot", None, pages[-1]["next_offset"], 1000,
+                                     first["content_sha256"]))
+    second = pages[1]
     assert second["pagination_source"] == "cached" and wire.commands == seen
     assert first["content_sha256"] == second["content_sha256"]
-    serialized = json.dumps([first, second])
-    projected = first["untrusted_device_output"] + second["untrusted_device_output"]
-    for value in ("raw-name", "raw-config-password", "never-copy-this", " ab"):
+    serialized = json.dumps(pages)
+    projected = "".join(page["untrusted_device_output"] for page in pages)
+    # Secret values are masked; the VLAN name, the host name and every other line are returned.
+    for value in ("raw-config-password", " ab"):
         assert value not in serialized
         assert value not in projected
     assert '"ab"' not in projected
-    assert "[redacted]" in serialized
-    assert "vlan create" in serialized
-    assert first["normalized"]["coverage"]["scope"] == "full"
+    records = [json.loads(line) for line in projected.splitlines()]
+    assert {"command": "username", "arguments": ["reader", "password", "<REDACTED>"]}.items() <= next(
+        row for row in records if row.get("command") == "username").items()
+    assert next(row for row in records if row.get("command") == "snmp-server")["arguments"] == [
+        "community", "<REDACTED>"]
+    assert next(row for row in records if row.get("command") == "vlan create")["arguments"] == [
+        "42", "name", '"raw-name with spaces"', "type", "port-mstprstp", "0"]
+    assert sum(row.get("command") == "hostname" and row["arguments"] == ["kept-host-name"] for row in records) == 50
+    assert any(row["kind"] == "comment" and row["text"] == "# VLAN CONFIGURATION" for row in records)
+    coverage = first["normalized"]["coverage"]
+    assert coverage["scope"] == "full" and coverage["complete"] and coverage["redaction_version"] == 2
 
 
 def test_privileged_snapshot_refused_before_transport(public, monkeypatch):
@@ -612,17 +665,20 @@ def test_privileged_operational_queries_require_admin_in_inventory_and_auth(publ
         TargetAuth.decode("device-a", base64.urlsafe_b64encode(json.dumps(forged).encode()).decode())
 
 
-def test_snapshot_retains_safe_records_after_unpublishable_operand(public, monkeypatch):
+def test_snapshot_publishes_every_operand_and_untyped_line(public, monkeypatch):
     auth = public("ssh_read", queries=["snapshot"], admin=True, platform=PLATFORM, query="snapshot")
     entry = VM["snapshot"]
-    text = entry["text"].replace("end\n", f"speed {'9' * 82}\nvlan create 42 type port\nend\n")
+    text = entry["text"].replace(
+        "end\n", f"speed {'9' * 82}\nvlan create 42 type port\nunknown-feature on 192.0.2.7\nend\n")
     monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: text}, admin=True))
     result = engine.ssh_read(auth, PLATFORM, "snapshot", None, 0, 48000)
-    assert result["status"] == "incomplete"
+    assert result["status"] == "ok"
     assert result["normalized"]["coverage"]["unparsed_lines"] == 1
     records = [json.loads(line) for line in result["untrusted_device_output"].splitlines()]
-    assert any(row["command"] == "vlan create" and row["arguments"][0] == "42" for row in records)
-    assert "9" * 82 not in str(result)
+    assert any(row.get("command") == "vlan create" and row["arguments"][0] == "42" for row in records)
+    assert any(row.get("command") == "speed" and row["arguments"] == ["9" * 82] for row in records)
+    assert {"kind": "unparsed", "text": "unknown-feature on 192.0.2.7"}.items() <= next(
+        row for row in records if row["kind"] == "unparsed").items()
 
 
 def test_snapshot_keeps_numbered_management_vlan_paths_separate(public, monkeypatch):
@@ -635,20 +691,20 @@ def test_snapshot_keeps_numbered_management_vlan_paths_separate(public, monkeypa
     records = [json.loads(line) for line in result["untrusted_device_output"].splitlines()]
     assert result["status"] == "ok"
     assert [(row["path"][-1]["key"], row["command"]) for row in records
-            if row["path"] and row["path"][-1]["kind"] == "management" and row["path"][-1]["key"] in ("10", "20")
+            if row.get("path") and row["path"][-1]["kind"] == "management" and row["path"][-1]["key"] in ("10", "20")
             ] == [("10", "mgmt vlan"), ("10", "enable"), ("20", "mgmt vlan"), ("20", "no enable")]
 
 
 @pytest.mark.parametrize(("query", "capture", "admin", "parameters", "extra", "visible"), [
-    ("version", "version", False, None, "Opaque field : withheld-marker\n", "SysDescr"),
-    ("cli_info", "cli_info", False, None, "", "screen-lines"),
+    ("version", "version", False, None, "Opaque field : kept-marker\n", "SysDescr"),
+    ("cli_info", "cli_info", False, None, "custom field : kept-marker\n", "screen-lines"),
     ("ssh_global", "ssh_global", True, None, "", "max-sessions"),
     ("snmp", "snmp", False, None, "", "AuthenticationTrap"),
-    ("boot_flags", "boot_flags", True, None, "flags withheld-marker false\n", "enhancedsecure-mode"),
-    ("account", "account_self", False, {"account": "observer"}, "", "observer ro"),
+    ("boot_flags", "boot_flags", True, None, "flags kept-marker false\n", "enhancedsecure-mode"),
+    ("account", "account_self", False, {"account": "observer"}, "", "observer"),
     ("accounts", "accounts", False, None, "", "rwa"),
 ])
-def test_closed_projection_reports_withheld_details(public, monkeypatch, query, capture, admin,
+def test_field_and_account_views_return_every_line(public, monkeypatch, query, capture, admin,
                                                     parameters, extra, visible):
     args = {"parameters": parameters} if parameters is not None else {}
     auth = public("ssh_read", queries=[query], admin=admin, platform=PLATFORM, query=query, **args)
@@ -657,13 +713,19 @@ def test_closed_projection_reports_withheld_details(public, monkeypatch, query, 
     command = render_read_query(PLATFORM, query, parameters or {}, auth.read_inventory)[1]
     wire = Wire(output={command: entry["text"] + extra}, admin=admin)
     monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
-    result = engine.ssh_read(auth, PLATFORM, query, parameters, 0, 1000)
-    assert result["status"] == "incomplete"
-    assert result["normalized"]["coverage"]["details_withheld"]
-    assert not result["normalized"]["coverage"]["complete"]
-    assert not result["complete"]
+    result = engine.ssh_read(auth, PLATFORM, query, parameters, 0, 4000)
+    assert result["status"] == "ok"
+    coverage = result["normalized"]["coverage"]
+    assert coverage["complete"] and not coverage.get("details_withheld")
+    if query != "version":
+        assert coverage["redaction_version"] == 2
     assert visible in result["untrusted_device_output"]
-    assert "withheld-marker" not in str(result)
+    if extra:
+        assert "kept-marker" in result["untrusted_device_output"]
+    # every line of the reply is returned (formerly only allowlisted fields or the account name and role)
+    from netops_helper import fabric_engine_reads
+    projected, _ = fabric_engine_reads.project(query, entry["text"] + extra, "ok")
+    assert projected == entry["text"] + extra
 
 
 @pytest.mark.parametrize(("capture", "table", "arguments", "target_status", "refused"), [
@@ -701,21 +763,155 @@ def test_absent_routing_instance_must_match_requested_vrf(public, monkeypatch):
     assert not result["coverage"]["complete"]
 
 
-def test_public_snmp_and_log_secret_projection(public, monkeypatch):
+SNMP_COMMUNITY_TABLE = (
+    "==========================================================================================\n"
+    "                                Community Table\n"
+    "==========================================================================================\n"
+    "Index                Name                Secname\n"
+    "------------------------------------------------------------------------------------------\n"
+    "first                KvCommunityOne      readgrp\n"
+    "second               KvCommunityTwo      writegrp\n"
+    "\nTotal number of communities: 2\n"
+)
+SNMP_HOST_TABLE = (
+    "==========================================================================================\n"
+    "                                Target Table\n"
+    "==========================================================================================\n"
+    "TAddress             Port   Timeout  RetryCount  TagList\n"
+    "------------------------------------------------------------------------------------------\n"
+    "192.0.2.61           162    1500     3           TagV2\n"
+    "192.0.2.62           162    1500     3           TagV3\n"
+    "==========================================================================================\n"
+    "                                Target Params Table\n"
+    "==========================================================================================\n"
+    "ParamsName      MPModel   SecurityModel   SecName            SecLevel\n"
+    "------------------------------------------------------------------------------------------\n"
+    "TagV2           v2c       v2c             KvHostCommunity    noAuthNoPriv\n"
+    "TagV3           v3        usm             netops-v3-user     authPriv\n"
+)
+# Tables that end with a footer ruler before `Total …` (review W5 1): the last data row is not a title row.
+SNMP_COMMUNITY_FOOTER = (
+    "Index                Name                Secname\n"
+    "------------------------------------------------------------\n"
+    "first                KvCommunityOne      readgrp\n"
+    "second               KvCommunityTwo      writegrp\n"
+    "------------------------------------------------------------\n"
+    "Total number of communities: 2\n"
+)
+SNMP_COMMUNITY_SINGLE = (
+    "==========================================================================================\n"
+    "                                Community Table\n"
+    "==========================================================================================\n"
+    "Index                Name                Secname\n"
+    "------------------------------------------------------------------------------------------\n"
+    "first                KvCommunityOnly     readgrp\n"
+    "------------------------------------------------------------------------------------------\n"
+    "Total number of communities: 1\n"
+)
+SNMP_HOST_PARAMS_FIRST = (
+    "==========================================================================================\n"
+    "                                Target Params Table\n"
+    "==========================================================================================\n"
+    "ParamsName      MPModel   SecurityModel   SecName            SecLevel\n"
+    "------------------------------------------------------------------------------------------\n"
+    "TagV3           v3        usm             netops-v3-user     authPriv\n"
+    "TagV2           v2c       v2c             KvHostCommunity    noAuthNoPriv\n"
+    "==========================================================================================\n"
+    "                                Target Table\n"
+    "==========================================================================================\n"
+    "TAddress             Port   Timeout  RetryCount  TagList\n"
+    "------------------------------------------------------------------------------------------\n"
+    "192.0.2.61           162    1500     3           TagV2\n"
+)
+LOG_TAIL = (
+    "1 2026-12-05T10:00:00.000Z CP1 GlobalRouter ISIS INFO Adjacency with core-sw2 on 1/3 is UP\n"
+    "2 2026-12-05T10:00:01.000Z CP1 GlobalRouter CLI INFO User ran: password KvLoggedPassword\n"
+    "3 2026-12-05T10:00:02.000Z CP1 GlobalRouter CLI INFO User ran: snmp-server community KvLoggedCommunity "
+    "index first secname readgrp\n"
+    "4 2026-12-05T10:00:03.000Z CP1 GlobalRouter CLI INFO User ran: ip route 0.0.0.0 0.0.0.0 192.0.2.1 weight 10\n"
+    "   continuation of a long event without a time stamp\n"
+)
+
+
+@pytest.mark.parametrize(("query", "text", "hidden", "kept"), [
+    ("snmp_communities", SNMP_COMMUNITY_TABLE, ("KvCommunityOne", "KvCommunityTwo"),
+     ("first", "readgrp", "second", "writegrp", "Total number of communities: 2", "Index", "Secname")),
+    ("snmp_hosts", SNMP_HOST_TABLE, ("KvHostCommunity",),
+     ("192.0.2.61", "192.0.2.62", "162", "TagV2", "noAuthNoPriv", "netops-v3-user", "authPriv")),
+    ("snmp_communities", SNMP_COMMUNITY_FOOTER, ("KvCommunityOne", "KvCommunityTwo"),
+     ("first", "readgrp", "second", "writegrp", "Total number of communities: 2", "Index", "Secname")),
+    ("snmp_communities", SNMP_COMMUNITY_SINGLE, ("KvCommunityOnly",),
+     ("first", "readgrp", "Total number of communities: 1", "Index", "Secname")),
+    ("snmp_hosts", SNMP_HOST_PARAMS_FIRST, ("KvHostCommunity",),
+     ("TagV2           v2c       v2c", "netops-v3-user     authPriv", "Target Table", "192.0.2.61", "TagList")),
+    ("log_messages", LOG_TAIL, ("KvLoggedPassword", "KvLoggedCommunity"),
+     ("Adjacency with core-sw2 on 1/3 is UP", "User ran: password", "User ran: snmp-server community",
+      "index first secname readgrp", "User ran: ip route 0.0.0.0 0.0.0.0 192.0.2.1 weight 10",
+      "continuation of a long event")),
+])
+def test_public_snmp_and_log_reads_mask_only_secret_values(public, monkeypatch, query, text, hidden, kept):
+    auth = public("ssh_read", queries=[query], platform=PLATFORM, query=query)
+    assert isinstance(auth, TargetAuth)
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={VM[query]["command"]: text}))
+    answer = engine.ssh_read(auth, PLATFORM, query, None, 0, 8000)
+    assert answer["status"] == "ok" and answer["complete"]
+    assert answer["normalized"]["coverage"]["redaction_version"] == 2
+    output = answer["untrusted_device_output"]
+    for value in hidden:
+        assert value not in json.dumps(answer)
+    for fact in kept:
+        assert fact in output, (fact, output)
+    assert output.count("\n") == text.count("\n")
+
+
+def test_unrecognized_community_table_masks_every_cell_and_says_so(public, monkeypatch):
+    auth = public("ssh_read", queries=["snmp_communities"], platform=PLATFORM, query="snmp_communities")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session",
+                        Wire(output={VM["snmp_communities"]["command"]: "SNMP Community Table\nname RO ab\n"}))
+    answer = engine.ssh_read(auth, PLATFORM, "snmp_communities", None, 0, 1000)
+    assert answer["status"] == "incomplete" and not answer["complete"]
+    assert answer["normalized"]["coverage"]["community_column_unverified"]
+    assert "name RO ab" not in str(answer) and " ab" not in answer["untrusted_device_output"]
+
+
+def test_public_log_preserves_diagnostics_and_masks_audited_password(public, monkeypatch):
     auth = public("ssh_read", queries=["snmp_communities", "log_messages"], platform=PLATFORM, query="log_messages")
     assert isinstance(auth, TargetAuth)
+    # The checked-in Fabric Engine log capture has no body. Replay the documented timestamp shape.
+    event = "2026-01-01T12:00:00Z STP BLOCKING on Port 1/11 VLAN 42, peer 192.0.2.99\n"
+    audit = "2026-01-01T12:00:01Z CLI command: password value-evidence\n"
     wire = Wire(output={
         VM["snmp_communities"]["command"]: "SNMP Community Table\nname RO ab\n",
-        VM["log_messages"]["command"]: "2026-01-01T12:00:00Z User ran: password value-evidence\n",
+        VM["log_messages"]["command"]: event + audit,
     })
     monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
-    for name in ("snmp_communities", "log_messages"):
-        answer = engine.ssh_read(auth, PLATFORM, name, None, 0, 1000)
-        assert answer["status"] == "incomplete"
-        assert not answer["complete"]
-        assert "value-evidence" not in str(answer)
-        assert "name RO ab" not in str(answer)
-    assert "[message redacted]" in answer["untrusted_device_output"]
+    snmp = engine.ssh_read(auth, PLATFORM, "snmp_communities", None, 0, 1000)
+    assert snmp["status"] == "incomplete"
+    assert "name RO ab" not in str(snmp)
+    log = engine.ssh_read(auth, PLATFORM, "log_messages", None, 0, 1000)
+    assert log["ok"] and log["complete"]
+    assert log["untrusted_device_output"] == event + audit.replace("value-evidence", "<REDACTED>")
+
+
+@pytest.mark.parametrize("value", ["synthetic-radius-key", "7"])
+def test_voss_radius_audit_masks_the_key_in_mcp_cache_and_hash(public, monkeypatch, value):
+    arguments = {"platform": PLATFORM, "query": "log_messages", "max_bytes": 1000}
+    context = public("ssh_read", queries=["log_messages"], raw=True, **arguments)
+    # VOSS 9.4 Command References, radius server host with trailing used-by.
+    row = "2026-01-01T12:00:01Z User ran: radius server host 192.0.2.9 key {} used-by cli\n"
+    expected = row.format("<REDACTED>") * 20
+    wire = Wire(output={VM["log_messages"]["command"]: row.format(value) * 20})
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
+    monkeypatch.setattr(engine, "_SSH_PAGE_CACHE", {})
+    result = asyncio.run(server.mcp.call_tool("ssh_read", {"target": "device-a", "auth_context": context, **arguments}))
+    assert not result.is_error
+    first = result.structured_content
+    assert first == json.loads(result.content[0].text)
+    assert first["ok"] and first["next_offset"] is not None
+    cached, = engine._SSH_PAGE_CACHE.values()
+    assert cached[2] == expected
+    assert first["untrusted_device_output"] == expected[:first["next_offset"]]
+    assert first["content_sha256"] == hashlib.sha256(expected.encode()).hexdigest()
 
 
 def test_read_only_closed_under_enhanced_security_mode(public, monkeypatch):
@@ -1033,3 +1229,221 @@ def test_mlt_parses_local_and_peer_members_as_separate_evidence(public, monkeypa
     assert record["local_members"] == ["1/5"]
     assert record["remote_members"] == ["1/7"]
     assert record["lacp_oper"] == "up"
+
+
+# ---- secret classes and network facts over the real read path (redaction version 2) ----------------------------
+
+REAL_RUNNING = (Path(__file__).resolve().parents[2] / "netops-core/tests/fixtures/fabric-engine-9.3.1.0"
+                / "snapshot-02-running.txt").read_text()
+NETWORK_FACTS = (
+    "ip vrf blue-vrf vrfid 2\n"
+    "router vrf blue-vrf\n ipvpn\n i-sid 1000020\n ipvpn enable\nexit\n"
+    'route-map "rm-out" 10\n set community 65000:100 no-export\nexit\n'
+    'i-sid name 1000020 "tenant users"\n'
+    "ntp server 192.0.2.123 auth-enable authentication-key 1\n"
+    "logging host 1 address 192.0.2.50\n"
+    "ip route 198.51.100.0 255.255.255.0 192.0.2.1 weight 10\n"
+    "router isis\n system-id 0200.0000.0001\nexit\n"
+    "router bgp\n router-id 192.0.2.250\n neighbor 192.0.2.9 remote-as 65002\nexit\n"
+    'interface GigabitEthernet 1/7\n name "uplink to core"\nexit\n'
+)
+# BGP communities (set community …) are kept by the projection (test_secret_syntax_voss) and by the response chain.
+KEPT_FACTS = ("set community 65000:100 no-export",
+              "blue-vrf", "1000020", "rm-out", "tenant users", "192.0.2.123", "192.0.2.50",
+              "198.51.100.0", "0200.0000.0001", "192.0.2.250", "192.0.2.9", "65002", "uplink to core",
+              "example-switch-2", "example service")
+
+
+def _voss_secret_lines():
+    """Every VOSS syntax of the taxonomy with a unique marker, and the markers."""
+    from netops_core.secret_classes import CLASSES
+    lines, values = [], []
+    for item in CLASSES:
+        for index, syntax in enumerate(item.syntax):
+            if syntax.platform == "voss" and "{secret}" in syntax.form and item.id != "known-target-secret":
+                value = "Kv%s%02dQz" % (item.id.replace("-", "")[:10], index)
+                values.append(value)
+                lines.extend(syntax.form.replace("{secret}", value).strip().split(" / "))
+    return lines, values
+
+
+def _sinks(answer, audit_path):
+    cache = repr([entry[1:3] for entry in engine._SSH_PAGE_CACHE.values()]).encode()
+    return {"answer": json.dumps(answer, ensure_ascii=False).encode(), "cache": cache,
+            "audit": audit_path.read_bytes() if audit_path.exists() else b""}
+
+
+@pytest.fixture
+def recorded(tmp_path, monkeypatch):
+    from netops_core.audit import Recorder
+    import netops_helper.audit as audit
+    path = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(audit, "_RECORDER", Recorder(path, "helper"))
+    return path, audit.record
+
+
+def test_snapshot_of_a_real_configuration_masks_every_voss_secret_and_keeps_network_facts(
+        public, monkeypatch, recorded):
+    from test_secret_canaries import canary_forms
+    audit_path, record = recorded
+    auth = public("ssh_read", queries=["snapshot"], admin=True, platform=PLATFORM, query="snapshot")
+    monkeypatch.setattr(engine, "record", record)
+    secrets, values = _voss_secret_lines()
+    head, _, tail = REAL_RUNNING.rpartition("\nend\n")
+    text = head + "\n" + NETWORK_FACTS + "".join(line.strip() + "\n" for line in secrets) + "end\n" + tail
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={VM["snapshot"]["command"]: text}, admin=True))
+    engine._SSH_PAGE_CACHE.clear()
+    pages, offset, digest = [], 0, None
+    while True:
+        page = engine.ssh_read(auth, PLATFORM, "snapshot", None, offset, 8000, digest)
+        pages.append(page)
+        assert page["content_sha256"] == (digest or page["content_sha256"])
+        digest = page["content_sha256"]
+        if page["next_offset"] is None:
+            break
+        offset = page["next_offset"]
+    assert len(pages) > 1 and pages[0]["status"] == "ok"
+    published = "".join(page["untrusted_device_output"] for page in pages)
+    # content_sha256 names exactly the published text, which carries no secret either
+    assert digest == hashlib.sha256(published.encode()).hexdigest()
+    sinks = _sinks(pages, audit_path)
+    leaks = [(sink, value, form) for sink, content in sinks.items() for value in values
+             for form, needle in canary_forms(value) if needle and needle in content]
+    assert not leaks, leaks
+    assert len(values) >= 8 and published.count("<REDACTED>") >= len(values)
+    for fact in KEPT_FACTS:
+        assert fact in published, fact
+    records = [json.loads(line) for line in published.splitlines()]
+    assert {row["line"] for row in records} >= {
+        number for number, line in enumerate(text.split("\n"), 1)
+        if line.strip() and not line.startswith(("Preparing", "*", "\t\tCommand", "example-switch"))
+        and line.strip() not in ("config terminal", "end", "exit")}
+
+
+def test_log_tail_masks_logged_secret_commands_on_every_sink(public, monkeypatch, recorded):
+    from test_secret_canaries import canary_forms
+    audit_path, record = recorded
+    auth = public("ssh_read", queries=["log_messages"], platform=PLATFORM, query="log_messages")
+    monkeypatch.setattr(engine, "record", record)
+    secrets, values = _voss_secret_lines()
+    text = "".join("%d 2026-12-05T10:%02d:00.000Z CP1 GlobalRouter CLI INFO User ran: %s\n" % (number, number,
+                                                                                            line.strip())
+                   for number, line in enumerate(secrets, 1))
+    text += "".join("%d 2026-12-05T10:59:%02d.000Z CP1 GlobalRouter ISIS INFO Adjacency with core-sw2 on 1/3 is UP\n"
+                    % (number, number) for number in range(40, 70))
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={VM["log_messages"]["command"]: text}))
+    engine._SSH_PAGE_CACHE.clear()
+    first = engine.ssh_read(auth, PLATFORM, "log_messages", None, 0, 1000)
+    pages = [first]
+    while pages[-1]["next_offset"] is not None:
+        pages.append(engine.ssh_read(auth, PLATFORM, "log_messages", None, pages[-1]["next_offset"], 1000,
+                                     first["content_sha256"]))
+    published = "".join(page["untrusted_device_output"] for page in pages)
+    assert len(pages) > 1 and first["status"] == "ok"
+    assert published.count("\n") == text.count("\n")
+    assert "Adjacency with core-sw2 on 1/3 is UP" in published and "radius server host 192.0.2.50 key" in published
+    sinks = _sinks(pages, audit_path)
+    leaks = [(sink, value, form) for sink, content in sinks.items() for value in values
+             for form, needle in canary_forms(value) if needle and needle in content]
+    assert not leaks, leaks
+
+
+HW = json.loads((FIXTURES / "hw-9.3.3.0.json").read_text())
+CORE_HW = Path(__file__).resolve().parents[2] / "netops-core/tests/fixtures/fabric-engine-9.3.3.0"
+
+
+def test_hardware_9330_version_reads_the_release_as_build(public, monkeypatch):
+    auth = public("ssh_read", queries=["version"], platform=PLATFORM, query="version")
+    wire = Wire()
+    wire.evidence[fabric_engine.SYS_INFO] = (CORE_HW / "sys-info.txt").read_text()
+    wire.evidence[fabric_engine.SOFTWARE] = (CORE_HW / "software.txt").read_text()
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
+    result = engine.ssh_read(auth, PLATFORM, "version", None, 0, 1000)
+    assert result["status"] == "ok"
+    identity = result["normalized"]["identity"]
+    assert (identity["model"], identity["os_version"], identity["build"]) == ("5320-48T-8XE", "9.3.3.0", "9.3.3.0.GA")
+    assert result["normalized"]["firmware_support"]["status"] == "tested"
+    assert "warnings" not in result
+
+
+@pytest.mark.parametrize(("entry", "names", "vlans"), [
+    (HW["vrfs"], ["GlobalRouter"], 5),
+    (VM["vrfs"], ["GlobalRouter", "MgmtRouter"], 4),
+])
+def test_vrf_rows_with_blank_local_breakout_column(public, monkeypatch, entry, names, vlans):
+    auth = public("switch_read", queries=["vrfs"], table="vrf")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: entry["text"]}))
+    result = engine.switch_read(auth, "vrf")
+    assert result["status"] == "ok" and result["coverage"]["complete"], result["coverage"]
+    assert [row["name"] for row in result["records"]] == names
+    first = result["records"][0]
+    assert (first["vrf_id"], first["vlan_count"], first["arp_count"]) == (0, vlans, 0)
+
+
+def test_isid_discovery_with_blank_source_name_uses_header_columns(public, monkeypatch):
+    entry = HW["isid_discovery"]
+    auth = public("switch_read", queries=["isid_discovery"], table="isid_discovery")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: entry["text"]}))
+    result = engine.switch_read(auth, "isid_discovery")
+    assert result["status"] == "ok" and result["coverage"]["complete"], result["coverage"]
+    [row] = result["records"]
+    assert {key: row[key] for key in ("isid", "nickname", "backbone_vlan", "system_id", "type", "neighbor")} == {
+        "isid": 16777001, "nickname": None, "backbone_vlan": 4051, "system_id": "00:00:5e:00:53:20",
+        "type": "discover", "neighbor": "switch-hw"}
+    # A row shifted against the header is not guessed.
+    shifted = entry["text"].replace("16777001                 4051", "16777001                4051 ")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: shifted}))
+    assert engine.switch_read(auth, "isid_discovery")["status"] != "ok"
+
+
+def test_hardware_4220_poe_status_skips_the_ports_without_dte_power(public, monkeypatch):
+    # 4220-12P-4X, 9.3.3.0: the reply names mgmt and the uplinks 1/13-1/16 as ports without PoE.
+    entry = HW["poe_port_4220"]
+    auth = public("switch_read", queries=["poe_port"], table="poe_port")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: entry["text"]}))
+    result = engine.switch_read(auth, "poe_port")
+    assert result["status"] == "ok" and result["coverage"]["complete"], result["coverage"]
+    assert [row["port"] for row in result["records"]] == ["1/%d" % port for port in range(1, 13)]
+    assert result["records"][10] == {"port": "1/11", "admin_status": "Enable", "status": "DeliveringPower",
+                                     "classification": "Class4", "limit_watts": 32.0, "priority": "Low"}
+    # Another sentence in place of a port line stays unparsed.
+    changed = entry["text"].replace("Port 1/13 does not support DTE power", "Port 1/13 power budget exceeded")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: changed}))
+    assert engine.switch_read(auth, "poe_port")["status"] != "ok"
+
+
+def test_hardware_4220_bgp_summary_without_confederation_is_empty(public, monkeypatch):
+    # 4220-12P-4X, 9.3.3.0 without BGP prints rcIpBgpConfederationGrp not found! in the confederation block.
+    entry = HW["bgp_summary_4220"]
+    auth = public("switch_read", queries=["bgp_summary"], table="bgp_peer")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: entry["text"]}))
+    result = engine.switch_read(auth, "bgp_peer")
+    assert result["status"] == "empty" and result["coverage"]["complete"], result["coverage"]
+    assert result["records"] == []
+
+
+def test_globalrouter_by_name_is_a_device_refusal_not_a_transport_error():
+    from netops_helper import fabric_engine_reads
+    entry = HW["arp_vrf_globalrouter"]
+    answer = fabric_engine_ssh.Result(1, entry["text"].encode(), "", "t0", "t1",
+                                     complete=False, refusal="device_cli_error")
+    assert fabric_engine_reads.read_state(answer, "arp_vrf", entry["text"], {"vrf": "GlobalRouter"}) == "unsupported"
+    # A transport that did not finish the reply stays a transport failure.
+    unfinished = fabric_engine_ssh.Result(1, b"", "", "t0", "t1", complete=False)
+    assert fabric_engine_reads.read_state(unfinished, "arp_vrf", "", {"vrf": "GlobalRouter"}) == "transport_error"
+
+
+def test_globalrouter_is_refused_as_an_enrolled_vrf():
+    from netops_helper.read_policy import validate_query_inventory
+    with pytest.raises(ValueError, match="GlobalRouter"):
+        validate_query_inventory(PLATFORM, ("arp_vrf",), {"vrfs": ("GlobalRouter",)})
+    validate_query_inventory(PLATFORM, ("arp_vrf",), {"vrfs": ("MgmtRouter",)})
+
+
+def test_absent_vrf_name_is_not_applicable(public, monkeypatch):
+    entry = HW["arp_vrf_absent"]
+    auth = public("switch_read", queries=["arp_vrf"], table="neighbor_l3", vrf="MgmtRouter")
+    answer = fabric_engine_ssh.Result(1, entry["text"].encode(), "", "t0", "t1",
+                                     complete=False, refusal="device_cli_error")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: answer}))
+    assert engine.switch_read(auth, "neighbor_l3", vrf="MgmtRouter")["status"] == "not_applicable"

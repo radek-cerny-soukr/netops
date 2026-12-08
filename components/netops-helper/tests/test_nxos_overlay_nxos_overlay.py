@@ -68,7 +68,8 @@ def test_route_lookup_retains_both_rds_and_marks_published_partial_path(nxos):
     assert first["rd"] == "198.51.100.14:115" and second["rd"] == "198.51.100.3:113"
     assert first["route_type"] == 5 and first["best_path"] == first["path_count"] == 1
     assert first["paths"][0]["next_hop"] == "198.51.100.9"
-    assert "Ext[REDACTED]" in first["paths"][0]["attributes"]
+    # The route targets reach the client (W1: an extended community is a routing fact).
+    assert any(attribute.startswith("Extcommunity: RT:") for attribute in first["paths"][0]["attributes"])
     assert second["paths"][0]["next_hop"] == "198.51.100.9"
 
     # The contiguous first RD block from Cisco contains a complete path.

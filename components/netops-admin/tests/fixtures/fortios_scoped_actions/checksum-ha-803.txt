@@ -1,0 +1,10 @@
+is_manage_primary()=1, is_root_primary()=1
+debugzone
+global: f5 86 7d 46 2a 18 85 a7 1b a5 5d 1d ce ab 71 1a 
+root: 4e 85 b3 9b 60 17 64 f6 45 8c ec fe d2 f7 53 9c 
+all: 27 2b f0 76 0c 2f 7d 31 8d eb 39 18 e1 e8 ca 92 
+
+checksum
+global: f5 86 7d 46 2a 18 85 a7 1b a5 5d 1d ce ab 71 1a 
+root: 4e 85 b3 9b 60 17 64 f6 45 8c ec fe d2 f7 53 9c 
+all: 27 2b f0 76 0c 2f 7d 31 8d eb 39 18 e1 e8 ca 92 

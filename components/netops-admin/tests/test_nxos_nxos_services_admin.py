@@ -262,8 +262,10 @@ def test_save_keeps_ordinary_changes_visible_and_masks_other_credential_shapes()
     diff = exec_nxos.parse_save_diff(text)["diff"]
     assert "+   description Maintenance uplink" in diff
     assert "+   channel-group 4 mode active" in diff
-    assert "+ [redacted]" in diff
-    assert all("priv y" not in line and "key 1" not in line for line in diff)
+    # A key id is not a secret; the SNMPv3 keys are masked and the rest of their line stays.
+    assert "+ ntp server 192.0.2.4 key 1" in diff
+    assert "  snmp-server user test auth md5 <REDACTED> priv <REDACTED> localizedV2key" in diff
+    assert all("priv y" not in line and "md5 z" not in line for line in diff)
     assert "+   description Maintenance uplink" not in exec_nxos.parse_save_diff(text, secrets=("Maintenance",))["diff"]
 
 

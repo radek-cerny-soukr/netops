@@ -41,14 +41,21 @@ from netops_helper import configuration, engine
 from test_config_diff_fortios_line import _auth, CONFIG, SECTION, STATUS
 auth = _auth()
 assert not configuration._SNAPSHOTS
-firmware = configuration.require_single_vdom(STATUS)
-with configuration.capture(auth.configuration_limits, target=configuration.scope(auth)):
-    text, hidden, count = configuration.redact(CONFIG, auth.secrets, SECTION)
-    identity = configuration.store(auth, text, hidden, count, SECTION, firmware)
+
+def device(target, platform, command, **kwargs):
+    # Only the device answers are replayed; the read itself is the real engine path.
+    if command == 'get system status':
+        return 0, STATUS
+    kwargs['stdout_consumer'](CONFIG.encode())
+    return 0, ''
+engine.read_from_device = device
+identity = engine.config_read(auth, 'fortios', SECTION)['snapshot_id']
 result = engine.config_diff(auth, 'fortios', 'baseline', identity)
 print(json.dumps(result))
 '''
-    completed = subprocess.run([sys.executable, '-B', '-c', script], env=os.environ.copy(),
+    # The child imports the sources this test runs (pytest pythonpath), not a Helper installed in the environment.
+    child = dict(os.environ, PYTHONPATH=os.pathsep.join(entry for entry in sys.path if entry))
+    completed = subprocess.run([sys.executable, '-B', '-c', script], env=child,
                                capture_output=True, text=True, timeout=30)
     assert completed.returncode == 0, completed.stderr
     result = json.loads(completed.stdout)
@@ -60,16 +67,18 @@ print(json.dumps(result))
     assert result['identical'] is False
     assert result['untrusted_device_output'] == '--- base\n+++ other\n+    set status down\n'
     assert result['hidden_lines_compared'] is False
-    # Secret-only changes must never be reported as changed or retain old keyed hidden records.
-    hidden_change = _read(wire, auth, CONFIG.replace('"4091"', '"4092"'))
-    result = engine.config_diff(auth, 'fortios', 'baseline', hidden_change['snapshot_id'])
-    assert result['identical'] is True and result['secrets_changed_count'] == 0
-    assert result['hidden_lines_compared'] is False
+    # A VLAN ID is a network fact: its change is a visible change, and no keyed hidden record is retained.
+    changed = _read(wire, auth, CONFIG.replace('"4091"', '"4092"'))
+    result = engine.config_diff(auth, 'fortios', 'baseline', changed['snapshot_id'])
+    assert result['identical'] is False and result['secrets_changed_count'] == 0
+    assert result['untrusted_device_output'] == '--- base\n+++ other\n-    set vlanid 4091\n+    set vlanid 4092\n'
+    assert result['hidden_lines_compared'] is False and result['redaction_version'] == 2
     disk = next(baseline_state.glob('*.json')).read_text()
     record = json.loads(disk)
     assert set(record) == {'version', 'target', 'snapshot_id', 'approved_at', 'section', 'firmware',
-                           'profile', 'include_defaults', 'metadata', 'redacted_count', 'content_sha256', 'text'}
-    assert '"4091"' not in disk and auth.secret not in disk
+                           'profile', 'include_defaults', 'metadata', 'redacted_count', 'content_sha256', 'text',
+                           'redaction_version'}
+    assert record['redaction_version'] == 2 and 'set vlanid 4091' in record['text'] and auth.secret not in disk
 
 
 def test_failed_approval_keeps_previous_baseline(wire, baseline_state, monkeypatch):

@@ -139,7 +139,10 @@ def test_cached_result_is_served_after_unrelated_secrets_and_expires_for_a_relat
     assert engine._load_continuation(key, base) == (0, text)
     unrelated = replace(base, output_secrets=("synthetic-other-target-secret",))
     assert engine._load_continuation(key, unrelated) == (0, text)
-    assert "synthetic-other-target-secret" in engine._SSH_PAGE_CACHE[key][3]  # verified once, remembered
+    stored = engine._SSH_PAGE_CACHE[key][3]
+    assert len(stored) == len(set(unrelated.redaction_secrets))
+    assert set(unrelated.redaction_secrets).isdisjoint(stored)
+    assert all(secret not in repr(engine._SSH_PAGE_CACHE) for secret in unrelated.redaction_secrets)
     related = replace(base, output_secrets=("synthetic-related-value",))
     assert engine._load_continuation(key, related) is None
     # A shorter set (a restarted session) needs no check; the text was redacted with more.
@@ -1320,7 +1323,8 @@ def test_ssh_output_is_canonical_before_paging_and_hashing() -> None:
            "set psksecret ENC synthetic-enc-value\n[REDACTED] <REDACTED>\n"
            + "ž" * 900 + "\n")
     cleaned = engine._redact_output(raw, auth())
-    assert "128-length [REDACTED]" in cleaned and "synthetic-" not in cleaned
+    # W1: the product keeps the label and hides the value (the Helper keeps the WTP capability line itself).
+    assert re.search(r"(?m)^128-length passwd +: ?\[REDACTED\]$", cleaned) and "synthetic-" not in cleaned
     assert "[REDACTED] <REDACTED>" in cleaned and "ž" * 900 in cleaned
     # Later redaction layers (proxy, worker) leave the canonical text and its pages as they are.
     assert product_redact(sanitize_object(cleaned, ()), ())[0] == cleaned

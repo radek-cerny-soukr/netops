@@ -5,11 +5,9 @@
 that an exact ``!`` inside its body lets the following body lines be released as allowed syntax.
 Refusing such a header is the accepted safe outcome; it does not rely on ``forbidden`` values.
 
-98-N2: a crypto/key stanza is opaque up to its own real ``!``.  An ``end`` (and a prompt-looking
-line) before that separator is part of the stanza, not the global end.
-
-98-N3: the header of a crypto/key stanza and its indented body (lines and line endings) are one
-logical record and share one ``logical_record_bytes`` budget.
+98-N2/N3 (redaction version 2): a crypto or key stanza is no longer an opaque record.  Its lines are ordinary
+configuration lines: each is returned with only its secret values masked, an unindented ``end`` is the global
+end, and only the physical line limit applies to them (``logical_record_bytes`` bounds banners and macros).
 
 All inputs are SYNTHETIC; ``FAKE`` marks invented secret-like text that must never be released.
 Nothing is mocked: the real ``StreamRedactor`` with the real shared buffers and limits is driven.
@@ -95,10 +93,6 @@ def small(**values):
     return ConfigurationLimits(**base)
 
 
-def marker(n, eol="\n"):
-    return (ios().MARKER + eol) * n
-
-
 # ---------------------------------------------------------------------------------------------
 # 98-N1  indented banner / macro header
 # ---------------------------------------------------------------------------------------------
@@ -125,49 +119,43 @@ def test_n1_indented_banner_or_macro_header_is_refused_without_fake_content(data
 
 
 def test_n1_real_global_banner_and_macro_still_end_at_their_real_delimiter():
-    data = (b"hostname R1\n!\nbanner motd ^C\n!\nhostname FAKE_IN_BANNER\nend\n^C\n!\n"
+    data = (b"hostname R1\n!\nbanner motd ^C\n!\nhostname IN_BANNER\nend\n^C\n!\n"
             b"interface Gi0/1\n description After banner\n macro description desk\n!\n"
-            b"macro name M\n!\nhostname FAKE_IN_MACRO\n@\n!\nvlan 10\n name After_macro\n!\nend\n")
+            b"macro name M\n!\nhostname IN_MACRO\n@\n!\nvlan 10\n name After_macro\n!\nend\n")
     page, hidden, count = run([data])
-    assert page == ("hostname R1\n!\n" + marker(5) + "!\ninterface Gi0/1\n description After banner\n"
-                    + marker(1) + "!\n" + marker(4) + "!\nvlan 10\n name After_macro\n!\nend\n")
-    assert count == len(hidden) == 3
-    assert "FAKE" not in page
+    assert page == data.decode()
+    assert count == len(hidden) == 0
 
 
 # ---------------------------------------------------------------------------------------------
-# 98-N2  end / prompt inside a crypto or key stanza
+# 98-N2  crypto and key stanzas are ordinary lines
 # ---------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("header", [b"crypto pki certificate chain TP", b"key chain KC"],
                          ids=["crypto", "key"])
-def test_n2_end_inside_crypto_or_key_is_not_the_global_end(header):
-    data = header + b"\nend\nFAKE_SECRET#\n"
+def test_n2_end_inside_a_crypto_or_key_stanza_is_the_global_end(header):
+    data = header + b"\nend\nhostname AFTER\n"
     for name, chunks in splittings(data).items():
         exc, rendered = fail(chunks)
-        assert_refused(exc, rendered, "stream-incomplete", "FAKE_SECRET", "end")
+        assert_refused(exc, rendered, "redaction-unverifiable", "AFTER", "end")
+    page, hidden, count = run([header + b"\nend\n\nR1#"])
+    assert page == (header + b"\nend\n\nR1#").decode() and count == 0
 
 
-@pytest.mark.parametrize("header", [b"crypto pki certificate chain TP", b"key chain KC"],
-                         ids=["crypto", "key"])
-def test_n2_real_separator_and_real_end_after_fake_end_keep_legitimate_data(header):
-    data = header + b"\nend\nFAKE_SECRET#\n!\nhostname R1\n!\nend\n\nR1#"
+def test_n2_key_chain_and_crypto_stanza_lines_mask_only_their_values():
+    data = (b"key chain KC\n key 1\n  key-string 7 FAKEkeyNOTREAL\n  accept-lifetime 00:00:00 Jan 1 2026 infinite\n!\n"
+            b"crypto isakmp policy 10\n authentication pre-share\ncrypto isakmp key FAKEpskNOTREAL address 192.0.2.9\n"
+            b"crypto pki certificate chain TP\n certificate ca 01\n  30820122 0D06092A\n  \tquit\n!\n"
+            b"hostname R1\n!\ninterface Gi0/2\n switchport\n!\nend\n\nR1#")
     for name, chunks in splittings(data).items():
         page, hidden, count = run(chunks)
-        assert page == marker(3) + "!\nhostname R1\n!\nend\n\nR1#", name
-        assert count == len(hidden) == 3
-
-
-def test_n2_real_crypto_body_and_real_separator_stay_usable():
-    data = (b"crypto pki certificate chain TP\n certificate ca 01\n  30820122 FAKE\n  \tquit\n!\n"
-            b"hostname R1\n!\ninterface Gi0/2\n switchport\n!\nend\n\nR1#")
-    page, hidden, count = run([data])
-    assert page == marker(4) + "!\nhostname R1\n!\ninterface Gi0/2\n switchport\n!\nend\n\nR1#"
-    assert count == len(hidden) == 1
+        assert page == (data.decode().replace("FAKEkeyNOTREAL", "<REDACTED>")
+                        .replace("FAKEpskNOTREAL", "<REDACTED>")), name
+        assert count == len(hidden) == 2
 
 
 # ---------------------------------------------------------------------------------------------
-# 98-N3  crypto/key header + body share one logical record budget
+# 98-N3  only the physical line limit applies to crypto and key lines
 # ---------------------------------------------------------------------------------------------
 
 LIMITS = dict(physical_line_bytes=64, logical_record_bytes=128)
@@ -176,67 +164,18 @@ BODY = b" " + b"A" * 60 + b"\n"            # 62 bytes, fits the physical limit
 
 @pytest.mark.parametrize("header", [b"crypto pki certificate chain TP\n", b"key chain KC\n"],
                          ids=["crypto", "key"])
-def test_n3_header_and_body_over_logical_limit_are_refused(header):
-    data = header + BODY + BODY + b"!\nend\n"
-    assert all(len(line) <= 64 for line in data.split(b"\n"))
-    assert len(header + BODY + BODY) > 128
+def test_n3_stanza_lines_over_the_logical_limit_are_returned(header):
+    data = header + BODY + BODY + BODY + b"!\nend\n"
+    assert len(header + BODY * 3) > 128
+    for name, chunks in splittings(data).items():
+        page, hidden, count = run(chunks, limits=small(**LIMITS))
+        assert page == data.decode() and count == 0, name
+
+
+@pytest.mark.parametrize("header", [b"crypto pki certificate chain TP\n", b"key chain KC\n"],
+                         ids=["crypto", "key"])
+def test_n3_a_stanza_line_over_the_physical_limit_is_refused(header):
+    data = header + b" " + b"A" * 64 + b"\n!\nend\n"
     for name, chunks in splittings(data).items():
         exc, rendered = fail(chunks, limits=small(**LIMITS))
         assert_refused(exc, rendered, "capture-limit-exceeded", "AAAA")
-
-
-HEADERS = pytest.mark.parametrize("header", [b"crypto pki certificate chain TP\n", b"key chain KC\n"],
-                                  ids=["crypto", "key"])
-
-
-def boundary_records(header):
-    """Records of exactly 128 bytes: header + body lines, header + body + empty lines, and header +
-    an indented quoted value spanning two lines."""
-    last = b" " + b"B" * (128 - len(header) - len(BODY) - 2) + b"\n"
-    blank = b"\n" * (128 - len(header) - len(BODY))
-    opened = b' q "' + b"C" * 56 + b"\n"
-    closing = b"C" * (128 - len(header) - len(opened) - 2) + b'"\n'
-    records = {"body": header + BODY + last, "blank": header + BODY + blank,
-               "quote": header + opened + closing}
-    over = {"body": header + BODY + b" B" + last[1:], "blank": header + BODY + blank + b"\n",
-            "quote": header + opened + b"C" + closing}
-    for name, record in records.items():
-        assert len(record) == 128 and len(over[name]) == 129, name
-        assert all(len(line) <= 64 for line in over[name].split(b"\n")), name
-    return records, over
-
-
-@HEADERS
-def test_n3_exact_logical_boundary_records_stay_valid(header):
-    limits = small(**LIMITS)
-    records, unused = boundary_records(header)
-    page, hidden, count = run([records["body"] + b"!\nend\n"], limits=limits)
-    assert page == marker(3) + "!\nend\n" and count == len(hidden) == 1
-    page, hidden, count = run([records["blank"] + b"!\nend\n"], limits=limits)
-    assert page == marker(2) + "\n" * (128 - len(header) - len(BODY)) + "!\nend\n"
-    assert count == len(hidden) == 1
-    # The quoted value is its own hidden record but stays inside the crypto/key record budget.
-    page, hidden, count = run([records["quote"] + b"!\nend\n"], limits=limits)
-    assert page == marker(3) + "!\nend\n" and count == len(hidden) == 2
-
-
-@HEADERS
-@pytest.mark.parametrize("kind", ["body", "blank", "quote"])
-def test_n3_one_byte_over_the_logical_boundary_is_refused(header, kind):
-    unused, over = boundary_records(header)
-    for name, chunks in splittings(over[kind] + b"!\nend\n").items():
-        exc, rendered = fail(chunks, limits=small(**LIMITS))
-        assert_refused(exc, rendered, "capture-limit-exceeded", "BBBB", "CCCC")
-
-
-@HEADERS
-def test_n3_separate_stanzas_and_statements_have_their_own_budget(header):
-    limits = small(**LIMITS)
-    # Separated by a real '!': two records, each below the limit, together above it.
-    page, hidden, count = run([header + BODY + b"!\n" + header + BODY + b"!\nhostname R1\n!\nend\n"],
-                              limits=limits)
-    assert page == marker(2) + "!\n" + marker(2) + "!\nhostname R1\n!\nend\n"
-    assert count == len(hidden) == 2
-    # A new unindented statement inside the stanza starts its own record.
-    page, hidden, count = run([header + BODY + header + BODY + b"!\nend\n"], limits=limits)
-    assert page == marker(4) + "!\nend\n" and count == len(hidden) == 2

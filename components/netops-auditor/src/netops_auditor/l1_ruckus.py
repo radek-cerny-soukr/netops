@@ -1,4 +1,4 @@
-"""Project Ruckus Unleashed replies into a value-limited Auditor snapshot."""
+"""Project Ruckus Unleashed replies into a typed Auditor snapshot."""
 from __future__ import annotations
 
 import ipaddress
@@ -42,6 +42,14 @@ ACTIONS = ("allow", "deny")
 INCOMPLETE_REASONS = ("pager", "timeout", "output-limit", "truncated", "invalid-utf8",
                       "authentication-failed", "transport-error", "command-rejected",
                       "permission-denied", "unrecognized-output", "visibility-unproven")
+LEGACY_FORMAT = "ruckus-audit-v1"
+FORMAT = "ruckus-audit-v2"
+# Exact Ruckus labels for the credential classes in docs/security/secret-classes.md.
+SECRET_LABELS = frozenset({
+    "password", "admin password", "ro community", "rw community", "trap server community",
+    "authentication pass phrase", "privacy phrase", "token", "passphrase", "guest friendly key",
+    "key", "wep key", "psk", "dynamic psk", "radius key", "radius secret", "shared secret",
+})
 
 
 class ParseError(ValueError):
@@ -52,12 +60,13 @@ class ParseError(ValueError):
 class Snapshot:
     sections: dict
     gaps: dict
+    format: str = FORMAT
 
     def section(self, name):
         return self.sections.get(name)
 
     def text(self):
-        return json.dumps({"format": "ruckus-audit-v1", "sections": self.sections, "gaps": self.gaps},
+        return json.dumps({"format": self.format, "sections": self.sections, "gaps": self.gaps},
                           sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
 
 
@@ -71,6 +80,18 @@ def _model(value):
 
 def _boolean(value):
     return type(value) is bool
+
+
+def _public_text(value):
+    return isinstance(value, str) and all(char.isprintable() or char == "\t" for char in value)
+
+
+def _vlan_id(value):
+    return type(value) is int and 1 <= value <= 4094
+
+
+def _target_value(value):
+    return isinstance(value, str) and _target(value) is True
 
 
 def prefix(value, family=None):
@@ -109,10 +130,10 @@ def _acl(value):
     return True
 
 
-def _wlan(value):
+def _wlan_rows(value, validate):
     if not isinstance(value, dict) or len(value) > 1024:
         return False
-    return all(re.fullmatch(r"0|[1-9][0-9]{0,4}", identifier) and _record(row, WLAN_FIELDS)
+    return all(re.fullmatch(r"0|[1-9][0-9]{0,4}", identifier) and validate(row)
                for identifier, row in value.items())
 
 
@@ -122,10 +143,22 @@ WLAN_FIELDS = {
     "encryption": lambda value: value == UNKNOWN_ENCRYPTION or value in tuple(ENCRYPTION.values()),
     "cipher": lambda value: value in tuple(CIPHER.values()),
     "pmf": lambda value: value in tuple(PMF.values()),
-    "vlan_id": lambda value: type(value) is int and 1 <= value <= 4094,
+    "vlan_id": _vlan_id,
 }
 MANAGEMENT_FIELDS = dict.fromkeys(("telnet", "http", "ssh", "https"), _boolean)
 SNMP_FIELDS = dict.fromkeys(("legacy_enabled", "ro_present", "rw_present", "v3_enabled", "v3_auth_priv"), _boolean)
+TARGET_FIELDS = dict.fromkeys(("enabled", "target_present"), _boolean)
+WLAN_FIELDS_V2 = {**WLAN_FIELDS, "ssid": _public_text}
+SNMP_FIELDS_V2 = {**SNMP_FIELDS, "contact": _public_text, "location": _public_text}
+NTP_FIELDS_V2 = {
+    **TARGET_FIELDS, "target": _target_value, "active_server": _target_value, "backup_server": _target_value,
+    "timezone": _public_text, "dst": _public_text, "sync_interval": _public_text,
+}
+SYSLOG_FIELDS_V2 = {
+    **TARGET_FIELDS, "target": _target_value,
+    **dict.fromkeys(("type", "facility", "priority", "ap_facility", "ap_priority", "event_log_level",
+                     "port", "protocol", "network_log_level", "local_log_level"), _public_text),
+}
 VALIDATE = {
     "identity": lambda value: _record(value, {"model": _model, "version": _version,
                                                "security_maintained": _boolean})
@@ -134,14 +167,23 @@ VALIDATE = {
     "admin": lambda value: _record(value, dict.fromkeys(
         ("credential_present", "unauthorized_account", "password_policy", "lockout_policy"), _boolean)),
     "snmp": lambda value: _record(value, SNMP_FIELDS),
-    "ntp": lambda value: _record(value, dict.fromkeys(("enabled", "target_present"), _boolean)),
-    "syslog": lambda value: _record(value, dict.fromkeys(("enabled", "target_present"), _boolean)),
-    "wlan": _wlan,
+    "ntp": lambda value: _record(value, TARGET_FIELDS),
+    "syslog": lambda value: _record(value, TARGET_FIELDS),
+    "wlan": lambda value: _wlan_rows(value, lambda row: _record(row, WLAN_FIELDS)),
     "acl": _acl,
 }
 SECTIONS = tuple(VALIDATE)
 GAP_SCOPES = (*SECTIONS, *(f"management.{field}" for field in MANAGEMENT_FIELDS),
               *(f"snmp.{field}" for field in SNMP_FIELDS), *(f"wlan.{field}" for field in WLAN_FIELDS))
+VALIDATE_V2 = {
+    **VALIDATE,
+    "snmp": lambda value: _record(value, SNMP_FIELDS_V2),
+    "ntp": lambda value: _record(value, NTP_FIELDS_V2),
+    "syslog": lambda value: _record(value, SYSLOG_FIELDS_V2),
+    "wlan": lambda value: _wlan_rows(value, lambda row: _record(row, WLAN_FIELDS_V2)),
+    "wlan_ssids": lambda value: _wlan_rows(value, _public_text),
+}
+GAP_SCOPES_V2 = (*GAP_SCOPES, "wlan.ssid", "snmp.contact", "snmp.location")
 
 
 def parse(text):
@@ -151,12 +193,16 @@ def parse(text):
     except ValueError:
         raise ParseError("invalid Ruckus audit snapshot") from None
     if (not isinstance(document, dict) or set(document) != {"format", "sections", "gaps"}
-            or document["format"] != "ruckus-audit-v1"
-            or not _record(document["sections"], VALIDATE)
-            or not _record(document["gaps"], dict.fromkeys(GAP_SCOPES, lambda reason: reason in INCOMPLETE_REASONS))
+            or document["format"] not in (LEGACY_FORMAT, FORMAT)):
+        raise ParseError("invalid Ruckus audit snapshot")
+    current = document["format"] == FORMAT
+    validators = VALIDATE_V2 if current else VALIDATE
+    gap_scopes = GAP_SCOPES_V2 if current else GAP_SCOPES
+    if (not _record(document["sections"], validators)
+            or not _record(document["gaps"], dict.fromkeys(gap_scopes, lambda reason: reason in INCOMPLETE_REASONS))
             or document["sections"].keys() & document["gaps"].keys()):
         raise ParseError("invalid Ruckus audit snapshot")
-    return Snapshot(document["sections"], document["gaps"])
+    return Snapshot(document["sections"], document["gaps"], document["format"])
 
 
 def _blocks(lines, header):
@@ -180,7 +226,8 @@ def _fields(lines, indent):
             label = label.strip()
             if label in result:
                 duplicates.add(label)
-            result[label] = value.strip()
+            value = value.strip()
+            result[label] = _mask_secret(value) if label.casefold() in SECRET_LABELS else value
     for label in duplicates:
         del result[label]
     return result
@@ -226,6 +273,8 @@ def _wlans(lines):
     if not rows or any(not row for row in rows.values()):
         return None
     return {identifier: _project(_fields(row, 6), {
+        "SSID": ("ssid", str),
+        "VLAN-ID": ("vlan_id", _parse_vlan),
         "Service": ("active", SWITCH.get), "Type": ("guest", USAGE.get),
         "Encryption": ("encryption", lambda value: ENCRYPTION.get(value.lower(), UNKNOWN_ENCRYPTION)),
         "Algorithm": ("cipher", lambda value: CIPHER.get(value.lower())),
@@ -233,6 +282,14 @@ def _wlans(lines):
         "Isolation across AP": ("isolation_across_ap", SWITCH.get),
         "80211w-pmf": ("pmf", lambda value: PMF.get(value.lower())),
     }) for identifier, row in rows.items()}
+
+
+def _parse_vlan(value):
+    if re.fullmatch(r"[0-9]{1,4}", value):
+        vlan = int(value)
+        if _vlan_id(vlan):
+            return vlan
+    return None
 
 
 def _target(value):
@@ -248,8 +305,11 @@ def _target(value):
 
 
 def _present(value):
-    # The allowlist carries presence only. Masked, quoted and arbitrary secret values are never serialized.
     return value not in ("", '""', "''")
+
+
+def _mask_secret(value):
+    return "<REDACTED>" if _present(value) else value
 
 
 def _auth_priv(block):
@@ -292,9 +352,19 @@ def _configuration(lines):
     for name, header in (("management", "Telnet Server"), ("ntp", "NTP"), ("syslog", "Log")):
         block = _blocks(lines, header)
         if block is not None:
-            rules = ({"Status": ("telnet", SWITCH.get)} if name == "management" else
-                     {"Status": ("enabled", SWITCH.get), "Address": ("target_present", _target)})
-            facts = _project(_fields(block, 2), rules)
+            fields = _fields(block, 2)
+            if name == "management":
+                facts = _project(fields, {"Status": ("telnet", SWITCH.get)})
+            else:
+                details = ({"Timezone": "timezone", "DST": "dst"} if name == "ntp" else {
+                    "Type": "type", "Facility": "facility", "Priority": "priority",
+                    "AP Facility": "ap_facility", "AP Priority": "ap_priority", "event log level": "event_log_level",
+                })
+                facts = _project(fields, {"Status": ("enabled", SWITCH.get), "Address": ("target_present", _target)})
+                if facts:
+                    facts.update(_project(fields, {label: (key, str) for label, key in details.items()}))
+                if facts.get("target_present"):
+                    facts["target"] = fields["Address"]
             if facts:
                 sections[name] = facts
     admin = _blocks(lines, "Administrator Name/Password")
@@ -307,7 +377,7 @@ def _configuration(lines):
     if legacy is not None:
         snmp.update(_project(_fields(legacy, 2), {
             "Status": ("legacy_enabled", SWITCH.get), "RO Community": ("ro_present", _present),
-            "RW Community": ("rw_present", _present),
+            "RW Community": ("rw_present", _present), "Contact": ("contact", str), "Location": ("location", str),
         }))
     if v3 is not None:
         snmp.update(_project(_fields(v3, 2), {"Status": ("v3_enabled", SWITCH.get)}))
@@ -319,7 +389,7 @@ def _configuration(lines):
 
 
 def project(command, text):
-    """Classify a framed CLI body and immediately drop every non-allowlisted value."""
+    """Classify a framed CLI body and retain typed public facts."""
     if PAGER.search(text):
         return {}, "pager"
     if re.search(r"(?m)^[ \t]*(?:Please login:|Password:|ruckus[>#])", text) or any(
@@ -335,7 +405,11 @@ def project(command, text):
         return ({"identity": facts}, "") if facts else ({}, "unrecognized-output")
     if command == WLANS:
         facts = _wlans(lines)
-        return ({"wlan": facts}, "") if facts is not None else ({}, "unrecognized-output")
+        if facts is None:
+            return {}, "unrecognized-output"
+        # A map of scalar values lets the collector check SSIDs against the enrolled credential.
+        ssids = {identifier: row.pop("ssid") for identifier, row in facts.items() if "ssid" in row}
+        return ({"wlan": facts, "wlan_ssids": ssids} if ssids else {"wlan": facts}), ""
     if command == CONFIG:
         facts = _configuration(lines)
         return facts, "" if facts else "unrecognized-output"

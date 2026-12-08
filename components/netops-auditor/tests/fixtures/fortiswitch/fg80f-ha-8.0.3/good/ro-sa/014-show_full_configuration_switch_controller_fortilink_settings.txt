@@ -1,0 +1,18 @@
+show full-configuration switch-controller fortilink- settings
+config switch-controller fortilink-settings
+    edit "fortilink"
+        set fortilink "fortilink"
+        set inactive-timer 15
+        set link-down-flush enable
+        set access-vlan-mode legacy
+        set admin-policy ''
+        config nac-ports
+            set onboarding-vlan "onboarding"
+            set lan-segment enabled
+            set nac-lan-interface "nac_segment"
+            set nac-segment-vlans "voice" "video"
+        end
+    next
+end
+
+SSS00SSS00000001(Primary) $ 

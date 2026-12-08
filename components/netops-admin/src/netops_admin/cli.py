@@ -427,6 +427,8 @@ def main(argv=None, *, require_export=True) -> int:
     export_exos.add_argument("--port", type=int, default=22)
     export_exos.add_argument("--login", required=True)
     export_exos.add_argument("--ssh-sha256", required=True, help="pinned SSH key fingerprint as SHA256:...")
+    export_exos.add_argument("--host-key", help="OpenSSH public host key '<type> <base64>' (the host_key of the device "
+                             "entry) whose SHA-256 is --ssh-sha256; the key is then not scanned")
     export_exos.add_argument("--legacy-ssh", choices=("rsa-sha1", "rsa-sha1-dh14"))
     export_exos.add_argument("--identity", type=Path, help="private SSH key file; omit to use NETOPS_BACKUP_PASSWORD")
     export_exos.add_argument("--file", required=True, help="existing saved configuration filename, including .cfg")
@@ -727,7 +729,8 @@ def main(argv=None, *, require_export=True) -> int:
         if args.command == "backup-exos":
             from netops_admin import backup_exos
             _emit(backup_exos.run(args.host, args.port, args.login, args.ssh_sha256, args.file, args.directory,
-                                  args.keep, args.confirm, identity=args.identity, legacy=args.legacy_ssh))
+                                  args.keep, args.confirm, identity=args.identity, legacy=args.legacy_ssh,
+                                  host_key=args.host_key))
             return 0
         if args.command == "backup-junos":
             from netops_admin import backup_junos

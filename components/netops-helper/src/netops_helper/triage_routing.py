@@ -582,6 +582,7 @@ class CiscoRunbook:
         self.sources = {}
         self.findings = {}
         self.captures = {}
+        self.unparsed = {}
 
     def capture(self, query, parameters=None):
         from . import normalization
@@ -599,6 +600,13 @@ class CiscoRunbook:
             self.sources[query] = {"status": state, "parameters": parameters,
                                    "content_sha256": item.get("content_sha256")}
             self.captures[query] = output if state in {"ok", "empty"} else None
+            if (query == "ip_sla_statistics" and state == "incomplete" and item.get("ok")
+                    and item.get("_capture_state") == "ok" and item.get("next_offset") is None
+                    and "ip_sla" in item):
+                # The full capture arrived, but the typed read could not verify the records.
+                from .fhrp import xe_ip_sla
+
+                self.unparsed[query] = xe_ip_sla(output)["unparsed_lines_text"]
         return self.captures[query]
 
     @staticmethod
@@ -736,7 +744,9 @@ def run_cisco_routing(runbook, address, vrf, sla_id):
                 if start["line_number"] < line["line_number"] and (end is None or line["line_number"] < end):
                     runbook.found("ip_sla", "operation_observed", start, line, id=sla_id, return_code=match[1])
                     return
-        runbook.unknown("ip_sla", query, "operation_not_listed" if summary["complete"] else "unparsed")
+        unparsed = runbook.unparsed.get(query, summary["unparsed_lines_text"])
+        runbook.unknown("ip_sla", query, "operation_not_listed" if summary["complete"] else "unparsed",
+                        **({"unparsed_lines_text": unparsed} if unparsed else {}))
 # --- firewall routing (1.0.12): routing information base and BGP neighbor detail ------------------------------------------------
 
 ROUTE_DATABASE_QUERIES = frozenset({"routing_table_database", "ipv6_routing_table_database"})

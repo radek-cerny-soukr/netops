@@ -4,10 +4,10 @@ FortiOS: the base configuration is the REAL anonymized ``show system interface``
 8.0.2 build 0251 (fixtures/real/fortinet/fortigate80f_8.0.2_build0251/captures_20261110/vlan_config.txt) and
 the identity the REAL ``get system status`` of the same device (fixtures/fortios_80f_802_flow_status.txt).
 The changed variants (DERIVED) insert, remove or change one line of that capture, using only the syntax it
-already has (``edit``/``set vlanid``/``next``) and ``set status up|down`` (the one value the minimal profile
-shows).  Both snapshots go through the real ``engine.config_read`` (minimal profile ``fortios-minimal-4``,
-serialized markers) and the real ``engine.config_diff``; only the OpenSSH client is the substituted one of
-tests/conftest.py (``wire``), answering each remote command from a table.
+already has (``edit``/``set vlanid``/``next``) and ``set status up|down``.  Both snapshots go through the real
+``engine.config_read`` (the default full profile; ``minimal`` is its alias and only secret values are masked) and
+the real ``engine.config_diff``; only the OpenSSH client is the substituted one of tests/conftest.py (``wire``),
+answering each remote command from a table.
 
 FortiADC: the REAL capture ``schedule_group_sg_now_full.txt`` of FortiADC-KVM 7.6.7 build 0676 through the
 ``schedule_wire`` fixture of test_triage_slb (the configuration stream transport replaced), one line removed.
@@ -34,7 +34,7 @@ SECTION = 'system interface'
 COMMAND = 'show system interface'
 HEADER = '--- base\n+++ other\n'
 VOICE = '                set vlanid "4091"\n'      # a line in the middle of the capture (edit "voice")
-VIDEO = '                set vlanid "4090"\n'      # a hidden value (edit "video")
+VIDEO = '                set vlanid "4090"\n'      # another value (edit "video")
 
 
 @pytest.fixture(autouse=True)
@@ -60,8 +60,8 @@ def _after(config, line, added):
 def _read(wire, auth, config, status=STATUS):
     _device(wire, {'get system status': [0, status], COMMAND: [0, config]})
     result = engine.config_read(auth, 'fortios', SECTION)
-    assert result['ok'] is True and result['redaction_profile'] == configuration.PROFILE, result
-    assert result['next_offset'] is None
+    assert result['ok'] is True and result['redaction'] == 'full' and result['redaction_version'] == 2, result
+    assert result['redaction_profile'].startswith('fortios-full-3:') and result['next_offset'] is None
     return result
 
 
@@ -78,12 +78,12 @@ def _body(diff):
     return text[len(HEADER):]
 
 
-def test_the_real_capture_reads_in_the_minimal_profile_with_hidden_values(wire):
+def test_the_real_capture_reads_with_every_name_and_value(wire):
     result = _read(wire, _auth(), CONFIG)
     output = result['untrusted_device_output']
-    # Minimal profile: every edit name and every value is hidden (8 interfaces: 16 hidden lines).
-    assert result['redacted_count'] == 16 and output.count('    set vlanid <REDACTED>\n') == 8
-    assert '"4091"' not in output and 'edit <REDACTED>\n' in output
+    # Default profile: no secret in the capture, so nothing is masked (8 interfaces, their names and VLAN IDs).
+    assert result['redacted_count'] == 0 and output.count('    set vlanid ') == 8
+    assert '    set vlanid 4091\n' in output and 'edit voice\n' in output and '<REDACTED' not in output
     assert configuration.LINE_DIFF_MAX_EDITS == 3000 and 'fortios' in configuration.LINE_DIFF_PLATFORMS
 
 
@@ -92,7 +92,8 @@ def test_one_inserted_line_in_the_middle_is_one_plus_line(wire):
     assert diff['ok'] is True and diff['platform'] == 'fortios' and diff['identical'] is False
     assert _body(diff) == '+    set status down\n'
     assert diff['secrets_changed'] == [] and diff['secrets_changed_count'] == 0
-    assert 'hidden_lines_compared' not in diff and 'base_capture' not in diff
+    assert 'hidden_lines_compared' not in diff and diff['redaction_version'] == 2
+    assert diff['base_capture']['redaction_version'] == diff['other_capture']['redaction_version'] == 2
 
 
 def test_one_removed_line_is_one_minus_line(wire):
@@ -108,33 +109,19 @@ def test_one_changed_value_is_one_minus_plus_pair(wire):
     assert diff['secrets_changed_count'] == 0
 
 
-def test_hidden_values_never_reach_the_diff_and_their_changes_are_secrets_changed(wire):
+def test_a_changed_vlan_id_and_a_new_interface_are_visible_changes(wire):
     other = _after(CONFIG.replace(VIDEO, '                set vlanid "4087"\n'), VOICE,
                    '                set status down\n')
     _, _, diff = _diff(wire, CONFIG, other)
-    # The changed hidden value: text unchanged (constant marker), one changed record; the visible insertion
-    # stays one '+' line.
-    assert _body(diff) == '+    set status down\n'
-    assert diff['secrets_changed_count'] == 1 and len(diff['secrets_changed']) == 1
-    assert diff['secrets_changed'][0].startswith('record:') and diff['identical'] is False
-    for value in ('4087', '4090', '"4091"'):
-        assert value not in diff['untrusted_device_output']
-    # Only the hidden value changed: an empty diff text, still not identical, still one record.
-    configuration._DIFFS.clear()
-    _, _, hidden_only = _diff(wire, CONFIG, CONFIG.replace(VIDEO, '                set vlanid "4087"\n'))
-    assert hidden_only['untrusted_device_output'] == '' and hidden_only['identical'] is False
-    assert hidden_only['secrets_changed_count'] == 1
-    # A new hidden line: one '+' marker line, never the value, and one new record.
+    # Network facts are no secrets: the changed VLAN ID is a '-'/'+' pair, the insertion one '+' line.
+    assert _body(diff) == '+    set status down\n-    set vlanid 4090\n+    set vlanid 4087\n'
+    assert diff['secrets_changed_count'] == 0 and diff['identical'] is False
     configuration._DIFFS.clear()
     _, _, added = _diff(wire, CONFIG, _after(CONFIG, VOICE, '            next\n            edit "lab-vlan"\n'
                                                                '                set vlanid "4087"\n'))
-    # Three '+' lines (the repeated marker lines may align either way round), one record for the edit name
-    # and one for the value.
     body = _body(added).split('\n')
-    assert body[-1] == '' and sorted(body[:-1]) == ['+    set vlanid <REDACTED>', '+edit <REDACTED>', '+next']
-    assert '4087' not in added['untrusted_device_output'] and 'lab-vlan' not in added['untrusted_device_output']
-    assert added['secrets_changed_count'] == 2
-    assert 'lab-vlan' not in json.dumps(added)
+    assert body[-1] == '' and sorted(body[:-1]) == ['+    set vlanid 4087', '+edit lab-vlan', '+next']
+    assert added['secrets_changed_count'] == 0
 
 
 def test_the_same_pair_is_identical(wire):
@@ -154,7 +141,7 @@ def test_another_firmware_stays_a_plain_incomparable_refusal(wire):
 
 
 def _vlans(count):
-    """DERIVED: ``count`` more VLAN interfaces in the shape of the capture (3 lines, 2 hidden, each)."""
+    """DERIVED: ``count`` more VLAN interfaces in the shape of the capture (3 lines each)."""
     return ''.join('            edit "lab-%d"\n                set vlanid "%d"\n            next\n' % (n, 2000 + n)
                    for n in range(count))
 
@@ -177,11 +164,11 @@ def test_more_than_the_edit_bound_is_config_diff_limit_exceeded(wire):
     at_bound = CONFIG.replace(marker, '            next\n' + _vlans(1000) + '            edit "video"\n', 1)
     _device(wire, {'get system status': [0, STATUS], COMMAND: [0, at_bound]})
     third = engine.config_read(auth, 'fortios', SECTION, limit=1000)
-    diff = engine.config_diff(auth, 'fortios', first['snapshot_id'], third['snapshot_id'], limit=48000)
+    diff = engine.config_diff(auth, 'fortios', first['snapshot_id'], third['snapshot_id'], limit=16000)
     assert diff['next_offset'] is not None   # paged: the first page only
     lines = diff['untrusted_device_output'].split('\n')
     assert lines[:2] == ['--- base', '+++ other'] and all(line[:1] == '+' for line in lines[2:-1])
-    assert diff['secrets_changed_count'] == 2000
+    assert diff['secrets_changed_count'] == 0 and '+edit lab-0' in lines
 
 
 @pytest.mark.parametrize('insert', [True, False])
@@ -256,8 +243,8 @@ def test_full_profile_added_and_removed_hidden_lines_do_not_renumber_unchanged_p
 
 
 def test_full_profile_does_not_show_a_changed_hidden_value(wire):
-    # Documented limit (unchanged by the follow-up review): the full profile keeps no secrets_changed records, so a pair that
-    # differs only in a hidden value is reported identical; the minimal profile reports it (next test).
+    # Documented limit: the full profile keeps no secrets_changed records, so a pair that differs only in a secret
+    # value is reported identical.
     auth = _auth()
     first = _read_full(wire, auth, _peers(1, first_secret='FAKE-A', last_secret=None))
     second = _read_full(wire, auth, _peers(1, first_secret='FAKE-X', last_secret=None))
@@ -266,30 +253,19 @@ def test_full_profile_does_not_show_a_changed_hidden_value(wire):
     assert diff['identical'] is True and 'FAKE' not in json.dumps(diff)
 
 
-def test_minimal_profile_same_scenario_stays_correct(wire):
+def test_minimal_is_an_alias_of_full_for_the_same_scenario(wire):
+    # docs/security/redaction-versions.md, rule 3: redaction='minimal' keeps working and gives the full profile.
     auth = _auth()
-
-    def read(config):
-        _device(wire, {'get system status': [0, STATUS], 'show ' + IPSEC: [0, config]})
-        result = engine.config_read(auth, 'fortios', IPSEC)
-        assert result['ok'] is True and result['redaction_profile'] == configuration.PROFILE, result
-        return result
-
-    first = read(_peers(1, first_secret='FAKE-A', last_secret=None))
-    second = read(_peers(1, first_secret=None, last_secret='FAKE-C'))
-    diff = engine.config_diff(auth, 'fortios', first['snapshot_id'], second['snapshot_id'])
-    # (psksecret is a secret key name: the response redaction shows its marker as '[REDACTED]'.)
-    assert _body(diff) == '-    set psksecret [REDACTED]\n+    set psksecret [REDACTED]\n'
-    # The removed secret of peer-a and the added one of peer-c; peer-b unchanged.
-    assert diff['secrets_changed_count'] == 2 and diff['identical'] is False
-    configuration._DIFFS.clear()
-    value = read(_peers(1, first_secret='FAKE-X', last_secret=None))
-    changed = engine.config_diff(auth, 'fortios', first['snapshot_id'], value['snapshot_id'])
-    assert changed['untrusted_device_output'] == '' and changed['secrets_changed_count'] == 1
-    assert changed['identical'] is False
-    for result in (diff, changed):
-        shown = json.dumps(result)
-        assert 'FAKE' not in shown and 'peer-' not in shown
+    base = _peers(1, first_secret='FAKE-A', last_secret=None)
+    full = _read_full(wire, auth, base)
+    _device(wire, {'get system status': [0, STATUS], 'show ' + IPSEC: [0, base]})
+    alias = engine.config_read(auth, 'fortios', IPSEC, redaction='minimal')
+    assert alias['ok'] is True and alias['redaction'] == 'full' and alias['redaction_version'] == 2
+    assert alias['redaction_profile'] == full['redaction_profile']
+    assert alias['untrusted_device_output'] == full['untrusted_device_output']
+    assert 'FAKE' not in json.dumps(alias) and 'edit peer-b' in alias['untrusted_device_output']
+    diff = engine.config_diff(auth, 'fortios', full['snapshot_id'], alias['snapshot_id'])
+    assert diff['identical'] is True and diff['untrusted_device_output'] == ''
 
 
 # verification: the input of a review finding (SYNTHETIC, made-up secret FAKE-*).  A psksecret added to

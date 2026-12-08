@@ -40,15 +40,20 @@ class WtpCapabilityLine(unittest.TestCase):
         value = json.dumps({"o": "a\\n" + CAPABILITY})
         self.assertIn('\\\\n128-length', value)
         cleaned, _ = redact(value)
-        self.assertNotIn("passwd", cleaned)
-        self.assertEqual(redact(value), baseline.redact(value))
+        # 1.0.18: the label stays, the value after it is hidden (not at a line start: no capability line).
+        self.assertEqual(cleaned, json.dumps({"o": "a\\n128-length passwd                 : [REDACTED]"},
+                                             separators=(",", ":")))
+        self.assertNotIn("enabled", cleaned)
         tail = json.dumps({"o": "set password \"x\\n" + CAPABILITY + "\\nSYNTHETIC_TAIL\""})
         self.assertNotIn("SYNTHETIC_TAIL", redact(tail)[0])
 
     def test_plain_text_backslash_n_is_not_a_line_break(self):
         for text in ("a\\n" + CAPABILITY, CAPABILITY + "\\nSYNTHETIC_TAIL", "token=x\\n" + CAPABILITY):
-            self.assertEqual(redact(text), baseline.redact(text), text)
-            self.assertNotIn("passwd", redact(text)[0])
+            # 1.0.18: the labels stay, every value after them is hidden.
+            cleaned = redact(text)[0]
+            self.assertIn("passwd", cleaned, text)
+            for hidden in ("enabled", "SYNTHETIC_TAIL", "x\\n"):
+                self.assertNotIn(hidden, cleaned, text)
 
     def test_capability_in_json_key_matches_1_0_6(self):
         text = '{"128-length passwd : enabled":"SYNTHETIC_TAIL"}'
@@ -67,7 +72,8 @@ class WtpCapabilityLine(unittest.TestCase):
             return body, records
         with tempfile.TemporaryDirectory() as directory:
             body, records = asyncio.run(scenario(directory))
-        self.assertEqual(records[0]["payload"], {"output": '"[REDACTED]"'})
+        # 1.0.18: the document is not withheld; the key keeps its label and loses its value, as does the key's value.
+        self.assertEqual(records[0]["payload"], {"output": '{"128-length passwd : [REDACTED]":"[REDACTED]"}'})
         self.assertNotIn("SYNTHETIC_TAIL", json.dumps(records))
 
     def test_audit_record_matches_1_0_6_and_hides_password_tail(self):

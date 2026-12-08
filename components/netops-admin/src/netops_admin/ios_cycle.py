@@ -326,7 +326,7 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
         step(runtime, record, "postcheck_failed", cause)
         return settle(runtime, access, record, plan, TIME_LIMIT if deadline.left() <= 0 else cause, timer_end, failure=exc)
     except Exception as exc:
-        step(runtime, record, "postcheck_failed", type(exc).__name__)
+        step(runtime, record, "postcheck_failed", execute._error_detail(plan, exc, type(exc).__name__))
         return settle(runtime, access, record, plan,
                       TIME_LIMIT if deadline.left() <= 0 else "postcheck unavailable", timer_end, failure=exc)
     if verdict["result"] != "match":

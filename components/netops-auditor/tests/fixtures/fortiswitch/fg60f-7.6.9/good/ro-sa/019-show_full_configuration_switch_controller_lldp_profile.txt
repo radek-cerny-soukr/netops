@@ -1,0 +1,121 @@
+show full-configuration switch-controller lldp-profile
+config switch-controller lldp-profile
+    edit "default"
+        set med-tlvs inventory-management network-policy location-identification
+        unset 802.1-tlvs
+        unset 802.3-tlvs
+        set auto-isl disable
+        config med-network-policy
+            edit "voice"
+                set status disable
+            next
+            edit "voice-signaling"
+                set status disable
+            next
+            edit "guest-voice"
+                set status disable
+            next
+            edit "guest-voice-signaling"
+                set status disable
+            next
+            edit "softphone-voice"
+                set status disable
+            next
+            edit "video-conferencing"
+                set status disable
+            next
+            edit "streaming-video"
+                set status disable
+            next
+            edit "video-signaling"
+                set status disable
+            next
+        end
+        config med-location-service
+            edit "coordinates"
+                set status disable
+            next
+            edit "address-civic"
+                set status disable
+            next
+            edit "elin-number"
+                set status disable
+            next
+        end
+    next
+    edit "default-auto-isl"
+        unset med-tlvs
+        unset 802.1-tlvs
+        unset 802.3-tlvs
+        set auto-isl enable
+        set auto-isl-hello-timer 3
+        set auto-isl-receive-timeout 60
+        set auto-isl-port-group 0
+        set auto-mclag-icl disable
+        set auto-isl-auth legacy
+    next
+    edit "default-auto-mclag-icl"
+        unset med-tlvs
+        unset 802.1-tlvs
+        unset 802.3-tlvs
+        set auto-isl enable
+        set auto-isl-hello-timer 3
+        set auto-isl-receive-timeout 60
+        set auto-isl-port-group 0
+        set auto-mclag-icl enable
+        set auto-isl-auth legacy
+    next
+    edit "fortivoice.fortilink"
+        set med-tlvs inventory-management network-policy location-identification
+        unset 802.1-tlvs
+        unset 802.3-tlvs
+        set auto-isl disable
+        config med-network-policy
+            edit "voice"
+                set status enable
+                set vlan-intf "voice"
+                set assign-vlan enable
+                set priority 0
+                set dscp 46
+            next
+            edit "voice-signaling"
+                set status enable
+                set vlan-intf "voice"
+                set assign-vlan enable
+                set priority 0
+                set dscp 46
+            next
+            edit "guest-voice"
+                set status disable
+            next
+            edit "guest-voice-signaling"
+                set status disable
+            next
+            edit "softphone-voice"
+                set status disable
+            next
+            edit "video-conferencing"
+                set status disable
+            next
+            edit "streaming-video"
+                set status disable
+            next
+            edit "video-signaling"
+                set status disable
+            next
+        end
+        config med-location-service
+            edit "coordinates"
+                set status disable
+            next
+            edit "address-civic"
+                set status disable
+            next
+            edit "elin-number"
+                set status disable
+            next
+        end
+    next
+end
+
+FortiGate-60F $ 

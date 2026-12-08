@@ -1,0 +1,7 @@
+show full-configuration switch-controller traffic-sniffer
+config switch-controller traffic-sniffer
+    set mode erspan-auto
+    set erspan-ip 0.0.0.0
+end
+
+FortiGate-60F # 

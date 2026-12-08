@@ -19,13 +19,21 @@ The [ZoneFlex Indoor AP 104.0 User Guide (800-71241-001 Rev A)](https://support.
 
 Every fresh capture validates the standalone identity with `get version` on its pinned PTY. `system_info` adds `get device-name` and `get uptime` and obtains the serial number from the login banner. `ethernet_info` joins `get eth` with `get interface`. `management_ip` adds `get ipaddr mgmt`, which can explicitly report `Network mgmt: n/a`.
 
-`wlans` joins `get interface` and reads `get ssid <wlan>` for each AP WLAN. `clients` sends `get station <wlan> list all` for every active AP WLAN. The recipes accept up to 32 distinct AP or monitor rows from the listing. Only a validated `wlan` plus 1–3 digits is used as a CLI selector. An empty station reply ending in `OK` means the AP reported no active stations. Incomplete or refused station reads leave the aggregate incomplete.
+`wlans` joins `get interface` and reads `get ssid <wlan>` and `get encryption <wlan>` for each AP WLAN. It reads `get pmf <wlan>` when the encryption reply has no PMF field. Normalized AP WLAN records include the security type, WPA version, authentication, encryption, cipher and PMF where reported. `clients` sends `get station <wlan> list all` for every active AP WLAN. The recipes accept up to 32 distinct AP or monitor rows from the listing. Only a validated `wlan` plus 1–3 digits is used as a CLI selector. An empty station reply ending in `OK` means the AP reported no active stations. Incomplete or refused supplementary reads leave the aggregate incomplete.
 
-`radios` adds `get channel wifi0`, `get channel wifi1`, `get txpower wifi0` and `get txpower wifi1`. The country code is AP-wide. `snmp` projects recognized agent, version and SNMPv2c trap settings from `get snmp`.
+`radios` adds `get channel wifi0`, `get channel wifi1`, `get txpower wifi0` and `get txpower wifi1`. The country code is AP-wide. `snmp` reads agent, version and SNMPv2c trap settings from `get snmp`, including contact and location. The `get snmpv3` reply adds a normalized v3 record with trap settings and users, including name, access (`ro`, `rw` or `trap`), authentication type and privacy type.
 
-## Excluded commands
+## Redaction
 
-The Helper allowlist excludes `get encryption` and `get snmpv3` because both can return credentials. Auditor uses a separate read mode and projects its own allowlisted facts. WLAN authentication and encryption fields are null, and SNMPv3 trap details are unavailable. Core masks communities in `get snmp`, and Helper projects allowlisted agent and trap fields before returning, hashing or paging the response.
+The version 2 reads keep every line of the `get encryption` and `get snmpv3` replies. The Helper replaces WPA passphrases and PSKs, WEP keys, RADIUS secrets, SNMPv3 authentication and privacy keys, and SNMP communities with `<REDACTED>` before hashing, paging and caching. Field labels and blank values stay visible. The same marker applies to configured communities in `get snmp`. Older responses can contain `[REDACTED]`.
+
+Shapes measured live on the 7055 (Solo 104.0.0.0.1347) with a synthetic value in a down test WLAN:
+
+- WPA2-PSK: `WPA PassPhrase   : <REDACTED>`.
+- WPA2 802.1X: `Authentication   : 802.1X EAP (Radius)`, `(Radius) NAS-ID`, then `Auth(P) IP`, `Auth(P) Port` and `Auth(P) Secret` for the primary authentication server and the same three `Acct(P)` lines for the primary accounting server. Only the two `Secret` values are masked; NAS-ID, addresses and ports stay.
+- WEP: `\tKey 1:128-bit HEX   "<REDACTED>"` and `\tdefault transmit key: 1`. Only the text between the quotes is masked; the key number, length and type stay.
+
+The Auditor types these WLANs (`wpa2` with `aes`, `wep`) without keeping the masked values. The firmware offers no WPA3/SAE or WPA2/WPA3 mixed mode, no DHCP server and no VLAN pooling. Backup RADIUS server lines were not measured.
 
 ## Limitations and deferred verification
 

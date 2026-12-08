@@ -1,0 +1,11 @@
+execute switch-controller get-conn-status
+Managed-devices in current vdom root:
+
+FortiLink interface : fortilink
+SWITCH-ID                             VERSION           STATUS         FLAG   ADDRESS              JOIN-TIME            SERIAL          
+S000SSSS00000002                      v7.4.9 (946)      Authorized/Up   2    192.0.2.2       Sat Dec  5 16:57:31 2026    S000SSSS00000002
+
+	 Flags: C=config sync, U=upgrading, S=staged, D=delayed reboot pending, E=config sync error, 2=L2, 3=L3, V=VXLAN, T=tunnel, X=External
+	 Managed-Switches: 1 (UP: 1 DOWN: 0 MAX: 24)
+
+FortiGate-60F # 

@@ -1,0 +1,5 @@
+show full-configuration switch-controller snmp-user
+config switch-controller snmp-user
+end
+
+SSS00SSS00000001(Primary) # 

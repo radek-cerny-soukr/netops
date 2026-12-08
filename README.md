@@ -2,9 +2,9 @@
 
 NetOps is a self-hosted MCP server for network administrators and operators who diagnose, audit and change enrolled devices. One Docker image includes Helper, Auditor, Admin and the shared Core engine. MCP clients use Streamable HTTP exclusively over HTTPS, with TLS verification and a bearer token.
 
-This README describes NetOps 1.0.17, including installation and upgrade from 1.0.16. [Release notes](release/notes-1.0.17.md)
+This README describes NetOps 1.0.18, including installation and upgrade from 1.0.17. [Release notes](release/notes-1.0.18.md)
 
-NetOps 1.0.17 adds Ruckus ZoneFlex standalone, Admin for Linux, Auditor catalogs for Ruckus and Linux, Linux bonds in Helper and firmware support warnings. [Changelog](CHANGELOG.md)
+NetOps 1.0.18 adds the FortiSwitch Auditor catalog, masking of credential values and redaction version 2 for configuration captures, support for Switch Engine universal hardware and physical Fabric Engine switches, and fixes from live tests. [Changelog](CHANGELOG.md)
 
 ## What NetOps does
 
@@ -20,38 +20,49 @@ NetOps 1.0.17 adds Ruckus ZoneFlex standalone, Admin for Linux, Auditor catalogs
 
 Use 64-bit Linux with Docker Engine and Compose, 2 vCPU, 2 GiB RAM and 2 GiB of free disk. Allow extra disk space for backups and audit data. Enable Docker SELinux support on Fedora. [Resource and network requirements](docs/quickstart-1.0.md#resource-limits)
 
-The host qualification and MCP client results below apply to 1.0.16. Host qualification, MCP client acceptance and image scan results for 1.0.17 are unconfirmed.
+The host qualification and MCP client results below apply to 1.0.17. Host qualification, MCP client acceptance and image scan results for 1.0.18 are unconfirmed.
 
 ## Supported platforms
 
-**Host qualification for NetOps 1.0.16.** Debian 13 (amd64, arm64) · Fedora 44 Server (amd64).
+**Host qualification for NetOps 1.0.17.** Debian 13 (amd64, arm64) · Fedora 44 Server (amd64).
 
 <a name="tested-mcp-clients"></a>
 
-**Tested MCP clients.** Codex CLI 0.173.0 and Claude Code 2.1.336.
+**Tested MCP clients.** Codex CLI 0.174.0 and Claude Code 2.1.337.
 
 | Platform | Helper | Auditor | Admin | Tested firmware |
 |---|---|---|---|---|
-| FortiOS | ✓ | ✓ (live on FortiGate 60F 7.6.8 build3744; no recorded evidence on FortiGate 80F 8.0.2 build0251) | ✓ | FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0251 |
-| FortiSwitch | ✓ | – | ✓ (through FortiOS: live port bounce on 108E and 224E-POE, live PoE cycle on 224E-POE only. The 108E refused PoE cycle. The exact switch builds were not recorded for these Admin operations; live without a recorded build on 108E series 7.4.9 build0946, 224E-POE 8.0.1 build0069) | 108E series 7.4.9 build0946, 224E-POE 8.0.1 build0069, managed through FortiLink |
+| FortiOS | ✓ | ✓ | ✓ | FortiGate 60F 7.6.9 build3752, FortiGate 80F 8.0.3 build0253 |
+| FortiSwitch | ✓ | ✓¹ | ✓² | 108E series 7.4.9 build0946, 224E-POE 8.0.2 build0107, managed through FortiLink |
 | FortiADC | ✓ | ✓ | ✓ | FortiADC-KVM 7.6.7 build0676 |
-| ExtremeXOS | ✓ (live on EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11; replay on X440-G2 33.7.1.6) | ✓ (live on X440-G2 33.7.1.6; no recorded evidence on EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11) | ✓ (live on EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11; no recorded evidence on X440-G2 33.7.1.6) | EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11, X440-G2 33.7.1.6 |
-| Cisco IOS / IOS XE | ✓ | ✓ (replay on IOSv 15.9(3)M12; no recorded evidence on IOSvL2 15.2(20200924:215240), IOL XE 17.18.2, IOL-L2 XE 17.18.2) | ✓ | IOSv 15.9(3)M12, IOSvL2 15.2(20200924:215240), IOL XE 17.18.2, IOL-L2 XE 17.18.2 |
-| Cisco NX-OS | ✓ | ✓ (replay on Nexus 9000v (N9K-C9300v) 9.3(12)) | ✓ | Nexus 9000v (N9K-C9300v) 9.3(12) |
-| Arista EOS | ✓ | ✓ (replay on cEOSLab 4.36.1F) | ✓ | cEOSLab 4.36.1F |
-| Juniper Junos | ✓ | ✓ (replay on vJunos-switch 26.2R1.7) | ✓ | vJunos-switch 26.2R1.7 |
+| ExtremeXOS | ✓ | ✓ | ✓³ | EXOS-VM 33.6.1.14, X435/X440-G2 33.7.1.6-patch1-11 |
+| Switch Engine | ✓ | ✓ | ✓ | 4220-12P-4X 33.7.1.6-patch1-32, 5320-48T-8XE 33.7.1.6-patch1-32 |
+| Cisco IOS / IOS XE | ✓ | ✓ | ✓⁴ | IOSv 15.9(3)M12, IOSvL2 15.2(20200924:215240), IOL XE 17.18.2, IOL-L2 XE 17.18.2 |
+| Cisco NX-OS | ✓ | ✓ | ✓ | Nexus 9000v (N9K-C9300v) 9.3(12) |
+| Arista EOS | ✓ | ✓ | ✓ | cEOSLab 4.36.1F |
+| Juniper Junos | ✓ | ✓ | ✓ | vJunos-switch 26.2R1.7 |
 | Ruckus Unleashed | ✓ | ✓ | ✓ | R610 200.15.6.212.27 |
 | Ruckus ZoneFlex standalone | ✓ | ✓ | ✓ | ZoneFlex 7055 Solo 104.0.0.0.1347 |
-| Linux | ✓ (live on Ubuntu 24.04.5; replay on Debian 13.7, Proxmox VE on Debian 13.7; no recorded evidence on Ubuntu 26.04.1, Proxmox VE on Debian 13.8) | ✓ (live on Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, Proxmox VE on Debian 13.8; no recorded evidence on Proxmox VE on Debian 13.7) | ✓ (live on Ubuntu 26.04.1, Debian 13.7; no recorded evidence on Ubuntu 24.04.5, Proxmox VE on Debian 13.7, Proxmox VE on Debian 13.8) | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, Proxmox VE on Debian 13.7, Proxmox VE on Debian 13.8 |
-| Fabric Engine (VOSS) | ✓ | ✓ | ✓ | Virtual 9.3.1.0 |
+| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, Proxmox VE 9.3.1 on Debian 13.8 |
+| Fabric Engine (VOSS) | ✓ | ✓ | ✓ | Virtual 9.3.1.0, 5320-48T-8XE 9.3.3.0, 4220-12P-4X 9.3.3.0 |
 
-✓ means that NetOps provides the role for the platform. Without a note, live evidence of the role is recorded on every build in the Tested firmware column. Otherwise the note names its scope and the evidence on each listed build: *live on* means that the role ran against the device; *live without a recorded build on* means that the role ran against that model, but the build was not recorded; *replay on* means that automated tests replay configurations or outputs captured live from that build; *no recorded evidence on* means that the support evidence overview contains no qualifying record for the role on that build. – means that NetOps has no such role for the platform.
+¹ FortiSwitch Auditor: FortiLink collection on each switch. The 108E result leaves six required port-role rules unproven.
+
+² FortiSwitch Admin: FortiLink port bounce on 108E 7.4.9 build0946 and 224E-POE 8.0.2 build0107. PoE cycle was measured on the 224E-POE only.
+
+³ ExtremeXOS Admin: The 1.0.18 runs covered EXOS-VM and both patched physical models. The X435 changes were limited to one empty port.
+
+⁴ Cisco IOS / IOS XE Admin: IOSvL2 verified empty VLAN preview, apply, independent readback and undo plus recovery of an interrupted create.
+
+The Tested firmware column lists current builds. ✓ means that the role was tested live on every current build. Its note, if any, gives the scope of the live tests. *not verified live* means that NetOps provides the role, but at least one current build has no live evidence of it. The note names these builds and shows the available evidence as *live without a recorded build on* (the role ran against that model and the build was not recorded), *replay only on* (automated tests replay outputs captured from that build) or *no recorded evidence on*. – means that NetOps has no such role for the platform.
+
+Historical evidence on FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0251, 224E-POE 8.0.1 build0069, X440-G2 33.7.1.6 and Proxmox VE on Debian 13.7 is listed in [Role evidence by build](docs/verified-support.md#role-evidence-by-build).
 
 [Roles and evidence by build](docs/verified-support.md#roles-by-platform) · [Details per function, dated evidence and limits](docs/verified-support.md).
 
 ## Quick start
 
-Once 1.0.17 is published, download its [compose.yaml](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/compose.yaml) and companion assets. Verify them and configure `.env` in your installation directory. [Step-by-step quickstart](docs/quickstart-1.0.md) · [Offline installation and pre-publication kits](docs/quickstart-1.0.md#5-download-and-verify-the-release)
+Once 1.0.18 is published, download its [compose.yaml](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/compose.yaml) and companion assets. Verify them and configure `.env` in your installation directory. [Step-by-step quickstart](docs/quickstart-1.0.md) · [Offline installation and pre-publication kits](docs/quickstart-1.0.md#5-download-and-verify-the-release)
 
 ```sh
 docker compose pull --quiet &&
@@ -64,15 +75,17 @@ Export the instance CA and bearer token, connect your MCP client and enroll devi
 
 ### Releases and upgrades
 
-Restore a backup of a 1.0.16 instance into a clean 1.0.17 installation. Before the backup, finish open Admin operations with `admin recover`. Take a fresh preview for each change after the upgrade. [Upgrade and rollback](docs/quickstart-1.0.md#upgrade-from-the-previous-release) · [Admin enrollment](docs/admin-configuration.md#enroll-the-device-and-verify-readiness)
+Restore a backup of a 1.0.17 instance into a clean 1.0.18 installation. Before the backup, finish open Admin operations with `admin recover`. Also complete any required `undo` or `recover` of snapshot-backed FortiOS changes recorded by 1.0.14 through 1.0.17, because after the upgrade both return `redaction_version_changed` for those records. An approval recognized as using an earlier redaction format returns `redaction_version_changed`. An otherwise mismatched approval hash returns `plan_changed`. Run and approve a fresh preview for each pending change after the upgrade. [Upgrade and rollback](docs/quickstart-1.0.md#upgrade-from-the-previous-release) · [Upgrade notes](release/notes-1.0.18.md#upgrade) · [Admin redaction](docs/admin-configuration.md#fortios-redaction-of-configuration-reads-1014)
 
-After upgrading from 1.0.16 to 1.0.17, re-enroll every enrolled Admin device before its next change. This includes EOS devices still using an enrollment issued by 1.0.15, even if they ran under 1.0.16. For an EOS device with that enrollment, verify the live accounts, AAA settings and roles. If Admin blocked the device for a baseline mismatch, investigate it and use `admin unblock` after accepting the verified live state. Run `admin enroll` and check readiness with `admin doctor`. [EOS enrollment recovery](docs/admin-configuration.md#recover-an-eos-enrollment-issued-by-1015)
+After upgrading from 1.0.17 to 1.0.18, check each enrolled Admin device. Admin profile files changed, so enrollments issued by 1.0.17 that bind them no longer match. While the NetOps instance is running, use the MCP tool `admin_doctor`. Use the CLI `admin doctor` only while the instance is stopped. Re-enroll a device whose `enrollment` check fails with `admin enroll` before its next change. [Admin enrollment](docs/admin-configuration.md#enroll-the-device-and-verify-readiness)
+
+Configuration captures now use redaction version 2. Backups, snapshots, retained reads and approved baselines written by 1.0.17 are not compared with new captures. Those of FortiOS, FortiADC and Ruckus Unleashed stay readable; on Cisco IOS, IOS XE, NX-OS and Arista EOS they are refused as a whole, and Junos records and ExtremeXOS backups of the earlier profile are not used. Take new snapshots or backups as needed, and approve a new baseline before resuming drift and baseline checks. Restart any paged read begun before the upgrade at offset 0. Auditor reports rules driven by `audit_intent` as `not-evaluated` when the intent does not request them, so evaluated counts and scores can change. [Redaction versions](docs/security/redaction-versions.md) · [Audit intent](components/netops-auditor/docs/management-policy.md#audit-intent)
 
 ## Verification and release
 
-Use cosign to verify the netops-1.0.17-SHA256SUMS file with `netops-1.0.17-SHA256SUMS.sigstore.json`. Check the downloaded files against the verified list and retain the signed image digest. [Verification steps](docs/quickstart-1.0.md#5-download-and-verify-the-release)
+Use cosign to verify the netops-1.0.18-SHA256SUMS file with `netops-1.0.18-SHA256SUMS.sigstore.json`. Check the downloaded files against the verified list and retain the signed image digest. [Verification steps](docs/quickstart-1.0.md#5-download-and-verify-the-release)
 
-**Acceptance of 1.0.17:** The results are unconfirmed. Once the release is published, verify any published installation and MCP client acceptance reports against the signed `netops-1.0.17-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
+**Acceptance of 1.0.18:** The results are unconfirmed. Once the release is published, verify any published installation and MCP client acceptance reports against the signed `netops-1.0.18-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
 
 ## Documentation
 

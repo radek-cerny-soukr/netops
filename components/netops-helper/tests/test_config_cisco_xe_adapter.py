@@ -158,13 +158,18 @@ def test_constants_and_profile_fingerprint():
     assert ad.IDENTITY_COMMANDS == ('show version',) and ad.IDENTITY_MAX_BYTES == 65536
     assert ad.IMAGE_FAMILY == 'X86_64BI_LINUX-ADVENTERPRISEK9-M'
     assert ad.VISIBILITY == ('account-rights-not-verified', 'formats-not-verified')
-    desc = ('cisco_xe', 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1', MARKER,
+    desc = ('cisco_xe', 'config_cisco_ios.StreamRedactor', 'ios-secret-classes-2', MARKER,
             'show running-config', ('show version',), 'X86_64BI_LINUX-ADVENTERPRISEK9-M',
             ('Linux', '17.18.2', 'fc3'))
     assert ad.POLICY_DESCRIPTOR == desc
     digest = hashlib.sha256(json.dumps(desc, separators=(',', ':')).encode('ascii')).hexdigest()
-    assert ad.PROFILE == 'cisco_xe-full-1:' + digest
+    assert ad.PROFILE == 'cisco_xe-full-2:' + digest
     assert ad.PROFILE != ios_ad.PROFILE
+    previous = ('cisco_xe', 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1',
+                '<UNVERIFIED:cisco-ios-opaque-line>', 'show running-config', ('show version',),
+                'X86_64BI_LINUX-ADVENTERPRISEK9-M', ('Linux', '17.18.2', 'fc3'))
+    assert ad.PREVIOUS_PROFILES == ('cisco_xe-full-1:' + hashlib.sha256(
+        json.dumps(previous, separators=(',', ':')).encode('ascii')).hexdigest(),)
 
 
 def test_assess_does_not_mutate_and_keeps_honesty():

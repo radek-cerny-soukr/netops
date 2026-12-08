@@ -1,0 +1,41 @@
+# X440G2-12p-10G4, ExtremeXOS 33.7.1.6-patch1-11 (lab, 2026-12-06): one-shot SSH exec reads (ssh HOST "COMMAND", no
+# terminal) of 'show configuration difference FILE [context N] [| count]'. Measured sizes and counts only; the answers
+# hold credential lines. File names anonymised: site-a = the selected (and booted) configuration, primary = another
+# saved file, older = an old saved file. Rows 1-30: the running configuration held one unsaved VLAN (2 added lines
+# against site-a); rows 31-32: after that VLAN was deleted again (the prompt kept its unsaved marker *).
+# Format: FILE CONTEXT(- = none) FILTER(count|-) BYTES CHANGED, where BYTES is the size of the exec answer and CHANGED
+# the number of +/- lines of the complete comparison of the same state (from an answer that printed it, the filtered
+# one or the interactive CLI). Without the filter the answer was empty from 8 KB on (7988 bytes was the largest one).
+# The interactive CLI printed the comparison of primary with context 256 (8345 bytes with the prompt).
+site-a 256 - 7701 2
+site-a - - 388 2
+site-a 1 - 252 2
+site-a 256 count 7718 2
+primary - - 1542 20
+primary 1 - 1303 20
+primary 3 - 1542 20
+primary 50 - 6887 20
+primary 100 - 7488 20
+primary 110 - 7635 20
+primary 120 - 7714 20
+primary 125 - 7756 20
+primary 130 - 7849 20
+primary 140 - 7967 20
+primary 143 - 7988 20
+primary 144 - 0 20
+primary 145 - 0 20
+primary 147 - 0 20
+primary 149 - 0 20
+primary 150 - 0 20
+primary 200 - 0 20
+primary 230 - 0 20
+primary 255 - 0 20
+primary 256 - 0 20
+primary 256 count 8323 20
+older - - 0 107
+older 1 - 0 107
+older 50 - 0 107
+older - count 9404 107
+older 256 count 12220 107
+site-a 256 - 0 0
+site-a 256 count 15 0

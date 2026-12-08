@@ -1,0 +1,9 @@
+show full-configuration switch-controller security-policy local- access
+config switch-controller security-policy local-access
+    edit "default"
+        set mgmt-allowaccess https ping ssh
+        set internal-allowaccess https ping ssh
+    next
+end
+
+FortiGate-60F # 

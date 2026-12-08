@@ -8,13 +8,33 @@ import pytest
 
 from netops import worker
 from netops.files import write_private
-from netops_helper import config_exos, engine, server
+from netops_helper import engine, server
 from test_config_exos_public import EXOSVM_VERSION, VERSION, Wire, _wire, env
 from test_proxy import _rewrite
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'real' / 'exos' / 'switch-config-20261118'
 DIFF = (FIXTURES / 'vm-dirty.out').read_bytes()
-COMMAND = 'show configuration difference primary context 256'
+# the counted comparison (netops_core.exos_config.counted_comparison_command): the one-shot answer without | count is
+# empty above about 8 KB although the files differ (X440-G2 33.7.1.6-patch1-11, Admin fixture
+# x440g2-33.7.1.6__difference-exec.txt), so only an answer with its matching Total lines counts
+COMMAND = 'show configuration difference primary context 256 | count'
+X440_EXEC = (Path(__file__).parents[2] / 'netops-admin' / 'tests' / 'fixtures' / 'exos_live_1018'
+             / 'x440g2-33.7.1.6__difference-exec.txt')
+
+
+def counted(diff):
+    """The | count answer of a comparison: its lines and Total lines: N."""
+    return diff + b'Total lines: %d\n' % len(diff.decode().splitlines())
+
+
+def measured_x440_exec():
+    """[(file, context, counted, bytes, changed)] of the measured X440-G2 exec answers."""
+    rows = []
+    for line in X440_EXEC.read_text().splitlines():
+        if line and not line.startswith('#'):
+            name, context, pipe, size, changed = line.split()
+            rows.append((name, None if context == '-' else int(context), pipe == 'count', int(size), int(changed)))
+    return rows
 
 
 @pytest.fixture(autouse=True)
@@ -57,12 +77,18 @@ def _standalone_prompt(dirty):
 
 
 @pytest.mark.parametrize('output,dirty,rc,changed,missing', [
-    (b'', False, 0, False, []),
-    (b'', True, 0, False, []),
-    (DIFF, True, 0, True, []),
-    (DIFF.rsplit(b'+', 1)[0], True, 0, None, ['difference_unverified']),
+    (counted(b''), False, 0, False, []),
+    (counted(b''), True, 0, False, []),
+    (counted(DIFF), True, 0, True, []),
+    (counted(DIFF.rsplit(b'+', 1)[0]), True, 0, None, ['difference_unverified']),
+    # a cut answer: its last line counts more lines than came
+    (DIFF.rsplit(b'+', 1)[0] + b'Total lines: %d\n' % len(DIFF.splitlines()), True, 0, None,
+     ['difference_unverified']),
+    # before: the empty one-shot answer of X440-G2 above about 8 KB was no difference (content_changed false)
+    (b'', True, 0, None, ['difference_unverified']),
+    (DIFF, True, 0, None, ['difference_unverified']),
     (b'\x07%% Invalid input detected.\r\n', False, 254, None, ['difference_refused']),
-    (DIFF, None, 0, True, ['prompt_unverified']),
+    (counted(DIFF), None, 0, True, ['prompt_unverified']),
 ])
 def test_running_vs_saved_public(env, output, dirty, rc, changed, missing):
     _access(env)
@@ -97,7 +123,7 @@ def test_running_vs_saved_compares_ssh_user_key_content_independently_of_order(e
     if case == 'binding':
         diff = diff.replace(b'+configure sshd2 user-key example-key01 add user operator01',
                             b'+configure sshd2 user-key example-key01 add user operator04')
-    wire.identity[COMMAND] = diff
+    wire.identity[COMMAND] = counted(diff)
     _prompt(env, _standalone_prompt(False))
 
     data = _compare()['structuredContent']
@@ -115,8 +141,8 @@ def test_running_vs_saved_after_factory_default(env, base, configuration):
     _access(env)
     switch = (FIXTURES / 'vm-factory-default-switch.out').read_text()
     wire = _wire(env, Wire(version=EXOSVM_VERSION, switch=switch))
-    command = f'show configuration difference {configuration} context 256'
-    wire.identity.update({'ls': b'primary.cfg\nsecondary.cfg\n', command: b''})
+    command = f'show configuration difference {configuration} context 256 | count'
+    wire.identity.update({'ls': b'primary.cfg\nsecondary.cfg\n', command: b'Total lines: 0\n'})
     _prompt(env, _standalone_prompt(False))
 
     result = _compare(base_snapshot=base)
@@ -139,7 +165,7 @@ def test_running_vs_saved_stack_prompt(env, dirty):
     _access(env)
     switch = (FIXTURES / 'vm-switch.out').read_text().replace('host06', 'Stack')
     wire = _wire(env, Wire(version=EXOSVM_VERSION, switch=switch))
-    wire.identity[COMMAND] = DIFF if dirty else b''
+    wire.identity[COMMAND] = counted(DIFF if dirty else b'')
     prompt = (FIXTURES / 'documented-stack-prompt.out').read_bytes().rstrip(b'\n')
     _prompt(env, b'\r\n' + (b'* ' if dirty else b'') + prompt + b' ')
 
@@ -171,7 +197,11 @@ def test_real_configuration_redaction_public(env, model, version):
     text = data['untrusted_device_output']
     assert data['capture_complete'] and not data['configuration_complete']
     assert 'enable ssh2\n' in text and 'disable telnet\n' in text
-    assert config_exos.MARKER in text and '[fixture-opaque]' not in text
+    # Redaction version 2: every line comes back, only the account values are masked.
+    assert '# Module vlan configuration.\n' in text and '# Module aaa configuration.\n' in text
+    # the quoted account value keeps its quotes around the mask, as the switch prints it.
+    assert 'create account user fixture-user "<REDACTED>"\n' in text and '[fixture-opaque]' not in text
+    assert data['credential_redactions'] == 2 and data['unverified_count'] == 0
     assert 'firmware_support' not in data
 
 
@@ -185,7 +215,7 @@ def test_saved_comparison_handles_ssh_failure(env, stage, failure, missing):
 
     _access(env)
     wire = Wire(version=EXOSVM_VERSION, switch=(FIXTURES / 'vm-switch.out').read_text())
-    wire.identity[COMMAND] = DIFF
+    wire.identity[COMMAND] = counted(DIFF)
     _wire(env, wire)
 
     def read(*args, **kwargs):
@@ -216,3 +246,27 @@ def test_booted_comparison_with_no_verified_filename_never_reads_diff(env):
     assert not result["ok"] and not result["comparison_complete"]
     assert result["reason"] == "saved_configuration_unverified"
     assert wire.commands == ["show version", "show switch"]
+
+
+def test_the_measured_x440_exec_answers_need_the_count():
+    rows = measured_x440_exec()
+    # the one-shot answer without the filter was empty for comparisons with changed lines (above about 8 KB) ...
+    assert any(not filtered and size == 0 and changed for _f, _c, filtered, size, changed in rows)
+    # ... and with | count every answer was complete; no difference was the 15 bytes of Total lines: 0
+    assert all(size for _f, _c, filtered, size, _n in rows if filtered)
+    assert ('site-a', 256, True, len(b'Total lines: 0\n'), 0) in rows
+
+
+@pytest.mark.parametrize('answer,changed,missing', [
+    (b'', None, ['difference_unverified']),           # site-a/primary 256 without the filter: 0 bytes, 2/20 changed
+    (b'Total lines: 0\n', False, []),                 # site-a 256 | count after the VLAN was deleted: 15 bytes
+], ids=['empty-exec-answer-with-changes', 'counted-no-difference'])
+def test_running_vs_saved_on_the_measured_x440_exec_answers(env, answer, changed, missing):
+    _access(env)
+    wire = _wire(env, Wire(version=EXOSVM_VERSION, switch=(FIXTURES / 'vm-switch.out').read_text()))
+    wire.identity[COMMAND] = answer
+    _prompt(env, _standalone_prompt(True))
+    data = _compare()['structuredContent']
+    assert data['comparison_complete'] is (not missing) and data['missing'] == missing
+    assert data.get('content_changed') is changed
+    assert wire.commands == ['show version', 'show switch', COMMAND]

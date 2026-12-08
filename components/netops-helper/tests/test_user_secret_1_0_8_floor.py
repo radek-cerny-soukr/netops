@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`username ... secret|password` redaction stays a superset of 1.0.8 (verification).
+"""`username ... secret|password` redaction stays a superset of the secret-class values 1.0.8 hid (verification).
 
 Commit f0f5f46 narrowed CISCO_USER_SECRET to space/tab separators on one line, so a
 value after NBSP/Unicode whitespace or a wrapped `username X\\nsecret 9 VALUE` leaked
@@ -19,6 +19,7 @@ import pytest
 
 from netops_helper import sanitize
 from netops_helper.sanitize import redact, redact_response
+from support.secret_floor import helper_floor, independent_json_lines, secret_floor
 
 CANARY = "synthetic-canary"
 FUNCTIONS = {"redact": redact, "redact_response": lambda text: redact_response(text, ())}
@@ -37,6 +38,7 @@ LEAK_INPUTS = {
     "em-space-before-username": "\u00a0\u2003username synthetic secret 9 synthetic-canary\n",
     "wrapped-name-and-secret": "\nusername synthetic\nsecret 9 synthetic-canary\n",
     "wrapped-crlf": "username synthetic\r\nsecret 9 synthetic-canary\r\n",
+    "wrapped-before-account": "USERNAME\r\n\tsynthetic \tsecret\tsynthetic-canary",
     "nbsp-before-type": "username synthetic secret\u00a09 synthetic-canary\n",
     "nbsp-before-secret": "username synthetic\u00a0secret 9 synthetic-canary\n",
     "nbsp-before-value": "username synthetic password 7\u00a0synthetic-canary\n",
@@ -194,7 +196,8 @@ def test_every_character_hidden_by_the_1_0_8_chain_stays_hidden():
         if number % 7 == 0:
             found = re.findall(r"cn\S{3}", text)
             secrets = tuple(found[:1])
-        floor = _hidden(text, RELEASE.redact_1_0_8(text, secrets))
+        released = _hidden(text, RELEASE.redact_1_0_8(text, secrets))
+        floor = {char for char in helper_floor(text, secrets) if char >= "\u4e00"}
         if not floor:
             continue
         checked += 1
@@ -206,9 +209,10 @@ def test_every_character_hidden_by_the_1_0_8_chain_stays_hidden():
                 withheld += 1  # output withheld: nothing is disclosed
                 continue
             assert floor <= _hidden(text, result), (name, text, sorted(floor - _hidden(text, result)))
-        # The product's own floor ranges reproduce the 1.0.8 copy character by character.
+        # Compare the product's coverage with the independently classified reference.
         ranges = sanitize._floor_1_0_8_ranges(text, tuple(sorted(set(secrets), key=len, reverse=True)))
-        covered = {char for start, end in ranges for char in text[start:end] if char >= "\u4e00"}
+        covered = secret_floor(text, {char for start, end in ranges for char in text[start:end] if char in released},
+                               secrets)
         assert covered == floor, text
     assert checked > 1000
 
@@ -218,10 +222,34 @@ def test_floor_inside_json_string_documents():
     checked = 0
     for _ in range(600):
         text = _floor_case(generator, unique)
-        document = json.dumps({"stdout": text, "lines": text.split("\n")}, ensure_ascii=False, indent=1)
-        floor = _hidden(document, RELEASE.redact_1_0_8(document))
+        document = json.dumps({"stdout": text, "lines": independent_json_lines(text)}, ensure_ascii=False, indent=1)
+        released = _hidden(document, RELEASE.redact_1_0_8(document))
+        floor = secret_floor(text, released)
         if not floor:
             continue
         checked += 1
-        assert floor <= _hidden(document, redact(document)), document
+        covered = secret_floor(text, released & _hidden(document, redact(document)))
+        assert covered == floor, document
     assert checked > 100
+
+
+@pytest.mark.parametrize("name,rule,removed,text", [
+    ("net-snmp", "COMMUNITY_VALUE_SECRET", r"|r[ow]community6?", "rwcommunity6 synthetic-floor"),
+    ("SNMP CLI", "SNMP_CLI_SECRET", r"snmp-server\s+community|", "snmp-server\u00a0community synthetic-floor"),
+])
+def test_snmp_floor_kills_a_narrowed_helper_rule(monkeypatch, name, rule, removed, text):
+    value = "synthetic-floor"
+    assert secret_floor(text, value) >= set(value) - set(text[:text.index(value)])
+
+    def check_floor():
+        assert value not in redact(text), name
+        if name == "SNMP CLI":
+            start = text.index(value)
+            assert (start, start + len(value)) in sanitize._floor_1_0_8_ranges(text, ())
+
+    check_floor()
+    pattern = getattr(sanitize, rule)
+    assert removed in pattern.pattern
+    monkeypatch.setattr(sanitize, rule, re.compile(pattern.pattern.replace(removed, ""), pattern.flags))
+    with pytest.raises(AssertionError):
+        check_floor()

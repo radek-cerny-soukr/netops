@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""verification: a cut of the redacted output must not break the 1.0.8 floor.
+"""verification: a cut of the redacted output must not break the secret-class floor.
+
+Since W1 the released chains are references for the secret classes only (``support.secret_floor``,
+docs/security/secret-classes.md): every secret-class value that the 1.0.8 chain with the same limit hid stays
+hidden in every prefix; a network fact it hid may be shown.
 
 Review finding: ``redact()`` checked its floor over the whole output, but the diagnostics then
 send only the first ``max_bytes`` UTF-8 bytes (``engine._fortiadc_diagnostics``). The new
@@ -31,6 +35,7 @@ import pytest
 
 from netops_helper import sanitize as S
 from netops_helper.sanitize import redact
+from support.secret_floor import secret_floor
 
 HERE = pathlib.Path(__file__).parent
 
@@ -115,8 +120,9 @@ def _transport(monkeypatch):
 
 
 def _auth(platform):
-    return SimpleNamespace(alias="lab", secrets=(), host_key_fingerprint="pin", port=22, login="ro",
-                           legacy_ssh=False, ssh_platform=platform)
+    # redaction_secrets: the known secrets of the target (TargetAuth.redaction_secrets) that the engine masks.
+    return SimpleNamespace(alias="lab", secrets=(), redaction_secrets=(), host_key_fingerprint="pin", port=22,
+                           login="ro", legacy_ssh=False, ssh_platform=platform)
 
 
 def _fortiadc_diagnostics(monkeypatch, raw, max_bytes):
@@ -176,9 +182,10 @@ def test_review_input_on_every_engine_cut(monkeypatch, path, prefix, max_bytes):
     # The proxy and the product on the tool result (object and JSON text), as on the way to the client.
     for value in (result, json.dumps(result), returned):
         assert CANARY not in _client(value), path
-    # Never weaker than the 1.0.8 chain with the same limit.
+    # Every secret-class value the 1.0.8 chain with the same limit hid stays hidden.
     old = _released_1_0_8(raw, max_bytes)
-    assert not FLOOR._hidden(R6._cjk_values(raw), old) - FLOOR._hidden(R6._cjk_values(raw), returned)
+    values = R6._cjk_values(raw)
+    assert not secret_floor(values, FLOOR._hidden(values, old)) - FLOOR._hidden(values, returned)
 
 
 @pytest.mark.parametrize("path", PATHS)
@@ -217,7 +224,7 @@ def _fuzz_inputs():
 
 def _fuzz_leaks(count, first=False):
     """(index, size, leaked characters) of fuzz inputs whose cut redact() output, after the proxy and
-    the product, shows a character that 1.0.8 with the same limit or the released chains hide;
+    the product, shows a secret-class value that 1.0.8 with the same limit or the released chains hide;
     and the number of cut outputs that differ from the output without a cut."""
     generator = random.Random(SEED + 1)
     hidden = FLOOR._hidden
@@ -226,7 +233,8 @@ def _fuzz_leaks(count, first=False):
         if index >= count:
             break
         chars = _cjk_set(text)
-        floor = hidden(text, R6._old_helper_chain(text)) | hidden(text, R6._old_helper_chain_1_0_6(text))
+        floor = secret_floor(text, hidden(text, R6._old_helper_chain(text))
+                             | hidden(text, R6._old_helper_chain_1_0_6(text)))
         helper = str.__str__(FLOOR.RULES_1_0_8._redact_credentials(text, ()))
         try:
             whole = redact(text)
@@ -242,8 +250,8 @@ def _fuzz_leaks(count, first=False):
             assert len(returned.encode("utf-8")) <= size
             old = _released_1_0_8(text, size)
             shown_old = chars & set(old)
-            # What 1.0.8 with this limit hid of its own prefix.
-            hidden_cut = (chars & set(_cut(helper, size))) - shown_old
+            # What 1.0.8 with this limit hid of its own prefix (its secret-class values).
+            hidden_cut = secret_floor(text, (chars & set(_cut(helper, size))) - shown_old)
             forbidden = (floor | hidden_cut) - shown_old
             for value in (returned, {"untrusted_device_output": returned}):
                 leak = chars & set(_client(value)) & forbidden
@@ -285,7 +293,7 @@ def test_fuzz_cut_of_a_json_document_keeps_the_released_floor():
             continue
         document = json.dumps({"config": text}, ensure_ascii=False)
         chars = _cjk_set(text)
-        floor = hidden(text, R6._old_helper_chain(document))
+        floor = secret_floor(document, hidden(text, R6._old_helper_chain(document)))
         helper = str.__str__(FLOOR.RULES_1_0_8._redact_credentials(document, ()))
         try:
             whole = redact(document)
@@ -298,7 +306,7 @@ def test_fuzz_cut_of_a_json_document_keeps_the_released_floor():
                 continue
             old = _released_1_0_8(document, size)
             shown_old = chars & set(old)
-            forbidden = (floor | ((chars & set(_cut(helper, size))) - shown_old)) - shown_old
+            forbidden = (floor | secret_floor(document, (chars & set(_cut(helper, size))) - shown_old)) - shown_old
             leak = chars & set(_client(returned)) & forbidden
             assert not leak, (index, size, document[:200], sorted(leak), returned[-300:])
 

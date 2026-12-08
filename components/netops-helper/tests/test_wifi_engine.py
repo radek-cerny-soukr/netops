@@ -81,7 +81,8 @@ def read(target, query, parameters=None):
 
 def test_events_run_as_one_session_with_exactly_the_four_commands(wire, monkeypatch):
     sent = []
-    fake_terminal(monkeypatch, ["", "", "", fixture("log_display_wireless")], sent)
+    capture = fixture("log_display_wireless")
+    fake_terminal(monkeypatch, ["", "", "", capture], sent)
     answer = read(auth("wifi_events"), "wifi_events", {"lines": "20"})
     assert sent == [
         "execute log filter category event",
@@ -90,6 +91,7 @@ def test_events_run_as_one_session_with_exactly_the_four_commands(wire, monkeypa
         "execute log display",
     ]
     assert answer["ok"] is True and answer["transport"] == "pty"
+    assert answer["untrusted_device_output"] == capture.strip("\n")
     wifi = answer["wifi"]
     assert (wifi["found"], wifi["returned"], len(wifi["records"]), wifi["unparsed"]) == (211, 20, 20, [])
     assert "mac_filter" not in wifi

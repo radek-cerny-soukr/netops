@@ -17,7 +17,7 @@ from .collect import (
 
 ADAPTER = "ruckus-zoneflex-standalone"
 TESTED_BUILDS = (("7055", "104.0.0.0.1347"),)
-SNMP_LEGACY = ("legacy_enabled", "ro_present", "rw_present")
+SNMP_LEGACY = ("legacy_enabled", "ro_present", "rw_present", "contact", "location")
 SNMP_V3 = ("v3_enabled", "v3_auth_priv")
 
 

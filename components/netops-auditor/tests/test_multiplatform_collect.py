@@ -634,6 +634,33 @@ def test_exos_cli_idle_timeout_uses_proven_cfgmgr(data, version, switch):
         assert [dict(finding.evidence)["state"] for finding in findings] == expected
 
 
+# X670G2-48x-4q with ExtremeXOS 31.7.1.4-patch1-56 (live, 2026-12-05): `show switch` reports
+# `System Type: X670G2-48x-4q` and the dump ends with `# Module vpex configuration.` like X440-G2.
+# DERIVED: the X440-G2 dump and answers carry the measured X670 model and build.
+X670_VERSION = EXOS_VERSION_ANSWER.replace(b"version 33.7.1.6 33.7.1.6-patch1-11", b"version 31.7.1.4 31.7.1.4-patch1-56")
+
+
+@pytest.mark.parametrize("model", [b"X670G2-48x-4q", b"X670G2-48X-4Q", b"x670g2-48x-4q"])
+def test_x670g2_dump_proves_modules_before_vpex(model):
+    assert X670_VERSION != EXOS_VERSION_ANSWER
+    switch = X440_SWITCH.replace(b"X440G2-12p-10G4", model)
+    assert switch != X440_SWITCH
+    snapshot, _, _ = exos_collect(EXOS_DUMP, X670_VERSION, switch)
+    assert snapshot.metadata.complete and not snapshot.metadata.integrity_reason
+    assert snapshot.metadata.tree.modules[-1] == "vpex"
+    assert proven(snapshot.metadata) == set(snapshot.metadata.tree.modules[:-1])
+    # A cut that loses the vpex header is not a complete X670 dump.
+    cut = EXOS_DUMP.split(b"# Module vpex configuration.\n", 1)[0]
+    assert cut != EXOS_DUMP
+    assert not exos_collect(cut, X670_VERSION, switch)[0].metadata.complete
+
+
+@pytest.mark.parametrize("model", [b"X670G2-72x", b"X670-48x", b"X670G2-48x-4q-B"])
+def test_other_x670_models_stay_unmeasured(model):
+    snapshot, _, _ = exos_collect(EXOS_DUMP, X670_VERSION, X440_SWITCH.replace(b"X440G2-12p-10G4", model))
+    assert snapshot.metadata.integrity_reason == "unknown-end-format"
+
+
 @pytest.mark.parametrize(("data", "version", "switch"), [
     (X435_DUMP, X435_VERSION, X435_SWITCH.replace(b"X435-8P-4S", b"X435-24P-4S")),
     (EXOS_DUMP, EXOS_VERSION_ANSWER, X440_SWITCH.replace(b"X440G2-12p-10G4", b"X440G2-24p-10G4")),

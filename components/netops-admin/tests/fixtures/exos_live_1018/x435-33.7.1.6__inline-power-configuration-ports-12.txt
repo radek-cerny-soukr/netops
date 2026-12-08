@@ -1,0 +1,1 @@
+Port 12 is not inline-power capable

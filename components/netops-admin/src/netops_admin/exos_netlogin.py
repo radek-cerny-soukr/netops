@@ -290,7 +290,9 @@ def _read(access, table, command):
 def netlogin_state(text, radius):
     mode = re.search(r"^NetLogin Authentication Mode\s*:.*MAC-based (ENABLED|DISABLED)", text, re.MULTILINE)
     vlan = re.search(r'^NetLogin VLAN\s*:\s*(?:"([^"]+)"|(<Not Configured>))\s*$', text, re.MULTILINE)
-    enabled = re.search(r"^Netlogin RADIUS: (enabled|disabled)\s*$", radius, re.MULTILINE)
+    # " *" marks a global value in use (legend of show radius netlogin); 4220 with 33.7.1.6-patch1-32 prints
+    # "Netlogin RADIUS: disabled *" before network login has been configured (measured 2026-12-06)
+    enabled = re.search(r"^Netlogin RADIUS: (enabled|disabled)(?: \*)?\s*$", radius, re.MULTILINE)
     if mode is None or vlan is None or enabled is None:
         unreadable(NETLOGIN)
     if mode[1] == "DISABLED" and vlan[2] and enabled[1] == "disabled":
@@ -314,6 +316,10 @@ def port_state(text, key):
     if port[1] != key:
         unreadable(PORT)
     fields = dict(re.findall(r"^([A-Za-z][A-Za-z -]*?)\s*:\s*(.*?)\s*$", text, re.MULTILINE))
+    if fields.get("Authentication") == "Disabled" and fields.get("Port State") == "Administratively Disabled":
+        # Switch Engine 33.7.1.6-patch1-32 (5320-48T-8XE) keeps printing the block of a port that is still a VLAN
+        # member after disable netlogin ports N mac: network login is off on the port (measured, 5320-B)
+        return None
     if fields.get("Authentication") != "mac-based" or fields.get("Port State") != "Enabled":
         return {"authentication": fields.get("Authentication", "unknown")}
     return {}

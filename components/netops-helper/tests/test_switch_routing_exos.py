@@ -25,7 +25,7 @@ CASES = {
     'route_table_vr': 'routes', 'ipv6_route_table_vr': 'routes6',
     'arp_table_vr': 'arp', 'ipv6_neighbors_vr': 'nd',
 }
-EMPTY_ROUTING = ('ospf_neighbors', 'ospf_lsdb', 'bfd_sessions')
+EMPTY_ROUTING = ('ospf_neighbors', 'ospf_interfaces', 'ospf_lsdb', 'bfd_sessions')
 
 
 def auth(query):
@@ -82,6 +82,19 @@ def test_exos_routing_status_250_errors_do_not_mean_empty(monkeypatch, query, fa
     result = engine.ssh_read(auth(query), 'extreme_exos', query, {}, 0, 48000)
     assert not result['ok'] and result['error_code'] == 'device_cli_error', result
     assert 'exit_status_250' not in result['normalized']['warnings']
+
+
+# Measured on X670G2-48x-4q with ExtremeXOS 31.7.1.4-patch1-56 and OSPF not configured (2026-12-05):
+# `show ospf neighbor`, `show ospf lsdb` and `show bfd session vr all` ended with exit status 250 and
+# printed one newline (content SHA-256 01ba4719...); `show ospf interfaces` ended with the same status
+# and no visible output (the run kept no raw bytes, so its answer here is the same newline).
+@pytest.mark.parametrize('query', EMPTY_ROUTING)
+def test_x670_blank_status_250_routing_reads_are_empty(monkeypatch, query):
+    transport(monkeypatch, 'x440', query, '\n', 250)
+    result = engine.ssh_read(auth(query), 'extreme_exos', query, {}, 0, 48000)
+    assert result['ok'] and result['rc'] == 250, result
+    assert result['status'] == 'empty' and result['normalized']['records'] == [], result
+    assert 'exit_status_250' in result['normalized']['warnings']
 
 
 @pytest.mark.parametrize('query', ['arp_table', 'ipv6_neighbors', 'mac_table', 'lldp_neighbors',

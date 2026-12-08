@@ -8,9 +8,10 @@ whole capture fail-closed: no Content, no partial text, the consumer and its bui
 existing constant safe reason and no raw text in the error.  Simply refusing every menu stanza is
 the accepted outcome; there is no menu parser.
 
-The literal word ``menu`` inside an opaque banner/macro/quoted body stays masked text, and a real
-interface after the closing delimiter survives.  An ordinary configuration without ``menu`` keeps
-working.
+The literal word ``menu`` inside a banner or macro body is returned as text (redaction version 2 returns every
+line), and a real interface after the closing delimiter survives.  Quoted values are not tracked: a ``menu``
+header after an unbalanced quote refuses the capture like any other.  An ordinary configuration without ``menu``
+keeps working.
 
 All inputs are DERIVED/SYNTHETIC (derived from the documented command syntax only, not a device
 capture).  The ``PRIVATE_*_SENTINEL`` values are intentionally NOT passed in ``forbidden``
@@ -48,10 +49,6 @@ def splittings(data, seed=108):
         "after-special": at(data, *(i + 1 for i in special)),
         "random": at(data, *rng.sample(range(1, len(data)), min(len(data) - 1, 17))),
     }
-
-
-def marker(n, eol="\n"):
-    return (ios().MARKER + eol) * n
 
 
 def run(chunks):
@@ -135,7 +132,7 @@ def test_menu_sentinels_are_not_forbidden_values():
     # The refusal above must not depend on forbidden-value masking.
     redactor = ios().StreamRedactor(tuple(), "all")
     try:
-        assert redactor._secrets == ()
+        assert redactor._masker.secrets == ()
     finally:
         redactor.close()
 
@@ -149,57 +146,50 @@ def test_plain_hostname_and_interface_without_menu_continue():
             b" switchport mode access\n!\nlogging host 192.0.2.7\n!\nend\n")
     for name, chunks in splittings(data).items():
         page, hidden, count, unused = run(chunks)
-        assert page == ("hostname R1\n!\ninterface Gi0/1\n description Menu board port\n switchport\n"
-                        " switchport mode access\n!\n" + marker(1) + "!\nend\n"), name
-        assert count == len(hidden) == 1
+        assert page == data.decode(), name
+        assert count == len(hidden) == 0
 
 
-def test_menu_inside_global_banner_stays_masked_and_later_interface_survives():
-    data = (b"hostname R1\n!\nbanner motd ^C\nmenu Access1 title %\n!\nhostname FAKE_BANNER_MENU\n"
+def test_menu_inside_global_banner_is_banner_text_and_later_interface_survives():
+    data = (b"hostname R1\n!\nbanner motd ^C\nmenu Access1 title %\n!\nhostname BANNER_MENU\n"
             b"%\nmenu Access1 prompt /\n^C\n!\ninterface Gi0/1\n description After banner\n!\nend\n")
     for name, chunks in splittings(data).items():
         page, hidden, count, summary = run(chunks)
-        assert page == ("hostname R1\n!\n" + marker(7) +
-                        "!\ninterface Gi0/1\n description After banner\n!\nend\n"), name
-        assert count == len(hidden) == 1 and summary["unsupported_format_count"] == 1
-        assert "FAKE" not in page and "menu" not in page
+        assert page == data.decode(), name
+        assert count == len(hidden) == 0 and summary["unsupported_format_count"] == 0
 
 
-def test_menu_inside_inline_banner_and_macro_stays_masked():
-    data = (b"hostname R1\n!\nbanner login #menu Access1 title % FAKE#\n!\n"
-            b"macro name M\nmenu Access1 title /\n!\nhostname FAKE_MACRO_MENU\n/\n@\n!\n"
+def test_menu_inside_inline_banner_and_macro_is_returned():
+    data = (b"hostname R1\n!\nbanner login #menu Access1 title % inline#\n!\n"
+            b"macro name M\nmenu Access1 title /\n!\nhostname MACRO_MENU\n/\n@\n!\n"
             b"interface Gi0/2\n switchport\n!\nend\n")
     for name, chunks in splittings(data).items():
         page, hidden, count, unused = run(chunks)
-        assert page == ("hostname R1\n!\n" + marker(1) + "!\n" + marker(6) +
-                        "!\ninterface Gi0/2\n switchport\n!\nend\n"), name
-        assert count == len(hidden) == 2
-        assert "FAKE" not in page and "menu" not in page
+        assert page == data.decode(), name
+        assert count == len(hidden) == 0
 
 
-def test_menu_inside_banner_in_unknown_stanza_stays_masked():
+def test_menu_inside_banner_after_any_statement_is_returned():
     data = (b"hostname R1\n!\nlogging host 192.0.2.7\nbanner motd ^C\nmenu Access1 title %\n!\n"
-            b"interface GigabitEthernet9/3\n description FAKE\n%\n^C\n!\ninterface Vlan1\n"
+            b"interface GigabitEthernet9/3\n description in banner\n%\n^C\n!\ninterface Vlan1\n"
             b" description After\n!\nend\n")
     for name, chunks in splittings(data).items():
         page, hidden, count, unused = run(chunks)
-        assert page == ("hostname R1\n!\n" + marker(8) +
-                        "!\ninterface Vlan1\n description After\n!\nend\n"), name
-        assert count == len(hidden) == 2
+        assert page == data.decode(), name
+        assert count == len(hidden) == 0
 
 
-def test_menu_inside_open_quoted_value_stays_masked():
+def test_menu_after_an_unbalanced_quote_refuses_the_capture():
     data = (b'hostname R1\n!\nalias exec FAKE "show run\nmenu Access1 title /\n!\n'
             b'hostname FAKE_QUOTED_MENU\nend"\n!\ninterface Gi0/3\n no shutdown\n!\nend\n')
     for name, chunks in splittings(data).items():
-        page, hidden, count, unused = run(chunks)
-        assert page == ("hostname R1\n!\n" + marker(5) + "!\ninterface Gi0/3\n no shutdown\n!\nend\n"), name
-        assert count == len(hidden) == 1
+        exc, rendered = refuse(chunks)
+        assert_safe_refusal(exc, rendered)
 
 
-def test_real_crypto_body_still_masked_and_later_data_usable():
-    data = (b"crypto pki certificate chain TP\n certificate ca 01\n  30820122 FAKE\n  \tquit\n!\n"
+def test_crypto_certificate_body_is_returned_and_later_data_usable():
+    data = (b"crypto pki certificate chain TP\n certificate ca 01\n  30820122 0D06092A\n  \tquit\n!\n"
             b"hostname R1\n!\ninterface Gi0/2\n switchport\n!\nend\n\nR1#")
     page, hidden, count, unused = run([data])
-    assert page == marker(4) + "!\nhostname R1\n!\ninterface Gi0/2\n switchport\n!\nend\n\nR1#"
-    assert count == len(hidden) == 1
+    assert page == data.decode()
+    assert count == len(hidden) == 0

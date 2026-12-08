@@ -64,7 +64,7 @@ def request_fingerprint(requests):
 
 def approval_hash(runtime, peers, subject, ids, undo_of):
     return persistence.digest({
-        "request": subject, "undo_of": undo_of,
+        "request": subject, "undo_of": undo_of, "snapshot_input": persistence.SNAPSHOT_INPUT,
         "peers": [(peer.device.name, peer.change.plan_sha256, identity, peer.adjacent,
                    execute._generation(runtime, peer.device.name))
                   for peer, identity in zip(peers, ids, strict=True)],
@@ -331,6 +331,8 @@ def operate(runtime, requests, *, apply=False, expected=None, original=None, iss
         raise persistence.reject("fabric_engine_profile_unverified", "The paired operation is unavailable on this build")
     names = tuple(item.device for item in requests)
     subject = request_fingerprint(requests)
+    if apply:
+        execute._require_fabric_engine_approval(expected)
     with _locked(runtime, names) as (devices, stack):
         if apply:
             execute._check_submission_owner(runtime, primary.request_id)
@@ -338,9 +340,8 @@ def operate(runtime, requests, *, apply=False, expected=None, original=None, iss
         if known is not None:
             if not apply or known.get("kind") != KIND or known["request_sha256"] != subject:
                 raise persistence.reject("request_id_reused", "The request already owns an Admin operation")
+            execute._check_known_plan(known, expected)
             return known
-        if apply and execute._expected_plan(primary, expected) is None:
-            raise persistence.reject("plan_changed", "Apply requires the approved pair plan hash")
         _require_phase_budget(devices)
         for device in devices:
             if apply:
@@ -361,7 +362,7 @@ def operate(runtime, requests, *, apply=False, expected=None, original=None, iss
         except admin.l2.Refused as exc:
             raise persistence.reject(exc.code, "The Fabric Engine pair prerequisites could not be verified") from None
         plan = dict(platform="fabric_engine", table=table, op=op, key=key, peers=[peer.public_plan for peer in peers],
-                    firmware=peers[0].proof.identity.version, devices=list(names))
+                    firmware=peers[0].proof.identity.version, devices=list(names), snapshot_input=persistence.SNAPSHOT_INPUT)
         undo_of = None if original is None else original["change_id"]
         plan["plan_sha256"] = approval_hash(runtime, peers, subject, ids, undo_of)
         if not apply:

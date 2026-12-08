@@ -1,52 +1,38 @@
-"""Conservative Cisco IOS ``show running-config`` stream consumer (verification, bod 06).
+"""Cisco IOS / IOS XE ``show running-config`` stream consumer: every line, secret values masked.
 
-The public IOS ``config_read`` path uses this stream consumer for redaction.  The engine and
-identity/profile adapter control device I/O and admitted firmware/model checks.  The bounded
-decoder/feed/error/finish scaffolding is a local copy of the accepted ``config_exos.StreamRedactor``
-(same contract, same shared ``ContentBuilder``/``ConfigurationLimits``/error classes); the line
-grammar below is new and small.  The allowlists are not a complete IOS schema.
+The public IOS and IOS XE ``config_read`` path uses this stream consumer.  The engine and the identity/profile
+adapters control device I/O and the firmware/model checks.  The bounded decoder/feed/error/finish scaffolding is
+a local copy of the accepted ``config_exos.StreamRedactor`` (same contract, same shared ``ContentBuilder``/
+``ConfigurationLimits``/error classes).
 
-Policy (a stateful line parser, not a shell parser and not an IOS interpreter):
+Policy (redaction version 2, docs/security/secret-classes.md): the capture returns the configuration as the
+device printed it.  Each line is copied with its original line ending; only the value of a secret class is
+replaced by ``MARKER`` (``<REDACTED>``) by the shared dialect rules ``secret_syntax.cisco`` (enable and user
+passwords, SNMP communities and SNMPv3 keys, AAA shared secrets, protocol and FHRP keys, key-strings, PSKs,
+crypt hashes, URL passwords, PEM private keys) and the known secrets of the target (``forbidden``).  Banners
+are returned unchanged apart from those values; network facts (addresses, routes, ACLs, NTP and logging
+servers, VRFs, route-maps, BGP communities, descriptions) are never hidden.
 
-* Contexts: global, ``interface <token>``, ``vlan <n>``, an unknown stanza and a crypto/key stanza.
-  An exact global ``!`` ends a stanza.  Globally only ``version`` and ``hostname`` are kept.
-* In an interface only ``description`` (plain ASCII), ``ip address`` IPv4 + netmask, ``ipv6
-  address`` IPv6/prefix, ``shutdown``/``no shutdown``, ``switchport``, ``switchport mode
-  access|trunk``, ``switchport access vlan N`` and ``switchport trunk allowed vlan`` with a plain
-  number/range list are kept; in a VLAN only ``name`` with a plain token.  Kept lines are copied
-  unchanged with their original line ending; nothing is synthesized.
-* Everything else is replaced by ``MARKER`` (one marker per physical line, original line ending).
-  An unknown global statement opens an opaque stanza up to the next real global ``!`` or ``end``;
-  nothing inside it is interpreted (an indented or unseparated ``interface`` stays hidden).  An
-  unknown sub-line in an interface/VLAN is hidden and the context continues.
-* Opaque records come before command recognition: a banner (any type; a one-character, raw
-  control-character or caret ``^X`` delimiter; inline or multi-line) is hidden from its header up to
-  the real closing delimiter, ``macro name`` up to a global ``@``, ``crypto``/``key`` stanzas up to
-  their own real ``!`` (an ``end`` or prompt-like line inside is hidden, not the global end), and an
-  open quoted value or a trailing-backslash continuation up to its real end.  An indented banner or
-  ``macro name`` header (in any context) and an unknown or malformed banner delimiter refuse the
-  stream; an unclosed block at EOF is ``stream-incomplete``.  Hidden data is never kept for later
-  classification.
-* A ``menu`` header (``menu`` as a separate token, indented or not, in any context) outside an open
-  banner/macro/quoted body is an unsupported multi-line format and refuses the whole stream
-  (verification); there is no menu parser.  Inside such an open body the word stays masked text.
-* A ``Building configuration...`` / ``Current configuration : N bytes`` preamble and a command echo
-  are recognized only as exact frames before the body (the byte count is not verified and does not
-  describe the redacted content); after the required global ``end`` only blank lines and an exact
-  prompt may follow.
-* Every kept line is checked against all forbidden values first; a collision hides the whole line.
-* Counting: one hidden logical record per hidden line, except that a banner, a macro, one quoted or
-  escaped continuation, and one unindented statement of a crypto/key stanza with its indented body
-  are one record each.  Such a crypto/key record (header, indented body lines, empty lines and an
-  indented quoted value, each with its line ending) shares one ``logical_record_bytes`` budget, as
-  do the lines of a banner, a macro or a continuation.  ``HiddenRecords`` holds one generic entry
-  per hidden record (an ordinal key and a label digest); nothing derived from the input is stored
-  there.
+Structure is tracked only where a multi-line record could otherwise be read as configuration:
+
+* a banner (any type; a one-character, raw control-character or caret ``^X`` delimiter; inline or multi-line)
+  is free text up to its real closing delimiter and ``macro name`` runs up to a global ``@`` (its body lines
+  are commands); an indented banner or ``macro name`` header and an unknown or malformed banner delimiter
+  refuse the stream; an unclosed banner, macro or PEM private key at EOF is ``stream-incomplete``;
+* a ``menu`` header outside an open banner/macro/quoted body is an unsupported multi-line format and refuses
+  the whole stream;
+* a ``Building configuration...`` / ``Current configuration : N bytes`` preamble and a command echo are
+  recognized only as exact frames before the body; after the required global ``end`` only blank lines and an
+  exact prompt may follow.
+
+Counting: one hidden record per masked value.  ``HiddenRecords`` holds one generic entry per masked value
+(an ordinal key and a label digest); nothing derived from the input is stored there.  The stored content is
+ASCII: non-ASCII characters and terminal controls (a raw banner delimiter) are written as Python backslash
+escapes, and a line holding one also has its backslashes doubled.
 """
 
 import codecs
 import hashlib
-import ipaddress
 import re
 import sys
 
@@ -54,16 +40,21 @@ from .config_buffers import ContentBuilder, ContentLimitError, HiddenRecords
 from .config_limits import ConfigurationLimits
 from .configuration import (ConfigurationBudgetError, ConfigurationRedactionError,
                             ConfigurationRefusedError, _budget)
+from .secret_syntax import cisco
 
-MARKER = '<UNVERIFIED:cisco-ios-opaque-line>'
+from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION
+
+# The replacement of one secret value, and the redaction version of the captures (redaction-versions.md).
+MARKER = cisco.REDACTED
+REDACTION_VERSION = SECRET_CLASS_REDACTION_VERSION
 MAX_HIDDEN_RECORDS = 1 << 20
 
 _CONTROL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f  �]')
 _RAW_DELIMITER = re.compile('[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]')
+_ESCAPED = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 _PAGER = re.compile(r'--\s*More\s*--', re.I)
 _NEWLINE = re.compile('[\r\n]')
 _BLANK = re.compile('[ \t]*')
-_QUOTED_STOP = re.compile(r'[\\"]')
 
 # Frames (only before the configuration body, or a prompt after the global end).
 _HOST = r'[A-Za-z0-9][A-Za-z0-9._-]{0,62}'
@@ -84,15 +75,9 @@ _CAPTURE_ECHO = re.compile(_HOST + r'#[ ]?show (?:running|startup)-config[ ]*')
 _NO_STARTUP = re.compile(r'(?:startup-config is not present|Non-volatile configuration memory is not present)[.]?',
                          re.I)
 
-# Global statements.
+# Multi-line records and statements that change the structure of the stream.
 _VERSION = re.compile(r'version [0-9]{1,3}(?:\.[0-9]{1,3}){1,3}[ ]*')
 _HOSTNAME = re.compile(r'hostname ' + _HOST + r'[ ]*')
-_INTERFACE_HEADER = r'interface [A-Za-z0-9][\x21\x23-\x5b\x5d-\x7e]{0,63}'
-_INTERFACE_QUALIFIER = r' (?:point-to-point|multipoint|type (?:tunnel|ethernet|serial))'
-_INTERFACE = re.compile(_INTERFACE_HEADER + r'[ ]*')
-_PROJECTED_INTERFACE = re.compile(_INTERFACE_HEADER + rf'(?:{_INTERFACE_QUALIFIER})?[ ]*')
-_VLAN = re.compile(r'vlan ([1-9][0-9]{0,3})[ ]*')
-_CRYPTO = re.compile(r'(?:crypto|key)(?:[ \t]|$)')
 _BANNER_WORD = re.compile(r'banner(?:[ \t]|$)')
 _BANNER = re.compile(r'banner[ ]+[a-z][a-z0-9-]{0,31}[ ]+(.+)', re.S)
 _CARET = re.compile(r'\^[@A-Z\[\\\]^_]')
@@ -103,24 +88,7 @@ _MENU = re.compile(r'menu(?:[ \t]|$)')
 # refusal before any configuration line, not an unverifiable stream.
 _AUTOCOMMAND = re.compile(r'Line has invalid autocommand "[^"\r\n]{0,256}"[ \t]*')
 
-# Interface and VLAN sub-lines (exactly one leading space; trailing spaces tolerated).
-_DESCRIPTION = re.compile(r' description [\x20\x21\x23-\x5b\x5d-\x7e]{1,240}')
-_OCTET = r'(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
-_IPV4 = _OCTET + r'(?:\.' + _OCTET + '){3}'
-_IP_ADDRESS = re.compile(r' ip address (' + _IPV4 + ') (' + _IPV4 + r')[ ]*')
-_IPV6_ADDRESS = re.compile(r' ipv6 address ([0-9A-Fa-f:.]{2,45})/(12[0-8]|1[01][0-9]|[1-9]?[0-9])[ ]*')
-_FIXED_SUBLINES = frozenset((' shutdown', ' no shutdown', ' switchport', ' switchport mode access',
-                             ' switchport mode trunk'))
-_ACCESS_VLAN = re.compile(r' switchport access vlan ([1-9][0-9]{0,3})[ ]*')
-_ITEM = r'[1-9][0-9]{0,3}(?:-[1-9][0-9]{0,3})?'
-_ALLOWED_VLANS = re.compile(r' switchport trunk allowed vlan (' + _ITEM + '(?:,' + _ITEM + r'){0,255})[ ]*')
-_VLAN_NAME = re.compile(r' name [A-Za-z0-9][A-Za-z0-9._-]{0,31}[ ]*')
-
-_UNSUPPORTED, _MODE, _SUBLINE, _MULTILINE, _BLOCK, _RESERVED, _CREDENTIAL = (
-    'cisco-ios / unsupported-statement', 'cisco-ios / unsupported-mode-line',
-    'cisco-ios / unsupported-interface-or-vlan-line', 'cisco-ios / multiline-record',
-    'cisco-ios / opaque-block', 'cisco-ios / reserved-marker-collision', 'cisco-ios / forbidden-value')
-_FORMAT_LABELS = frozenset((_MULTILINE, _BLOCK))
+_SECRET_VALUE = 'cisco-ios / secret-value'
 
 # Same bounded work reservation as config_exos: one feed is decoded in slices of at most
 # _SLICE_BYTES raw bytes and a conservative upper bound of a slice's live working memory is
@@ -130,53 +98,6 @@ _WORK_BASE = 512
 _WORK_PER_BYTE = 12
 # While one joined physical line is classified: the line and up to two transient copies of it.
 _LINE_COPIES = 3
-
-
-def _vlan_id(text):
-    return 1 <= int(text) <= 4094
-
-
-def _netmask(text):
-    value = int.from_bytes(bytes(int(part) for part in text.split('.')), 'big')
-    inverted = ~value & 0xffffffff
-    return inverted & (inverted + 1) == 0
-
-
-def _ipv6(text):
-    try:
-        ipaddress.IPv6Address(text)
-    except ValueError:
-        return False
-    return True
-
-
-def _vlan_list(text):
-    for item in text.split(','):
-        low, unused, high = item.partition('-')
-        if not _vlan_id(low) or (high and (not _vlan_id(high) or int(high) < int(low))):
-            return False
-    return True
-
-
-def interface_line(line):
-    """True only when the whole line is one of the small set of verified interface sub-lines."""
-    if line.rstrip(' ') in _FIXED_SUBLINES:
-        return True
-    if _DESCRIPTION.fullmatch(line):
-        return True
-    match = _IP_ADDRESS.fullmatch(line)
-    if match:
-        return _netmask(match.group(2))
-    match = _IPV6_ADDRESS.fullmatch(line)
-    if match:
-        return _ipv6(match.group(1))
-    match = _ACCESS_VLAN.fullmatch(line)
-    if match:
-        return _vlan_id(match.group(1))
-    match = _ALLOWED_VLANS.fullmatch(line)
-    if match:
-        return _vlan_list(match.group(1))
-    return False
 
 
 def _banner_delimiter(line):
@@ -198,6 +119,7 @@ class StreamRedactor:
     """Incremental IOS consumer: ``feed(bytes)`` ... ``finish()`` -> (Content, HiddenRecords, count)."""
 
     def __init__(self, forbidden, section, *, limits=None, comparison=False, comparison_view=None, projection=False):
+        # ``projection`` is accepted for the section reads; every line is copied, so it changes nothing here.
         if type(section) is not str or section != 'all':
             raise ValueError('invalid configuration section')
         self.limits = ConfigurationLimits() if limits is None else limits
@@ -206,13 +128,10 @@ class StreamRedactor:
         forbidden = tuple(forbidden)
         if any(type(value) is not str for value in forbidden):
             raise ValueError('invalid forbidden configuration values')
-        self._secrets = tuple(value.encode('utf-8') for value in forbidden if value)
-        self._builder = ContentBuilder(self.limits.all_bytes, forbidden, serialized_markers=True)
+        self._masker = cisco.Masker('ios', forbidden)
+        self._builder = ContentBuilder(self.limits.all_bytes, forbidden, serialized_markers=False)
         self._hidden = HiddenRecords()
         self._decoder = codecs.getincrementaldecoder('utf-8')('strict')
-        self._projection = projection
-        self._interface_header = _PROJECTED_INTERFACE if projection else _INTERFACE
-        self._marker = MARKER
         self._state = 'open'
         self._raw_bytes = 0
         self._cr_held = False
@@ -226,15 +145,12 @@ class StreamRedactor:
         self._declared_size = None
         self._startup_sizes = None
         self._body_size = 0
-        self._context = 'global'      # global | interface | vlan | unknown | crypto
-        self._block = None            # None | 'banner' | 'macro' | 'continuation'
+        self._block = None            # None | 'banner' | 'macro'
         self._delimiter = None
-        self._in_quote = False
         self._record_bytes = 0
         self._line_number = self._error_line = 0
         self._lines = 0
         self.credential_count = self.unverified_count = self.unsupported_format_count = 0
-        self._labels = []
 
     def __repr__(self):
         return '<cisco-ios configuration stream state=%s lines=%d masked=%d>' % (
@@ -244,7 +160,7 @@ class StreamRedactor:
         return {'credential_redactions': self.credential_count,
                 'unverified_count': self.unverified_count,
                 'unsupported_format_count': self.unsupported_format_count,
-                'unverified_fields': list(self._labels),
+                'unverified_fields': [],
                 'unverified_truncated': False}
 
     def close(self):
@@ -256,7 +172,7 @@ class StreamRedactor:
         self._hidden = None
         self._decoder = None
         self._work = 0
-        self._secrets = ()
+        self._masker = None
         self._block = self._delimiter = None
         self._cr_held = False
 
@@ -384,8 +300,6 @@ class StreamRedactor:
         self._error_line = self._line_number
         if _PAGER.search(line):
             raise ValueError('pager prompt in configuration stream')
-        if self._projection and self._block is None:
-            self._marker = ' ' + MARKER if line.startswith((' ', '\t')) else MARKER
         if self._comparison_view is not None:
             if self._comparison_frame(line):
                 self._line_memory = 0
@@ -398,17 +312,9 @@ class StreamRedactor:
         elif self._block == 'macro':
             self._controls(line)
             self._grow(line, end)
-            self._emit(self._marker + end)
+            self._out(self._masker.command(line), end)
             if line == '@':
                 self._block = None
-        elif self._block == 'continuation':
-            self._controls(line)
-            self._grow(line, end)
-            self._emit(self._marker + end)
-            state = self._quote_state(line, self._in_quote)
-            if state is None:
-                self._block = None
-            self._in_quote = state == 'quote'
         else:
             self._logical(line, end)
         self._line_memory = 0
@@ -457,11 +363,8 @@ class StreamRedactor:
             raise self._failure('capture-limit-exceeded')
 
     def _open(self, block, line, end):
+        """Begin one multi-line record (banner or macro) with ``line``."""
         self._block = block
-        self._start(line, end)
-
-    def _start(self, line, end):
-        """Begin a new logical record (opaque block or crypto/key statement) with ``line``."""
         self._record_bytes = 0
         self._grow(line, end)
 
@@ -469,7 +372,7 @@ class StreamRedactor:
         raw = self._delimiter if _RAW_DELIMITER.fullmatch(self._delimiter) else None
         self._controls(line, raw)
         self._grow(line, end)
-        self._emit(self._marker + end)
+        self._out(self._masker.text(line), end)
         if self._delimiter in line:
             self._block = self._delimiter = None
 
@@ -477,14 +380,11 @@ class StreamRedactor:
         indented = line[:1] in (' ', '\t')
         body = line.lstrip(' \t')
         if _MENU.match(body):
-            # An unsupported multi-line menu text (verification), indented or not and in any context:
-            # its body could contain an exact '!' followed by allowed-looking lines, so the whole
-            # stream is refused.  Only reached outside an open banner/macro/quoted body.
+            # An unsupported multi-line menu text (verification), indented or not and in any context.
+            # Only reached outside an open banner/macro/quoted body.
             raise ValueError('unsupported menu stanza')
         if indented:
-            # An indented banner/macro header is not supported.  It is refused before any sub-line,
-            # '!' or 'end' rule: hiding only the header would let an exact '!' inside its body
-            # release the rest of the body as allowed syntax.
+            # An indented banner/macro header is not supported: its body would be read as configuration.
             if _BANNER_WORD.match(body) or _MACRO.match(body):
                 raise ValueError('indented opaque block header')
         elif self._phase != 'ended':
@@ -494,31 +394,14 @@ class StreamRedactor:
             if _MACRO.match(line):
                 self._controls(line)
                 self._phase = 'body'
-                self._hide(_BLOCK, end)
                 self._open('macro', line, end)
+                self._out(self._masker.command(line), end)
                 return
         self._controls(line)
         if not indented and line.startswith('%'):
             raise ConfigurationRefusedError()
         if self._phase == 'preamble' and not indented and _AUTOCOMMAND.fullmatch(line):
             raise ConfigurationRefusedError()
-        state = self._quote_state(line, False)
-        if state is not None:
-            # An open quoted value or escape continuation: one opaque record up to its real end.
-            if self._phase == 'ended':
-                raise ValueError('data after configuration end')
-            self._phase = 'body'
-            if not indented and self._context != 'crypto':
-                self._context = 'unknown'
-            self._hide(_MULTILINE, end)
-            if indented and self._context == 'crypto':
-                # Part of the body of the current crypto/key record: same record budget.
-                self._block = 'continuation'
-                self._grow(line, end)
-            else:
-                self._open('continuation', line, end)
-            self._in_quote = state == 'quote'
-            return
         self._record(line, end, indented)
 
     def _banner(self, line, end):
@@ -528,35 +411,12 @@ class StreamRedactor:
         delimiter, rest = parsed
         self._controls(line, delimiter if _RAW_DELIMITER.fullmatch(delimiter) else None)
         self._phase = 'body'
-        self._hide(_BLOCK, end)
         self._open('banner', line, end)
+        self._out(self._masker.text(line), end)
         if delimiter not in rest:
             self._delimiter = delimiter
         else:
             self._block = None
-
-    @staticmethod
-    def _quote_state(line, in_quote):
-        """``'quote'`` when a quoted value stays open after ``line``, ``'escape'`` when the line
-        ends in a backslash outside a quoted value, otherwise ``None``.  Inside a quoted value a
-        backslash escapes the very next character; a final backslash keeps the value open."""
-        position = 0
-        while True:
-            if in_quote:
-                found = _QUOTED_STOP.search(line, position)
-                if found is None:
-                    return 'quote'
-                if found.group() == '"':
-                    in_quote = False
-                    position = found.end()
-                else:
-                    position = found.end() + 1
-            else:
-                found = line.find('"', position)
-                if found < 0:
-                    return 'escape' if line.endswith('\\') else None
-                in_quote = True
-                position = found + 1
 
     def _record(self, line, end, indented):
         blank = _BLANK.fullmatch(line) is not None
@@ -564,97 +424,30 @@ class StreamRedactor:
             if (blank or _ECHO.fullmatch(line) or _PREAMBLE.fullmatch(line)
                     or (self._comparison and (_STARTUP_FRAME.fullmatch(line) or _STARTUP_ECHO.fullmatch(line)))):
                 if not self._comparison:
-                    self._keep(line, end)
+                    self._out(self._masker.text(line), end)
                 return
             self._phase = 'body'
         elif self._phase == 'ended':
             if blank or _PROMPT.fullmatch(line):
                 if not self._comparison:
-                    self._keep(line, end)
+                    self._out(self._masker.text(line), end)
                 return
             raise ValueError('data after configuration end')
-        if self._comparison and self._context == 'global' and _COMPARISON_COMMENT.fullmatch(line):
+        if self._comparison and not indented and _COMPARISON_COMMENT.fullmatch(line):
             return
-        if blank:
-            if self._context == 'crypto':
-                self._grow(line, end)  # an empty line inside the current crypto/key record
-            self._keep(line, end)
-        elif indented:
-            self._subline(line, end)
-        elif line == '!':
-            self._context = 'global'
-            self._keep(line, end)
-        elif self._context == 'crypto':
-            # Opaque up to its own real '!': an 'end' here is not the global end.  Every unindented
-            # statement starts a new record of the stanza.
-            self._start(line, end)
-            self._hide(_BLOCK, end)
-        elif line == 'end':
-            self._context = 'global'
+        if not indented and line == 'end':
             self._phase = 'ended'
-            self._keep(line, end)
-        elif self._context == 'unknown':
-            self._hide(_MODE, end)
-        else:
-            self._global(line, end)
+        elif self._comparison and not indented and (_VERSION.fullmatch(line) or _HOSTNAME.fullmatch(line)):
+            self._comparison_fields.add(line.split(' ', 1)[0])
+        self._out(self._masker.command(line), end)
 
-    def _global(self, line, end):
-        self._context = 'global'
-        if _VERSION.fullmatch(line) or _HOSTNAME.fullmatch(line):
-            if self._comparison:
-                self._comparison_fields.add(line.split(' ', 1)[0])
-            self._keep(line, end)
-        elif self._interface_header.fullmatch(line):
-            self._context = 'interface' if self._keep(line, end) else 'unknown'
-        elif (match := _VLAN.fullmatch(line)) and _vlan_id(match.group(1)):
-            self._context = 'vlan' if self._keep(line, end) else 'unknown'
-        elif _CRYPTO.match(line):
-            self._context = 'crypto'
-            self._start(line, end)
-            self._hide(_BLOCK, end)
-        else:
-            self._context = 'unknown'
-            self._hide(_UNSUPPORTED, end)
-
-    def _subline(self, line, end):
-        if self._context == 'interface':
-            if line[1:2] not in (' ', '\t') and interface_line(line):
-                self._keep(line, end)
-            else:
-                self._hide(_SUBLINE, end)
-        elif self._context == 'vlan':
-            if _VLAN_NAME.fullmatch(line):
-                self._keep(line, end)
-            else:
-                self._hide(_SUBLINE, end)
-        elif self._context == 'crypto':
-            self._grow(line, end)  # body of the current crypto/key record
-            self._emit(self._marker + end)
-        else:
-            self._hide(_MODE, end)
-
-    def _keep(self, line, end):
-        """Emit a verified line unchanged unless it holds a forbidden value or a reserved marker."""
-        data = (line + end).encode('ascii')
-        if any(secret in data for secret in self._secrets):
+    def _out(self, masked, end):
+        """Emit one masked line; each masked value is one hidden record."""
+        text, count = masked
+        for unused in range(count):
             self.credential_count += 1
-            self._hidden_record(_CREDENTIAL)
-            self._emit(self._marker + end)
-            return False
-        if any(marker in data for marker in self._builder.forbidden):
-            self._hide(_RESERVED, end)
-            return False
-        self._emit(line + end)
-        return True
-
-    def _hide(self, label, end):
-        self.unverified_count += 1
-        if label in _FORMAT_LABELS:
-            self.unsupported_format_count += 1
-        if label not in self._labels:
-            self._labels.append(label)
-        self._hidden_record(label)
-        self._emit(self._marker + end)
+            self._hidden_record(_SECRET_VALUE)
+        self._emit(text + end)
 
     def _hidden_record(self, label):
         if len(self._hidden) >= MAX_HIDDEN_RECORDS:
@@ -664,6 +457,10 @@ class StreamRedactor:
                          hashlib.sha256(label.encode('ascii')).digest()[:16])
 
     def _emit(self, text):
+        if not text.isascii() or _ESCAPED.search(text):
+            # The stored content is ASCII without terminal controls (a raw banner delimiter, UTF-8 text).
+            text = _ESCAPED.sub(lambda found: '\\x%02x' % ord(found.group()), text.replace('\\', '\\\\'))
+            text = text.encode('ascii', 'backslashreplace').decode('ascii')
         if self._comparison:
             text = text.replace('\r\n', '\n').replace('\r', '\n')
         self._builder.add(text)
@@ -684,7 +481,7 @@ class StreamRedactor:
             self._line('\r')
         elif self._physical:
             self._line('')
-        if (self._block is not None or self._phase != 'ended'
+        if (self._block is not None or self._masker.open or self._phase != 'ended'
                 or (self._comparison and self._comparison_fields != {'hostname', 'version'})):
             raise self._failure('stream-incomplete')
         # IOS XE can include the configuration file's extra final newline in its reported byte count.

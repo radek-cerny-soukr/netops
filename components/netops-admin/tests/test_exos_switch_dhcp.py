@@ -2,14 +2,14 @@ from pathlib import Path
 
 import pytest
 
-from fake_exos import FakeExos, fixture as port_fixture, without_management_vr
+from fake_exos import FakeExos, counted, fixture as port_fixture, without_management_vr
 from netops_admin import engine, execute, mcp_server
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_execute_exos import make_runtime, request, steps
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_switch_dhcp"
-DIFF = "show configuration difference primary context 256"
+DIFF = "show configuration difference primary context 256 | count"
 SCENARIOS = {
     "ntp-server": ("VR-Mgmt/192.0.2.24", "show ntp server", "ntp",
                    "configure ntp server add 192.0.2.24 vr VR-Mgmt",
@@ -83,7 +83,7 @@ class ServiceExos(FakeExos):
 
     def answer(self, command):
         if command == DIFF:
-            return self.diff
+            return counted(self.diff)
         answer = super().answer(command)
         if command == "show switch":
             answer += "Config Selected:  primary.cfg\n"
@@ -94,7 +94,8 @@ class ServiceExos(FakeExos):
         if command in ("show virtual-router", "show vlan"):
             return super().check_query_status(command)
         if command == DIFF and self.check_diff is not None:
-            return self.check_diff
+            status, text = self.check_diff
+            return status, counted(text) if status == 0 else text
         if command in ("show switch", DIFF):
             return 0, self.answer(command)
         assert command == self.read
@@ -367,17 +368,19 @@ def test_save_preview_preserves_live_service_and_vlan_changes(tmp_path, device):
     ]
 
 
-@pytest.mark.parametrize("line,kind", [
-    ('configure snmp add community "fixture-secret" readonly', "snmp community"),
-    ('configure snmpv3 add user test authentication sha "fixture-secret"', "snmpv3 key"),
-    ('configure account operator encrypted "fixture-secret"', "password"),
-    ('create account user operator "fixture-secret"', "password"),
-    ('configure radius mgmt-access primary shared-secret "fixture-secret"', "radius secret"),
-    ('configure tacacs primary shared-secret "fixture-secret"', "tacacs secret"),
-    ('create ntp key 3 sha256 encrypted "fixture-secret"', "key"),
-    ('create macsec connectivity-association test pre-shared-key ckn name cak "fixture-secret"', "key"),
+@pytest.mark.parametrize("line,visible", [
+    ('configure snmp add community "fixture-secret" readonly', "configure snmp add community "),
+    ('configure snmpv3 add user test authentication sha "fixture-secret"', "configure snmpv3 add user test authentication sha "),
+    ('configure account operator encrypted "fixture-secret"', "configure account operator encrypted "),
+    ('create account user operator "fixture-secret"', "create account user operator "),
+    ('configure radius mgmt-access primary shared-secret "fixture-secret"', "configure radius mgmt-access primary shared-secret "),
+    ('configure tacacs primary shared-secret "fixture-secret"', "configure tacacs primary shared-secret "),
+    ('create ntp key 3 sha256 encrypted "fixture-secret"', "create ntp key 3 sha256 encrypted "),
+    ('create macsec connectivity-association test pre-shared-key ckn name cak "fixture-secret"',
+     "create macsec connectivity-association test pre-shared-key ckn name cak "),
 ])
-def test_save_preview_labels_sensitive_changes(tmp_path, line, kind):
+def test_save_preview_masks_only_the_secret_value(tmp_path, line, visible):
+    # 4220 nlmac V13 (§83): the line stays, only the value of the secret is masked (before: "[redacted: KIND]")
     transport = ServiceExos("exosvm", "ntp-server")
     transport.diff = f"-{line}\n"
     runtime = make_runtime(tmp_path, transport)
@@ -385,7 +388,53 @@ def test_save_preview_labels_sensitive_changes(tmp_path, line, kind):
     preview = execute.preview(runtime, "sw", change)
     assert preview["result"] == "ready"
     assert "fixture-secret" not in repr(preview)
-    assert preview["predicted"]["before"]["diff"] == [f"- [redacted: {kind}]"]
+    [shown] = preview["predicted"]["before"]["diff"]
+    assert shown.startswith("- " + visible) and "<REDACTED>" in shown and "[redacted" not in shown, shown
+    assert preview["predicted"]["before"]["snapshot_input"] == "redacted-v2"
+
+
+# the AAA lines of the live test 4220 nlmac (startup-save 4, 7 and 10) in the form the switch saves them: the server
+# lines as the live preview showed them, the shared-secret and SNMPv3 user lines in the saved form of
+# test_exos_aaa (X440-G2; encrypted value replaced by a fixture value, engine id documentation-like)
+AAA_SAVE_DIFF = (
+    "+configure radius mgmt-access primary server 192.0.2.138 1812 client-ip 192.0.2.29 vr VR-Mgmt\n"
+    '+configure radius mgmt-access primary shared-secret encrypted "#$Zml4dHVyZS1yYWRpdXM="\n'
+    "+configure tacacs primary server 192.0.2.139 49 client-ip 192.0.2.29 vr VR-Mgmt\n"
+    '+configure tacacs primary shared-secret encrypted "#$Zml4dHVyZS10YWNhY3M="\n'
+    '+configure snmpv3 add user "netops-tsnmp" engine-id 80:00:07:7c:03:00:00:5e:00:53:29 authentication sha '
+    "auth-encrypted hex 23:24:41:41 privacy aes 128 privacy-encrypted hex 23:24:42:42\n")
+
+
+def test_save_preview_of_the_live_aaa_objects_keeps_names_engine_id_and_algorithms(tmp_path):
+    transport = ServiceExos("exosvm", "ntp-server")
+    transport.diff = AAA_SAVE_DIFF
+    runtime = make_runtime(tmp_path, transport)
+    change = request(table="startup-config", key="startup-config", op="save", changes={})
+    preview = execute.preview(runtime, "sw", change)
+    assert preview["result"] == "ready", preview
+    before = preview["predicted"]["before"]
+    assert before["diff"] == [
+        "+ configure radius mgmt-access primary server 192.0.2.138 1812 client-ip 192.0.2.29 vr VR-Mgmt",
+        "+ configure radius mgmt-access primary shared-secret encrypted <REDACTED>",
+        "+ configure tacacs primary server 192.0.2.139 49 client-ip 192.0.2.29 vr VR-Mgmt",
+        "+ configure tacacs primary shared-secret encrypted <REDACTED>",
+        '+ configure snmpv3 add user "netops-tsnmp" engine-id 80:00:07:7c:03:00:00:5e:00:53:29 authentication sha '
+        "<REDACTED> privacy aes 128 <REDACTED>"], before["diff"]
+    assert before["changed_lines"] == 5 and before["snapshot_input"] == "redacted-v2"
+    text = repr(preview)
+    assert "Zml4dHVyZS1" not in text and "23:24:41:41" not in text and "23:24:42:42" not in text
+
+
+def test_save_plan_of_the_earlier_public_form_is_refused_with_replan_advice():
+    from netops_admin import exos_save
+    before = {"selected": "primary.cfg", "prompt_dirty": True, "unsaved_changes": True, "changed_lines": 1,
+              "diff": ["+ [redacted: radius secret]"]}
+    for old in (before, {**before, "snapshot_input": "redacted-v1"}):
+        with pytest.raises(Rejected) as refused:
+            exos_save.valid_plan({"predicted": {"before": old, "after": {}}})
+        assert refused.value.reason_codes == ["redaction_version_changed"]
+        assert "run a new preview" in refused.value.reasons[0]
+    assert exos_save.valid_plan({"predicted": {"before": {**before, "snapshot_input": "redacted-v2"}, "after": {}}})
 
 
 def test_save_ignores_only_the_live_timestamp_header(tmp_path):
@@ -418,7 +467,8 @@ def test_save_preview_ignores_confirmed_ssh_user_key_order(tmp_path):
 
     assert result["result"] == "ready"
     assert result["predicted"]["before"] == {"selected": "primary.cfg", "prompt_dirty": False,
-                                               "unsaved_changes": False, "changed_lines": 0, "diff": []}
+                                               "unsaved_changes": False, "changed_lines": 0, "diff": [],
+                                               "snapshot_input": "redacted-v2"}
     assert wire.saves == 0
 
 

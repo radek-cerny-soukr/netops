@@ -1,0 +1,20 @@
+diagnose switch-controller switch-info status S000SS SS00000003
+Vdom: root
+Managed Switch : S000SSSS00000003     0
+Version: FortiSwitch-224E-POE v8.0.2,build0107,261116 (GA)
+--More--          Serial-Number: S000SSSS00000003
+Firmware Signature: valid(1)
+Boot: Coldboot 
+BIOS version: 04000004
+System Part-Number: P21936-02
+Burn in MAC: 00:00:5e:00:53:39
+Hostname: S000SSSS00000003
+Security mode: none
+Security level: high (force)
+Distribution: International (r)
+Branch point: 107 
+System time: Sat Dec  5 18:33:23 2026
+Private Data Encryption : Disabled 
+
+
+SSS00SSS00000001(Primary) # 

@@ -33,6 +33,8 @@ SECRETS = {
     "fortios radius secret": "K7cRad+Secret/Gw4Kt3=",
     "fortios tacacs key": "K7cTac+Key/Zq6Uc9=",
     "fortios wifi passphrase": "K7cWifi+Phrase/Lp1Ba5=",
+    "fortios custom command password": "K7cCustomPassword+Rm3Jx9=",
+    "fortios webhook query token": "K7cWebhookToken+Pv2Wk8=",
     "fortios secret on the planned object": "K7cObj+Passwd/Sy7Rk2=",
     "exos account hash": "K7cExos+Acct/Dm7Hs2=",
     "exos radius shared-secret": "K7cExRad+Secret/Vn9Qe4=",
@@ -65,6 +67,12 @@ FORTIOS_SECTIONS = "".join((
     % SECRETS["fortios tacacs key"],
     'config wireless-controller vap\n    edit "k7c-vap"\n        set passphrase ENC %s\n    next\nend\n'
     % SECRETS["fortios wifi passphrase"],
+    'config switch-controller custom-command\n    edit "switch-maintenance"\n'
+    '        set command "config system admin\nedit operator\nset password %s\nnext\nend"\n    next\nend\n'
+    % SECRETS["fortios custom command password"],
+    'config system automation-action\n    edit "notification-webhook"\n'
+    '        set uri "https://hooks.example.test/notify?token=%s&view=summary"\n    next\nend\n'
+    % SECRETS["fortios webhook query token"],
 ))
 EXOS_LINES = "".join((
     'configure radius mgmt-access primary server 192.0.2.50 1812 client-ip 192.0.2.2 vr VR-Mgmt'
@@ -159,8 +167,11 @@ def ntfy(tmp_path, monkeypatch):
     topic = tmp_path / "inputs" / "ntfy.env"
     topic.parent.mkdir(parents=True, exist_ok=True)
     topic.write_text("NTFY_TOPIC=%s\n" % TOPIC)
+    # No wall-clock limit for the local collector: a delivery fails only where a test queues an error status.
+    # With a limit (it was 5 s) a slow or loaded machine let the sender process time out, the operation kept
+    # notification "failed", and Admin then rightly refused the next apply with notification_pending.
     try:
-        yield server, notify.NtfyNotifier("http://127.0.0.1:%d" % server.server_address[1], str(topic), 5)
+        yield server, notify.NtfyNotifier("http://127.0.0.1:%d" % server.server_address[1], str(topic), None)
     finally:
         server.shutdown()
         server.server_close()
@@ -374,7 +385,219 @@ def write_config(path, runtime, name, platform, **device):
     return str(path)
 
 
+@pytest.mark.parametrize("userinfo", ["webhook-userinfo-canary", "webhook-userinfo-canary:pa?ss#1",
+                                      "webhook-userinfo-canary:pa@ss"])
+def test_fortios_webhook_masks_entire_url_userinfo(userinfo):
+    from netops_admin import fortios_redact
+
+    text = ('config system automation-action\n    edit webhook\n'
+            f'        set uri "https://{userinfo}@hooks.example.test/notify?view=summary"\n'
+            '    next\nend\n')
+    public = fortios_redact.public_text(text)
+    assert 'set uri "https://<redacted-secret>@hooks.example.test/notify?view=summary"' in public
+    assert "webhook-userinfo-canary" not in public
+
+
+@pytest.mark.parametrize(("uri", "public"), [
+    # RFC 3986: the authority ends at "?" or "#", so "@" in the query is not userinfo (§83)
+    ("https://hooks.example.test?to=ops@example.org", "https://hooks.example.test?to=ops@example.org"),
+    ("https://hooks.example.test:8443?to=ops@example.org", "https://hooks.example.test:8443?to=ops@example.org"),
+    ("https://hooks.example.test#to=ops@example.org", "https://hooks.example.test#to=ops@example.org"),
+    ("https://T0KEN-userinfo-canary@hooks.example.test?to=ops@example.org",
+     "https://<redacted-secret>@hooks.example.test?to=ops@example.org"),
+    # a mistyped password with a raw "?" or "#": ":" and a value that is not a port
+    ("https://user:pa?ss#1-userinfo-canary@hooks.example.test", "https://<redacted-secret>@hooks.example.test"),
+])
+def test_fortios_url_userinfo_follows_the_rfc_authority(uri, public):
+    from netops_admin import fortios_redact
+
+    for field in ("uri", "comments"):
+        section = "system automation-action" if field == "uri" else "firewall address"
+        text = f'config {section}\n    edit notify\n        set {field} "{uri}"\n    next\nend\n'
+        hidden = set()
+        result = fortios_redact.redact(text, _hidden=hidden)[0]
+        assert f'set {field} "{public}"' in result
+        assert "userinfo-canary" not in result
+        if public == uri:
+            assert hidden == set()
+        else:
+            assert any("userinfo-canary" in value for value in hidden)
+    # w13-dopl-r2 (N2): a structured URL field follows the same RFC 3986 rule: a URL without userinfo stays whole
+    # (host and query with "@"), a real userinfo hides the whole secret value
+    text = f'config system external-resource\n    edit feed\n        set resource "{uri}"\n    next\nend\n'
+    result = fortios_redact.public_text(text)
+    if public == uri:
+        assert f'set resource "{uri}"' in result, result
+    else:
+        assert "set resource ENC <redacted-secret>" in result and "@" not in result, result
+    assert "userinfo-canary" not in result
+
+
+def test_fortios_scrub_removes_userinfo_and_header_values_from_audit_messages():
+    from netops_admin import fortios_redact
+
+    raw = ('config system automation-action\n    edit webhook\n'
+           '        set uri "https://T0KEN-scrub-canary@hooks.example.test?to=ops@example.org"\n'
+           '        set headers "Content-Type: application/json" "Authorization: Bearer header-scrub-canary"\n'
+           '        set http-body "{\\"url\\": \\"https://user:pa?ss#1-body-scrub-canary@backup.example.test\\"}"\n'
+           '        config http-headers\n            edit 1\n                set key "Cookie"\n'
+           '                set value "session=cookie-scrub-canary"\n            next\n        end\n'
+           '    next\nend\n'
+           'Proxy-Authorization: Basic diagnostic-scrub-canary\n')
+    message = ("audit gate: webhook https://T0KEN-scrub-canary@hooks.example.test?to=ops@example.org sends "
+               "header-scrub-canary, cookie session=cookie-scrub-canary, pa?ss#1-body-scrub-canary and "
+               "diagnostic-scrub-canary to hooks.example.test")
+    scrubbed = fortios_redact.scrub(message, raw)
+    assert "scrub-canary" not in scrubbed
+    assert "hooks.example.test?to=ops" in scrubbed and scrubbed.endswith("to hooks.example.test")
+    hidden = fortios_redact._hidden_values(raw, ())
+    for value in ("T0KEN-scrub-canary", "header-scrub-canary", "cookie-scrub-canary", "diagnostic-scrub-canary"):
+        assert any(value in item for item in hidden), value
+    assert not any("hooks.example.test" in item for item in hidden)
+
+
+def test_fortios_scrub_splits_only_url_userinfo_and_header_values_at_the_colon():
+    """w13-dopl-r2 (N7): a known credential such as admin:fortigate is hidden whole and by its words, never by its part
+    after ":", so an audit gate message keeps the word fortigate; the password of URL userinfo and of a credential
+    header is still hidden alone."""
+    from netops_admin import fortios_redact
+
+    raw = ('config firewall address\n    edit "n7"\n        set comments "backup admin:fortigate account"\n'
+           '        set fqdn "https://svc:n7-userinfo-pass@backup.example.test/n7"\n    next\nend\n'
+           'Authorization: Basic svc:n7-header-pass\n')
+    hidden = fortios_redact._hidden_values(raw, ("admin:fortigate",))
+    assert "fortigate" not in hidden and "admin:fortigate" in hidden
+    assert {"n7-userinfo-pass", "n7-header-pass"} <= hidden, hidden
+    message = ("audit gate: fortigate policy n7 for admin:fortigate refused; n7-userinfo-pass and n7-header-pass "
+               "quoted")
+    scrubbed = fortios_redact.scrub(message, raw, forbidden=("admin:fortigate",))
+    assert scrubbed.startswith("audit gate: fortigate policy n7 for <redacted-secret> refused"), scrubbed
+    assert "n7-userinfo-pass" not in scrubbed and "n7-header-pass" not in scrubbed
+
+
+@pytest.mark.parametrize(("line", "public"), [
+    ("Warning: Proxy-Authorization: Basic prefixed-proxy-canary",
+     "Warning: Proxy-Authorization: Basic <redacted-secret>"),
+    ("Warning: Authorization: Bearer prefixed-auth-canary", "Warning: Authorization: Bearer <redacted-secret>"),
+    ("Warning: Cookie: session=prefixed-cookie-canary", "Warning: Cookie: <redacted-secret>"),
+    ("hook 7 failed (Authorization: prefixed-bare-canary)", "hook 7 failed (Authorization: <redacted-secret>)"),
+    # w13-dopl-r2 (3): a name after a character that is no token character
+    ("hdr=Authorization: Bearer prefixed-eq-canary", "hdr=Authorization: Bearer <redacted-secret>"),
+    ("<b>Authorization: Bearer prefixed-tag-canary", "<b>Authorization: Bearer <redacted-secret>"),
+    ("probe|Cookie: session=prefixed-pipe-canary", "probe|Cookie: <redacted-secret>"),
+])
+def test_fortios_diagnostic_masks_a_credential_header_after_a_prefix(line, public):
+    """W13 doplnění: a diagnostic line whose credential header follows a prefix (the header line rule reads the first
+    name of the line, here Warning): the header value is masked, the prefix and the header name stay."""
+    from netops_admin import fortios_redact
+
+    result = fortios_redact.public_text("config system global\n    set hostname fw\nend\n" + line + "\n")
+    assert public in result and "prefixed-" not in result, result
+    assert "prefixed-" not in fortios_redact.scrub("check: " + line, line)
+    # a header that is no credential header keeps its value after a prefix too
+    assert fortios_redact.mask_text("Warning: X-Site: branch-7") == "Warning: X-Site: branch-7"
+
+
+@pytest.mark.parametrize(("value", "public"), [
+    ("Warning: Proxy-Authorization:\n Basic dzEzLWNhbmFyeQ==", "Warning: Proxy-Authorization:\n Basic <redacted-secret>"),
+    ("Warning: Proxy-Authorization: Basic\n dzEzLWNhbmFyeQ==", "Warning: Proxy-Authorization: Basic\n <redacted-secret>"),
+    ("Warning: Proxy-Authorization:\nBasic dzEzLWNhbmFyeQ==", "Warning: Proxy-Authorization:\nBasic <redacted-secret>"),
+    ("Proxy-Authorization: Basic\n dzEzLWNhbmFyeQ==\nX-Site: branch-7",
+     "Proxy-Authorization: Basic\n <redacted-secret>\nX-Site: branch-7"),
+])
+def test_fortios_credential_header_value_on_the_next_line_is_masked(value, public):
+    """w13-dopl-r2 (2): a credential header whose value is empty or a scheme alone continues on the next line of a
+    multi-line description; that line is masked in the public text and in scrubbed messages."""
+    from netops_admin import fortios_redact
+
+    raw = 'config firewall address\n    edit "w13r2"\n        set comments "%s"\n    next\nend\n' % value
+    result = fortios_redact.public_text(raw)
+    assert 'set comments "%s"' % public in result, result
+    assert "dzEz" not in result
+    assert fortios_redact.mask_text(value) == public
+    scrubbed = fortios_redact.scrub("audit gate: proxy dzEzLWNhbmFyeQ== refused for w13r2", raw)
+    assert "dzEz" not in scrubbed and "w13r2" in scrubbed
+
+
+def test_fortios_diagnostic_header_value_folded_on_the_next_line_is_masked():
+    """w13-dopl-r2 (2): a diagnostic header line without a value and its indented continuation lines (obs-fold);
+    the next line without indentation is a diagnostic of its own and stays."""
+    from netops_admin import fortios_redact
+
+    raw = ("config system global\n    set hostname fw\nend\n"
+           "Warning: Proxy-Authorization: Basic\n  dzEzLWNhbmFyeQ==\n  dzEzLWZvbGQ=\nproxy w13r2 retried\n"
+           "Authorization:\nw13r2 not a header value\n")
+    result = fortios_redact.public_text(raw)
+    assert ("Warning: Proxy-Authorization: Basic\n  <redacted-secret>\n  <redacted-secret>\nproxy w13r2 retried\n"
+            "Authorization:\nw13r2 not a header value\n") in result, result
+    scrubbed = fortios_redact.scrub("dzEzLWNhbmFyeQ== dzEzLWZvbGQ= w13r2", raw)
+    assert "dzEz" not in scrubbed and "w13r2" in scrubbed
+
+
+@pytest.mark.parametrize(("line", "public"), [
+    ('set comments "Warning: Proxy-Authorization: Basic quoted-proxy-canary"',
+     'set comments "Warning: Proxy-Authorization: Basic <redacted-secret>"'),
+    ('"Authorization: Bearer quoted-list-canary" "X-Site: branch-7"',
+     '"Authorization: Bearer <redacted-secret>" "X-Site: branch-7"'),
+    ('"Authorization: Bearer quoted-first-canary" "Cookie: session=quoted-second-canary" "X-Site: branch-7"',
+     '"Authorization: Bearer <redacted-secret>" "Cookie: <redacted-secret>" "X-Site: branch-7"'),
+    ("'Authorization: Bearer quoted-single-canary' 'X-Site: branch-7'",
+     "'Authorization: Bearer <redacted-secret>' 'X-Site: branch-7'"),
+])
+def test_fortios_header_value_ends_at_its_closing_quote(line, public):
+    """w13-dopl-r2 (3): in a raw line the value of a quoted credential header ends at its closing quote; the quote
+    and the next item of a header list stay."""
+    from netops_admin import fortios_redact
+
+    assert fortios_redact.mask_text(line) == public
+    if line.startswith('"'):
+        result = fortios_redact.public_text("config system global\n    set hostname fw\nend\n" + line + "\n")
+        assert public in result and "quoted-" not in result, result
+
+
+def test_fortios_public_text_is_stable_when_redacted_again():
+    """w13-dopl-r2 (3): the public text passes the Helper value rules again unchanged (no second masking of
+    https://<redacted-secret>@host or of a masked header), so the text and the snapshot hash a plan binds stay."""
+    import hashlib
+
+    from netops_admin import fortios_redact
+
+    raw = ('config system automation-action\n    edit webhook\n'
+           '        set uri "https://T0KEN-stable-canary@hooks.example.test/notify?to=ops@example.org"\n'
+           '        set http-body "{\\"url\\": \\"https://sk_live_stable:@api.example.test/v1\\"}"\n'
+           '        set headers "Authorization: Bearer stable-header-canary" "X-Site: branch-7"\n'
+           '    next\nend\n')
+    first = fortios_redact.public_text(raw)
+    assert "stable-" not in first and "sk_live" not in first
+    assert 'set uri "https://<redacted-secret>@hooks.example.test/notify?to=ops@example.org"' in first
+    second = fortios_redact.public_text(str(first))
+    assert str(second) == str(first)
+    assert hashlib.sha256(str(second).encode()).hexdigest() == hashlib.sha256(str(first).encode()).hexdigest()
+    for value in ("https://<redacted-secret>@hooks.example.test/notify", "Authorization: Bearer <redacted-secret>"):
+        assert fortios_redact.mask_text(value) == value
+
+
+@pytest.mark.parametrize("field", ["headers", "http-headers"])
+def test_fortios_webhook_masks_each_quoted_header(field):
+    from netops_admin import fortios_redact
+
+    text = ('config system automation-action\n    edit webhook\n'
+            f'        set {field} "Content-Type: application/json" "Authorization: Bearer auth-header-canary" '
+            '"Cookie: session=cookie-header-canary" "Proxy-Authorization: Basic proxy-header-canary"\n'
+            '    next\nend\n')
+    public = fortios_redact.public_text(text)
+    assert (f'set {field} "Content-Type: application/json" "Authorization: Bearer <redacted-secret>" '
+            '"Cookie: <redacted-secret>" "Proxy-Authorization: Basic <redacted-secret>"') in public
+    assert "-header-canary" not in public
+
+
 def test_fortios_secrets_reach_no_output_journal_audit_or_notification(tmp_path, ntfy, capsys):
+    from netops_admin import fortios_redact
+
+    public = fortios_redact.public_text(CanaryFortiOS().snapshot())
+    assert 'set command "config system admin\nedit operator\nset password <redacted-secret>' in public
+    assert "hooks.example.test/notify?token=<redacted-secret>&view=summary" in public
+    assert leaks({"snapshot": public}, SECRETS) == []
     server, notifier = ntfy
     journal = Journal()
     device, runtime, fresh = fortios_paths(tmp_path / "fortios", notifier, journal)
@@ -396,6 +619,145 @@ def test_fortios_secrets_reach_no_output_journal_audit_or_notification(tmp_path,
     assert_notifications_carry_only_operational_fields(server, "lab", runtime)
     assert any("other administrator sessions were active: 1" in sent["body"] for sent in server.captured)
     assert any("enrollment-preflight" in sent["headers"]["Title"] for sent in server.captured)
+
+
+E2E_CANARIES = {
+    "webhook userinfo token": "K7cUserinfo+Token~Ab1",
+    "webhook authorization header": "K7cHeader+Bearer/Cd2",
+    "vault write password": "K7cVaultRw+Pass/Ef3",
+    "vault check password": "K7cVaultRo+Pass/Gh4",
+}
+
+
+class E2EFortiOS(CanaryFortiOS):
+    """A FortiGate whose configuration quotes a webhook userinfo token, a credential header and both vault values."""
+
+    def snapshot(self):
+        head, rest = super().snapshot().split("end\n", 1)
+        return head + "end\n" + (
+            'config system automation-action\n    edit "k7c-e2e-webhook"\n'
+            '        set description "rotated from %s and %s"\n'
+            '        set uri "https://%s@hooks.example.test?to=ops@example.org"\n'
+            '        set headers "Content-Type: application/json" "Authorization: Bearer %s"\n'
+            '    next\nend\n' % (E2E_CANARIES["vault write password"], E2E_CANARIES["vault check password"],
+                                 E2E_CANARIES["webhook userinfo token"], E2E_CANARIES["webhook authorization header"])
+        ) + rest
+
+
+def test_fortios_userinfo_header_and_vault_canaries_end_to_end(tmp_path, monkeypatch, capsys, ntfy):
+    """Preview, apply and undo of one plan through MCP over the real DeviceAccess: only its SSH transport answers
+    from a simulated FortiGate (reads through _fortinet/_fortinet_read, the write lines through the simulator) and the
+    notification goes to a local HTTP collector."""
+    import contextlib
+    from types import SimpleNamespace
+
+    from netops_admin import access as access_module, exec_fortios, fortios_redact, mcp_server
+    from netops_core import vault
+
+    device = E2EFortiOS()
+    status = tmp_path / "inputs" / "export-status.json"
+    status.parent.mkdir(parents=True, exist_ok=True)
+    status.write_text(json.dumps({"updated_at": time.time(), "pending": 0,
+                                  "audit_file": str(tmp_path / "audit" / "audit.jsonl")}))
+    runtime = make_fortios_runtime(tmp_path, device, export_status=str(status))
+    store = vault.Vault("/nonexistent/vault.json", (
+        vault.Credential("rw", "password", E2E_CANARIES["vault write password"], login="netops-rw"),
+        vault.Credential("ro", "password", E2E_CANARIES["vault check password"], login="netops-check"),
+    ))
+    monkeypatch.setattr(vault, "load", lambda path, *, names: store)
+    read_commands = []
+
+    def opened(config_device):
+        access = access_module.DeviceAccess(config_device)
+
+        @contextlib.contextmanager
+        def session(credential, address=None):
+            yield SimpleNamespace(context=None, login=credential.login)
+
+        def read(shell, command, seconds, **options):
+            read_commands.append((shell.login, command))
+            if command == "get system console":
+                answer = "output              : standard\n"
+            elif command == "show":
+                answer = device.snapshot()
+            elif shell.login == "netops-check":
+                answer = device.check_query(command)
+            else:
+                answer = device.query(command)
+            return SimpleNamespace(rc=0, stdout=answer.encode(), stderr=b"", continuation=False, context=None)
+
+        access._fortinet = session
+        access._fortinet_read = read
+        # the write transport: the approved lines reach the simulated FortiGate as they would over SSH
+        access.apply = lambda steps, spec, **options: device.apply(steps, spec)
+        return access
+
+    runtime.access_factory = execute._keyed(opened, runtime.store)
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    public = runtime.access_factory(runtime.config.devices["lab"]).snapshot()
+    webhook = public[public.index('edit "k7c-e2e-webhook"'):].split("next\n", 1)[0]
+    assert 'set uri "https://<redacted-secret>@hooks.example.test?to=ops@example.org"' in webhook, webhook
+    assert '"Authorization: Bearer <redacted-secret>"' in webhook, webhook
+    assert 'set description "rotated from <redacted-secret> and <redacted-secret>"' in webhook, webhook
+
+    body = dict(device="lab", table="firewall address", key="new-host", op="create",
+                changes={"subnet": "192.0.2.30/32", "comment": "e2e host"}, request_id="k7c-e2e-preview-1",
+                reason="e2e canary", user_request="preview the e2e host")
+    reply = mcp_server.admin_preview(**body)
+    assert reply["result"] == "ready", reply
+    assert ("netops-rw", "show") in read_commands
+    printed = capsys.readouterr()
+    texts = collected(tmp_path, ("mcp", json.dumps(reply, default=str)), ("stdout", printed.out),
+                      ("stderr", printed.err))
+    assert any(name.endswith("audit.jsonl") for name in texts)
+    assert leaks(texts, E2E_CANARIES) == []
+    assert leaks({"public": public}, E2E_CANARIES) == []
+
+    # apply and undo of the same plan: the readbacks of the administrator table and of the audit gate run with the
+    # canaries on the device; the journal, the audit, the MCP answers and the notifications name none of them
+    server, notifier = ntfy
+    status.write_text(json.dumps({"updated_at": time.time(), "pending": 0, "audit_file": runtime.config.audit_file}))
+    runtime.config = dataclasses.replace(runtime.config, limits=dict(LIMITS), mcp_undo=True)
+    runtime.notifier = notifier
+    readbacks = {"account_table": [], "audit_source": []}
+    account_table, audit_source = exec_fortios.account_table, exec_fortios.audit_source
+
+    def observed_account_table(access, tag_key):
+        read, raw = account_table(access, tag_key)
+        readbacks["account_table"].append(str(read))
+        return read, raw
+
+    def observed_audit_source(access, public_text, text=None):
+        raw = audit_source(access, public_text, text)
+        readbacks["audit_source"].append(str(public_text))
+        if raw is not None:
+            assert any(value in raw for value in E2E_CANARIES.values())
+        return raw
+
+    monkeypatch.setattr(exec_fortios, "account_table", observed_account_table)
+    monkeypatch.setattr(exec_fortios, "audit_source", observed_audit_source)
+    replies = {"preview": reply}
+    replies["apply"] = mcp_server.admin_apply(**body, expected_plan_sha256=reply["plan_sha256"])
+    assert replies["apply"]["result"] == "confirmed", replies["apply"]
+    assert "new-host" in device.addresses
+    change_id = replies["apply"]["change_id"]
+    replies["undo preview"] = mcp_server.admin_undo_preview(change_id, "e2e canary undo")
+    assert replies["undo preview"]["result"] == "ready", replies["undo preview"]
+    replies["undo"] = mcp_server.admin_undo(change_id, "e2e canary undo", replies["undo preview"]["plan_sha256"])
+    assert replies["undo"]["result"] == "confirmed", replies["undo"]
+    assert "new-host" not in device.addresses
+    assert readbacks["account_table"] and readbacks["audit_source"], readbacks
+    records = [runtime.store.operation(change_id), runtime.store.operation(replies["undo"]["change_id"])]
+    assert all(record["status"] == "finished" for record in records)
+    assert len(server.captured) >= 2
+    printed = capsys.readouterr()
+    texts = collected(tmp_path, ("mcp", json.dumps(replies, default=str)), ("stdout", printed.out),
+                      ("stderr", printed.err), ("journal", json.dumps(records, default=str)),
+                      ("readbacks", json.dumps(readbacks)), ("notifications", notification_texts(server)))
+    assert any(name.endswith("audit.jsonl") for name in texts)
+    assert any("operations" in name for name in texts)
+    assert leaks(texts, E2E_CANARIES) == []
+    assert_notifications_carry_only_operational_fields(server, "lab", runtime)
 
 
 def test_exos_secrets_reach_no_output_journal_audit_or_notification(tmp_path, ntfy, capsys):

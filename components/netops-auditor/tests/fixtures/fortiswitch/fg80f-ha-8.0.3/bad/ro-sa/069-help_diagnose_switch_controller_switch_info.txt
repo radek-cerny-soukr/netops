@@ -1,0 +1,7 @@
+diagnose switch-controller switch-info 
+command parse error before 'diagnose'
+
+SSS00SSS00000001(Primary) $ diagnose switch-controller switch-info 
+<<ERASED>>
+[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K
+SSS00SSS00000001(Primary) $ 

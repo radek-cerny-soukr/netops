@@ -1,0 +1,10 @@
+show full-configuration switch-controller lldp-settings
+config switch-controller lldp-settings
+    set tx-hold 4
+    set tx-interval 30
+    set fast-start-interval 2
+    set management-interface internal
+    set device-detection enable
+end
+
+FortiGate-60F $ 

@@ -38,7 +38,7 @@ import re
 
 from netops_admin import cisco_routing, cisco_tracking_profiles
 from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, ios, ios_acl, ios_save, oneshot
-from netops_admin.access import AccessError, fresh_ssh_readback
+from netops_admin.access import AccessError, SSHConnectionRefused, fresh_ssh_readback
 from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_management_auth, cisco_port_auth, cisco_port_settings
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
@@ -85,6 +85,7 @@ ABSOLUTE = "absolute timer"
 SAFEGUARD_PREFIX = "netops-"
 # the check of doctor: the check account reads the interface description table and must not have privilege 15
 IDENTITY_KEY = "description table"
+CHECK_ACCOUNT_PRIVILEGE = "check_account_privilege"
 # the device ends an expired timer itself; the log proves it only while the lines are in the buffer, so a return is
 # accepted on the running configuration equal to the state before (engine.verify), never on the log alone
 FIRING_OBSERVED = False
@@ -191,9 +192,29 @@ def _identity_prechecks(access, device, *, controller=False) -> tuple[list, dict
     return reasons, running
 
 
+def check_account_privilege(access) -> int:
+    """The privilege of the check account, refused at 15: a readback by an account that can configure is not
+    independent. Doctor (check account), preview, apply and undo (prechecks) refuse it with the same reason code, and
+    refuse an unreadable privilege with it too: without a known level below 15 Admin does not write (fail closed)."""
+    try:
+        level = ios.privilege(access.check_query(QUERY_PRIVILEGE))
+    except SSHConnectionRefused:
+        raise
+    except (AccessError, Rejected) as exc:
+        detail = str(exc) if isinstance(exc, AccessError) else "; ".join(exc.reasons)
+        raise Rejected(["the privilege of the check account could not be read (%s); Admin writes only after the check "
+                        "account is known to have a privilege below 15" % detail],
+                       reason_codes=[CHECK_ACCOUNT_PRIVILEGE]) from None
+    if level >= 15:
+        raise Rejected(["the check account has privilege %d; it must not be able to configure" % level],
+                       reason_codes=[CHECK_ACCOUNT_PRIVILEGE])
+    return level
+
+
 def prechecks(access, device, snapshot_text, spec, *, saving=False, allow_unsaved=False, port_action=False) -> list:
     try:
         reasons, _ = _identity_prechecks(access, device)
+        check_account_privilege(access)
         found = pending(access)
         if found is None and not (saving or port_action):
             ios.archive(_query(access, QUERY_ARCHIVE, "archive"))
@@ -1757,9 +1778,7 @@ def observe(access, plan):
         mode = {"off": "never", "static": "static", "auto": "auto"}[poe_answer(access, key, check=True)["admin"]]
         return {} if mode == "auto" else {"mode": mode}
     if key == IDENTITY_KEY:
-        level = ios.privilege(access.check_query(QUERY_PRIVILEGE))
-        if level >= 15:
-            raise Rejected(["the check account has privilege %d; it must not be able to configure" % level])
+        check_account_privilege(access)
         columns, rows = ios.table_rows(access.check_query(QUERY_DESCRIPTIONS), "Interface")
         return None if columns is None or not rows else {}
     if plan["table"] == "vlan-membership":

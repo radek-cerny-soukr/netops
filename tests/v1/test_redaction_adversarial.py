@@ -90,7 +90,9 @@ class PublicRedactionAdversarial(unittest.TestCase):
                 self.assertEqual(lines[0], "START")
                 measurements.append(json.loads(lines[1]))
             actual, original = measurements
-            self.assertEqual(actual["sha256"], original["sha256"])
+            # Since 1.0.18 the label stays (hidden with the value in 1.0.6); the paths are those of 1.0.6.
+            expected = "128-length " * count + "passwd: [REDACTED]"
+            self.assertEqual(actual["sha256"], hashlib.sha256(expected.encode()).hexdigest())
             self.assertEqual(actual["paths"], original["paths"])
             # Counted steps instead of seconds: at most three times the work of 1.0.6 for the same input.
             self.assertLessEqual(actual["steps"], original["steps"] * 3, (actual, original))
@@ -122,6 +124,83 @@ class PublicRedactionAdversarial(unittest.TestCase):
                 self.assertEqual(result["paths"], [])
                 # Finishing at all is the verdict: the worker stops after 60 s of CPU time (exit 2).
                 print("ADVERSARIAL_REDACTION=" + json.dumps({"shape": name, "steps": result["steps"]}), flush=True)
+
+
+class SecretClassLabels(unittest.TestCase):
+    """1.0.18 (secret classes, docs/security/secret-classes.md): the product hides the value, never the label, a vault
+    reference or prose without a value, and leaves BGP communities to the client."""
+
+    def test_a_labelled_value_keeps_its_label(self):
+        for text, expected in (("password: synthetic-pw", "password: [REDACTED]"),
+                               ("token=synthetic-token rest", "token=[REDACTED] rest"),
+                               ("shared-secret: synthetic-shared", "shared-secret: [REDACTED]"),
+                               ("snmp_community=synthetic-community", "snmp_community=[REDACTED]")):
+            with self.subTest(text=text):
+                self.assertEqual(redact({"output": text})[0]["output"], expected)
+
+    def test_a_vault_reference_is_no_value_and_secret_colon_elsewhere_is(self):
+        reference = "configure radius netlogin primary server 192.0.2.10 1812 shared-secret <vault-secret:TESTRADIUS>"
+        result = {"commands": [reference], "passphrase": "<vault-passphrase:WIFI>"}
+        self.assertEqual(redact(result), (result, []))
+        self.assertEqual(redact({"passphrase": "synthetic-value"}), ({"passphrase": "[REDACTED]"}, [["passphrase"]]))
+        self.assertEqual(redact({"output": "secret: synthetic-value"})[0]["output"], "secret: [REDACTED]")
+        self.assertEqual(redact({"output": "x-secret:synthetic-value"})[0]["output"], "x-secret:[REDACTED]")
+
+    def test_a_vault_reference_as_the_whole_value_of_a_command_stays(self):
+        # Admin preview lines of FortiOS: the reference names the vault entry, the transport puts the value in
+        for line in ('    set psksecret "<vault-secret:VPN_PSK>"', '    set passwd "<vault-secret:USER_PW>"',
+                     '    set auth-pwd "<vault-secret:SNMP_AUTH>"', "set secret <vault-secret:RADIUS> "):
+            with self.subTest(line=line):
+                self.assertEqual(redact({"commands": [line]}), ({"commands": [line]}, []))
+        # anything beside the reference is still a value
+        for line in ('set psksecret "<vault-secret:VPN_PSK>synthetic-value"',
+                     'set psksecret "<vault-secret:VPN_PSK> synthetic-value"',
+                     'set passwd synthetic-value "<vault-secret:USER_PW>"',
+                     "set secret <vault-secret:RADIUS> synthetic-value", 'password: "<vault-secret:A>synthetic-value"',
+                     'set passwd "<vault-secret:USER_PW> synthetic-value',
+                     'set passwd <vault-secret:USER_PW>" synthetic-value'):
+            with self.subTest(line=line):
+                self.assertNotIn("synthetic", redact({"output": line})[0]["output"])
+
+    def test_a_url_token_keeps_the_rest_of_the_url(self):
+        prefix = 'Redirect: "https://ise.example/portal?token='
+        suffix = '&flow=guest#login"'
+        self.assertEqual(redact(prefix + "synthetic-token" + suffix)[0], prefix + "[REDACTED]" + suffix)
+        redacted = prefix + "<REDACTED>" + suffix
+        self.assertEqual(redact(redacted), (redacted, []))
+
+    def test_prose_about_an_encrypted_secret_is_no_value(self):
+        prose = ("The check account reads show radius; Admin replaces the encrypted secret value it prints with "
+                 "<redacted-secret> right after the read and keeps only the parsed server state.")
+        self.assertEqual(redact({"rollback_evidence": prose}), ({"rollback_evidence": prose}, []))
+        for text in ("configure x encrypted secret synthetic-value", 'encrypted secret "synthetic value"',
+                     "set secret ENC synthetic-value"):
+            with self.subTest(text=text):
+                self.assertNotIn("synthetic", redact({"output": text})[0]["output"])
+        for value, tail in (('synthetic-value', ' subsequent words'), ('"synthetic value"', ' subsequent')):
+            for prefix in ('encrypted secret ', '  encrypted secret ', 'configure x encrypted secret '):
+                with self.subTest(prefix=prefix, value=value):
+                    self.assertEqual(redact(prefix + value + tail)[0], prefix + '[REDACTED]' + tail)
+
+    def test_words_that_contain_a_label_are_no_label(self):
+        for text in ("    (root) NOPASSWD: /usr/sbin/sshd -T", "Authorization: PVEAPIToken=ops@pve!api=",
+                     "  Community: 65000:100 no-export", "      Extcommunity: RT:65000:20",
+                     "BGP community entries 2/80"):
+            with self.subTest(text=text):
+                self.assertEqual(redact({"output": text}), ({"output": text}, []))
+
+    def test_bare_proxmox_token_keeps_its_id(self):
+        prefix = "PVEAPIToken=operator@pve!api="
+        text = prefix + "synthetic-token mode=readonly"
+        self.assertEqual(redact(text)[0], prefix + "[REDACTED] mode=readonly")
+        self.assertEqual(redact(prefix + "<REDACTED>")[0], prefix + "<REDACTED>")
+
+    def test_password_rule_does_not_consume_the_anchor_of_the_next_command(self):
+        for text in ("community=publicwordUNSET\tPASSWORD\n    SET \n passwd \tsynthetic-value\r\n",
+                     "set passwd synthetic-first    set\nPASSWD\rsynthetic-value\r\n",
+                     "status=somewordunset\nPasswd\nUnset\nPASSWD synthetic-value\r\n"):
+            with self.subTest(text=text):
+                self.assertNotIn("synthetic-value", redact(text)[0])
 
 if __name__ == "__main__":
     unittest.main()

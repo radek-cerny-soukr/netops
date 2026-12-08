@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 from netops_admin import audit_gate, engine, enrollment, execute, fortiadc, fortios, fortios_tables, oneshot, prediction, privileges
-from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, operation
+from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, observed_model, operation
 from netops_admin.config import lab_device_enabled, summary as configuration_summary
 from netops_admin.errors import Rejected, StateUnreadable, shown
 from netops_admin.profiles import firmware_support, load_profiles
@@ -350,7 +350,10 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
     reached, snapshot = report.attempt(
         "firmware", lambda: (fortios.load(text, device.firmware, vdom=device.vdom) if getattr(device, "vdom", None)
                              else engine.adapter_for(device.platform).load(text, device.firmware)),
-        lambda value: value.firmware)
+        # The ExtremeXOS snapshot does not name the image: the value is the configured one, which device prechecks
+        # compare with show version.
+        lambda value: ("%s (from the configuration, not read from the switch)" % value.firmware
+                       if device.platform == "exos" else value.firmware))
     firmware = snapshot.firmware if reached else None
 
     def accounts():
@@ -462,6 +465,11 @@ def _result(report, device, firmware, *, junos_model="") -> dict:
         if fortios.webhook_firmware(firmware):
             operations = dict.fromkeys(operations, "refused: " + fortios.NO_REST_INVERSE)
         versions = {table: fortios_write_scope.firmware_support(firmware) for table in operations}
+    if device.platform == "exos" and (model := observed_model(device.name)) is not None:
+        # the profiles name no model (show version names none): the System Type of show switch that this doctor read,
+        # as in the preview, apply and undo replies (execute._support_model)
+        versions = {table: dict(support, model=model) if isinstance(support, dict) and support.get("model") is None
+                    else support for table, support in versions.items()}
     if device.platform == "fortiadc" and not getattr(device, "fortiadc_https_sha256", None):
         from netops_admin.fortiadc import CERT_MEMBER
         operations.pop(CERT_MEMBER, None)

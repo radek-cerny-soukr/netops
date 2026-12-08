@@ -19,6 +19,38 @@ def comparison_command(saved):
     return "show configuration difference " + saved.removesuffix(".cfg") + " context 256"
 
 
+# The one-shot (SSH exec) answer of show configuration difference is empty both when the files match and when the
+# comparison is longer than about 8 KB: X440-G2 with ExtremeXOS 33.7.1.6-patch1-11 answered 7988 bytes and, one context
+# line more, nothing (lab, 2026-12-06, netops-admin tests/fixtures/exos_live_1018/x440g2-33.7.1.6__difference-exec.txt).
+# With the output filter | count the same read printed the complete comparison (also 12220 bytes) and a last line
+# Total lines: N that counts its lines, Total lines: 0 when the files match. Every reader (Admin save and restore,
+# Helper config_diff, Auditor saved readback) sends this form and accepts the answer only with that last line and the
+# matching number of lines, so an empty answer is never taken as no difference.
+COUNTED = " | count"
+_TOTAL_LINES = re.compile(r"Total lines: (0|[1-9][0-9]{0,6})")
+
+
+class IncompleteComparison(ValueError):
+    """The counted comparison did not end with a Total lines line that matches the lines of the answer."""
+
+
+def counted_comparison_command(saved):
+    """comparison_command with the output filter | count (counted_body reads its answer)."""
+    return comparison_command(saved) + COUNTED
+
+
+def counted_body(text):
+    """The comparison of a | count answer: every line before the last line Total lines: N, whose number must equal
+    the number of those lines (IncompleteComparison otherwise, also for an empty answer)."""
+    body, newline, last = text.rstrip("\r\n").rpartition("\n")
+    if not newline:
+        body, last = "", text.strip("\r\n")
+    match = _TOTAL_LINES.fullmatch(last.strip())
+    if match is None or len(body.splitlines()) != int(match[1]):
+        raise IncompleteComparison("the comparison was not confirmed by its line count")
+    return body + "\n" if body else ""
+
+
 class _Side:
     """Track module boundaries in the visible prefix of one configuration."""
 

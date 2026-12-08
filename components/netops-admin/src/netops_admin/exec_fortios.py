@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from netops_admin import admin_accounts, fortios, fortios_ap, fortios_lease, fortios_ntp, fortios_redact, fortios_scoped_actions, fortios_tab_admin, fortios_tab_wifi, fortios_tables, oneshot
 from netops_admin import fortios_write_scope
 from netops_admin.errors import Rejected, StateUnreadable
+from netops_core import fortios as core_fortios
 from netops_admin.profiles import find_profile
 from netops_admin.request import parse_request
 
@@ -86,7 +87,10 @@ def account_table(access, tag_key):
     if tag_key is None:
         return access.query(fortios.QUERY_ADMINS), None
     raw = raw_query(fortios.QUERY_ADMINS) if raw_query is not None else access.query(fortios.QUERY_ADMINS)
-    return fortios_redact.public_text(raw, tag_key), raw
+    # the same known values as every public read of the access, so both digests of one table agree; a keyed FortiOS
+    # access declares them explicitly (DeviceAccess, SchemaAccess), an access without them is refused, not read
+    # without them
+    return fortios_redact.public_text(raw, tag_key, forbidden=access.fortios_redaction_values), raw
 
 
 def bound_fingerprint(fingerprint: str, table) -> str:
@@ -499,7 +503,13 @@ def _request(plan, device) -> dict:
 
 def _webhook_preflight(access, device, snapshot_text) -> tuple:
     snapshot = fortios.Snapshot(snapshot_text)
-    reasons = fortios.webhook_prechecks(snapshot, device.address, getattr(access.credential, "kind", None))
+    reasons, runtime = [], None
+    try:
+        runtime = fortios.read_management_addresses(snapshot, access.query, device.address)
+    except Rejected as exc:
+        reasons.extend(exc.reasons)
+    reasons.extend(fortios.webhook_prechecks(snapshot, device.address, getattr(access.credential, "kind", None),
+                                             runtime))
     login = getattr(access.credential, "login", None)
     reasons.extend(fortios.write_permission(login, fortios.write_account_profile(snapshot, login)))
     port = None
@@ -507,7 +517,7 @@ def _webhook_preflight(access, device, snapshot_text) -> tuple:
         port = fortios.admin_sport(access.query(fortios.QUERY_GLOBAL))
     except Rejected as exc:
         reasons.extend(exc.reasons)
-    holder = fortios.management_interface(snapshot, device.address)
+    holder = fortios.management_interface(snapshot, device.address, runtime)
     return reasons, port, holder[0] if holder else None
 
 
@@ -588,7 +598,9 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, preview_details=No
             if _nat_read(access, command, fortios.ISDB_TABLE, name) is None:
                 raise Rejected(["the named Internet Service does not exist"],
                                reason_codes=["fortios_policy_internet_service_missing"])
-    if _webhook(plan) and not plan.get("oneshot"):
+    # a runtime action (fortios_scoped_actions) installs no safeguard: it is returned by its own undo, and its
+    # firmware and scope come from the live identity reads of both accounts, not from a configuration snapshot
+    if _webhook(plan) and not plan.get("oneshot") and plan["table"] not in fortios_scoped_actions.TABLES:
         reasons.extend(_webhook_preflight(access, device, snapshot_text)[0])
         try:
             _request(plan, device)
@@ -1209,9 +1221,7 @@ def oneshot_plan(profile, key, before=None, *, legacy=False):
 
 SWITCH_INFO = "diagnose switch-controller switch-info"
 SWITCH_SERIAL_LINE = re.compile(r"(?m)^[ \t]*([A-Z0-9]{12,17}):[ \t]*$")
-PORT_HEADER = re.compile(
-    r"Port\(([^()\s]+)\) is HW Admin (up|down), SW Admin (up|down), line protocol is (up|down)"
-)
+PORT_HEADER = core_fortios.SWITCH_PORT_HEADER
 MAC_ROW = re.compile(r"MAC: (?P<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\s+VLAN: \d+ "
                      r"(?P<kind>Port|Trunk): (?P<port>[^ (]+)\(")
 
@@ -1884,7 +1894,8 @@ def audit_source(access, public_text, text=None):
     try:
         # the firmware of the plan read (its header, or the identity of a schema session for a composed read)
         public = fortios_redact.public_text(text, getattr(access, "secret_tag_key", None),
-                                            getattr(public_text, "firmware", None))
+                                            getattr(public_text, "firmware", None),
+                                            forbidden=access.fortios_redaction_values)
     except Exception:
         raise _audit_read_refused("redaction failed") from None
     differences = []

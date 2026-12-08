@@ -155,25 +155,37 @@ _LLDP_ANCILLARY = re.compile(
 )
 
 
-def lldp_details(lines):
+def lldp_details(lines, unparsed, *, allowed_ports=None):
     """Project per-neighbor detail, including all advertised IP management addresses."""
     groups, rows, unknown = {}, [], 0
+    indices, rejected = {}, {}
+    ambiguous_ports = set()
     fields = {'port.txt': 'local_port', 'port.id.data': 'neighbor_port', 'port.desc.data': 'port_description',
               'system.name.data': 'neighbor', 'system.desc.data': 'system_description'}
-    for line in lines:
+    for position, line in enumerate(lines):
         match = _LLDP_DETAIL.fullmatch(line)
         if match is None:
             unknown += 1
+            if allowed_ports is None:
+                unparsed.append(position)
             continue
         index, key, value = match.groups()
+        index = int(index)
         if key in ('config.port.index', 'config.port.txt'):
             key = key.removeprefix('config.')  # FortiOS 8.0 prefix; both spellings in one block are a duplicate
-        group = groups.setdefault(int(index), {})
+        group = groups.setdefault(index, {})
         if key in group:
             unknown += 1
+            rejected.setdefault(index, []).append(position)
+            if key == 'port.txt' and group[key] != value:
+                ambiguous_ports.add(index)
         else:
             group[key] = value
-    for group in groups.values():
+            indices.setdefault(index, {})[key] = position
+    for index, group in groups.items():
+        keep = allowed_ports is None or (index not in ambiguous_ports and group.get('port.txt') in allowed_ports)
+        if keep:
+            unparsed.extend(rejected.get(index, ()))
         if not group.get('port.txt') or not group.get('port.id.data'):
             unknown += 1
             continue
@@ -189,8 +201,12 @@ def lldp_details(lines):
                     addresses.append(str(ip))
                 except ValueError:
                     valid = False
+                    if keep:
+                        unparsed.append(indices[index][key])
             elif key not in fields and key not in {'address.count', 'ttl'} and not _LLDP_ANCILLARY.fullmatch(key):
                 unknown += 1
+                if keep:
+                    unparsed.append(indices[index][key])
         if not valid or group.get('address.count', '0') != str(len(addresses)):
             unknown += 1
         row['management_addresses'] = addresses

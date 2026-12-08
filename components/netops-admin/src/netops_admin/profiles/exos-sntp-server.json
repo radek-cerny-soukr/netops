@@ -3,10 +3,13 @@
   "table": "sntp-server",
   "measured": true,
   "measured_evidence": [
-    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-22", "operations": ["apply", "undo"]}
+    {"platform": "ExtremeXOS VM", "version": "33.6.1.14", "date": "2026-11-22", "operations": ["apply", "undo"]},
+    {"platform": "5320-48T-8XE", "version": "33.7.1.6-patch1-32", "date": "2026-12-06", "operations": ["apply", "undo"]},
+    {"platform": "X440-G2", "version": "33.7.1.6-patch1-11", "date": "2026-12-06", "operations": ["apply", "undo"]}
   ],
   "versions": [
-    "33.6.1.14"
+    "33.6.1.14",
+    "33.7.1.6"
   ],
   "ops": [
     "update"

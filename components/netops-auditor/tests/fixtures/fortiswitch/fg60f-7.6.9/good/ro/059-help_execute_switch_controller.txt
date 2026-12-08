@@ -1,0 +1,7 @@
+execute switch-controller 
+command parse error before 'switch-controller'
+
+FortiGate-60F $ execute switch-controller 
+<<ERASED>>
+[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K
+FortiGate-60F $ 

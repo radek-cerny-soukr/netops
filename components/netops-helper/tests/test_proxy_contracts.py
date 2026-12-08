@@ -14,6 +14,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import stat
 import subprocess
@@ -345,7 +346,7 @@ def check_policy_parity_invalid_corpus(module, directory: Path) -> None:
         ("inventory interface syntax", lambda value: value["read_inventory"].update(interfaces=["port3;show"])),
         ("inventory service syntax", lambda value: value["read_inventory"].update(services=["sshd/service"])),
         ("inventory switch syntax", lambda value: value["read_inventory"].update(switches=["switch/1"])),
-        ("platform alias", lambda value: value.update(ssh_platform="fortinet")),
+        ("unknown platform", lambda value: value.update(ssh_platform="fortigate")),
         ("unknown snmp record", lambda value: value.update(snmp_credential="missing")),
         ("TCP port/range overlap", lambda value: value["egress"].update(tcp_ports=[8_005])),
         ("UDP port/range overlap", lambda value: value["egress"].update(udp_ports=[5_005])),
@@ -743,9 +744,13 @@ def check_query_authority_and_typed_pre_auth(
         "linux": "linux",
         "fortinet": "fortinet",
         "fortios": "fortinet",
+        "exos": "extreme_exos",
         "extreme_exos": "extreme_exos",
         "extreme_switch_engine": "extreme_exos",
         "fabric_engine": "fabric_engine",
+        "extreme_fabric_engine": "fabric_engine",
+        "fabric engine": "fabric_engine",
+        "vsp": "fabric_engine",
         "voss": "fabric_engine",
         "cisco_ios": "cisco_ios",
         "cisco_xe": "cisco_xe",
@@ -762,8 +767,8 @@ def check_query_authority_and_typed_pre_auth(
         "fortinet": 158,
         "extreme_exos": 119,
         "fabric_engine": 97,
-        "cisco_ios": 151,
-        "cisco_xe": 178,
+        "cisco_ios": 152,
+        "cisco_xe": 179,
         "cisco_nxos": 172,
         "arista_eos": 138,
         "juniper_junos": 93,
@@ -783,7 +788,7 @@ def check_query_authority_and_typed_pre_auth(
         for name in sorted(names)
     )
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "209727d30aeacae409d261f1e39c1f685bd25ed29cf06db80761f3fd33d3ec53"
+        "3b20897363b0266782d1cd550bc786c72f63acef6c0f5601828006a30a491411"
     )
 
     expected_kind_inventory = {
@@ -933,8 +938,8 @@ def check_query_authority_and_typed_pre_auth(
         "ruckus_zoneflex": "system_info",
         "fortiadc": "system_status",
     }
-    for canonical_name in module.helper_inventory.core.platforms.PLATFORMS:
-        canonical = module.helper_inventory.catalog_platform(canonical_name)
+    for canonical in query_by_platform:
+        canonical_name = "fortios" if canonical == "fortinet" else canonical
         candidate = _section()
         candidate["ssh_platform"] = canonical_name
         candidate["enabled_queries"] = [query_by_platform[canonical]]
@@ -2023,6 +2028,136 @@ def _client_strings(value):
     elif isinstance(value, list):
         for child in value:
             yield from _client_strings(child)
+
+
+@pytest.mark.parametrize("tool,platform,query,version", [
+    ("config_read", "fortios", None, 2),
+    ("config_read", "ruckus_unleashed", None, 1),
+    ("ssh_read", "ruckus_unleashed", "wlans", 2),
+    ("ssh_read", "ruckus_unleashed", "aaa_servers", 2),
+    ("ssh_read", "ruckus_zoneflex", "wlans", 1),
+    ("ssh_read", "ruckus_zoneflex", "clients", 2),
+    ("ssh_read", "ruckus_zoneflex", "snmp", 1),
+    ("ssh_read", "ruckus_unleashed", "config_settings", 1),
+    ("ssh_read", "cisco_ios", "snmp", 2),
+    ("ssh_read", "ruckus_unleashed", "snmp", 2),
+    ("ssh_read", "RUCKUS_UNLEASHED", "config_settings", 2),
+    ("ssh_read", "ruckus_zoneflex", "config_settings", 2),
+])
+def test_proxy_keeps_generic_redaction_outside_versioned_ruckus_config(tool, platform, query, version):
+    from netops_helper import proxy
+
+    gateway = proxy.Proxy()
+    identifier = 905
+    gateway.pending[identifier] = "tools/call"
+    gateway.pending_tools[identifier] = tool
+    gateway.pending_deadlines[identifier] = time.monotonic() + 300
+    public = {"Authentication Server Key Index": 3, "Encryption Key Type": "AES"}
+    result = {
+        "ok": True, "platform": platform, "query": query, "redaction_version": version,
+        "untrusted_device_output": "Token: synthetic-proxy-label\n",
+        "wifi": {"records": [public]}, "normalized": {"records": [public]},
+    }
+    raw = json.dumps({"jsonrpc": "2.0", "id": identifier, "result": {
+        "content": [{"type": "text", "text": json.dumps(result)}], "structuredContent": result,
+    }}).encode()
+    relayed = json.loads(gateway.response(raw))["result"]
+    for form in (relayed["structuredContent"], json.loads(relayed["content"][0]["text"])):
+        assert "synthetic-proxy-label" not in form["untrusted_device_output"]
+        assert "REDACTED" in form["untrusted_device_output"]
+        assert form["wifi"]["records"] == form["normalized"]["records"] == [public]
+
+
+def _relay_ruckus(tool, result, *, known=()):
+    from netops_helper import proxy
+
+    gateway = proxy.Proxy()
+    gateway.session_secrets.update(dict.fromkeys(known))
+    identifier = 906
+    gateway.pending[identifier] = "tools/call"
+    gateway.pending_tools[identifier] = tool
+    gateway.pending_deadlines[identifier] = time.monotonic() + 300
+    raw = json.dumps({"jsonrpc": "2.0", "id": identifier, "result": {
+        "content": [{"type": "text", "text": json.dumps(result)}], "structuredContent": result,
+    }}).encode()
+    relayed = json.loads(gateway.response(raw))["result"]
+    return relayed["structuredContent"], json.loads(relayed["content"][0]["text"])
+
+
+_RUCKUS_V2_SETTINGS = (
+    "NTP:\n  Status= Enabled\n  Address= ntp.example.net\n  Authentication Server Key Index= 1\n"
+    "  Encryption Key Type= AES\n  Note= synthetic-proxy-known\n\n"
+    "AAA:\n  Peer IP/IPv6 Address=\n  Shared Secret=\n\nIPv4 Management Interface:\n  Status= Enabled\n"
+    "WLAN Service:\n  Passphrase= <REDACTED>\n  Key Index= 1\n  Key Type= AES\n"
+)
+_ZONEFLEX_V2_SNMP = (
+    "get snmp\nsnmpv2 ro community: <REDACTED>\nsnmpv2 rw community: <REDACTED>\n"
+    "snmpv2 sys contact: Network Operations\nsnmpv2 sys location: Office 2 synthetic-proxy-known\n"
+)
+_ZONEFLEX_SNMPV3 = (
+    "get snmpv3\nSNMPv3 ro username: observer\nSNMPv3 ro auth type: SHA\n"
+    "SNMPv3 ro auth key: \nSNMPv3 ro privacy type: AES\nSNMPv3 ro privacy key: <REDACTED>\n"
+)
+_ZONEFLEX_WLAN_SECURITY = (
+    "get encryption wlan0\nSSID: token=fixture-network-label\nWPA PassPhrase: \nWEP Key [1]: <REDACTED>\n"
+    "Authentication: Shared Key\nCipher Algorithm: AES-CCMP\nPMF mode: 1\n"
+)
+
+
+@pytest.mark.parametrize("platform,query,text", [
+    ("ruckus_unleashed", "config_settings", _RUCKUS_V2_SETTINGS),
+    ("ruckus_zoneflex", "snmp", _ZONEFLEX_V2_SNMP + _ZONEFLEX_SNMPV3),
+    ("ruckus_zoneflex", "wlans", _ZONEFLEX_WLAN_SECURITY),
+])
+def test_proxy_keeps_labels_of_versioned_ruckus_ssh_reads(platform, query, text):
+    """Version 2 text was classified by the engine; the boundary only masks its known secrets again."""
+    result = {"ok": True, "platform": platform, "query": query, "redaction_version": 2,
+              "untrusted_device_output": text}
+    expected = text.replace("synthetic-proxy-known", "<REDACTED>")
+    for form in _relay_ruckus("ssh_read", result, known=("synthetic-proxy-known",)):
+        assert form["untrusted_device_output"] == expected
+
+
+def test_proxy_keeps_labels_of_partial_zoneflex_wlan_security_read():
+    result = {"ok": False, "status": "incomplete", "platform": "ruckus_zoneflex",
+              "query": "wlans", "redaction_version": 2, "untrusted_device_output": _ZONEFLEX_WLAN_SECURITY}
+    for form in _relay_ruckus("ssh_read", result):
+        assert form["untrusted_device_output"] == _ZONEFLEX_WLAN_SECURITY
+
+
+def test_proxy_keeps_legacy_zoneflex_snmp_readable():
+    # W1-r2 (cc848663) limits generic community masking to explicit SNMP syntax.
+    # The proxy preserves the existing v1 mask on the ZoneFlex fields.
+    text = _ZONEFLEX_V2_SNMP.replace("<REDACTED>", "[REDACTED]")
+    result = {"ok": True, "platform": "ruckus_zoneflex", "query": "snmp", "redaction_version": 1,
+              "untrusted_device_output": text}
+    for form in _relay_ruckus("ssh_read", result):
+        assert form["redaction_version"] == 1
+        assert form["untrusted_device_output"] == text
+
+
+def test_proxy_passes_ruckus_config_read_v2_fixture_canaries_masked():
+    """Positive pass of a version 2 Unleashed config_read through the Proxy, with fixture canaries."""
+    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+
+    capture = (Path(__file__).parents[2] / "netops-auditor/tests/fixtures/ruckus-unleashed-live/show_config.out"
+               ).read_text()
+    canaries = {label: f"ProxyCanary-{index}" for index, label in enumerate(
+        ("Passphrase", "Shared Secret", "RO Community"))}
+    for label, canary in canaries.items():
+        capture, count = re.subn(rf"(?m)^([ \t]*{label}[ \t]*=)[^\n]*", rf"\1 {canary}", capture)
+        assert count > 0, label
+    capture = capture.replace("\n", "\n  Note= synthetic-proxy-known\n", 1)
+    text = ruckus_config_allowlist(capture, ("synthetic-proxy-known",))
+    assert "synthetic-proxy-known" not in text
+    result = {"ok": True, "platform": "ruckus_unleashed", "section": "all", "redaction_version": 2,
+              "redaction_profile": "ruckus_unleashed-full-2", "untrusted_device_output": text}
+    for form in _relay_ruckus("config_read", result, known=tuple(canaries.values())):
+        relayed = form["untrusted_device_output"]
+        assert relayed == text
+        for label, canary in canaries.items():
+            assert canary not in relayed, label
+            assert re.search(rf"(?m)^[ \t]*{re.escape(label)}[ \t]*=[ \t]*<REDACTED>$", relayed), label
 
 
 def check_a_secret_escaped_in_the_text_of_a_result_is_redacted(module) -> None:
@@ -3142,7 +3277,7 @@ def test_management_capture_through_proxy(tmp_path, monkeypatch, platform, fixtu
         markers = {
             "aaa_authentication": ("default: local", "console: local"),
             "snmp_engine_id": ("Local SNMP engineID: [Hex]", "[Dec]"),
-            "snmp_statistics": ("SNMP packets input", "Trap PDU", "[redacted]"),
+            "snmp_statistics": ("SNMP packets input", "Trap PDU", "Max packetsize:"),
             "users": ("NAME", "PID COMMENT"),
             "ssh_server": ("ssh version 2 is enabled",),
             "configuration_sessions": ("Session Manager Database:", "There are no active configuration sessions"),
@@ -3151,6 +3286,75 @@ def test_management_capture_through_proxy(tmp_path, monkeypatch, platform, fixtu
         assert all(marker in body for marker in markers[query])
     else:
         assert result["untrusted_device_output"].strip() == redact_response(row["stdout"], auth.redaction_secrets).strip()
+
+
+_NXOS_COMMUNITY_ROWS = (
+    ("nxos-example-community-a", "network-operator", "ops-context", "ops-acl"),
+    ("nxos-example-community-b", "network-admin", "admin-context", "admin-acl"),
+)
+
+
+@pytest.fixture
+def nxos_community_reply(tmp_path, monkeypatch):
+    import asyncio
+
+    from netops_helper import engine, proxy, server
+
+    for attr in ("INVENTORY", "VAULT", "EGRESS_POLICY", "RUNNER"):
+        monkeypatch.setattr(proxy, attr, getattr(proxy, attr))
+    inventory, _, _, _ = _configure(proxy, tmp_path)
+    platform = "cisco_nxos"
+    query = "snmp_statistics"
+    section = dict(_section(), ssh_platform=platform, enabled_queries=[query])
+    _write(inventory, _inventory(_device(section, platform)))
+    fixtures = ROOT / "tests/fixtures"
+    identity = (fixtures / "identity/cisco_nxos.txt").read_text()
+    body = (fixtures / "real/cisco_nxos/nx490_9.3.12/raw/snmp_statistics_admin.out").read_text()
+    lines = body.splitlines(keepends=True)
+    header = next(i for i, line in enumerate(lines) if line.startswith("Community") and "acl_filter" in line)
+    lines[header + 2:header + 2] = ["  ".join(row) + "\n" for row in _NXOS_COMMUNITY_ROWS]
+    replies = {"show version": identity, "show snmp": "".join(lines)}
+    calls = []
+
+    def transport(_auth, actual_platform, command):
+        assert actual_platform == platform
+        calls.append(command)
+        return 0, replies[command]
+
+    monkeypatch.setattr(engine, "_exec_read", transport)
+    monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
+    gateway = proxy.Proxy()
+    forwarded = gateway.request(_request(904, "ssh_read", {
+        "target": "device-a", "platform": platform, "query": query,
+    }))
+    assert forwarded is not None
+    request = json.loads(forwarded)["params"]
+    result = asyncio.run(server.mcp.call_tool(request["name"], request["arguments"]))
+    assert calls == ["show version", "show snmp"]
+    assert not result.is_error
+    response = {
+        "structuredContent": result.structured_content,
+        "content": [item.model_dump() for item in result.content],
+        "isError": result.is_error,
+    }
+    wire = gateway.response(json.dumps({"jsonrpc": "2.0", "id": 904, "result": response}).encode())
+    return response, json.loads(wire)["result"]
+
+
+def test_nxos_management_snmp_community_values_are_hidden(nxos_community_reply):
+    for reply in nxos_community_reply:
+        assert reply["structuredContent"]["ok"]
+        output = reply["structuredContent"]["untrusted_device_output"]
+        assert "SNMP packets input" in output and "<REDACTED>" in output
+        serialized = json.dumps(reply)
+        assert not any(row[0] in serialized for row in _NXOS_COMMUNITY_ROWS)
+
+
+def test_nxos_management_snmp_community_columns_are_visible(nxos_community_reply):
+    for reply in nxos_community_reply:
+        output = reply["structuredContent"]["untrusted_device_output"]
+        for _, *columns in _NXOS_COMMUNITY_ROWS:
+            assert any(line.split()[-3:] == columns for line in output.splitlines()), output
 
 
 @pytest.mark.parametrize("limit", [1, 2, 3])

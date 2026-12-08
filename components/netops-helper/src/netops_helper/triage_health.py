@@ -1,11 +1,30 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import re
 
 from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
-from .query_catalog.extreme import LOG_SEVERITIES as EXOS_LOG_SEVERITIES
-from .sanitize import EXOS_LOG_EMPTY, EXOS_LOG_ENTRY, EXOS_LOG_TOTAL
+# Parts moved out of this module into their own files; their names stay importable from here.
+from .fhrp import (  # noqa: F401
+    NXOS_GATEWAY_QUERIES, XE_DETAIL_KEYS, _FHRP_AFTER_AUTH, _FHRP_AUTH, _NXOS_GATEWAY_IGNORED, _NXOS_HSRP_GROUP,
+    _NXOS_HSRP_HISTORY, _NXOS_VRRP_GROUP, _NXOS_VRRP_TRANSITION, _XE_CHANGES, _XE_FHRP_LABELS, _XE_FHRP_OTHER,
+    _XE_GROUP, _XE_SLA_FIELDS, _XE_TRACK_CONSUMER, _XE_TRACK_HEADER, _XE_TRACK_OBJECT, _XE_TRACK_PORT,
+    _XE_TRACK_STATE, _XE_TRACK_TYPE, _xe_blocks, nxos_gateway_detail, xe_detail, xe_gateway_detail, xe_ip_sla,
+    xe_redact_fhrp, xe_tracking,
+)
+from .fortiextender import (  # noqa: F401
+    EXTENDER_MODEM_QUERY, _MODEM_SIGNAL_FIELDS, fortiextender_modem_status,
+)
+from .log_cisco import (  # noqa: F401
+    EOS_SEVERITIES, _EOS_LOG_INTERFACE, _EOS_LOG_LINE, _EOS_LOG_LOCAL_FIELDS, _EOS_LOG_TAG, _HELPER_NOTE,
+    _IOS_LOG_PAGER, _IOS_LOG_SEVERITY, _IOS_LOG_TIMESTAMP, _NXOS_LOG_ENTRY, _NXOS_LOG_IFACE, _NXOS_MONTHS,
+    _XE_CLOCK_DATE, _XE_LOG_BUFFER, _XE_LOG_ENTRY, _XE_LOG_INTERFACE, _XE_MONTHS, _eos_log_local_interfaces,
+    _xe_log_clock, _xe_log_stamp, eos_filter_log_interface, eos_log_summary, ios_log_warnings, nxos_log_history,
+    nxos_logging_info, xe_log_history,
+)
+from .log_exos import (  # noqa: F401
+    _EXOS_LOG_LEVELS, _EXOS_LOG_PORT, _exos_log_records, exos_log_clock, exos_log_history, exos_log_oldest,
+)
 
 # Tested identities of triage_health and triage_vpn: not a gate. On another model or
 # build the triage runs with firmware_support "untested" and a warning; a reply of an unknown shape is reported as
@@ -33,76 +52,6 @@ REASONS = frozenset({"timeout", "truncated", "empty", "unsupported", "permission
                      "device_cli_error", "transport_error", "unparsed", "not_applicable", "vdom_unverified",
                      "vdom_membership_unverified", "vdom_admin_global_scope_unavailable"})
 VERDICTS = frozenset({"fault_found", "no_fault_in_checked_data", "incomplete"})
-
-EXTENDER_MODEM_QUERY = "extender_modem_status"
-_MODEM_SIGNAL_FIELDS = frozenset({"signal_strength", "rssi", "signal_rsrq", "signal_rsrp",
-                                  "lte_sinr", "lte_rssi", "current_snr", "wireless_signal"})
-_MODEM_OTHER_FIELDS = frozenset({
-    "physical_port", "manufacture", "product", "model", "revision", "pin_status", "service",
-    "profile", "nai", "home_addr", "primary_ha", "secondary_ha", "aaa_spi", "ha_spi", "activation_status",
-    "roaming_status", "usim_status", "oma_dm_version", "plmn", "lte_rs_throughput", "lte_ts_throughput",
-    "lte_physical_cellid", "modem_type", "drc_cdma_evdo", "wireless_operator", "operating_mode",
-    "profile 1", "profile 2", "profile 13", "profile 15",
-})
-
-
-def fortiextender_modem_status(output):
-    """Project documented modem fields before any device text is cached or returned."""
-    modems = {}
-    started, ended = set(), set()
-    current = 0
-    identifiers_redacted = False
-    incomplete = False
-    for line in output.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        if heading := re.fullmatch(r"Modem ([01]):", line):
-            current = int(heading[1])
-            incomplete |= current in modems
-            modems.setdefault(current, {})
-            continue
-        label, separator, value = line.partition(":")
-        label, value = label.strip().lower(), value.strip()
-        identifier = re.sub(r"[^a-z0-9]", "", label)
-        if separator and any(word in identifier for word in ("imei", "iccid", "imsi", "phone", "msisdn")):
-            identifiers_redacted = True
-            continue
-        fields = modems.setdefault(current, {})
-        if not separator or current in ended:
-            incomplete = True
-        elif label == "usb_wan_mac":
-            if re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", value):
-                ended.add(current)
-            else:
-                incomplete = True
-        elif label in _MODEM_OTHER_FIELDS:
-            if label == "physical_port":
-                incomplete |= current in started or not value
-                started.add(current)
-        elif label in fields:
-            incomplete = True
-        elif label in _MODEM_SIGNAL_FIELDS:
-            if value == "N/A":
-                fields[label] = None
-            elif match := re.fullmatch(r"([+-]?[0-9]{1,3}(?:\.[0-9]{1,2})?)(?: (dB[mM]?))?", value):
-                fields[label] = {"value": float(match[1]) if "." in match[1] else int(match[1]), "unit": match[2]}
-            else:
-                incomplete = True
-        elif label == "connection_status" and value.lower() in {"connected", "disconnected"}:
-            fields[label] = value.lower()
-        elif label == "band" and (value == "N/A" or re.fullmatch(r"[BbNn][0-9]{1,3}", value)):
-            fields[label] = None if value == "N/A" else value.upper()
-        else:
-            incomplete = True
-    complete = (not incomplete and bool(modems) and set(modems) == started == ended
-                and all({"connection_status", "signal_strength", "rssi"} <= fields.keys() for fields in modems.values()))
-    return {
-        "status": "ok" if complete else "incomplete",
-        "complete": complete,
-        "identifiers_redacted": identifiers_redacted,
-        "modems": [{"index": index, **fields} for index, fields in sorted(modems.items()) if fields],
-    }
 
 
 def missing_read(step, answer, reasons=REASONS):
@@ -164,6 +113,15 @@ def ports_of_vdom(ports, answer, vdom):
 
 class Unparsed(ValueError):
     pass
+
+
+def _nonblank_lines(text):
+    return [line for line in text.splitlines() if line.strip()]
+
+
+def _keep_unparsed(coverage, query, lines):
+    if lines:
+        coverage[query] = {"unparsed_lines_text": lines}
 
 
 def _junos_alarms(text):
@@ -247,7 +205,7 @@ def junos_checks(profile, tool, read, clock, parsers, parameters=None):
     support = tested.support("Junos", ident["os_version"], TESTED_JUNOS_PLATFORM, model=ident["model"], function=tool)
     sources = {"version": {"query": "version", "content_sha256": identity["content_sha256"], "captured_at": _utc(clock())}}
     missing = []
-    parsed = {}
+    parsed, coverage = {}, {}
     for query, parser in parsers.items():
         moment = clock()
         answer = read(query, (parameters or {}).get(query))
@@ -259,8 +217,12 @@ def junos_checks(profile, tool, read, clock, parsers, parameters=None):
             parsed[query] = parser(answer["text"])
         except (Unparsed, ValueError):
             missing.append({"step": query, "reason": "empty" if not answer["text"].strip() else "unparsed"})
+            if tool == "triage_health":
+                _keep_unparsed(coverage, query, _nonblank_lines(answer["text"]))
     result = {"ok": True, "platform": profile, "identity": ident, "checked": ["version", *parsed],
               "missing": missing, "sources": sources, **firmware_fields(support)}
+    if tool == "triage_health":
+        result["coverage"] = coverage
     return result, parsed
 
 
@@ -592,6 +554,7 @@ def run(read, clock):
     scope = vdom_scope(first["text"])
     multiple = multi_vdom(scope)
     data_scopes = {}
+    coverage = {}
     other_vdom_ports = None
     ha_reason = None
     for area, query in STEPS[1:]:
@@ -617,13 +580,15 @@ def run(read, clock):
         else:
             sources[query] = {"call": "triage_health", "query": query,
                               "content_sha256": answer["content_sha256"], "captured_at": _utc(moment)}
+            from .fortios_vdom import DATA_SCOPES
+            data_scope = DATA_SCOPES.get(query, answer.get("data_scope", "vdom"))
             try:
                 parsed[query] = PARSERS[query](answer["text"])
             except Unparsed:
                 missing.append({"step": query, "reason": "unparsed"})
+                if not multiple or data_scope not in ("all_vdoms", "unverified"):
+                    _keep_unparsed(coverage, query, _nonblank_lines(answer["text"]))
             else:
-                from .fortios_vdom import DATA_SCOPES
-                data_scope = DATA_SCOPES.get(query, answer.get("data_scope", "vdom"))
                 if multiple and data_scope in ("all_vdoms", "unverified"):
                     # A listing of every VDOM: only the ports assigned to this VDOM are its links.
                     assigned = ports_of_vdom(parsed[query], answer, scope["vdom"]) \
@@ -690,6 +655,7 @@ def run(read, clock):
         "hypotheses": [],
         "next_steps": next_steps,
         "missing": missing,
+        "coverage": coverage,
         "checked": ["system_status"] + checked,
         "verdict": verdict,
         **firmware_fields(support),
@@ -762,6 +728,7 @@ def hardware_sensors(text, start, end):
     no_alarm_line = sum(1 for sensor in sensors if sensor["alarm"] is None)
     state = "incomplete" if unreadable or (sensors and not header) else "ok" if sensors else "empty"
     return {"state": state, "total_sensors": len(sensors), "unreadable_lines": unreadable,
+            "unparsed_lines_text": [],  # The device text is already available through ssh_read pages.
             "sensors_without_alarm_line": no_alarm_line,
             "alarms": [sensor["name"] for sensor in sensors if sensor["alarm"]],
             "absent": [sensor["name"] for sensor in sensors if sensor["absent"]],
@@ -823,27 +790,6 @@ def crash_log(text, start, end):
             "time_note": "Times are the FortiGate wall clock without a time zone, in the order the log stores them."}
 
 
-# --- EOS log history and health summaries ------------------------------------------------------------
-# Measured on cEOS 4.36.1F. These single catalogue reads include structured fields and redacted device output.
-EOS_SEVERITIES = ("emergencies", "alerts", "critical", "errors", "warnings", "notifications", "informational",
-                  "debugging")
-_EOS_LOG_LINE = re.compile(r"([A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) (\S+) ([^\s:]+): (.*)")
-_EOS_LOG_TAG = re.compile(r"%([A-Z0-9_]+)-([0-7])-([A-Z0-9_]+): ?(.*)")
-_EOS_LOG_INTERFACE = (
-    r"((?:Ethernet|Port-Channel|Management|Recirc-Channel)\d+(?:/\d+){0,2}(?:\.\d+)?"
-    r"|(?:Vlan|Loopback|Vxlan|Tunnel)\d+)(?![\w/-]|\.\d)")
-# Match local interface fields in the EOS message formats, keeping neighbor-supplied text out of the captures.
-_EOS_LOG_LOCAL_FIELDS = {
-    "ETH": re.compile(r"Failed to (?:poll link status|set pause parameters) on interface " + _EOS_LOG_INTERFACE),
-    "LAG": re.compile(r"Interface " + _EOS_LOG_INTERFACE + r" has (?:joined|left) " + _EOS_LOG_INTERFACE),
-    "LINEPROTO": re.compile(r"Line protocol on Interface " + _EOS_LOG_INTERFACE),
-    "LLDP": re.compile(r'LLDP neighbor with chassisId \S+ and portId "(?:[^"\\]|\\.)*" '
-                       r"(?:added|timed out) on interface " + _EOS_LOG_INTERFACE),
-    "SPANTREE": re.compile(r"(?:Interface |MSTP region border detected on )" + _EOS_LOG_INTERFACE),
-}
-_HELPER_NOTE = re.compile(r"\[netops-helper: [^\]]*\]")
-
-
 # IOS and IOS XE health counters and operational detail. The process commands include a
 # long per-process table. Their summaries below use the independent CLI totals.
 _XE_NUMBER = r"[+-]?\d+(?:\.\d*)?"
@@ -878,10 +824,11 @@ def xe_memory(text):
     return pools if "Processor" in pools else None
 
 
-def xe_environment(text):
+def xe_environment(text, unparsed=None):
     fans, temperatures, power_supplies = [], [], []
-    unparsed = 0
-    for line in map(str.strip, text.splitlines()):
+    unparsed = [] if unparsed is None else unparsed
+    for raw in text.splitlines():
+        line = raw.strip()
         if match := _XE_FAN.fullmatch(line):
             fans.append({"name": line[:match.start(1)].removesuffix(" is "), "state": match[1]})
         elif match := _XE_TEMP.fullmatch(line):
@@ -898,29 +845,30 @@ def xe_environment(text):
             if temperatures:
                 temperatures[-1]["state"] = match[1]
             else:
-                unparsed += 1
+                unparsed.append(raw)
         elif line and not re.match(
                 r"(?:[- ]+$|(?:(?:Switch|Device) \d+:? )?(?:SYSTEM )?TEMPERATURE is |(?:Yellow|Red) Threshold\s*:|SW\s+PID\s+Serial#"
                 r"|SW\s+Status\s+RPS Name|\d+\s+<>\s+<>$|Sensor List:|Sensor\s+Location\s+State\s+Reading)", line, re.I):
-            unparsed += 1
+            unparsed.append(raw)
     if not (fans or temperatures or power_supplies):
         return None
     return {"fans": fans, "temperatures": temperatures, "power_supplies": power_supplies,
-            "complete": bool(fans and temperatures and power_supplies and not unparsed), "unparsed_lines": unparsed}
+            "complete": bool(fans and temperatures and power_supplies and not unparsed), "unparsed_lines": len(unparsed)}
 
 
-def xe_platform_resources(text):
+def xe_platform_resources(text, unparsed=None):
     resources = []
-    unparsed = 0
-    for line in map(str.strip, text.splitlines()):
+    unparsed = [] if unparsed is None else unparsed
+    for raw in text.splitlines():
+        line = raw.strip()
         if not line or re.match(r"Resource\s+Usage|[- ]+$|\*?\s*[HWC] - |.*(?:RP|ESP)\d?,.*Slot", line):
             continue
         columns = re.split(r"[ \t]{2,}", line)
         if len(columns) == 6 and columns[-1] in {"H", "W", "C"}:
             resources.append(dict(zip(("resource", "usage", "maximum", "warning", "critical", "state"), columns)))
         else:
-            unparsed += 1
-    return {"resources": resources, "complete": not unparsed, "unparsed_lines": unparsed} if resources else None
+            unparsed.append(raw)
+    return {"resources": resources, "complete": not unparsed, "unparsed_lines": len(unparsed)} if resources else None
 
 
 _XE_NTP_HEADER = re.compile(r"address\s+ref clock\s+st\s+when\s+poll\s+reach\s+delay\s+offset\s+disp")
@@ -950,23 +898,25 @@ def xe_ntp_status(text):
             "complete": not synchronized or bool(offset and clock[3])}
 
 
-def xe_ntp_associations(text, *, include_candidate=True):
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+def xe_ntp_associations(text, *, include_candidate=True, unparsed=None):
+    lines = _nonblank_lines(text)
     if not lines:
         return {"peers": [], "complete": True, "unparsed_lines": 0}
-    if not _XE_NTP_HEADER.fullmatch(lines[0]):
+    if not _XE_NTP_HEADER.fullmatch(lines[0].strip()):
         return None
-    peers, unparsed = [], 0
+    peers = []
+    unparsed = [] if unparsed is None else unparsed
     legend = False
     candidate_marks = {"-"}  # Cisco's documented legend uses - candidate.
-    for line in lines[1:]:
+    for raw in lines[1:]:
+        line = raw.strip()
         if _XE_NTP_LEGEND.fullmatch(line):
             legend = True
             candidate_marks = set(_XE_NTP_CANDIDATE.findall(line))
             continue
         match = _XE_NTP_PEER.fullmatch(line)
         if not match or int(match[7], 8) > 255 or legend:
-            unparsed += 1
+            unparsed.append(raw)
             continue
         marks, address, reference, stratum, when, poll, reach, delay, offset, dispersion = match.groups()
         register = int(reach, 8)
@@ -979,7 +929,7 @@ def xe_ntp_associations(text, *, include_candidate=True):
     if include_candidate:
         for peer in peers:
             peer["candidate"] = bool(candidate_marks.intersection(peer["selection_mark"]))
-    return {"peers": peers, "complete": legend and unparsed == 0, "unparsed_lines": unparsed}
+    return {"peers": peers, "complete": legend and not unparsed, "unparsed_lines": len(unparsed)}
 
 
 XE_HEALTH_QUERIES = ("version", "cpu", "memory", "environment", "platform_resources", "ntp_status", "ntp_associations")
@@ -998,9 +948,11 @@ def run_ios_health(profile, read, clock, *, check_c9800_ha=False):
 
     captured_at = _utc(clock())
     fields, missing, sources, findings = {}, [], [], []
-    parsers = {"cpu": xe_cpu, "memory": xe_memory, "environment": xe_environment,
-               "platform_resources": xe_platform_resources, "ntp_status": xe_ntp_status,
-               "ntp_associations": lambda text: xe_ntp_associations(text, include_candidate=profile == "cisco_xe")}
+    coverage = {}
+    parsers = {"cpu": xe_cpu, "memory": xe_memory, "ntp_status": xe_ntp_status}
+    row_parsers = {"environment": xe_environment, "platform_resources": xe_platform_resources,
+                   "ntp_associations": lambda text, unparsed: xe_ntp_associations(
+                       text, include_candidate=profile == "cisco_xe", unparsed=unparsed)}
     identity = None
     version_text = ""
     for query in IOS_HEALTH_QUERIES if profile == "cisco_ios" else XE_HEALTH_QUERIES:
@@ -1017,8 +969,13 @@ def run_ios_health(profile, read, clock, *, check_c9800_ha=False):
                     pass
                 if not identity or not identity.get("uptime"):
                     missing.append({"step": query, "reason": "unparsed"})
+                    if not identity:
+                        _keep_unparsed(coverage, query, _nonblank_lines(version_text))
             else:
-                summary = parsers[query](answer["text"])
+                text = answer["text"]
+                unparsed = []
+                summary = row_parsers[query](text, unparsed) if query in row_parsers else parsers[query](text)
+                _keep_unparsed(coverage, query, _nonblank_lines(text) if summary is None else unparsed)
                 if summary is not None:
                     fields[query] = summary
                 if summary is None or not summary.get("complete", True):
@@ -1068,7 +1025,7 @@ def run_ios_health(profile, read, clock, *, check_c9800_ha=False):
     support = (firmware_fields(tested.support(os_name, identity["os_version"], versions,
                                   model=identity["model"], function="triage_health")) if identity else {})
     return {"ok": identity is not None, "captured_at": captured_at, "identity": identity, **fields, **support,
-            "sources": sources, "missing": missing, "complete": not missing, "findings": findings,
+            "sources": sources, "missing": missing, "coverage": coverage, "complete": not missing, "findings": findings,
             "verdict": "incomplete" if missing else "fault_found" if findings else "no_fault_in_checked_data"}
 
 
@@ -1113,34 +1070,46 @@ def _exos_cpu(text):
                      "one_hour_percent", "max_percent"), values))
 
 
-def _exos_temperatures(text):
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+def _exos_temperatures(text, unparsed=None):
+    raw_lines = _nonblank_lines(text)
+    lines = [line.strip() for line in raw_lines]
     if len(lines) < 3 or not lines[0].startswith("Field Replaceable Units") or not lines[1].startswith("---"):
+        if unparsed is not None:
+            unparsed.extend(raw_lines)
         return [], False
     rows = [_EXOS_TEMPERATURE.fullmatch(line) for line in lines[2:]]
+    if unparsed is not None:
+        unparsed.extend(line for line, row in zip(raw_lines[2:], rows) if row is None)
     return [{"sensor": row[1], "celsius": float(row[2]), "state": row[3]} for row in rows if row], all(rows)
 
 
-def _exos_hardware(text, header):
+def _exos_hardware(text, header, unparsed=None):
     blocks = re.split(rf"(?m)^({header}) information:[ \t]*$", text)
     entries = []
+    if unparsed is not None:
+        unparsed.extend(_nonblank_lines(blocks[0]))
     for name, block in zip(blocks[1::2], blocks[2::2]):
         state = _exos_match(r"(?m)^[ \t]*State[ \t]*:[ \t]*(\S[^\n]*)$", block)
         if state:
             entries.append({"name": name, "state": state[1].strip()})
+        elif unparsed is not None:
+            unparsed.extend(_nonblank_lines(block))
     return entries, bool(entries) and len(entries) == len(blocks) // 2 and not blocks[0].strip()
 
 
-def _exos_stacking(text):
+def _exos_stacking(text, unparsed=None):
     setting = _exos_match(r"(?m)^stacking-support:[ \t]+(Enabled|Disabled)[ \t]+(Enabled|Disabled)[ \t]*$", text)
     if setting and setting[2] == "Disabled":
         return {"configured": setting[1], "enabled": False}, "Flags:" in text
     topology = _exos_match(r"(?m)^Active Topology is a (.+)$", text)
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    raw_lines = _nonblank_lines(text)
+    lines = [line.strip() for line in raw_lines]
     if not topology or len(lines) < 6 or not lines[2].startswith("Node MAC Address") or not lines[3].startswith("--"):
         return None, False
     end = next((index for index, line in enumerate(lines[4:], 4) if line.startswith("* - Indicates")), len(lines))
     rows = [_EXOS_STACK_ROW.fullmatch(line) for line in lines[4:end]]
+    if unparsed is not None:
+        unparsed.extend(line for line, row in zip(raw_lines[4:end], rows) if row is None)
     nodes = [{"mac": row[2], "slot": int(row[3]) if row[3] != "-" else None, "state": row[4],
               "role": row[5], "flags": row[6], "local": bool(row[1])} for row in rows if row]
     complete = end < len(lines) and all(rows) and sum(node["local"] for node in nodes) == 1
@@ -1152,7 +1121,7 @@ def exos_firmware(identity, version_text, function):
 
     version = identity["os_version"]
     image = re.escape(version)
-    patch = _exos_match(rf"^Image[ \t]*:[ \t]*ExtremeXOS version {image}[ \t]+({image}-patch[\w.-]+)\b",
+    patch = _exos_match(rf"^Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version {image}[ \t]+({image}-patch[\w.-]+)\b",
                         version_text)
     return firmware_fields(tested.support(
         "ExtremeXOS", patch[1] if patch else version, ("33.6.1.14", "33.7.1.6-patch1-11"),
@@ -1166,6 +1135,7 @@ def run_exos(read, clock):
 
     captured_at = _utc(clock())
     fields, sources, missing, findings = {}, [], [], []
+    coverage = {}
     identity = None
 
     def record(query, condition, rule):
@@ -1181,11 +1151,13 @@ def run_exos(read, clock):
             continue
         text = answer["text"]
         complete = True
+        unparsed = []
         if query == "version":
             try:
                 identity = normalization.parse_identity("extreme_exos", text)
             except normalization.IdentityError:
                 missing.append({"step": query, "reason": "unparsed"})
+                _keep_unparsed(coverage, query, _nonblank_lines(text))
                 break
             version_text = text
             sources.append(normalization.source_record(query, text, "ok"))
@@ -1206,15 +1178,15 @@ def run_exos(read, clock):
             data = _exos_cpu(text)
             record(query, data and data["five_minutes_percent"] >= 90, "sustained_cpu_utilization_high")
         elif query == "temperature":
-            data, complete = _exos_temperatures(text)
+            data, complete = _exos_temperatures(text, unparsed)
             record(query, any(sensor["state"] != "Normal" for sensor in data), "temperature_alarm")
         elif query in {"fans", "power"}:
             header = r"Slot-\d+ FanTray" if query == "fans" else r"PowerSupply \d+"
-            data, complete = _exos_hardware(text, header)
+            data, complete = _exos_hardware(text, header, unparsed)
             normal = {"Empty", "Operational" if query == "fans" else "Powered On"}
             record(query, any(device["state"] not in normal for device in data), "hardware_alarm")
         elif query == "stacking":
-            data, complete = _exos_stacking(text)
+            data, complete = _exos_stacking(text, unparsed)
             record(query, data and any(node["state"] != "Active" or "O" in node["flags"]
                                        for node in data.get("nodes", [])), "stack_node_outside_active_topology")
         elif query == "mlag_peer":
@@ -1229,472 +1201,15 @@ def run_exos(read, clock):
             record(query, state and not data["enabled"], "ntp_disabled")
         if data is not None:
             fields[query] = data
+        _keep_unparsed(coverage, query, _nonblank_lines(text) if data is None else unparsed)
         sources.append(normalization.source_record(query, text, "ok" if data is not None and complete else "incomplete"))
         if data is None or not complete:
             missing.append({"step": query, "reason": "unparsed"})
 
     support = exos_firmware(identity, version_text, "triage_health") if identity else {}
     return {"ok": identity is not None, "captured_at": captured_at, "identity": identity, **fields, **support,
-            "sources": sources, "missing": missing, "complete": not missing, "findings": findings,
+            "sources": sources, "missing": missing, "coverage": coverage, "complete": not missing, "findings": findings,
             "verdict": "incomplete" if missing else "fault_found" if findings else "no_fault_in_checked_data"}
-
-
-_EXOS_LOG_LEVELS = dict(zip(("Crit", "Erro", "Warn", "Noti", "Info", "Summ", "Verb", "Data"), EXOS_LOG_SEVERITIES))
-_EXOS_LOG_PORT = re.compile(r"(?i)\bport[ \t]+([0-9]+(?:(?::[0-9]+){1,2}|/[0-9]+)?)(?![\w:/.-])")
-
-
-def exos_log_clock(text):
-    times = re.findall(r"(?m)^Current Time:[ \t]*(.*)$", text)
-    if len(times) != 1:
-        return None
-    try:
-        return datetime.strptime(times[0].strip(), "%a %b %d %H:%M:%S %Y")
-    except ValueError:
-        return None
-
-
-def exos_log_oldest(text):
-    """Require a complete unfiltered listing before using its oldest timestamp."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    declared = EXOS_LOG_TOTAL.fullmatch(lines[-1]) if lines else None
-    if not declared or len(lines) < 2 or int(declared[1]) != len(lines) - 1:
-        return None
-    stamps = []
-    for line in lines[:-1]:
-        entry = EXOS_LOG_ENTRY.fullmatch(line)
-        if entry is None:
-            return None
-        stamp = entry["stamp"]
-        try:
-            stamps.append(datetime.strptime(stamp, "%m/%d/%Y %H:%M:%S.%f" if "." in stamp
-                                           else "%m/%d/%Y %H:%M:%S"))
-        except ValueError:
-            return None
-    return min(stamps)
-
-
-def exos_log_history(text, parameters, capture_state, limit, *, withheld, clock, oldest):
-    """Project redacted records and check both ends of the requested window."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    declared = EXOS_LOG_TOTAL.fullmatch(lines[-1]) if lines else None
-    records = lines[:-1] if declared else lines
-    empty = not lines or lines == [EXOS_LOG_EMPTY]
-    if empty:
-        records = []
-    selected, unreadable, port_unverified = [], 0, False
-    by_severity = dict.fromkeys(EXOS_LOG_SEVERITIES, 0)
-    interface = parameters.get("interface")
-    for row in records:
-        entry = EXOS_LOG_ENTRY.fullmatch(row)
-        level = _EXOS_LOG_LEVELS.get(entry["level"]) if entry else None
-        if not level:
-            unreadable += 1
-            continue
-        if interface and interface not in _EXOS_LOG_PORT.findall(entry["body"]):
-            port_unverified |= entry["body"] == "<REDACTED>"
-            continue
-        selected.append(row)
-        by_severity[level] += 1
-    dropped = max(0, len(selected) - limit)
-    count_matches = bool(declared and int(declared[1]) == len(records))
-    begin = datetime.fromisoformat(parameters["begin_date"] + "T" + parameters["begin_time"])
-    end = datetime.fromisoformat(parameters["end_date"] + "T" + parameters["end_time"])
-    reasons = []
-    if capture_state not in {"ok", "empty"} or not (empty or count_matches) or unreadable:
-        reasons.append("log_capture_incomplete")
-    if withheld:
-        reasons.append("unrecognized_log_content")
-    if port_unverified:
-        reasons.append("redacted_port_reference")
-    if dropped:
-        reasons.append("log_record_limit")
-    if clock is None:
-        reasons.append("device_clock_unavailable")
-    elif end > clock:
-        reasons.append("window_end_after_device_clock")
-    if oldest is None:
-        reasons.append("buffer_bounds_unavailable")
-    elif oldest >= begin:
-        reasons.append("window_start_not_retained")
-    complete = not reasons
-    return "".join(row + "\n" for row in selected[:limit]), {
-        "status": ("ok" if selected else "empty") if complete else "incomplete",
-        "complete": complete, "source": parameters["source"], "coverage": "retained_device_log",
-        "archive_correlation": "external_archive_unavailable", "time_basis": "device_local_time",
-        "interface_match": "explicit_local_port_reference" if interface else None,
-        "device_messages": int(declared[1]) if declared else 0 if empty else None,
-        "selected_messages": len(selected), "unreadable_lines": unreadable,
-        "dropped_messages": dropped, "by_severity": by_severity,
-        "incomplete_reasons": reasons,
-    }
-
-
-_XE_GROUP = re.compile(r"(\S+) - Group (\d+)(?: \(v(?:ersion )?(\d+)\))?(?: - Address-Family (IPv[46]))?")
-_XE_TRACK_OBJECT = re.compile(r"Track object (\d+) state (\S+)(?: decrement (\d+)| shutdown)?", re.I)
-_XE_TRACK_PORT = re.compile(r"Track interface (\S+) state (\S+)(?: decrement (\d+))?", re.I)
-_XE_CHANGES = re.compile(r"(\d+) (?:state )?changes?, last (?:state )?change (.+)", re.I)
-_XE_FHRP_LABELS = {
-    "state": r"State is (.+)", "virtual_ip": r"Virtual IP address is (\S+)(?: .+)?",
-    "advertisement_interval": r"Advertisement interval is (.+)",
-    "peer_advertisement_interval": r"Master Advertisement interval is (.+)",
-    "master_down_interval": r"Master Down interval is (.+)",
-    "state_duration": r"State duration (.+)", "state_change_reason": r"State change reason is (.+)",
-    "active_router": r"Active router is (.+)", "standby_router": r"Standby router is (.+)",
-    "master_router": r"Master Router is (.+)",
-    "priority": r"Priority(?: is)? (\d+)(?: \((?:configured|default) \d+\))?",
-}
-_XE_FHRP_OTHER = re.compile(
-    r"(?:Authentication\b|Auth(?:entication)?\s+digest\b|(?:Active |Local )?Virtual MAC address\b"
-    r"|MAC address is |Next hello sent in |Preemption\b|min delay is |Group name is |BFD enabled|FLAGS:"
-    r"|Tloc preference configured)", re.I
-)
-
-
-_FHRP_AUTH = re.compile(r"^([ \t]*)(auth(?:entication)?|key[- ]chain)\b", re.I)
-_FHRP_AFTER_AUTH = re.compile(
-    r"(?:Hello time [^,]+, hold time .+|Hellotime [^,]+, holdtime .+|"
-    r"Local state is \w+, priority \d+(?: .+)?|Priority \d+, Configured \d+|"
-    r"Advertisement interval \d+|(?:Active |Local )?Virtual MAC address(?: is|:)? [0-9a-f.:-]+(?: .+)?|"
-    r"Next hello (?:sent )?in \S+(?: .+)?|FLAGS: [0-9/]+|----- Detailed information -----|"
-    r"Group State transition:|Virtual secondary IP addresses:)", re.I,
-)
-
-
-def xe_redact_fhrp(text):
-    """Withhold authentication fields and unknown continuation rows before paging."""
-    from .sanitize import strip_terminal_controls
-
-    lines = []
-    auth_indent = None
-    continuation_hidden = False
-    text = strip_terminal_controls(text)
-    for raw in text.splitlines():
-        line = raw.strip()
-        expanded = raw.expandtabs()
-        indent = len(expanded) - len(expanded.lstrip())
-        if match := _FHRP_AUTH.match(raw):
-            auth_indent = indent if auth_indent is None else min(auth_indent, indent)
-            continuation_hidden = False
-            lines.append(match[0] + " <REDACTED>")
-            if line.endswith("--More--"):
-                lines.append("--More--")
-        elif auth_indent is None or line == "--More--":
-            lines.append(raw)
-        elif indent <= auth_indent and (
-            _XE_GROUP.fullmatch(line) or _NXOS_HSRP_GROUP.fullmatch(line) or _NXOS_VRRP_GROUP.fullmatch(line)
-            or _FHRP_AFTER_AUTH.fullmatch(line) or _XE_CHANGES.fullmatch(line)
-            or any(re.fullmatch(pattern, line, re.I) for pattern in _XE_FHRP_LABELS.values())
-        ):
-            auth_indent = None
-            lines.append(raw)
-        elif line and not continuation_hidden:
-            lines.append("  <REDACTED>")
-            continuation_hidden = True
-    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
-
-
-def _xe_blocks(text, header, new, consume, required, title=None):
-    records, current, unparsed = [], None, 0
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if title is not None:
-        if not lines or lines[0] != title:
-            return {"status": "unparsed", "complete": False, "records": [], "unparsed_lines": len(lines)}
-        lines = lines[1:]
-    for line in lines:
-        if match := header.fullmatch(line):
-            current = new(match)
-            records.append(current)
-        elif current is None or not consume(current, line):
-            unparsed += 1
-    complete = not unparsed and all(required <= record.keys() for record in records)
-    status = ("ok" if records else "empty") if complete else ("incomplete" if records else "unparsed")
-    return {"status": status, "complete": complete, "records": records, "unparsed_lines": unparsed}
-
-
-def xe_gateway_detail(query, text):
-    def start(match):
-        return {"interface": match[1], "group": int(match[2]), "version": match[3],
-                "address_family": match[4], "tracked_objects": [], "tracked_interfaces": []}
-
-    def consume(group, line):
-        if match := re.fullmatch(r"Hello time (.+?), hold time (.+)", line):
-            group.update(hello_time=match[1], hold_time=match[2])
-        elif match := _XE_TRACK_OBJECT.fullmatch(line):
-            group["tracked_objects"].append({"id": int(match[1]), "state": match[2],
-                                             "decrement": int(match[3]) if match[3] else None,
-                                             "shutdown": line.lower().endswith(" shutdown")})
-        elif match := _XE_TRACK_PORT.fullmatch(line):
-            group["tracked_interfaces"].append({"interface": match[1], "state": match[2],
-                                                 "decrement": int(match[3]) if match[3] else None})
-        elif match := _XE_CHANGES.fullmatch(line):
-            group.update(state_changes=int(match[1]), last_state_change=match[2])
-        else:
-            for field, pattern in _XE_FHRP_LABELS.items():
-                if match := re.fullmatch(pattern, line, re.I):
-                    group[field] = int(match[1]) if field == "priority" else match[1]
-                    return True
-            return bool(_XE_FHRP_OTHER.match(line))
-        return True
-
-    required = {"state", "virtual_ip", "priority"}
-    required |= {"hello_time", "hold_time", "active_router", "standby_router"} if query == "hsrp_detail" else {
-        "advertisement_interval", "master_down_interval", "master_router"}
-    return _xe_blocks(text, _XE_GROUP, start, consume, required)
-
-
-_XE_TRACK_HEADER = re.compile(r"Track (\d+)")
-_XE_TRACK_TYPE = re.compile(r"(?:IP SLA \d+ (?:state|reachability)|Interface .+|IP route .+|List .+|Stub-object.*)", re.I)
-_XE_TRACK_STATE = re.compile(r"(?:State|Reachability|Line protocol|IP routing|Boolean (?:AND|OR)|Threshold) is (\S+)(?: .+)?", re.I)
-_XE_TRACK_CONSUMER = re.compile(r"(?:HSRP|VRRP(?:v3)?|Static IP Routing|Track List|EEM|GLBP).+", re.I)
-
-
-def xe_tracking(text):
-    def consume(item, line):
-        if match := _XE_TRACK_STATE.fullmatch(line):
-            item["state"] = match[1]
-        elif _XE_TRACK_TYPE.fullmatch(line):
-            item["type"] = line
-            sla = re.match(r"IP SLA (\d+)", line, re.I)
-            item["ip_sla_id"] = int(sla[1]) if sla else None
-        elif match := _XE_CHANGES.fullmatch(line):
-            item.update(state_changes=int(match[1]), last_state_change=match[2])
-        elif match := re.fullmatch(r"Latest operation return code: (.+)", line):
-            item["latest_return_code"] = match[1]
-        elif match := re.fullmatch(r"Latest RTT \(millisecs\) (\d+)", line):
-            item["latest_rtt_ms"] = int(match[1])
-        elif line == "Tracked by:":
-            item["tracked_by"] = []
-        elif "tracked_by" in item and _XE_TRACK_CONSUMER.fullmatch(line):
-            item["tracked_by"].append(line)
-        elif not re.fullmatch(r"(?:Delay up \d+(?: secs)?(?:,? down \d+(?: secs)?)?|Delay down \d+(?: secs)?"
-                              r"|object \d+ (?:Up|Down)(?: .+)?)", line, re.I):
-            return False
-        return True
-
-    return _xe_blocks(text, _XE_TRACK_HEADER, lambda match: {"id": int(match[1])}, consume, {"type", "state"})
-
-
-_XE_SLA_FIELDS = {
-    "Latest RTT": "latest_rtt", "Latest operation start time": "last_started",
-    "Latest operation return code": "return_code", "Number of successes": "successes",
-    "Number of failures": "failures", "Operation time to live": "time_to_live",
-}
-
-
-def xe_ip_sla(text):
-    def consume(item, line):
-        label, separator, value = line.partition(": ")
-        field = _XE_SLA_FIELDS.get(label)
-        if not separator or field is None or not value or field in item:
-            return False
-        if field in {"successes", "failures"}:
-            if not re.fullmatch(r"\d+", value):
-                return False
-            item[field] = int(value)
-        else:
-            item[field] = value
-        if field == "latest_rtt":
-            match = re.fullmatch(r"(\d+) milliseconds", value)
-            item["latest_rtt_ms"] = int(match[1]) if match else None
-        return True
-
-    return _xe_blocks(text, re.compile(r"IPSLA operation id: (\d+)"),
-                      lambda match: {"id": int(match[1])}, consume, set(_XE_SLA_FIELDS.values()),
-                      title="IPSLAs Latest Operation Statistics")
-
-
-XE_DETAIL_KEYS = {"hsrp_detail": "hsrp", "vrrp_detail": "vrrp",
-                  "object_tracking": "object_tracking", "ip_sla_statistics": "ip_sla"}
-
-
-def xe_detail(query, text, capture_state):
-    if query == "ip_sla_statistics":
-        summary = xe_ip_sla(text)
-    elif query == "object_tracking":
-        summary = xe_tracking(text)
-    else:
-        summary = xe_gateway_detail(query, text)
-    if capture_state not in {"ok", "empty"}:
-        summary.update(status=capture_state or "incomplete", complete=False)
-    return {XE_DETAIL_KEYS[query]: summary, "complete": summary["complete"], "status": summary["status"]}
-
-
-_XE_CLOCK_DATE = re.compile(
-    r"(?m)^[*.]?(\d\d:\d\d:\d\d(?:\.\d+)?) \S+ [A-Z][a-z]{2} ([A-Z][a-z]{2})\s+(\d+) (\d{4})[ \t]*$"
-)
-_XE_LOG_BUFFER = re.compile(r"(?m)^Log Buffer \(\d+ bytes\):[ \t]*$")
-_XE_LOG_ENTRY = re.compile(
-    r"(?:(?:\d+): )?[*.]?(?:([0-9]{4}) )?([A-Z][a-z]{2})\s+(\d{1,2}) "
-    r"(\d\d:\d\d:\d\d(?:\.\d{1,6})?)(?: ([A-Za-z][A-Za-z0-9+_-]*))?:\s*"
-    r"%([A-Z0-9_]+)-([0-7])-([A-Z0-9_]+):\s*(.*)"
-)
-_XE_LOG_INTERFACE = {
-    ("LINK", "UPDOWN"): re.compile(r"Interface ([\w./-]+), changed state to "),
-    ("LINK", "CHANGED"): re.compile(r"Interface ([\w./-]+), changed state to "),
-    ("LINEPROTO", "UPDOWN"): re.compile(r"Line protocol on Interface ([\w./-]+), changed state to "),
-}
-_XE_MONTHS = {name: number for number, name in enumerate(
-    "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
-
-
-def _xe_log_clock(clock):
-    if clock.get("ok") and (found := _XE_CLOCK_DATE.search(clock["text"])):
-        try:
-            return datetime.fromisoformat(f"{found[4]}-{_XE_MONTHS[found[2]]:02d}-{int(found[3]):02d}T{found[1]}")
-        except (KeyError, ValueError):
-            pass
-    return None
-
-
-def _xe_log_stamp(entry, anchor):
-    year, month, day, time, _ = entry.groups()[:5]
-    if not (year or anchor) or month not in _XE_MONTHS:
-        return None
-    month, day = _XE_MONTHS[month], int(day)
-    if not year:
-        # The clock and buffer can use different zones. A single day of grace at
-        # the year boundary prevents December/January UTC records shifting a year.
-        boundary = anchor + timedelta(days=1)
-        year = boundary.year - ((month, day) > (boundary.month, boundary.day))
-    try:
-        return datetime.fromisoformat(f"{int(year):04d}-{month:02d}-{day:02d}T{time}")
-    except ValueError:
-        return None
-
-
-def xe_log_history(text, parameters, clock, capture_state, limit, *, profile="cisco_xe"):
-    from .query_catalog.cisco import xe_log_window
-    from .read_policy import _canonical_cisco_ios_interface, _canonical_cisco_xe_interface
-
-    start, end = xe_log_window(parameters)
-    anchor = _xe_log_clock(clock)
-    interface = parameters.get("interface")
-    canonical_interface = (_canonical_cisco_ios_interface if profile == "cisco_ios"
-                           else _canonical_cisco_xe_interface)
-    scoped_interface = canonical_interface(interface, False) if interface else None
-    severity = EOS_SEVERITIES.index(parameters.get("severity", "debugging"))
-    selected, stamps = [], []
-    scanned = unreadable = selected_count = 0
-    by_severity = dict.fromkeys(EOS_SEVERITIES, 0)
-    marker = _XE_LOG_BUFFER.search(text)
-    if marker is not None:
-        for line in text[marker.end():].splitlines():
-            if not line.strip():
-                continue
-            scanned += 1
-            entry = _XE_LOG_ENTRY.fullmatch(line)
-            stamp = _xe_log_stamp(entry, anchor) if entry else None
-            if stamp is None:
-                unreadable += 1
-                continue
-            stamps.append(stamp)
-            level = int(entry[7])
-            if not start <= stamp < end or level > severity:
-                continue
-            if scoped_interface:
-                pattern = _XE_LOG_INTERFACE.get((entry[6], entry[8]))
-                port = pattern.match(entry[9]) if pattern else None
-                if not port or canonical_interface(port[1], False) != scoped_interface:
-                    continue
-            selected_count += 1
-            by_severity[EOS_SEVERITIES[level]] += 1
-            selected.append(line)
-    oldest = min(stamps, default=None)
-    newest = max(stamps, default=None)
-    dropped = max(0, selected_count - limit)
-    starts_after_buffer = oldest is not None and oldest < start
-    complete = bool(marker and capture_state == "ok" and not unreadable and not dropped
-                    and starts_after_buffer and anchor is not None and end <= anchor)
-    coverage = {
-        "status": ("ok" if selected_count else "empty") if complete else "incomplete",
-        "complete": complete, "source": "device_log_buffer", "archive_correlation": "external_archive_unavailable",
-        "time_basis": "device_log_timestamp_as_printed", "clock_reason": None if anchor else clock.get("reason", "unparsed"),
-        "interface_match": "local_link_or_line_protocol" if interface else None,
-        "buffer_start": oldest.isoformat() if oldest else None, "buffer_end": newest.isoformat() if newest else None,
-        "requested_start_covered": starts_after_buffer, "scanned_lines": scanned,
-        "unreadable_lines": unreadable, "selected_messages": selected_count, "dropped_messages": dropped,
-        "by_severity": by_severity,
-    }
-    return "".join(line + "\n" for line in selected[-limit:]), coverage
-
-
-def _eos_log_local_interfaces(tag):
-    pattern = _EOS_LOG_LOCAL_FIELDS.get(tag[1]) if tag else None
-    match = pattern.match(tag[4]) if pattern else None
-    return match.groups() if match else ()
-
-
-def eos_filter_log_interface(text, interface):
-    """Select complete messages whose local interface fields identify the requested interface."""
-    selected, unreadable = [], 0
-    for raw in text.splitlines(keepends=True):
-        line = raw.rstrip("\r\n")
-        if not line.strip():
-            continue
-        found = _EOS_LOG_LINE.fullmatch(line)
-        if not found:
-            unreadable += 1
-            continue
-        tag = _EOS_LOG_TAG.fullmatch(found[4])
-        if interface in _eos_log_local_interfaces(tag):
-            selected.append(raw)
-    return "".join(selected), unreadable
-
-
-def eos_log_summary(text, start, end, parameters=None, *, dropped_lines=0, unreadable=0):
-    """Summarize `show logging last|time-range ... threshold <severity>` (cEOS 4.36.1F).
-
-    One message per line `<Mon dd hh:mm:ss> <host> <process>: %<FACILITY>-<severity>-<MNEMONIC>: <text>`, oldest
-    first, no header. Counts cover the newest 200 selected lines across pages. Entries are those whose line
-    starts in [start, end) of the page. Truncation and unrecognized lines make the state incomplete. A timestamped
-    line without a %FACILITY-n-MNEMONIC tag is kept with severity null. Empty output is a valid empty selection.
-    """
-    total, untagged, position = 0, 0, 0
-    by_severity = {name: 0 for name in EOS_SEVERITIES}
-    by_interface, entries = {}, []
-    first = last = None
-    for raw in text.splitlines(keepends=True):
-        line_start, position = position, position + len(raw.encode("utf-8"))
-        line = raw.rstrip("\r\n")
-        if not line.strip() or _HELPER_NOTE.fullmatch(line.strip()):
-            continue
-        found = _EOS_LOG_LINE.fullmatch(line)
-        if not found:
-            unreadable += 1
-            continue
-        total += 1
-        first = first or found[1]
-        last = found[1]
-        tag = _EOS_LOG_TAG.fullmatch(found[4])
-        severity = int(tag[2]) if tag else None
-        if tag:
-            by_severity[EOS_SEVERITIES[severity]] += 1
-        else:
-            untagged += 1
-        message = tag[4] if tag else found[4]
-        interfaces = sorted(set(_eos_log_local_interfaces(tag)))
-        for name in interfaces:
-            item = by_interface.setdefault(name, {"interface": name, "messages": 0, "first_time": found[1],
-                                                  "last_time": None, "most_severe": None})
-            item["messages"] += 1
-            item["last_time"] = found[1]
-            if severity is not None and (item["most_severe"] is None
-                                         or severity < EOS_SEVERITIES.index(item["most_severe"])):
-                item["most_severe"] = EOS_SEVERITIES[severity]
-        if start <= line_start < end:
-            entries.append({"time": found[1], "host": found[2], "process": found[3],
-                            "facility": tag[1] if tag else None, "severity": EOS_SEVERITIES[severity] if tag else None,
-                            "mnemonic": tag[3] if tag else None, "interfaces": interfaces, "text": message})
-    state = "incomplete" if unreadable or dropped_lines else "ok" if total else "empty"
-    window = {key: value for key, value in (parameters or {}).items()
-              if key in ("minutes", "severity", "begin_date", "begin_time", "end_date", "end_time", "interface")}
-    return {"state": state, "window": window, "total_messages": total, "unreadable_lines": unreadable,
-            "dropped_lines": dropped_lines, "messages_without_severity": untagged, "first_time": first, "last_time": last,
-            "by_severity": by_severity,
-            "by_interface": sorted(by_interface.values(), key=lambda item: (-item["messages"], item["interface"])),
-            "entries": entries,
-            "time_note": "Times are the EOS device clock as printed, without a year; the window was applied by the "
-                         "switch in its own clock and time zone."}
 
 
 _TOP_LOAD = re.compile(r"top - \S+ up .*load average: ([\d.]+), ([\d.]+), ([\d.]+)\s*")
@@ -1839,11 +1354,10 @@ def eos_environment(text):
     return {"state": state, **fields, "unreadable_lines": unreadable}
 
 
-def eos_health_payload(query, text, capture_state, start=0, end=0, parameters=None, line_limit=None, unreadable=0):
+def eos_health_payload(query, text, capture_state, start=0, end=0, parameters=None, unreadable=0):
     """The structured eos health object of one EOS ssh_read; only a complete capture is summarized as measured."""
     if query in EOS_LOG_WINDOW_QUERIES:
-        dropped = line_limit["total_lines"] - line_limit["returned_lines"] if line_limit else 0
-        summary = eos_log_summary(text, start, end, parameters, dropped_lines=dropped, unreadable=unreadable)
+        summary = eos_log_summary(text, start, end, parameters, unreadable=unreadable)
         key = "log_summary"
     elif query == "cpu":
         summary, key = eos_cpu(text), "cpu_summary"
@@ -1855,6 +1369,9 @@ def eos_health_payload(query, text, capture_state, start=0, end=0, parameters=No
         summary, key = eos_environment(text), "environment_summary"
     else:
         return {}
+    if query not in EOS_LOG_WINDOW_QUERIES:
+        # These reads already deliver the redacted CLI capture in the main output pages.
+        summary["unparsed_lines_text"] = []
     if capture_state not in (None, "ok", "empty") and summary["state"] in ("ok", "empty"):
         summary["state"] = "incomplete"
     return {key: summary}
@@ -1933,6 +1450,10 @@ def run_ruckus(read, clock, enabled_queries):
 
     started = clock()
     missing, findings, checked, sources = [], [], [], {}
+    coverage = {}
+    parsers = {"access_points": wifi_parse._ruckus_ap_inventory, "ethernet_info": wifi_parse.parse_ruckus_ethinfo,
+               "events": wifi_parse.parse_ruckus_events, "events_activities": wifi_parse.parse_ruckus_events,
+               "mesh_topology": wifi_parse.parse_ruckus_mesh}
 
     def get(query):
         if query not in enabled_queries:
@@ -1951,7 +1472,8 @@ def run_ruckus(read, clock, enabled_queries):
         text = get(query)
         if text is None:
             return None
-        result = wifi_parse.summarize_ruckus(query, text)
+        result = parsers[query](text, keep_unparsed=True)
+        _keep_unparsed(coverage, query, result["unparsed_lines_text"])
         if result["unparsed_count"] or result.get("incomplete"):
             missing.append({"step": query, "reason": "unparsed" if result["unparsed_count"] else "incomplete",
                             "lines": result["unparsed"]})
@@ -1967,6 +1489,8 @@ def run_ruckus(read, clock, enabled_queries):
         except UnsupportedPlatform:
             pass
         system, lines = _ruckus_system_health(sysinfo)
+        raw_lines = sysinfo.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        _keep_unparsed(coverage, "system_info", [raw_lines[number - 1] for number in lines])
         if lines or not identity or not system["System Overview"].get("uptime") or (
                 system["Devices Overview"].get("ap_count") is None
                 or len(system["Memory Utilization"]) != len(_RUCKUS_HEALTH_FIELDS["Memory Utilization"])):
@@ -2057,7 +1581,7 @@ def run_ruckus(read, clock, enabled_queries):
             "mesh_disconnect_events": _ruckus_mesh_disconnects(events) if events is not None else None,
         },
         "unavailable_metrics": ["CPU utilization", "Ethernet error counters", "member firmware versions"],
-        "checked": checked, "missing": missing, "findings": findings, "sources": sources,
+        "checked": checked, "missing": missing, "findings": findings, "sources": sources, "coverage": coverage,
         "verdict": "incomplete" if missing else "fault_found" if findings else "no_fault_in_checked_data",
         **firmware_fields(support),
     }
@@ -2089,7 +1613,7 @@ def nxos_resources(text):
     return data, len(data) == 4
 
 
-def nxos_cpu_trend(text):
+def nxos_cpu_trend(text, unparsed):
     processes = [{"pid": int(row[1]), "cpu_one_second_percent": float(row[2]), "process": row[3]}
                  for line in text.splitlines() if (row := _NXOS_PROCESS.fullmatch(line))]
     data = {"top_processes": sorted(processes, key=lambda row: -row["cpu_one_second_percent"])[:5]}
@@ -2098,18 +1622,25 @@ def nxos_cpu_trend(text):
         data.update(dict(zip(("five_seconds_percent", "interrupt_five_seconds_percent", "one_minute_percent",
                               "five_minutes_percent"), map(int, trend.groups()))))
     table = text.split("CPU util", 1)[0]
-    row_count = sum(line.lstrip()[:1].isdigit() for line in table.splitlines())
+    candidate_rows = [line for line in table.splitlines() if line.lstrip()[:1].isdigit()]
+    row_count = len(candidate_rows)
+    unparsed.extend(line for line in candidate_rows if not _NXOS_PROCESS.fullmatch(line))
     return data, bool(processes and trend) and row_count == len(processes)
 
 
-def nxos_modules(text):
+def nxos_modules(text, unparsed):
     rows = []
     first_table = text.strip().split("\n\n", 1)[0].splitlines()
     if len(first_table) < 2 or not first_table[0].startswith("Mod Ports "):
+        unparsed.extend(_nonblank_lines(text))
         return rows, False
-    for line in first_table[2:]:
+    raw_lines = text.splitlines()
+    start = next(index for index, line in enumerate(raw_lines) if line.strip())
+    for line, raw in zip(first_table[2:], raw_lines[start + 2:]):
         if row := _NXOS_MODULE.fullmatch(line):
             rows.append({"slot": int(row[1]), "ports": int(row[2]), "model": row[4], "state": row[5].removesuffix(" *")})
+        else:
+            unparsed.append(raw)
     header = re.search(r"(?m)^Mod[ \t]+Online Diag Status[ \t]*\n---[ \t]+-+[ \t]*\n", text)
     if not header:
         return rows, False
@@ -2117,7 +1648,11 @@ def nxos_modules(text):
     diagnostics = {}
     for line in diagnostic_lines:
         if match := re.fullmatch(r"[ \t]*(\d+)[ \t]+(Pass|Fail)[ \t]*", line, re.I):
+            if int(match[1]) in diagnostics:
+                unparsed.append(line)
             diagnostics[int(match[1])] = match[2]
+        else:
+            unparsed.append(line)
     for row in rows:
         if row["slot"] in diagnostics:
             row["online_diagnostic_status"] = diagnostics[row["slot"]]
@@ -2126,12 +1661,13 @@ def nxos_modules(text):
                   and diagnostics.keys() == {row["slot"] for row in rows})
 
 
-def nxos_environment(text):
+def nxos_environment(text, unparsed=None):
     section = None
     tables = {"fan": [], "temperature": [], "power": []}
     unavailable = []
-    unknown = 0
-    for line in map(str.strip, text.splitlines()):
+    unparsed = [] if unparsed is None else unparsed
+    for raw in text.splitlines():
+        line = raw.strip()
         if line in {"Fan:", "Temperature:", "Power Supply:"}:
             section = {"Fan:": "fan", "Temperature:": "temperature", "Power Supply:": "power"}[line]
         elif line == "Power Usage Summary:":
@@ -2154,12 +1690,12 @@ def nxos_environment(text):
         elif section == "fan" and (row := re.fullmatch(r"(\S+)\s+(?:(\S+)\s+)?(\S+)\s+(\S+)\s+(\S+)", line)):
             tables[section].append({"fan": row[1], "model": row[2], "direction": row[4], "state": row[5]})
         else:
-            unknown += 1
+            unparsed.append(raw)
     unavailable.extend(name for name, readings in tables.items() if not readings and name not in unavailable)
-    return {**tables, "unavailable": unavailable, "unparsed_lines": unknown}, not unavailable and unknown == 0
+    return {**tables, "unavailable": unavailable, "unparsed_lines": len(unparsed)}, not unavailable and not unparsed
 
 
-def nxos_ntp(distribution, peer_status):
+def nxos_ntp(distribution, peer_status, unparsed):
     result = {"synchronized": None, "offset_ms": None, "offset_status": "not_reported", "peers": []}
     status_match = _NXOS_NTP_STATUS.fullmatch(distribution.strip()) if distribution is not None else None
     if status_match:
@@ -2167,16 +1703,18 @@ def nxos_ntp(distribution, peer_status):
     if peer_status is None:
         return result, False, bool(status_match)
     lines = peer_status.strip().splitlines()
+    raw_lines = _nonblank_lines(peer_status)
     declared = re.fullmatch(r"Total peers\s*:\s*(\d+)", lines[0]) if lines else None
-    unparsed = 0
-    for line in lines[1:]:
-        line = line.strip()
+    if raw_lines and declared is None:
+        unparsed.append(raw_lines[0])
+    for raw in raw_lines[1:]:
+        line = raw.strip()
         if (not line or set(line) == {"-"} or line.startswith(("- selected for sync", "* - selected for sync",
                                                               "- - peer mode", "remote "))):
             continue
         peer = _NXOS_NTP_PEER.fullmatch(line)
         if not peer or int(peer[6], 8) > 255:
-            unparsed += 1
+            unparsed.append(raw)
             continue
         mark, remote, local, stratum, poll, reach, delay, vrf = peer.groups()
         result["peers"].append({"remote": remote, "local": local, "vrf": vrf or None, "stratum": int(stratum),
@@ -2199,9 +1737,9 @@ def run_nxos(read, clock):
     captured_at = _utc(clock())
     identity = None
     fields, missing, sources, findings = {}, [], [], []
+    coverage = {}
     ntp = {}
-    parsers = {"system_resources": nxos_resources, "processes_cpu": nxos_cpu_trend,
-               "modules": nxos_modules, "environment": nxos_environment}
+    parsers = {"processes_cpu": nxos_cpu_trend, "modules": nxos_modules, "environment": nxos_environment}
     for query in NXOS_HEALTH_QUERIES:
         answer = read(query)
         if not answer["ok"]:
@@ -2216,8 +1754,17 @@ def run_nxos(read, clock):
                     pass
                 if not identity or not identity.get("uptime"):
                     missing.append({"step": query, "reason": "unparsed"})
-            elif query in parsers:
-                fields[query], complete = parsers[query](text)
+                    if not identity:
+                        _keep_unparsed(coverage, query, _nonblank_lines(text))
+            elif query == "system_resources" or query in parsers:
+                unparsed = []
+                if query == "system_resources":
+                    fields[query], complete = nxos_resources(text)
+                    if not fields[query]:
+                        unparsed = _nonblank_lines(text)
+                else:
+                    fields[query], complete = parsers[query](text, unparsed)
+                _keep_unparsed(coverage, query, unparsed)
                 if not complete:
                     no_sensors = (query == "environment" and not fields[query]["unparsed_lines"]
                                   and len(fields[query]["unavailable"]) == 3 and "No power info" in text)
@@ -2228,7 +1775,11 @@ def run_nxos(read, clock):
             break
 
     if ntp:
-        fields["ntp"], peers_complete, status_complete = nxos_ntp(ntp.get("ntp_status"), ntp.get("ntp_associations"))
+        unparsed = []
+        fields["ntp"], peers_complete, status_complete = nxos_ntp(ntp.get("ntp_status"), ntp.get("ntp_associations"), unparsed)
+        _keep_unparsed(coverage, "ntp_associations", unparsed)
+        if "ntp_status" in ntp and not status_complete:
+            _keep_unparsed(coverage, "ntp_status", _nonblank_lines(ntp["ntp_status"]))
         for query, complete in (("ntp_status", status_complete), ("ntp_associations", peers_complete)):
             if query in ntp and not complete:
                 missing.append({"step": query, "reason": "unparsed"})
@@ -2247,164 +1798,5 @@ def run_nxos(read, clock):
     support = (firmware_fields(tested.support("NX-OS", identity["os_version"], ("9.3(12)",),
                                   model=identity["model"], function="triage_health")) if identity else {})
     return {"ok": identity is not None, "captured_at": captured_at, "identity": identity, **fields, **support,
-            "sources": sources, "missing": missing, "complete": not missing, "findings": findings,
+            "sources": sources, "missing": missing, "coverage": coverage, "complete": not missing, "findings": findings,
             "verdict": "incomplete" if missing else "fault_found" if findings else "no_fault_in_checked_data"}
-
-
-_NXOS_LOG_ENTRY = re.compile(
-    r"(?P<time>\d{4} [A-Z][a-z]{2}\s+\d{1,2} \d\d:\d\d:\d\d(?:\.\d{1,6})?)\s+"
-    r"(?:\S+\s+)?%(?P<facility>[A-Z\d_]+)-(?P<severity>[0-7])-(?P<event>[A-Z\d_]+):(?P<body>.*)"
-)
-_NXOS_LOG_IFACE = re.compile(r"(?<![\w/])(?P<kind>Ethernet|Eth|Port-channel|Po|Vlan|Vl|mgmt|Loopback|Lo|Tunnel|Tu)"
-                            r"(?P<slot>\d+(?:/\d+)*(?:\.\d+)?)(?![\w/.-])", re.I)
-_NXOS_LOG_PRIVATE = re.compile(
-    r"(?i)\b(?:snmp-server[ \t]+user|auth|priv|pass(?:word|wd|phrase)|secret|key(?:-string)?|"
-    r"community|authentication|token|credential|ENC|PSK)\b"
-)
-_NXOS_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
-
-
-def nxos_log_history(text, parameters, capture_state):
-    from .query_catalog.cisco import nxos_log_window
-    from .read_policy import LOG_SEVERITIES
-
-    window = nxos_log_window(parameters)
-    limit = int(parameters["count"])
-    threshold = LOG_SEVERITIES.index(parameters["severity"]) if "severity" in parameters else 7
-    aliases = {"eth": "ethernet", "po": "port-channel", "lo": "loopback", "vl": "vlan", "tu": "tunnel"}
-    interface = parameters.get("interface", "").lower()
-    events, timestamps = [], []
-    unparsed = 0
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        match = _NXOS_LOG_ENTRY.fullmatch(line)
-        if not match:
-            unparsed += 1
-            continue
-        try:
-            year, month, day, time = match["time"].split()
-            iso = f"{year}-{_NXOS_MONTHS.index(month) + 1:02d}-{int(day):02d}T{time}"
-            timestamp = datetime.fromisoformat(iso)
-        except ValueError:
-            unparsed += 1
-            continue
-        timestamps.append(timestamp)
-        body = match["body"]
-        if match["facility"] in {"PARSER", "VSHD", "VSHD_MGR"} or _NXOS_LOG_PRIVATE.search(body):
-            body = " <REDACTED>"
-            line = line[:match.start("body")] + body
-        ports = {aliases.get(kind.lower(), kind.lower()) + slot for kind, slot in _NXOS_LOG_IFACE.findall(body)}
-        if (int(match["severity"]) > threshold or (interface and interface not in ports)
-                or (window and not window[0] <= timestamp < window[1])):
-            continue
-        events.append(line)
-    ordered = timestamps == sorted(timestamps)
-    covered = (bool(timestamps) and timestamps[0] <= window[0] and timestamps[-1] >= window[1]
-               if window else len(timestamps) < limit)
-    ended_at_line_boundary = not text.strip() or text.endswith("\n")
-    complete = capture_state in {"ok", "empty"} and not unparsed and ordered and covered and ended_at_line_boundary
-    filtered = "\n".join(events) + ("\n" if events else "")
-    return (filtered if text.strip() else text), {
-        "source": "local_logfile", "requested_lines": limit, "scanned_events": len(timestamps),
-        "matched_events": len(events), "unparsed_lines": unparsed, "complete": complete,
-        "oldest": timestamps[0].isoformat() if timestamps else None,
-        "newest": timestamps[-1].isoformat() if timestamps else None,
-        "status": ("ok" if events else "empty") if complete else "incomplete",
-    }
-
-
-def nxos_logging_info(text, capture_state):
-    state = re.search(r"(?mi)^Logging server:[ \t]+(enabled|disabled)\.?[ \t]*$", text)
-    enabled = state[1].lower() == "enabled" if state else None
-    targets, target = [], None
-    unparsed = 0
-    if enabled:
-        for line in map(str.strip, text[state.end():].splitlines()):
-            if not line:
-                continue
-            if line.startswith(("Logging ", "Facility")):
-                break
-            if match := re.fullmatch(r"\{([\w.:%-]+)\}", line):
-                target = {"destination": match[1]}
-                targets.append(target)
-            elif target is not None and (row := re.fullmatch(
-                    r"server (status|severity|facility|vrf|port|transport|forwarding):\s*(.+)", line, re.I)):
-                target[row[1].lower()] = row[2]
-            elif target is not None and line == "This server is temporarily unreachable":
-                target["notice"] = line
-            else:
-                unparsed += 1
-    complete = capture_state == "ok" and not unparsed and (
-        enabled is False or (bool(targets) and all({"severity", "facility", "vrf", "port"} <= row.keys()
-                                                  for row in targets)))
-    return {"enabled": enabled, "destinations": targets, "complete": complete,
-            "status": "ok" if complete else "incomplete"}
-
-
-NXOS_GATEWAY_QUERIES = frozenset({"hsrp_detail", "vrrp_detail", "vrrpv3_detail", "object_tracking"})
-_NXOS_HSRP_GROUP = re.compile(r"(\S+) - Group (\d+) \(HSRP-V(\d+)\) \((IPv[46])\)")
-_NXOS_VRRP_GROUP = re.compile(r"(\S+) - Group (\d+)(?: - Address-Family (IPv[46])| \((IPV[46])\))?")
-_NXOS_HSRP_HISTORY = re.compile(r"(\(\d+\)-\d+:\d+:\d+)\s+(\S+)\s+(\S+)\s+(.+)")
-_NXOS_VRRP_TRANSITION = re.compile(r"(Init|Master|Backup) to (init|master|backup): (\d+)(?: \(Last change (.+)\))?")
-_NXOS_GATEWAY_IGNORED = re.compile(
-    r"(?:Auth(?:entication)?\b|Virtual (?:MAC|mac) address|Description is |Next hello |"
-    r"Forwarding threshold|Preemption |IP redundancy name|VRRPv[23] Advertisements:|Group Discarded Packets:|"
-    r"VRRPv2 incompatibility:|IP Address Owner conflicts:|Invalid address count:|"
-    r"IP address configuration mismatch\s*:|Invalid Advert Interval:|Adverts received in Init state:|"
-    r"Invalid group other reason:|Group State transition:|----- Detailed information -----|State History|"
-    r"Time\s+Prev State\s+State\s+Event|-{3,})", re.I,
-)
-
-
-def nxos_gateway_detail(query, text, capture_state):
-    def consume(record, line):
-        if match := re.fullmatch(r"Local state is (\w+), priority (\d+)(?: .+)?", line):
-            record.update(state=match[1], priority=int(match[2]))
-        elif match := re.fullmatch(r"Priority (\d+), Configured (\d+)", line):
-            record.update(priority=int(match[1]), configured_priority=int(match[2]))
-        elif match := re.fullmatch(r"Advertisement interval (\d+)", line):
-            record["advertisement_interval"] = match[1]
-        elif match := re.fullmatch(r"Hellotime (.+), holdtime (.+)", line):
-            record.update(hello_time=match[1], hold_time=match[2])
-        elif match := _XE_CHANGES.fullmatch(line):
-            record.update(state_changes=int(match[1]), last_state_change=match[2])
-        elif match := _NXOS_HSRP_HISTORY.fullmatch(line):
-            record.setdefault("history", []).append(dict(zip(("time", "previous", "current", "event"), match.groups())))
-        elif match := _NXOS_VRRP_TRANSITION.fullmatch(line):
-            record.setdefault("transitions", []).append(
-                {"previous": match[1].lower(), "current": match[2], "count": int(match[3]), "last_change": match[4]})
-        elif match := _XE_TRACK_OBJECT.fullmatch(line):
-            record.setdefault("tracked_objects", []).append(
-                {"id": int(match[1]), "state": match[2], "decrement": int(match[3]) if match[3] else None})
-        elif match := _XE_TRACK_PORT.fullmatch(line):
-            record.setdefault("tracked_interfaces", []).append(
-                {"interface": match[1], "state": match[2], "decrement": int(match[3]) if match[3] else None})
-        elif line == "Virtual secondary IP addresses:":
-            record["secondary_addresses"] = []
-        else:
-            for label, pattern in _XE_FHRP_LABELS.items():
-                if match := re.fullmatch(pattern, line, re.I):
-                    record[label] = int(match[1]) if label == "priority" else match[1]
-                    return True
-            if "secondary_addresses" in record and re.fullmatch(r"[0-9a-f:.]+(?:/\d+)?", line, re.I):
-                record["secondary_addresses"].append(line)
-            else:
-                return bool(_NXOS_GATEWAY_IGNORED.match(line))
-        return True
-
-    if query == "object_tracking":
-        summary = xe_tracking(text)
-    elif query == "hsrp_detail":
-        summary = _xe_blocks(text, _NXOS_HSRP_GROUP,
-                             lambda m: {"interface": m[1], "id": int(m[2]), "version": int(m[3]), "family": m[4]},
-                             consume, {"state", "priority", "hello_time", "hold_time", "virtual_ip",
-                                       "active_router", "standby_router"})
-    else:
-        summary = _xe_blocks(text, _NXOS_VRRP_GROUP,
-                             lambda m: {"interface": m[1], "id": int(m[2]), "family": (m[3] or m[4] or "").lower() or None,
-                                        "version": 3 if query == "vrrpv3_detail" else 2},
-                             consume, {"state", "priority", "advertisement_interval", "virtual_ip", "master_router"})
-    if capture_state not in {"ok", "empty"}:
-        summary.update(status="incomplete" if capture_state == "truncated" else capture_state, complete=False)
-    return summary

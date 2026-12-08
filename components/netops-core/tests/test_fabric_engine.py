@@ -29,6 +29,40 @@ def test_identity_and_unique_image_from_live_vm():
     assert identity.firmware_support()["status"] == tested.TESTED
 
 
+HW = Path(__file__).parent / "fixtures" / "fabric-engine-9.3.3.0"
+
+
+def test_hardware_release_without_image_prefix_is_the_build():
+    sys_info, software = (HW / "sys-info.txt").read_bytes(), (HW / "software.txt").read_bytes()
+    identity = fe.identity(sys_info, software)
+    assert identity == fe.Identity("5320-48T-8XE", "9.3.3.0", "9.3.3.0.GA")
+    assert identity.firmware_support()["status"] == tested.TESTED
+    assert fe.identity(sys_info, (HW / "software-reset.txt").read_bytes()).build == "9.3.3.0.GA"
+    # The release must still belong to the version in SysDescr.
+    assert fe.identity(sys_info, software.replace(b"9.3.3.0.GA", b"9.3.1.0.GA")).build is None
+    assert fe.identity(capture("sys-info"), software).build is None
+
+
+def test_hardware_4220_primary_release_is_the_build_beside_a_backup_release():
+    # A physical 4220-12P-4X on 9.3.3.0 keeps the release it was converted with as Backup Release.
+    sys_info = (HW / "sys-info-4220.txt").read_bytes()
+    software = (HW / "software-4220.txt").read_bytes()
+    identity = fe.identity(sys_info, software)
+    assert identity == fe.Identity("4220-12P-4X", "9.3.3.0", "9.3.3.0.GA")
+    assert identity.firmware_support()["status"] == tested.TESTED
+    assert fe.identity(sys_info, (HW / "software-reset-4220.txt").read_bytes()).build == "9.3.3.0.GA"
+
+
+def test_verbose_running_flag_gives_the_measured_classic_mode_only():
+    config = b"no boot config flags hsecure\nno boot config flags enhancedsecure-mode\nboot config flags sshd\n"
+    result = fe.capabilities(capture("cli-info"), config, login="ro-sample", accounts=capture("accounts"))
+    assert (result.role, result.security_mode, result.read, result.write) == ("ro", "classic", True, False)
+    for other in (b"boot config flags enhancedsecure-mode\n", b"boot config flags enhancedsecure-mode jitc\n",
+                  config + b"boot config flags enhancedsecure-mode\n"):
+        assert fe.capabilities(capture("cli-info"), other, login="ro-sample",
+                               accounts=capture("accounts")).security_mode == "unknown"
+
+
 def test_vsp_power_model_is_identified_from_vendor_sysdescr():
     assert fe.identity(capture("sys-info-vsp-pwr-vendor")) == fe.Identity("VSP-4850GTS-PWR+", "4.1.0.0", None)
 
@@ -310,3 +344,35 @@ def test_management_vlan_selectors_have_distinct_comparison_paths():
     assert key is not None
     assert [row[0][-1].key for row in key] == ["10", "10", "20", "20", "vlan", "i-sid 10"]
     assert [row.verb for row in config.section((Context("management", "10"),)).entries] == ["mgmt vlan", "enable"]
+
+
+def test_hardware_running_lines_are_typed():
+    # Line forms from the normal running configuration of a physical 5320-48T-8XE on 9.3.3.0,
+    # with documentation values.
+    text = "\n".join((
+        "config terminal", "#", "# SYSTEM CONFIGURATION", "#", 'ip domain-name "example.net"',
+        "ip name-server primary 192.0.2.53", "#", "# ACCESS-POLICY CONFIGURATION", "#", "access-policy",
+        "no access-policy 1 enable", "access-policy 10 ", 'access-policy 10 name "runner" network 192.0.2.66 32',
+        "access-policy 10 ssh", "interface GigabitEthernet 1/52", "no auto-negotiate", "auto-sense enable",
+        "no shutdown", "exit", "#", "#  APPLICATION CONFIGURATION  ", "#", "application", "no iqagent enable",
+        "exit", "end", ""))
+    snapshot = parse_config(text, origin="running")
+    assert snapshot.complete and snapshot.unparsed == () and snapshot.comparison_key() is not None
+    port = snapshot.section((Context("gigabitethernet", "1/52"),))
+    assert [entry.verb for entry in port.entries[1:]] == ["no auto-negotiate", "auto-sense", "no shutdown"]
+
+
+def test_hardware_4220_running_lines_are_typed():
+    # Line forms from the normal running configuration of a physical 4220-12P-4X on 9.3.3.0
+    # (SONMP off, a tagged port that discards untagged frames), with documentation values.
+    text = "\n".join((
+        "config terminal", "#", "# SYSTEM CONFIGURATION", "#", 'ip domain-name "example.net"',
+        "ip name-server primary 192.0.2.53", "no autotopology", "#", "# PORT CONFIGURATION - PHASE I", "#",
+        "interface GigabitEthernet 1/12", "encapsulation dot1q", "exit", "#", "# PORT CONFIGURATION - PHASE II",
+        "#", "interface GigabitEthernet 1/12", "untagged-frames-discard", "default-vlan-id 3995", "no shutdown",
+        "exit", "end", ""))
+    snapshot = parse_config(text, origin="running")
+    assert snapshot.complete and snapshot.unparsed == () and snapshot.comparison_key() is not None
+    port = snapshot.section((Context("gigabitethernet", "1/12"),))
+    assert [entry.verb for entry in port.entries if entry.kind == "command"] == [
+        "encapsulation", "untagged-frames-discard", "default-vlan-id", "no shutdown"]

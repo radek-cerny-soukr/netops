@@ -120,7 +120,7 @@ def test_visible_difference_and_native_context_do_not_expose_secrets(env, lab):
     pages = []
     for _ in range(20):
         pages.append(result['untrusted_device_output'])
-        _assert_clean(result, secret.decode(), B_SECRET, 'password 5', '*** Startup-config')
+        _assert_clean(result, secret.decode(), B_SECRET, '*** Startup-config')
         if result['next_offset'] is None:
             break
         result = _page(_call(env, 'config_diff', {**DIFF, 'base_snapshot': result['base_snapshot'],
@@ -128,6 +128,8 @@ def test_visible_difference_and_native_context_do_not_expose_secrets(env, lab):
                                                  'limit': 120, 'offset': result['next_offset']}))
     assert result['next_offset'] is None
     assert '+  channel-group 140 mode active' in ''.join(pages)
+    # The credential-bearing line is shown with only its value masked (redaction version 2).
+    assert 'username fixture password 5 <REDACTED> role network-admin' in ''.join(pages)
     assert commands == COMMANDS
 
 

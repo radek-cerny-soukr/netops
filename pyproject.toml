@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netops"
-version = "1.0.17"
+version = "1.0.18"
 description = "Isolated network operations through an audited HTTPS MCP endpoint"
 requires-python = ">=3.13"
 license = "MIT"
@@ -15,7 +15,7 @@ dependencies = ["fastmcp==4.2.4", "mcp==2.3.0", "httpx==0.28.1", "pysnmp==7.1.34
 netops = "netops.launcher:main"
 
 [tool.setuptools]
-packages = ["netops", "netops_core", "netops_helper", "netops_helper.overview", "netops_helper.query_catalog", "netops_helper.history", "netops_helper.backup", "netops_helper.topology", "netops_helper.clients", "netops_auditor", "netops_admin", "netops_admin.changeset"]
+packages = ["netops", "netops_core", "netops_helper", "netops_helper.overview", "netops_helper.query_catalog", "netops_helper.history", "netops_helper.backup", "netops_helper.topology", "netops_helper.clients", "netops_helper.secret_syntax", "netops_auditor", "netops_admin", "netops_admin.changeset"]
 
 [tool.setuptools.package-dir]
 netops = "src/netops"

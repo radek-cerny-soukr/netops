@@ -90,7 +90,11 @@
   "reserved_values": {},
   "inverse_identity_changes": {},
   "rollback_evidence": "Admin verifies the result with a separate check account and uses a compensating inverse on failure.",
-  "measured": false,
+  "measured": true,
+  "measured_evidence": [
+    {"platform": "FortiADC-KVM", "version": "7.6.7 build0676", "date": "2026-12-02", "operations": ["apply", "undo"]},
+    {"platform": "FortiADC-KVM", "version": "7.6.7 build0676", "date": "2026-12-07", "operations": ["apply", "undo"]}
+  ],
   "undo_ops": [
     "delete"
   ]

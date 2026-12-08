@@ -139,20 +139,19 @@ def test_log_last_threshold_keeps_only_the_listed_severities(monkeypatch):
     assert {item["interface"]: item["messages"] for item in full["by_interface"]} == {"Ethernet12": 6, "Management0": 3}
 
 
-def test_long_log_window_is_capped_and_reported_truncated(proxy_read):
+def test_long_log_window_is_complete_across_pages(proxy_read):
     pages = proxy_read(CAPTURES["log_last_2880_warnings_ro"], max_bytes=4096, all_pages=True)
     assert len(pages) > 1
     newest = CAPTURES["log_last_2880_warnings_ro"]["text"].splitlines()[-1]
     for result in pages:
-        assert result["line_limit"] == {"max_lines": 200, "total_lines": 780, "returned_lines": 200, "truncated": True}
         summary = result["log_summary"]
-        assert summary["state"] == "incomplete" and summary["total_messages"] == 200 and summary["unreadable_lines"] == 0
-        assert summary["dropped_lines"] == 580 and summary["last_time"] == newest[:15]
-    assert sum(len(page["log_summary"]["entries"]) for page in pages) == 200
+        assert summary["state"] == "ok" and summary["total_messages"] == 780 and summary["unreadable_lines"] == 0
+        assert summary["dropped_lines"] == 0 and summary["last_time"] == newest[:15]
+    assert sum(len(page["log_summary"]["entries"]) for page in pages) == 780
 
 
 @pytest.mark.parametrize("case", ["log_messages_last_ro", "log_messages_range_ro"])
-def test_log_interface_filters_before_capping(proxy_read, case):
+def test_log_interface_filter_selects_matching_lines(proxy_read, case):
     row = CAPTURES[case]
     original = [line for line in row["text"].splitlines() if "Ethernet12" in line]
     assert len(original) == 6
@@ -163,7 +162,6 @@ def test_log_interface_filters_before_capping(proxy_read, case):
     summary = result["log_summary"]
     assert summary["state"] == "ok" and summary["total_messages"] == 6 and summary["dropped_lines"] == 0
     assert summary["window"]["interface"] == "Ethernet12"
-    assert result["line_limit"]["total_lines"] == 6
     assert len(summary["entries"]) == 6 and all(entry["interfaces"] == ["Ethernet12"] for entry in summary["entries"])
     assert "Ethernet120" not in result["untrusted_device_output"] and DEVICE_SECRET not in json.dumps(result)
 
@@ -211,6 +209,7 @@ def test_log_interface_unknown_line_is_accounted_for_without_returning_it(proxy_
     summary = result["log_summary"]
     assert summary["state"] == "incomplete" and summary["unreadable_lines"] == 1
     assert summary["total_messages"] == 6 and "unrecognized log line" not in result["untrusted_device_output"]
+    assert summary["unparsed_lines_text"] == ["unrecognized log line naming Ethernet12"]
 
 
 def test_empty_log_window_is_an_empty_successful_read(monkeypatch):
@@ -223,8 +222,11 @@ def test_unknown_log_line_makes_the_summary_incomplete(monkeypatch):
     row = CAPTURES["log_messages_range_ro"]
     lines = row["text"].splitlines()
     text = "\n".join(lines[:3] + ["   continuation of an unknown shape"] + lines[3:]) + "\n"
-    summary = replay(monkeypatch, row, text)["log_summary"]
+    result = replay(monkeypatch, row, text)
+    assert result["untrusted_device_output"] == text
+    summary = result["log_summary"]
     assert summary["state"] == "incomplete" and summary["unreadable_lines"] == 1 and summary["total_messages"] == 11
+    assert summary["unparsed_lines_text"] == []
 
 
 def test_failed_window_read_is_not_an_empty_log(monkeypatch):
@@ -292,7 +294,9 @@ def test_cpu_summary_reports_low_memory(monkeypatch):
 def test_cut_cpu_snapshot_is_not_a_measurement(monkeypatch):
     row = CAPTURES["cpu_ro"]
     head = row["text"].split("    PID USER", 1)[0]
-    assert replay(monkeypatch, row, head)["cpu_summary"] == {"state": "unparsed", "findings": []}
+    assert replay(monkeypatch, row, head)["cpu_summary"] == {
+        "state": "unparsed", "findings": [], "unparsed_lines_text": [],
+    }
     lines = row["text"].splitlines()
     cut = "\n".join(lines[:-3] + [lines[-3][:30]]) + "\n"
     assert replay(monkeypatch, row, cut)["cpu_summary"]["state"] == "incomplete"
@@ -349,7 +353,8 @@ def test_bgp_inactive_remains_not_applicable(proxy_read):
 def test_reload_cause_and_ntp_disabled(monkeypatch):
     cause = replay(monkeypatch, CAPTURES["reload_cause_ro"])["reload_cause_summary"]
     assert cause == {"state": "ok", "causes": ["The system rebooted due to unknown reasons."],
-                     "recommended_action": [], "debugging_information_lines": 0, "other_sections": []}
+                     "recommended_action": [], "debugging_information_lines": 0, "other_sections": [],
+                     "unparsed_lines_text": []}
     ntp = replay(monkeypatch, CAPTURES["ntp_status_ro"])["ntp_summary"]
     assert ntp["state"] == "ok" and ntp["enabled"] is False and ntp["findings"] == []
     text = CAPTURES["reload_cause_ro"]["text"].replace("Reload Cause:", "Reload Reason:")

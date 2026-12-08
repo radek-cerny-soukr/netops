@@ -1,0 +1,33 @@
+# 5320-48T-8XE, Switch Engine 33.7.1.6-patch1-32 (live retest 5320, 2026-12-06, session ai-login): after Admin
+# create virtual-router netops-tvr (without local-only) and the approved manual fixture create vlan netops-tvv vr
+# netops-tvr / configure vlan netops-tvv tag 3996. Verbatim lines, the test VLAN renamed netops-tvv (evidence
+# r-vr1/vr-create/after.txt, manual/02-fixture-vlan3996.txt); the switch printed a blank after the VR line. Sections: '# SW # <command>'.
+# SW # show virtual-router (user VR row)
+netops-tvr                                    0            0    --------U46 
+# SW # show configuration vlan (VR line after create virtual-router)
+create vr "netops-tvr" 
+# SW # show configuration vlan (VLAN lines after the fixture)
+create vlan "netops-tvv" vr netops-tvr
+configure vlan netops-tvv tag 3996
+# SW # show vlan netops-tvv
+VLAN Interface with name netops-tvv created by user
+    Admin State:	 Enabled     Tagging:	802.1Q Tag 3996
+    Description:	 None
+    Virtual router:	 netops-tvr
+    IP Anycast:		 Disabled
+    IPv4 Forwarding:	 Disabled
+    IPv4 MC Forwarding:  Disabled
+    IPv6 Forwarding:	 Disabled
+    IPv6 MC Forwarding:  Disabled
+    IPv6:                None
+    STPD:      		 None
+    Layer 2 Forwarding:  Enabled
+    Protocol:            Match all unfiltered protocols
+    Loopback:            Disabled
+    NetLogin:            Disabled
+    QosProfile:     	 None configured
+    Flood Rate Limit QosProfile:       None configured
+    Suppress ARP:        Disabled
+    Suppress ND:         Disabled
+    Proxy ARP:           Entry required
+    Ports:   0. 	  (Number of active ports=0)

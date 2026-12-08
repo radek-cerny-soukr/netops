@@ -73,7 +73,8 @@ def test_taxonomy_fixture(rule_id, case):
 
 @pytest.mark.parametrize("key", INTENTS)
 def test_missing_intent_short_circuits_before_missing_sections(key):
-    assert audit("exos." + key, "", intent={}) == ((), ("evaluated", ""))
+    # A rule the intent does not request reads nothing: not evaluated, never a pass.
+    assert audit("exos." + key, "", intent={}) == ((), ("not-evaluated", "policy-not-configured"))
 
 
 def test_unknown_port_keeps_direct_finding_and_gap():

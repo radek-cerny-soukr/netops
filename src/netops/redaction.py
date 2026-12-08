@@ -1,18 +1,65 @@
+import bisect
+import json
 import re
-from netops.redaction_spans import edits, sub, replace, loads, dumps
+from netops.redaction_spans import edits, sub, replace, loads, dumps, _JSON_STRING, _boundaries
 
 SECRET_FIELDS = frozenset(("authorization", "password", "passphrase", "secret", "token", "access_token", "refresh_token", "auth_context", "private_key", "passwd", "psksecret", "snmp_community", "credentials", "proxy_authorization", "cookie", "set_cookie", "x_api_key", "api_key", "mcp_session_id", "url_query", "auth_pwd", "priv_pwd"))
 KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+PVE_TOKEN = re.compile(r"""(?i)((?<![\w-])PVEAPIToken=[^=\s,;"']+=)(?!<REDACTED>(?=$|[\s,;"']+))([^\s,;"']+)""")
+PASSPHRASE_ASSIGNMENT = re.compile(
+    r"""(?i)((?:"passphrase"|'passphrase'|(?<![\w-])passphrase)[ \t]*[=:][ \t]*)"""
+    r"""("(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|[^\s,;"']+)"""
+)
+ENABLE_CRYPT_VALUE = re.compile(
+    r"""(?i)(?<![\w-])(enable[ \t]+(?:algorithm-type[ \t]+\S+[ \t]+)?(?:secret|password)[ \t]+"""
+    r"""(?:level[ \t]+\d+[ \t]+)?(?:[\w.-]+[ \t]+)?(?:[^$\s:"']+:)?\$(?:1|5|6|apr1)\$"""
+    r"""(?:rounds=\d+\$)?[^$\s"']+\$)(?!\[REDACTED\]|<REDACTED>)([^\s,;"']+)"""
+)
+_ENABLE_TYPED_VALUE = re.compile(
+    r"""(?i)(?<![\w-])(enable[ \t]+(?:algorithm-type[ \t]+\S+[ \t]+)?(?:secret|password)[ \t]+"""
+    r"""(?:level[ \t]+\d+[ \t]+)?(?:sha512|sha256|sha1|scrypt|pbkdf2|md5)[ \t]+)"""
+    r"""(?!\[REDACTED\]|<REDACTED>)[^\s,;"']+"""
+)
+_ENCRYPTED_SECRET_VALUE = re.compile(
+    r"""(?im)(^[ \t]*(?:configure[ \t]+(?:\S+[ \t]+)*?)?encrypted[ \t]+secret[ \t]+(?:ENC[ \t]+(?=\S))?)"""
+    r"""(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|[^\s"']+|["'][^\r\n]*)"""
+)
+_URL_TOKEN_PREFIX = r"(?<=[?&])(?:api[_-]?|access[_-]?)?token="
+_URL_TOKEN_VALUE = r"""[^&#\s"']+"""
+
 PATTERNS = (
-    re.compile(r"(?i)(?:password|passwd|secret|token|community)\s*(?:=|:)\s*[^\s,;]+"),
+    # The label stays, only the value is hidden (`password: [REDACTED]`). A label inside a word stays a label
+    # (`fortitoken`), except sudoers `NOPASSWD:` and the Proxmox token ID handled below.
+    # A vault reference `<vault-secret:NAME>` names a vault entry, not a value. `community` is a secret
+    # only in SNMP syntax, which the Helper masks; a BGP community stays.
+    re.compile(rf"""(?i)((?P<url_token>{_URL_TOKEN_PREFIX})"""
+               r"""|(?<!<vault-)(?<!NO)(?<!PVEAPI)(?:password|passwd|secret|token|snmp[-_ ]?community)"""
+               rf"""\s*(?:=|:)\s*(?:ENC[ \t]+(?=\S))?)(?(url_token){_URL_TOKEN_VALUE}|[^\s,;]+)"""),
     # a standalone `unset password` carries no value: the rule does not start inside the word `unset` and take the next
     # line (`next`/`end`); inside other words (`sunset`) the 1.0.6 rule stays. A value on the line of `unset password` is still replaced, as in 1.0.6.
-    re.compile(r"(?im)((?:(?:(?<!un)|(?<=\wun))set|encrypted)\s+(?:password|passwd)\s+|(?<=(?<!\w)un)set\s+(?:password|passwd)[^\S\r\n]+)[^\r\n]+"),
-    re.compile(r"(?im)((?:set|encrypted)[ \t]+(?:psksecret|secret|passphrase|auth-pwd|priv-pwd)[ \t]+)[^\r\n]+"),
+    re.compile(r"(?im)((?:(?:(?<!un)|(?<=\wun))set|encrypted)\s+(?:password|passwd)\s+"
+               r"|(?<=(?<!\w)un)set\s+(?:password|passwd)[^\S\r\n]+)"
+               r"(?![ \t]*(?:set|unset|encrypted)\s+(?:password|passwd)\s+)[^\r\n]+?"
+               r"(?=(?<![ \t])[ \t]+(?:set|unset|encrypted)\s+(?:password|passwd)\s+|[\r\n]|\Z)"),
+    # The line anchor distinguishes the command from prose. The legacy trailing form can follow other command words.
+    _ENCRYPTED_SECRET_VALUE,
+    re.compile(r"(?im)((?:set|encrypted(?=[ \t]+\S+[ \t]+(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|ENC[ \t]+\S+|\S+)[ \t]*\r?$))"
+               r"[ \t]+(?:psksecret|secret|passphrase|auth-pwd|priv-pwd)[ \t]+)[^\r\n]+"),
     re.compile(r'(?i)("(?:password|passwd|passphrase|secret|token)"\s*:\s*")(?:[^"\\\r\n]|\\.)*(?=")'),
     re.compile(r"(?im)^([ \t]*passphrase[ \t]*=[ \t]*)[^\r\n]*"),
+    PVE_TOKEN,
+    PASSPHRASE_ASSIGNMENT,
+    ENABLE_CRYPT_VALUE,
+    _ENABLE_TYPED_VALUE,
 )
+
+# A vault reference names a vault entry (`<vault-secret:NAME>`, `<vault-passphrase:NAME>`); it is no secret value,
+# also as the value of a secret key.
+VAULT_REFERENCE = re.compile(r"<vault-[a-z][a-z-]*:[^<>\s]{1,256}>")
+# The same as the whole value of a text rule, quoted or not, stays too (an Admin preview line
+# `set psksecret "<vault-secret:NAME>"`); a value that holds anything beside the reference is still hidden.
+_VAULT_REFERENCE_VALUE = re.compile(r"""("?)<vault-[a-z][a-z-]*:[^<>\s"]{1,256}>\1[ \t]*""")
 
 CANDIDATE = re.compile(
     r"\\|-----BEGIN |passwd|community|"
@@ -45,6 +92,89 @@ def unique_keys(pairs):
         raise DuplicateKey
     return document
 
+class Pairs(list):
+    """An embedded JSON object with a repeated key, as its (key, value) pairs in document order."""
+
+def distinct_dict(pairs):
+    """Keep entries whose keys became equal during redaction, in document order."""
+    original = dict(pairs)
+    if len(original) == len(pairs):
+        return original
+    reserved = original.keys()
+    result, next_number = {}, {}
+    for key, value in pairs:
+        if key in result:
+            number = next_number.get(key, 2)
+            while f"{key} ({number})" in reserved:
+                number += 1
+            next_number[key] = number + 1
+            key = edits(key, [(len(key), len(key), f" ({number})")])
+        result[key] = value
+    return result
+
+def _encode(value):
+    # The compact encoding of dumps(…, separators=(",", ":"), ensure_ascii=False), also for Pairs.
+    if isinstance(value, Pairs):
+        return "{" + ",".join(_encode(str(key)) + ":" + _encode(part) for key, part in value) + "}"
+    if isinstance(value, dict):
+        return "{" + ",".join(_encode(str(key)) + ":" + _encode(part) for key, part in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(_encode(part) for part in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+_JSON_VALUE_TOKEN = re.compile(
+    rf"(?P<string>{_JSON_STRING.pattern})|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null",
+    re.S,
+)
+
+
+def _mask_spanning(text, ranges):
+    """Mask overlapping string contents and whole scalar tokens, preserving the JSON delimiters."""
+    tokens = list(_JSON_VALUE_TOKEN.finditer(text))
+    starts = [token.start() for token in tokens]
+    pieces = []
+    for low, high in ranges:
+        for index in range(max(bisect.bisect_right(starts, low) - 1, 0), len(tokens)):
+            token = tokens[index]
+            start, end = token.span()
+            if start >= high:
+                break
+            if not token["string"]:
+                if end > low:
+                    pieces.append((start, end, False))
+                continue
+            a, b = max(low, start + 1), min(high, end - 1)
+            if a >= b:
+                continue
+            bounds = [start + offset for offset in _boundaries(text[start:end])]
+            a = bounds[max(bisect.bisect_right(bounds, a) - 1, 0)]
+            b = bounds[min(bisect.bisect_left(bounds, b), len(bounds) - 1)]
+            if a < b:
+                pieces.append((a, b, True))
+    joined = []
+    for start, end, string in sorted(pieces):
+        if joined and start <= joined[-1][1] and string == joined[-1][2]:
+            joined[-1] = (joined[-1][0], max(end, joined[-1][1]), string)
+        else:
+            joined.append((start, end, string))
+    return edits(text, [(start, end, '[REDACTED]' if string else '"[REDACTED]"') for start, end, string in joined])
+
+def _spanning_ranges(text, known):
+    ranges, position = [], 0
+    while True:
+        begin = KEY_BEGIN.search(text, position)
+        end = begin and KEY_END.search(text, begin.end())
+        if not end:
+            break
+        ranges.append((begin.start(), end.end()))
+        position = end.end()
+    for secret in known:
+        position = text.find(secret)
+        while position >= 0:
+            ranges.append((position, position + len(secret)))
+            position = text.find(secret, position + len(secret))
+    return ranges
+
 def has_candidate(text):
     if len(text) < MIN_CANDIDATE_LENGTH and "\\" not in text:
         return False
@@ -64,8 +194,20 @@ def private_keys(text):
         position = end.end()
     return edits(text, changes)
 
+# A label after `set` or `encrypted` is itself the anchor of PATTERNS[1]: kept, that rule could take the rest of the
+# line (across a line end) with the anchor of the next secret. There PATTERNS[0] hides the label too, as in 1.0.6.
+_ANCHORED_LABEL = re.compile(r"(?i)(?:set|encrypted)\s+\Z")
+
+
 def _replacement(match):
     prefix = match.group(1) if match.re.groups else ''
+    if _VAULT_REFERENCE_VALUE.fullmatch(match[0][len(prefix):]):
+        return match[0]
+    if match.re is PATTERNS[0]:
+        if match["url_token"] and match[0][len(prefix):] == "<REDACTED>":
+            return match[0]
+        if _ANCHORED_LABEL.search(match.string, max(0, match.start() - 64), match.start()):
+            return '[REDACTED]'
     # Only the complete, value-free canonical PSK label survives. Trailing text,
     # quotes, ENC, malformed labels and literal backslash-newlines still get hidden.
     if (prefix.split()[-1:] == ['psksecret'] and
@@ -80,23 +222,24 @@ def redact(value, secrets=()):
     def visit(item, path, encoded=False):
         if type(item) is str and not has_candidate(item) and not any(secret in item for secret in known):
             return item
-        if isinstance(item, dict):
-            cleaned = {}
-            for key, part in item.items():
+        if isinstance(item, (dict, Pairs)):
+            cleaned = []
+            for key, part in (item if isinstance(item, Pairs) else item.items()):
                 clean_key = visit(key if isinstance(key, str) else str(key), path + ['$key']) if encoded else key
-                if encoded and (clean_key != key or any(pattern.search(dumps(str(key)) + ':') for pattern in PATTERNS[:2])):
-                    encoded[0] = True
                 field_path = path + [str(clean_key)]
-                if clean_key != key:
-                    cleaned[clean_key] = '[REDACTED]'
+                # In an embedded document a key that redaction changed, or one that a text rule would continue past
+                # its colon (`"set password ":`), hides its own value; the rest of the document stays.
+                if clean_key != key or (encoded and any(pattern.search(dumps(str(key)) + ':') for pattern in PATTERNS[:2])):
+                    cleaned.append((clean_key, '[REDACTED]'))
                     paths.append(field_path)
                     continue
-                if str(key).lower().replace("-", "_") in SECRET_FIELDS and part is not None:
-                    cleaned[key] = "[REDACTED]"
+                if (str(key).lower().replace("-", "_") in SECRET_FIELDS and part is not None
+                        and not (isinstance(part, str) and VAULT_REFERENCE.fullmatch(part))):
+                    cleaned.append((key, "[REDACTED]"))
                     paths.append(field_path)
                 else:
-                    cleaned[key] = visit(part, field_path, encoded)
-            return cleaned
+                    cleaned.append((key, visit(part, field_path, encoded)))
+            return Pairs(cleaned) if isinstance(item, Pairs) else distinct_dict(cleaned)
         if isinstance(item, list):
             return [visit(part, path + [str(index)], encoded) if encoded or isinstance(part, (dict, list, str)) else part for index, part in enumerate(item)]
         if encoded and not isinstance(item, (dict, list, str)) and any(secret in dumps(item) for secret in known):
@@ -108,23 +251,34 @@ def redact(value, secrets=()):
                 return '[REDACTED]'
             output = item
             if json_envelope(item):
+                duplicate = False
                 try:
                     decoded = loads(item, object_pairs_hook=unique_keys)
                 except DuplicateKey:
-                    # The decoded object would not show every value of the string: withhold the whole document.
-                    paths.append(path)
-                    return dumps('[REDACTED]')
+                    if type(item) is not str:
+                        # A string with tracked ranges (the Helper's verification) has no pair decoder that keeps
+                        # them: withhold that document.
+                        paths.append(path)
+                        return dumps('[REDACTED]')
+                    # Every pair of the document, also each value of a repeated key, in document order.
+                    decoded, duplicate = json.loads(item, object_pairs_hook=Pairs), True
                 except (ValueError, RecursionError):
                     decoded = None
                 if isinstance(decoded, (dict, list)):
-                    document = [False]
-                    cleaned = visit(decoded, path + ["$json"], document)
-                    output = (dumps(cleaned, separators=(",", ":"), ensure_ascii=False)
-                              if cleaned != decoded else item)
-                    # Legacy text rules can consume sibling values after a key or
-                    # cross JSON punctuation. Withhold that complete document safely.
-                    if document[0] or private_keys(output) != output or any(secret in output for secret in known):
-                        output = dumps('[REDACTED]')
+                    cleaned = visit(decoded, path + ["$json"], True)
+                    if cleaned == decoded:
+                        output = item
+                    elif duplicate:
+                        output = _encode(cleaned)
+                    else:
+                        output = dumps(cleaned, separators=(",", ":"), ensure_ascii=False)
+                    # A private key or a known secret can run across several JSON tokens.
+                    spanning = _spanning_ranges(output, known)
+                    if spanning:
+                        output = _mask_spanning(output, spanning)
+                        if private_keys(output) != output or any(secret in output for secret in known):
+                            # The secret lies in the punctuation between tokens: no value can be masked alone.
+                            output = dumps('[REDACTED]')
                     if output != item:
                         paths.append(path)
                     return output

@@ -145,12 +145,12 @@ FortiOS diagnostics use the pinned SSH target and a measured live identity witho
 
 A FortiADC target accepts `ping`, `traceroute`, `nslookup`, `http_probe`, `health_check_verify`, the log recipes `system_event_logs`, `waf_attack_logs`, `health_check_event_logs`, `admin_event_logs`, `configuration_event_logs`, `slb_http_traffic_logs` and `slb_layer4_traffic_logs`, the state lists `session_list` and `persistence_list`, `disk_usage`, `ntp_status`, `admin_sessions` and `packet_capture`. Each needs `system_status` enabled and the recipe and its operands enrolled in the inventory. On FortiADC-KVM 7.6.7 build 0676, native SSH captures cover source-selected ping and traceroute and administrator SSH terminal reads, including the read-only refusal for the terminal list. Another FortiADC build runs with `firmware_support.status: "untested"`. An unreadable identity or another product stops the read before the recipe command; the error text depends on the recipe, for example `bounded FortiADC diagnostic failed; the session was closed`. It takes no `vdom`, no `source_port` and no `protocol`, and `interface` must be empty outside `ping`, `traceroute` and `packet_capture`.
 
-- **Logs.** The event recipes take an empty `address`. `waf_attack_logs` may, and the two traffic recipes must, name in `address` a virtual server enrolled in `diagnostic_virtual_servers`; these three also take `source_address`, one canonical IPv4 address listed in `addresses`. Pass `start_line=0` for the first page and `next_start_line` of the answer for the next; a page with more data answers `ok: true`, `complete: false`, `truncated: true` and `state: "more_pages"`. `count` is 1–20 records per page, `timeout` 1–20 seconds, `max_bytes` up to 16384. `since` and `until` are inclusive device-local `YYYY-MM-DD HH:MM:SS` bounds applied within the current page only. `admin_event_logs` also returns parsed `records`.
+- **Logs.** The event recipes take an empty `address`. `waf_attack_logs` may, and the two traffic recipes must, name in `address` a virtual server enrolled in `diagnostic_virtual_servers`; these three also take `source_address`, one canonical IPv4 address listed in `addresses`. Pass `start_line=0` for the first page and `next_start_line` of the answer for the next; a page with more data answers `ok: true`, `complete: false`, `truncated: true` and `state: "more_pages"`. `count` is 1–20 records per page, `timeout` 1–20 seconds, `max_bytes` up to 16384. `since` and `until` are inclusive device-local `YYYY-MM-DD HH:MM:SS` bounds applied within the current page only. `admin_event_logs` also returns parsed `records`. Device log records retain their fields, with HTTP cookie, authorization and secret URL query values masked before hashing.
 - **Session and persistence lists.** `session_list` and `persistence_list` take as `address` the name of a virtual server enrolled in `diagnostic_virtual_servers` and optionally `source_address`, one client IPv4 address listed in `addresses` or a canonical prefix from /16 to /32 equal to or inside a `lookup_prefixes` entry; prefixes through /30 select their usable hosts. The Helper refuses to replace a filter that is already set, sets the virtual server (and client) filter, reads it back, lists the table, then clears the filter and verifies that the filter read back equals the state before the call (`cleanup: "verified"`). `count` is 1–50 rows, `timeout` 1–10 seconds. A complete answer carries `records`, one object per returned row with the parsed columns (`client_ip`, `client_port`, `virtual_server_ip`, `virtual_server_port`, `local_ip`, `local_port`, `real_server_ip`, `real_server_port`, `protocol`, `service`, `expire`, `virtual_server`, `real_server`, and for sessions also `state`, `in_bytes` and `out_bytes`). `filter_mismatch: true` means the device listed a row outside the read-back filter; then `records` is empty and the answer is incomplete. `header_only: true` is an empty table. The scope is the current table of that virtual server only. Neither recipe exposes a real-server filter.
 - **Ping and traceroute source.** Enroll the IPv4 destination in `addresses` and the optional `interface` in `interfaces`. Ping uses that interface's primary IPv4 address as its source and verifies restoration of the SSH session's source option. Traceroute binds the outgoing device with `-i` and returns any available partial trace as `deadline_reached: true`, `complete: false` on interrupt. An explicit `source_address` must be enrolled in `addresses` and must match the configured primary IPv4 address of the named interface when both are supplied. Leave `interface` empty and omit `source_address` for automatic source selection.
 - **Administrator sessions.** `admin_sessions` takes empty `address` and `interface`, `count` 3, 1–10 seconds and up to 16384 output bytes. `admin_sessions.records` contains the username, PID and terminal (`pts/N` or `notty` for non-interactive SSH) of each visible authenticated SSH session. A unique running terminal for the Helper login has `self: true` and sets `admin_sessions.self_identified` to `true`. `admin_sessions.preauth_count` counts unauthenticated SSH processes. The read requires a system administrator account. A profile without `diagnose` receives `state: "permission_denied"` and `reason: "diagnose_not_permitted"`. Other process arguments are discarded. Web and API logins are outside this source.
 - **IPv6 neighbors.** Enroll `ipv6_neighbors` for the fixed `ssh_read` or call `switch_read` with `table="neighbor_l3"` and `address_family="ipv6"` for normalized addresses, MACs, age in minutes and interfaces. A complete header with no records means an empty cache. [FortiADC measurements and account scope](vendor-cli-references/fortinet-fortiadc.md#operational-reads-in-1016)
-- **Disk and NTP.** `disk_usage` and `ntp_status` take an empty `address` and `interface`, `count` 3 and no other filter. `disk_usage` runs `diagnose hardware get sysinfo df` and `get log setting local` and adds `disk` (filesystems with device-rounded sizes, `log_storage` for `/var/log`, and the configured log rotation `status`, `rotation-size` and `disk-full`; no rotation is performed). `ntp_status` runs `show full-configuration system time ntp` and `diagnose system ntp` and adds `ntp` (`ntpsync_configured`, `configured_servers`, `syncinterval_minutes`, `system_time`, `sync_status` `synchronized`, `unsynchronized` or `unknown`, `last_updated`); its `timeout` defaults to 60 seconds (1–60) because the clock status can take longer than ten seconds. `offset_ms` stays null because no offset grammar was verified, and incomplete runtime output gives `sync_status: "unknown"`. NTP authentication key lines are redacted before parsing. Live measurement covered a disabled NTP configuration; synchronized output and authenticated configuration are covered by automated tests only. `max_bytes` is up to 16384; a clipped answer is `incomplete` and has no `disk` or `ntp`.
+- **Disk and NTP.** `disk_usage` and `ntp_status` take an empty `address` and `interface`, `count` 3 and no other filter. `disk_usage` runs `diagnose hardware get sysinfo df` and `get log setting local` and adds `disk` (filesystems with device-rounded sizes, `log_storage` for `/var/log`, and the configured log rotation `status`, `rotation-size` and `disk-full`; no rotation is performed). `ntp_status` runs `show full-configuration system time ntp` and `diagnose system ntp` and adds `ntp` (`ntpsync_configured`, `configured_servers`, `syncinterval_minutes`, `system_time`, `sync_status` `synchronized`, `unsynchronized` or `unknown`, `last_updated`); its `timeout` defaults to 60 seconds (1–60) because the clock status can take longer than ten seconds. `offset_ms` stays null because no offset grammar was verified, and incomplete runtime output gives `sync_status: "unknown"`. NTP authentication key values are masked before parsing. Server addresses, key identifiers and the `ENC` marker remain visible. Live measurement covered a disabled NTP configuration; synchronized output and authenticated configuration are covered by automated tests only. `max_bytes` is up to 16384; a clipped answer is `incomplete` and has no `disk` or `ntp`.
 - **Packet capture.** `packet_capture` captures packet headers (verbose 4, no payload) on one interface enrolled in `interfaces`: `address` is one IPv4 host listed in `addresses` (client, virtual server or backend), `source_address` an optional second listed host and `destination_port` an optional TCP or UDP port. `count` is 1–50 packets and `timeout` 1–30 seconds; the capture ends at the count or the deadline and leaves no device state. A complete answer has `records` per packet and `packets_returned`; an empty capture shows neither that the traffic passes nor that it is blocked. A profile without diagnose commands answers `error_code: "permission_denied"`, `reason: "diagnose_not_permitted"`.
 
 `ping`, `traceroute`, `nslookup`, `http_probe` and `health_check_verify` take no TCP/UDP tuple, no `since` and no `until`.
@@ -170,7 +170,7 @@ Measured on a FortiGate-60F 7.6.8 build 3744 in multi-VDOM mode on 2026-11-14 (w
 - **Interfaces.** In multi-VDOM `switch_read` `ip_interface`, `interface` and `lldp_neighbor` assign every row to its VDOM from `show system interface` read in the same VDOM context (the command of the `interface_vlan_ids` query, which must be enabled; only interface names and `set vdom` values are used, the text is never returned; its projection is cited as an `interface_vlan_ids` source). Only rows of the session VDOM are returned, `other_vdom_records` counts the rows of other VDOMs that were left out. Without `interface_vlan_ids`, or when an interface has no single `set vdom`, the table is `unparsed` with `error_code: vdom_membership_unverified`, no records and the warning `interface_vlan_ids_join_not_enabled` where it applies. The `vlan` table and `ssh_read` `interface_vlan_ids` take the owner from the `set vdom` of each VLAN entry before the projection drops it: only VLAN interfaces of the session VDOM are projected (`data_scope: vdom`, `other_vdom_records` counts the others); a VLAN entry without a single `set vdom` refuses the read with `vdom_membership_unverified`.
 - **Triage.** `triage_routing`, `triage_vpn` and `triage_health` stop after `system_status` with `error_code: vdom_scope_required` or `vdom_not_found` (`verdict: incomplete`, `vdom_mode`, `current_vdom`) when the session VDOM is not enrolled. Otherwise every later read runs in the verified VDOM context, and a read that does not carry that VDOM is missing with `reason: vdom_unverified`, so `no_fault_in_checked_data` is given only for data of the verified VDOM. The results carry `vdom_mode` and `vdom`; `triage_routing` and `triage_vpn` also `current_vdom`. In multi-VDOM `F-VPN-NOT-FOUND` names the VDOM (`... in VDOM <vdom>`), because the tunnel summary lists only the tunnels of the current VDOM. In multi-VDOM `triage_health` keeps the scope of every part: `data_scopes` maps each checked read to `device` or `vdom`, `chain.sessions.data_scope` is `device` (the session counters of the whole device), and each finding carries the `data_scope` of its data. The physical ports (`get system interface physical` lists every VDOM's ports) are assigned from `show system interface` read in the same VDOM context (`interface_vlan_ids` must be enabled); only the ports of the session VDOM are `chain.links.physical`, `chain.links.other_vdom_ports` counts the others, and without an assignment for every port the step is missing with `reason: vdom_membership_unverified` (verdict `incomplete`). FortiOS refuses the global system state commands inside a VDOM context (`-61`, measured on the 60F 7.6.8), so in multi-VDOM `triage_health` reads `performance`, `conserve_state`, `ha_status`, `ha_checksum`, `ntp_status` and `autoupdate_versions` each in its own SSH session inside `config global` (verified by an accepted `config global` and the `<host> (global) #`/`$` prompt, as FortiOS prints no marker there) and reports them with `data_scope: device`; an account that may not enter `config global` gets these steps missing with `reason: permission_denied` (another prompt: `vdom_unverified`), never data from another context, and the verdict is `incomplete`.
 - **Sessions.** The `fortios_diagnostics` `sessions` recipe on a multi-VDOM device (selector `vdom` = the session VDOM, as before) enters `config vdom` / `edit <vdom>`, checks the interface owner and sets the filter there, adds `diagnose sys session filter vd <index>` and refuses the result (`ScopeRefused`, filter restored) when any listed session block does not carry `vd=<index>`. A profile without diagnose gets `PermissionRefused` (`the account profile has no diagnose commands in this VDOM ...`) before any filter is set.
-- **Still refused / not qualified.** `triage_flow` and `config_read` with `redaction="minimal"` keep refusing multi-VDOM (`config_platform_not_supported`): a VDOM-scoped account could not log in through an interface of another VDOM in the measurement (`name_invalid`, and three failures locked the source address out for 60 s for every account), so a VDOM-scoped login is not qualified for them; the context read is measured for a global `super_admin` and `super_admin_readonly` only, the per-VDOM administrator's login context as described above. Reading a VDOM other than the login VDOM, `config global` catalogue reads (other than these `triage_health` steps) and the other diagnostic recipes in multi-VDOM are not part of this scope. Separately, full `config_read` reads the global/VDOM structure as visible to the account, with `config_scope: device-account-visible` and `vdom-coverage-not-verified`; it selects no VDOM context and does not assign the capture to a single VDOM.
+- **Still refused / not qualified.** `triage_flow` keeps refusing multi-VDOM (`config_platform_not_supported`; `config_read` with `redaction="minimal"` is the full read since 1.0.18): a VDOM-scoped account could not log in through an interface of another VDOM in the measurement (`name_invalid`, and three failures locked the source address out for 60 s for every account), so a VDOM-scoped login is not qualified for them; the context read is measured for a global `super_admin` and `super_admin_readonly` only, the per-VDOM administrator's login context as described above. Reading a VDOM other than the login VDOM, `config global` catalogue reads (other than these `triage_health` steps) and the other diagnostic recipes in multi-VDOM are not part of this scope. Separately, full `config_read` reads the global/VDOM structure as visible to the account, with `config_scope: device-account-visible` and `vdom-coverage-not-verified`; it selects no VDOM context and does not assign the capture to a single VDOM.
 
 ## Catalogue pages
 
@@ -218,7 +218,7 @@ Check `isError` and `error_code`; do not parse `-32603`. The codes are new, the 
 
 `ssh_read` applies the Helper engine, proxy and worker redaction rules to the whole output before storing, hashing and splitting it. This canonical redaction includes all known target, session and transport secrets, passed through the private proxy-to-engine handoff before hashing or paging. A secret split across page boundaries is therefore already hidden in the complete output. The proxy and worker retain their response redaction as a second layer. `content_sha256` is the SHA-256 of that complete redacted text in UTF-8; `total_bytes`, `offset`, `next_offset` and `returned_bytes` count bytes of the same text. Concatenating the successful pages' `untrusted_device_output` as UTF-8 produces exactly that length and hash. Take `next_offset` from the previous page.
 
-- Response redaction retains the credential keywords: `set password` and `set passwd` values become `[REDACTED]`. Canonical, value-free numbered markers such as `set psksecret <REDACTED:credential#1>` and `set community <REDACTED:credential#1>` survive; a marker with trailing credential text does not. `set community` and SNMP `set name` hide the entire value through the end of the line, including unquoted words after a marker. SNMP community strings, including FortiOS/FortiADC `set name` in SNMP community blocks and EXOS community commands, are hidden. SNMP context is recorded on the original text (LF, CRLF or CR), including blocks after unmatched outer `config`/`end` lines; the original credential ranges are carried through the helper → proxy → worker chain before masking, so legacy quote or cross-line matches cannot reveal a credential hidden by 1.0.6. A value-less `unset password` deliberately keeps the following line (`next`/`end`); it carries no credential. Terminal controls are removed between complete passes. A JSON output whose string values hold CLI account lines (`username … secret|password …`, `enable secret|password …`) keeps its structure and its other values: the credential values are hidden, together with every character of a key or a string value that the 1.0.8 rules hid. In `enable secret|password` and `username … secret|password` lines the hidden value is the one after the type: a number (`enable secret 9 …`), an algorithm name (Arista EOS `enable password sha512 …`, also `sha256`, `scrypt`, `pbkdf2`, `md5`, `sha1`), any word directly followed by a `$…` hash, after `level N` (`enable secret level 15 5 …`) and after IOS XE `algorithm-type …` (`enable algorithm-type scrypt secret …`); an `enable` line without a known type hides its first two tokens (an unknown type word and its value, or ASA `enable password <hash> encrypted`). This holds in plain text, after a prompt (`R1(config)#enable …`), inside JSON string values and in the Helper's standalone redaction; a type word that the 1.0.8 rules hid stays hidden, so a plain `enable secret sha512 <hash>` becomes `enable secret <REDACTED> <REDACTED>`. A bare wrapped `secret|password <algorithm> <hash>` line is hidden by the response chain (proxy rule). A JSON string that itself holds a JSON document keeps its structure the same way. The whole output is withheld (`redaction could not be verified; output withheld`) only where a legacy rule takes JSON punctuation, a neighbouring value, a number or a literal (for example `ENC` followed by a value at the end of a string), or where a hidden range would be lost inside a nested JSON document whose 1.0.8 result has a different shape.
+- Response redaction masks only the values of the [secret classes](../../../docs/security/secret-classes.md) and retains the credential keywords: `set password` and `set passwd` values become `[REDACTED]`, `password: x` becomes `password: [REDACTED]`. A BGP community, route target or extended community (`Community: 65000:100`, `Extcommunity: RT:65000:20`, route-map `set community 65000:100 additive`, the `community` of a JSON BGP path) is returned; `community` is a secret only in SNMP syntax (`snmp-server community`, `snmp community`, `rocommunity`, `SNMP community string is:`, `bad community name (…)`, a `community` key in an SNMP object). Sudoers `NOPASSWD:` and vault references such as `<vault-secret:NAME>` stay visible. A Proxmox `PVEAPIToken=` assignment keeps its token ID and masks its value, including without an authorization header. Canonical, value-free numbered markers such as `set psksecret <REDACTED:credential#1>` and `set community <REDACTED:credential#1>` survive; a marker with trailing credential text does not. In SNMP configuration, `set community` and SNMP `set name` hide the full value through the end of the line, including numeric and unquoted values. A route-map command such as `set community 65000:100 additive` keeps the BGP list and its options. SNMP community strings, including FortiOS/FortiADC `set name` in SNMP community blocks and EXOS community commands, are hidden. SNMP context is recorded on the original text (LF, CRLF or CR), including blocks after unmatched outer `config`/`end` lines; the original credential ranges are carried through the helper → proxy → worker chain before masking, so legacy quote or cross-line matches cannot reveal a credential hidden by 1.0.6. A value-less `unset password` deliberately keeps the following line (`next`/`end`); it carries no credential. Terminal controls are removed between complete passes. A JSON output whose string values hold CLI account lines (`username … secret|password …`, `enable secret|password …`) keeps its structure and its other values: the credential values are hidden, together with every secret-class value of a key or a string value that the 1.0.8 rules hid. In `enable secret|password` and `username … secret|password` lines the hidden value is the one after the type: a number (`enable secret 9 …`), an algorithm name (Arista EOS `enable password sha512 …`, also `sha256`, `scrypt`, `pbkdf2`, `md5`, `sha1`), any word directly followed by a `$…` hash, after `level N` (`enable secret level 15 5 …`) and after IOS XE `algorithm-type …` (`enable algorithm-type scrypt secret …`); an `enable` line without a known type hides its first two tokens (an unknown type word and its value, or ASA `enable password <hash> encrypted`). This holds in plain text, after a prompt (`R1(config)#enable …`), inside JSON string values and in the Helper's standalone redaction; a type word that the 1.0.8 rules hid stays hidden, so a plain `enable secret sha512 <hash>` becomes `enable secret <REDACTED> <REDACTED>`. A bare wrapped `secret|password <algorithm> <hash>` line is hidden by the response chain (proxy rule). A JSON string that itself holds a JSON document keeps its structure the same way. The historical credential floor applies to classified string values in JSON. A known secret that crosses JSON tokens masks the affected string parts and scalar values. Colliding keys receive distinct suffixes so every record remains present. The output is withheld (`redaction could not be verified; output withheld`) only when the redaction layers do not settle.
 - `content_sha256`, `total_bytes`, `offset`, `returned_bytes`, `next_offset` and `complete` are typed protocol metadata computed by the engine. The proxy and worker keep them unchanged in both `structuredContent` and the JSON text, even when a known secret equals a byte count or occurs in the hash. Fields of another type or shape remain subject to redaction. This metadata protection applies to both paged tools.
 - For both paged tools, the worker compares the final page text and all six metadata fields with the engine result in both representations. A changed page is withheld with `error_code: page_changed_by_redaction`, `restart_offset: 0` and `changed_fields` containing only field names. Restart with a different `max_bytes` if the text changed, for example where a page boundary cut a redaction marker.
 - A page of `ssh_read` that is not the last one ends after the last newline inside it, so `returned_bytes` can be smaller than `max_bytes` and a redaction marker on a line (`Passphrase = [REDACTED]`) is not cut. The cut keeps UTF-8 characters whole and `offset`, `next_offset` and `returned_bytes` count the bytes the client receives; `content_sha256` and `total_bytes` do not depend on `max_bytes`. Only a page without any newline, such as a very long single line, is cut at the byte limit and can be withheld as above. A page of `schema_read` that is not the last one ends after the last comma outside a JSON string before the first byte a later layer would change (at most 16 tries), so neither that page ends nor the next one starts inside a key, a value or a marker. A page that cannot be made stable that way is still withheld.
@@ -226,7 +226,7 @@ Check `isError` and `error_code`; do not parse `-32603`. The codes are new, the 
 
 `schema_read` redacts the report tree before serializing it as JSON, then stores, hashes and pages that complete document. Secret field values, including arrays or objects under a secret key, become a JSON string marker; a scalar that any redaction rule changes is hidden as a whole. With `view=show`, the textual `show` copy of an object whose attributes are redacted is rebuilt from the redacted attributes; a line that the rules still change becomes `[REDACTED]`. All known target, session and transport secrets are included. The engine then applies the proxy and worker response redaction to the document until it changes nothing more, as text, because that is how they judge a page: a value under a key that the proxy recognises by its name, such as `fortitoken` or `psksecret`, is the proxy marker `<REDACTED>`. The layers judge a document that fits in one page as JSON and would change such a value again, so that document is sent in more than one page. The worker checks the final page against the engine page. Concatenating successful pages yields valid JSON with the reported `total_bytes` and `content_sha256`, stable across `max_bytes`. If a later layer still changes a page, it is withheld with `page_changed_by_redaction`; the client must restart at offset 0.
 
-Account and AAA credential lines (for example `username NAME password VALUE`) are also found inside JSON string tokens, including JSON text nested in a string, where an escaped newline is not a line start. Only the credential value inside the token is replaced; the rest of the document keeps its bytes. The document is withheld as a whole only when a protected range does not lie inside one JSON string token (it touches a number, a literal or JSON punctuation) or when the nesting is too deep to check: `redaction could not be verified; output withheld`, for `schema_read` `schema_redaction_unverified`.
+Account and AAA credential lines (for example `username NAME password VALUE`) are also found inside JSON string tokens, including JSON text nested in a string, where an escaped newline is not a line start. Only the credential value inside the token is replaced; the rest of the document keeps its bytes. A range supplied by the historical redaction floor retains its parts inside JSON string tokens; the document is withheld as a whole when its redaction cannot be verified, for example when the nesting is too deep to check: `redaction could not be verified; output withheld`, for `schema_read` `schema_redaction_unverified`. In the worker an embedded document with a repeated key, a key that holds a secret, or a private key or known secret written across string tokens is not withheld either: each value is redacted, and a spanning private key or known secret masks overlapping string content and replaces overlapping non-string scalar tokens with a redaction marker.
 
 ## Reading the whole FortiOS configuration (config_read)
 
@@ -265,16 +265,16 @@ qualifiers such as `point-to-point`, `multipoint` or `type tunnel` out of the
 selector. The matching line still displays its qualifier. A matching NX-OS VLAN range or list
 is returned as one stanza. The Helper selects visible stanzas from a redacted
 running capture and returns `section_matches` with the original capture's
-redaction counts. An indented `<UNVERIFIED:…>` marker identifies withheld content
-inside a selected stanza. A top-level marker closes the stanza. Zero matches means
-the requested stanza was not visible.
+redaction counts. Every line of a selected stanza is returned; only secret values inside
+it are `<REDACTED>`. The next top-level line closes the stanza. Zero matches means
+the requested stanza was not in the capture.
 Snapshot pages repeat the same selector and options. Whole captures remain
 the input for configuration comparison and baseline approval.
 
 On NX-OS, a named Ethernet interface such as `section="interface Ethernet1/3"`
 also accepts `include_defaults=true`. The Helper then reads only that interface
 with `show running-config interface Ethernet1/3 all` and displays the allowed
-lines the device printed, including defaults. The capture has no end marker
+lines the device printed, including defaults, with secret values masked. The capture has no end marker
 or verified line count, so projected NX-OS reads report `capture_complete: false`.
 IOS and IOS XE section reads report only the values in `show running-config`.
 Replay of captured virtual running configurations covers structured section selection.
@@ -287,16 +287,20 @@ Set `helper.read_inventory.config_access` to `["read"]` for capture or
 With the pinned SSH target, call
 `config_read(target, platform="ruckus_unleashed", section="all", include_all=true, redaction="full")`.
 Keep `include_defaults` at its default `false`. The Helper runs `show config`
-through the Unleashed PTY and stores the redacted allowlist. `capture_complete`
-describes the allowlisted capture, while `configuration_complete` is false.
+through the Unleashed PTY and stores all sections the account can read, with only
+secret values masked. `capture_complete` describes the CLI capture. Account
+visibility is unverified, so `configuration_complete` is false.
 A missing required block returns `incomplete_output` with no snapshot ID.
 
 Use `snapshot_id`, `next_offset` and the original capture parameters for pages.
 `limit` is 1–48,000 bytes. Optional literal filters use the same `contains`,
 `context`, `content_sha256` and `filter_sha256` parameters as other full captures.
 Call `config_diff(target, platform="ruckus_unleashed", base_snapshot=<id>, other_snapshot=<id>)`
-with two IDs from the same target and firmware identity. Optional `offset` and
-`limit` page the line diff. `identical` reports equality of visible redacted text
+with two IDs from the same target, firmware identity and redaction version.
+New captures use `ruckus_unleashed-full-2` and `redaction_version: 2`.
+Existing version 1 records remain readable under their original profile. To
+resolve `redaction_version_changed`, take two fresh captures before comparing.
+Optional `offset` and `limit` page the line diff. `identical` reports equality of visible redacted text
 and `hidden_lines_compared` is false. These IDs are held in memory for ordinary
 snapshot comparison.
 
@@ -307,24 +311,28 @@ snapshot comparison.
 | One section, short | `section="system interface"` or another [allowlisted FortiOS section](../../../docs/helper-configuration.md#optional-configuration-captures) | `show <section>` |
 | Configured switch-port VLANs | `section="switch-controller managed-switch", redaction="full"` | `show switch-controller managed-switch` |
 | SSID VLAN and forwarding configuration | `section="wireless-controller vap", redaction="full"` | `show wireless-controller vap` |
-| Whole configuration, short | `section="all", include_all=true` | `show` |
-| Whole configuration, full view | `section="all", include_all=true, redaction="full"` | `show` |
-| Full view with default values | `redaction="full", include_defaults=true` with a section or the whole-configuration arguments | `show full-configuration [<section>]` |
+| Whole configuration | `section="all", include_all=true` | `show` |
+| With default values | `include_defaults=true` with a section or the whole-configuration arguments | `show full-configuration [<section>]` |
 
-`include_defaults` is accepted only with `redaction="full"`; otherwise the call is
-refused with `config_platform_not_supported: full redaction mode required`. Any
-other `section`/`include_all` combination is refused before a device command.
-The default `redaction="minimal"` keeps its earlier behavior and requires a
-verified single-VDOM device (`Virtual domain configuration: disable`); it returns
-none of the scope fields described below. The full view keeps mapped safe values and states how much was visible. On a
+`redaction="full"` is the default; `redaction="minimal"` is accepted as an alias of
+`full` (the reply reports `redaction: "full"`). Any other `section`/`include_all`
+combination is refused before a device command. The read returns the configuration
+as the device prints it and masks only the value of a secret (secret fields of the
+field policy, the SNMP community, ENC ciphertext with its `ENC` prefix kept, hashes,
+private keys, known secrets of the target and the secret-class values inside free
+text); names, addresses, policies, comments and fields the policy does not list are
+published. It states how much was visible. On a
 multi-VDOM device it reads the global/VDOM structure as visible to the account,
 with `config_scope: device-account-visible` and the visibility limitation
 `vdom-coverage-not-verified`. It selects no VDOM context and does not assign the
 capture to a single VDOM.
 
 The measured configuration builds are FortiOS 7.6.8 build 3744 and 8.0.2 build 0251.
-For another build, the response reports `firmware_support: untested` and the full
-redaction mode applies the closest supported field policy.
+For another build, the response reports `firmware_support: untested` and the read
+uses the closest supported field policy: its secret fields and secret names; a field
+it does not list is published. Every reply names `redaction_version` (2 since 1.0.18;
+a retained record of 1.0.17 pages as stored with version 1; a record of the former
+`minimal` profile reports `redaction: "minimal"` and the profile `fortios-minimal-4`).
 
 ### VLAN, switch-port and Wi-Fi relationships
 
@@ -396,18 +404,21 @@ a device-rewritten header such as `Current configuration : N bytes` does not shi
 (since 1.0.10 FortiOS `config_diff` uses the same line diff, limits and refusal code with its
 own response fields; in its full profile the `<REDACTED:credential#N>` numbers are left out when
 matching lines, so an added or removed hidden line is one line and a changed hidden value is not
-shown, which only the minimal profile reports in `secrets_changed`; FortiADC stays positional); more than 3000 changed lines (also a pure insertion or
+shown, and `secrets_changed` stays empty; records of different redaction versions are refused with
+`error_code: redaction_version_changed`, take a fresh pair of captures); more than 3000 changed lines (also a pure insertion or
 deletion) or a comparison over the configuration memory budget are refused with
-`error_code: config_diff_limit_exceeded`; it reads no device. These responses add `hidden_lines_compared: false`: every line that the
-redaction profile does not show is the same constant `<UNVERIFIED:…>` marker in both
-captures, so `identical=true` means only that the visible redacted text is equal, and a
-change confined to hidden lines (credentials, AAA, SNMP, ACLs and other unlisted lines)
-is not visible. An added, removed or moved hidden line shows up only as a `-`/`+`
-`<UNVERIFIED:…>` marker line, never its content; the content counts (`unverified_count`,
+`error_code: config_diff_limit_exceeded`; it reads no device. These responses add `hidden_lines_compared: false`. On ExtremeXOS,
+Cisco IOS, IOS XE, NX-OS and Arista EOS (redaction version 2) there are no hidden lines: every line
+is returned and compared, and only the values of the secret classes are the constant `<REDACTED>` in
+both captures. So `identical=true` means only that the redacted text is equal, and a change confined to a
+secret value is not visible; an added, removed or moved line shows as the line with its secret value
+masked. The content counts (`unverified_count`,
 `credential_redactions` and related fields, reported per capture in `base_capture` and
 `other_capture`) do not make a pair incomparable. On Cisco IOS and IOS XE the visible `Current configuration :
-N bytes` line can still change when only hidden lines changed, as it already does in
-`config_read`. No hashes of hidden lines are kept. `secrets_changed` stays empty for
+N bytes` line can still change when only secret values changed, as it already does in
+`config_read`. A saved snapshot, backup or baseline of the earlier Cisco or Arista allowlist profile
+(redaction version 1) is refused with `config_snapshot_redaction_changed`; an ExtremeXOS one has another
+redaction profile and is not compared with new captures; take fresh captures. No hashes of hidden lines are kept. `secrets_changed` stays empty for
 these platforms. Captures that differ in section, firmware (EOS includes the image
 build), redaction profile, `include_defaults` or `config_scope` are refused with the
 unchanged text `configuration snapshot section, firmware or profile mismatch` and
@@ -519,16 +530,17 @@ with the response fields
 
 A refusal returns `isError` and publishes no snapshot or partial text. The category
 names what failed: `config access is not enabled for this target`,
-`firmware-not-supported`, `read-refused` (minimal read refused),
-`device-refused` (full capture refused by the device), `identity-unverifiable`,
+`firmware-not-supported`, `device-refused` (capture refused by the device),
+`identity-unverifiable`,
 `capture-limit-exceeded` (byte/record limits, never silently truncated),
 `redaction-unverifiable` (consumer or grammar failure), `transport-failed`, and
 `configuration memory budget exhausted` (per-target `memory_bytes` or the shared
-process budget). For `config_read`, `capture-limit-exceeded`, `read-refused`,
-`device-refused` during full capture and `redaction-unverifiable` return JSON-RPC
+process budget). For `config_read`, `capture-limit-exceeded`, `device-refused`
+during capture and `redaction-unverifiable` without a line location return JSON-RPC
 `-32602` with fixed `data.category`, `data.reason` and operator `data.guidance`;
-private device output and exception text are withheld. Other failures retain their
-existing error handling. A memory refusal keeps that category in minimal and full reads,
+private device output and exception text are withheld. A failure that names the
+failing line (`redaction-unverifiable at line N in config <section>`) and other
+failures retain their existing error handling. A memory refusal keeps that category,
 including a nested auto-script, and does not appear as `redaction-unverifiable`.
 
 ## Triage budget and progress
@@ -578,6 +590,18 @@ The tool reserves the longest eligible prefix of its read plan, up to 30 reads p
 | `output_limit` | The response budget omitted details. |
 | `internal_error` | Helper could not complete the approved read or assembly. |
 <!-- overview-reasons -->
+
+## Unparsed CLI rows
+
+FortiOS, IOS, IOS XE, NX-OS, ExtremeXOS, Junos and Ruckus Unleashed health triage
+put rejected device rows in `coverage.<query>.unparsed_lines_text` (`list[str]`).
+Rows keep their device order and the same credential-value masking as the CLI
+response. A query appears in `coverage` when it contributes rejected text. The
+`missing` reasons, counts and verdict still describe the completeness of the reads.
+FortiOS rows require the same verified VDOM scope as the other health data.
+
+Cisco IOS and IOS XE `triage_routing` includes rejected IP SLA rows in
+`findings.ip_sla.unparsed_lines_text`.
 
 ## FortiOS health triage (`triage_health`)
 
@@ -706,6 +730,7 @@ Enroll these query names for the target before calling `ssh_read`.
 | `configuration_revisions` | On-device revision IDs and device-local timestamps. Verified with `super_admin` on FortiOS 7.6.8. The tested read-only profile returned `-61`. |
 | `log_pipeline_stats`, `fortianalyzer_delivery_stats`, `syslog_delivery_stats` | Aggregate daemon counters and any recognized send, failure, cache, drop or queue counters. Verified with `super_admin` on FortiOS 7.6.8. The tested read-only profile returned `-61`. Use a receiver-side check to establish end-to-end delivery. |
 | `fortiguard_service_expiries`, `forticare_contract_expiries` | FortiGuard service expiries in device-local time and the FortiCare Firmware & General Updates (`FMWR`) expiry date when reported. Both commands were accepted by the tested FortiOS 7.6.8 read-only profile. |
+| `extender_modem_status` | Modem fields for one enrolled FortiExtender, including subscriber identifiers and the USB WAN MAC. The compatibility field `fortiextender_modem.identifiers_redacted` is always `false`. A modem's `index` comes from its heading (0 when absent). Device fields named `index` or `device_fields` appear under `device_fields`. |
 | `switch_module_dom` | Temperature and lane-level transmit and receive power for an enrolled `managed_switch` and `port`. The tested FortiOS 7.6.8 read-only profile accepted the command. Populated optical measurements are covered by vendor-derived fixtures. |
 | `switch_poe_unit_temperature` | PoE unit temperature when a managed switch reports it. The tested FortiOS 7.6.8 read-only and `super_admin` profiles both reached the command and received device error `-7622`. Populated measurements are covered by a vendor-derived fixture. |
 | `wifi_access_points` | Controller WTP state. The returned WTP count is verified against the controller record headers. An explicit zero-WTP answer returns `status: empty`. Populated FortiAP replies have fixture coverage. |
@@ -725,6 +750,11 @@ and log daemon reads, multi-VDOM results are withheld until their ownership can
 be verified. For the ban list, an unrecognized cause makes coverage incomplete.
 The two BGP queries return `bgp_paths` when the complete capture fits in a single response page.
 The coverage object describes how much of the device response was decoded.
+For typed FortiOS monitoring projections, `coverage.unparsed_lines_text` holds
+rejected lines after credential values are masked. The count `unparsed_entries`
+also accounts for incomplete records and missing data, so it can differ from
+the number of lines. LLDP contributes only rows attributable to the verified
+VDOM in a multi-VDOM read. Station and managed-switch detail require verified scope.
 
 Both FortiGuard firmware reads require explicit query enrollment. Check the
 reported cache age and the number of records. A successful comparison requires
@@ -1401,8 +1431,8 @@ at rc 1/250, except EXOS rc 250 which is `ok` under its historical success rule.
 These 72 raw status differences are separate from the parsed-table exception.
 Raw `ssh_read` already removed this Junos artifact before classification; the
 product correction now also removes its standalone line and following blank
-erasure line before limiting logs, returning all 200 messages with
-`line_limit.truncated: false` instead of 198 and a false `log_line_limit` warning.
+erasure line. Both queries use `| last 200 | no-more`. Each of the two captures
+retains all 200 messages returned by the device.
 Table tests reproduce an IOS LLDP description containing `% Permission denied`
 and check real refusal shapes on every profile.
 
@@ -1768,23 +1798,11 @@ worker returns `worker_failed` and a deadline returns `timeout`, all with
 
 ## Log result window
 
-The Helper caps redacted log output at 200 device lines before caching and
-byte pagination. EXOS (`extreme_exos`) `log_messages` and `log_warnings` keep
-the leading, newest messages, cutting at a message boundary. IOS (`cisco_ios`),
-IOS XE (`cisco_xe`), NX-OS (`cisco_nxos`), EOS (`arista_eos`), Junos
-(`juniper_junos`) and ELS (`juniper_junos_els`) `log_messages` and
-`log_interactive_commands`, where available, keep the last 200 lines because
-the oldest messages come first. Some catalogue commands already limit the
-window on the device. A Helper truncation adds one explanatory line outside
-the 200 device lines. `ssh_read.line_limit` and the triage read's
-`log_line_limit` report `max_lines`, `total_lines`, `returned_lines` and
-`truncated`; byte continuation cannot recover older discarded lines.
-
-IOS/IOS XE `show logging` reads the in-memory log buffer. Its logging
-configuration summary is present only if it fits in the last 200 lines;
-callers must not rely on that header being returned with a long buffer.
-The catalogue description describes the device command; this result-window
-rule describes the Helper response.
+The Helper keeps every selected log line in device order and masks credential
+values before caching and byte pagination. Some catalogue commands limit the
+window on the device. Query filters select the requested time range,
+interface, severity or count. The IOS and IOS XE `show logging` configuration
+summary is returned along with the in-memory log buffer.
 
 
 ### Wi-Fi diagnostic evidence (1.0.7)

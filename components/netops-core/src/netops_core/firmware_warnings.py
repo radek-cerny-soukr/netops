@@ -22,7 +22,7 @@ _VERSION = "(" + _VERSION_TOKEN + ")"
 _MODEL = r"([A-Za-z0-9][A-Za-z0-9_.()+:-]{0,95})"
 _VERSION_RECORDS = {
     "arista_eos": r"^Software image version:[ \t]+" + _VERSION + r"(?:[ \t]+\(engineering build\))?[ \t]*$",
-    "exos": (r"^[ \t]*Image[ \t]*:[ \t]*ExtremeXOS version[ \t]+"
+    "exos": (r"^[ \t]*Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version[ \t]+"
              r"([0-9]+(?:\.[0-9]+){3})(?:[ \t]+\1-(patch[0-9]+-[0-9]+))?[ \t]+by\b"),
     "juniper_junos": r"^Junos:[ \t]+" + _VERSION + r"[ \t]*$",
     "juniper_junos_els": r"^Junos:[ \t]+" + _VERSION + r"[ \t]*$",
@@ -45,12 +45,16 @@ _IDENTITY_COMMANDS = {
     "juniper_junos": {"show version", "show version | no-more"},
     "juniper_junos_els": {"show version", "show version | no-more"},
 }
+# Commands that name only the model: EXOS show version has no model line, show switch (read by every role) names it
+# in System Type. The model completes a version observation of the same result; it never makes a warning by itself.
+_MODEL_COMMANDS = {"exos": {"show switch"}}
 
 
 class _Observations:
     def __init__(self):
         self.lock = Lock()
         self.targets = {}
+        self.models = {}
 
     def record(self, target, result):
         with self.lock:
@@ -58,16 +62,29 @@ class _Observations:
             if previous is None or previous["status"] == tested.UNKNOWN or result["status"] == tested.UNTESTED:
                 self.targets[target] = result
 
+    def record_model(self, target, model):
+        with self.lock:
+            self.models[target] = model
+
+    def model(self, target):
+        with self.lock:
+            observed = self.targets.get(target)
+            return (observed or {}).get("model") or self.models.get(target)
+
+    def version(self, target):
+        with self.lock:
+            return (self.targets.get(target) or {}).get("device_version")
+
     def append(self, result):
         if not isinstance(result, dict):
             return result
         with self.lock:
-            warnings = [_warning(target, observed) for target, observed in self.targets.items()
-                        if observed["status"] != tested.TESTED]
+            warnings = [_warning(target, observed, self.models.get(target))
+                        for target, observed in self.targets.items() if observed["status"] != tested.TESTED]
         return {**result, "warnings": [*result.get("warnings", ()), *warnings]} if warnings else result
 
 
-def _warning(target, result):
+def _warning(target, result, model=None):
     status = result["status"]
     platform, version = result["platform"], result["device_version"]
     if status == tested.UNKNOWN:
@@ -76,7 +93,7 @@ def _warning(target, result):
         message = f"Untested firmware on {target} ({platform} {version}). See {DOCS}."
     return {
         "code": tested.WARNING_CODES[status], "target": target, "platform": platform,
-        "model": result["model"], "device_version": version, "verified_versions": result["tested_versions"],
+        "model": result["model"] or model, "device_version": version, "verified_versions": result["tested_versions"],
         "message": message, "docs": DOCS,
     }
 
@@ -137,6 +154,27 @@ def observe(target, platform, version=None, model=None):
             observations.record(target, result)
 
 
+def observed_model(target):
+    """The model observed for target in the current result scope (an identity or a model-only read), or None."""
+    observations = _OBSERVATIONS.get()
+    return observations.model(target) if observations is not None and target else None
+
+
+def observed_version(target):
+    """The firmware version observed for target in the current result scope (an identity read), or None."""
+    observations = _OBSERVATIONS.get()
+    return observations.version(target) if observations is not None and target else None
+
+
+def observe_tested(target, result):
+    """Record a result of tested.support() for a target whose tested list its function keeps itself.
+
+    Managed FortiSwitch units are no independent Core targets (VERIFIED_FIRMWARE); the Auditor compares
+    their builds with its own tested list and reports the result through the same warnings."""
+    if target and (observations := _OBSERVATIONS.get()) is not None and isinstance(result, dict):
+        observations.record(target, result)
+
+
 def _one(pattern, text):
     if pattern:
         values = set(re.findall(pattern, text, re.MULTILINE | re.IGNORECASE))
@@ -150,6 +188,14 @@ def observe_cli(target, profile, command, status, output):
     if _OBSERVATIONS.get() is None or not target or status == 255:
         return
     platform = _platform(profile)
+    if platform in _MODEL_COMMANDS and command in _MODEL_COMMANDS[platform]:
+        if status in (0, None):
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", "replace")
+            model = _one(_MODEL_RECORDS[platform], output.replace("\r", ""))
+            if model is not None:
+                _OBSERVATIONS.get().record_model(target, model)
+        return
     if platform not in tested.VERIFIED_FIRMWARE or command not in _IDENTITY_COMMANDS.get(platform, ()):
         return
     version = model = None

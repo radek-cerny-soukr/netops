@@ -29,10 +29,12 @@
 - [Architecture](architecture-1.0.md) covers role isolation, HTTPS trust, access tokens and audit.
 - [Device accounts and roles](account-model.md) lists the permissions required for each role.
 - [CIS Docker Benchmark mapping](security/cis-docker-benchmark.md) describes how the deployment maps to the benchmark.
+- [Secret classes](security/secret-classes.md) defines what NetOps hides: only the values of a closed list of secret classes, never network information.
+- [Redaction versions](security/redaction-versions.md) explains how snapshots, caches and plans name the redaction they were written with.
 
 ## Releases and verification
 
-- [Release notes](../release/notes-1.0.17.md) describe NetOps 1.0.17.
+- [Release notes](../release/notes-1.0.18.md) describe NetOps 1.0.18.
 - [Release verification](testing-1.0.md#release-verification-and-acceptance) explains what the signature covers.
 - [Qualification](testing-1.0.md) explains how to test from a checkout of the release commit.
 - [Changelog](../CHANGELOG.md) lists release changes.

@@ -1,0 +1,44 @@
+get system ha status
+HA Health Status: OK
+Model: FortiGate-80F
+Mode: HA A-P
+Group Name: ha-group01
+Group ID: 20
+Debug: 0
+Cluster Uptime: 1 days 2h:19m:55s
+Cluster state change time: 2026-12-04 16:40:42
+Primary selected using:
+    <2026/12/04 16:40:42> vcluster-1: SSS00SSS00000001 is selected as the primary because its override priority is larger than peer member SSS00SSS00000002.
+ses_pickup: enable, ses_pickup_delay=disable
+override: disable
+Configuration Status:
+    SSS00SSS00000001(updated 5 seconds ago): in-sync
+    SSS00SSS00000001 chksum dump: 2c 7a 44 93 c8 7e 72 6c 20 e7 32 b9 41 07 7d 57 
+    SSS00SSS00000002(updated 4 seconds ago): in-sync
+    SSS00SSS00000002 chksum dump: 2c 7a 44 93 c8 7e 72 6c 20 e7 32 b9 41 07 7d 57 
+System Usage stats:
+    SSS00SSS00000001(updated 5 seconds ago):
+        sessions=71, average-cpu-user/nice/system/idle=34%/0%/2%/63%, memory=64%
+    SSS00SSS00000002(updated 4 seconds ago):
+        sessions=3, average-cpu-user/nice/system/idle=12%/0%/6%/82%, memory=58%
+HBDEV stats:
+    SSS00SSS00000001(updated 5 seconds ago):
+        internal5: physical/1000auto, up, rx-bytes/packets/dropped/errors=379926705/1479949/0/0, tx=757496436/1669226/0/0
+        internal6: physical/1000auto, up, rx-bytes/packets/dropped/errors=213143819/471497/0/0, tx=214969118/470311/0/0
+    SSS00SSS00000002(updated 4 seconds ago):
+        internal5: physical/1000auto, up, rx-bytes/packets/dropped/errors=758591162/1671102/0/0, tx=381006433/1482410/0/0
+        internal6: physical/1000auto, up, rx-bytes/packets/dropped/errors=215107558/470615/0/0, tx=213480376/472237/0/0
+MONDEV stats:
+    SSS00SSS00000001(updated 5 seconds ago):
+        wan1: physical/1000auto, up, rx-bytes/packets/dropped/errors=668357616/2275396/0/0, tx=329664515/1726162/0/0
+    SSS00SSS00000002(updated 4 seconds ago):
+        wan1: physical/1000auto, up, rx-bytes/packets/dropped/errors=99986960/746944/0/0, tx=23015147/89643/0/0
+number of member: 2
+SSS00SSS00000001, SSS00SSS00000001, HA cluster index = 0
+SSS00SSS00000002, SSS00SSS00000002, HA cluster index = 1
+number of vcluster: 1
+vcluster 1: work 192.0.2.1
+Primary: SSS00SSS00000001, HA operating index = 0
+Secondary: SSS00SSS00000002, HA operating index = 1
+
+SSS00SSS00000001(Primary) $ 

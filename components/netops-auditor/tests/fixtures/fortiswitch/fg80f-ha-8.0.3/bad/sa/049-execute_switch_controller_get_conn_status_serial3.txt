@@ -1,0 +1,54 @@
+execute switch-controller get-conn-status S000SSSS00 000003
+
+Get managed-switch S000SSSS00000003 connection status:
+Admin Status: Authorized 
+Connection: Connected (capwap)
+Image Version: S224EP-v8.0.2-build107,261116 (GA)
+Serial-Number: S000SSSS00000003
+Remote Address: 198.51.100.2
+Join Time: Fri Dec  4 19:08:24 2026
+
+   interface   status   duplex    speed fortilink stacking       poe status
+       port1     down      N/A     0           no       no         Searching
+       port2       up     full  1000Mbps      yes       no         Searching
+       port3       up     full  1000Mbps       no       no  Delivering Power
+       port4     down      N/A     0           no       no         Searching
+       port5     down      N/A     0           no       no         Searching
+       port6     down      N/A     0           no       no         Searching
+       port7     down      N/A     0           no       no         Searching
+       port8     down      N/A     0           no       no         Searching
+       port9     down      N/A     0           no       no         Searching
+      port10     down      N/A     0           no       no         Searching
+      port11     down      N/A     0           no       no         Searching
+      port12     down      N/A     0           no       no         Searching
+      port13       up     full  1000Mbps       no      yes     Not Supported
+      port14       up     full  1000Mbps       no      yes     Not Supported
+      port15       up     full  1000Mbps       no       no     Not Supported
+      port16       up     full  1000Mbps       no       no     Not Supported
+      port17     down      N/A     0           no       no     Not Supported
+      port18     down      N/A     0           no       no     Not Supported
+      port19     down      N/A     0           no       no     Not Supported
+      port20     down      N/A     0           no       no     Not Supported
+      port21     down      N/A     0           no       no     Not Supported
+      port22     down      N/A     0           no       no     Not Supported
+      port23       up     full  1000Mbps      yes       no     Not Supported
+      port24     down      N/A     0           no       no     Not Supported
+      port25     down      N/A     0           no       no     Not Supported
+      port26     down      N/A     0           no       no     Not Supported
+      port27     down      N/A     0           no       no     Not Supported
+      port28     down      N/A     0           no       no     Not Supported
+
+
+Aggregate Interfaces:
+
+              Interface   Status   Duplex     Speed          Type
+     SS00SSS00000005(*)     down      N/A     0                FL
+     SS00SSS00000006(*)       up     full  1000Mbps            FL
+       _FlInK1_ICL0_(*)       up     full  2000Mbps           ICL
+
+
+ISL: Inter-Switch-Link trunk.
+FL: Fortilink Trunk connected to FGT.
+(*): System auto generated trunk
+
+SSS00SSS00000001(Primary) # 

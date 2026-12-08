@@ -58,3 +58,42 @@ def test_a_gap_in_either_configuration_cannot_establish_provenance(start):
 def test_zero_context_preserves_all_signed_lines():
     diff = (FIXTURES / "saved-diff-context-zero.txt").read_text()
     assert difference_lines(diff, "startup.cfg") == ("-" + KEY, "-" + BINDING, "+" + KEY, "+" + BINDING)
+
+
+# --- the counted comparison shared by Admin, Helper and Auditor (exos-opravy-r4 point 5) -------------------------------
+
+def test_the_counted_comparison_command_adds_the_filter():
+    from netops_core.exos_config import counted_comparison_command
+
+    assert counted_comparison_command("primary.cfg") == "show configuration difference primary context 256 | count"
+    assert counted_comparison_command("site-a") == "show configuration difference site-a context 256 | count"
+
+
+@pytest.mark.parametrize("answer,body", [
+    ("Total lines: 0\n", ""),
+    ("Total lines: 0", ""),
+    ("--- a\n+x\nTotal lines: 2\n", "--- a\n+x\n"),
+    ("--- a\r\n+x\r\nTotal lines: 2\r\n", "--- a\r\n+x\r\n"),
+])
+def test_a_counted_answer_gives_its_comparison(answer, body):
+    from netops_core.exos_config import counted_body
+
+    assert counted_body(answer) == body
+
+
+@pytest.mark.parametrize("answer", [
+    "",                                  # X440-G2 exec without the filter above about 8 KB
+    "\n",
+    "--- a\n+x\n",                       # the comparison without its count (no filter)
+    "--- a\nTotal lines: 2\n",           # a cut answer
+    "--- a\n+x\nTotal lines: 1\n",
+    "Total lines: 01\n",
+    "Total lines: -1\n",
+    "%% Invalid input detected at '^' marker.\n",
+])
+def test_an_answer_without_its_matching_count_is_never_no_difference(answer):
+    from netops_core.exos_config import IncompleteComparison, counted_body
+
+    with pytest.raises(IncompleteComparison):
+        counted_body(answer)
+    assert issubclass(IncompleteComparison, ValueError)

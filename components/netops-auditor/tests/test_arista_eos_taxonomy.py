@@ -82,9 +82,10 @@ def test_catalog_fixture(suffix, case):
 
 @pytest.mark.parametrize("suffix", sorted(INTENTS))
 def test_missing_intent_is_optional_even_for_a_positive_fixture(suffix):
+    # A rule the intent does not request reads nothing: not evaluated, never a pass.
     findings, status, _ = _evaluate(suffix, _fixture(RULES[suffix], "positive"), intent={})
     assert not findings
-    assert status == (engine.EVALUATED, "")
+    assert status == (engine.NOT_EVALUATED, "policy-not-configured")
 
 
 @pytest.mark.parametrize(("body", "result"), [
@@ -263,7 +264,13 @@ def test_real_capture_applies_eos_defaults_only_with_the_proven_account():
         hits = {(item.rule_id.removeprefix(PLATFORM + "."), item.object_key) for item in findings}
         if proof:
             assert hits == set(expected.items())
-            assert set(statuses.values()) == {(engine.EVALUATED, "")}
+            # The rules this intent does not request read nothing and are not evaluated.
+            declared = validate_intent(intent, PLATFORM)
+            unrequested = {rule.id for rule in RULES.values()
+                           if not (engine._AUDITOR[rule.check][0] or (lambda _intent: True))(declared)}
+            assert unrequested and all(statuses[rule] == (engine.NOT_EVALUATED, "policy-not-configured")
+                                       for rule in unrequested)
+            assert {statuses[rule] for rule in set(statuses) - unrequested} == {(engine.EVALUATED, "")}
         else:
             for suffix in ("ports.unused-up", "services.edge-discovery"):
                 assert statuses[RULES[suffix].id][0] == engine.NOT_EVALUATED

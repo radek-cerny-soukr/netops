@@ -6,7 +6,8 @@ A snapshot is UTF-8 text. It starts with MAGIC and holds one block per source:
     <standard output of the command, redacted>
 
 The SSH collector writes it and `run --platform linux` reads the same text from a file, so a
-collected and an imported snapshot are evaluated alike. Standard error is never kept: the
+collected and an imported snapshot are evaluated alike; `import-snapshot` stores canonical(), the
+bytes the collector stores for the same sources. Standard error is never kept: the
 collector stores only its class (STDERR_CLASSES). Secret values are replaced by REDACTED here,
 before any rule, digest or store sees them.
 """
@@ -206,6 +207,8 @@ _SNMP_PROTOCOLS = frozenset({"md5", "sha", "sha-1", "sha-224", "sha-256", "sha-3
                              "des", "aes", "aes128", "aes-128", "aes192", "aes256"})
 _RSYSLOG_SECRET = re.compile(r'(?i)\b(pwd|pass|password|passphrase|secret|token|apikey|api_key|key)(\s*=\s*)"[^"]*"')
 _RSYSLOG_DATABASE = re.compile(r"(?i)(:om(?:my|pg)sql:[^,\s]*,[^,\s]*,[^,\s]*,)([^;\s]*)")
+_APT_PROXY = re.compile(r'(?i)^Acquire::(?:http|https|ftp)::Proxy(?:::.*?)?[ \t]+"')
+_URL_USERINFO = re.compile(r'''(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s"']+@''')
 
 
 def _redact_snmpd(text):
@@ -293,9 +296,13 @@ def _redact_rsyslog(text):
                                  _RSYSLOG_SECRET.sub(lambda match: '%s%s"%s"' % (match[1], match[2], REDACTED), text))
 
 
-def _keep_apt_periodic(text):
-    # apt-config dump also prints proxy URLs that may embed credentials; only APT::Periodic is read.
-    return "\n".join(line for line in text.split("\n") if line.startswith("APT::Periodic::"))
+def mask_url_userinfo(text):
+    return _URL_USERINFO.sub(lambda match: match[1] + REDACTED + "@", text)
+
+
+def _keep_apt_periodic_and_proxy(text):
+    return "\n".join(mask_url_userinfo(line) for line in text.split("\n")
+                     if line.startswith("APT::Periodic::") or _APT_PROXY.match(line))
 
 
 _REDACTORS = {
@@ -303,7 +310,7 @@ _REDACTORS = {
     "passwd": _redact_account_field,
     "group": _redact_account_field,
     "rsyslog": _redact_rsyslog,
-    "apt-config": _keep_apt_periodic,
+    "apt-config": _keep_apt_periodic_and_proxy,
 }
 
 
@@ -326,40 +333,65 @@ def block(name, rc, stderr, text):
     return header(name, rc, stderr) + "\n" + body
 
 
+def compose(blocks):
+    """The snapshot text the collector stores: MAGIC and the source blocks (block()) in order."""
+    return MAGIC + "\n" + "".join(blocks)
+
+
+def canonical(text):
+    """A snapshot rewritten as the collector stores the same sources: redacted blocks in SOURCES order.
+
+    The body of a source is the text between its header and the next one, each line ending with a
+    newline. Like the collector, which turns each CRLF of a source's output into LF and keeps any other
+    carriage return, it does the same for the whole text. Raises ParseError for a text that parse() refuses.
+    """
+    parse(text)
+    text = text.replace("\r\n", "\n")
+    if text.endswith("\n"):
+        text = text[:-1]
+    bodies = {name: (rc, stderr, "".join(line + "\n" for line in body))
+              for name, rc, stderr, _, body in _sections(text)}
+    return compose(block(name, *bodies[name]) for name in SOURCES if name in bodies)
+
+
 def has_marker(text):
     return any(line.startswith(HEADER_PREFIX) or line == MAGIC for line in text.split("\n"))
 
 
-def parse(text):
+def _sections(text):
+    """(name, rc, stderr, header line number, raw body lines) of each source block, in file order.
+
+    The one place that splits a snapshot at its headers (parse() and canonical()). The body lines are
+    unchanged, a carriage return before the newline included. Raises ParseError for the structure."""
     if not isinstance(text, str):
         raise ParseError("a Linux snapshot is text")
     lines = text.split("\n")
-    if not lines or lines[0].rstrip("\r") != MAGIC:
+    if lines[0].rstrip("\r") != MAGIC:
         raise ParseError("the file does not start with %r" % MAGIC)
-    sources, current, body = {}, None, []
-
-    def close():
-        if current is not None:
-            name, rc, stderr, number = current
-            sources[name] = Source(name, rc, stderr, redact(name, "\n".join(body)), number)
-
+    found, current = [], None
+    names = set()
     for number, raw in enumerate(lines[1:], 2):
         line = raw.rstrip("\r")
         if line.startswith(HEADER_PREFIX):
             match = HEADER.fullmatch(line)
             if match is None or match[1] not in SOURCES or match[3] not in STDERR_CLASSES:
                 raise ParseError("line %d is not a known Linux source header" % number)
-            if match[1] in sources or current is not None and current[0] == match[1]:
+            if match[1] in names:
                 raise ParseError("line %d repeats source %s" % (number, match[1]))
-            close()
-            current, body = (match[1], int(match[2]), match[3], number), []
-            continue
-        if current is None:
-            if line.strip():
-                raise ParseError("line %d precedes the first source header" % number)
-            continue
-        body.append(line)
-    close()
+            names.add(match[1])
+            current = (match[1], int(match[2]), match[3], number, [])
+            found.append(current)
+        elif current is not None:
+            current[4].append(raw)
+        elif line.strip():
+            raise ParseError("line %d precedes the first source header" % number)
+    return found
+
+
+def parse(text):
+    sources = {}
+    for name, rc, stderr, number, body in _sections(text):
+        sources[name] = Source(name, rc, stderr, redact(name, "\n".join(line.rstrip("\r") for line in body)), number)
     for name in REQUIRED:
         item = sources.get(name)
         if item is None or item.state != CONTENT:

@@ -126,8 +126,9 @@ class GatewayFormats(unittest.TestCase):
         self.assertEqual(decoded['number'], '[REDACTED]')
         keyed = json.dumps({'set password CANARY-key': 'safe', 'neighbor': 'CANARY-neighbor'})
         hidden = gateway_redact(keyed)[0]
-        self.assertEqual(json.loads(hidden), '[REDACTED]')
-        self.assertNotIn('CANARY', hidden)
+        # 1.0.18: only the key that holds a secret loses it and its value; the neighbour stays.
+        self.assertEqual(json.loads(hidden), {'set password [REDACTED]': '[REDACTED]', 'neighbor': 'CANARY-neighbor'})
+        self.assertNotIn('CANARY-key', hidden)
         self.assertEqual(output, gateway_redact(output, ('735190246',))[0])
 
     def test_snmp_community_and_safe_fields_stay_visible(self):

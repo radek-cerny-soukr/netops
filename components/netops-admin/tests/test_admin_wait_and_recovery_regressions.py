@@ -280,7 +280,7 @@ def test_the_exos_precheck_refuses_unsaved_changes_behind_a_banner_naming_the_sw
     handle = device_access(Shell([BANNERS["names the switch"] + prompt]))
     handle.query = lambda command: "Image   : ExtremeXOS version 33.7.1.6 by release-manager\n"
     reasons = exec_exos.prechecks(handle, SimpleNamespace(firmware="33.7.1.6"), "", exec_exos.prompt_spec("sw-lab"))
-    assert reasons == (["the switch has unsaved configuration changes of someone else"] if dirty else [])
+    assert reasons == ([exec_exos.UNSAVED] if dirty else [])
 
 
 def test_a_session_still_sends_its_lines_after_a_banner_naming_the_switch():

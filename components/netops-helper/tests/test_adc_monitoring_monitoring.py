@@ -149,6 +149,42 @@ def test_engine_runs_only_fixed_reads_and_requires_enrollment(wire_monitor, reci
     assert not wire_monitor.commands
 
 
+def test_ntp_keeps_server_and_key_id_in_output_and_masks_the_key(wire_monitor):
+    config, runtime = m.COMMANDS['ntp_status']
+    peer = '2001:0db8:0000:0000:0000:0000:0000:0001'
+    secret = 'synthetic-ntp-value'
+    wire_monitor.answers[config] = f'''config system time ntp
+ set ntpsync enable
+ config ntp-server
+  edit 1
+   set server {peer} key 1
+   set key ENC {secret}
+  next
+ end
+end
+'''
+    wire_monitor.answers[runtime] = f'{RUNTIME.rstrip()}\nserver {peer} key 1\n'
+    auth = replace(_target('fortiadc', 'system_status'), read_inventory={'diagnostic_recipes': ('ntp_status',)})
+    result = engine.fortios_diagnostics(auth, 'ntp_status', '', '', 3, 10, 16000)
+    assert result['complete']
+    assert f'set server {peer} key 1' in result['untrusted_device_output']
+    assert 'set key ENC <REDACTED>' in result['untrusted_device_output']
+    assert peer in result['ntp']['configured_servers'][0]['servers']
+    assert f'server {peer} key 1' in result['ntp']['server_status_lines']
+    assert secret not in json.dumps(result)
+    assert m.safe_text(f' set key ENC "{secret}"\n') == ' set key ENC "<REDACTED>"\n'
+
+
+@pytest.mark.parametrize('label, value, masked', [
+    ('authentication key', 'synthetic-ntp-inline-key;part,2', '<REDACTED>'),
+    ('key', 'ENC "synthetic ntp key"', 'ENC "<REDACTED>"'),
+    ('secret', '"synthetic ntp secret"', '"<REDACTED>"'),
+])
+def test_ntp_masks_inline_credentials_and_preserves_surrounding_fields(label, value, masked):
+    prefix = f'server 192.0.2.1 key id: 7 {label}: '
+    assert m.safe_text(f'{prefix}{value} stratum: 2\n') == f'{prefix}{masked} stratum: 2\n'
+
+
 def test_engine_byte_limit_withholds_derived_measurement(wire_monitor):
     auth = replace(_target('fortiadc', 'system_status'), read_inventory={'diagnostic_recipes': ('disk_usage',)})
     result = engine.fortios_diagnostics(auth, 'disk_usage', '', '', 3, 10, 1000)

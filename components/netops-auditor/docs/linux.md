@@ -56,7 +56,7 @@ A refused read of `/etc/os-release` or `sshd -T` creates no audit. Any other ref
 | `unit-files`, `running` | `systemctl list-unit-files --type=service,timer --no-legend --no-pager`, `systemctl list-units --type=service --state=running --no-legend --no-pager --plain` | which services and timers exist and which services run |
 | `sysctl` | `/usr/sbin/sysctl -e net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv4.conf.all.accept_redirects net.ipv4.conf.default.accept_redirects net.ipv6.conf.all.accept_redirects net.ipv6.conf.default.accept_redirects net.ipv4.conf.all.send_redirects net.ipv4.conf.default.send_redirects net.ipv4.conf.all.accept_source_route net.ipv4.conf.default.accept_source_route net.ipv6.conf.all.accept_source_route net.ipv6.conf.default.accept_source_route net.ipv4.conf.all.rp_filter net.ipv4.conf.default.rp_filter` | a missing IPv6 key means IPv6 is disabled |
 | `rp-filter` | `/usr/sbin/sysctl -a -r '[./]rp_filter$'` | always collected for every interface; the rule uses it when `all` is 0 |
-| `apt-upgradable`, `apt-lists`, `apt-config` | `apt list --upgradable`, `stat -c %Y /var/lib/apt/lists`, `apt-config dump` | the package lists are never refreshed (no `apt update`); only `APT::Periodic::` lines of `apt-config` are kept |
+| `apt-upgradable`, `apt-lists`, `apt-config` | `apt list --upgradable`, `stat -c %Y /var/lib/apt/lists`, `apt-config dump` | the package lists are never refreshed (no `apt update`); only `APT::Periodic::` and `Acquire::http`, `Acquire::https` or `Acquire::ftp` `::Proxy` lines of `apt-config` are kept. A proxy keeps its address, with the URL userinfo masked through the last `@` before the path, also when a password contains `?`, `#` or `@`. The reference recipe below keeps the same lines and masks the userinfo the same way |
 | `reboot-required`, `clock` | `stat -c %n /var/run/reboot-required`, `date -u +%s` | |
 
 Every command runs in the C locale (`env LC_ALL=C` before the command; sudo keeps `LC_ALL`), because Debian and Ubuntu load the system locale into an SSH session and a host installed in another language would otherwise translate the output of `apt`, `stat` and `sudo`. Standard error is never stored; the snapshot keeps only its class (`none`, `command-missing`, `file-missing`, `denied`, `other`) and the exit status. Live SSH collection masks recognized secrets with `NETOPS_REDACTED` before hashing or storing the snapshot. Findings carry only counts, states, account names, ports and paths.
@@ -125,9 +125,11 @@ A listener entry is `tcp/<port>` or `udp/<port>`, optionally with `:<process>`.
 
 `auditor collect` reads a device whose inventory platform is `linux` over SSH with a pinned host key. `required_sections` names sources from the table above.
 
+A collection error that quotes a device field value masks `ENC` values, assignments such as `password=` or `token:` and URL userinfo, and keeps the rest of the value. In a field value the URL authority ends at the first `/`, `?` or `#` (RFC 3986), so `https://api.example.test?to=ops@example.org` stays readable and `https://T0KEN@api.example.test?to=ops@example.org` shows `https://NETOPS_REDACTED@api.example.test?to=ops@example.org`. A password with a raw `?` or `#` is masked through the last `@` when the text before it holds `:` and a value that is not a port. A value longer than 120 characters is cut after secret masking and shown as its first 120 characters followed by `… (N bytes)` with the size of the whole value, so an oversized device answer cannot flood the error.
+
 To collect a new audit through MCP, configure Auditor with `catalog: "linux"` and enroll the Linux device in a delegated profile. Supply the public `host_key`, its matching `host_key_fingerprint` and a dedicated audit account with the access described above. A token with `collect: true` can call `audit_collect` with the enrolled device alias. The collector runs the same fixed reads as the CLI, redacts the snapshot before recording the run in the profile store and returns its run ID, `evaluation_complete` and coverage. [Configure delegation](tools.md#delegated-ssh-collection)
 
-Offline `auditor import-snapshot` stores its input verbatim. `auditor run --platform linux` fingerprints those input bytes before parsing the snapshot. The reference recipe below has limited masking. Keep its output private on the source host and review and redact it before copying or importing. For source masking before storage, use `auditor collect`.
+Offline `auditor import-snapshot --platform linux` masks the sources with the same rules as `auditor collect` before it stores the snapshot, in the form that `collect` stores for the same sources. A snapshot that starts with `# netops-linux-snapshot 1` is imported this way also without `--platform`, and an invalid one is refused. `auditor run --platform linux` fingerprints the stored, masked bytes. The reference recipe below has limited masking of its own, and the import applies the collector rules to its output. Keep that output private until it is imported.
 
 <!-- linux-snapshot-recipe -->
 ```sh
@@ -161,7 +163,8 @@ while IFS='|' read -r name command; do
     rsyslog) out=$(printf '%s\n' "$out" | sed -E \
       -e 's/((pwd|pass|password|passphrase|secret|token|apikey|api_key|key)[[:space:]]*=[[:space:]]*)"[^"]*"/\1"NETOPS_REDACTED"/Ig' \
       -e 's/(:om(my|pg)sql:[^,[:space:]]*,[^,[:space:]]*,[^,[:space:]]*,)[^;[:space:]]*/\1NETOPS_REDACTED/Ig') ;;
-    apt-config) out=$(printf '%s\n' "$out" | grep '^APT::Periodic::') ;;
+    apt-config) out=$(printf '%s\n' "$out" | awk 'index($0, "APT::Periodic::") == 1 || tolower($0) ~ /^acquire::(http|https|ftp)::proxy(::.*)?[ \t]+"/' \
+      | sed -E 's#([A-Za-z][A-Za-z0-9+.-]*://)[^/[:space:]"'\'']+@#\1NETOPS_REDACTED@#g') ;;
   esac
   printf '### netops-linux %s rc=%s stderr=%s\n' "$name" "$rc" "$class"
   if [ -n "$out" ]; then printf '%s\n' "$out"; fi

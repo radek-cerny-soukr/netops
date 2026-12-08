@@ -1,0 +1,8 @@
+show full-configuration switch-controller igmp-snoop ing
+config switch-controller igmp-snooping
+    set aging-time 300
+    set flood-unknown-multicast disable
+    set query-interval 125
+end
+
+SSS00SSS00000001(Primary) # 

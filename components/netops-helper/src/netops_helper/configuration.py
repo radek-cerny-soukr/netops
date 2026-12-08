@@ -18,7 +18,10 @@ import re
 import secrets
 import shlex
 from netops_core import prompt, ssh as core_ssh
+from netops_core.secret_classes import (REDACTION_ALIASES, SECRET_CLASS_REDACTION_VERSION, _AUTHORIZATION_SCHEMES,
+                                       mask_url_userinfo)
 from .config_limits import ConfigurationLimits, BASELINE_FILE_BYTES
+from .ruckus_profile import LEGACY_PROFILE as LEGACY_RUCKUS_PROFILE, RUCKUS_PROFILE
 import threading
 import time
 
@@ -35,7 +38,6 @@ _HISTORY_STAGED_BYTES = ContextVar('configuration_history_staged_bytes', default
 _DIFFS = OrderedDict()
 _TTL = 86400
 PROFILE = 'fortios-minimal-4'
-RUCKUS_PROFILE = 'ruckus_unleashed-allowlisted-1'
 SECTIONS = frozenset(('system interface', 'firewall policy', 'firewall address',
                       'router static', 'vpn ipsec phase1-interface'))
 _FORTIADC_REFUSAL = re.compile(
@@ -56,12 +58,20 @@ class FullConfigPolicy:
     unverified_fields: frozenset = frozenset()
     inline_header_fields: frozenset = frozenset()
     sibling_header_fields: frozenset = frozenset()
+    # Names of fields that hold a secret wherever they occur; they classify a field that the policy does not list
+    # (a newer firmware). An exact name, never a part of one (key-chain, public-key and rekey are no secrets).
+    secret_names: frozenset = frozenset()
+    # 1: the allowlist scheme up to 1.0.17 (only its identifier is still computed, to read old records);
+    # 2: secret classes only (docs/security/secret-classes.md).
+    redaction_version: int = SECRET_CLASS_REDACTION_VERSION
 
     def __post_init__(self):
-        if self.platform not in ('fortios', 'fortiadc') or type(self.allow_vdom) is not bool:
+        if (self.platform not in ('fortios', 'fortiadc') or type(self.allow_vdom) is not bool or
+                self.redaction_version not in (1, SECRET_CLASS_REDACTION_VERSION) or
+                type(self.redaction_version) is not int):
             raise ValueError('invalid full configuration policy')
         groups = (self.public_fields, self.public_edit_sections, self.opaque_sections, self.header_keys, self.secret_fields, self.unverified_fields,
-                  self.inline_header_fields, self.sibling_header_fields)
+                  self.inline_header_fields, self.sibling_header_fields, self.secret_names)
         if any(type(group) is not frozenset or len(group) > 65536 for group in groups):
             raise ValueError('invalid full configuration policy')
         def path_ok(path):
@@ -82,6 +92,8 @@ class FullConfigPolicy:
             raise ValueError('invalid full configuration policy')
         if any(type(key) is not str or not re.fullmatch(self.grammar, key) for key in self.header_keys):
             raise ValueError('invalid full configuration policy')
+        if any(type(name) is not str or not re.fullmatch(self.grammar, name) for name in self.secret_names):
+            raise ValueError('invalid full configuration policy')
 
     @property
     def grammar(self):
@@ -92,8 +104,19 @@ class FullConfigPolicy:
         material = (self.platform, sorted(self.public_fields), sorted(self.public_edit_sections),
                     sorted(self.opaque_sections), sorted(self.header_keys), self.allow_vdom, sorted(self.secret_fields), sorted(self.unverified_fields), "embedded-cli-6",
                     sorted(self.inline_header_fields), sorted(self.sibling_header_fields))
+        if self.redaction_version == 1:
+            # The identifier of the 1.0.17 allowlist scheme, unchanged, so that its records stay readable.
+            digest = hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
+            return self.platform + '-full-2:' + digest
+        material = (*material, sorted(self.secret_names), _VALUE_RULES)
         digest = hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
-        return self.platform + '-full-2:' + digest
+        return self.platform + '-full-3:' + digest
+
+    def secret(self, item):
+        """A field whose value is a secret: listed as one, or not listed at all and named like one."""
+        return item in self.secret_fields or (
+            item[1] in self.secret_names and item not in self.public_fields and item not in self.unverified_fields
+            and item not in self.inline_header_fields)
 
     def opaque(self, path):
         return any(path[:len(prefix)] == prefix for prefix in self.opaque_sections)
@@ -119,8 +142,192 @@ _CREDENTIAL_HASH = re.compile(r'^\$(?:[0-9]|apr1|2[aby])\$')
 _HTTP_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
 _HTTP_HEADER = re.compile('(' + _HTTP_TOKEN + '):([ \t]*)([^\r\n]*)')
 _HTTP_AUTH_SCHEME = re.compile('(' + _HTTP_TOKEN + '[ \t]+)[^ \t].*')
-_HTTP_CREDENTIAL_HEADERS = ('authorization', 'proxy-authorization', 'x-api-key')
+_HTTP_CREDENTIAL_HEADERS = ('authorization', 'proxy-authorization', 'x-api-key', 'cookie', 'set-cookie')
 _HTTP_SCHEME_HEADERS = ('authorization', 'proxy-authorization')
+
+
+_HEADER_NAME_FIELDS = frozenset(('key', 'name', 'header', 'header-name', 'http-header-name'))
+_HEADER_VALUE_FIELDS = frozenset(('value', 'content', 'header-value', 'http-header-value'))
+
+
+def _credential_header(name):
+    """An HTTP header whose value is a credential (secret class http-credential): Authorization and
+    Proxy-Authorization, Cookie and Set-Cookie, X-Api-Key and every *-token header."""
+    name = name.lower()
+    return name in _HTTP_CREDENTIAL_HEADERS or name.endswith('-token')
+
+
+def _quote_open(text):
+    """Whether a double quote is open at the end of ``text`` (a backslash escapes the next character)."""
+    open_, escaped = False, False
+    for char in text:
+        if escaped:
+            escaped = False
+        elif char == '\\':
+            escaped = True
+        elif char == '"':
+            open_ = not open_
+    return open_
+
+
+def _closing_quote(line, quote, start):
+    """The index of the first unescaped ``quote`` from ``start``, or -1."""
+    index = start
+    while index < len(line):
+        if line[index] == '\\':
+            index += 2
+            continue
+        if line[index] == quote:
+            return index
+        index += 1
+    return -1
+
+
+_BRACKETS = {')': '(', ']': '[', '}': '{'}
+_CLOSING_BRACKET = re.compile(r'[)\]}][.,;:!?]*[ \t]*\Z')
+
+
+def credential_headers(line):
+    """``[(name start, name, separator, value start, value end, bounded)]`` of the credential headers of one line.
+
+    A header is the whole line or follows a prefix that stays visible, such as the diagnostic
+    "Warning: Proxy-Authorization: Basic <value>"; its name follows no token character (``hdr=Authorization:``,
+    ``<b>Authorization:``). The value runs to the end of the line, except inside a quote opened before the name, where
+    it ends at the closing quote (``"Authorization: Bearer x" "X-Site: branch-7"``), and before a final bracket that
+    closes a bracket opened before the name (``(Authorization: x)``); such a value is ``bounded``. Trailing blanks are
+    not part of the value."""
+    found, position = [], 0
+    while True:
+        name = _HEADER_NAME_AT.search(line, position)
+        if name is None:
+            return found
+        start = name.end()
+        end, bounded = len(line), False
+        quote = "'" if line[name.start() - 1:name.start()] == "'" else '"' if _quote_open(line[:name.start()]) else ''
+        if quote:
+            closing = _closing_quote(line, quote, start)
+            if closing >= 0:
+                end, bounded = closing, True
+        bracket = _CLOSING_BRACKET.search(line, start, end)
+        if bracket is not None:
+            opener = _BRACKETS[line[bracket.start()]]
+            lead = line[:name.start()]
+            if lead.count(opener) > lead.count(line[bracket.start()]):
+                end, bounded = bracket.start(), True
+        end = start + len(line[start:end].rstrip(' \t'))
+        if _credential_header(name.group(1)):
+            found.append((name.start(), name.group(1), name.group(2), start, end, bounded))
+            position = max(end, start)
+        else:
+            position = start
+        if position >= len(line):
+            return found
+
+
+def header_value_continues(name, value):
+    """Whether the value of a credential header is on the following lines: the line ends after the name or after an
+    authentication scheme alone (a multi-line FortiOS description, a diagnostic, an obs-fold, review w13-dopl, 2)."""
+    return not value or (name.lower() in _HTTP_SCHEME_HEADERS and value.lower() in _AUTHORIZATION_SCHEMES)
+
+
+def mask_credential_headers(lines, mask, *, folded=False):
+    """``(lines, continues)``: the lines of one text with the value of every credential header replaced by
+    ``mask(name, value)``; the lead, the name, the separator and the trailing blanks stay.
+
+    A header whose value is empty or a scheme alone continues on the following lines, which ``mask`` replaces (their
+    indentation stays): indented lines (an obs-fold) up to the first line without indentation, or lines without
+    indentation up to the next header line or the end of the text (a FortiOS quoted value). The first of them after
+    an empty value is the value of the header (``mask(name, text)`` keeps its scheme), any other one is masked whole
+    (``mask(None, text)``). ``folded`` starts with the continuation of a header of a previous text (the line before),
+    where only indented lines continue its value; ``continues`` tells whether the value of the last header may
+    continue after the last line."""
+    out = list(lines)
+    mode = 'indented' if folded else None
+    pending = None   # the name of a header whose value is empty: its scheme can start the next line
+    for index, line in enumerate(lines):
+        if mode is not None:
+            content = line.strip(' \t')
+            indented = line[:1] in (' ', '\t')
+            if not content:
+                if mode == 'indented':
+                    mode = None
+                continue
+            if (indented and mode in ('first', 'indented')) or (
+                    not indented and mode in ('first', 'lines') and not _HEADER_LINE.fullmatch(line)):
+                start = len(line) - len(line.lstrip(' \t'))
+                out[index] = line[:start] + mask(pending, content) + line[start + len(content):]
+                mode, pending = 'indented' if indented else 'lines', None
+                continue
+            mode = pending = None
+        headers = credential_headers(line)
+        if headers:
+            _, name, _, start, end, bounded = headers[-1]
+            if not bounded and header_value_continues(name, line[start:end]):
+                mode, pending = 'first', None if end > start else name
+        for _, name, _, start, end, _ in reversed(headers):
+            value = line[start:end]
+            if not header_value_continues(name, value):
+                line = line[:start] + mask(name, value) + line[end:]
+        out[index] = line
+    return out, mode is not None
+
+
+# Value rules of the secret classes inside a published value (docs/security/secret-classes.md). Each masks the value
+# only; the label, scheme, host, path and the other parameters stay. Part of the policy identifier.
+_VALUE_RULES = 'secret-class-values-2'
+_PEM_BLOCK = re.compile(r'(-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----)(.*?)(-----END \2-----|\Z)', re.S)
+_HASH_TOKEN = re.compile(r'(?<![^\s"\'=:,(\[{])\$(?:1|2[aby]?|5|6|8|9|apr1|y)\$[^\s"\',;)\]}]+')
+_HEADER_LINE = re.compile(r'([ \t]*)(' + _HTTP_TOKEN + r')([ \t]*:[ \t]*)([^\r\n]*?)([ \t]*)')
+# A header name at the start of its line or after a prefix (a diagnostic "Warning: Proxy-Authorization: Basic ..."):
+# the name follows no character of a name (a blank, "=", ">", "|", a bracket or a quote, review w13-dopl). A name is
+# an HTTP token without "'" and "|": no header name holds them, and in a text they quote a header or separate one.
+_HEADER_NAME_CHARS = "[!#$%&*+.^_`~0-9A-Za-z-]"
+_HEADER_NAME_AT = re.compile(r"(?<!" + _HEADER_NAME_CHARS + ")(" + _HEADER_NAME_CHARS + r"+)([ \t]*:[ \t]*)")
+_URL_QUERY = re.compile(r'(?i)([?&](?:token|apikey|api_key|access_token|sig|signature|password)=)([^&#\s"\']+)')
+_JSON_SECRET = re.compile(r'(?i)("(?:password|passwd|secret|token|access_token|refresh_token|api_key|apikey|api-key|'
+                          r'client_secret)"[ \t]*:[ \t]*")((?:[^"\\]|\\.)+)(")')
+# A line of a free-format value: a line end, an escaped one (\r\n, \n) or %0a (the line end of a custom command).
+_CLI_LINE_END = re.compile(r'(\r?\n|\\r\\n|\\n|%0[aA])')
+_CLI_WORD = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'|[^\s"\']+')
+_FILE_TRANSFER = frozenset(('ftp', 'sftp', 'scp', 'tftp'))
+
+
+def _cli_secret_positions(words, secret_names):
+    """Indexes of the credential values in one command of an embedded script or command list.
+
+    The value after a secret name (``set password X``, ``execute ssh-options password X``; an ENC prefix stays) and
+    the positional password of the FortiOS commands that take one: ``diagnose test authserver <kind> <server>
+    <user> <password>``, ``execute backup|restore ... ftp|sftp|scp|tftp <file> <server> <user> <password>`` and
+    ``diagnose debug black-box upload <kind> sftp|ftp|scp <server> <user> <password> ...``.
+    """
+    lower = [word.lower() for word in words]
+    found = set()
+    for index, word in enumerate(lower[:-1]):
+        if word in secret_names:
+            found.add(index + 2 if lower[index + 1] == 'enc' and index + 2 < len(words) else index + 1)
+    verb = lower[0] if lower else ''
+    if verb in ('diag', 'diagnose') and lower[1:3] == ['test', 'authserver'] and len(words) > 6:
+        found.add(6)
+    if verb in ('exec', 'execute') and len(lower) > 1 and lower[1] in ('backup', 'restore'):
+        protocol = next((index for index, word in enumerate(lower) if word in _FILE_TRANSFER), None)
+        if protocol is not None and protocol + 4 < len(words):
+            found.add(protocol + 4)
+    if verb in ('diag', 'diagnose') and lower[1:4] == ['debug', 'black-box', 'upload']:
+        protocol = next((index for index, word in enumerate(lower) if word in _FILE_TRANSFER), None)
+        if protocol is not None and protocol + 3 < len(words):
+            found.add(protocol + 3)
+    return found
+
+_ENC_VALUE = re.compile(r'(?<![\w-])(ENC[ \t]+)("[^"\r\n]*"|[^\s"]+)')
+_MARKER_TEXT = re.compile(r'<REDACTED:credential#[1-9][0-9]*>')
+# A placeholder of a published text: Helper's own or the one of FortiOS Admin (fortios_redact.SECRET), which passes
+# its public text through these rules again (review w13-dopl, idempotence).
+_PUBLISHED_MARKER = re.compile(_MARKER_TEXT.pattern + '|<redacted-secret>')
+
+
+def _published_userinfo(userinfo):
+    """URL userinfo that is already masked (whole, or the password of a record of 1.0.17): no second masking."""
+    return bool(_PUBLISHED_MARKER.fullmatch(userinfo) or _PUBLISHED_MARKER.fullmatch(userinfo.partition(':')[2]))
 
 
 _SHELL_ARGUMENT = re.compile(r'[A-Za-z0-9_./+-]+|--?[A-Za-z0-9][A-Za-z0-9_-]*=[A-Za-z0-9_./+-]+')
@@ -130,7 +337,14 @@ def _public_value(values, forbidden):
             all(not _PRIVATE_PEM.search(value) and not _CREDENTIAL_HASH.match(value) and
                 not any(secret and secret in value for secret in forbidden) for value in values))
 
-def response_content(content, secrets):
+
+def _masked_value(values, credential):
+    """The masked value of a secret field: an ENC prefix (FortiOS and FortiADC ciphertext) stays, the value does not."""
+    if len(values) > 1 and values[0] == 'ENC':
+        return 'ENC ' + credential()
+    return credential()
+
+def response_content(content, secrets, *, profile=None):
     """The whole helper → proxy → worker chain, before and after terminal cleanup.
 
     content_sha256, total_bytes and the pages describe this text, so the same layers find nothing to
@@ -142,7 +356,11 @@ def response_content(content, secrets):
     from .sanitize import redact_response
     secrets = tuple(secrets)
     original = content.page(0, content.total)[0]
-    text = redact_response(original, secrets)
+    if profile == RUCKUS_PROFILE:
+        from .sanitize_ruckus import ruckus_config_allowlist
+        text = ruckus_config_allowlist(original, secrets)
+    else:
+        text = redact_response(original, secrets)
     if text == original:
         return content
     out = ContentBuilder(_BYTE_BUDGET, secrets, serialized_markers=False)
@@ -162,13 +380,20 @@ def snapshot_redaction_current(snapshot, response_secrets):
     # A cached capture already passed response_content with these exact inputs.
     # Recheck in full when the inputs change or the capture has no in-memory tag.
     return (snapshot.redaction_tag == _redaction_tag(response_secrets) or
-            response_content(snapshot.text, response_secrets) is snapshot.text)
+            response_content(snapshot.text, response_secrets, profile=snapshot.profile) is snapshot.text)
 
 
 def _quoted_value(value):
     return value if re.fullmatch(r'[A-Za-z0-9_./:@%+*-]+', value) else json.dumps(value, ensure_ascii=True)
 
 def _snapshot_profile(profile, platform):
+    if platform in ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos'):
+        # A record of redaction version 1 (allowlist) is never compared with or paged as version 2
+        # (docs/security/redaction-versions.md): config_snapshot_redaction_changed, take a fresh capture or backup.
+        import importlib
+        adapter = importlib.import_module('.config_%s_adapter' % platform, __package__)
+        if type(profile) is str and profile in adapter.PREVIOUS_PROFILES:
+            raise HistoryRedactionChanged(EARLIER_REDACTION_VERSION)
     if platform == 'extreme_exos':
         # Only the EXOS read profile (config_exos_adapter.PROFILE family); config_diff compares two of them.
         if type(profile) is not str or re.fullmatch(r'extreme_exos-full-1:[0-9a-f]{64}', profile) is None:
@@ -199,7 +424,7 @@ def _snapshot_profile(profile, platform):
             raise ValueError('invalid configuration profile')
         return
     if platform == 'ruckus_unleashed':
-        if profile != RUCKUS_PROFILE:
+        if profile not in (RUCKUS_PROFILE, LEGACY_RUCKUS_PROFILE):
             raise ValueError('invalid configuration profile')
         return
     if platform in ('juniper_junos', 'juniper_junos_els'):
@@ -212,8 +437,62 @@ def _snapshot_profile(profile, platform):
         raise ValueError('invalid configuration profile')
     if profile == PROFILE and platform == 'fortios':
         return
-    if type(profile) is not str or re.fullmatch(re.escape(platform) + r'-full-[12]:[0-9a-f]{64}', profile) is None:
+    if type(profile) is not str or re.fullmatch(re.escape(platform) + r'-full-[123]:[0-9a-f]{64}', profile) is None:
         raise ValueError('invalid configuration profile')
+
+
+# The adapter (or, for ExtremeXOS, also the redactor) module that may name the redaction version of a platform's
+# configuration read (REDACTION_VERSION); the first one that names it wins, a platform that names none writes
+# version 1 (docs/security/redaction-versions.md).
+_VERSION_MODULES = {
+    'extreme_exos': ('config_exos_adapter', 'config_exos'),
+    'cisco_ios': ('config_cisco_ios_adapter',),
+    'cisco_xe': ('config_cisco_xe_adapter',),
+    'cisco_nxos': ('config_cisco_nxos_adapter',),
+    'arista_eos': ('config_arista_eos_adapter',),
+    'juniper_junos': ('config_junos_adapter',),
+    'juniper_junos_els': ('config_junos_adapter',),
+    'fabric_engine': ('config_fabric_engine_adapter',),
+    'ruckus_unleashed': ('ruckus_profile',),
+}
+
+
+def profile_redaction_version(platform, profile):
+    """The redaction version of a capture of this platform and redaction profile.
+
+    FortiOS and FortiADC: a full profile of the secret-class scheme ('<platform>-full-3:') is version 2; the minimal
+    profile and the full profiles of 1.0.17 are version 1. The Ruckus Unleashed allowlisted profile is version 1.
+    Other profiles use the REDACTION_VERSION of their adapter or redactor module, else 1.
+    """
+    if platform in ('fortios', 'fortiadc'):
+        return SECRET_CLASS_REDACTION_VERSION if (
+            type(profile) is str and profile.startswith(platform + '-full-3:')) else 1
+    if platform == 'ruckus_unleashed' and profile == LEGACY_RUCKUS_PROFILE:
+        return 1
+    import importlib
+    for name in _VERSION_MODULES.get(platform, ()):
+        try:
+            module = importlib.import_module('.' + name, __package__)
+        except ModuleNotFoundError as exc:
+            if exc.name != __package__ + '.' + name:
+                raise
+            continue  # An adapter that this build does not ship names no version.
+        version = getattr(module, 'REDACTION_VERSION', None)
+        if type(version) is int and version in (1, SECRET_CLASS_REDACTION_VERSION):
+            return version
+    return 1
+
+
+REDACTION_VERSION_CHANGED = ('configuration snapshots were produced with different redaction versions; rebase: take '
+                             'a fresh capture or backup and compare it with another fresh one, or approve a new '
+                             'baseline')
+
+
+class RedactionVersionChanged(ValueError):
+    """Two records of different redaction versions; never compared (redaction-versions.md, rule 1)."""
+
+    def __init__(self):
+        super().__init__(REDACTION_VERSION_CHANGED)
 
 
 def _prune():
@@ -323,6 +602,8 @@ class Snapshot:
     origin: str = 'read'
     captured_at: str | None = None
     started_at: str | None = None
+    # docs/security/redaction-versions.md: a record without the field is version 1.
+    redaction_version: int = 1
 
     @property
     def memory_bytes(self):
@@ -445,7 +726,12 @@ class StreamRedactor:
         self.limits = ConfigurationLimits() if limits is None else limits
         if type(self.limits) is not ConfigurationLimits:
             raise ValueError("invalid configuration limits")
-        if policy is not None and type(policy) is not FullConfigPolicy:
+        if policy is None:
+            # The former FortiOS minimal profile is an alias of full (docs/security/redaction-versions.md, rule 3);
+            # without a firmware identity the field policy of the newest tested FortiOS build applies.
+            from . import config_fortios
+            policy = config_fortios.default_policy()
+        if type(policy) is not FullConfigPolicy or policy.redaction_version != SECRET_CLASS_REDACTION_VERSION:
             raise ValueError('invalid full configuration policy')
         if type(_script_mode) is not bool:
             raise ValueError('invalid embedded script mode')
@@ -461,7 +747,7 @@ class StreamRedactor:
         self.forbidden, self.section = tuple(forbidden), section
         self.decoder = codecs.getincrementaldecoder('utf-8')('strict')
         self.maximum = self.limits.all_bytes if section == 'all' else self.limits.section_bytes
-        self.result = ContentBuilder(self.maximum, forbidden, serialized_markers=policy is None)
+        self.result = ContentBuilder(self.maximum, forbidden, serialized_markers=False)
         self.hidden, self.stack, self.path = HiddenRecords(), [], []
         self.logical_bytes = self.physical_bytes = 0
         self.configured = self.refused = False
@@ -476,22 +762,12 @@ class StreamRedactor:
         self._sibling_bytes = 0
         self._sibling_name = None
         self._sibling_name_count = self._sibling_value_count = 0
-
-    def _unverified(self, context, field, unsupported=False):
-        self.unverified_count += 1
-        if unsupported:
-            self.unsupported_format_count += 1
-        label = ' / '.join(context + (field,))[:768]
-        if label in self.unverified_fields or len(self.unverified_fields) < 32:
-            self.unverified_fields[label] = None
-        else:
-            self.unverified_truncated = True
-        return '<UNVERIFIED:unsupported-format>' if unsupported else '<UNVERIFIED:unclassified-field>'
+        self._credential_header_at = None
 
     def _failure(self, reason):
         line = (self.line_number or None) if reason == 'stream-incomplete' else self._error_line
         context = tuple(part[7:].decode() for part in self.path if part.startswith(b'config\0'))
-        if line is None or self.policy is None or not context:
+        if line is None or not context:
             context = ()
         else:
             known = (any(path[:len(context)] == context for path in self.policy.public_edit_sections) or
@@ -514,7 +790,7 @@ class StreamRedactor:
         try:
             nested.feed(values[0].encode('utf-8'))
             content, hidden, count = nested.finish()
-            if not (nested.configured or nested._operational_seen) or nested.unverified_count:
+            if not (nested.configured or nested._operational_seen):
                 return None
             text = ''.join(line.decode('ascii') for line in content.lines())
             self.credential_count = nested.credential_count
@@ -587,7 +863,7 @@ class StreamRedactor:
         if found is None:
             return None, False
         name, space, value = found.groups()
-        if name.lower() not in _HTTP_CREDENTIAL_HEADERS or not value.strip():
+        if not _credential_header(name) or not value.strip():
             return values[0], False
         scheme = _HTTP_AUTH_SCHEME.fullmatch(value) if name.lower() in _HTTP_SCHEME_HEADERS else None
         return name + ':' + space + (scheme.group(1) if scheme else '') + self._credential(), True
@@ -623,11 +899,19 @@ class StreamRedactor:
                 header, withheld = self._inline_header([prefix + values[0]])
                 if header is not None:
                     header = header[len(prefix):]
-            if header is None:
-                value = self._unverified(context, field, True)
-                withheld = True
+            if header is None and (
+                    (self._sibling_name_count == self._sibling_value_count == 1 and self._sibling_name is not None
+                     and not _credential_header(self._sibling_name))
+                    or (self._sibling_name_count == 0 and (context, field) in self.policy.inline_header_fields)):
+                # The policy also accepts complete headers here, or a known public header uses another format.
+                value, withheld = self._free_text(values)
+            elif header is None:
+                # The header name is missing, repeated or itself masked, or it is a credential header whose value
+                # the header rule cannot read: the value may be a credential and is masked.
+                value, withheld = self._credential(), True
             else:
-                value = _quoted_value(header)
+                text, changed = self._mask_text(header)
+                value, withheld = _quoted_value(text), withheld or changed
             self.result.add('    set ' + field + ' ' + value + '\n')
             if withheld:
                 self.count += 1
@@ -639,6 +923,108 @@ class StreamRedactor:
     def _credential(self):
         self.credential_count += 1
         return '<REDACTED:credential#' + str(self.credential_count) + '>'
+
+    def _mask_text(self, text, *, cli=False, headers=True, enc=None):
+        """The secret-class values inside one published value masked, everything else as the device printed it.
+
+        Private key bodies, crypt hashes, credential HTTP header values, the whole URL userinfo, secret query
+        parameters, JSON secret members and known secrets of the target; with ``cli`` also ENC values and the value
+        of a secret field on a ``set`` line of an embedded script or command list.  The lines of such a text keep
+        their configuration context (``config`` opens one, ``end`` closes it; ``edit``/``next`` do not change it).
+        Global and VDOM wrappers balance an ``end`` without adding to the policy path, so ``set name`` in an SNMP community block and a secret field of the policy in its own table (``set key``
+        of TACACS+, NTP or RADIUS) are masked too (review sanit-w6, 1).  Returns (text, masked).
+        """
+        changed = [False]
+        contexts = []
+
+        def mask():
+            changed[0] = True
+            return self._credential()
+
+        def pem(match):
+            if not match.group(3).strip():
+                return match.group(0)
+            return match.group(1) + mask() + match.group(4)
+
+        def header(name, value):
+            # name None: a line that continues the value of the header before it, masked whole
+            if _PUBLISHED_MARKER.search(value):
+                return value
+            scheme = (_HTTP_AUTH_SCHEME.fullmatch(value) if name is not None and name.lower() in _HTTP_SCHEME_HEADERS
+                      else None)
+            return (scheme.group(1) if scheme else '') + mask()
+
+        def cli_line(line):
+            spans = [match.span() for match in _CLI_WORD.finditer(line)]
+            words = [line[start:end] for start, end in spans]
+            positions = _cli_secret_positions(words, self.policy.secret_names)
+            verb = words[0].lower() if words else ''
+            if verb == 'config' and len(words) >= 2:
+                context = ' '.join(word.lower() for word in words[1:])
+                contexts.append(None if context in ('global', 'vdom') else context)
+            elif verb == 'end' and len(words) == 1 and contexts:
+                contexts.pop()
+            elif verb == 'set' and len(words) >= 3 and re.fullmatch(self.policy.grammar, words[1]):
+                item = (tuple(context for context in contexts if context is not None), words[1])
+                if _snmp_credential(*item) or self.policy.secret(item):
+                    # The whole value of a secret field of its context; an ENC prefix stays.
+                    first = 3 if words[2].upper() == 'ENC' and len(words) > 3 else 2
+                    if not all(_MARKER_TEXT.fullmatch(word) for word in words[first:]):
+                        positions = {index for index in positions if index < first}
+                        line = line[:spans[first][0]] + mask() + line[spans[-1][1]:]
+                        spans, words = spans[:first], words[:first]
+            for index in sorted(positions, reverse=True):
+                if index < len(words) and not _MARKER_TEXT.fullmatch(words[index]):
+                    start, end = spans[index]
+                    line = line[:start] + mask() + line[end:]
+            return line
+
+        text = _PEM_BLOCK.sub(pem, text)
+        text = _HASH_TOKEN.sub(lambda match: mask(), text)
+        parts = _CLI_LINE_END.split(text)   # lines at even indexes, their line ends between them
+        if cli:
+            for index in range(0, len(parts), 2):
+                parts[index] = cli_line(parts[index])
+        if headers:
+            parts[0::2] = mask_credential_headers(parts[0::2], header)[0]
+        text = ''.join(parts)
+        if cli if enc is None else enc:
+            text = _ENC_VALUE.sub(lambda match: match.group(0) if _MARKER_TEXT.match(match.group(2))
+                                  else match.group(1) + mask(), text)
+        text = mask_url_userinfo(text, mask, keep=_published_userinfo)
+        text = _URL_QUERY.sub(lambda match: match.group(1) + mask(), text)
+        text = _JSON_SECRET.sub(lambda match: match.group(1) + mask() + match.group(3), text)
+        for secret in sorted({secret for secret in self.forbidden if secret}, key=len, reverse=True):
+            if secret in text:
+                text = re.sub(re.escape(secret), lambda match: mask(), text)
+        return text, changed[0]
+
+    def _free_text(self, values):
+        """A value of a free format (scripts, command lists, HTTP text) that no structured rule reads: published as
+        printed, with the secret-class values inside it masked.  Returns (rendered value, masked)."""
+        rendered, masked = [], False
+        for word in values:
+            text, changed = self._mask_text(word, cli=True)
+            rendered.append(_quoted_value(text))
+            masked = masked or changed
+        return ' '.join(rendered), masked
+
+    def _public_words(self, values, field=''):
+        """An ordinary value: every word as printed, with the secret-class values inside it masked.  The header rule
+        applies to header fields (headers, http-headers, header-value) and to multi-line values: a single-line value of
+        another field is a pattern or a selector (a persistence keyword), not a request header."""
+        rendered, masked = [], False
+        for word in values:
+            # A multi-line value can carry command lines (a pasted script): their secret values are masked too.
+            # ENC values of such lines too, as in a free-format value (review sanit-w6, 1).
+            # Its lines are text, not a selector: a credential header among them is masked, also when its value
+            # continues on the next line (review w13-dopl, 2).
+            multi_line = '\n' in word
+            text, changed = self._mask_text(word, cli=multi_line, headers='header' in field or multi_line,
+                                            enc=multi_line)
+            rendered.append(_quoted_value(text))
+            masked = masked or changed
+        return ' '.join(rendered), masked
 
     def summary(self):
         return {'credential_redactions': self.credential_count,
@@ -712,7 +1098,7 @@ class StreamRedactor:
         self.physical_bytes = 0
         if self.frame_first:
             self.frame_first = False
-            found = prompt.prefix(self.policy.platform if self.policy else 'fortinet').match(line)
+            found = prompt.prefix(self.policy.platform).match(line)
             if found:
                 self.frame_prompt = found.group(1).rstrip()
                 line = line[len(found.group(1)):]
@@ -761,32 +1147,82 @@ class StreamRedactor:
                 raise ValueError()
             self._record(logical)
 
+    def _set(self, context, field, values, sibling):
+        """One ``set`` line of the full profile: (rendered line, a value masked, deferred sibling header).
+
+        Only the value of a secret class is masked (docs/security/secret-classes.md): a secret field of the policy,
+        an SNMP community, an unlisted field named like a secret, ENC ciphertext, a crypt hash, a private key and a
+        known secret of the target.  Every other field is published, also one the policy does not list (a newer
+        firmware).  Embedded scripts and other free formats are published with the secret values inside masked.
+        """
+        item = (context, field)
+        policy = self.policy
+        if _snmp_credential(context, field) or policy.secret(item):
+            return 'set ' + field + ' ' + _masked_value(values, self._credential), True, None
+        if values == ['']:
+            return 'set ' + field + ' ""', False, None
+        if (policy.platform == 'fortios' and field == 'script' and
+                context in tuple(prefix + (name,) for prefix in ((), ('global',), ('vdom',))
+                                 for name in ('system auto-script', 'system automation-action'))):
+            # An embedded script masks its own secret values (also a known secret in place, not the whole script).
+            script = self._embedded_cli(values)
+            if script is not None:
+                return 'set script ' + _quoted_value(script), False, None
+            rendered, masked = self._free_text(values)
+            return 'set script ' + rendered, masked, None
+        if item in policy.unverified_fields and item not in policy.inline_header_fields and not (
+                sibling and field == sibling[1]):
+            # A field of a free or embedded format (custom-command, http-body, header values): a FortiOS command list
+            # is redacted as configuration; any other text is published with the secret values inside masked.
+            embedded = self._embedded_cli(values) if policy.platform == 'fortios' else None
+            if embedded is not None:
+                return 'set ' + field + ' ' + _quoted_value(embedded), False, None
+            rendered, masked = self._free_text(values)
+            return 'set ' + field + ' ' + rendered, masked, None
+        if not _public_value(values, self.forbidden):
+            return 'set ' + field + ' ' + _masked_value(values, self._credential), True, None
+        if sibling and field == sibling[1]:
+            return '', False, (context, field, values)
+        # A header table the policy does not declare (a newer firmware): the value of an entry whose name is a
+        # credential header (key "Authorization" before value) is masked.
+        if field in _HEADER_NAME_FIELDS and len(values) == 1 and _credential_header(values[0]):
+            self._credential_header_at = tuple(self.path)
+        elif field in _HEADER_VALUE_FIELDS and self._credential_header_at == tuple(self.path):
+            return 'set ' + field + ' ' + _masked_value(values, self._credential), True, None
+        if item in policy.inline_header_fields:
+            header, masked = self._inline_header(values)
+            if header is not None:
+                text, changed = self._mask_text(header)
+                return 'set ' + field + ' ' + _quoted_value(text), masked or changed, None
+            if len(values) > 1:
+                # An unquoted header (Authorization: X) is one header split into words: judged as one text.
+                text, masked = self._mask_text(' '.join(values))
+                if masked:
+                    return 'set ' + field + ' ' + _quoted_value(text), True, None
+            rendered, masked = self._free_text(values)
+            return 'set ' + field + ' ' + rendered, masked, None
+        rendered, masked = self._public_words(values, field)
+        return 'set ' + field + ' ' + rendered, masked, None
+
     def _record(self, line):
         result, hidden, stack, path = self.result, self.hidden, self.stack, self.path
         section = self.section
         if not line.strip():
             return
         if line.lstrip().startswith('#'):
-            if self.started or '\n' in line or not (self.policy.header(line.strip()) if self.policy else _HEADER.fullmatch(line.strip())):
+            if self.started or '\n' in line or not self.policy.header(line.strip()):
                 raise ValueError('redaction could not be verified; output withheld')
-            if self.policy:
-                result.add(line.strip() + '\n' if _public_value((line,), self.forbidden)
-                           else '# ' + self._credential() + '\n')
-            elif not self.header:
-                result.add('# configuration\n')
+            result.add(line.strip() + '\n' if _public_value((line,), self.forbidden)
+                       else '# ' + self._credential() + '\n')
             self.header = True
             return
         self.started = True
         try:
-            ordinary_set = re.fullmatch(r'[ \t]*set[ \t]+([A-Za-z0-9][A-Za-z0-9_+().-]*)[ \t]+(.+)', line, re.S)
-            if self.policy is None and ordinary_set and ordinary_set.group(1) != 'status' and ordinary_set.group(2).strip():
-                words = ['set', ordinary_set.group(1), '<private-value>']
-            else:
-                words = shlex.split(line, comments=False, posix=True)
+            words = shlex.split(line, comments=False, posix=True)
         except ValueError:
             raise ValueError('redaction could not be verified; output withheld') from None
         command = words[0]
-        grammar = self.policy.grammar if self.policy else r'[A-Za-z0-9][A-Za-z0-9_+().-]*'
+        grammar = self.policy.grammar
         context = tuple(part[7:].decode() for part in path if part.startswith(b'config\0'))
         clean, withheld = None, False
         if command in ('config', 'edit', 'next', 'end'):
@@ -797,14 +1233,14 @@ class StreamRedactor:
             if words[1] == sibling[0]:
                 self._sibling_name_count = min(2, self._sibling_name_count + 1)
                 if (self._sibling_name_count == 1 and command == 'set' and len(words) == 3 and
-                        (context, words[1]) not in self.policy.secret_fields and
+                        not self.policy.secret((context, words[1])) and
                         _public_value(words[2:], self.forbidden) and re.fullmatch(_HTTP_TOKEN, words[2])):
                     self._sibling_name = words[2]
                 else:
                     self._sibling_name = None
             elif words[1] == sibling[1]:
                 self._sibling_value_count = min(2, self._sibling_value_count + 1)
-        if (command == 'config' and self.policy and self.policy.platform == 'fortios' and len(words) >= 4 and
+        if (command == 'config' and self.policy.platform == 'fortios' and len(words) >= 4 and
                 words[1:3] == ['rule', 'iotd']):
             if not (len(words) == 4 and context in ((), ('global',), ('vdom',)) and
                     0 < len(words[3]) <= 63 and words[3][0].isalnum() and
@@ -815,15 +1251,13 @@ class StreamRedactor:
             self.configured = True
             stack.append('config')
             path.append(b'config\0rule iotd')
-            if context + ('rule iotd',) not in self.policy.public_edit_sections:
-                clean, withheld = 'config rule iotd ' + self._unverified(context, 'rule-iotd-name'), True
-            elif not _public_value(words[3:], self.forbidden):
+            if not _public_value(words[3:], self.forbidden):
                 clean, withheld = 'config rule iotd ' + self._credential(), True
             else:
                 clean = 'config rule iotd ' + _quoted_value(words[3])
         elif command == 'config' and len(words) >= 2 and all(
                 re.fullmatch(grammar, w) for w in words[1:]):
-            if words[1:] == ['vdom'] and not (self.policy and self.policy.allow_vdom):
+            if words[1:] == ['vdom'] and not self.policy.allow_vdom:
                 raise ValueError('config_platform_not_supported: VDOM configuration refused')
             if not stack and section != 'all' and ' '.join(words[1:]) != section:
                 raise ValueError('configuration section scope mismatch; output withheld')
@@ -834,15 +1268,12 @@ class StreamRedactor:
         elif command == 'edit' and len(words) == 2 and stack and stack[-1] == 'config':
             stack.append('edit')
             self.edit_index += 1
-            path.append(b'edit\0' + (str(self.edit_index).encode() if self.policy else hmac.digest(_KEY, words[1].encode(), 'sha256')))
-            clean = 'edit <REDACTED>'
-            if self.policy:
-                if context not in self.policy.public_edit_sections:
-                    clean, withheld = 'edit ' + self._unverified(context, 'edit-name'), True
-                elif not _public_value(words[1:], self.forbidden):
-                    clean, withheld = 'edit ' + self._credential(), True
-                else:
-                    clean = 'edit ' + _quoted_value(words[1])
+            path.append(b'edit\0' + str(self.edit_index).encode())
+            # Object names are published in every table; the SNMP community is a field (set name), not the name.
+            if not _public_value(words[1:], self.forbidden):
+                clean, withheld = 'edit ' + self._credential(), True
+            else:
+                clean = 'edit ' + _quoted_value(words[1])
         elif command == 'next' and len(words) == 1 and stack and stack[-1] == 'edit':
             stack.pop()
             path.pop()
@@ -856,58 +1287,17 @@ class StreamRedactor:
             if command == 'unset' and len(words) == 2:
                 clean = 'unset ' + words[1]
             elif command == 'set' and len(words) >= 3:
-                if _snmp_credential(context, words[1]):
-                    clean, withheld = 'set ' + words[1] + ' ' + self._credential(), True
-                elif self.policy is None and words[1] == 'status' and len(words) == 3 and words[2] in ('up', 'down'):
-                    clean = 'set status ' + words[2]
-                else:
-                    clean = 'set ' + words[1] + ' <REDACTED>'
-                    if self.policy:
-                        item = (context, words[1])
-                        if item in self.policy.secret_fields:
-                            clean, withheld = 'set ' + words[1] + ' ' + self._credential(), True
-                        elif (self.policy.platform == 'fortios' and words[1] == 'script' and
-                              context in tuple(prefix + (name,) for prefix in ((), ('global',), ('vdom',))
-                                               for name in ('system auto-script', 'system automation-action'))):
-                            script = self._embedded_cli(words[2:])
-                            if script is None:
-                                clean, withheld = 'set script ' + self._unverified(context, 'script', True), True
-                            else:
-                                clean = 'set script ' + _quoted_value(script)
-                        elif not _public_value(words[2:], self.forbidden):
-                            clean, withheld = 'set ' + words[1] + ' ' + self._credential(), True
-                        elif item in self.policy.unverified_fields and words[2:] == ['']:
-                            clean = 'set ' + words[1] + ' ""'
-                        elif sibling and words[1] == sibling[1]:
-                            clean = ''
-                            deferred_header = (context, words[1], words[2:])
-                        elif item in self.policy.inline_header_fields:
-                            header, withheld = self._inline_header(words[2:])
-                            if header is None:
-                                clean, withheld = 'set ' + words[1] + ' ' + self._unverified(context, words[1], True), True
-                            else:
-                                clean = 'set ' + words[1] + ' ' + _quoted_value(header)
-                        elif item in self.policy.unverified_fields or self.policy.opaque(context):
-                            clean, withheld = 'set ' + words[1] + ' ' + self._unverified(context, words[1], True), True
-                        elif item not in self.policy.public_fields:
-                            clean, withheld = 'set ' + words[1] + ' ' + self._unverified(context, words[1]), True
-                        else:
-                            clean = 'set ' + words[1] + ' ' + ' '.join(_quoted_value(word) for word in words[2:])
+                clean, withheld, deferred_header = self._set(context, words[1], words[2:], sibling)
 
         if (clean is None and self._script_mode and self._embedded_depth > 0 and
-                self.policy is not None and self.policy.platform == 'fortios' and not stack and not path):
+                self.policy.platform == 'fortios' and not stack and not path):
             clean, withheld = self._operational_cli(words)
             if clean is not None:
                 self._operational_seen = True
         if clean is None:
             raise ValueError('redaction could not be verified; output withheld')
-        if withheld or (self.policy is None and '<REDACTED>' in clean):
+        if withheld:
             self.count += 1
-            if self.policy is None:
-                components = path + [command.encode(), words[1].encode() if command == 'set' else b'']
-                material = b''.join(len(part).to_bytes(4, 'big') + part for part in components)
-                location = hmac.digest(_KEY, material, 'sha256')[:16]
-                hidden.add(location, hmac.digest(_KEY, line.encode(), 'sha256')[:16])
         output = ('    ' + clean if command in ('set', 'unset') else clean) + '\n'
         if deferred_header is not None:
             self._sibling_add(deferred_header)
@@ -916,8 +1306,7 @@ class StreamRedactor:
         else:
             result.add(output)
         self.record_count += 1
-        if ((self.policy is None and self.count % 1024 == 0) or
-                (self.policy is not None and (self.record_count == 1 or self.record_count % 1024 == 0))):
+        if self.record_count == 1 or self.record_count % 1024 == 0:
             _budget(result.memory_bytes + hidden.memory_bytes + self._sibling_memory + 2*1024*1024)
             if _available_memory() < 32*1024*1024:
                 raise ValueError('configuration memory exhausted')
@@ -977,6 +1366,7 @@ def redact(raw, forbidden, section, *, policy=None):
 def store(auth, text, hidden, count, section, firmware, *, platform='fortios', profile=PROFILE,
           include_defaults=False, metadata=None, response_secrets=None):
     _snapshot_profile(profile, platform)
+    version = profile_redaction_version(platform, profile)
     if type(include_defaults) is not bool or (profile == PROFILE and (include_defaults or metadata is not None)):
         raise ValueError('invalid configuration capture options')
     metadata = _capture_metadata(metadata)
@@ -998,7 +1388,8 @@ def store(auth, text, hidden, count, section, firmware, *, platform='fortios', p
             identity = 'cfg_' + secrets.token_hex(16)
         _prune()
         snapshot = Snapshot(target, text, hidden, now, count, section, tuple(firmware), profile, include_defaults,
-                            metadata, redaction_tag=None if response_secrets is None else _redaction_tag(response_secrets))
+                            metadata, redaction_tag=None if response_secrets is None else _redaction_tag(response_secrets),
+                            redaction_version=version)
         _budget(snapshot.memory_bytes)
         _SNAPSHOTS[identity] = snapshot
     return identity
@@ -1315,6 +1706,9 @@ def compare(auth, base, other, *, platform='fortios', with_metadata=False, admit
 
 def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, admit):
     left, right = pair
+    if left.redaction_version != right.redaction_version:
+        # A record of another redaction version would show every newly returned line as a change.
+        raise RedactionVersionChanged()
     if any('section_matches' in dict(snapshot.metadata) for snapshot in pair):
         raise ValueError(INCOMPARABLE)
     if admit is not None:
@@ -1333,9 +1727,12 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
         metadata = {name: {
             'capture_complete': True, 'section': snapshot.section,
             'firmware': dict(zip(('model', 'version', 'build'), snapshot.firmware)),
-            'redaction_profile': snapshot.profile, 'include_defaults': snapshot.include_defaults,
-            **snapshot_metadata(snapshot),
+            'redaction_profile': snapshot.profile, 'redaction_version': snapshot.redaction_version,
+            'include_defaults': snapshot.include_defaults, **snapshot_metadata(snapshot),
         } for name, snapshot in (('base_capture', left), ('other_capture', right))}
+    if with_metadata:
+        # Both records have this version (checked above); config_diff and config_drift name it.
+        metadata['redaction_version'] = left.redaction_version
     compare_hidden = approved is None and not (left.historical or right.historical)
     if compare_hidden and (base,other) in _DIFFS:
         value = _DIFFS[base,other]
@@ -1383,7 +1780,8 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
             _budget(out.memory_bytes + changed.memory_bytes)
     elif order_changed:
         out.add('record order changed\n')
-    value = response_content(out.finish(), auth.secrets), changed, equal and not len(changed) and not order_changed
+    value = (response_content(out.finish(), auth.secrets, profile=left.profile), changed,
+             equal and not len(changed) and not order_changed)
     _budget(value[0].memory_bytes + changed.memory_bytes)
     with _LOCK:
         if compare_hidden:
@@ -1455,6 +1853,19 @@ def get_snapshot(auth, identity, section, *, platform='fortios', profile=PROFILE
     return value
 
 
+def get_minimal_record(auth, identity, section, *, include_defaults):
+    """A retained FortiOS record of the 1.0.17 minimal profile (``PROFILE``, redaction version 1), or None when the
+    snapshot has another profile.  Such a record is paged as stored under its own profile and version
+    (docs/security/redaction-versions.md, rules 1 and 3) and compared only with records of its version."""
+    value = _scoped_snapshot(auth, identity, section, 'fortios')
+    if value.profile != PROFILE:
+        return None
+    if (not value.historical or value.redaction_version != 1 or type(include_defaults) is not bool or
+            value.include_defaults != include_defaults):
+        raise ValueError('configuration snapshot capture options mismatch')
+    return value
+
+
 def get_full_snapshot(auth, identity, section, *, platform, include_defaults):
     value = _scoped_snapshot(auth, identity, section, platform)
     _snapshot_profile(value.profile, platform)
@@ -1507,7 +1918,7 @@ def filter_digest(snapshot_id, contains, context):
     return hmac.digest(_KEY, value, 'sha256').hex()
 
 
-def filtered_content(text, contains, context, serialized_markers=True, secrets=()):
+def filtered_content(text, contains, context, serialized_markers=True, secrets=(), *, profile=None):
     filter_arguments(contains, context)
     if contains is None:
         return text, 0, None
@@ -1536,7 +1947,7 @@ def filtered_content(text, contains, context, serialized_markers=True, secrets=(
                 _budget(out.memory_bytes + len(line) * (context + 1))
                 checked = out.memory_bytes
         _budget(out.memory_bytes)
-        return response_content(out.finish(), secrets), total, matched
+        return response_content(out.finish(), secrets, profile=profile), total, matched
     finally:
         out.close()
 
@@ -1554,7 +1965,8 @@ def filtered_snapshot(lookup, identity, contains, context, offset, secrets=()):
         baseline = replace(snapshot, filtered=None)
         _SNAPSHOTS[identity] = baseline
     snapshot = None
-    text, total, matched = filtered_content(baseline.text, contains, context, baseline.profile == PROFILE, secrets)
+    text, total, matched = filtered_content(baseline.text, contains, context, baseline.profile == PROFILE, secrets,
+                                           profile=baseline.profile)
     with _LOCK:
         if _SNAPSHOTS.get(identity) is not baseline or time.monotonic() - baseline.created > _TTL:
             raise ValueError('configuration snapshot not found or expired')
@@ -1610,8 +2022,14 @@ class HistoryRedactionChanged(ConfigurationBaselineError):
     pass
 
 
+# A Cisco/Arista record of redaction version 1 (_snapshot_profile). Its own name: REDACTION_VERSION_CHANGED is the
+# text of RedactionVersionChanged (merge sanit-r3 + W6 defined both under one name, the later one won).
+EARLIER_REDACTION_VERSION = ('configuration snapshot of an earlier redaction version '
+                             '(config_snapshot_redaction_changed); take a fresh capture or backup')
+
+
 def _baseline_safe(snapshot, auth):
-    if response_content(snapshot.text, auth.redaction_secrets) is not snapshot.text:
+    if response_content(snapshot.text, auth.redaction_secrets, profile=snapshot.profile) is not snapshot.text:
         raise HistoryRedactionChanged('configuration baseline redaction changed; fresh capture required')
 
 
@@ -1642,7 +2060,7 @@ def _encode_saved_snapshot(snapshot, target, identity, approved, *, origin=None,
                   section=snapshot.section, firmware=list(snapshot.firmware), profile=snapshot.profile,
                   include_defaults=snapshot.include_defaults, metadata=snapshot_metadata(snapshot),
                   redacted_count=snapshot.redacted_count, content_sha256=snapshot.text.sha256,
-                  text=snapshot.text.page(0, snapshot.text.total)[0])
+                  text=snapshot.text.page(0, snapshot.text.total)[0], redaction_version=snapshot.redaction_version)
     if origin is not None:
         record.update(version=2, origin=origin)
     if started is not None:
@@ -1729,6 +2147,14 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
             extra_keys.add('started_at')
     elif type(version) is not int or version != 1:
         raise ValueError()
+    if type(record) is dict and 'redaction_version' in record:
+        # docs/security/redaction-versions.md: records written from 1.0.18 on name their redaction version.
+        extra_keys = extra_keys | {'redaction_version'}
+        redaction_version = record['redaction_version']
+        if type(redaction_version) is not int or redaction_version not in (1, SECRET_CLASS_REDACTION_VERSION):
+            raise ValueError()
+    else:
+        redaction_version = 1
     if (type(record) is not dict or set(record) != {
             'version', 'target', 'snapshot_id', 'approved_at', 'section', 'firmware', 'profile',
             'include_defaults', 'metadata', 'redacted_count', 'content_sha256', 'text'} | extra_keys or
@@ -1759,17 +2185,34 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
     elif (not 2 <= len(record['firmware']) <= 3 or
           any(type(v) is not str or len(v) > 256 for v in record['firmware'])):
         raise ValueError()
+    profile = record['profile']
+    if (platform in ('fortios', 'fortiadc', 'ruckus_unleashed') and
+            profile_redaction_version(platform, profile) != redaction_version):
+        # The profile names the scheme that wrote the text; a record whose version field says otherwise is not read.
+        raise ValueError()
+    predecessor = False
     if platform == 'fortios' and record['profile'] != PROFILE:
         from . import config_fortios
-        # An older full policy may have saved credentials in otherwise valid records.
-        if record['profile'] != config_fortios.policy_for(tuple(record['firmware']), backup=origin == 'backup').identifier:
-            raise ValueError()
+        # An older full policy may have saved credentials in otherwise valid records. Only the current policy, the
+        # 1.0.17 policy of the same firmware (version 1, config_fortios.legacy_identifier) and its listed
+        # predecessor (config_fortios.predecessor_identifier, the LLDP TLV fields) are read.  A version 1 record is
+        # paged as stored and compared only with version 1 records.
+        firmware, backup = tuple(record['firmware']), origin == 'backup'
+        if redaction_version == SECRET_CLASS_REDACTION_VERSION:
+            if record['profile'] != config_fortios.policy_for(firmware, backup=backup).identifier:
+                raise ValueError()
+        else:
+            current = config_fortios.legacy_identifier(firmware, backup=backup)
+            if record['profile'] != current:
+                if record['profile'] != config_fortios.predecessor_identifier(firmware, backup=backup):
+                    raise ValueError()
+                predecessor = current
     if key is not None:
         from . import config_fortiadc
 
         if (record['section'] != 'all' or not record['include_defaults'] or
                 len(record['firmware']) != 3 or
-                record['profile'] != config_fortiadc.policy_for(tuple(record['firmware'])).identifier):
+                record['profile'] not in config_fortiadc.readable_identifiers(tuple(record['firmware']))):
             raise ValueError()
     metadata = _capture_metadata(record['metadata'] if record['profile'] != PROFILE else None)
     if origin == 'backup' and (record['section'] != 'all' or record['profile'] == PROFILE or not metadata or
@@ -1785,10 +2228,16 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
         builder.close()
     if content.sha256 != record['content_sha256']:
         raise ValueError()
+    if predecessor and config_fortios.predecessor_equivalent(content.lines(), record['metadata']):
+        # The stored text and metadata are what the current policy gives for the same capture: the record is
+        # compared and paged as one of the current policy. Otherwise it keeps its own identifier: readable and
+        # comparable with records of that identifier only.
+        profile = predecessor
     loaded = Snapshot(scope(auth, platform), content, HiddenRecords(), time.monotonic(),
                       record['redacted_count'], record['section'], tuple(record['firmware']),
-                      record['profile'], record['include_defaults'], metadata, historical=True,
-                      origin=origin, captured_at=record['approved_at'], started_at=record.get('started_at'))
+                      profile, record['include_defaults'], metadata, historical=True,
+                      origin=origin, captured_at=record['approved_at'], started_at=record.get('started_at'),
+                      redaction_version=redaction_version)
     _baseline_safe(loaded, auth)
     return record, loaded
 
@@ -1874,9 +2323,11 @@ def _history_directory(auth, platform):
     return directory / target
 
 
-def _history_shape(snapshot, *, legacy_fortiadc=False):
+def _history_shape(snapshot, *, legacy_fortiadc=False, profile=None):
     platform = snapshot.scope[1]
     identity = _comparable_identity(snapshot, platform)
+    if profile is not None:
+        identity = (*identity[:2], profile, *identity[3:])
     if platform == 'fortiadc':
         # Preserve existing filename hashes. Pair archives using their authenticated capture metadata.
         identity = identity[:-1]
@@ -1995,7 +2446,8 @@ def _publish_history(auth, platform, directory, fd, identity, snapshot, captured
                 unavailable_count += 1
                 unavailable_bytes += info.st_size
                 continue
-            comparable = _comparable_identity(loaded, platform) == comparable_identity
+            comparable = (_comparable_identity(loaded, platform) == comparable_identity and
+                          loaded.redaction_version == snapshot.redaction_version)
             file = store._File(previous, info.st_size, info.st_blocks * 512, identity=store._identity(info))
             complete = dict(loaded.metadata).get('configuration_complete') is True
             entries.append((approved, info.st_mtime_ns, file, match[1], comparable, loaded.origin,
@@ -2087,7 +2539,10 @@ def _verify_history_file(auth, platform, directory, path, match, *, staged=0, ke
                                           staged=staged, key=key, dir_fd=dir_fd, history=True)
     if record['snapshot_id'] != match[1]:
         raise ValueError()
-    if match[2] != _history_shape(loaded) and (key is None or match[2] != _history_shape(loaded, legacy_fortiadc=True)):
+    # The file name carries the shape under the stored profile (a FortiOS predecessor record is loaded with the
+    # current identifier when its text is the same under both policies).
+    if (match[2] != _history_shape(loaded, profile=record['profile'])
+            and (key is None or match[2] != _history_shape(loaded, legacy_fortiadc=True))):
         raise ValueError()
     if key is not None and not config_fortiadc.full_capture_complete(loaded.text):
         raise ValueError()
@@ -2119,6 +2574,7 @@ class BackupInfo:
     snapshot_id: str
     captured_at: str
     identity: tuple
+    redaction_version: int = 1
 
 
 def recent_backups(auth, platform):
@@ -2150,7 +2606,8 @@ def recent_backups(auth, platform):
                     info = os.stat(name, dir_fd=fd, follow_symlinks=False)
                     loaded = _verify_history_file(auth, platform, directory, directory / name, match, key=key, dir_fd=fd)
                     if loaded.origin == 'backup':
-                        item = BackupInfo(match[1], loaded.captured_at, _comparable_identity(loaded, platform))
+                        item = BackupInfo(match[1], loaded.captured_at, _comparable_identity(loaded, platform),
+                                          loaded.redaction_version)
                         entries.append((item.captured_at, info.st_mtime_ns, item.snapshot_id, item))
                     del loaded
                 except HistoryRedactionChanged:

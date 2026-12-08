@@ -51,10 +51,17 @@ def test_snmp_context_keeps_unrelated_names_and_edit_names():
     ("config switch-controller custom-command\nedit command\n", "next\nend\n", "command",
      "set passwd " + CANARY),
     ("config wireless-controller apcfg-profile\nedit profile\nconfig command-list\nedit 1\n",
-     "next\nend\nnext\nend\n", "value", "opaque " + CANARY),
+     "next\nend\nnext\nend\n", "value", "set psk " + CANARY),
 ])
-def test_command_context_replaces_the_entire_value(opening, closing, attribute, value):
-    assert_hidden(opening + f'set {attribute} "{value}"\n' + closing, attribute)
+def test_command_context_masks_only_the_secret(opening, closing, attribute, value):
+    body = "config vdom\nedit root\nconfig user tacacs+\nedit server\nset key " + CANARY
+    body += "\nset server 192.0.2.50\nnext\nend\nnext\nend\n" + value
+    snapshot = opening + f'set {attribute} "{body}"\n' + closing
+    public = fortios_redact.public_text(snapshot, KEY)
+    assert CANARY not in public and "synthetic-opaque" not in public
+    assert "set key <redacted-secret>" in public and "set server 192.0.2.50" in public
+    changed = fortios_redact.public_text(snapshot.replace(CANARY, "replacement-value"), KEY)
+    assert changed == public and changed.secret_digest != public.secret_digest
 
 
 def test_command_context_keeps_unrelated_values():
@@ -71,8 +78,6 @@ def test_command_context_keeps_unrelated_values():
     ("config vpn ipsec manualkey-interface\nedit tunnel\n", "next\nend\n", "enc-key"),
     ("config system acme\nconfig accounts\nedit account\n", "next\nend\nend\n", "privatekey"),
     ("config user krb-keytab\nedit identity\n", "next\nend\n", "keytab"),
-    ("config switch-controller managed-switch\nedit switch\n", "next\nend\n", "switch-dhcp_opt43_key"),
-    ("config system global\n", "end\n", "MiXeDKeyMaterial"),
 ])
 def test_key_names_without_enc(opening, closing, attribute):
     assert_hidden(opening + f'set {attribute} "{CANARY}"\n' + closing, attribute)
@@ -90,7 +95,6 @@ def test_key_name_exceptions_still_hide_enc(attribute):
 
 
 @pytest.mark.parametrize(("table", "attribute", "url"), [
-    ("system automation-action", "uri", "https://example.test/hooks/" + CANARY),
     ("system external-resource", "resource", "https://user:" + CANARY + "@example.test/data"),
     ("system external-resource", "resource", "https://example.test/data?token=" + CANARY),
     ("system global", "uri", "//user:" + CANARY + "@example.test/data"),
@@ -149,7 +153,9 @@ def test_unknown_table_name_stays_out_of_mcp_preview(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("firmware", "volatile"), [
     ("FGT60F 7.6.8 build3744", True),
+    ("FGT60F 7.6.9 build3752", True),
     ("FGT80F 8.0.2 build0251", False),
+    ("FGT80F 8.0.3 build0253", False),
 ])
 def test_sae_volatile_scope(firmware, volatile):
     template = "config wireless-controller vap\nedit sample\nset sae-password ENC {}\nnext\nend\n"
@@ -157,4 +163,5 @@ def test_sae_volatile_scope(firmware, volatile):
                      for value in ("synthetic-first", "synthetic-second"))
     assert first == second and "synthetic-" not in first
     assert (first.secret_digest == second.secret_digest) is volatile
-    assert fortios_redact.VOLATILE == {("FGT60F", "7.6.8 build3744", "wireless-controller vap", "sae-password")}
+    assert fortios_redact.VOLATILE == {("FGT60F", "7.6.8 build3744", "wireless-controller vap", "sae-password"),
+                                       ("FGT60F", "7.6.9 build3752", "wireless-controller vap", "sae-password")}

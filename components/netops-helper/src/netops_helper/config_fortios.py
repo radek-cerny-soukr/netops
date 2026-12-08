@@ -1,3 +1,4 @@
+import dataclasses
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -8,7 +9,8 @@ from . import configuration
 
 # Tested builds, one field policy config-fortios-<version>.json each. They are not a
 # gate: another version or build is read with the nearest policy (policy_firmware) and firmware_support "untested".
-# The redaction stays fail-closed there: a field outside the policy is hidden as <UNVERIFIED:...>.
+# The policy names the secret fields; every other field is published, also one it does not list (a newer firmware),
+# unless its name is one of the explicit secret names (docs/security/secret-classes.md).
 _BUILDS = {'7.6.8': '3744', '8.0.2': '0251'}
 _HEADERS = frozenset(('config-version', 'conf_file_ver', 'buildno', 'global_vdom'))
 _SCOPED_SECTIONS = frozenset((
@@ -64,21 +66,52 @@ def firmware_support(firmware, function='config_read and config_snapshot for For
                           function=function)
 
 
+_PREFIXES = ((), ('global',), ('vdom',))
+_SIBLING_HEADERS = ((('system automation-action', 'http-headers'), 'key', 'value'),
+                    (('icap profile', 'icap-headers'), 'name', 'content'))
+
+
 @lru_cache(maxsize=4)
-def _policy(version, backup=False):
+def _data(version):
     data = json.loads(Path(__file__).with_name('config-fortios-' + version + '.json').read_text())
     if data['version'] != version:
         raise ValueError('configuration policy identity mismatch')
-    prefixes = ((), ('global',), ('vdom',))
+    return data
+
+
+def _groups(data):
     fields = frozenset((prefix + tuple(path), field)
-                       for prefix in prefixes for path, field in data['fields'])
-    edits = frozenset(prefix + tuple(path) for prefix in prefixes for path in data['edits'])
+                       for prefix in _PREFIXES for path, field in data['fields'])
+    edits = frozenset(prefix + tuple(path) for prefix in _PREFIXES for path in data['edits'])
     edits = edits | frozenset((('vdom',),))
-    opaque = frozenset(prefix + tuple(path) for prefix in prefixes for path in data['opaque'])
+    opaque = frozenset(prefix + tuple(path) for prefix in _PREFIXES for path in data['opaque'])
     secret_fields = frozenset((prefix + tuple(path), field)
-                              for prefix in prefixes for path, field in data['secret_fields'])
+                              for prefix in _PREFIXES for path, field in data['secret_fields'])
+    unverified = frozenset((prefix + tuple(path), field)
+                           for prefix in _PREFIXES for path, field in data['unverified_fields'])
+    siblings = frozenset((prefix + path, name, value)
+                         for prefix in _PREFIXES for path, name, value in _SIBLING_HEADERS)
+    return fields, edits, opaque, secret_fields, unverified, siblings
+
+
+@lru_cache(maxsize=4)
+def _policy(version):
+    """The field policy of the secret-class scheme (redaction version 2); ordinary reads and backups share it."""
+    data = _data(version)
+    fields, edits, opaque, secret_fields, unverified, siblings = _groups(data)
+    return configuration.FullConfigPolicy('fortios', fields, edits, opaque, _HEADERS, True,
+                                         secret_fields=secret_fields, unverified_fields=unverified,
+                                         sibling_header_fields=siblings,
+                                         secret_names=frozenset(data['secret_names']))
+
+
+@lru_cache(maxsize=4)
+def _legacy_policy(version, backup=False):
+    """The 1.0.17 allowlist policy (redaction version 1), kept only for its identifier: records it wrote stay
+    readable and are compared only with records of the same version."""
+    fields, edits, opaque, secret_fields, unverified, siblings = _groups(_data(version))
     if backup:
-        # Free-form labels can contain credentials shared with a different account.
+        # 1.0.17 backups hid free-form labels as well.
         location_paths = {
             ('system snmp sysinfo',), ('switch-controller snmp-sysinfo',),
             ('switch-controller managed-switch', 'snmp-sysinfo'), ('wireless-controller snmp',),
@@ -91,19 +124,73 @@ def _policy(version, backup=False):
         )
         fields -= free_text
         secret_fields |= free_text
-    sibling_headers = ((('system automation-action', 'http-headers'), 'key', 'value'),
-                       (('icap profile', 'icap-headers'), 'name', 'content'))
     return configuration.FullConfigPolicy('fortios', fields, edits, opaque, _HEADERS, True,
-                                         secret_fields=secret_fields,
-                                         unverified_fields=frozenset((prefix + tuple(path), field)
-                                             for prefix in prefixes for path, field in data['unverified_fields']),
-                                         sibling_header_fields=frozenset((prefix + path, name, value)
-                                             for prefix in prefixes for path, name, value in sibling_headers))
+                                         secret_fields=secret_fields, unverified_fields=unverified,
+                                         sibling_header_fields=siblings, redaction_version=1)
 
 
 def policy_for(firmware, *, backup=False):
-    version = policy_firmware(firmware)
-    return _policy(version, backup=True) if backup else _policy(version)
+    """The field policy for this firmware; a backup uses the same policy as an ordinary read."""
+    return _policy(policy_firmware(firmware))
+
+
+def default_policy():
+    """The policy of the newest tested build, for a capture without a firmware identity."""
+    return _policy(max(_BUILDS, key=_version))
+
+
+def legacy_identifier(firmware, *, backup=False):
+    """The identifier of the 1.0.17 field policy (redaction version 1) of this firmware, backup or ordinary read."""
+    return _legacy_policy(policy_firmware(firmware), backup).identifier
+
+
+# The one earlier revision of the field policies whose records stay readable. Up to 1.0.17 both policies listed the
+# switch-controller lldp-profile field "802", which FortiOS does not have, instead of 802.1-tlvs and 802.3-tlvs;
+# nothing else differs. A record of that revision is never redacted again: its stored text is used as stored.
+_LLDP_PROFILE = ('switch-controller lldp-profile',)
+TLV_FIELDS = ('802.1-tlvs', '802.3-tlvs')
+PREDECESSOR_FIELD = '802'
+
+
+@lru_cache(maxsize=4)
+def _predecessor(version, backup=False):
+    policy = _legacy_policy(version, backup)
+    prefixes = _PREFIXES
+    added = frozenset((prefix + _LLDP_PROFILE, field) for prefix in prefixes for field in TLV_FIELDS)
+    earlier = frozenset((prefix + _LLDP_PROFILE, PREDECESSOR_FIELD) for prefix in prefixes)
+    if not added <= policy.public_fields or earlier & policy.public_fields:
+        raise ValueError('configuration policy predecessor mismatch')
+    return dataclasses.replace(policy, public_fields=(policy.public_fields - added) | earlier).identifier
+
+
+def predecessor_identifier(firmware, *, backup=False):
+    """The identifier of the field policy before the LLDP TLV fix that redacted a record of this firmware (backup or
+    ordinary read; redaction version 1)."""
+    return _predecessor(policy_firmware(firmware), backup)
+
+
+def readable_identifiers(firmware, *, backup=False):
+    """Every redaction profile whose stored records of this firmware are read: the current one and version 1."""
+    return frozenset((policy_for(firmware, backup=backup).identifier, legacy_identifier(firmware, backup=backup),
+                      predecessor_identifier(firmware, backup=backup)))
+
+
+def predecessor_equivalent(lines, metadata):
+    """True when a record of the predecessor policy has exactly the text and metadata the current policy gives:
+    no field line hidden as unverified under 802.1-tlvs or 802.3-tlvs (the complete list of unverified fields
+    proves it) and no line of the field "802", which the predecessor showed and the current policy hides."""
+    count = metadata.get('unverified_count')
+    if type(count) is not int:
+        return False
+    if count:
+        labels = metadata.get('unverified_fields')
+        if metadata.get('unverified_truncated') is not False or type(labels) is not list:
+            return False
+        names = {prefix + _LLDP_PROFILE[0] + ' / ' + field
+                 for prefix in ('', 'global / ', 'vdom / ') for field in TLV_FIELDS}
+        if any(label in names for label in labels):
+            return False
+    return not any(re.match(rb'\s*set 802(?: |\r?\n|$)', line) for line in lines)
 
 
 def verify_identity(status):

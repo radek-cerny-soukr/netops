@@ -1,3 +1,4 @@
+from pathlib import Path
 import sys
 import tempfile
 
@@ -201,6 +202,20 @@ def test_live_fdb_replay_requires_paging_and_leaves_no_marker(fake):
         assert result.rc == 0 and result.complete and result.pages == 1 and result.stdout == payload
 
 
+def test_hardware_pager_as_last_output_then_erased_prompt_on_same_line(fake):
+    # 9.3.3.0 on a 5320: the reply ends with the pager; after the space the switch erases the
+    # marker and prints the prompt on that line without a newline.
+    query = "show ip arp"
+    payload = (Path(__file__).parent / "fixtures" / "fabric-engine-9.3.3.0" / "arp-final-pager.txt").read_bytes()
+    steps = [(query.encode(), [payload.replace(b"\n", b"\r\n") + PAGER, "space", ERASE + PRIV,
+                               "probe", b"\r\n" + PRIV])]
+    with fake(steps, start=PRIV) as shell:
+        result = shell.run(query)
+        assert result.rc == 0 and result.complete and result.pages == 1 and result.refusal is None
+        assert result.stdout == payload.rstrip(b"\n") + b"\n"
+        assert shell.prompt.mode == "privileged_exec"
+
+
 def test_residual_pager_marker_prevents_complete_result(fake):
     query = "show vlan mac-address-entry"
     payload = PAGER + b"\n" + capture("vlan-mac-all")
@@ -254,6 +269,17 @@ def test_timeout_and_unexpected_logout_remain_errors(fake):
     assert caught.value.code == "idle_timeout"
 
     shell = fake([], logout="Connection reset by peer\n")
+    with pytest.raises(SessionError) as caught:
+        shell.logout()
+    assert caught.value.code == "logout_failed"
+
+
+@pytest.mark.parametrize("reason", ["7", "11"])
+def test_logout_accepts_the_measured_disconnect_reasons(fake, reason):
+    # A physical 5320 on 9.3.3.0 answered logout with reason 7 or, in about one of six sessions, 11.
+    shell = fake([], logout=f"Received disconnect from 192.0.2.10 port 2222:{reason}: Logged out.\r\n")
+    shell.logout()
+    shell = fake([], logout="Received disconnect from 192.0.2.10 port 2222:2: Protocol error.\r\n")
     with pytest.raises(SessionError) as caught:
         shell.logout()
     assert caught.value.code == "logout_failed"

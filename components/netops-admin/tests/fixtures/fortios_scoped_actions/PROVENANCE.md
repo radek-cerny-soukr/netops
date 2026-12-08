@@ -28,3 +28,13 @@ corresponding `get system global | grep '^timezone '` read of the Prague zone.
 Fortinet also documents the CLI causes, the zero expiry and example list rows
 for policy-generated bans in its [IP ban CLI guide](https://docs.fortinet.com/document/fortigate/7.4.8/administration-guide/944492/ip-ban-using-the-cli)
 and [security profile guide](https://docs.fortinet.com/document/fortigate/7.6.2/administration-guide/49251/ip-ban-using-security-profiles).
+
+## FortiOS 8.0.3 build0253 (FortiGate 80F HA primary, 2026-12-05)
+
+`bans-empty-803.txt`, `sessions-803.txt` and `checksum-ha-803.txt` replay `diagnose user banned-ip list`,
+`get system admin list` and `diagnose sys ha checksum show` read in one SSH session of the super_admin test
+account on the HA primary (19:17 UTC). The prompt was removed. In
+the session row the account is replaced by `user01`, the device address by 192.0.2.100 and the client address
+by 203.0.113.254 (column alignment kept). The HA checksum answer is unchanged: on an HA member it holds a
+`debugzone` block before the `checksum` block. The ban list and the time zone answer
+(`timezone            : Europe/Prague`) had the same form as on 7.6.8.

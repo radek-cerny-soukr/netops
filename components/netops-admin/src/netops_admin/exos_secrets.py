@@ -30,7 +30,10 @@ else sees the answer. The readback keeps only the parsed state, which has no sec
 Nothing of a secret, plain or encrypted, is written to the plan, the journal, the audit, a preview or a readback:
 tests ``test_exos_aaa.py::test_secret_value_never_stored`` (also the encrypted value of the check answers) and
 ``test_exos_aaa.py::test_a_check_answer_is_redacted_when_read``. ``hide`` and ``redact`` are helpers for a text
-kept whole (no caller of the ExtremeXOS path keeps one today).
+kept whole (no caller of the ExtremeXOS path keeps one today); since redaction version 2 (1.0.18,
+docs/security/secret-classes.md) they replace only the value of a secret with the dialect rules that the Helper
+configuration capture uses (``netops_helper.secret_syntax.exos``): the server address, the user, the key id and the
+rest of the line stay.
 """
 from __future__ import annotations
 
@@ -39,6 +42,7 @@ from hmac import new as hmac_new
 import re
 
 from netops_admin.errors import Rejected
+from netops_helper.secret_syntax import exos as exos_syntax
 
 PLACEHOLDER = re.compile(r"<vault-secret:([A-Z][A-Z0-9_]{0,63})>")
 DEVICE_PLACEHOLDER = re.compile(r"<device-secret:([a-z][a-z0-9-]{0,31})>")
@@ -50,7 +54,6 @@ CHANGED = "secret_object_changed"
 # the encrypted forms ExtremeXOS 33.7 prints: "#$<base64>" (shared secrets, SNMPv3 keys as hex of it) and the
 # crypt form "$5$salt$hash" of an account; a "shared secret" field of show radius / show tacacs
 ENCRYPTED = re.compile(r'#\$[A-Za-z0-9+/=]+|\$[0-9]\$[^\s"]+|(?:[0-9a-f]{2}:){15,}[0-9a-f]{2}')
-SECRET_FIELD = re.compile(r"(?im)^.*\b(?:shared secret|encrypted|auth-encrypted|privacy-encrypted)\b.*$")
 _TAG_CONTEXT = "exos-vault"
 _DEVICE_CONTEXT = "exos-device"
 
@@ -100,12 +103,14 @@ def redact_values(text: str) -> str:
 
 
 def redact(text: str) -> str:
-    """Every line holding an encrypted value or a secret field becomes <redacted-secret> (a check answer or a
-    configuration text kept by Admin)."""
+    """A check answer or a configuration text kept by Admin with the value of every secret replaced by
+    <redacted-secret>: the dialect rules of the configuration commands (also typed or logged without
+    ``encrypted``), private key blocks, then the secret fields and encrypted values of redact_values. The rest of
+    each line stays (test_privacy_canaries_matrix.py)."""
     if not text:
         return text
-    lines = text.split("\n")
-    return "\n".join(REDACTED if ENCRYPTED.search(line) or SECRET_FIELD.fullmatch(line) else line for line in lines)
+    masker = exos_syntax.Masker(REDACTED)
+    return redact_values("\n".join(masker.line(line) for line in text.split("\n")))
 
 
 def check_plan(module, table, plan) -> None:
@@ -206,14 +211,15 @@ class ExosSecrets:
             try:
                 value = access.secret_value(entry)
             except Rejected as exc:
-                raise Rejected(["%s: the vault entry %s cannot be used (%s)" % (name, entry, "; ".join(exc.reasons))],
+                raise Rejected(["For %s, the vault entry %s cannot be used (%s)"
+                                % (name, entry, "; ".join(exc.reasons))],
                                reason_codes=[REF_UNUSABLE]) from None
             except Exception as exc:
-                raise Rejected(["%s: the vault entry %s cannot be read (%s)" % (name, entry, type(exc).__name__)],
+                raise Rejected(["For %s, the vault entry %s cannot be read (%s)" % (name, entry, type(exc).__name__)],
                                reason_codes=[REF_UNUSABLE]) from None
             if not secret_value_valid(attribute, value):
                 low, high = attribute.length
-                raise Rejected(["%s: the value of the vault entry %s is not %d to %d characters of the alphabet %s"
+                raise Rejected(["For %s, the value of the vault entry %s is not %d to %d characters of the alphabet %s"
                                 % (name, entry, low, high, attribute.alphabet)], reason_codes=[VALUE_UNSUPPORTED])
             values[entry] = value
         if len(set(values.values())) != len(values):

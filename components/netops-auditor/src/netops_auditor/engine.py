@@ -19,12 +19,14 @@ _CHECKS = {}
 _CONTEXTUAL = set()
 _STATUS = {}
 _AUDITOR = {}
+_UNCONFIGURED = {}
 
 EVALUATED = "evaluated"
 NOT_EVALUATED = "not-evaluated"
 UNSUPPORTED = "unsupported"
 RULE_STATES = (EVALUATED, NOT_EVALUATED, UNSUPPORTED)
 SECTION_MISSING = "section-missing"
+POLICY_NOT_CONFIGURED = "policy-not-configured"
 
 
 class CatalogError(Exception):
@@ -57,9 +59,13 @@ def section_missing(name: str) -> str:
 
 
 def check(name, contextual=False, status=None, *, audit_context=False, applies=None, partial=False,
-          offline_scope=None):
-    """Register a check. Auditor callbacks receive (tree, AuditContext)."""
-    if (applies is not None or partial or offline_scope is not None) and not audit_context:
+          offline_scope=None, unconfigured=None):
+    """Register a check. Auditor callbacks receive (tree, AuditContext).
+
+    applies: predicate over the audit intent. A check the intent does not request reads and checks
+    nothing, so an Auditor run reports it not-evaluated with the reason `unconfigured`
+    (policy-not-configured by default), outside the score and not required."""
+    if (applies is not None or partial or offline_scope is not None or unconfigured) and not audit_context:
         raise CheckError("Auditor context is required for applicability or partial evaluation")
     if partial and status is None:
         raise CheckError("partial evaluation requires a status callback")
@@ -69,6 +75,8 @@ def check(name, contextual=False, status=None, *, audit_context=False, applies=N
         _CHECKS[name] = function
         if audit_context:
             _AUDITOR[name] = (applies, partial, offline_scope)
+            if applies is not None:
+                _UNCONFIGURED[name] = unconfigured or POLICY_NOT_CONFIGURED
         if contextual:
             _CONTEXTUAL.add(name)
         if status is not None:
@@ -302,7 +310,11 @@ def evaluate(tree, tenant: str, device: str, rules, policy=None, *, context=None
         if rule.scope_gate:
             continue
         if not _applies(rule, context):
-            states[rule.id] = (EVALUATED, "")
+            # The Admin audit gate reads no intent (no context, or intent_read False) and keeps the check
+            # evaluated; an Auditor run reports a check its intent does not request as not evaluated.
+            reads_intent = context is not None and context.intent_read
+            unconfigured = _UNCONFIGURED.get(rule.check) if reads_intent else None
+            states[rule.id] = (NOT_EVALUATED, unconfigured) if unconfigured else (EVALUATED, "")
             continue
         states[rule.id] = _status(rule, tree, policy, context)
         state = states[rule.id][0]

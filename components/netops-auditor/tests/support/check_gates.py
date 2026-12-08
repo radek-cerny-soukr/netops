@@ -60,7 +60,8 @@ REQUIRED_RULE_FIELDS = (
 )
 
 FIXTURE_NAMES = ("positive.conf", "negative.conf")
-TAXONOMY_AREAS = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "l3", "ports", "fabric"})
+TAXONOMY_AREAS = frozenset({"mgmt", "aaa", "snmp", "time", "logging", "services", "l2", "l3", "ports", "fabric",
+                            "stp", "lldp", "nac", "dhcp", "poe"})
 LEGACY_TAXONOMY_IDS = frozenset({
     'fortios.mgmt.wan-admin-access',
     'fortios.logging.no-syslog-target',
@@ -90,7 +91,8 @@ LEGACY_IDENTITIES = {
     "fortiadc": "bb9c6069dd5c44186e40d04e2dc09e8a7fc241cd0d1112a4156dd25070d6a25f",
 }
 FINAL_COUNTS = {"fortios": 43, "exos": 27, "cisco-ios": 22, "cisco-nxos": 19,
-                "arista-eos": 20, "juniper-junos": 19, "fortiadc": 9, "linux": 28, "ruckus": 19}
+                "arista-eos": 20, "juniper-junos": 19, "fortiadc": 9, "linux": 28, "ruckus": 19,
+                "fortiswitch": 27}
 
 
 def fixture_names(identifier):
@@ -117,9 +119,21 @@ ALGORITHM_NAMESPACES = ("openssh.com", "libssh.org")
 # Loopback addresses (RFC 1122) identify no site; local resolvers and services listen on them.
 LOOPBACK_NETWORK = ipaddress.ip_network("127.0.0.0/8")
 RESERVED_TLDS = frozenset(("example", "invalid", "test", "localhost"))
+# Fact paths of the FortiSwitch snapshot format `fortiswitch-audit-v1` (l1_fortiswitch.FACTS) name typed
+# facts, not hosts; tests/test_fortiswitch_auditor.py keeps this set equal to the format.
+SNAPSHOT_FACT_PATHS = frozenset((
+    "controller.model", "controller.version", "controller.build", "controller.ha_role", "controller.vdom",
+    "controller.custom_commands", "controller.custom_command_bodies", "switch.serial", "switch.firmware",
+    "switch.custom_commands", "mgmt.allowaccess", "mgmt.access_profile", "aaa.switch_profile",
+    "aaa.login_passwd_override", "aaa.login_passwd_present", "snmp.communities", "snmp.users", "logging.switch_log",
+    "logging.remote_log", "l2.storm_control_broadcast", "l2.storm_control_policies", "lldp.profiles", "nac.policies",
+    "fortilink.vlans", "ops.stp_flags", "ops.stp_ports", "ops.port_link", "ops.lldp", "ops.lldp_neighbors",
+))
 
+# A dotted number followed by `-` and a letter or digit (`33.7.1.6-patch1-32`) or by `.` and a digit is a
+# version string, not an address; an address at the end of a sentence (`192.0.2.1.`) is still read.
 IPV4_PATTERN = re.compile(
-    r"(?<![0-9A-Za-z.])([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?![0-9A-Za-z]|\.[0-9])"
+    r"(?<![0-9A-Za-z.])([0-9]{1,3}(?:\.[0-9]{1,3}){3})(?![0-9A-Za-z]|\.[0-9]|-[0-9A-Za-z])"
 )
 DOMAIN_PATTERN = re.compile(
     r"(?<![0-9A-Za-z._-])"
@@ -302,6 +316,8 @@ def _text_errors(relative: str, text: str) -> list:
         for match in DOMAIN_PATTERN.finditer(line):
             candidate = match.group(1)
             if line[match.start() - 1:match.start()] == "@" and candidate.lower() in ALGORITHM_NAMESPACES:
+                continue
+            if candidate in SNAPSHOT_FACT_PATHS:
                 continue
             if _suspect_domain(candidate):
                 errors.append(

@@ -62,16 +62,17 @@ def _plain_attributes(runtime, table, key, value):
 def test_b1_a_placeholder_in_a_non_secret_attribute_is_refused_by_the_plan(lab, tmp_path, table, key, changes,
                                                                            attribute, entry, form):
     """B1: a placeholder or a part of one in a non-secret attribute is refused by the plan before any session writes,
-    in all five tables. The free text comments of a gateway (the only attribute whose pattern admits "<", ">" and
-    ":") is refused already by rule 7 (the word "secret" of a free text: fortios_redacted_in_plan, before every other
-    refusal, also before the fix); every other attribute by canonical_changes with secret_ref_unusable (before the fix
-    by its pattern, without a reason code)."""
+    in all five tables, every attribute by canonical_changes with secret_ref_unusable (before the fix by its pattern,
+    without a reason code). Since W13 this holds for the free text comments of a gateway too (the only attribute whose
+    pattern admits "<", ">" and ":"): redaction masks only the value of a secret class (§83), so the word "secret" of a
+    free text is no secret and no longer refuses the plan with fortios_redacted_in_plan; the vault check names the
+    real reason, a placeholder outside a secret-ref attribute."""
     runtime = lab()
     text = form.format(entry=entry)
     bad = dict(changes, **{attribute: [text] if attribute == "member" else text})
     preview = execute.preview(runtime, "lab", ask(table, key, "create", bad))
-    code = "fortios_redacted_in_plan" if attribute == "comments" else "secret_ref_unusable"
-    assert preview["result"] == "rejected" and preview["reason_codes"] == [code], preview
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["secret_ref_unusable"], preview
+    assert any("attribute %s holds a vault placeholder" % attribute in reason for reason in preview["reasons"]), preview
     assert not runtime.lab.device.applied_blocks
     no_canary(runtime, tmp_path, preview)
 
@@ -82,8 +83,9 @@ def test_b1_an_update_of_the_comments_with_a_placeholder_is_refused(lab, tmp_pat
     assert record["result"] == "confirmed", steps(record)
     preview = execute.preview(runtime, "lab", ask(PHASE1, GATEWAY, "update",
                                                   {"comments": "<vault-secret:VPN_PSK_AF34>"}))
-    # rule 7 (the word "secret" of a free text) comes before every other refusal, also before the fix
-    assert preview["result"] == "rejected" and preview["reason_codes"] == ["fortios_redacted_in_plan"], preview
+    # a placeholder is no secret value (§83): the vault check refuses it, not the redaction rule (since W13)
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["secret_ref_unusable"], preview
+    assert any("attribute comments holds a vault placeholder" in reason for reason in preview["reasons"]), preview
     assert len(runtime.lab.device.applied_blocks) == 1 and _plain_attributes(runtime, PHASE1, GATEWAY, PSK) == []
     no_canary(runtime, tmp_path, preview)
 

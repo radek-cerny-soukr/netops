@@ -1,0 +1,4 @@
+diagnose switch-controller switch-info lldp neighbor s-summary S000SSSS00000004
+Unknown action 0
+
+SSS00SSS00000001(Primary) $ 

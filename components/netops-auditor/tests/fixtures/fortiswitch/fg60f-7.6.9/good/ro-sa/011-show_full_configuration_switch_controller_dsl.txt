@@ -1,0 +1,6 @@
+show full-configuration switch-controller dsl
+
+no object in the end
+Command fail. Return code -160
+
+FortiGate-60F $ 

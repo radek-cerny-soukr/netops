@@ -11,7 +11,8 @@ import re
 from netops_core.port_protection import EXOS_PORT as PORT, FABRIC_ENGINE_PORT, valid_protected_port
 from netops_core.port_protection import vlan_identifier
 
-from .engine import EVALUATED, NOT_EVALUATED, UNSUPPORTED, check
+from .engine import EVALUATED, NOT_EVALUATED, POLICY_NOT_CONFIGURED, UNSUPPORTED, check
+from .fortiswitch_audit import SERIAL as FORTISWITCH_SERIAL
 from .checks_fortiadc import CERTIFICATE_WARNING_FIELD, MAX_CERTIFICATE_WARNING_DAYS
 from .inputs import InputError, read_regular
 from .l1_ruckus import VERSION as RUCKUS_VERSION
@@ -50,7 +51,6 @@ POLICY_FIELDS = {
 MAX_POLICY_BYTES = 262144
 POLICY_FIELD = {"address-policy": "address_networks", "vlan-policy": "vlan_tags",
                 "port-policy": "port_vlans", "port-description": "description_glob"}
-POLICY_NOT_CONFIGURED = "policy-not-configured"
 SCOPE_REASON = "fortios.scope.vdom-unsupported"
 FACTORY_ADDRESSES = {"all": ipaddress.IPv4Network("0.0.0.0/0"), "none": ipaddress.IPv4Network("0.0.0.0/32")}
 RESERVED_VLANS = {"default": "1", "mgmt": None}
@@ -212,8 +212,16 @@ LINUX_INTENT = LINUX_FLAGS | {"account_baseline", "sudo_nopasswd_accounts", "ntp
 LINUX_HOST_ROLES = ("router", "hypervisor", "container-host")
 LINUX_ACCOUNT = re.compile(r"%?[A-Za-z_][A-Za-z0-9_.-]{0,63}\$?")
 LINUX_LISTENER = re.compile(r"(?:tcp|udp)/[1-9][0-9]{0,4}(?::[A-Za-z0-9_.@-]{1,64})?")
+# FortiSwitch (through its FortiLink controller): ports are named per switch as `SERIAL:portN`, the names
+# D1 proved on the 108E and 224E-POE. `dhcp_snooping_vlans` and `syslog_severity` are shared fields.
+FORTISWITCH_FLAGS = frozenset({"dot1x_required", "ip_source_guard_required", "loop_guard_required", "lldp_access_tx"})
+FORTISWITCH_INTENT = FORTISWITCH_FLAGS | {"fortiswitch_uplink_ports", "unused_ports", "voice_ports", "minimum_firmware"}
+FORTISWITCH_PORT = re.compile(r"port[1-9][0-9]{0,2}")
+FORTISWITCH_MODEL = re.compile(r"FortiSwitch-[0-9A-Za-z-]{1,40}")
+FORTISWITCH_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}")
 INTENT_FIELDS = INTENT_FLAGS | FABRIC_ENGINE_INTENT | {"syslog_severity", "management_prefixes", "trusted_dhcp_ports",
-                               "dhcp_snooping_vlans", "account_lockout_required", "ports"} | EXOS_INTENT | LINUX_INTENT
+                               "dhcp_snooping_vlans", "account_lockout_required", "ports"} | EXOS_INTENT | LINUX_INTENT \
+    | FORTISWITCH_INTENT
 SYSLOG_LEVELS = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
 INTENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
 
@@ -248,7 +256,10 @@ def validate_intent(intent, platform):
     _require(platform == "fabric-engine" or not FABRIC_ENGINE_INTENT & intent.keys(),
              "Fabric Engine audit_intent fields require Fabric Engine")
     _require(platform == "linux" or not LINUX_INTENT & intent.keys(), "Linux audit_intent fields require Linux")
+    _require(platform == "fortiswitch" or not FORTISWITCH_INTENT & intent.keys(),
+             "FortiSwitch audit_intent fields require FortiSwitch")
     _validate_linux(intent)
+    _validate_fortiswitch(intent)
     if "login_role" in intent:
         _require(isinstance(intent["login_role"], str)
                  and intent["login_role"] in FABRIC_ENGINE_ROLES,
@@ -363,6 +374,45 @@ def _validate_linux(intent):
                      and int(item.split("/")[1].split(":")[0]) <= 65535, "allowed_listeners")
     if "host_roles" in intent:
         _intent_list(intent["host_roles"], lambda role: role in LINUX_HOST_ROLES, "host_roles")
+
+
+def _fortiswitch_port(value):
+    """A port of one switch, `SERIAL:portN`."""
+    if not isinstance(value, str):
+        return False
+    serial, _colon, port = value.partition(":")
+    return FORTISWITCH_SERIAL.fullmatch(serial) is not None and FORTISWITCH_PORT.fullmatch(port) is not None
+
+
+def _validate_fortiswitch(intent):
+    for field in FORTISWITCH_FLAGS & intent.keys():
+        _require(type(intent[field]) is bool, "audit_intent " + field + " must be boolean")
+    for field in ("unused_ports", "voice_ports"):
+        if field in intent:
+            _intent_list(intent[field], _fortiswitch_port, field)
+    if "fortiswitch_uplink_ports" in intent:
+        # Per switch: the uplink/ISL ports, and whether the list is complete (only then are the other
+        # ports of that switch access ports).
+        switches = intent["fortiswitch_uplink_ports"]
+        _require(isinstance(switches, dict) and len(switches) <= 4096, "invalid audit_intent fortiswitch_uplink_ports")
+        for serial, declared in switches.items():
+            _require(isinstance(serial, str) and FORTISWITCH_SERIAL.fullmatch(serial) is not None
+                     and isinstance(declared, dict) and "ports" in declared and set(declared) <= {"ports", "complete"}
+                     and type(declared.get("complete", False)) is bool,
+                     "invalid audit_intent fortiswitch_uplink_ports")
+            _intent_list(declared["ports"], lambda port: isinstance(port, str)
+                         and FORTISWITCH_PORT.fullmatch(port) is not None, "fortiswitch_uplink_ports ports")
+    if "minimum_firmware" in intent:
+        # Per FortiSwitch model as `diagnose switch-controller switch-info status` prints it.
+        minimum = intent["minimum_firmware"]
+        _require(isinstance(minimum, dict) and 0 < len(minimum) <= 256, "invalid audit_intent minimum_firmware")
+        for model, release in minimum.items():
+            _require(isinstance(model, str) and FORTISWITCH_MODEL.fullmatch(model) is not None
+                     and isinstance(release, dict) and set(release) == {"version", "build"}
+                     and isinstance(release["version"], str)
+                     and FORTISWITCH_VERSION.fullmatch(release["version"]) is not None
+                     and type(release["build"]) is int and 0 < release["build"] <= 999999,
+                     "invalid audit_intent minimum_firmware")
 
 
 def _exos_port(value):

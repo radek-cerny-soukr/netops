@@ -1,0 +1,4 @@
+diagnose switch-controller switch-info bpdu-guard-status S000SSS S00000002
+Unknown action 0
+
+FortiGate-60F $ 

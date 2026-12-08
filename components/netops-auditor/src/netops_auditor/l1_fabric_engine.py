@@ -21,7 +21,9 @@ WRAPPER = re.compile(r"\s*\*{84}\s*")
 
 # Explicit values in the virtual 5520-24T verbose read, absent in its normal read.
 # SSH and Auto-sense were configured on that switch and are intentionally excluded.
+# The physical 5320-48T-8XE and 4220-12P-4X on 9.3.3.0.GA printed the same six values in their verbose reads.
 VM_BUILD = ("5520-24T", "FEGNS3.9.3.1.0.GA")
+DEFAULT_BUILDS = frozenset({VM_BUILD, ("5320-48T-8XE", "9.3.3.0.GA"), ("4220-12P-4X", "9.3.3.0.GA")})
 DEFAULT_HEADINGS = {
     ("boot config", ("flags", "telnetd")): "BOOT",
     ("web-server", ("enable",)): "WEB",

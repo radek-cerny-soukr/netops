@@ -3,11 +3,13 @@
   "table": "poe-cycle",
   "measured": true,
   "measured_evidence": [
-    {"platform": "FortiSwitch-224E-POE", "version": "8.0.2 build0251", "date": "2026-11-28", "operations": ["apply"]}
+    {"platform": "FortiSwitch-224E-POE", "version": "8.0.2 build0251", "date": "2026-11-28", "operations": ["apply"]},
+    {"platform": "FortiSwitch-224E-POE", "version": "8.0.3 build0253", "date": "2026-12-07", "operations": ["apply"]}
   ],
   "versions": [
     "7.6.8 build3744",
-    "8.0.2 build0251"
+    "8.0.2 build0251",
+    "8.0.3 build0253"
   ],
   "exact_versions": true,
   "ops": [

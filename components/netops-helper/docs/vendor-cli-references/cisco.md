@@ -31,6 +31,8 @@ IOS probe source links: [IOS ping and ping vrf reference](https://www.cisco.com/
 
 The NetOps 1.0.7 additions are the same on `cisco_ios` and `cisco_xe` (the IOS rows cite the IOS 15.2(7)E consolidated command reference, the XE rows the IOS-XE 17.15 complete command reference): `route_table`, `ospf_interfaces`, `stp_tree`, `stp_root`, `stp_inconsistent`, `stp_vlan`, `err_disabled`, `errdisable_recovery`, `interfaces_description`, `interfaces_trunk`, `interface_switchport`, `interface_transceiver`, `power_inline`, `vtp_status`, `vlan_details`, `ntp_status`, `ntp_associations`, `stack_members`, `stack_ports`, `log_messages` (the fixed `show logging`, bounded by the device's log buffer) and, XE only, `platform_resources`. They were run on IOSv 15.9(3)M12, IOSvL2 15.2(20200924) in the lab; `interface_transceiver`, `power_inline`, `stack_members`, `stack_ports`, `platform_resources` and the environment reads cannot be answered by those images and are `verified: docs-only`. Their output is in `tests/fixtures/real/cisco_ios`. On a router image (IOSv) the switch-only reads (`interfaces`, `mac_table`, `vlans`, STP, trunk, err-disable, PoE) are answered `Line has invalid autocommand "..."`, which the Helper classifies like a refused command (`permission_denied`).
 
+On IOS and IOS XE, `log_warnings` reads the same `show logging` buffer and returns events at severity 0–4 with their continuation lines.
+
 The NetOps 1.0.7 additions for `cisco_nxos` (all cite the [NX-OS 10.5(x) complete show-command reference](https://www.cisco.com/c/en/us/td/docs/dcn/nx-os/nexus9000/105x/command-reference/show/b_n9k_show_commands_1051.pdf)): `route_table`, `ospf_interfaces`, `bgp_summary`, `stp_tree`, `stp_root`, `stp_blocked`, `stp_inconsistent`, `stp_vlan`, `err_disabled`, `errdisable_recovery`, `interfaces_description`, `interfaces_trunk`, `interfaces_counters_errors`, `interface_switchport`, `interface_transceiver`, `vlan_details`, `ntp_status`, `ntp_associations` (`show ntp peer-status`), `system_resources`, `reset_reason`, `modules`, `license_usage`, `redundancy_status`, `features`, `vrfs`, `bfd_neighbors`, `vpc_consistency`, `vpc_orphan_ports`, `dhcp_snooping_binding`, `access_lists` and `log_messages` (the fixed `show logging last 200`, newest 200 lines). They were run on the Nexus 9300v 9.3(12) lab node with the built-in `network-operator` role; the outputs are in `tests/fixtures/real/cisco_nxos/nexus9300v_9.3.12`. Features that are off answer `Syntax error while parsing` (`unsupported`: `hsrp_summary`, `vrrp_summary`, `dhcp_snooping_binding`, `bgp_summary` and `bfd_neighbors` until the feature is enabled); `show boot` and `show accounting log` are refused to `network-operator` (`% Permission denied for the role`) and are therefore not in the catalogue. The NX-OS rows are `verified: lab` (measured) except those listed as `docs-only` in the generated tables below. `show running-config diff` stays out of the catalogue, because configuration text can carry secrets.
 
 Additional official Cisco references retained from the audit are the [Catalyst 9300 command-reference release list](https://www.cisco.com/c/en/us/support/switches/catalyst-9300-series-switches/products-command-reference-list.html), the [IOS-XE 17.15 IP Routing Configuration Guide](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-15/configuration_guide/rtng/b_1715_rtng_9300_cg.pdf), and the earlier [IOS-XE 17.3 interface and hardware command reference](https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9300/software/release/17-3/command_reference/b_173_9300_cr/interface_and_hardware_commands.html) used only to check command lineage.
@@ -75,6 +77,17 @@ For `cisco_nxos`, `radius_statistics` and `tacacs_statistics` require one IPv4
 metadata through the exact `show configuration session summary` command; it does
 not display configuration contents. Other configuration commands, suffixes and
 abbreviations remain excluded.
+
+Management reads preserve device lines, including DNS host data, command refusal
+details and pager markers. Unknown IOS, IOS XE and NX-OS management rows can make
+the capture incomplete. NX-OS `show snmp` keeps the contact, location, user
+and context sections. It masks community names in the community table and the
+`SecName` value of v1 and v2c notification destinations, preserving the other
+columns. A fallback for an unrecognized community table masks the first data
+cell and reports `snmp_community_table_unrecognized`.
+
+FHRP detail preserves the authentication mode, key-chain name and continuation
+lines while masking text, string and key-string values.
 
 #### Valid empty management output
 
@@ -248,6 +261,7 @@ Every template was run on the lab images with the read-only account; the stored 
 | `stack_members` | `show switch` | not supported by the image | not supported by the image | docs-only |
 | `stack_ports` | `show switch stack-ports summary` | not supported by the image | not supported by the image | docs-only |
 | `log_messages` | `show logging` | refused to the read-only account, answered to admin | refused to the read-only account, answered to admin | live |
+| `log_warnings` | `show logging` | - | - | docs-only |
 | `vrfs` | `show ip vrf` | - | - | docs-only |
 | `vrf_route_lookup` | `show ip route vrf {vrf} {address}` | - | - | docs-only |
 | `vrf_arp_table` | `show arp vrf {vrf}` | - | - | docs-only |
@@ -408,6 +422,7 @@ Every template was run on the lab images with the read-only account; the stored 
 | `stack_members` | `show switch` | not supported by the image | docs-only |
 | `stack_ports` | `show switch stack-ports summary` | not supported by the image | docs-only |
 | `log_messages` | `show logging` | refused to the read-only account, answered to admin | live |
+| `log_warnings` | `show logging` | - | docs-only |
 | `platform_resources` | `show platform resources` | not supported by the image | docs-only |
 | `log_history` | `show logging` | refused to the read-only account, answered to admin | live |
 | `hsrp_detail` | `show standby` | empty | live |
@@ -774,10 +789,37 @@ IOS XE diagnostics use `hsrp_detail` (`show standby`), `vrrp_detail` (`show vrrp
 `object_tracking` (`show track`), `ip_sla_statistics` (`show ip sla statistics`)
 and `log_history` (the existing fixed `show logging` buffer command with client-side filters).
 
+IOS, IOS XE and NX-OS `triage_health` report rejected rows in
+`coverage.<query>.unparsed_lines_text` with credential values masked. The
+standalone HSRP, VRRP, object tracking and IP SLA detail replies keep rejected
+rows in `untrusted_device_output`. Their structured summaries keep the existing
+`unparsed_lines` count and return an empty `unparsed_lines_text` list. When an IP
+SLA check in `triage_routing` rejects rows, `findings.ip_sla.unparsed_lines_text`
+contains those redacted rows.
+
 - C-XE-HEALTH-HSRP: [IOS XE 17.x HSRP guide](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/ntw-servs/b-network-services/m_fhp-hsrp-0.html).
 - C-XE-HEALTH-SLA: [Cisco IOS IP SLAs show commands reference](https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/ipsla/command/sla-cr-book/sla_s1.html).
 - C-XE-HEALTH-TRACK: [IOS XE Enhanced Object Tracking guide](https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/ip-addressing/ip-addressing/m_iap-eot-xe.html).
 - C-XE-HEALTH-VRRP: [IOS XE 17.x VRRP guide](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/ntw-servs/b-network-services/m_fhp-vrrp-0.html).
+
+#### `log_history` coverage: continuation and unreadable lines (1.0.18)
+
+The log text is never shortened by the redaction; only credential values are masked.
+In the IOS/IOS XE `log_history` coverage, a buffer row without a timestamp
+(it does not start like `*Nov 19 22:00:01.500 UTC:`, `00:01:23:` or `2d03h:`)
+continues the previous event: it is returned with that event when the event is
+selected and counted in `continuation_lines`. Other unreadable rows (a timestamped
+row that cannot be dated or has no `%FACILITY-n-MNEMONIC` tag, rows that continue it,
+and a cut first row of a wrapped buffer) are counted in `unreadable_lines` and listed,
+already redacted, in `unparsed_lines_text: list[str]`; they make the coverage incomplete.
+NX-OS `log_history` and `log_messages` return the whole captured text without a filter,
+so `unparsed_lines_text` is empty there; with a window, severity or interface filter
+the unparsed rows (`unparsed_lines`) are listed in `unparsed_lines_text`. The list
+holds only rows that are not in the returned text.
+The proxy and the NetOps worker return the list like `untrusted_device_output`: a row keeps its
+label and the Helper's mask (`password=<REDACTED>`), only enrolled secret values are masked again.
+A secret learned after the first page that a listed row contains expires the paged snapshot
+(restart at offset 0), as it does when the text contains it.
 ### IOS XE forwarding and client security
 
 The [IOS XE forwarding and client security captures](../../tests/fixtures/real/cisco_xe/iolxe_17.18.2_xe_security/PROVENANCE.md)

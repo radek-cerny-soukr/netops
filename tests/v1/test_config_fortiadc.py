@@ -7,7 +7,8 @@ from test_config_block import enrolled
 from netops_helper import config_fortiadc as f
 
 
-CREDENTIAL = r'<REDACTED:credential#[0-9]+>'
+# W6: the ENC prefix of FortiADC ciphertext stays visible in front of the masked value.
+CREDENTIAL = r'(?:ENC )?<REDACTED:credential#[0-9]+>'
 
 
 PROMPT = 'FortiADC-KVM $ '
@@ -294,7 +295,7 @@ class FortiADCConfiguration(TestCase):
         selected = f.policy_for(f.SUPPORTED)
         self.assertEqual(selected.platform, 'fortiadc')
         self.assertFalse(selected.allow_vdom)
-        self.assertTrue(selected.identifier.startswith('fortiadc-full-2:'))
+        self.assertTrue(selected.identifier.startswith('fortiadc-full-3:'))
         self.assertIs(f.policy_for(('FortiADC-KVM', '7.6.6', '0676')), selected)
         self.assertEqual(f.policy_firmware(('FortiADC-KVM', '7.6.6', '0676')), '7.6.7')
         for firmware in (('FortiGate-VM64', '7.6.8', '3744'), None, list(f.SUPPORTED)):
@@ -349,8 +350,11 @@ class FortiADCServerLoadBalancing(TestCase):
             with self.subTest(field=field):
                 self.assertRegex(output, 'edit HC-HTTP\n(?:    set .*\n)*    set %s %s\n' % (field, CREDENTIAL))
         self.assertRegex(output, '    set additional-string "Authorization: Basic %s"\n' % CREDENTIAL)
+        # W6: a token query parameter is a secret class (url-secret); the request line around it stays.
+        self.assertRegex(output, '    set send-string "GET /health\\?token=%s"\n' % CREDENTIAL)
+        self.assertNotIn('SEND-FIXTURE', output)
         for line in ('set username hc-user-fixture', 'set bindDN "cn=bind-fixture"',
-                     'set connect-string user/ORACLE-FIXTURE@db', 'set send-string "GET /health?token=SEND-FIXTURE"',
+                     'set connect-string user/ORACLE-FIXTURE@db',
                      'edit oid-1', 'set name SNMP-NAME-FIXTURE', 'set pool_member_cookie COOKIE-FIXTURE',
                      'set comments "owner COMMENT-FIXTURE"', 'set error-msg ERROR-FIXTURE', 'set use-private-addr enable'):
             with self.subTest(line=line):
@@ -365,18 +369,22 @@ class FortiADCServerLoadBalancing(TestCase):
         output = run('"Authorization: Bearer HC-TOKEN-FIXTURE"')
         self.assertNotIn('HC-TOKEN-FIXTURE', output)
         self.assertRegex(output, '    set additional-string "Authorization: Bearer %s"\n' % CREDENTIAL)
+        # W6: a value the header rule cannot read as one header is published with the credential values inside
+        # it masked; text that holds no credential is published as printed.
         for value in ('"X-A: a\\r\\nAuthorization: Basic CRLF-FIXTURE"', '"X-B: b\nAuthorization: Basic NL-FIXTURE"',
-                      '"not a header MALFORMED-FIXTURE"', 'Authorization: TWO-FIXTURE'):
+                      'Authorization: TWO-FIXTURE'):
             with self.subTest(value=value):
                 output = run(value)
-                self.assertIn('    set additional-string <UNVERIFIED:unsupported-format>\n', output)
-                for fixture in ('CRLF-FIXTURE', 'NL-FIXTURE', 'MALFORMED-FIXTURE', 'TWO-FIXTURE'):
+                self.assertNotIn('UNVERIFIED', output)
+                self.assertRegex(output, 'Authorization: (?:Basic )?' + CREDENTIAL)
+                for fixture in ('CRLF-FIXTURE', 'NL-FIXTURE', 'TWO-FIXTURE'):
                     self.assertNotIn(fixture, output)
+        self.assertIn('    set additional-string "not a header MALFORMED-FIXTURE"\n', run('"not a header MALFORMED-FIXTURE"'))
 
     def test_public_secret_and_unverified_maps_are_disjoint(self):
         selected = f.policy_for(f.SUPPORTED)
         self.assertEqual((len(selected.secret_fields), len(selected.unverified_fields), len(selected.inline_header_fields)),
-                         (35, 3, 5))
+                         (35, 2, 6))
         self.assertGreaterEqual(len(selected.public_fields), 2069)
         self.assertFalse(selected.public_fields & selected.secret_fields)
         self.assertFalse(selected.public_fields & selected.unverified_fields)
@@ -390,6 +398,9 @@ class FortiADCServerLoadBalancing(TestCase):
                 self.assertIn(item, selected.secret_fields)
         self.assertIn((('load-balance profile', 'server-request-header-insert'), 'string'), selected.inline_header_fields)
         self.assertIn((('system health-check',), 'additional-string'), selected.inline_header_fields)
+        rewrite = ('load-balance content-rewriting',)
+        self.assertIn((rewrite, 'header-value'), selected.inline_header_fields)
+        self.assertIn((rewrite, 'header-name', 'header-value'), selected.sibling_header_fields)
         self.assertIn(('system health-check', 'snmp-custom'), selected.public_edit_sections)
 
 
@@ -478,12 +489,12 @@ class FortiADCNetworkAndProfiles(TestCase):
         extra += '  next\nend\n'
         content, _ = capture(live(config() + extra))
         output = text(content)
-        for value in ('PROXY-FIXTURE', 'TOKEN-FIXTURE', 'not a header line'):
+        for value in ('PROXY-FIXTURE', 'TOKEN-FIXTURE'):
             with self.subTest(value=value):
                 self.assertNotIn(value, output)
         for line in ('set string "Via: SIP/2.0/UDP 203.0.113.100:5060"', 'set string "X-Forwarded-For: 198.51.100.7"',
                      'set string "X-Trace-Key: TRACE-VISIBLE"', 'set string "Session-Policy: strict"',
-                     'set string X-Empty:', 'set string <UNVERIFIED:unsupported-format>'):
+                     'set string X-Empty:', 'set string "not a header line"'):
             with self.subTest(line=line):
                 self.assertIn('    ' + line + '\n', output)
         self.assertRegex(output, '    set string "Proxy-Authorization: Basic %s"\n' % CREDENTIAL)
@@ -519,8 +530,9 @@ class FortiADCNetworkAndProfiles(TestCase):
                 extra = ('config load-balance profile\n  edit "LB_PROF_R"\n    config client-request-header-insert\n'
                          '      edit 1\n        set string "%s"\n      next\n    end\n  next\nend\n' % value)
                 output = text(capture(live(config() + extra))[0])
-                self.assertIn('    set string <UNVERIFIED:unsupported-format>\n', output)
-                self.assertNotIn('MULTI-FIXTURE', output)
+                # W6: not one RFC header, and no credential in it: published as printed.
+                self.assertIn('    set string ' + c._quoted_value(value) + '\n', output)
+                self.assertNotIn('UNVERIFIED', output)
 
     def test_fields_outside_their_mapped_context_are_unclassified(self):
         extra = ('config load-balance profile\n  edit "LB_PROF_X"\n    set sess-keyword custom\n'
@@ -530,9 +542,10 @@ class FortiADCNetworkAndProfiles(TestCase):
         content, _ = capture(live(config() + NETWORK + extra))
         output = text(content)
         self.assertNotIn('CIPHER-ENC-FIXTURE', output)
-        self.assertIn('edit LB_PROF_X\n    set sess-keyword <UNVERIFIED:unclassified-field>\n'
-                      '    set backend-ssl-customized-ciphers <UNVERIFIED:unclassified-field>\n'
-                      '    set keyword <UNVERIFIED:unclassified-field>\n', output)
+        # W6: fields outside their mapped context are published (no secret names).
+        self.assertIn('edit LB_PROF_X\n    set sess-keyword custom\n'
+                      '    set backend-ssl-customized-ciphers ECDHE-ECDSA-AES256-GCM-SHA384\n'
+                      '    set keyword SRV\n', output)
         self.assertRegex(output, 'edit SSL-OTHER\n    set backend-ssl-customized-ciphers %s\n' % CREDENTIAL)
 
     def test_persistence_keyword_is_visible_unless_it_is_a_credential(self):
@@ -614,14 +627,14 @@ class FortiADCLiveSchemaCoverage(TestCase):
             with self.subTest(line=line):
                 self.assertRegex(output, '\n *%s\n' % line)
 
-    def test_unreferenced_live_fields_stay_unverified(self):
+    def test_unreferenced_live_fields_are_published(self):
         extra = ('config security waf fg-data-type\n  edit "FG-TYPE"\n    set future-pattern TYPE-PATTERN-FIXTURE\n'
                  '  next\nend\n'
                  'config load-balance profile\n  edit "LB_PROF_LIVE"\n    set future-decode-mode DECODE-FIXTURE\n  next\nend\n')
         output = text(capture(live(config() + extra))[0])
-        self.assertNotIn('TYPE-PATTERN-FIXTURE', output)
-        self.assertNotIn('DECODE-FIXTURE', output)
-        self.assertEqual(output.count('<UNVERIFIED:unclassified-field>'), 2)
+        self.assertIn('set future-pattern TYPE-PATTERN-FIXTURE', output)
+        self.assertIn('set future-decode-mode DECODE-FIXTURE', output)
+        self.assertNotIn('<UNVERIFIED', output)
 
 
 def live_help(script_type='http', stream='STREAM_LOG'):
@@ -674,14 +687,12 @@ class FortiADCReferenceSyntaxCoverage(TestCase):
             with self.subTest(line=line):
                 self.assertRegex(output, '\n *%s\n' % line)
 
-    def test_neighbours_without_exact_reference_syntax_stay_unverified(self):
+    def test_neighbours_without_exact_reference_syntax_are_published(self):
         extra = ('config security waf web-attack-signature\n  edit "WAS_LIVE"\n    set future-status STATUS-FIXTURE\n'
                  '  next\nend\n')
         output = text(capture(live(config() + live_reference() + extra))[0])
-        for value in ('STATUS-FIXTURE',):
-            with self.subTest(value=value):
-                self.assertNotIn(value, output)
-        self.assertEqual(output.count('<UNVERIFIED:unclassified-field>'), 1)
+        self.assertIn('set future-status STATUS-FIXTURE', output)
+        self.assertNotIn('<UNVERIFIED', output)
 
     def test_waf_profile_heuristic_sql_xss_injection_detect_from_the_7_6_7_reference_is_visible(self):
         raw = 'config security waf profile\n  edit "WAFP_LIVE"\n    set heuristic-sql-xss-injection-detect Alert-Only\n  next\nend\n'
@@ -1064,12 +1075,10 @@ class FortiADCLiveTypedWafVsCertFields(TestCase):
         self.assertRegex(output, typed_line('system certificate local', 'CERT7', 'password', CREDENTIAL))
         self.assert_typed7_visible(output)
 
-    def test_unclassified_neighbour_in_the_certificate_block_stays_unverified(self):
+    def test_unclassified_neighbour_in_the_certificate_block_is_published(self):
         output = text(capture(live(config() + live_waf_vs_cert('    set future-key-type KEYTYPE-FIXTURE\n')))[0])
-        self.assertNotIn('KEYTYPE-FIXTURE', output)
-        self.assertEqual(output.count('<UNVERIFIED:unclassified-field>'), 1)
-        self.assertRegex(output, typed_line('system certificate local', 'CERT7', 'future-key-type',
-                                            '<UNVERIFIED:unclassified-field>'))
+        self.assertNotIn('<UNVERIFIED', output)
+        self.assertRegex(output, typed_line('system certificate local', 'CERT7', 'future-key-type', 'KEYTYPE-FIXTURE'))
         self.assert_typed7_visible(output)
 
 

@@ -1,0 +1,6 @@
+execute switch-controller get-conn-status S000SSSS00 000004
+
+command parse error before 'switch-controller'
+Command fail. Return code -61
+
+SSS00SSS00000001(Primary) $ 

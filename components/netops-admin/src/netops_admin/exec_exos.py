@@ -4,8 +4,8 @@ import datetime
 import ipaddress
 import re
 
-from netops_admin import (endpoint_neighbors, exos, exos_aaa, exos_acl, exos_g44, exos_g46, exos_secrets, exos_services,
-                          membership, oneshot)
+from netops_admin import (endpoint_neighbors, exos, exos_aaa, exos_acl, exos_g44, exos_g46, exos_save, exos_secrets,
+                          exos_services, membership, oneshot)
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.exec_fortios import PromptSpec
@@ -40,6 +40,20 @@ def hostname(access, snapshot_text: str) -> str:
     return exos.switch_field(exos.SYSNAME, access.query(exos.QUERY_SWITCH), "system name")
 
 
+def link_model(access, snapshot_text: str):
+    """System Type of show switch for a port link plan whose configuration has no vsm module (exos_g44.without_mlag);
+    None otherwise, without a read."""
+    if "# Module %s configuration." % exos_g44.MODULE[exos_g44.BINDING] in snapshot_text:
+        return None
+    return exos.system_type(access.query(exos.QUERY_SWITCH))
+
+
+def vr_model(access):
+    """System Type of show switch for a virtual-router plan: the option of create virtual-router depends on the model
+    (exos_vlan_vr.vr_type)."""
+    return exos.system_type(access.query(exos.QUERY_SWITCH))
+
+
 def clock(access) -> datetime.datetime:
     text = exos.switch_field(exos.SWITCH_TIME, access.query(exos.QUERY_SWITCH), "clock")
     return datetime.datetime.strptime(text, exos.SWITCH_CLOCK_FORMAT)
@@ -55,15 +69,50 @@ def accounts_check(access, device, snapshot_text) -> str:
     return exos.account_fingerprint(snapshot, managed)
 
 
+# The refusal of a switch with unsaved changes (prompt marker and a changed line in the comparison with the selected
+# startup configuration). The changes may be an earlier change of NetOps itself: a change of a RUNNING_ONLY table
+# (services, port controls, VR, objects with a secret ...) stays in the running configuration until the explicit
+# save, so the text names no owner and points to that save (4220 live test: after its own RADIUS create Admin refused
+# the next operation as a change "of someone else").
+UNSAVED = ("the switch has unsaved configuration changes (the running configuration differs from the selected "
+           "startup configuration); they can come from an earlier NetOps change that Admin keeps in the running "
+           "configuration until an explicit save (for example an object with a secret) or from someone else: review "
+           "them in the preview of startup-config save and save them with that operation before the next change")
+
+
+# The prompt marker with an empty comparison is accepted (running_is_saved): the comparison is read with | count and
+# counts only with its matching Total lines (exos_save.comparison), so an empty one proves that the running
+# configuration is the selected startup configuration and the confirmed change is saved as usual. X440-G2 with
+# ExtremeXOS 33.7.1.6-patch1-11 answers the read without the filter with nothing above about 8 KB although the files
+# differ; before the counted read, such an empty answer accepted the marker of a manual change of someone else, and
+# the automatic save stored it with the change of Admin.
+
+
 def prechecks(access, device, snapshot_text, spec, *, allow_unsaved=False) -> list:
+    """The reasons that refuse a change before any write."""
     reasons = []
     base, build = exos.image_versions(access.query(exos.QUERY_VERSION))
     if device.firmware != base and (build is None or device.firmware != build):
         reasons.append("the switch runs %s, not the configured %s; update firmware in the Admin configuration"
                        % (build or f"an unknown build of {base}", device.firmware))
-    if not allow_unsaved and UNSAVED_MARKER in access.login_prefix(spec):
-        reasons.append("the switch has unsaved configuration changes of someone else")
+    if not allow_unsaved and UNSAVED_MARKER in access.login_prefix(spec) and not running_is_saved(access):
+        reasons.append(UNSAVED)
     return reasons
+
+
+def running_is_saved(access) -> bool:
+    """The prompt marker alone does not prove a configuration change: Switch Engine 33.7.1.6-patch1-32 (4220) keeps
+    it after disable/enable ports of a port bounce, with show configuration unchanged. The marker is not taken as
+    unsaved changes (UNSAVED) only when the switch's own comparison of the running configuration with the
+    selected startup configuration (the read of the Admin startup-config save, show configuration difference ...
+    context 256 | count) shows no changed line and its Total lines confirms the complete answer. An unreadable,
+    refused, unrecognised or uncounted comparison keeps the refusal (fail-closed)."""
+    try:
+        selected = exos_save._selected(access)
+        diff, changes = exos_save._diff(access, selected)
+    except Exception:  # noqa: BLE001 - any failure leaves the marker standing as unsaved changes
+        return False
+    return changes == () and not diff.strip()
 
 
 def maintenance_commands(plan) -> list:
@@ -89,6 +138,8 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, undo=False) -> lis
         _routing_prechecks(access, device, plan, snapshot_text)
     if plan["table"] in exos_services.TABLES:
         _service_vr_precheck(access, plan, before, after, snapshot_text)
+    if plan["table"] in (exos_aaa.RADIUS, exos_aaa.TACACS) and after:
+        _aaa_client_precheck(access, plan, after)
     if plan["table"] == exos_aaa.ACCOUNT:
         _account_prechecks(access, device, plan, plan["predicted"]["before"], plan["predicted"]["after"])
     if exos_aaa.management_login(plan["table"], plan["key"]):
@@ -299,6 +350,117 @@ def _routing_vrs(access, snapshot) -> list[str]:
     return sorted(exos.verified_virtual_routers(access.check_query_status, snapshot) - {"VR-Control"})
 
 
+# A row of the VLAN list (show vlan): name, VID, the primary address and its prefix length (or a dashed column),
+# flags, protocol, ports and the VR as the last column (measured on X440-G2 and X435, exos_switch_rest/exos_port_poe,
+# and on 4220 with the address of Mgmt in VR-Mgmt, exos_live_1018). The prefix length may follow the address
+# without a space when the address fills its column ("192.0.2.129/24").
+VLAN_LIST_ROW = re.compile(r"^(?P<name>\S+)[ \t]+\d{1,4}[ \t]+(?:(?P<address>\d{1,3}(?:\.\d{1,3}){3})[ \t]*/\d{1,2}[ \t]+)?"
+                           r"\S.*?[ \t](?P<vr>[A-Za-z][A-Za-z0-9_-]{0,31})[ \t]*$", re.MULTILINE)
+VLAN_LIST_TOTAL = re.compile(r"^Total number of VLAN\(s\)\s*:\s*(\d+)\s*$", re.MULTILINE)
+# The IPv4 addresses of one VLAN (show vlan <name>): "Primary IP:" with one address, "Secondary IPs:" with the first
+# secondary address and every further one alone on the following lines (form of the ExtremeXOS/Switch Engine
+# command reference of show vlan; no lab switch had a secondary address to measure), and "Virtual router:".
+VLAN_DETAIL_VR = re.compile(r"^[^\S\n]*Virtual router:[^\S\n]*(\S+)[^\S\n]*$", re.MULTILINE)
+VLAN_DETAIL_PRIMARY = re.compile(r"^[^\S\n]*Primary IP:[^\S\n]*(\d{1,3}(?:\.\d{1,3}){3})/\d{1,2}[^\S\n]*$", re.MULTILINE)
+VLAN_DETAIL_SECONDARY = re.compile(r"^[^\S\n]*Secondary IPs?:(.*)$")
+VLAN_DETAIL_ADDRESS = re.compile(r"^[^\S\n]*(\d{1,3}(?:\.\d{1,3}){3})/\d{1,2}[^\S\n]*$")
+
+
+def vlan_list(text: str):
+    """[(VLAN, VR casefolded, primary IPv4 address or None)] of the VLAN list (show vlan); None when the list is
+    incomplete (no total or another number of rows)."""
+    rows = list(VLAN_LIST_ROW.finditer(text))
+    total = VLAN_LIST_TOTAL.findall(text)
+    if len(total) != 1 or int(total[0]) != len(rows):
+        return None
+    return [(row["name"], row["vr"].casefold(), row["address"]) for row in rows]
+
+
+def switch_addresses(text: str):
+    """{VR: {primary IPv4 addresses}} of the VLAN list (show vlan); None when the list is incomplete."""
+    rows = vlan_list(text)
+    if rows is None:
+        return None
+    found = {}
+    for _name, vr, address in rows:
+        addresses = found.setdefault(vr, set())
+        if address:
+            addresses.add(address)
+    return found
+
+
+def vlan_addresses(text: str, vr: str, primary: str):
+    """The primary and secondary IPv4 addresses of one VLAN (show vlan <name>); None unless the answer names the VR
+    and the primary address of the VLAN list (an answer of another VLAN or a cut answer proves nothing)."""
+    named = VLAN_DETAIL_VR.findall(text)
+    primaries = VLAN_DETAIL_PRIMARY.findall(text)
+    if [name.casefold() for name in named] != [vr.casefold()] or primaries != [primary]:
+        return None
+    found, secondary = {primary}, False
+    for line in text.splitlines():
+        heading = VLAN_DETAIL_SECONDARY.match(line)
+        if heading:
+            line, secondary = heading[1], True
+        elif not secondary:
+            continue
+        address = VLAN_DETAIL_ADDRESS.match(line)
+        if address is None:
+            # the list of secondary addresses ends at the first line that is not one address
+            secondary = False
+            continue
+        found.add(address[1])
+    return found
+
+
+def _aaa_client_precheck(access, plan, after) -> None:
+    """A RADIUS or TACACS+ server needs a client-ip that is a local IPv4 address of the switch in the VR of the
+    server; the switch refuses another one only at the write ("IP address ... is not configured in virtual router
+    ...", 4220 live test), after the safeguard is installed. The check account reads the VLAN list (show vlan: the
+    primary address and the VR of every VLAN, Mgmt with its address in VR-Mgmt); an address that is no primary one is
+    looked up among the secondary addresses of each VLAN of the VR with a primary address (show vlan <name>; a
+    secondary address needs a primary one). An unreadable VLAN answer is noted and the search goes on: any readable
+    VLAN that lists the address passes. Without such a VLAN the preview is refused - exos_aaa_readback_unreadable
+    (incomplete verification) when the VLAN list or the answer of a VLAN could not be read, exos_aaa_scope only when
+    every VLAN of the VR was read and none has the address (fail-closed both ways)."""
+    vr, client = after["vr"], after["client-ip"]
+    try:
+        listed = vlan_list(access.check_query("show vlan"))
+    except (AccessError, Rejected, TimeoutError):
+        listed = None
+    if listed is None:
+        raise Rejected(["the VLAN list (show vlan) cannot be read completely, so client-ip %s cannot be verified as an "
+                        "address of the switch in %s" % (client, vr)], reason_codes=[exos_aaa.UNREADABLE])
+    vlans = [(name, address) for name, row_vr, address in listed if row_vr == vr.casefold() and address]
+    addresses = {address for _name, address in vlans}
+    if client in addresses:
+        plan["prechecks"].append("client-ip %s is a primary address of the switch in %s (show vlan)" % (client, vr))
+        return
+    unread = []
+    for name, primary in vlans:
+        try:
+            found = vlan_addresses(access.check_query("show vlan %s" % name), vr, primary)
+        except (AccessError, Rejected, TimeoutError):
+            found = None
+        if found is None:
+            # one unreadable VLAN (a timeout, a cut answer) must not hide the address of another VLAN of the VR
+            unread.append(name)
+            continue
+        addresses |= found
+        if client in found:
+            plan["prechecks"].append("client-ip %s is a secondary address of VLAN %s in %s (show vlan %s)"
+                                     % (client, name, vr, name))
+            return
+    if unread:
+        raise Rejected(["the addresses of VLAN %s cannot be read completely and no readable VLAN of %s lists "
+                        "client-ip %s, so it cannot be verified as an address of the switch (incomplete verification, "
+                        "%d of %d VLANs read)" % (", ".join("%s (show vlan %s)" % (name, name) for name in unread), vr,
+                                                  client, len(vlans) - len(unread), len(vlans))],
+                       reason_codes=[exos_aaa.UNREADABLE])
+    raise Rejected(["client-ip %s is not an address of the switch in %s (show vlan lists %s there); the switch "
+                    "would refuse the server line" % (client, vr, ", ".join(sorted(addresses)) or "no address")],
+                   reason_codes=[exos_aaa.SCOPE])
+
+
 def _service_vr_precheck(access, plan, before, after, snapshot_text) -> None:
     table = plan["table"]
     if table in (exos_services.NTP_SERVER, exos_services.DNS, exos_services.SYSLOG):
@@ -323,9 +485,9 @@ def _l3_prechecks(access, plan, snapshot_text) -> None:
                        reason_codes=["port_management_interface"]) from None
     try:
         vr_names = _routing_vrs(access, exos.load(snapshot_text, plan["firmware"]))
-    except (AccessError, TimeoutError, Rejected):
-        raise Rejected(["the virtual-router inventory cannot be verified, so the VR of the session is unknown"],
-                       reason_codes=["port_management_interface"]) from None
+    except (AccessError, TimeoutError, Rejected) as exc:
+        raise Rejected(["the virtual-router inventory cannot be verified, so the VR of the session is unknown: %s"
+                        % exc], reason_codes=["port_management_interface"]) from None
     tables = {}
 
     def route_rows(vr, version):
@@ -434,8 +596,9 @@ def _management_path(access, snapshot, scope, vlan_names, *, whole_vlan=False, r
     except (AccessError, TimeoutError, Rejected, ValueError) as exc:
         if routing_origins and isinstance(exc, (AccessError, TimeoutError)):
             _routing_read_failure(exc)
-        raise Rejected(["the SSH management path may use an affected port or could not be determined"],
-                       reason_codes=["port_management_interface"]) from None
+        # The reason names the cause (for example an unrecognised row of show virtual-router), not only the code.
+        raise Rejected(["the SSH management path may use an affected port or could not be determined: %s"
+                        % (exc or type(exc).__name__)], reason_codes=["port_management_interface"]) from None
 
 
 def _port_membership(device, plan, snapshot_text):
@@ -907,6 +1070,7 @@ def _link_prechecks(access, device, plan, snapshot_text, *, undo=False):
     before, after = plan["predicted"]["before"], plan["predicted"]["after"]
     snapshot = exos.load(snapshot_text, plan["firmware"])
     snapshot.inventory = frozenset(plan["ports"])
+    snapshot.model = link_model(access, snapshot_text)
     policy = device.audit_policy or {}
     if not exos.vlan_module_closed(snapshot):
         exos_g44.read_error("the VLAN module ended before the port scope could be evaluated")
@@ -927,7 +1091,8 @@ def _link_prechecks(access, device, plan, snapshot_text, *, undo=False):
             reported = exos_g44.stpd_ports(access.check_query(f"show stpd {key}"), key, snapshot)
             if not reported <= scope:
                 exos_g44.read_error("the operational STP domain includes ports absent from the configured scope")
-        else:
+        elif not exos_g44.without_mlag(snapshot):
+            # a platform without MLAG (X435) has no MLAG inventory to compare: no show mlag read
             _link_mlag_prechecks(access, snapshot, table, key, scope, vlan_names, undo and after is None)
         if table == exos_g44.ELRP:
             state = re.findall(r"^ELRP Standalone Client:[ \t]+(Enabled|Disabled)[ \t]*$",
@@ -954,6 +1119,8 @@ def _link_prechecks(access, device, plan, snapshot_text, *, undo=False):
                     exos_g44.read_error("an affected port's link state cannot be established")
                 if link[0].strip().casefold() != "ready":
                     exos_g44.refuse("an affected port is active or unavailable", "port_uplink")
+                if table == exos_g44.LINK and port == key:
+                    exos_g44.media_check(text, key, before, after)
         plan["prechecks"].append("affected ports and management path checked against the live switch")
     except AccessError:
         exos_g44.read_error("the EXOS link scope could not be read")

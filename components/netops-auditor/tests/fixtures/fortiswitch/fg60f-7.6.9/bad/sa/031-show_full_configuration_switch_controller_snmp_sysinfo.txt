@@ -1,0 +1,10 @@
+show full-configuration switch-controller snmp-sysinfo
+config switch-controller snmp-sysinfo
+    set status disable
+    set engine-id ''
+    set description ''
+    set contact-info ''
+    set location ''
+end
+
+FortiGate-60F # 

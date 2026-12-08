@@ -193,13 +193,14 @@ def test_refused_admin_entry_names_cli_show_and_not_a_remote_login(tmp_path):
     assert "does not have cli-show" in detail and "RADIUS" not in detail
 
 
-def test_refusal_on_a_line_with_a_secret_is_reported_without_the_line(tmp_path):
+def test_refusal_keeps_the_device_text_with_the_secret_value_masked(tmp_path):
     device = FakeFortiOS()
     device.rights_answers['show system accprofile "netops-check"'] = (
-        "Command fail. Return code -61 (api-key s3cr3tVALUE)\n")
+        "Command fail. Return code -61 from 192.0.2.61 (api-key s3cr3tVALUE)\n")
     status, detail = rights(checks(doctor(tmp_path, device))[CHECK])
-    assert status == readiness.UNVERIFIED and "Command fail" in detail and "withheld" in detail
-    assert "s3cr3tVALUE" not in detail and "api-key" not in detail
+    assert status == readiness.UNVERIFIED
+    assert "Command fail. Return code -61 from 192.0.2.61 (api-key <redacted-secret>)" in detail
+    assert "s3cr3tVALUE" not in detail
 
 
 def test_admin_entry_without_a_profile_cannot_be_verified(tmp_path):

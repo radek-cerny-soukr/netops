@@ -1,0 +1,8 @@
+show full-configuration switch-controller security-policy 
+802-1X            Configure 802.1x MAC Authentication Bypass (MAB) policies.
+local-access      Configure allowaccess list for mgmt and internal interfaces on managed FortiSwitch units.
+ 
+FortiGate-60F $ show full-configuration switch-controller security-policy 
+<<ERASED>>
+[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K
+FortiGate-60F $ 

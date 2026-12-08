@@ -62,32 +62,54 @@ def wire(tmp_path, monkeypatch):
     return run, sent, emitted
 
 
-def test_modem_projection_keeps_signal_and_redacts_subscriber_identifiers(wire):
+def test_modem_returns_signal_subscriber_identifiers_and_other_fields(wire):
     run, sent, _ = wire
-    # Derived from the published output, with synthetic values for redaction coverage.
-    canaries = ("351111111111113", "222", "8911111111111111111", "+420 700 111 234")
+    canaries = ("351111111111113", "222", "8911111111111111111", "+420 700 111 234", "+420700111234")
     text = LEGACY.replace("imsi: <REDACTED>", "imsi: " + canaries[0]).replace(
-        "esn_imei: <REDACTED>", f"esn_imei: {canaries[1]}\nICCID: {canaries[2]}\nPhone Number: {canaries[3]}")
+        "esn_imei: <REDACTED>", f"esn_imei: {canaries[1]}\nICCID: {canaries[2]}\nPhone Number: {canaries[3]}"
+        f"\nMSISDN: {canaries[4]}\nprofile 1: sample-apn\nhome_addr: 192.0.2.1\nnew field: future value")
     result = run(text)
     assert sent == ["get system status", COMMAND]
     assert result["ok"] and result["complete"] and result["status"] == "ok", result
     assert result["firmware_support"]["status"] == "untested"
     data = result["fortiextender_modem"]
-    assert data["identifiers_redacted"]
-    assert data["modems"][0]["connection_status"] == "connected"
-    assert data["modems"][0]["rssi"] == {"value": -68, "unit": "dBm"}
-    assert data["modems"][0]["signal_strength"]["value"] == 73
-    assert not any(value in json.dumps(result) for value in canaries)
+    assert not data["identifiers_redacted"]
+    modem, = data["modems"]
+    assert modem["connection_status"] == "connected"
+    assert modem["rssi"] == {"value": -68, "unit": "dBm"}
+    assert modem["signal_strength"]["value"] == 73
+    fields = ("imsi", "esn_imei", "iccid", "phone number", "msisdn")
+    assert tuple(modem[key] for key in fields) == canaries
+    assert modem["usb_wan_mac"] == "00:00:5e:00:53:01"
+    assert modem["physical_port"] == "Internal"
+    assert modem["profile 1"] == "sample-apn"
+    assert modem["home_addr"] == "192.0.2.1"
+    assert modem["new field"] == "future value"
 
 
-@pytest.mark.parametrize("text", [MODERN_EXCERPT, LEGACY.rsplit("usb_wan_mac", 1)[0],
-                                  LEGACY + "--More--", LEGACY + "\nUnrecognized: 8911111111111111111",
-                                  ""])
-def test_truncated_and_unknown_output_is_incomplete(wire, text):
+def test_modem_masks_credentials_in_exposed_fields(wire):
+    run, _, _ = wire
+    text = LEGACY + f"pin: synthetic secret\nnew field: {c.DEVICE_SECRET}\n"
+    result = run(text)
+    assert result["complete"]
+    modem, = result["fortiextender_modem"]["modems"]
+    assert modem["pin"] == modem["new field"] == "<REDACTED>"
+
+
+def test_modem_keeps_its_number_and_a_device_field_named_index(wire):
+    run, _, _ = wire
+    result = run("Modem 3:\nindex: 99\ndevice_fields: fixture value\n" + LEGACY)
+    assert result["complete"]
+    modem, = result["fortiextender_modem"]["modems"]
+    assert modem["index"] == 3
+    assert modem["device_fields"] == {"index": "99", "device_fields": "fixture value"}
+
+
+@pytest.mark.parametrize("text", [MODERN_EXCERPT, LEGACY.rsplit("usb_wan_mac", 1)[0], LEGACY + "--More--", ""])
+def test_truncated_output_is_incomplete(wire, text):
     run, _, _ = wire
     result = run(text)
     assert result["status"] == "incomplete" and not result["complete"]
-    assert "8911111111111111111" not in json.dumps(result)
 
 
 def test_fortios_refusal_does_not_relay_device_text(wire):

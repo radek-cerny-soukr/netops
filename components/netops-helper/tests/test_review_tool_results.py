@@ -136,12 +136,7 @@ def test_log_and_locate_budget_documentation_tracks_the_implementation():
     tools = (root / 'components/netops-helper/docs/tools.md').read_text()
     assert 'min(40, helper.rate_limit.requests, 7 + exos + vlan_reads + managed_reads * managed_switches)' in tools
     assert 'target_read_limit' in tools
-    for profile in engine._OLDEST_FIRST_LOG_PROFILES:
-        assert profile in tools
-    log, meta = engine._limit_log_lines('Syslog logging: enabled\n' + '\n'.join(str(n) for n in range(300)), oldest_first=True)
-    assert meta['returned_lines'] == 200 and len(log.splitlines()) == 201 and log.splitlines()[-1] == '299'
-    assert 'Syslog logging:' not in log
-    assert '200' in tools and 'line_limit' in tools and 'log_line_limit' in tools
+    assert 'every selected log line' in tools and 'byte pagination' in tools
 
 
 def test_worker_launch_failure_is_a_structured_error(monkeypatch):

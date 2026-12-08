@@ -39,7 +39,8 @@ class SBOMGate(unittest.TestCase):
         for name in (".github/workflows/ci.yml", ".github/workflows/candidate.yml", "release/SBOM-VALIDATION.md"):
             installs += [line for line in (root / name).read_text().splitlines() if "requirements-sbom.lock" in line
                          and "pip install" in line]
-        self.assertEqual(len(installs), 4)
+        # ci.yml tooling (one step of the matrix), candidate.yml index and the documented command
+        self.assertEqual(len(installs), 3)
         for line in installs:
             self.assertIn("--only-binary=:all: --require-hashes", line)
 

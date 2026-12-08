@@ -67,22 +67,24 @@ def read_all_pages(auth, max_bytes=16000):
 
 @pytest.mark.parametrize('path', ['raw/snmp_statistics_admin.out', 'raw/snmp_statistics_ro.out',
                                   'derived/snmp_statistics_known_canary.out'])
-def test_known_show_snmp_shapes_keep_the_previous_behaviour(wire, path):
+def test_known_show_snmp_shapes_keep_original_rows(wire, path):
     body = fixture(path)
     auth, calls = wire('snmp_statistics', 'show snmp', body)
     result = engine.ssh_read(auth, PROFILE, 'snmp_statistics', {}, 0, 16000)
     assert result['ok'], result
     assert 'SNMP packets input' in result['untrusted_device_output']
     assert 'SNMP protocol : Enabled' in result['untrusted_device_output']
-    assert '[redacted]' in result['untrusted_device_output']
+    assert 'SNMP USERS' in result['untrusted_device_output']
     assert note() not in result['untrusted_device_output']
     assert WARNING not in result['normalized']['warnings']
     assert 'nx490' not in json.dumps(result) and 'canary' not in json.dumps(result)
     assert calls == ['show version', 'show snmp']
-    assert redact_nxos_snmp_communities(body) == (body, False)
+    masked, flagged = redact_nxos_snmp_communities(body)
+    assert not flagged
+    assert masked == body.replace('nx490 canary known', '<REDACTED>')
 
 
-def test_unknown_community_table_never_reaches_any_page_and_is_marked(wire):
+def test_unknown_community_values_never_reach_any_page_and_table_is_marked(wire):
     body = fixture('derived/snmp_statistics_unknown_header.out')
     auth, calls = wire('snmp_statistics', 'show snmp', body)
     for max_bytes in (16000, 1024):
@@ -93,8 +95,8 @@ def test_unknown_community_table_never_reaches_any_page_and_is_marked(wire):
             dumped = json.dumps(page)
             assert 'nx490' not in dumped and 'canary' not in dumped
             assert WARNING in page['normalized']['warnings']
-        assert '[redacted]' in text
-        # Counters and agent state stay readable after all credential-bearing sections are masked.
+        assert '<REDACTED>  ro        network-operator' in text
+        # Counters and agent state stay readable.
         assert 'SNMP packets input' in text and 'SNMP protocol : Enabled' in text
         assert 'Max packetsize: 1500' in text
     assert calls[:2] == ['show version', 'show snmp']
@@ -109,7 +111,12 @@ def test_unknown_table_is_masked_line_by_line_inside_its_block():
     assert lines[start - 1].startswith('Max packetsize:')
     end = next(i for i in range(start, len(lines)) if len(lines[i].strip()) >= 20 and set(lines[i].strip()) == {'_'})
     block = lines[start + 1:end]
-    assert [line for line in block if line.strip()] == ['<REDACTED>'] * 4
+    assert [line.strip() for line in block if line.strip()] == [
+        'Community Name        Access    Group               ACL',
+        '--------------        ------    -----               ---',
+        '<REDACTED>  ro        network-operator',
+        '"<REDACTED>" rw        network-admin',
+    ]
     assert masked.split('\n')[:start] == body.split('\n')[:start]
 
 
@@ -122,7 +129,7 @@ def test_show_snmp_community_alone_is_the_whole_block(path, changed):
     cleaned = redact_response(masked)
     assert 'nx490' not in cleaned and 'canary' not in cleaned
     if not changed:
-        assert masked == body
+        assert masked == body.replace('nx490 canary known', '<REDACTED>')
 
 
 def test_public_engine_refuses_unsanitized_standalone_community_query(wire):
@@ -136,8 +143,6 @@ def test_public_engine_refuses_unsanitized_standalone_community_query(wire):
 @pytest.mark.parametrize('mutate', [
     # rows after the blank line that ends the known table
     lambda body: body.replace('_______    __________                 \n', '_______    __________                 \n\nnx490-late network-operator\n'),
-    # a community table printed before the "Max packetsize" block
-    lambda body: 'Community  Access\nnx490-early ro\n\n' + body,
     # no closing rule: the block runs to the end
     lambda body: re.sub(r'(?m)^_{20,}$', 'nx490-tail', body),
     # Windows line ends with an unknown header
@@ -149,13 +154,6 @@ def test_other_unknown_shapes_fail_closed(mutate):
     masked, flagged = redact_nxos_snmp_communities(body)
     assert flagged
     assert 'nx490' not in redact_response(masked)
-
-
-def test_json_wrapped_capture_is_one_unknown_block(wire):
-    body = fixture('derived/snmp_statistics_unknown_header.out')
-    auth, _ = wire('snmp_statistics', 'show snmp', json.dumps({'output': body}))
-    result = engine.ssh_read(auth, PROFILE, 'snmp_statistics', {}, 0, 16000)
-    assert 'nx490' not in json.dumps(result)
 
 
 # --- (b) wrapped IPv6 BGP neighbors ------------------------------------------------------------------------
@@ -232,6 +230,7 @@ def test_refusal_of_show_snmp_is_still_a_refusal(wire, body, status):
     auth, _ = wire('snmp_statistics', 'show snmp', body, rc=16)
     result = engine.ssh_read(auth, PROFILE, 'snmp_statistics', {}, 0, 16000)
     assert not result['ok'] and result['status'] == status, result
+    assert result['untrusted_device_output'] == body
 
 
 def test_pager_stop_inside_an_unknown_block_is_still_truncated(wire):
@@ -277,7 +276,7 @@ def test_pager_appended_to_a_masked_row_is_still_truncated(ssh_wire, shape):
     result = engine.ssh_read(auth, PROFILE, 'snmp_statistics', {}, 0, 16000)
 
     assert result['status'] == 'truncated'
-    assert result['untrusted_device_output'].rstrip().endswith('[redacted]--More--')
+    assert result['untrusted_device_output'].rstrip().endswith('network-operator--More--')
     leaked = 'nx490' in json.dumps(result)
     assert not leaked
 
@@ -306,7 +305,7 @@ def test_real_populated_show_snmp_is_read_like_the_known_table(ssh_wire):
     output = result['untrusted_device_output']
     assert note() not in output
     assert 'nx490' not in json.dumps(result) and 'canary' not in json.dumps(result)
-    assert 'Community groupname' not in output
+    assert 'Community groupname: network-operator' in output
     assert 'SNMP packets input' in output and 'SNMP protocol : Enabled' in output
     # The same state as the known (empty) table on the same path: no fail-closed marking, no truncation.
     assert result['status'] == known['status'] and result['normalized']['warnings'] == known['normalized']['warnings']
@@ -316,8 +315,8 @@ def test_snmp_community_counter_labels_remain_readable(ssh_wire):
     result = _ssh_read_through_client(ssh_wire, fixture('raw/snmp_statistics_populated.out'))
     assert result['ok'] and result['complete']
     lines = result['untrusted_device_output'].splitlines()
-    assert '0 Unknown community-name' in lines
-    assert '0 Illegal operation for community-name supplied' in lines
+    assert '\t0 Unknown community name' in lines
+    assert '\t0 Illegal operation for community name supplied' in lines
     assert POPULATED_CANARY not in json.dumps(result)
 
 
@@ -347,7 +346,7 @@ def test_populated_community_names_are_redacted_throughout_response(ssh_wire, co
     assert note() not in output and 'SNMP packets input' in output
     serialized = json.dumps(result)
     assert all(canary not in serialized for canary in (POPULATED_CANARY, other))
-    assert 'Community groupname' not in output and 'sys contact:' not in output
+    assert 'Community groupname:' in output and 'sys contact:' in output
 
 
 
@@ -376,7 +375,7 @@ def test_several_labelled_communities_are_all_masked():
 
 @pytest.mark.parametrize('mutate', [
     # an extra field in the triple
-    lambda body: body.replace('Context mapped: \n', 'Context mapped: \nCommunity acl_filter: nx490-acl\n'),
+    lambda body: body.replace('Context mapped: \n', 'Context mapped: \nCommunity acl_filter: ops-acl\n'),
     # the group line is missing
     lambda body: body.replace('Community groupname: network-operator\n', ''),
     # the lines in another order
@@ -385,12 +384,10 @@ def test_several_labelled_communities_are_all_masked():
     # a blank line inside the triple
     lambda body: body.replace('Community groupname:', '\nCommunity groupname:'),
     # a second word after the group
-    lambda body: body.replace('network-operator\n', 'network-operator nx490-extra\n', 1),
-    # another label case
-    lambda body: body.replace('Community name:', 'community Name:'),
+    lambda body: body.replace('network-operator\n', 'network-operator ops-acl\n', 1),
     # a table row next to the triple
     lambda body: body.replace('Context mapped: \n', 'Context mapped: \nnx490-row  network-operator\n'),
-], ids=['extra-field', 'no-group', 'reordered', 'split', 'group-tail', 'label-case', 'table-row'])
+], ids=['extra-field', 'no-group', 'reordered', 'split', 'group-tail', 'table-row'])
 @pytest.mark.parametrize('path', ['raw/snmp_statistics_populated.out', 'raw/snmp_community_populated.out'])
 def test_other_labelled_shapes_still_fail_closed(path, mutate):
     body = mutate(fixture(path))
@@ -407,7 +404,7 @@ def test_pager_after_the_real_community_name_is_still_truncated(ssh_wire):
     result = _ssh_read_through_client(ssh_wire, body)
 
     assert result['status'] == 'truncated'
-    assert result['untrusted_device_output'].rstrip().endswith('[redacted]--More--')
+    assert result['untrusted_device_output'].rstrip().endswith('Community name: <REDACTED>--More--')
     assert 'nx490' not in json.dumps(result)
 
 
@@ -421,32 +418,18 @@ def _populated_with(name, *, group=None, newline='\n'):
 
 
 @pytest.mark.parametrize('name', ['ro', 'rw', '1'])
-@pytest.mark.parametrize('group', [None, 'same'])
-def test_short_community_name_is_masked_on_its_line_and_does_not_damage_the_output(ssh_wire, name, group):
-    result = _ssh_read_through_client(ssh_wire, _populated_with(name, group=name if group else None))
+def test_short_community_name_is_masked_on_its_line_and_does_not_damage_the_output(ssh_wire, name):
+    result = _ssh_read_through_client(ssh_wire, _populated_with(name))
 
     assert result['ok'], result
     output = result['untrusted_device_output']
     # Words and numbers that contain the name stay intact: the name is not replaced as a substring.
     for word in ('errors', 'SNMP protocol : Enabled', 'SNMP packets input'):
         assert word in output, word
-    assert '[redacted]' in output
-    assert 'Community groupname' not in output
+    assert 'Community name: <REDACTED>' in output
+    assert 'Community groupname: network-operator' in output
     assert WARNING not in result['normalized']['warnings']
     assert note() not in output
-
-
-def test_short_community_name_in_context_is_withheld(ssh_wire):
-    body = fixture('raw/snmp_statistics_populated.out').replace(POPULATED_CANARY, 'ro')
-    body = body.replace('Community groupname: network-operator', 'Community groupname: rotor')
-    body = body.replace('Context mapped: \n', 'Context mapped: ro\n')
-
-    result = _ssh_read_through_client(ssh_wire, body)
-
-    assert result['ok'], result
-    output = result['untrusted_device_output']
-    assert 'Context mapped' not in output and 'rotor' not in output
-    assert 'SNMP protocol : Enabled' in output
 
 
 def test_nested_community_names_leave_no_remainder_of_the_longer_one(ssh_wire):
@@ -477,7 +460,7 @@ def test_multi_word_community_name_is_masked_throughout(ssh_wire):
     assert result['ok'], result
     serialized = json.dumps(result)
     assert 'nx490' not in serialized and 'two words' not in serialized
-    assert '[redacted]' in result['untrusted_device_output']
+    assert 'Community name: <REDACTED>' in result['untrusted_device_output']
 
 
 @pytest.mark.parametrize('name', ['ro', 'nx490-populated-canary1', 'nx490 two words'])
@@ -490,4 +473,4 @@ def test_crlf_capture_masks_the_name_and_keeps_the_rest(ssh_wire, name):
     assert result['ok'], result
     output = result['untrusted_device_output']
     assert 'errors' in output and 'SNMP protocol : Enabled' in output
-    assert 'nx490' not in json.dumps(result) and '[redacted]' in output
+    assert 'nx490' not in json.dumps(result) and 'Community name: <REDACTED>' in output

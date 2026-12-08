@@ -1,0 +1,4 @@
+diagnose switch-controller switch-info lldp neighbors-summary S0 00SSSS00000002
+Unknown action 0
+
+FortiGate-60F $ 

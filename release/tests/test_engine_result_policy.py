@@ -1,9 +1,6 @@
-import importlib.util
 import io
-import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -12,10 +9,52 @@ import unittest
 from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "engine_regression.py"
-SPEC = importlib.util.spec_from_file_location("engine_result_policy", SOURCE)
-ENGINE = importlib.util.module_from_spec(SPEC)
-with patch.object(sys, "path", [str(SOURCE.parent), *sys.path]):
-    SPEC.loader.exec_module(ENGINE)
+sys.path.insert(0, str(SOURCE.parent))
+import engine_regression as ENGINE  # noqa: E402
+
+PYTEST_STUB = '''"""pytest.main stand-in: collects and runs test_* functions and drives the plugin hooks."""
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+
+
+def collect(paths):
+    tests = []
+    for path in map(Path, paths):
+        for module in (sorted(path.glob("test_*.py")) if path.is_dir() else [path]):
+            spec = importlib.util.spec_from_file_location(module.stem, module)
+            namespace = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(namespace)
+            tests += [(f"{module.as_posix()}::{name}", function)
+                      for name, function in vars(namespace).items() if name.startswith("test_")]
+    return tests
+
+
+def main(args, plugins):
+    plugin, = plugins
+    tests = collect([arg for arg in args if not arg.startswith("-") and ":" not in arg])
+    items = [SimpleNamespace(nodeid=nodeid) for nodeid, _ in tests]
+    plugin.pytest_collection_modifyitems(items)
+    plugin.pytest_collection_finish(SimpleNamespace(items=items))
+    if "--collect-only" in args:
+        return 0
+    selected = {item.nodeid for item in items}
+    rc = 0
+    for nodeid, function in tests:
+        if nodeid not in selected:
+            continue
+        plugin.pytest_runtest_logstart(nodeid)
+        try:
+            function()
+            failed = False
+        except Exception:
+            failed, rc = True, 1
+        plugin.pytest_runtest_logreport(SimpleNamespace(
+            nodeid=nodeid, when="call", failed=failed, skipped=False, passed=not failed, longrepr=None))
+        plugin.pytest_runtest_logfinish(nodeid)
+    return rc
+'''
+
 
 class CompleteResult(unittest.TestCase):
     def result(self, **changes):
@@ -49,6 +88,68 @@ class CompleteResult(unittest.TestCase):
         for category in ("failed", "error", "deselected"):
             with self.subTest(category=category):
                 self.assertFalse(ENGINE.complete_result(0, self.result(**{category: 1})))
+
+    def test_an_expected_failure_is_counted_as_xfailed_not_as_a_skip_and_blocks(self):
+        # pytest reports a strict xfail that failed as expected as skipped with wasxfail (exit code 0).
+        result = self.result()
+        result.pytest_runtest_logreport(SimpleNamespace(
+            failed=False, skipped=True, passed=False, when="call", nodeid="tests/example.py::case[gap]",
+            wasxfail="credential redaction pending in W1", longrepr=("tests/example.py", 1, "reason: pending")))
+        self.assertEqual(result.counts["xfailed"], 1)
+        self.assertEqual(result.counts["skipped"], 0)
+        self.assertEqual(result.skips, [])
+        self.assertEqual(result.expected_failures,
+                         [{"nodeid": "tests/example.py::case[gap]", "reason": "credential redaction pending in W1"}])
+        self.assertFalse(ENGINE.complete_result(0, result))
+        self.assertFalse(ENGINE.complete_result(0, self.result(xfailed=1)))
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            ENGINE.report_expected_failures(result)
+        self.assertEqual(stderr.getvalue(), "expected failure present: tests/example.py::case[gap] "
+                                            "(credential redaction pending in W1)\n")
+
+    def test_a_report_with_an_expected_failure_fails_and_names_the_reason_without_node_ids(self):
+        args = SimpleNamespace(candidate_commit="a" * 40, candidate_image="sha256:" + "b" * 64)
+        report = ENGINE.engine_report(args, "helper", {"passed": 9, "xfailed": 3}, [], False, "amd64")
+        check, = report["checks"]
+        self.assertEqual(check["status"], "FAIL")
+        self.assertTrue(check["detail"].endswith("; expected failure present: 3 xfail (known gap) blocks acceptance"),
+                        check["detail"])
+        self.assertNotIn("tests/", check["detail"])
+        self.assertEqual(report["counts"], {"passed": 9, "xfailed": 3})
+        passed = ENGINE.engine_report(args, "helper", {"passed": 9}, [], True, "amd64")
+        self.assertEqual(passed["checks"][0]["detail"], '{"passed": 9}; installed source and runtime data bytes '
+                                                        'verified; skipped or deselected tests block acceptance')
+
+    def test_a_non_strict_xpass_is_not_counted_as_passed_and_blocks(self):
+        # pytest reports a non-strict XPASS as passed (call) with wasxfail and exit code 0.
+        result = self.result()
+        result.pytest_runtest_logreport(SimpleNamespace(
+            failed=False, skipped=False, passed=True, when="call", nodeid="tests/example.py::case[gap]",
+            wasxfail="credential redaction pending in W2", longrepr=None))
+        # self.result() starts with one passed test: the XPASS adds no other.
+        self.assertEqual((result.counts["passed"], result.counts["xfailed"]), (1, 1))
+        self.assertEqual(result.expected_failures, [{"nodeid": "tests/example.py::case[gap]",
+                                                     "reason": "XPASS(non-strict) credential redaction pending in W2"}])
+        self.assertFalse(ENGINE.complete_result(0, result))
+        args = SimpleNamespace(candidate_commit="a" * 40, candidate_image="sha256:" + "b" * 64)
+        report = ENGINE.engine_report(args, "helper", dict(result.counts), [], ENGINE.complete_result(0, result),
+                                      "amd64")
+        self.assertEqual(report["checks"][0]["status"], "FAIL")
+
+    def test_a_strict_xpass_and_a_plain_skip_still_block(self):
+        # pytest reports a strict XPASS as failed (call); a plain skip carries no wasxfail.
+        xpass = self.result()
+        xpass.pytest_runtest_logreport(SimpleNamespace(
+            failed=True, skipped=False, passed=False, when="call", nodeid="tests/example.py::case[closed]",
+            longrepr="[XPASS(strict)] credential redaction pending in W3"))
+        self.assertEqual((xpass.counts["failed"], xpass.counts["xfailed"]), (1, 0))
+        self.assertFalse(ENGINE.complete_result(1, xpass))
+        skip = self.result()
+        skip.pytest_runtest_logreport(SimpleNamespace(
+            failed=False, skipped=True, passed=False, when="call", nodeid="tests/example.py::case[skip]",
+            longrepr=("tests/example.py", 1, "Skipped: no device")))
+        self.assertEqual((skip.counts["skipped"], skip.counts["xfailed"], skip.expected_failures), (1, 0, []))
+        self.assertFalse(ENGINE.complete_result(0, skip))
 
 
 class ParallelPytest(unittest.TestCase):
@@ -196,16 +297,20 @@ with diagnostics.monitor():
         self.assertNotIn("worker error", stdout.getvalue())
 
     def test_killed_worker_lane_is_an_error_with_diagnostics(self):
-        try:
-            import pytest  # noqa: F401
-        except ImportError:
-            self.skipTest("pytest is available only in the engine image")
+        # The release tooling CI has no pytest. A minimal pytest.main on PYTHONPATH (also in the spawned
+        # lane workers) runs the cases and drives the plugin hooks; the lane worker really dies from SIGKILL.
+        stub = self.root / "stub"
+        stub.mkdir()
+        (stub / "pytest.py").write_text(PYTEST_STUB, encoding="utf-8")
         tests = self.root / "cases"
         tests.mkdir()
         (tests / "test_a.py").write_text(
             "import os, signal\n\ndef test_killed():\n    os.kill(os.getpid(), signal.SIGKILL)\n", encoding="utf-8")
+        # Keep the second lane pending until the pool breaks. If the pool does not
+        # shut down, the subprocess timeout fails this test before the wait ends.
         (tests / "test_b.py").write_text(
-            "import time\n\ndef test_slow():\n    time.sleep(30)\n", encoding="utf-8")
+            "from threading import Event\n\ndef test_pending():\n    Event().wait(timeout=180)\n"
+            "    raise AssertionError('worker pool did not terminate')\n", encoding="utf-8")
         script = """
 import os
 import sys
@@ -219,14 +324,31 @@ sys.exit(0 if passed else 1)
         basetemp = self.root / "pytmp"
         basetemp.mkdir()
         result = subprocess.run([sys.executable, "-B", "-c", script], cwd=self.root, timeout=120,
-                                env=dict(os.environ, PYTHONPATH=str(SOURCE.parent), CASES_TMP=str(basetemp),
+                                env=dict(os.environ, PYTHONPATH=os.pathsep.join((str(stub), str(SOURCE.parent))),
+                                         CASES_TMP=str(basetemp),
                                          NETOPS_ENGINE_CGROUP_ROOT=str(self.cgroup)),
                                 capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertRegex(result.stdout, r"RESULT \{[^}]*'error': 2[^}]*\} False")
-        self.assertIn("(worker pool terminated abruptly)", result.stdout)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("RESULT {'error': 2} False\n", result.stdout)
+        self.assertIn("nodeid=cases/test_a.py::test_killed (worker pool terminated abruptly)", result.stdout)
         self.assertIn("memory.current=", result.stdout)
-        self.assertIn("nodeid=", result.stdout)
+
+
+class ReportIdentity(unittest.TestCase):
+    def test_report_names_the_candidate_commit_image_and_architecture(self):
+        args = SimpleNamespace(candidate_commit="a" * 40, candidate_image="sha256:" + "b" * 64)
+        report = ENGINE.engine_report(args, "core", {"passed": 3}, [], True, "amd64")
+        self.assertEqual({key: report[key] for key in ("candidate_commit", "candidate_image", "architecture", "role")},
+                         {"candidate_commit": "a" * 40, "candidate_image": "sha256:" + "b" * 64,
+                          "architecture": "amd64", "role": "core"})
+        self.assertEqual([(check["check"], check["status"]) for check in report["checks"]],
+                         [("core-functional-regression", "PASS")])
+
+    def test_machine_architecture_uses_the_release_names(self):
+        for machine, expected in (("x86_64", "amd64"), ("AMD64", "amd64"), ("aarch64", "arm64"), ("arm64", "arm64"),
+                                  ("riscv64", "riscv64")):
+            with self.subTest(machine=machine), patch.object(ENGINE.platform, "machine", return_value=machine):
+                self.assertEqual(ENGINE.machine_architecture(), expected)
 
 
 class AdminShards(unittest.TestCase):
@@ -234,18 +356,6 @@ class AdminShards(unittest.TestCase):
         root = SOURCE.parents[1]
         self.distribution = root / "components/netops-admin"
         self.partitions = ENGINE.admin_partitions(self.distribution)
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.args = SimpleNamespace(merge_admin=Path(directory.name), candidate_commit="a" * 40,
-                                    candidate_image="sha256:" + "b" * 64)
-
-    def write_shard(self, number, **changes):
-        report = ENGINE.engine_report(self.args, "admin", {"passed": number}, [], True)
-        report.update(shard=number, modules=self.partitions[number - 1])
-        report.update(changes)
-        path = self.args.merge_admin / f"admin-{number}.json"
-        path.write_text(json.dumps(report))
-        return path
 
     def test_partitions_cover_every_admin_module_once(self):
         expected = {path.relative_to(self.distribution).as_posix() for path in
@@ -255,44 +365,16 @@ class AdminShards(unittest.TestCase):
         self.assertTrue(all(self.partitions))
         self.assertCountEqual([name for shard in self.partitions for name in shard], expected)
 
-    def test_both_workflows_run_every_admin_partition(self):
+    def test_no_workflow_runs_the_engine_regression(self):
+        # The engine regression of the four roles runs outside GitHub Actions on the amd64 image
+        # of the exact candidate index (engine_regression.py --candidate-image); the Admin
+        # partitions above stay the local shard and merge contract of that run.
         for workflow in ("ci.yml", "candidate.yml"):
-            source = self.distribution.parents[1] / ".github/workflows" / workflow
-            engine = source.read_text().split("\n  engine:\n", 1)[1]
-            roles = re.search(r"(?m)^        role: \[([^\]]+)\]$", engine)[1].split(", ")
-            self.assertCountEqual(roles, ["core", "helper", "auditor"] +
-                                  [f"admin-{n}" for n in range(1, ENGINE.ADMIN_SHARDS + 1)])
-
-    def test_candidate_can_use_successful_reports_during_a_failed_job_rerun(self):
-        path = self.distribution.parents[1] / ".github/workflows/candidate.yml"
-        upload, aggregate = path.read_text().split("\n  admin-report:\n", 1)
-        upload = upload.split("      - name: Keep the Admin shard report\n", 1)[1]
-        upload = upload.split("      - name:", 1)[0]
-        self.assertIn("name: admin-shard-${{ matrix.arch }}-${{ matrix.role }}", upload)
-        self.assertIn("overwrite: true", upload)
-        self.assertIn("pattern: admin-shard-${{ matrix.arch }}-*", aggregate)
-        self.assertIn('--candidate-commit "$GITHUB_SHA" --candidate-image "$INDEX_DIGEST"', aggregate)
-
-    def test_merge_preserves_the_admin_acceptance_report(self):
-        for number in range(1, ENGINE.ADMIN_SHARDS + 1):
-            self.write_shard(number)
-        result = ENGINE.merge_admin_reports(self.args)
-        total = sum(range(1, ENGINE.ADMIN_SHARDS + 1))
-        self.assertEqual(result, ENGINE.engine_report(self.args, "admin", {"passed": total}, [], True))
-
-    def test_merge_refuses_incomplete_or_unrelated_shards(self):
-        for number in range(1, ENGINE.ADMIN_SHARDS + 1):
-            self.write_shard(number)
-        self.write_shard(1).unlink()
-        with self.assertRaisesRegex(ValueError, "missing"):
-            ENGINE.merge_admin_reports(self.args)
-        for changes in ({"candidate_commit": "b" * 40}, {"candidate_image": "sha256:" + "c" * 64},
-                        {"shard": 2}, {"modules": self.partitions[1]}, {"conditional_skips": ["skip"]},
-                        {"counts": {"passed": 1, "deselected": 1}}):
-            with self.subTest(changes=changes):
-                self.write_shard(1, **changes)
-                with self.assertRaises(ValueError):
-                    ENGINE.merge_admin_reports(self.args)
+            with self.subTest(workflow=workflow):
+                source = (self.distribution.parents[1] / ".github/workflows" / workflow).read_text()
+                for removed in ("\n  engine:\n", "\n  admin-report:\n", "admin-shard", "engine_regression.py",
+                                "run_engine_container.sh", "engine-regression.Dockerfile"):
+                    self.assertNotIn(removed, source)
 
 
 if __name__ == "__main__":

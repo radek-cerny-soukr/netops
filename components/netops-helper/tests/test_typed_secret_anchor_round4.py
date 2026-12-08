@@ -34,6 +34,7 @@ from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper.sanitize import redact, redact_response
+from support.secret_floor import secret_floor
 
 HERE = pathlib.Path(__file__).parent
 V1_FIXTURES = pathlib.Path(__file__).resolve().parents[3] / "tests/v1/fixtures"
@@ -240,9 +241,10 @@ def test_proxy_hides_the_continuation_before_the_value():
     assert "CNRY0227111Q" in old or "CNRY0227111Q" not in output, output
     assert sanitize_text("secret sha512 $6$s$syntheticset\npasswd x") == (
         "secret <REDACTED> <REDACTED>\npasswd <REDACTED>")
-    # The product rule took `token\n= x` as a whole (also in 1.0.6): the proxy masks the rest.
-    assert sanitize_text("secret sha512 $6$s$synthetictoken\n= x") == "secret <REDACTED> <REDACTED><REDACTED>"
-    assert sanitize_text("secret sha512 $6$s$community x") == "secret <REDACTED> <REDACTED> <REDACTED>"
+    # W1: the label `token` keeps its place and only its value is masked; `community` is a secret only in SNMP
+    # syntax, so the text after the value stays.
+    assert sanitize_text("secret sha512 $6$s$synthetictoken\n= x") == "secret <REDACTED> <REDACTED>\n= <REDACTED>"
+    assert sanitize_text("secret sha512 $6$s$community x") == "secret <REDACTED> <REDACTED> x"
     assert sanitize_text("secret sha512 $6$s$syntheticcommunity x") == "secret <REDACTED> <REDACTED> x"
     # The edited text is a fixed point of the proxy and the product.
     for text in ("secret sha512 $6$s$syntheticset\npasswd x", "secret sha512 $6$s$synthetictoken\n= x",
@@ -258,7 +260,7 @@ R3_ANCHORS = {
     "encrypted": "password level 3 encrypted\npassword synthetic-canary",
     "token": "secret sha512 token\n= synthetic-canary",
     "password-colon": "secret sha512 password:\nsynthetic-canary",
-    "community": "secret sha512 community synthetic-canary",
+    "community": "secret sha512 snmp community synthetic-canary",
     "json-key": 'secret sha512 "password": "synthetic-canary"',
     "algorithm-set": "enable algorithm-type scrypt secret set\npasswd synthetic-canary",
     "unset": "secret sha512 unset\npasswd synthetic-canary",
@@ -359,11 +361,11 @@ def test_fuzz_proxy_and_product_keep_the_1_0_6_floor():
     for _, _, _, text in FUZZ:
         for value in (text, {"output": text}):
             old, new = _old_proxy_worker(value), _proxy_worker(value)
-            missing = FLOOR._hidden(text, old) - FLOOR._hidden(text, new)
+            missing = secret_floor(text, FLOOR._hidden(text, old)) - FLOOR._hidden(text, new)
             assert not missing, (text, sorted(missing), new)
 
 
 def test_fuzz_standalone_redact_keeps_the_1_0_8_floor():
     for _, _, _, text in FUZZ:
         old = FLOOR.RULES_1_0_8._redact_credentials(text, ())
-        assert not FLOOR._hidden(text, old) - FLOOR._hidden(text, redact(text)), (text, redact(text))
+        assert not secret_floor(text, FLOOR._hidden(text, old)) - FLOOR._hidden(text, redact(text)), (text, redact(text))

@@ -28,6 +28,8 @@ from netops_admin import access
 from netops_admin.access import AccessError
 from netops_core import session
 
+from fake_exos import counted
+
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_maintenance"
 XML = (Path(__file__).parent / "fixtures" / "exos-switch-config-derived.cfg").read_text(encoding="utf-8")
 
@@ -134,6 +136,10 @@ class FakeExosBoot:
         lines[1] = "+++ Running Configuration\tWed Dec  2 05:38:57 2026"
         return "\n".join(lines) + "\n"
 
+    def _plain_difference(self, name):
+        """The one-shot answer without the filter | count (X440-G2: empty above about 8 KB)."""
+        return self._difference(name)
+
     def answer(self, command):
         self.reads.append(command)
         if command in self.unreadable:
@@ -149,8 +155,12 @@ class FakeExosBoot:
             return text if self.session_override is None else self.session_override(text)
         if command == "show version":
             return self._version()
+        if command.startswith("show configuration difference ") and command.endswith(" | count"):
+            # the filtered one-shot read prints the complete comparison and its line count (X440-G2, measured)
+            text = self._difference(command.split()[3])
+            return text if text.startswith("%") else counted(text)
         if command.startswith("show configuration difference "):
-            return self._difference(command.split()[3])
+            return self._plain_difference(command.split()[3])
         raise AssertionError("unexpected query %r" % command)
 
     def query(self, command):

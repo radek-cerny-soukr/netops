@@ -78,9 +78,9 @@ EGRESS_POLICY_FIELDS = (
 ACCOUNT_ROLE = "read-only"
 ADMIN_BOUNDED_ROLE = "admin-bounded"
 CATALOGUE_ROLE_BOUNDARY = "catalogue"
-ADMIN_BOUNDED_PLATFORMS = frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "cisco_nxos", "exos"})
+ADMIN_BOUNDED_PLATFORMS = frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "cisco_nxos", "extreme_exos"})
 CONFIG_ONLY_ADMIN_PROFILES = frozenset({"cisco_nxos", "extreme_exos"})
-CATALOG_PLATFORMS = {"fortios": "fortinet", "exos": "extreme_exos"}
+INVENTORY_PLATFORM_NAMES = tuple("extreme_exos" if name == "exos" else name for name in core.platforms.PLATFORMS)
 CREDENTIAL_KINDS = ("password", "ssh-key")
 SNMP_CREDENTIAL_KIND = "snmpv3-authpriv"
 SNMP_LEGACY_KIND = "snmp-community"
@@ -165,7 +165,7 @@ class HelperSection:
 def catalog_platform(value: str | None) -> str | None:
     if value is None:
         return None
-    return normalize_platform(CATALOG_PLATFORMS.get(value, value))
+    return normalize_platform(value)
 
 
 def ipv4_literal(value: Any) -> str | None:
@@ -314,17 +314,13 @@ def _checked_egress(where: str, value: Any) -> dict:
 def _checked_platform(where: str, value: Any) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str) or value not in core.platforms.PLATFORMS:
+    if not isinstance(value, str) or value not in PLATFORM_MAP:
         raise InventoryError(
-            "%s: ssh_platform must be null or one of the canonical platform names %s,"
-            " got %r" % (where, ", ".join(core.platforms.PLATFORMS), value)
+            "%s: ssh_platform must be null, one of %s, or a supported alias,"
+            " got %r" % (where, ", ".join(INVENTORY_PLATFORM_NAMES), value)
         )
-    if CATALOG_PLATFORMS.get(value, value) not in PLATFORM_MAP:
-        raise InventoryError(
-            "%s: ssh_platform %r has no read query catalogue in this component"
-            % (where, value)
-        )
-    return value
+    profile = PLATFORM_MAP[value]
+    return "fortios" if profile == "fortinet" else profile
 
 
 def _checked_device_types(where: str, value: Any) -> tuple:
@@ -769,7 +765,7 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
                 "%s: account_role must be %r, an account the operator has not declared"
                 " read-only is refused, got %r" % (where, ACCOUNT_ROLE, role)
             )
-    with _field("helper.ssh_platform"):
+    with _field("helper.ssh_platform", "is invalid (accepted: %s)" % ", ".join(INVENTORY_PLATFORM_NAMES)):
         platform = _checked_platform(where, item["ssh_platform"])
     with _field("helper.role_boundary"):
         boundary = _checked_role_boundary(where, role, platform, item)

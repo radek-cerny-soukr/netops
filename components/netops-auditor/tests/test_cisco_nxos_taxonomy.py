@@ -98,7 +98,8 @@ def test_rule_fixture(name, case, wanted, verdict):
 @pytest.mark.parametrize("name", sorted(INTENT))
 def test_no_intent_never_requires_visibility(name):
     body = (FIXTURE_RULES / RULES[name].id / "positive.conf").read_bytes()
-    assert audit(name, body, intent={}) == ((), (engine.EVALUATED, ""))
+    # A rule the intent does not request reads nothing: not evaluated, never a pass.
+    assert audit(name, body, intent={}) == ((), (engine.NOT_EVALUATED, "policy-not-configured"))
 
 
 def test_unverified_config_keeps_l2_direct_finding_and_does_not_close_other_ports():

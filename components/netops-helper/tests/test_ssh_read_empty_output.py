@@ -120,6 +120,7 @@ LEGAL_EMPTY = {
     ("cisco_xe", "etherchannel_detail"): {"group_id": "1"},
     ("cisco_xe", "lacp_internal"): {},
     ("extreme_exos", "ospf_neighbors"): {},
+    ("extreme_exos", "ospf_interfaces"): {},
     ("extreme_exos", "ospf_lsdb"): {},
     ("extreme_exos", "bfd_sessions"): {},
     ("extreme_exos", "arp_table"): {},
@@ -285,9 +286,12 @@ def test_only_catalogue_documented_queries_allow_empty_output():
     # The public log history tests have a real buffer, device clock and a
     # filter that can legitimately return zero rows.
     log_history_profiles = ("cisco_ios", "cisco_xe", "extreme_exos", "juniper_junos", "juniper_junos_els")
+    # IOS warning reads can legitimately select no messages from a nonempty buffer.
+    warning_profiles = ("cisco_ios", "cisco_xe")
     allowed_legacy = {(platform, name) for platform, name in allowed if platform != "fabric_engine"}
     assert allowed_legacy == (set(LEGAL_EMPTY) | {("ruckus_zoneflex", "clients")}
-                              | {(profile, "log_history") for profile in log_history_profiles})
+                              | {(profile, "log_history") for profile in log_history_profiles}
+                              | {(profile, "log_warnings") for profile in warning_profiles})
     assert {name for platform, name in allowed if platform == "fabric_engine"} == FABRIC_EMPTY_TABLES
     cisco_notes = (Path(__file__).resolve().parents[1]
                    / "docs/vendor-cli-references/cisco.md").read_text()

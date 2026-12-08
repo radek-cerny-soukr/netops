@@ -78,13 +78,14 @@ TABLE_ROW_RE = re.compile(
 )
 REQUIRED_SECTION_PATTERNS = {
     "accepted": re.compile(r"^#{2,3}\s+.*accepted", re.IGNORECASE | re.MULTILINE),
-    "excluded": re.compile(r"^#{2,3}\s+.*exclu", re.IGNORECASE | re.MULTILINE),
     "deferred": re.compile(r"^#{2,3}\s+.*deferred", re.IGNORECASE | re.MULTILINE),
     "limitations": re.compile(
         r"^#{2,3}\s+.*(?:limitations|limits|constraints)",
         re.IGNORECASE | re.MULTILINE,
     ),
 }
+EXCLUDED_SECTION = re.compile(r"^#{2,3}\s+.*exclu", re.IGNORECASE | re.MULTILINE)
+ZONEFLEX_REDACTION_SECTION = re.compile(r"^## Redaction$", re.MULTILINE)
 
 
 def _load_renderer():
@@ -151,7 +152,7 @@ def _validate_login_only_source(text: str) -> None:
 
 
 def _validate_source_document(
-    text: str, query_names: set[str], login_only: bool = False,
+    text: str, query_names: set[str], login_only: bool = False, *, zoneflex: bool = False,
 ) -> None:
     assert re.search(
         r"(?:Audit|Verification) date:\s*2026-(?:09-(?:09|16)|10-27|12-0[23])\.",
@@ -160,6 +161,8 @@ def _validate_source_document(
     )
     for section, pattern in REQUIRED_SECTION_PATTERNS.items():
         assert pattern.search(text), section
+    policy_section = ZONEFLEX_REDACTION_SECTION if zoneflex else EXCLUDED_SECTION
+    assert policy_section.search(text), "redaction" if zoneflex else "excluded"
     assert "../query-catalog.md" in text
     for query_name in query_names:
         assert f"`{query_name}`" in text, query_name
@@ -247,6 +250,7 @@ def test_source_documents_cover_profiles_sections_urls_and_catalog_link() -> Non
             names = set()
         _validate_source_document(
             _read(SOURCE_DIR / filename), names, filename in LOGIN_ONLY_DOCUMENTS,
+            zoneflex=filename == "ruckus-zoneflex.md",
         )
 
 
@@ -345,8 +349,8 @@ def test_mutations_cannot_remove_query_tokens_or_change_source_ids() -> None:
         mutated = text.replace(token, query_name)
         names = set(READ_QUERIES[profile])
         _assert_rejected(
-            lambda mutated=mutated, names=names, login_only=login_only: (
-                _validate_source_document(mutated, names, login_only)
+            lambda mutated=mutated, names=names, login_only=login_only, profile=profile: (
+                _validate_source_document(mutated, names, login_only, zoneflex=profile == "ruckus_zoneflex")
             )
         )
 
@@ -646,8 +650,10 @@ def test_zoneflex_reference_matches_fixed_catalogue_and_public_sources() -> None
     _validate_detailed_table(text, "ruckus_zoneflex", registry)
     assert "800-71241-001" in text and "`help get`" in text
     assert "empty station reply ending in `OK`" in text
-    assert "WLAN authentication and encryption fields are null" in text
-    assert "Core masks communities" in text
+    assert "`get encryption <wlan>`" in text and "`get pmf <wlan>`" in text
+    assert "authentication, encryption, cipher and PMF where reported" in text
+    assert "The `get snmpv3` reply adds a normalized v3 record" in text
+    assert "Field labels and blank values stay visible" in text
 
 
 def main() -> int:

@@ -1,0 +1,6 @@
+show full-configuration switch-controller network-mo nitor-settings
+config switch-controller network-monitor-settings
+    set network-monitoring disable
+end
+
+SSS00SSS00000001(Primary) $ 

@@ -80,6 +80,18 @@ def _call(tmp_path, body):
     return [sys.executable, str(_program(tmp_path, body)), str(marker)], marker
 
 
+# Shell stubs of the clients that a deadline must stop: /bin/sh writes its PID within milliseconds, also under
+# coverage (which instruments every Python child) on a loaded runner, so the client is never killed by the 1 s
+# deadline before it names itself. `exec` keeps the PID for the sleep.
+QUIET_BUT_SLOW_SH = 'echo $$ > "$1"\nexec sleep 300\n'
+DEAF_BUT_ALIVE_SH = 'echo $$ > "$1"\nexec 1>&- 2>&-\nexec sleep 300\n'
+
+
+def _sh_call(tmp_path, body):
+    marker = tmp_path / "pid"
+    return ["/bin/sh", str(_program(tmp_path, body, "child.sh")), str(marker)], marker
+
+
 def _gone(marker):
     pid = int(marker.read_text(encoding="utf-8"))
     try:
@@ -128,7 +140,7 @@ def test_only_a_bounded_head_of_standard_error_is_kept(tmp_path):
 
 
 def test_a_client_that_outlives_the_timeout_is_killed(tmp_path):
-    call, marker = _call(tmp_path, QUIET_BUT_SLOW)
+    call, marker = _sh_call(tmp_path, QUIET_BUT_SLOW_SH)
     with pytest.raises(subprocess.TimeoutExpired):
         _run(call, timeout=1.0)
     assert _gone(marker)
@@ -409,7 +421,7 @@ def _remembered(monkeypatch):
 
 
 def test_a_client_that_closes_both_streams_and_stays_is_stopped_by_the_timeout(tmp_path):
-    call, marker = _call(tmp_path, DEAF_BUT_ALIVE)
+    call, marker = _sh_call(tmp_path, DEAF_BUT_ALIVE_SH)
     start = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         _run(call, timeout=1.0)
@@ -472,7 +484,7 @@ def test_a_client_that_leaves_a_child_behind_has_its_whole_group_stopped(tmp_pat
 
 
 def test_a_slow_client_with_open_streams_still_stops_at_the_deadline(tmp_path):
-    call, marker = _call(tmp_path, QUIET_BUT_SLOW)
+    call, marker = _sh_call(tmp_path, QUIET_BUT_SLOW_SH)
     start = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         _run(call, timeout=1.0)

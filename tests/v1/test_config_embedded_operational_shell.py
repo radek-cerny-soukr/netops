@@ -67,15 +67,17 @@ class EmbeddedOperationalShell(TestCase):
                 self.assertIn('fnsysctl du ' + path, output)
                 self.assertEqual(summary['unsupported_format_count'], 0)
 
-    def test_nearest_invalid_arity_and_metacharacters_are_not_shown(self):
+    def test_nearest_invalid_arity_and_metacharacters_are_published_as_printed(self):
+        # W6: a script command outside the recognized forms is no secret; the script is returned as printed
+        # (JSON-quoted), only secret values inside it would be masked.
         for script in UNSUPPORTED:
             for firmware in FIRMWARES:
                 for chunk in CHUNKS:
                     with self.subTest(script=script, firmware=firmware, chunk=chunk):
                         output, summary = self.render('diagnose sys vd list\n' + script, chunk, firmware)
-                        self.assertNotIn('fixture-extra', output)
-                        self.assertNotIn(script.strip(), output)
-                        self.assertGreater(summary['unsupported_format_count'], 0)
+                        self.assertIn(json.dumps(script.strip())[1:-1], output)
+                        self.assertEqual(summary['unsupported_format_count'], 0)
+                        self.assertEqual(summary['credential_redactions'], 0)
 
     def test_known_secret_argument_is_redacted_and_neighbours_are_kept(self):
         cases = (('diagnose test application hasync 1234\n', 'diagnose test application hasync <REDACTED:credential#1>'),
@@ -129,5 +131,7 @@ class EmbeddedOperationalShell(TestCase):
                             sorted(policy.opaque_sections), sorted(policy.header_keys), policy.allow_vdom,
                             sorted(policy.secret_fields), sorted(policy.unverified_fields), 'embedded-cli-6',
                             sorted(policy.inline_header_fields), sorted(policy.sibling_header_fields))
+                # W6 (redaction version 2): the secret names and the value rules are part of the identifier.
+                material = (*material, sorted(policy.secret_names), c._VALUE_RULES)
                 digest = hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
-                self.assertEqual(policy.identifier, policy.platform + '-full-2:' + digest)
+                self.assertEqual(policy.identifier, policy.platform + '-full-3:' + digest)

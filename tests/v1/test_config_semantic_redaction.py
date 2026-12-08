@@ -75,17 +75,19 @@ class SemanticRedaction(TestCase):
             output,hidden,count,_=render(raw,p,1)
             self.assertNotIn('fixture-private-',output);self.assertIn('<REDACTED:credential#1>',output)
             self.assertEqual(count,1);self.assertFalse(hidden.data)
-    def test_unknown_is_unverified_with_bounded_value_free_summary(self):
+    def test_unknown_fields_are_published_and_the_summary_stays_value_free(self):
+        # W6: a field outside the policy (a newer firmware) is published; only secret names are masked.
         raw='config system global\n'+''.join(' set new-field-'+str(n)+' fixture-unknown-value-'+str(n)+'\n' for n in range(40))+'end\n'
         output,hidden,count,summary=render(raw,policy())
-        self.assertNotIn('fixture-unknown-value-',output);self.assertIn('<UNVERIFIED:',output)
-        self.assertNotIn('<REDACTED:',output);self.assertEqual(summary['unverified_count'],40)
-        self.assertEqual(len(summary['unverified_fields']),32);self.assertTrue(summary['unverified_truncated'])
-        self.assertNotIn('fixture-unknown-value-',json.dumps(summary));self.assertEqual(count,40)
+        for n in range(40):self.assertIn('set new-field-'+str(n)+' fixture-unknown-value-'+str(n),output)
+        self.assertNotIn('<UNVERIFIED:',output);self.assertNotIn('<REDACTED:',output)
+        self.assertEqual(summary['unverified_count'],0);self.assertEqual(summary['unverified_fields'],[])
+        self.assertFalse(summary['unverified_truncated'])
+        self.assertNotIn('fixture-unknown-value-',json.dumps(summary));self.assertEqual(count,0)
     def test_full_profile_binds_secret_classification_without_secret_fingerprints(self):
         path=('system global',);secret=(path,'password')
         p=policy(private=[secret]);other=policy(public=[secret])
-        self.assertNotEqual(p.identifier,other.identifier);self.assertIn('-full-2:',p.identifier)
+        self.assertNotEqual(p.identifier,other.identifier);self.assertIn('-full-3:',p.identifier)
         snapshots=[]
         for value in ('fixture-first-password','fixture-second-password'):
             stream=c.StreamRedactor((),'all',policy=p);stream.feed(('config system global\n set password '+value+'\nend\n').encode())
@@ -102,35 +104,39 @@ class SemanticRedaction(TestCase):
             kwargs['stdout_consumer'](raw.encode());return 0,''
         with mock.patch.object(config_fortios,'policy_for',return_value=selected),mock.patch.object(engine,'read_from_device',side_effect=wire):
             result=engine.config_read(auth,'fortios','all',True,redaction='full')
-        self.assertNotIn('set name monitoring',result['untrusted_device_output']);self.assertEqual(result['unverified_count'],1)
-        self.assertIn('schema-fields-unverified',result['visibility_limitations']);self.assertFalse(result['configuration_complete'])
+        # W6: the community is masked, the unlisted field is published (no unverified fields any more).
+        self.assertNotIn('set name monitoring',result['untrusted_device_output']);self.assertEqual(result['unverified_count'],0)
+        self.assertIn('set new-field fixture-unclassified',result['untrusted_device_output'])
+        self.assertNotIn('schema-fields-unverified',result['visibility_limitations']);self.assertFalse(result['configuration_complete'])
         with mock.patch.object(config_fortios,'policy_for',return_value=selected),mock.patch.object(engine,'read_from_device',side_effect=AssertionError('no SSH')):
             cached=engine.config_read(auth,'fortios','all',True,redaction='full',snapshot_id=result['snapshot_id'])
         self.assertEqual(cached['unverified_fields'],result['unverified_fields'])
-        self.assertNotIn('fixture-unclassified',json.dumps(cached))
+        self.assertEqual(cached['untrusted_device_output'],result['untrusted_device_output'])
+        self.assertNotIn('monitoring',json.dumps(cached))
 
     def test_unsupported_format_keeps_object_names_and_has_own_visibility_reason(self):
         path=('system auto-script',)
         selected=c.FullConfigPolicy('fortios',public_fields=frozenset(((path,'start'),)),
                     public_edit_sections=frozenset((path,)),unverified_fields=frozenset(((path,'script'),)))
         raw='config system auto-script\n edit inspect-status\n set start manual\n set script "fixture-unknown-operation argument"\nnext\nend\n'
+        # W6: a script the redactor cannot read is published as printed, with secret values inside masked.
         output,hidden,count,summary=render(raw,selected,1)
         self.assertIn('edit inspect-status',output);self.assertIn('set start manual',output)
-        self.assertIn('<UNVERIFIED:unsupported-format>',output)
-        self.assertEqual(summary['unverified_count'],1);self.assertEqual(summary['unsupported_format_count'],1)
+        self.assertIn('set script "fixture-unknown-operation argument"',output)
+        self.assertEqual(summary['unverified_count'],0);self.assertEqual(summary['unsupported_format_count'],0)
         opaque=c.FullConfigPolicy('fortios',public_edit_sections=frozenset((path,)),opaque_sections=frozenset((path,)))
         output,*_=render(raw,opaque)
-        self.assertIn('edit inspect-status',output);self.assertIn('<UNVERIFIED:unsupported-format>',output)
-        self.assertNotIn('<REDACTED:',output)
+        self.assertIn('edit inspect-status',output);self.assertIn('fixture-unknown-operation argument',output)
+        self.assertNotIn('<REDACTED:',output);self.assertNotIn('<UNVERIFIED',output)
         def wire(auth,platform,command,**kwargs):
             if command=='get system status':return 0,'Version: FortiGate-VM64 v7.6.8,build3744,260101 (GA)\nVirtual domain configuration: disable\n'
             kwargs['stdout_consumer'](raw.encode());return 0,''
         with mock.patch.object(config_fortios,'policy_for',return_value=selected),mock.patch.object(engine,'read_from_device',side_effect=wire):
             result=engine.config_read(enrolled(),'fortios','all',True,redaction='full')
-        self.assertEqual(result['unsupported_format_count'],1)
-        self.assertIn('formats-not-verified',result['visibility_limitations'])
+        self.assertEqual(result['unsupported_format_count'],0)
+        self.assertNotIn('formats-not-verified',result['visibility_limitations'])
         self.assertNotIn('schema-fields-unverified',result['visibility_limitations'])
-        self.assertFalse(result['configuration_complete'])
+        self.assertIn('fixture-unknown-operation argument',result['untrusted_device_output'])
 
     def test_known_unparsed_empty_values_are_visible_without_claiming_a_payload(self):
         path = ('system sdn-connector',)
@@ -139,9 +145,9 @@ class SemanticRedaction(TestCase):
         self.assertIn('set oci-cert ""', output)
         self.assertEqual((len(hidden), count, summary['unverified_count']), (0, 0, 0))
         output, hidden, count, summary = render('config system sdn-connector\nset oci-cert "fixture-payload"\nend\n', selected, 1)
-        self.assertIn('UNVERIFIED:unsupported-format', output)
-        self.assertNotIn('fixture-payload', output)
-        self.assertEqual(summary['unsupported_format_count'], 1)
+        # W6: a value of a free format is published as printed (secret values inside it would be masked).
+        self.assertIn('set oci-cert fixture-payload', output)
+        self.assertEqual(summary['unsupported_format_count'], 0)
 
     def test_empty_values_do_not_bypass_credential_or_unknown_schema_classification(self):
         path = ('system global',)
@@ -150,9 +156,9 @@ class SemanticRedaction(TestCase):
                                      unverified_fields=frozenset(((path, 'password'),)))
         output, hidden, count, summary = render('config system global\nset password ""\nset unknown ""\nend\n', selected, 1)
         self.assertIn('set password <REDACTED:credential#1>', output)
-        self.assertIn('set unknown <UNVERIFIED:unclassified-field>', output)
+        self.assertIn('set unknown ""', output)
         self.assertEqual(summary['credential_redactions'], 1)
-        self.assertEqual(summary['unverified_count'], 1)
+        self.assertEqual(summary['unverified_count'], 0)
 
     def test_fortios_empty_script_defaults_are_not_unsupported_payloads(self):
         for firmware in (('FortiGate-60F', '7.6.8', '3744'), ('FortiGate-VM64', '8.0.2', '0251')):

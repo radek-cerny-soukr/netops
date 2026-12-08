@@ -1,4 +1,5 @@
 """Report gate: structure of the signed acceptance set, blind installation fields (DK9) and image probes (DK10)."""
+import argparse
 import json
 import os
 import shutil
@@ -10,8 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from acceptance_fixture import (DELETE, FIXTURE, INDEX, PLATFORMS, AcceptanceDir, blind_install,  # noqa: E402
-                                probe)
+from acceptance_fixture import (ACTIONS_ENGINE_ROWS, COMMIT, DELETE, FIXTURE, INDEX, LOCAL_ENGINE_ROWS,  # noqa: E402
+                                PLATFORMS, AcceptanceDir, admin_shards, blind_install, engine, probe)
 
 GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "report_gate.py")
 DEBIAN = "acceptance-blind-install-debian-amd64.json"
@@ -469,7 +470,8 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
     def test_client_check_set_cannot_be_reused_for_another_candidate_version(self):
         for row in ("claude-code-e2e", "codex-cli-e2e"):
             self.client(row, lambda report: report.update(date="2026-11-23"))
-        set_candidate_version(self.set, "1.0.18")
+        self.set.use_local_engine_rows()
+        set_candidate_version(self.set, "1.0.19")
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
         self.assertEqual(failures(out), [
             "FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version",
@@ -580,6 +582,269 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
                 report_gate.CLIENT_CHECK_SETS_FILE = path
                 with self.assertRaisesRegex(ValueError, "malformed entry"):
                     report_gate.approved_check_sets()
+
+
+class EngineRows(AcceptanceSetCase):
+    """The engine rows follow the version of the set: actions-<arch>-engine-<role> up to 1.0.17, engine-amd64-<role> from 1.0.18."""
+
+    def gate_version(self, version):
+        # The client check set of the fixture is approved for 1.0.13 to 1.0.17; approve it for the tested version too.
+        sys.path.insert(0, os.path.dirname(GATE))
+        import report_gate
+
+        for row in ("claude-code-e2e", "codex-cli-e2e"):
+            report = self.set.load("acceptance-%s.json" % row)
+            report["date"] = "2026-12-05"
+            self.set.set_report(row, report)
+        set_candidate_version(self.set, version)
+        check_sets = report_gate.approved_check_sets()
+        if version not in check_sets["netops-client-acceptance/1"]["versions"]:
+            check_sets["netops-client-acceptance/1"]["versions"].append(version)
+        with mock.patch.object(report_gate, "approved_check_sets", return_value=check_sets):
+            return report_gate.gate(self.set.path, acceptance=True)
+
+    def manifest(self, version):
+        return "netops-%s-acceptance-manifest.json" % version
+
+    def test_1018_set_with_the_local_engine_rows_passes(self):
+        self.set.use_local_engine_rows()
+        self.assertEqual(self.gate_version("1.0.18"), [])
+
+    def test_1018_set_requires_each_local_engine_row(self):
+        for row in LOCAL_ENGINE_ROWS:
+            with self.subTest(row=row):
+                self.setUp()
+                self.set.use_local_engine_rows()
+                self.set.drop_report(row)
+                self.assertEqual(self.gate_version("1.0.18"),
+                                 ["FAIL %s: required engine report missing: %s" % (self.manifest("1.0.18"), row)])
+
+    def test_1018_set_does_not_take_the_actions_engine_rows(self):
+        # The complete 1.0.13 set as a 1.0.18 set: its GitHub Actions engine reports neither count nor may be signed.
+        lines = self.gate_version("1.0.18")
+        manifest = self.manifest("1.0.18")
+        self.assertEqual(lines, ["FAIL %s: required engine report missing: %s" % (manifest, row) for row in LOCAL_ENGINE_ROWS]
+                         + ["FAIL %s: engine report row of another release scheme: %s" % (manifest, row)
+                            for row in sorted(ACTIONS_ENGINE_ROWS)])
+
+    def test_1018_engine_report_of_another_candidate_fails(self):
+        cases = ((dict(candidate_image="sha256:" + "9" * 64), "report is not for the candidate image index"),
+                 (dict(candidate_image=DELETE), "report is not for the candidate image index"),
+                 (dict(candidate_commit="b" * 40), "report is not for the candidate commit"),
+                 (dict(candidate_commit=DELETE), "report is not for the candidate commit"))
+        for row in LOCAL_ENGINE_ROWS:
+            for changes, kind in cases:
+                with self.subTest(row=row, kind=kind, changes=sorted(changes)):
+                    self.setUp()
+                    self.set.use_local_engine_rows()
+                    self.set.set_report(row, engine(row, **changes))
+                    self.assertEqual(self.gate_version("1.0.18"), ["FAIL acceptance-%s.json: %s" % (row, kind)])
+
+    def test_1018_engine_report_is_the_passed_run_of_the_whole_role_on_amd64(self):
+        row = "engine-amd64-admin"
+
+        def checks(name="admin-functional-regression", status="PASS"):
+            return [{"check": name, "status": status, "detail": "d"}]
+        cases = ((dict(architecture="arm64"), "engine report: architecture is not amd64"),
+                 (dict(architecture=DELETE), "engine report: architecture is not amd64"),
+                 (dict(role="auditor"), "engine report: role is not admin"),
+                 (dict(checks=checks("core-functional-regression")), "engine report: checks are not the single check admin-functional-regression"),
+                 (dict(checks=checks() + checks("extra")), "engine report: checks are not the single check admin-functional-regression"),
+                 (dict(counts=DELETE), "engine report: counts are not test counts"),
+                 (dict(counts={"passed": "6165"}), "engine report: counts are not test counts"),
+                 (dict(counts={"passed": True}), "engine report: counts are not test counts"),
+                 (dict(conditional_skips=DELETE), "engine report: conditional_skips is not a list"),
+                 (dict(counts={"passed": 0}), "engine report: PASS without every selected test passed"),
+                 (dict(counts={"passed": 6165, "skipped": 1}), "engine report: PASS without every selected test passed"),
+                 (dict(counts={"passed": 6165, "deselected": 1}), "engine report: PASS without every selected test passed"),
+                 (dict(counts={"passed": 6165, "xfailed": 1}), "engine report: PASS without every selected test passed"),
+                 (dict(counts={"passed": 6164, "failed": 1}), "engine report: PASS without every selected test passed"),
+                 # Values without a dot: the privacy checks read a dotted name as a host name.
+                 (dict(conditional_skips=[{"nodeid": "skipped-case", "reason": "r"}]),
+                  "engine report: PASS without every selected test passed"),
+                 (dict(shard=1), "engine report: a single shard, not the report of the whole role"),
+                 (dict(modules=["admin-shard-module"]), "engine report: a single shard, not the report of the whole role"))
+        for changes, kind in cases:
+            with self.subTest(kind=kind, changes=sorted(changes)):
+                self.setUp()
+                self.set.use_local_engine_rows()
+                self.set.set_report(row, engine(row, **changes))
+                self.assertEqual(self.gate_version("1.0.18"), ["FAIL acceptance-%s.json: %s" % (row, kind)])
+        # A failed run that says so is a well-formed report; the signing tool refuses its FAIL row.
+        self.setUp()
+        self.set.use_local_engine_rows()
+        self.set.set_report(row, engine(row, counts={"passed": 6164, "failed": 1}, checks=checks(status="FAIL")))
+        self.assertEqual(self.gate_version("1.0.18"), [])
+
+    def direct_admin_run(self):
+        """The report of engine_regression.py --role admin: a whole passed run of the role, without admin_shards."""
+        sys.path.insert(0, os.path.dirname(GATE))
+        import engine_regression
+
+        args = argparse.Namespace(candidate_commit=COMMIT, candidate_image=INDEX)
+        return engine_regression.engine_report(args, "admin", {"passed": 6165}, [], True, "amd64")
+
+    def test_1018_admin_row_is_not_the_direct_run_of_the_whole_role(self):
+        row = "engine-amd64-admin"
+        self.set.use_local_engine_rows()
+        self.set.set_report(row, self.direct_admin_run())
+        self.assertEqual(self.gate_version("1.0.18"), [
+            "FAIL acceptance-%s.json: engine report: no admin_shards, not the merge of the six Admin shards" % row])
+
+    def test_1018_admin_row_requires_the_coverage_of_the_six_shards(self):
+        row = "engine-amd64-admin"
+        report = engine(row)
+        shards = admin_shards(report)
+
+        def entry(number, **changes):
+            return [dict(item, **changes) if item["shard"] == number else item for item in shards]
+        order = "engine report: admin_shards does not list the shards 1 to 6 once each in order"
+        identity = "engine report: an Admin shard of another candidate commit, image index or architecture"
+        cases = ((dict(admin_shards=[]), "engine report: no admin_shards, not the merge of the six Admin shards"),
+                 (dict(admin_shards={"1": shards[0]}), "engine report: no admin_shards, not the merge of the six Admin shards"),
+                 (dict(admin_shards=shards[:5]), "engine report: admin_shards does not list the 6 Admin shards"),
+                 (dict(admin_shards=shards + [dict(shards[0], shard=7)]), "engine report: admin_shards does not list the 6 Admin shards"),
+                 (dict(admin_shards=shards[:5] + ["admin-6"]), "engine report: admin_shards does not list the 6 Admin shards"),
+                 (dict(admin_shards=entry(1, shard=True)), order),
+                 (dict(admin_shards=entry(6, shard=7)), order),
+                 (dict(admin_shards=entry(2, shard="2")), order),
+                 (dict(admin_shards=entry(2, shard=1)), order),
+                 (dict(admin_shards=list(reversed(shards))), order),
+                 (dict(admin_shards=entry(3, candidate_commit="b" * 40)), identity),
+                 (dict(admin_shards=entry(4, candidate_image="sha256:" + "9" * 64)), identity),
+                 (dict(admin_shards=entry(5, architecture="arm64")), identity),
+                 (dict(admin_shards=entry(1, modules=["admin-shard-module"])),
+                  "engine report: an admin_shards entry does not have exactly the fields shard, candidate_commit, "
+                  "candidate_image, architecture, module_count, modules_sha256, counts, status"),
+                 (dict(admin_shards=entry(2, modules_sha256=shards[0]["modules_sha256"])),
+                  "engine report: an Admin shard without its own test modules"),
+                 (dict(admin_shards=entry(2, module_count=0)), "engine report: an Admin shard without its own test modules"),
+                 (dict(admin_shards=entry(2, module_count=True)), "engine report: an Admin shard without its own test modules"),
+                 (dict(admin_shards=entry(3, status="FAIL")), "engine report: Admin shard 3 did not pass every selected test"),
+                 (dict(admin_shards=entry(3, counts={"passed": 1027, "failed": 1})),
+                  "engine report: Admin shard 3 did not pass every selected test"),
+                 (dict(admin_shards=entry(3, counts={"passed": 0})), "engine report: Admin shard 3 did not pass every selected test"),
+                 (dict(admin_shards=entry(3, counts={"passed": 1028, "skipped": True})),
+                  "engine report: Admin shard 3 did not pass every selected test"),
+                 (dict(admin_shards=entry(3, counts={"passed": 1})),
+                  "engine report: passed tests differ from the sum of the Admin shards"))
+        for changes, kind in cases:
+            with self.subTest(kind=kind, changes=changes):
+                self.setUp()
+                self.set.use_local_engine_rows()
+                self.set.set_report(row, engine(row, **changes))
+                self.assertEqual(self.gate_version("1.0.18"), ["FAIL acceptance-%s.json: %s" % (row, kind)])
+
+    def test_1018_admin_shards_only_in_the_admin_row(self):
+        row = "engine-amd64-core"
+        self.set.use_local_engine_rows()
+        self.set.set_report(row, engine(row, admin_shards=admin_shards(engine(row))))
+        self.assertEqual(self.gate_version("1.0.18"),
+                         ["FAIL acceptance-%s.json: engine report: admin_shards in the report of role core" % row])
+
+    def merged_admin_report(self, directory):
+        """acceptance-engine-amd64-admin.json written by merge_admin_reports.py from six shard reports of the candidate."""
+        sys.path.insert(0, os.path.dirname(GATE))
+        import engine_regression
+
+        release = Path(GATE).resolve().parent
+        shards = Path(directory) / "shards"
+        output = Path(directory) / "merged"
+        shards.mkdir()
+        output.mkdir()
+        args = argparse.Namespace(candidate_commit=COMMIT, candidate_image=INDEX)
+        partitions = engine_regression.admin_partitions(release.parent / "components/netops-admin")
+        for number, modules in enumerate(partitions, 1):
+            report = engine_regression.engine_report(args, "admin", {"passed": 1000 + number}, [], True, "amd64")
+            report.update(shard=number, modules=modules)
+            (shards / ("admin-%d.json" % number)).write_text(json.dumps(report), encoding="utf-8")
+        proc = subprocess.run([sys.executable, "-B", str(release / "merge_admin_reports.py"), str(shards),
+                               "--candidate-commit", COMMIT, "--candidate-image", INDEX, "--output-dir", str(output)],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return json.loads((output / "acceptance-engine-amd64-admin.json").read_text(encoding="utf-8"))
+
+    def gate_cli(self, version):
+        """report_gate.py --acceptance as a process; the approved client check sets also list this version."""
+        for row in ("claude-code-e2e", "codex-cli-e2e"):
+            report = self.set.load("acceptance-%s.json" % row)
+            report["date"] = "2026-12-05"
+            self.set.set_report(row, report)
+        set_candidate_version(self.set, version)
+        release = Path(GATE).resolve().parent
+        table = json.loads((release / "client-check-sets.json").read_text(encoding="utf-8"))
+        versions = table["sets"]["netops-client-acceptance/1"]["versions"]
+        if version not in versions:
+            versions.append(version)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        check_sets = Path(directory.name) / "client-check-sets.json"
+        check_sets.write_text(json.dumps(table), encoding="utf-8")
+        script = ("import sys; sys.path.insert(0, sys.argv[1]); import report_gate; "
+                  "report_gate.CLIENT_CHECK_SETS_FILE = sys.argv[2]; sys.argv = [report_gate.__file__] + sys.argv[3:]; "
+                  "sys.exit(report_gate.main())")
+        proc = subprocess.run([sys.executable, "-B", "-c", script, str(release), str(check_sets), "--acceptance",
+                               self.set.path], capture_output=True, text=True, timeout=300)
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def test_1018_signed_set_with_the_merged_admin_report_passes_the_acceptance_gate(self):
+        # The set to be signed: engine-amd64-* reports of the candidate commit and image index, the Admin report as
+        # merge_admin_reports.py writes it from the six shard reports; report_gate.py --acceptance as a process.
+        with tempfile.TemporaryDirectory() as directory:
+            merged = self.merged_admin_report(directory)
+        self.assertEqual([entry["shard"] for entry in merged["admin_shards"]], [1, 2, 3, 4, 5, 6])
+        self.assertEqual({(entry["candidate_commit"], entry["candidate_image"]) for entry in merged["admin_shards"]},
+                         {(COMMIT, INDEX)})
+        self.set.use_local_engine_rows()
+        self.set.set_report("engine-amd64-admin", merged)
+        for row in LOCAL_ENGINE_ROWS:
+            report = self.set.load("acceptance-%s.json" % row)
+            self.assertEqual((report["candidate_commit"], report["candidate_image"]), (COMMIT, INDEX))
+        rc, out = self.gate_cli("1.0.18")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(failures(out), [])
+        self.assertIn("report_gate=PASS", out)
+
+    def test_1018_acceptance_gate_refuses_the_direct_admin_run_in_place_of_the_merge(self):
+        self.set.use_local_engine_rows()
+        self.set.set_report("engine-amd64-admin", self.direct_admin_run())
+        rc, out = self.gate_cli("1.0.18")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(failures(out), ["FAIL acceptance-engine-amd64-admin.json: engine report: no admin_shards, "
+                                         "not the merge of the six Admin shards"])
+        self.assertIn("report_gate=FAIL", out)
+
+    def test_historical_sets_keep_the_actions_engine_rows(self):
+        for version in ("1.0.15", "1.0.17"):
+            with self.subTest(version=version):
+                self.setUp()
+                self.assertEqual(self.gate_version(version), [])
+                self.setUp()
+                self.set.drop_report("actions-arm64-engine-admin")
+                self.assertEqual(self.gate_version(version), [
+                    "FAIL %s: required engine report missing: actions-arm64-engine-admin" % self.manifest(version)])
+                self.setUp()
+                self.set.use_local_engine_rows()
+                manifest = self.manifest(version)
+                self.assertEqual(self.gate_version(version),
+                                 ["FAIL %s: required engine report missing: %s" % (manifest, row) for row in ACTIONS_ENGINE_ROWS]
+                                 + ["FAIL %s: engine report row of another release scheme: %s" % (manifest, row)
+                                    for row in sorted(LOCAL_ENGINE_ROWS)])
+
+    def test_public_1013_set_keeps_its_engine_rows(self):
+        # The published 1.0.13 assets, byte for byte: every engine row is present; only the 1.0.14 structure is missing.
+        release = AcceptanceDir()
+        self.addCleanup(release.close)
+        sys.path.insert(0, os.path.dirname(GATE))
+        import report_gate
+
+        self.assertEqual(sorted(report_gate.engine_rows("1.0.13")), sorted(ACTIONS_ENGINE_ROWS))
+        self.assertEqual(sorted(report_gate.engine_rows("1.0.18")), sorted(LOCAL_ENGINE_ROWS))
+        lines = report_gate.gate(release.path, acceptance=True, historical=True)
+        self.assertEqual([line for line in lines if "engine" in line], [])
+        release.drop_report("actions-amd64-engine-core")
+        self.assertIn("FAIL netops-1.0.13-acceptance-manifest.json: required engine report missing: actions-amd64-engine-core",
+                      report_gate.gate(release.path, acceptance=True, historical=True))
 
 
 class ManifestValuesStayPrivate(AcceptanceSetCase):

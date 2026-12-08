@@ -1,0 +1,11 @@
+show full-configuration switch-controller remote-log
+config switch-controller remote-log
+    edit "syslogd"
+        set status disable
+    next
+    edit "syslogd2"
+        set status disable
+    next
+end
+
+FortiGate-60F $ 

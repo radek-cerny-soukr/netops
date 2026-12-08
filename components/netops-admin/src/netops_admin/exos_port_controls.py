@@ -156,6 +156,21 @@ def port_vlans(snapshot, port):
     return {name for mode in modes.values() for name in mode}
 
 
+DEFAULT_QOS_PROFILES = ("qp1", "qp8")
+
+
+def qos_profiles(snapshot):
+    """The QoS profiles of the switch: QP1 and QP8 always exist, QP2-QP7 only after ``create qosprofile QPn``, which
+    the configuration keeps (ExtremeXOS User Guide, QoS profiles). Measured on X440-G2 (33.7.1.6-patch1-11): with
+    only QP1 and QP8 in show qosprofile, ``configure ports N qosprofile QP2`` is refused after the rate limits."""
+    found = set(DEFAULT_QOS_PROFILES)
+    for command in snapshot.commands:
+        lower = _lower(command)
+        if lower[:2] == ("create", "qosprofile") and len(lower) == 3 and lower[2] in QOS_PROFILES:
+            found.add(lower[2])
+    return found
+
+
 def _port_known(snapshot, port):
     if not PORT.fullmatch(port):
         refuse("Use one port number of a standalone switch")
@@ -200,6 +215,10 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
                 refuse("Approve endpoint_impact naming port %s: a PoE budget change can switch off its device" % key,
                        IMPACT)
             return
+        profile = (after or {}).get(QOS)
+        if profile is not None and profile != (before or {}).get(QOS) and profile not in qos_profiles(snapshot):
+            refuse("QoS profile %s does not exist on the switch: only QP1, QP8 and the profiles created with create "
+                   "qosprofile are available; create it first" % profile.upper())
         managed = {name.casefold() for name in port_vlans(snapshot, key)} & _management_vlans(snapshot, protected)
         if managed and not (impact or undo):
             refuse("Port %s carries a management VLAN; approve endpoint_impact naming the port" % key, IMPACT)
@@ -360,6 +379,10 @@ def observe(access, table, key):
         status, text = access.check_query_status(command)
     except (AccessError, TimeoutError):
         unreadable(table)
+    if table == POWER and exos.poe_not_capable_line(status, text, key):
+        # measured on X435 port 12 (33.7.1.6-patch1-11): the answer for a port without PoE is this single line, the
+        # refusal of show inline-power info ports N (inline-power, poe-cycle): the same reason code
+        raise exos.NotInlinePower(["port %s is not inline-power capable" % key], reason_codes=["poe_not_capable"])
     # measured: show ports N information detail returns exit status 250 with a complete answer
     if status not in ((0, 250) if table == FLOOD else (0,)) or exos.cli_error(text) is not None:
         unreadable(table)

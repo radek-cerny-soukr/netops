@@ -17,6 +17,9 @@ FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_switch_ports"
 POE_RESET = f"execute switch-controller switch-action poe reset {SERIAL} port5"
 POWERED = (FIXTURES / "poe-powered.txt").read_text().replace("S108EPXXXXXXXXXX", SERIAL).replace("Port(2)", "Port(5)")
 POWER_OFF = POWERED.replace("Delivering Power", "Searching").replace("6.40W", "0.00W").replace("120mA", "0mA")
+# FortiSwitchOS 8.0.2 build0107 port-stats header with the hardware port, renamed to the fake switch port.
+FSW_802_PORT5 = (FIXTURES.parent / "fortiswitch_8_0_2_port_stats" / "port3.txt").read_text().replace(
+    "Port(port3, hwport 3)", "Port(port5, hwport 5)")
 PORT5 = re.compile(r'(?ms)(^            edit "port5"\n)(.*?)(^            next$)')
 
 
@@ -282,3 +285,21 @@ def test_poe_cycle_uses_lldp_capabilities(tmp_path, monkeypatch, capabilities, m
     else:
         assert result["reason_codes"] == ["port_protected"], result
     assert lab.resets == 0
+
+
+@pytest.mark.parametrize(("table", "changes"), [
+    (fortios.SWITCH_BOUNCE, {"status": "down"}),
+    (fortios.SWITCH_POE_CYCLE, {"poe-status": "disable"}),
+])
+def test_fortiswitchos_8_0_hardware_port_header_previews_ready(tmp_path, monkeypatch, table, changes):
+    lab = ManagedSwitch([POWERED])
+    lab.stats_override = FSW_802_PORT5
+    lldp = lab.check_query(f"{exec_fortios.SWITCH_INFO} lldp neighbors-summary {SERIAL}")
+    lab.lldp_override = re.sub(r"(?m)^  port5 +Down.*$", "  port5       Up     neighbor     120     BT     Endpoint     eth0", lldp)
+    runtime = make_runtime(tmp_path, lab)
+    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
+    args = arguments(table=table, key=KEY, op="update", changes=changes, endpoint_impact=KEY)
+    result = call("admin_preview", args)
+    assert result["result"] == "ready", result
+    assert exec_fortios.switch_port_status(lab, KEY) == {"admin": "up", "link": "up"}
+    assert not lab.applied_blocks and lab.resets == 0

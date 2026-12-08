@@ -134,8 +134,8 @@ at rc 1/250, except EXOS rc 250 which is `ok` under its historical success rule.
 These 72 raw status differences are separate from the parsed-table exception.
 Raw `ssh_read` already removed this Junos artifact before classification; the
 product correction now also removes its standalone line and following blank
-erasure line before limiting logs, returning all 200 messages with
-`line_limit.truncated: false` instead of 198 and a false `log_line_limit` warning.
+erasure line. Both queries use `| last 200 | no-more`. Each of the two captures
+retains all 200 messages returned by the device.
 Table tests reproduce an IOS LLDP description containing `% Permission denied`
 and check real refusal shapes on every profile.
 
@@ -399,6 +399,6 @@ A successful WAN read can have a separate management source marked
 `empty` and complete coverage. Incomplete sources are listed in the envelope
 and available rows are preserved. Missing settings remain null, including
 VLANs for WLAN IDs absent from the interface table and client IPs absent from
-the station listing. WLAN authentication and encryption are null. SNMP
-source evidence contains only allowlisted values and the trap row covers
-SNMPv2c. The agent's configured versions may also include SNMPv3.
+the station listing. WLAN authentication and encryption are null. The SNMP
+device output includes contact and location and masks community values. The
+trap row covers SNMPv2c. The agent's configured versions may also include SNMPv3.

@@ -120,14 +120,20 @@ def test_read_command():
 
 
 def test_profile_fingerprint():
-    desc = ('cisco_ios', 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1', MARKER,
+    desc = ('cisco_ios', 'config_cisco_ios.StreamRedactor', 'ios-secret-classes-2', MARKER,
             'show running-config', ('show version',), 'VIOS-ADVENTERPRISEK9-M',
             ('IOSv', '15.9(3)M12', 'fc1'))
-    assert ad.POLICY_DESCRIPTOR == desc
+    assert ad.POLICY_DESCRIPTOR == desc and MARKER == '<REDACTED>'
     digest = hashlib.sha256(json.dumps(desc, separators=(',', ':')).encode('ascii')).hexdigest()
-    assert ad.PROFILE == 'cisco_ios-full-1:' + digest
-    changed = desc[:2] + ('ios-lines-menu-reject-2',) + desc[3:]
+    assert ad.PROFILE == 'cisco_ios-full-2:' + digest
+    changed = desc[:2] + ('ios-secret-classes-3',) + desc[3:]
     assert hashlib.sha256(json.dumps(changed, separators=(',', ':')).encode('ascii')).hexdigest() != digest
+    # Redaction version 1 (the allowlist profile) is named so that its saved records are refused as changed.
+    previous = ('cisco_ios', 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1',
+                '<UNVERIFIED:cisco-ios-opaque-line>', 'show running-config', ('show version',),
+                'VIOS-ADVENTERPRISEK9-M', ('IOSv', '15.9(3)M12', 'fc1'))
+    assert ad.PREVIOUS_PROFILES == ('cisco_ios-full-1:' + hashlib.sha256(
+        json.dumps(previous, separators=(',', ':')).encode('ascii')).hexdigest(),)
 
 
 def test_assess_does_not_mutate_and_keeps_honesty():

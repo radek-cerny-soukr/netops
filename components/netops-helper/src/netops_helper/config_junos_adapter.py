@@ -12,25 +12,27 @@ line is ``set version <release>``.  The exit status is 0 also for an error (``er
 account without the view-configuration permission (class read-only) gets ``set <section> /* ACCESS-DENIED */;``
 lines with exit status 0: such a capture is refused as a device refusal, never shown as a configuration.
 
-Redaction (``JunosSetRedactor``, an allowlist of statement paths, not a Junos schema): a line is kept unchanged
-only when its path starts with an allowed prefix (``version``; ``system`` host-name, domain-name, domain-search,
-time-zone, name-server, ntp, services, syslog, arp, processes and ``login user <name> uid|class|full-name``;
-interfaces, vlans, routing-options, protocols, firewall, policy-options, routing-instances, chassis,
-multi-chassis, switch-options, forwarding-options, class-of-service, poe, ethernet-switching-options,
-virtual-chassis) and when it holds no forbidden value, no secret keyword and no password hash (the shared checks
-of ``config_indented``: ``encrypted-password``, ``authentication-key``, ``secret``, ``$1$``/``$6$``/``$9$``...).
-Every other line is one ``JUNOS_MARKER``.  Root authentication, the authentication of every login user, SNMP,
-security (IKE/IPsec), access/RADIUS/TACACS and groups are therefore never shown.  An unclosed quoted value refuses
-the stream (redaction-unverifiable); a last line without a line ending is ``stream-incomplete``.
+Redaction (``JunosSetRedactor``, secret classes, redaction version 2): every line is copied; only the value of a
+secret is replaced by ``<REDACTED>`` according to the Junos dialect rules of ``secret_syntax.junos`` (password
+hashes, protocol, NTP and SNMPv3 keys, RADIUS/TACACS+ secrets, pre-shared keys, the SNMP community and trap-group
+names, ``## SECRET-DATA`` values, PEM keys) and the known secrets of the target.  Security policies, SNMP targets,
+access, groups, descriptions and every other statement are returned unchanged.  A quoted value may span lines (a
+PEM key); a value still open at the end of the capture or a last line without a line ending is
+``stream-incomplete``.
 
 Live comparison with a committed rollback (``config_diff`` base ``rollback:<1-49>``, other ``running``): one
 visibility probe ``show configuration | display set | match ACCESS-DENIED | count`` must answer ``Count: 0
 lines`` (a read-only account sees an EMPTY compare, measured, which would look identical), then ``show
 configuration | compare rollback <n> | no-more``.  ``compare_lines`` interprets the hierarchical diff (``[edit
-<path>]`` headers, ``+``/``-`` statement lines, nested ``{``/``}``) with the same path allowlist and secret
-checks; a kept line is copied unchanged, every other one becomes ``<sign> JUNOS_MARKER``.  An unknown line shape
-makes the comparison incomplete. A shared candidate comparison uses the same visibility probe and diff redactor
-with ``show | compare | no-more`` in a shared configuration session that makes no edits.
+<path>]`` headers, ``+``/``-`` statement lines, nested ``{``/``}``, comments) for the SNMP context and masks the
+secret values of every line with the same rules; ``hidden_*_lines`` count the changed lines that hold a masked
+value.  An unknown line shape makes the comparison incomplete. A shared candidate comparison uses the same
+visibility probe and diff redactor with ``show | compare | no-more`` in a shared configuration session that makes
+no edits.
+
+Snapshots of the former allowlist profile (redaction version 1, ``junos-set-allowlist-1``) carry another
+``PROFILE``: they are not read back or compared with version 2 captures; take a new capture (or approve a new
+baseline).
 
 Core reports the connection-level firmware warning separately from this field.
 """
@@ -39,10 +41,11 @@ import hashlib
 import json
 import re
 
-from netops_core import tested
+from netops_core import secret_classes, tested
 
-from .config_indented import _BLANK, _IndentedStreamRedactor, _password_hash, _secret_word
+from .config_indented import _BLANK, _IndentedStreamRedactor
 from .configuration import ConfigurationRefusedError
+from .secret_syntax import junos as secret_syntax
 
 PLATFORMS = ('juniper_junos', 'juniper_junos_els')
 PLATFORM = 'juniper_junos_els'
@@ -53,14 +56,23 @@ CANDIDATE_COMPARE = 'show | compare | no-more'
 TESTED = ('ex9214', '26.2R1.7')
 TESTED_NAME = 'Juniper Junos'
 IDENTITY_MAX_BYTES = 65536
-JUNOS_MARKER = '<UNVERIFIED:juniper-junos-opaque-line>'
+MASK = secret_syntax.MASK
 ROLLBACK_MAX = 49
 DIFF_MAX_BYTES = 48000
 
-POLICY_DESCRIPTOR = ('juniper_junos', 'config_junos_adapter.JunosSetRedactor', 'junos-set-allowlist-1',
-                     JUNOS_MARKER, COMMAND, IDENTITY_COMMANDS, TESTED)
-PROFILE = 'juniper_junos-full-1:' + hashlib.sha256(
+# Redaction version 2 (docs/security/redaction-versions.md): secret classes only.  The profile identifier names the
+# version, so a snapshot, baseline or backup of version 1 (the allowlist profile below) is never compared with or
+# paged as a version 2 capture.
+REDACTION_VERSION = secret_classes.SECRET_CLASS_REDACTION_VERSION
+POLICY_DESCRIPTOR = ('juniper_junos', 'config_junos_adapter.JunosSetRedactor', 'junos-set-secret-classes-2',
+                     MASK, COMMAND, IDENTITY_COMMANDS, TESTED)
+PROFILE = 'juniper_junos-full-%d:' % REDACTION_VERSION + hashlib.sha256(
     json.dumps(POLICY_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest()
+# The version 1 profile (allowlist of statement paths, '<UNVERIFIED:juniper-junos-opaque-line>' lines).
+LEGACY_PROFILES = ('juniper_junos-full-1:' + hashlib.sha256(json.dumps(
+    ('juniper_junos', 'config_junos_adapter.JunosSetRedactor', 'junos-set-allowlist-1',
+     '<UNVERIFIED:juniper-junos-opaque-line>', COMMAND, IDENTITY_COMMANDS, TESTED),
+    separators=(',', ':')).encode('ascii')).hexdigest(),)
 
 VISIBILITY = ('account-rights-not-verified', 'formats-not-verified')
 
@@ -73,15 +85,6 @@ _DENIED = '/* ACCESS-DENIED */'
 _ERROR = re.compile(r'[ \t]*error: ')
 _COUNT = re.compile(r'Count: ([0-9]{1,9}) lines')
 _ROLLBACK = re.compile(r'rollback:([1-9]|[1-4][0-9])')
-_SECRET_DATA = '## SECRET-DATA'
-
-# Statement path allowlist (after 'set'/'deactivate').
-_OPEN_SECTIONS = frozenset(('interfaces', 'vlans', 'routing-options', 'protocols', 'firewall', 'policy-options',
-                            'routing-instances', 'chassis', 'multi-chassis', 'switch-options', 'forwarding-options',
-                            'class-of-service', 'poe', 'ethernet-switching-options', 'virtual-chassis'))
-_SYSTEM_OPEN = frozenset(('host-name', 'domain-name', 'domain-search', 'time-zone', 'name-server', 'ntp',
-                          'services', 'syslog', 'arp', 'processes'))
-_LOGIN_USER_FIELDS = frozenset(('uid', 'class', 'full-name'))
 
 
 def read_command(section, include_all, include_defaults, redaction='full', view='running'):
@@ -192,35 +195,21 @@ def words(text):
     return result
 
 
-def allowed(path):
-    """Whether a statement path (words after 'set') is in the readable allowlist."""
-    if not path:
-        return False
-    head = path[0]
-    if head == 'version':
-        return len(path) == 2
-    if head in _OPEN_SECTIONS:
-        return len(path) >= 2
-    if head == 'system' and len(path) >= 3:
-        if path[1] in _SYSTEM_OPEN:
-            return True
-        return (path[1] == 'login' and len(path) == 6 and path[2] == 'user' and path[4] in _LOGIN_USER_FIELDS)
-    return False
-
-
-def safe_text(line, forbidden=()):
-    """No forbidden value, secret keyword, password hash or Junos secret annotation in ``line``."""
-    return not (_SECRET_DATA in line or _secret_word(line) or _password_hash(line) or
-                any(value and value in line for value in forbidden))
-
-
 class JunosSetRedactor(_IndentedStreamRedactor):
-    """Capture one Junos display-set statement per line, escaped for the ASCII snapshot store."""
+    """Capture one Junos display-set statement per line; mask only secret values; escape for the ASCII store."""
 
-    MARKER = JUNOS_MARKER
+    MARKER = MASK
     DIALECT = 'juniper-junos'
     UNIT = 1
     KEPT_ENCODING = 'utf-8'
+    # The dialect masks every secret value itself, crypt hashes and PEM bodies included (like NX-OS and EOS). The word
+    # `ENC` is FortiOS syntax and on Junos only a name or a word of a description: it must not refuse the capture.
+    SERIALIZED_MARKERS = False
+
+    def __init__(self, forbidden, section, *, limits=None, projection=False):
+        super().__init__(forbidden, section, limits=limits, projection=projection)
+        self._masker = secret_syntax.Masker(forbidden)
+        self._SECRET = self.DIALECT + ' / secret-value'
 
     def _emit(self, text):
         # Preserve existing ASCII snapshots, including literal backslashes.
@@ -234,25 +223,18 @@ class JunosSetRedactor(_IndentedStreamRedactor):
         if _DENIED in line or _ERROR.match(line):
             # The account does not see (part of) the configuration or the device refused the command.
             raise ConfigurationRefusedError()
-        if _BLANK.fullmatch(line):
-            self._keep(line, end)
-            return
         if self._phase == 'preamble':
+            if _BLANK.fullmatch(line):
+                self._emit(line + end)
+                return
             if not _VERSION_LINE.fullmatch(line):
                 raise ValueError('missing set version')
             self._phase = 'body'
-            self._keep(line, end)
-            return
-        statement = words(line.rstrip(' '))
-        if statement is None:
-            raise ValueError('unverifiable quoting')
-        if len(statement) < 2 or statement[0] not in ('set', 'deactivate'):
-            self._hide(self._UNSUPPORTED, end)
-            return
-        if not allowed(statement[1:]):
-            self._hide(self._UNSUPPORTED, end)
-            return
-        self._keep(line, end)
+        masked, count = self._masker.line(line)
+        for _ in range(count):
+            self.credential_count += 1
+            self._hidden_record(self._SECRET)
+        self._emit(masked + end)
 
     def _end(self, line, end):
         return False
@@ -261,7 +243,12 @@ class JunosSetRedactor(_IndentedStreamRedactor):
         raise self._failure('stream-incomplete')
 
     def _complete(self):
-        return self._phase == 'body'
+        return self._phase == 'body' and not self._masker.open
+
+    def close(self):
+        super().close()
+        if getattr(self, '_masker', None) is not None:
+            self._masker.known = ()
 
 
 # ----------------------------------------------------------------------------- live comparison
@@ -317,12 +304,19 @@ def _statement(body):
     return statement, match.group(2) == '{', False
 
 
-def compare_lines(output, forbidden=(), *, reverse=False):
-    """Redact a hierarchical Junos comparison.
+def _comment(body):
+    """A whole-line comment of the hierarchical form (``/* ... */`` or ``# ...``)."""
+    text = body.rstrip()
+    return text.startswith('#') or (text.startswith('/*') and text.endswith('*/'))
 
-    Returns (lines, summary) where lines are the kept or masked lines and summary the counts.  ValueError for a
-    device refusal; an unknown line shape is masked and counted in ``unparsed_lines`` (comparison incomplete).
-    With reverse=True, signs and counts are expressed in the opposite snapshot order from the device output.
+
+def compare_lines(output, forbidden=(), *, reverse=False):
+    """Mask the secret values of a hierarchical Junos comparison; every line is returned.
+
+    Returns (lines, summary) where summary counts the added and removed lines, those of them that hold a masked
+    secret value (``hidden_*_lines``) and the lines of an unknown shape (``unparsed_lines``, comparison
+    incomplete; such a line is masked without its hierarchy).  ValueError for a device refusal.  With
+    reverse=True, signs and counts are expressed in the opposite snapshot order from the device output.
     """
     if type(output) is not str or _utf8_size(output) is None or _CONTROL.search(
             output.replace('\n', '').replace('\r', '').replace('\t', '')):
@@ -331,53 +325,56 @@ def compare_lines(output, forbidden=(), *, reverse=False):
         raise ValueError('comparison unverifiable')
     lines, counts = [], {'added_lines': 0, 'removed_lines': 0, 'hidden_added_lines': 0, 'hidden_removed_lines': 0,
                          'unparsed_lines': 0}
+    masker = secret_syntax.Masker(forbidden)
     header, stack = None, []
     for raw in output.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
-        if not raw.strip():
+        if not raw.strip() and not masker.open:
             continue
         if _ERROR.match(raw) or _DENIED in raw:
             raise ConfigurationRefusedError()
-        found = _HEADER.fullmatch(raw.strip())
+        found = None if masker.open else _HEADER.fullmatch(raw.strip())
         if found is not None:
             path = words(found.group(1) or '')
             stack = []
+            masked, _ = masker.line('edit' + (' ' + found.group(1) if found.group(1) else ''))
+            lines.append('[' + masked + ']')
             if path is None:
                 header = None
                 counts['unparsed_lines'] += 1
-                lines.append(JUNOS_MARKER)
-                continue
-            header = path
-            lines.append(raw.strip() if safe_text(raw, forbidden) else JUNOS_MARKER)
+            else:
+                header = path
             continue
+        continuing = masker.open
         found = _DIFF.fullmatch(raw)
         sign = found.group(1) if found is not None else ' '
         if reverse:
             sign = sign.translate(_REVERSE_SIGN)
-        parsed = _statement(found.group(3)) if found is not None and header is not None else None
-        if parsed is None:
+        body = found.group(3) if found is not None and header is not None and not continuing else None
+        comment = body is not None and _comment(body)
+        parsed = _statement(body) if body is not None and not comment else None
+        if parsed is None and not comment:
+            # Unknown shape (also every line of a value that spans lines): masked without its hierarchy.
             counts['unparsed_lines'] += 1
-            if sign == '+':
-                counts['added_lines'] += 1
-                counts['hidden_added_lines'] += 1
-            elif sign == '-':
-                counts['removed_lines'] += 1
-                counts['hidden_removed_lines'] += 1
-            lines.append((sign + ' ' + JUNOS_MARKER) if sign in '+-' else JUNOS_MARKER)
-            continue
-        statement, opens, closes = parsed
-        nested = [word for block in stack for word in block]
-        if closes:
-            if stack:
-                stack.pop()
-            keep = True
+            if raw[:2] in ('+ ', '- ') or raw[:1] == ' ':
+                masked, hidden = masker.line(raw[1:])
+                masked = sign + masked
+            else:
+                masked, hidden = masker.line(raw)
         else:
-            keep = allowed(header + nested + statement) and safe_text(raw, forbidden)
-            if opens:
-                stack.append(statement)
+            nested = [word for block in stack for word in block]
+            masked, hidden = masker.line(body, header + nested)
+            masked = sign + found.group(2) + masked
+            if parsed is not None:
+                statement, opens, closes = parsed
+                if closes:
+                    if stack:
+                        stack.pop()
+                elif opens:
+                    stack.append(statement)
         if sign in '+-':
             key = 'added_lines' if sign == '+' else 'removed_lines'
             counts[key] += 1
-            if not keep:
+            if hidden:
                 counts['hidden_' + key] += 1
-        lines.append(sign + raw[1:] if keep else (sign + ' ' + JUNOS_MARKER if sign in '+-' else JUNOS_MARKER))
+        lines.append(masked)
     return lines, counts

@@ -132,13 +132,17 @@ def test_policy_lookup_inventory_survives_encoded_auth_context_decode(
 
 
 def test_redaction_preserves_diagnostic_identifiers_and_removes_secrets() -> None:
+    # W1 (secret classes): ENC is a FortiOS value at the end of its line, `community` a secret in SNMP syntax only,
+    # a crypt hash keeps its scheme and salt; a BGP community stays.
     value = redact(
         "peer 192.0.2.10 mac aa:bb:cc:dd:ee:ff hostname=edge username=operator "
-        "serial=FGABCDEF123456 password=hunter2 ENC blob "
-        "enable secret 5 $1$abc community private-community\nroot:$6$salt$hash:1:2:3",
+        "serial=FGABCDEF123456 password=hunter2 set psksecret ENC blob\n"
+        "enable secret 5 $1$abc snmp-server community private-community\nroot:$6$salt$hash:1:2:3\n"
+        "  Community: 65000:100 no-export",
         secrets=("hunter2",),
     )
-    for visible in ("192.0.2.10", "aa:bb:cc:dd:ee:ff", "edge", "operator", "FGABCDEF123456"):
+    for visible in ("192.0.2.10", "aa:bb:cc:dd:ee:ff", "edge", "operator", "FGABCDEF123456",
+                    "Community: 65000:100 no-export", "root:$6$salt$"):
         assert visible in value
     assert "hunter2" not in value
     for hidden in ("ENC blob", "$1$abc", "private-community", "$6$salt$hash"):

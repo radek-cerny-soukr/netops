@@ -52,7 +52,10 @@ def test_history_reloads_and_compares_after_restart(fortios_spec, env, tmp_path,
     assert first['ok'] and first['history_retained']
     saved, = history.glob('*/*.json')
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
-    assert 'wan1' not in saved.read_text() and 'fixture-only-password' not in saved.read_text()
+    # The record keeps the published configuration (interface names included), never the login secret.
+    record = json.loads(saved.read_text())
+    assert 'edit wan1' in record['text'] and 'fixture-only-password' not in saved.read_text()
+    assert record['redaction_version'] == 2 and record['profile'] == first['redaction_profile']
 
     # Recreate the state a restarted process has, including the process-local redaction key.
     configuration._SNAPSHOTS.clear()

@@ -1,0 +1,11 @@
+show full-configuration switch-controller stp-settings
+config switch-controller stp-settings
+    set name ''
+    set revision 0
+    set hello-time 2
+    set forward-time 15
+    set max-age 20
+    set max-hops 20
+end
+
+FortiGate-60F # 

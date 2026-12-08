@@ -53,7 +53,7 @@
       "writes": "shared-secret",
       "length": [
         16,
-        64
+        32
       ],
       "alphabet": "exos-word"
     }

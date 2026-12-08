@@ -8,10 +8,13 @@ import json
 import re
 from typing import Iterable
 import bisect
+from netops.redaction import PASSPHRASE_ASSIGNMENT, PVE_TOKEN, json_envelope
 from netops.redaction_spans import Marked, mask, dumps
 from netops import redaction_spans as _spans
-
-from .normalization import EOS_UNAVAILABLE_LINE
+from netops_core.secret_classes import (
+    AUTHORIZATION_SECRET_PARAMETER, FORTINET_SNMP_SECTION, SNMP_HOST_COMMUNITY, SNMP_LABELED_COMMUNITY,
+    junos_snmp_communities,
+)
 
 
 # Span operations of the response chain (verification). The same results as the
@@ -125,30 +128,18 @@ def replace(value, old, new):
     return edits(value, changes())
 
 
-class _UnrepresentableFloor(RuntimeError):
-    """Bypass invalid-JSON fallbacks until redact_response withholds the output."""
-
-
 def loads(text, **kwargs):
-    """``redaction_spans.loads`` in one pass over the ranges (tokens come in document order)."""
+    """``redaction_spans.loads`` in one pass over the ranges (tokens come in document order).
+
+    Only string tokens carry ranges after decoding. A floor range on JSON punctuation, a number, true/false/null or
+    whitespace between tokens is dropped: those characters are document structure, not a secret value (secret
+    classes, docs/security/secret-classes.md), and a value under a secret key or equal to a known secret is masked
+    by the key and known-secret rules of the proxy and the product. The output is no longer withheld for it; only
+    the floor parts inside string tokens follow their characters.
+    """
     value = json.loads(text, **kwargs)
     if not isinstance(text, Marked):
         return value
-    floor = [(start, end, kind) for start, end, kind in text.spans if isinstance(kind, _Floor)]
-    if floor:
-        # Only string tokens can carry spans after decoding. A floor on numbers,
-        # true/false/null or punctuation would be silently discarded, including
-        # in recursively decoded JSON strings. Fail closed before that happens.
-        floor_touching = _touching(floor)
-        cursor = 0
-        for token in _spans._JSON_STRING.finditer(text):
-            if any(max(cursor, floor[index][0]) < min(token.start(), floor[index][1])
-                   for index in floor_touching(cursor, token.start())):
-                raise _UnrepresentableFloor
-            cursor = token.end()
-        if any(max(cursor, floor[index][0]) < min(len(text), floor[index][1])
-               for index in floor_touching(cursor, len(text))):
-            raise _UnrepresentableFloor
     tokens = iter(_spans._JSON_STRING.finditer(text))
     touching = _touching(text.spans)
 
@@ -172,12 +163,17 @@ def loads(text, **kwargs):
     return walk(value)
 
 
+# `community` is a label of a secret only for SNMP (secret classes, docs/security/secret-classes.md): `snmp community`,
+# `snmp_community`, Ruckus `RO Community=`/`RW Community=`. A BGP community or route target (`Community: 65000:100`,
+# `Extcommunity: RT:2:20`) is a routing fact and stays.
 _SECRET_LABELS = (
-    r"(?:api|access)[_ -]?token|bearer|token|api[_ -]?key|password|passwd|secret|community"
+    r"(?:api|access)[_ -]?token|bearer|token|api[_ -]?key|password|passwd|secret|snmp[_ -]?community|r[ow][_ -]?community"
 )
 # Escape-aware quoted values; an unclosed quote redacts to the end of the line.
 _DOUBLE_QUOTED = r'"(?:\\[^\r\n]|[^"\\\r\n])*(?:"|[^\r\n]*)'
 _SINGLE_QUOTED = r"'(?:\\[^\r\n]|[^'\\\r\n])*(?:'|[^\r\n]*)"
+_URL_TOKEN_PREFIX = r"(?<=[?&])(?:api[_-]?|access[_-]?)?token="
+_URL_TOKEN_VALUE = r"""[^&#\s"']+"""
 ASSIGNED_QUOTED_SECRET = re.compile(
     rf"""(?ix)
     (?P<prefix>(?<![\w-])["']?(?:{_SECRET_LABELS})["']?\s*[:=]\s*)
@@ -186,8 +182,8 @@ ASSIGNED_QUOTED_SECRET = re.compile(
 )
 ASSIGNED_BARE_SECRET = re.compile(
     rf"""(?ix)
-    (?P<prefix>(?<![\w-])["']?(?:{_SECRET_LABELS})["']?\s*[:=]\s*)
-    [^\s,}}\]\r\n]+
+    (?P<prefix>(?P<url_token>{_URL_TOKEN_PREFIX})|(?<![\w-])["']?(?:{_SECRET_LABELS})["']?\s*[:=]\s*)
+    (?(url_token){_URL_TOKEN_VALUE}|[^\s,}}\]\r\n]+)
     """
 )
 BEARER_SECRET = re.compile(r"(?i)(\bbearer[ \t]+)\S+")
@@ -206,12 +202,14 @@ _LINE_CREDENTIAL = (r"(?:" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED
 CISCO_USER_SECRET = re.compile(
     r"(?im)^([^\S\n]*username\s+\S+\s+(?:password|secret)(?:\s+\d+)?\s+)\S+"
 )
+_ACCOUNT_VALUE = re.compile(_LINE_CREDENTIAL)
 # Type of a Cisco IOS/IOS XE, NX-OS or Arista EOS secret/password (verification): a numeric
 # type (IOS/XE 0/5/7/8/9, NX-OS 0/5, EOS 0/5/7), an algorithm name (EOS `sha512`, IOS XE
 # `algorithm-type` names `md5`/`scrypt`/`sha256`, `pbkdf2`, `sha1`), or any other word directly
 # followed by a crypt hash (`$...`). It is a type only when a value follows it.
 _SECRET_WORD_TYPE = r"(?:sha512|sha256|sha1|scrypt|pbkdf2|md5)(?=[ \t]+\S)|[A-Za-z][\w-]*(?=[ \t]+\$)"
 _SECRET_TYPE = r"\d+(?=[ \t]+\S)|" + _SECRET_WORD_TYPE
+_WRAPPED_ACCOUNT_TYPE = re.compile(r"(?:" + _SECRET_TYPE + r")[ \t]+", re.I)
 # `username NAME [privilege N] [role ROLE] [algorithm-type ALG] password|secret [TYPE] VALUE`.
 # The type stays visible; the whole hash/value is the secret.
 # Everything the 1.0.8 rule hid stays hidden through the 1.0.8 floor in _redact_credentials.
@@ -232,16 +230,16 @@ CISCO_ENABLE_ACCOUNT_SECRET = re.compile(
     r"(?(2)|(?P<first>" + _LINE_CREDENTIAL + r"[ \t]+(?=\S))?)(?P<last>" + _LINE_CREDENTIAL + ")"
 )
 # Standalone global AAA shared keys only; host-scoped `key 7` stays with CISCO_TYPE7_SECRET.
+# The type 0, 6 or 7 stays visible (IOS and NX-OS `radius-server key 6 <value>`); the value is the next token.
 AAA_SERVER_KEY = re.compile(
-    r"(?im)^([ \t]*(?:tacacs|radius)-server[ \t]+key(?:[ \t]+[07](?=[ \t]))?[ \t]+)" + _LINE_CREDENTIAL
+    r"(?im)^([ \t]*(?:tacacs|radius)-server[ \t]+key(?:[ \t]+[067](?=[ \t]+\S))?[ \t]+)" + _LINE_CREDENTIAL
 )
 # EXOS local accounts with an encrypted password.
 EXOS_ACCOUNT_SECRET = re.compile(
     r"(?im)^([ \t]*(?:configure[ \t]+account|create[ \t]+account[ \t]+(?:admin|user))[ \t]+\S+"
     r"[ \t]+encrypted[ \t]+)" + _LINE_CREDENTIAL
 )
-# NX-OS `show snmp` includes the configured communities in an unlabelled first
-# column. Hide whole rows: quoted values or spaces must not leave a secret tail.
+# NX-OS show snmp includes community credentials in the first table column.
 NXOS_SNMP_COMMUNITY_TABLE = re.compile(
     r"(?im)^([ \t]*Community[ \t]+(?:Group|<REDACTED>)[ \t]*/[ \t]*Access\b[^\r\n]*\r?\n)"
     r"((?:[ \t]*[^ \t\r\n][^\r\n]*(?:\r?\n|$))+)"
@@ -249,327 +247,8 @@ NXOS_SNMP_COMMUNITY_TABLE = re.compile(
 _NXOS_SNMP_PAGER_SUFFIX = re.compile(r"(?i)--More--[ \t]*(?=\r?\n?\Z)")
 
 
-def _mask_nxos_community_line(line: str) -> str:
-    pager = _NXOS_SNMP_PAGER_SUFFIX.search(line)
-    suffix = line[pager.start():] if pager else line[len(line.rstrip('\r\n')):]
-    return '<REDACTED>' + suffix
-
-
 def _mask_community_rows(match):
-    return match.group(1) + ''.join(
-        line if re.fullmatch(r'[- \t\r\n]+', line) else _mask_nxos_community_line(line)
-        for line in match.group(2).splitlines(keepends=True)
-    )
-
-
-# NX-OS `show snmp` / `show snmp community` (verification): NXOS_SNMP_COMMUNITY_TABLE only knows the 9.3(12) header.
-# The community block is checked first: an empty table, the role notice or that exact header (optional underline,
-# rows up to the first blank line) stay with the general rules; any other shape is masked line by line (fail-closed).
-NXOS_SNMP_COMMUNITY_NOTE = "[netops-helper: unrecognized SNMP community-table format; all lines redacted]"
-_NXOS_SNMP_KNOWN_HEADER = re.compile(
-    r"[ \t]*Community[ \t]+(?:Group|<REDACTED>)[ \t]*/[ \t]*Access[ \t]+context[ \t]+acl_filter[ \t]*\r?")
-_NXOS_SNMP_ROLE_NOTICE = re.compile(
-    r"[ \t]*User does not have permission to view community (?:strings\.|<REDACTED>)[ \t]*\r?")
-_NXOS_SNMP_BLOCK_START = re.compile(r"[ \t]*Max packetsize:[ \t]*\d+[ \t]*\r?")
-_NXOS_SNMP_SECTION_RULE = re.compile(r"_{20,}[ \t]*\r?")
-_NXOS_SNMP_SECTION_HEADING = re.compile(
-    r"[ \t]*(?:SNMP USERS|NOTIFICATION TARGET USERS \(configured +for sending V3 Inform\))[ \t]*\r?")
-_NXOS_SNMP_COMMUNITY_WORD = re.compile(r"(?i)[ \t]*community\b")
-# Device status lines stay readable in a masked block, so a refusal or a pager stop is still recognized.
-_NXOS_SNMP_STATUS_LINE = re.compile(
-    r"(?i)[ \t]*(?:%[ \t]*(?:Authorization failed|Authorization denied|Permission denied|Access denied)\b[^\r\n]*"
-    r"|%{1,2}[ \t]*(?:Unrecognized command|Incomplete command|Ambiguous command|Invalid command|Invalid input)\b[^\r\n]*"
-    r"|Syntax error while parsing\b[^\r\n]*|Cmd exec error\.|\^|--More--|---\(more(?: [0-9]+%)?\)---"
-    r"|Press <SPACE> to continue[^\r\n]*)[ \t]*\r?")
-
-
-def _nxos_community_block_known(lines: list[str]) -> bool:
-    body = [i for i, line in enumerate(lines) if line.strip()]
-    if not body:
-        return True
-    first = lines[body[0]]
-    if len(body) == 1 and _NXOS_SNMP_ROLE_NOTICE.fullmatch(first):
-        return True
-    if not _NXOS_SNMP_KNOWN_HEADER.fullmatch(first):
-        return False
-    rows_end = next((i for i in range(body[0] + 1, len(lines)) if not lines[i].strip()), len(lines))
-    return all(i < rows_end for i in body)
-
-
-# NX-OS 9.3(12) with a configured community prints no table but one labelled triple per community (verification,
-# live Nexus 9300v, NX-OS 9.3(12) capture): `Community name:`, `Community groupname:`, `Context mapped:`. Only the name value is masked
-# here; the group and the context stay. A missing, extra, reordered or split line is not this shape.
-_NXOS_SNMP_NAME = re.compile(r"(?P<label>[ \t]*Community name:[ \t]*)(?P<value>\S[^\r\n]*)(?P<cr>\r?)")
-_NXOS_SNMP_LABELLED = (
-    _NXOS_SNMP_NAME,
-    re.compile(r"[ \t]*Community groupname:[ \t]*\S*[ \t]*\r?"),
-    re.compile(r"[ \t]*Context mapped:[ \t]*\S*[ \t]*\r?"),
-)
-
-
-def _nxos_community_block_labelled(lines: list[str]) -> list[str] | None:
-    """The block with every community name value masked when it holds only blank lines and complete labelled
-    triples (at least one); None for any other shape."""
-    masked, expected = [], 0
-    for line in lines:
-        if not line.strip():
-            if expected:
-                return None
-            masked.append(line)
-            continue
-        match = _NXOS_SNMP_LABELLED[expected].fullmatch(line)
-        if not match:
-            return None
-        masked.append(match["label"] + "<REDACTED>" + match["cr"] if expected == 0 else line)
-        expected = (expected + 1) % len(_NXOS_SNMP_LABELLED)
-    return masked if not expected and any(line.strip() for line in lines) else None
-
-
-_NXOS_SNMP_VALUE_LINE = re.compile(r"(?P<label>[ \t]*(?:Community groupname|Context mapped):[ \t]*)(?P<value>[^\r\n]*)")
-
-
-def redact_short_nxos_community_values(text: str, secrets: Iterable[str]) -> str:
-    """Mask community names below the general redaction floor (1-2 bytes, e.g. `ro`) without touching other text.
-
-    The value of every `Community name:` line is masked; on the `Community groupname:` and `Context mapped:` lines
-    only a whole whitespace-delimited token equal to the community is replaced, never part of another word."""
-    short = {value for value in secrets if value}
-    if not short:
-        return text
-    out = []
-    for line in text.split("\n"):
-        name = _NXOS_SNMP_NAME.fullmatch(line)
-        if name and name["value"].rstrip(" \t") in short:
-            line = name["label"] + "<REDACTED>" + name["cr"]
-        else:
-            other = _NXOS_SNMP_VALUE_LINE.fullmatch(line.rstrip("\r"))
-            if other and short.intersection(other["value"].split()):
-                value = re.sub(r"[^ \t]+", lambda token: "<REDACTED>" if token[0] in short else token[0], other["value"])
-                line = other["label"] + value + line[len(line.rstrip("\r")):]
-        out.append(line)
-    return "\n".join(out)
-
-
-def redact_nxos_snmp_communities(text: str, *, community_secrets: set[str] | None = None) -> tuple[str, bool]:
-    """Fail-closed community block of NX-OS `show snmp` (after `Max packetsize:`, up to the next known section) or of
-    `show snmp community` (no `Max packetsize:` line: the whole output). Returns (text, masked): a known table shape
-    is returned unchanged and the labelled 9.3(12) shape with only its community name values masked, both with
-    masked False; otherwise every non-blank line of the block except device status lines (refusal, syntax error,
-    pager) becomes <REDACTED> behind one note line (masked True), and a `Community…` line outside the block makes
-    the whole output the block. A block of status lines only (a refusal) is returned unchanged.
-    If supplied, community_secrets collects labelled names from the entire output for general redaction."""
-    lines = text.split("\n")
-    if community_secrets is not None:
-        for line in lines:
-            match = _NXOS_SNMP_NAME.fullmatch(line)
-            if match:
-                community_secrets.add(match["value"].rstrip(" \t"))
-    start = next((i + 1 for i, line in enumerate(lines) if _NXOS_SNMP_BLOCK_START.fullmatch(line)), None)
-    if start is None:
-        begin, end = 0, len(lines)
-    else:
-        begin = start
-        # A table underline can look identical to the rule framing a section heading.
-        end = next((i - 1 for i in range(start + 1, len(lines) - 1)
-                    if _NXOS_SNMP_SECTION_HEADING.fullmatch(lines[i])
-                    and _NXOS_SNMP_SECTION_RULE.fullmatch(lines[i - 1])
-                    and _NXOS_SNMP_SECTION_RULE.fullmatch(lines[i + 1])), len(lines))
-        if any(_NXOS_SNMP_COMMUNITY_WORD.match(line) for line in lines[:begin] + lines[end:]):
-            begin, end = 0, len(lines)
-    if _nxos_community_block_known(lines[begin:end]):
-        return text, False
-    labelled = _nxos_community_block_labelled(lines[begin:end])
-    if labelled is not None:
-        return "\n".join(lines[:begin] + labelled + lines[end:]), False
-    masked = [line if not line.strip() or _NXOS_SNMP_STATUS_LINE.fullmatch(line)
-              else _mask_nxos_community_line(line) for line in lines[begin:end]]
-    if masked == lines[begin:end]:
-        return text, False
-    return "\n".join(lines[:begin] + [NXOS_SNMP_COMMUNITY_NOTE] + masked + lines[end:]), True
-
-# nxos management publishes only recognized operational fields. SNMP's credentials can
-# appear outside the community table, including in user and notification rows.
-_NX_G95_NAME = r"[A-Za-z0-9_.@+-]+"
-_NX_G95_IPS = r"[0-9A-Fa-f:.]+(?:[ ,]+[0-9A-Fa-f:.]+)*"
-_NX_G95_DATE = r"[0-9]{2}:[0-9]{2}:[0-9]{2} [A-Za-z]{1,6} [A-Z][a-z]{2} +[0-9]{1,2} [0-9]{4}"
-_NX_G95_AAA_GROUP = rf"(?:local|none|group {_NX_G95_NAME})"
-_NX_G95_AAA_COUNTER = (
-    r"(?:failed transactions|sucessfull transactions|successful transactions|requests sent|"
-    r"requests timed out|responses with no matching requests|responses not processed|"
-    r"responses containing errors)"
-)
-_NX_G95_USERS_HEADER = r"NAME +LINE +TIME +IDLE +PID +COMMENT"
-_NX_G95_USER_DATE = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +[0-9]{1,2}"
-_NX_G95_SESSION_HEADER = r"Name +Session Owner +Creation Time"
-_NX_G95_SESSION_ROW = rf"{_NX_G95_NAME} +{_NX_G95_NAME} +{_NX_G95_DATE}"
-_NX_G95_SESSION_COUNT = re.compile(r"Number of active configuration sessions = ([0-9]{1,10})")
-_NX_G95_HOST_ROW = re.compile(rf"{_NX_G95_NAME}[ \t]+({_NX_G95_IPS})")
-_NX_G95_DNS_HEADER = r"Host[ \t]+Address"
-_NX_G95_DNS_VRF_HEADER = r"Vrf +Use-vrf +Token +Config"
-_NX_G95_DNS_VRF_SERVER = re.compile(rf"{_NX_G95_NAME} +{_NX_G95_NAME} +name-server\(s\) +({_NX_G95_IPS})")
-_NX_G95_SNMP_COUNTER = (
-    r"[0-9]+ (?:SNMP packets (?:input|output)|Bad SNMP versions|"
-    r"Encoding errors|Number of (?:requested|altered) variables|"
-    r"(?:Get-request|Get-next|Set-request) PDUs|No such name PDU|Bad value PDU|Read Only PDU|"
-    r"General errors|Get Responses|Unknown Context name|Access policy violation|Trap PDU|"
-    r"Too big errors \(Maximum packet size [0-9]+\)|No such name errors|Bad values errors|"
-    r"Get Requests|Get Next Requests|Set Requests|Silent drops)"
-)
-_NX_G95_AAA_STATS = (
-    r"Server is not monitored",
-    r"(?:Authentication|Accounting|Authorization) Statistics",
-    rf"{_NX_G95_AAA_COUNTER}: [0-9]+",
-)
-_NX_G95_LINES = {
-    "dns_hosts": (
-        r"DNS lookup (?:enabled|disabled)",
-        r"Name/address lookup (?:uses|does not use) domain service",
-        rf"Name servers are +{_NX_G95_IPS}",
-        rf"Vrf Name: {_NX_G95_NAME} +Default domain is {_NX_G95_NAME}",
-        rf"(?:Default domain name|Domain names|Domain name servers) (?:is|are) {_NX_G95_NAME}",
-        _NX_G95_DNS_HEADER,
-    ),
-    "snmp_statistics": (
-        _NX_G95_SNMP_COUNTER,
-        r"Max packetsize: [0-9]+",
-        r"SNMP Tcp Authentication Flag *: (?:Enabled|Disabled)\.",
-        r"SNMP protocol *: (?:Enabled|Disabled)",
-    ),
-    "snmp_engine_id": (
-        r"Local SNMP engineID: \[Hex\] [0-9A-Fa-f]{10,64}",
-        r"\[Dec\] [0-9]{1,3}(?::[0-9]{1,3}){4,31}",
-    ),
-    "aaa_authentication": (
-        rf"(?:default|console|iscsi|dhchap): {_NX_G95_AAA_GROUP}(?: (?:local|none))*",
-    ),
-    "radius_statistics": _NX_G95_AAA_STATS,
-    "tacacs_statistics": _NX_G95_AAA_STATS,
-    "users": (
-        _NX_G95_USERS_HEADER,
-        rf"{_NX_G95_NAME} +(?:pts/[0-9]+|tty[0-9]+) +{_NX_G95_USER_DATE} +[0-9]{{2}}:[0-9]{{2}}"
-        r" +(?:\.|old|[0-9:]+) +[0-9]+(?: +\([0-9a-fA-F:.]+\))?",
-    ),
-    "ssh_server": (r"ssh version [0-9]+ is (?:enabled|disabled)",),
-    "configuration_sessions": (
-        r"Session Manager Database:", r"-{20,}", _NX_G95_SESSION_HEADER, _NX_G95_SESSION_ROW,
-        r"There are no active configuration sessions", _NX_G95_SESSION_COUNT.pattern,
-    ),
-}
-_NX_G95_LINE = {query: re.compile("|".join(patterns)) for query, patterns in _NX_G95_LINES.items()}
-_NX_G95_REQUIRED = {
-    "dns_hosts": (r"DNS lookup (?:enabled|disabled)", _NX_G95_DNS_HEADER),
-    "snmp_statistics": (r"[0-9]+ SNMP packets input", r"[0-9]+ SNMP packets output",
-                        r"Max packetsize: [0-9]+", r"[0-9]+ Trap PDU", r"[0-9]+ Silent drops",
-                        r"SNMP protocol *: (?:Enabled|Disabled)"),
-    "snmp_engine_id": _NX_G95_LINES["snmp_engine_id"],
-    "aaa_authentication": (r"default: .*", r"console: .*"),
-    "radius_statistics": (r"Authentication Statistics", r"Accounting Statistics"),
-    "tacacs_statistics": (r"Authentication Statistics", r"Authorization Statistics", r"Accounting Statistics"),
-    "users": (_NX_G95_USERS_HEADER,),
-    "ssh_server": _NX_G95_LINES["ssh_server"],
-    "configuration_sessions": (r"Session Manager Database:", _NX_G95_SESSION_HEADER),
-}
-# Recognize raw and previously redacted copies of these two static counter labels.
-_NX_G95_SNMP_COUNTER_NAME = re.compile(
-    r"([0-9]+ (?:Unknown community|Illegal operation for community)) (?:name|<REDACTED>|\[redacted\])( supplied)?"
-)
-_NX_G95_PAGER = re.compile(r"(?i)(--More--|---\(more(?: [0-9]+%)?\)---|Press <SPACE> to continue)[^\n]*$")
-_NX_G95_SYNTAX = re.compile(r"Syntax error while parsing '[^'\n]*'")
-
-
-def _nxos_dns_addresses(value: str) -> bool:
-    try:
-        for address in re.split(r"[ ,]+", value):
-            ipaddress.ip_address(address)
-    except ValueError:
-        return False
-    return True
-
-
-def nxos_management_output(query: str, output: str) -> tuple[str, bool]:
-    """Return only recognized management fields and whether their capture is complete."""
-    accepted = _NX_G95_LINE[query]
-    fields = []
-    complete = True
-    in_snmp_config = False
-    past_snmp_protocol = False
-    in_dns_cache = False
-    in_dns_vrf_table = False
-    has_dns_vrf_server = False
-    for line in strip_terminal_controls(output).split("\n"):
-        value = line.strip()
-        if not value:
-            continue
-        pager = _NX_G95_PAGER.search(value)
-        if pager:
-            fields.append("[redacted]" + pager[1])
-            complete = False
-        elif _NX_G95_SYNTAX.fullmatch(value):
-            fields.append("Syntax error while parsing '[redacted]'")
-        elif value in {"% Permission denied for the role", "Cmd exec error.", "RADIUS server not found"}:
-            fields.append(value)
-        elif query == "snmp_statistics" and value.startswith("SNMP Tcp Authentication Flag"):
-            in_snmp_config = False
-            if accepted.fullmatch(value):
-                fields.append(value)
-            else:
-                fields.append("[redacted]")
-                complete = False
-        elif in_snmp_config or past_snmp_protocol:
-            continue
-        elif query == "snmp_statistics" and value.startswith(("sys contact:", "sys location:")):
-            continue
-        elif query == "snmp_statistics" and (counter := _NX_G95_SNMP_COUNTER_NAME.fullmatch(value)):
-            # Use the same spelling as IOS management output so subsequent
-            # generic credential redaction leaves the static label readable.
-            fields.append(counter[1] + "-name" + (counter[2] or ""))
-        elif query == "dns_hosts" and value.startswith("Name servers are ") and not _nxos_dns_addresses(
-            value.removeprefix("Name servers are ").strip()
-        ):
-            fields.append("[redacted]")
-            complete = False
-        elif query == "dns_hosts" and in_dns_cache and (host := _NX_G95_HOST_ROW.fullmatch(value)):
-            if _nxos_dns_addresses(host[1]):
-                fields.append(value)
-            else:
-                fields.append("[redacted]")
-                complete = False
-        elif query == "dns_hosts" and re.fullmatch(_NX_G95_DNS_VRF_HEADER, value):
-            fields.append(value)
-            in_dns_vrf_table = True
-        elif in_dns_vrf_table and (server := _NX_G95_DNS_VRF_SERVER.fullmatch(value)):
-            has_dns_vrf_server = _nxos_dns_addresses(server[1])
-            fields.append(value if has_dns_vrf_server else "[redacted]")
-            complete = complete and has_dns_vrf_server
-        elif in_dns_vrf_table and has_dns_vrf_server and line.startswith(" ") and _nxos_dns_addresses(value):
-            fields.append(line.rstrip())
-        elif accepted.fullmatch(value):
-            fields.append(value)
-            if query == "dns_hosts" and re.fullmatch(_NX_G95_DNS_HEADER, value):
-                in_dns_cache = True
-                in_dns_vrf_table = False
-            if query == "snmp_statistics":
-                if value.startswith("Max packetsize:"):
-                    fields.append("[redacted]")
-                    in_snmp_config = True
-                past_snmp_protocol = value.startswith("SNMP protocol")
-        else:
-            fields.append("[redacted]")
-            complete = False
-    complete = complete and all(any(re.fullmatch(pattern, value) for value in fields)
-                                for pattern in _NX_G95_REQUIRED[query])
-    if query in ("radius_statistics", "tacacs_statistics") and complete:
-        counters = re.split(r"(?:Authentication|Accounting|Authorization) Statistics\n", "\n".join(fields))[1:]
-        complete = len(counters) == len(_NX_G95_REQUIRED[query]) and all(
-            len(set(re.findall(rf"(?m)^({_NX_G95_AAA_COUNTER}): [0-9]+$", section))) == 7
-            for section in counters
-        )
-    if query == "configuration_sessions":
-        rows = sum(bool(re.fullmatch(_NX_G95_SESSION_ROW, field)) for field in fields)
-        counts = [int(match[1]) for field in fields if (match := _NX_G95_SESSION_COUNT.fullmatch(field))]
-        complete = complete and (counts == [rows] or (
-            not rows and not counts and "There are no active configuration sessions" in fields))
-    return "\n".join(fields) + ("\n" if fields else ""), complete
+    return match[1] + "\n".join(_cisco_mgmt._mask_nxos_snmp_cell(line) for line in match[2].split("\n"))
 
 
 _ACCOUNT_SECRETS = (CISCO_USER_ACCOUNT_SECRET, CISCO_ENABLE_ACCOUNT_SECRET, AAA_SERVER_KEY, EXOS_ACCOUNT_SECRET, NXOS_SNMP_COMMUNITY_TABLE)
@@ -578,6 +257,29 @@ _ACCOUNT_HINT = re.compile(r"(?i)username|enable|(?:tacacs|radius)-server|accoun
 SNMP_CLI_SECRET = re.compile(
     r"(?im)^([^\S\n]*(?:snmp-server\s+community|set\s+community)\s+)(?:" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"|\S+)"
 )
+# An unquoted `set community` value that is a BGP community list (IOS and VOSS route-map `set community 65000:100
+# no-export`, `additive`, well-known communities) is a routing fact, not an SNMP credential. FortiOS and FortiADC quote
+# the SNMP community of their tables (`set community "public"`); every other value stays masked.
+_BGP_COMMUNITY_WORD = (r"(?:\d{1,10}(?::\d{1,10}){0,2}|(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}|no-export(?:-subconfed)?|"
+                       r"no-advertise|no-peer|local-as|internet|none|additive|gshut|graceful-shutdown|blackhole|"
+                       r"accept-own(?:-nexthop)?|llgr-stale|no-llgr|delete)")
+BGP_COMMUNITY_LIST = re.compile(r"(?i)" + _BGP_COMMUNITY_WORD + r"(?:[ \t]+" + _BGP_COMMUNITY_WORD + r")*[ \t]*\r?")
+
+
+def _bgp_set_community(value, *, snmp_context=False) -> bool:
+    """Recognize unquoted route-map community lists outside an SNMP block."""
+    return not snmp_context and BGP_COMMUNITY_LIST.fullmatch(value) is not None
+
+
+def _replace_snmp_cli(match):
+    if "snmp-server" not in match.group(1).lower():
+        text, start = match.string, match.end(1)
+        end = text.find("\n", start)
+        if _bgp_set_community(text[start:] if end < 0 else text[start:end]):
+            return match.group(0)
+    return _replace_credential(match)
+
+
 SNMP_STATUS_SECRET = re.compile(
     r"(?i)(\bSNMP\s+community\s+string\s+(?:configured|is)\s*[:=]\s*)\S+"
 )
@@ -585,309 +287,311 @@ SNMP_STATUS_SECRET = re.compile(
 # before the legacy community rule can consume just the word "name".
 CISCO_MANAGEMENT_SECRET = re.compile(
     r"(?im)^([ \t]*(?:(?:SNMP[ \t]+)?community[ \t]+(?:name|string)|"
-    r"(?:shared|encryption)[ \t]+(?:key|secret))[ \t]*[:=][ \t]*)[^\r\n]+"
-)
-# IOS / IOS XE management reads can include unexpected credential sections.
-# Admit complete operational rows only. In particular, a missing table header
-# must never turn a community, SNMPv3 key or shared secret into printable text.
-_IOS_MGMT_ADDR = r"(?:[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[a-f0-9]*:[a-f0-9:.]+)"
-_IOS_MGMT_NAME = r"[a-z0-9_][a-z0-9_.@-]*"
-_IOS_MGMT_DNS = r"[a-z0-9_][a-z0-9_.-]*"
-_IOS_MGMT_HEX_ID = r"[a-f0-9]{10,64}"
-_IOS_MGMT_REMOTE_HEADER = r"Remote Engine ID +IP-addr +Port"
-_IOS_MGMT_REMOTE_ROW = rf"{_IOS_MGMT_HEX_ID} +(?:remote +)?{_IOS_MGMT_ADDR} +\d+"
-_IOS_MGMT_TIME = r"(?:\d+(?:[wdhms]\d*)*|\d+:\d+(?::\d+)?)"
-_IOS_RADIUS_COUNTER = (
-    r"(?:(?:Maximum|Current) (?:inQ|waitQ|doneQ) length|Total responses seen|Packets (?:with|without) responses|"
-    r"Access (?:Rejects|Accepts)|(?:Average|Maximum) response delay\(ms\)|Number of Radius timeouts|"
-    r"Radius Timers (?:Started|Created|Create Failed|Stopped|Stop Failed|Outstanding|Added|Add Failed|Jitterred|Jitter Failed)|"
-    r"Duplicate ID detects|Buffer Allocation Failures|Maximum Buffer Size \(bytes\)|"
-    r"Malformed Responses|Bad Authenticators|Unknown Responses|<= 2ms|\d+-\d+m(?:s)?|>100ms)"
-    r" *: +(?:NA|\d+)(?: +(?:NA|\d+)){0,2}"
-)
-_IOS_MGMT_ROWS = {
-    "aaa_servers": (
-        rf"(?:RADIUS|TACACS\+?): id \d+, priority \d+, host {_IOS_MGMT_ADDR}"
-        rf"(?:, auth-port \d+, acct-port \d+|, port \d+)(?:, hostname {_IOS_MGMT_DNS})?",
-        r"(?:State|Platform State from (?:SMD|WNCD \(\d+\)))[ ]*: current (?:UP|DOWN|DEAD|UNKNOWN)"
-        r"(?:, duration \d+s, previous duration \d+s)?",
-        r"(?:(?:SMD )?Platform )?Dead: total time \d+s, count \d+",
-        r"Quarantined: (?:Yes|No)",
-        r"(?:Authen|Author|Acct): request \d+, timeouts \d+, failover \d+, retransmission \d+",
-    ),
-    "radius_statistics": (
-        r"Auth\. +Acct\. +Both", _IOS_RADIUS_COUNTER,
-        r"Source Port Range: \(\d+ ports? only\)", r"\d+ +- +\d+",
-        r"Last used Source Port/Identifier:", r"\d+/\d+",
-        rf"Elapsed time since counters last cleared: {_IOS_MGMT_TIME}", r"Radius Latency Distribution:",
-    ),
-    "tacacs_statistics": (
-        rf"Tacacs\+ Server(?: +- +(?:private|public))? *: +{_IOS_MGMT_ADDR}(?:/\d+)?",
-        r"(?:Socket (?:opens|closes|aborts|errors|timeouts)|Failed Connect Attempts|"
-        r"Total Packets (?:Sent|Recv)|Expected Replies) *: +\d+",
-        r"No current connection",
-    ),
-    "snmp_statistics": (
-        r"Chassis: [a-z0-9-]+", r"\d+ SNMP packets (?:input|output)",
-        r"\d+ (?:Bad SNMP version errors|Unknown community name|Illegal operation for community name supplied|"
-        r"Encoding errors|Number of (?:requested|altered) variables|(?:Get-(?:request|next|bulk)|Set-request|"
-        r"Inform-request|Inform response|Response|Trap) PDUs|Timeouts|Drops|Responses with errors|"
-        r"Too big errors(?: \(Maximum packet size \d+\))?|No such name errors|Bad values errors|General errors)",
-        r"SNMP (?:logging|informs): (?:enabled|disabled)",
-        r"SNMP Manager-role (?:input|output) packets",
-        r"Informs in flight \d+/\d+ \(current/max\)",
-        rf"Logging to {_IOS_MGMT_ADDR}(?:\.\d+)?(?:, \d+/\d+, \d+ sent, \d+ dropped\.)?",
-        r"\d+ sent, \d+ in-flight, \d+ retries, \d+ failed, \d+ dropped",
-        rf"Destination: {_IOS_MGMT_ADDR}(?:\.\d+)?",
-    ),
-    "snmp_engine_id": (
-        rf"Local SNMP engineID: {_IOS_MGMT_HEX_ID}", _IOS_MGMT_REMOTE_HEADER,
-    ),
-    "dns_hosts": (
-        rf"(?:Name lookup view:|Default domain is) {_IOS_MGMT_DNS}",
-        r"(?:Default domain is not set|Name/address lookup uses (?:static mappings|domain service))",
-        rf"Name servers are {_IOS_MGMT_ADDR}(?:[, ]+{_IOS_MGMT_ADDR})*",
-        r"Codes: UN - unknown, EX - expired, OK - OK, \?\? - revalidate",
-        rf"Domain list: {_IOS_MGMT_DNS}(?:, +{_IOS_MGMT_DNS})*",
-        r"temp - temporary, perm - permanent", r"NA - Not Applicable None - Not defined",
-        r"Host +(?:Port +)?Flags? +Age +Type +Address\(es\)",
-        r"NAME +TTL +CLASS +TYPE +DATA/ADDRESS", r"-{5,}",
-        rf"{_IOS_MGMT_DNS} +(?:(?:None|NA|\d+) +)?\((?:temp|perm), +(?:OK|EX|\?\?|UN)\)"
-        rf" +(?:NA|\d+) +(?:IP|IPv6) +{_IOS_MGMT_ADDR}(?: +{_IOS_MGMT_ADDR})*",
-        rf"{_IOS_MGMT_DNS} +\d+ +IN +(?:(?:A|AAAA) +{_IOS_MGMT_ADDR}|(?:CNAME|NS|PTR) +{_IOS_MGMT_DNS})",
-        rf"{_IOS_MGMT_ADDR}(?: +{_IOS_MGMT_ADDR})*",
-    ),
-    "users": (
-        r"Line +User +Host\(s\) +Idle +Location", r"Interface +User +Mode +Idle +Peer Address",
-        rf"\*? *\d+ +(?:con|aux|vty|tty) +\d+ +(?:{_IOS_MGMT_NAME} +)?"
-        rf"(?:idle|Virtual-Access\d+) +{_IOS_MGMT_TIME}(?: +(?:{_IOS_MGMT_ADDR}|{_IOS_MGMT_DNS}))?",
-    ),
-    "ssh_sessions": (
-        r"Connection +Version +(?>Mode +)?Encryption +Hmac\s+State\s+Username",
-        r"%?\s*No SSH(?:v[12])? server connections(?: running)?\.?",
-        rf"\d+ +[12]\.\d +(?:(?:IN|OUT) +)?"
-        r"(?:aes(?:128|192|256)-(?:cbc|ctr|gcm(?:@(?:openssh\.com|o))?)|3des(?:-cbc)?|chacha20-pol(?:y1305@openssh\.com)?|none)"
-        r"(?: *(?:hmac-(?:sha1(?:-96)?|sha2-(?:256|512)|md5(?:-96)?)(?:-etm@openssh\.com)?|none))?"
-        rf" +Session (?:started|closed)(?: +{_IOS_MGMT_NAME})?",
-    ),
-    "lines": (
-        r"Tty +Typ +Tx/Rx +A +Modem +Roty +AccO +AccI +Uses +Noise +Overruns +Int",
-        r"\*? *\d+ +(?:CTY|AUX|VTY|TTY) +(?:\d+/\d+ +)?(?:[-0-9]+ +){5}\d+ +\d+ +\d+/\d+ +[-0-9]+",
-        r"Line\(s\) not in async mode -or- with no hardware support:", r"\d+(?:-\d+)?(?: *, *\d+(?:-\d+)?)*",
-    ),
-}
-_IOS_MGMT_PATTERNS = {query: re.compile("|".join(f"(?:{row})" for row in rows), re.I)
-                      for query, rows in _IOS_MGMT_ROWS.items()}
-_IOS_MGMT_PAGER = re.compile(r"--[ ]*More[ ]*--|\(q(?:uit)?\s+to\s+abort\)", re.I)
-_IOS_MGMT_HIDDEN = "[redacted]"
-_IOS_MGMT_REFUSAL = re.compile(
-    r"(?:%\s*(?:Invalid input detected|Incomplete command|Ambiguous command|Invalid command|"
-    r"Authorization (?:failed|denied)|Permission denied|Access denied)|"
-    r"Command authorization failed|Line has invalid autocommand)\b", re.I
-)
-_IOS_MGMT_REQUIRED = {
-    "aaa_servers": (r"^(?:RADIUS|TACACS\+?): id", r"^ *State: current"),
-    "radius_statistics": (r"^ *Auth\. +Acct\. +Both", r"^ *Total responses seen:", r"^ *Current doneQ length:"),
-    "tacacs_statistics": (r"^Tacacs\+ Server", r"^ *Total Packets Recv:"),
-    "snmp_statistics": (r"^ *\d+ SNMP packets input", r"^ *\d+ SNMP packets output", r"^ *\d+ Trap PDUs"),
-    "snmp_engine_id": (r"^Local SNMP engineID:",),
-    "dns_hosts": (r"^(?:Default domain is|Name servers are)", r"^(?:Host +(?:Port +)?Flags?|NAME +TTL)"),
-    "users": (r"^ *Line +User +Host", r"^ *\*? *\d+ +(?:con|aux|vty|tty)"),
-    "ssh_sessions": (r"^(?:Connection +Version|%? *No SSH)", r"^(?: *\d+ +[12]\.\d|%? *No SSH)"),
-    "lines": (r"^ *Tty +Typ", r"^\s*\*? *\d+ +(?:CTY|VTY|TTY)"),
-}
-
-
-def redact_ios_management(query: str, output: str, *, classic_ios=False) -> tuple[str, bool]:
-    """Return the safe CLI projection and whether its operational shape is complete."""
-    rows = _IOS_MGMT_PATTERNS[query]
-    safe = []
-    incomplete = False
-    remote_engines = False
-    # Stop at a device pager. Neither its suffix nor wrapped text can reach a page.
-    body = strip_terminal_controls(output.replace("\r\n", "\n"))
-    pager = _IOS_MGMT_PAGER.search(body)
-    if pager:
-        body = body[:pager.start()]
-    for line in body.splitlines(keepends=True):
-        row = line.strip()
-        if query == "snmp_engine_id" and re.fullmatch(_IOS_MGMT_REMOTE_HEADER, row, re.I):
-            remote_engines = True
-        remote_engine = remote_engines and re.fullmatch(_IOS_MGMT_REMOTE_ROW, row, re.I)
-        refusal = _IOS_MGMT_REFUSAL.match(row)
-        if refusal:
-            reason = refusal[0]
-            if reason.lower() == "line has invalid autocommand":
-                reason = 'Line has invalid autocommand "[redacted]"'
-            elif reason.lower() == "command authorization failed":
-                reason += "."
-            safe.append(reason + "\n")
-        elif not row or rows.fullmatch(row) or remote_engine or (
-                query in {"snmp_statistics", "snmp_engine_id"} and row == "%SNMP agent not enabled"):
-            # Spell the numeric counters so the shared CLI credential redactor
-            # cannot mistake literal counter labels for community values.
-            if query == "snmp_statistics":
-                line = line.replace("Unknown community name", "Unknown community-name")
-                line = line.replace("Illegal operation for community name supplied",
-                                    "Illegal operation for supplied community-name")
-            safe.append(line)
-        else:
-            if query == "snmp_statistics" and row.startswith("Destination:"):
-                destination = row.partition(",")[0]
-                if rows.fullmatch(destination):
-                    safe.append(destination + "\n")
-            remote_engines = False
-            if not safe or safe[-1] != _IOS_MGMT_HIDDEN + "\n":
-                safe.append(_IOS_MGMT_HIDDEN + "\n")
-            incomplete = True
-    if pager:
-        safe.append("\n--More--\n")
-    projected = "".join(safe)
-    complete = not incomplete and not pager and all(
-        re.search(required, projected, re.I | re.M) for required in _IOS_MGMT_REQUIRED[query])
-    if complete and classic_ios and query in {"aaa_servers", "tacacs_statistics"}:
-        heading, required = _IOS_MGMT_REQUIRED[query]
-        blocks = re.split(rf"(?={heading})", projected, flags=re.I | re.M)[1:]
-        complete = all(re.search(required, block, re.I | re.M) for block in blocks)
-    return projected, complete
-
-
-_IOS_LOGGED_CONFIG = re.compile(r"(?im)%PARSER-[0-7]-CFGLOG_LOGGEDCMD:[ \t]*(?P<body>[^\r\n]*)")
-_IOS_LOGGED_COMMAND = re.compile(
-    r"(?im)%[A-Z0-9_]+-[0-7]-[A-Z0-9_]+:[^\r\n]*?"
-    r"\b(?:logged command|executed command|command (?:executed|entered|logged))[ \t]*[:=][ \t]*(?P<body>[^\r\n]*)"
-)
-_IOS_LOG_COMMAND_SECRET = re.compile(
-    r"(?i)(?<![\w-])(?:"
-    r"(?:standby|vrrp)\b[^\r\n]*?[ \t]+authentication\b(?:[ \t]+(?:text|md5(?:[ \t]+key-string)?))?"
-    r"|snmp-server[ \t]+user\b|(?:auth|priv|key(?:-string)?|password|secret|community)\b"
-    r")(?P<separator>[ \t]*[:=][ \t]*|[ \t]+)\S[^\r\n]*"
+    r"(?:shared|encryption)[ \t]+(?:key|secret))[ \t]*[:=][ \t]*)"
+    r"[^\r\n]*?\S(?=[ \t]*(?:--More--)?[ \t]*\r?$)"
 )
 
 
-def redact_ios_log_commands(output: str) -> str:
-    """Remove command credentials from Cisco configuration audit messages."""
-    def mask(message):
-        body = message["body"]
-        secret = _IOS_LOG_COMMAND_SECRET.search(body)
-        if secret is None:
-            return message[0]
-        pager = _NXOS_SNMP_PAGER_SUFFIX.search(body)
-        prefix = message[0][:message.start("body") - message.start()]
-        return prefix + body[:secret.end("separator")] + "<REDACTED>" + ("\n" + pager[0].strip() if pager else "")
-
-    return _IOS_LOGGED_CONFIG.sub(mask, _IOS_LOGGED_COMMAND.sub(mask, strip_terminal_controls(output)))
-
-
-EXOS_LOG_ENTRY = re.compile(
-    r"(?P<prefix>(?P<stamp>\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}(?:\.\d{2})?) "
-    r"<(?P<level>Crit|Erro|Warn|Noti|Info|Summ|Verb|Data|UNKNW):(?P<event>[A-Za-z0-9_.-]+)>[ \t]+)"
-    r"(?P<body>\S.*)")
-EXOS_LOG_TOTAL = re.compile(r"A total of (\d{1,7}) log messages? (?:was|were) displayed\.")
-EXOS_LOG_EMPTY = "No log messages were displayed."
-_EXOS_LOGGED_COMMAND = re.compile(
-    r"(?i)\b(?:CLI[ -]command|command (?:executed|entered|logged)|(?:executed|entered|logged) command)\b"
-    r"|\b(?:configure|config|create|enable)\b[^\r\n]*\b(?:account|community|snmpv3|password|passphrase|"
-    r"secret|(?:shared|auth|privacy|pre-shared|authentication)[ -]key)\b"
+# In log output, credential syntax must identify the value itself. Operational
+# words such as community, authentication and token also occur in diagnostics.
+_LOG_QUOTED = r"""(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*')"""
+_LOG_VALUE = rf"""(?:{_LOG_QUOTED}|[^\s,;"']+)"""
+_LOG_CLI_VALUE = rf"""(?:{_LOG_QUOTED}|[^\s"'][^\s]*)"""
+_LOG_TACACS_KEY = re.compile(
+    rf"(?im)^[ \t]*tacacs-server[ \t]+key(?:[ \t]+[067](?=[ \t]+\S))?[ \t]+(?P<value>{_LOG_CLI_VALUE})"
 )
-_EXOS_SSH_USER = r"[A-Za-z0-9_@.\\*-]+"
-_EXOS_SSH_SOURCE = r"[0-9A-Fa-f:.]+(?:%[A-Za-z0-9_.-]+)?"
-_EXOS_ATTEMPTED_USER = rf"(?P<attempted_user>{_EXOS_SSH_USER})"
-_EXOS_SSH_LOGIN = re.compile(
-    r"(?P<diagnostic>Msg from Master : (?:"
-    rf"(?:(?:Did (?:key|password) authentication|Login passed) for user {_EXOS_SSH_USER}"
-    rf"|Login failed for user {_EXOS_ATTEMPTED_USER})"
-    rf"(?:[ \t]+through ssh)?[ \t]+\({_EXOS_SSH_SOURCE}\)"
-    rf"|Found valid key for user {_EXOS_SSH_USER}))"
-    r"(?:[ \t]+(?P<label>password|passphrase|secret|(?:private|shared)[ -]key)[ \t]*[:=][ \t]*.+)?")
-_EXOS_FAILED_LOGIN = {
-    "AAA.authFail": re.compile(
-        rf"Login failed due to invalid username/password for user {_EXOS_ATTEMPTED_USER}"
-        rf" through ssh \({_EXOS_SSH_SOURCE}\)"),
-    "exsshd.KeyAuthFail": re.compile(
-        rf"Key authentication failed for user {_EXOS_ATTEMPTED_USER}[ \t]+from {_EXOS_SSH_SOURCE}\."
-        r" Key invalid/not configured to the user\."),
-}
-_EXOS_AAA_LOGIN = {
-    "AAA.authPass": re.compile(rf"Login passed for user {_EXOS_SSH_USER} through ssh \({_EXOS_SSH_SOURCE}\)"),
-    "AAA.logout": re.compile(rf"(?:Administrative|Non-administrative) account \({_EXOS_SSH_USER}\)"
-                              rf" logout from ssh \({_EXOS_SSH_SOURCE}\)"),
-}
-# These event identifiers come from operational EXOS captures. An unfamiliar event may
-# be an audit event, even when its CLI record header is recognized.
-_EXOS_OPERATIONAL_EVENTS = frozenset({
-    "DM.Info", "DM.Notice", "DM.Warning", "DOSProt.Init", "EAPS.DmnInfo",
-    "EDP.PortVLANIdCfgMismatch", "EPM.UnexpctRebootDtect", "EPM.Upgrade.Fail", "EPM.Upgrade.State",
-    "EPM.all_shutdown", "EPM.reboot", "EPM.start", "EPM.system_stable", "EPM.wd_warm_reset",
-    "EPM.wdg_enable", "HAL.Card.Info", "HAL.Card.Warning", "HAL.Sys.Info", "HAL.Sys.Notice",
-    "HAL.Sys.Warning", "NM.StrtProc", "NetTools.SNTP.SrvrNameNotRslved", "SNMP.Master.InitDone",
-    "STP.DomainEnable", "STP.InBPDU.Drop", "cm.loadErr", "cm.sys.LoadApplCfgObjFail",
-    "exsshd.CfgHostKeyAlgWeak", "exsshd.RejctConnKeyExchgFail",
-    "licMgr.EnblFeatLcns", "lldp.MaxNbrsReached", "log.NVRAMFull", "log.serverStarted",
-    "nl.init", "telnetd.info", "tftpd.info", "thttpd.CrtfctVld",
-    "vlan.msgs.portLinkStateDown", "vlan.msgs.portLinkStateUp",
-})
-# Exact bodies of ordinary events that are not audit records (measured on EXOS-VM 33.6.1.14 boot and X435/X440
-# 33.7.1.6): SSH host-key start-up messages and the telemetry agents that report a missing decoder component.
-_EXOS_FIXED_BODIES = (
-    ("AAA.LogSsh", re.compile(r"Msg from Master : Loaded Private Key of size [0-9]{1,5} from System")),
-    ("AAA.LogSsh", re.compile(r"Msg from Master : Generating RSA-[0-9]{3,5} public key")),
-    ("AAA.LogSsh", re.compile(r"Msg from Master : Existing host key with fingerprint SHA256(?::[0-9a-f]{2}){16,64} "
-                              r"loaded successfully")),
-    ("inlets.0", re.compile(r'NO MESSAGE DECODE; Missing component "inlets" v[0-9]{1,3}\.[0-9]{1,3}')),
-    ("telegraf.0", re.compile(r'NO MESSAGE DECODE; Missing component "telegraf" v[0-9]{1,3}\.[0-9]{1,3}')),
+_LOG_COMMAND_END = r"[^\r\n]*?\S(?=[ \t]*$)"
+_LOG_CREDENTIAL = re.compile(
+    rf"(?i)(?<![\w?&-])(?<!http_qry=)(?<!http_qry=\")(?<!http_qry=')"
+    rf"(?:password|passwd|passphrase|secret|psk(?:secret)?|(?:pre[-_]shared|private)[-_]key|"
+    rf"(?:access|refresh|api|auth)[-_]token|api[-_]key|snmp[-_]community)[\"']?[ \t]*[:=][ \t]*"
+    rf"(?P<value>{_LOG_VALUE})"
 )
+_LOG_BAD_COMMUNITY = re.compile(
+    rf"(?i)\b(?:(?P<bare>bad[ \t]+(?:SNMP[ \t]+)?|SNMP\.[\w.]*AuthFail>[^\r\n]*?\b)"
+    rf"|(?:incorrect|invalid|unknown)[ \t]+(?:SNMP[ \t]+)?)community"
+    rf"(?:[ \t]+(?:name|string)\b)?(?![ \t]+(?:name|string)\b)"
+    rf"(?:[ \t]*(?:\([ \t]*|[:=][ \t]*|(?=[\"']))|(?(bare)[ \t]+|(?!)))"
+    rf"""(?P<value>{_LOG_QUOTED}|[^\s,;()"'=:][^\s,;()]*)"""
+)
+_LOG_AUTHFAIL_COMMUNITY = re.compile(
+    r"(?im)\bSNMP\.[\w.]*AuthFail>[^\r\n]*?\bcommunity(?:[ \t]+(?:name|string))?"
+    r"[ \t]*\([ \t]*(?:(?P<addressed>[^\r\n]*\S)(?=[ \t]*,[ \t]+(?:\d{1,3}(?:\.\d{1,3}){3}|"
+    r"[\da-f]*:[\da-f:.]+(?:%[\w.-]+)?)[ \t]*\))|(?P<value>[^\r\n]*\S)(?=[ \t]*\)[ \t]*$))"
+)
+_LOG_HTTP_AUTHORIZATION = re.compile(
+    r"(?i)\bAuthorization[ \t]*:[ \t]*(?:Basic|Bearer)[ \t]+(?P<value>[A-Za-z0-9._~+/=-]+)"
+)
+_LOG_HTTP_QUERY = re.compile(
+    r"""(?i)(?:[?&]|(?<![\w-])http_qry=["']?)(?:token|apikey|access_token|sig|password)="""
+    r"""(?P<value>[^&#\s"'<>]+)"""
+)
+_LOG_HTTP_AUTH_PARAMETER = rf"""[\w-]+[ \t]*=[ \t]*(?:{_LOG_QUOTED}|[^\s,;"']+)"""
+_LOG_HTTP_STRUCTURED_AUTH = re.compile(
+    rf"""(?i)\bAuthorization["']?[ \t]*[:=][ \t]*(?:Digest|OAuth)[ \t]+"""
+    rf"(?P<value>{_LOG_HTTP_AUTH_PARAMETER}(?:[ \t]*,[ \t]*{_LOG_HTTP_AUTH_PARAMETER})*)"
+)
+_LOG_COMMAND = re.compile(
+    r"(?im)%PARSER-[0-7]-CFGLOG_LOGGEDCMD:[ \t]*(?P<body>[^\r\n]*)"
+    r"|\b(?:CLI[ -]command|logged command|executed command|command (?:executed|entered|logged))"
+    r"[ \t]*[:=][ \t]*(?P<explicit>[^\r\n]*)"
+    r"|\bUI_CMDLINE_READ_LINE: [^\r\n]*?\bcommand '(?P<junos>[^\r\n]*)'"
+    r"|\bUser ran:[ \t]*(?P<voss>[^\r\n]*)"
+)
+_LOG_JUNOS_CREDENTIAL = re.compile(
+    rf"(?i)^[ \t]*set[ \t]+(?:snmp[ \t]+community"
+    rf"|system[ \t]+(?:radius-server|tacplus-server)[ \t]+\S+[ \t]+secret"
+    rf"|(?:{_LOG_CLI_VALUE}[ \t]+)+?(?:pre-shared-key[ \t]+(?:ascii-text|hexadecimal)"
+    rf"|authentication[ \t]+md5[ \t]+\d+[ \t]+key|(?:hello-)?authentication-key|authentication-password"
+    rf"|privacy-password|simple-password|encrypted-password|plain-text-password-value)"
+    rf")[ \t]+(?P<value>{_LOG_CLI_VALUE})"
+)
+# Sudo and systemd join argv with spaces and keep no shell quoting, so ;&|<> can
+# be part of a value. An argv value therefore extends to the next blank.
+_LOG_ARGV_VALUE = rf"(?:{_LOG_QUOTED}|\S)+"
+_LOG_ARGV_TOKEN = re.compile(_LOG_ARGV_VALUE)
+_LOG_LINUX_OPTIONS = re.compile(
+    rf"(?i)(?<![^\s=])(?:--password=|(?:PGPASSWORD|MYSQL_PWD)=)(?P<value>{_LOG_ARGV_VALUE})"
+)
+_LOG_MYSQL_CLIENTS = frozenset({"mysql", "mysqldump", "mysqladmin", "mariadb", "mariadb-dump", "mariadb-admin"})
+_LOG_ARGV_SEPARATORS = frozenset({";", "&", "&&", "|", "||"})
+_LOG_ARGV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# systemctl status prints the process tree as "└─1465 argv..." (or "`-1465" in ASCII).
+_LOG_PROCESS_TREE = re.compile(r"(?:[├└]─|[|`]-)\d+")
+_LOG_CURL_USER_OPTIONS = ("--user", "--proxy-user", "-u", "-U")
+_LOG_SSHPASS_ARGUMENT_OPTIONS = frozenset({"-f", "-d", "-P"})
+_LOG_ENV_ARGUMENT_OPTIONS = frozenset({"-u", "-C", "--unset", "--chdir"})
 
 
-def _exos_fixed_body(event: str, body: str) -> bool:
-    return any(event == name and pattern.fullmatch(body) for name, pattern in _EXOS_FIXED_BODIES)
+def _log_value_edit(match, name="value"):
+    start, end = match.span(name)
+    value = match[name]
+    if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+        start, end = start + 1, end - 1
+    return start, end, "<REDACTED>"
 
 
-def _exos_redact_attempted_user(body: str, login: re.Match[str]) -> str:
-    # A rejected user field can be a password typed into the wrong prompt.
-    start, end = login.span("attempted_user")
-    if start < 0:
-        return body
-    return body[:start] + "<user-redacted>" + body[end:]
+def _mask_log_values(text: str, *patterns: re.Pattern) -> str:
+    for pattern in patterns:
+        text = edits(text, [_log_value_edit(match, match.lastgroup) for match in pattern.finditer(text)])
+    return text
 
 
-def redact_exos_log_commands(output: str) -> tuple[str, bool]:
-    """Return the safe projection and whether any unrecognized log content was withheld."""
-    rows, incomplete = [], False
-    text = strip_terminal_controls(output.replace("\r\n", "\n").replace("\r", "\n"))
-    for line in text.splitlines():
-        entry = EXOS_LOG_ENTRY.fullmatch(line)
-        if entry is None:
-            if not line.strip() or line == EXOS_LOG_EMPTY or EXOS_LOG_TOTAL.fullmatch(line):
-                rows.append(line)
+def _argv_edit(start, value, *, userinfo=False):
+    """Mask an argv value; with ``userinfo`` only the part after the first colon."""
+    if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+        start, value = start + 1, value[1:-1]
+    if userinfo:
+        user, colon, value = value.partition(":")
+        if not colon:
+            return None  # curl prompts for the password
+        start += len(user) + 1
+    return (start, start + len(value), "<REDACTED>") if value else None
+
+
+class _ArgvSegment:
+    """Parser state of one command in a logged argv line."""
+
+    def __init__(self):
+        self.command = True  # the next token is in command position
+        self.env = self.mysql_command = self.mysql = self.curl = self.sshpass = False
+        self.pending = None  # option whose value is the next token
+
+
+def _linux_argv_edits(output: str) -> list:
+    """Mask credential arguments in sudo COMMAND= and process listings token by token.
+
+    A MySQL/MariaDB client is recognised as the command only in command position
+    (line start, COMMAND=, a process-tree PID, after ; && | or after ``env`` and
+    VAR=value). There a space-separated ``--password`` argument is the database
+    name; elsewhere the generic ``--password <value>`` rule applies. An attached
+    ``-p<value>`` is masked after a client name anywhere in the same command.
+    """
+    changes = []
+    for line in re.finditer(r"[^\n]+", output):
+        tokens = [(match.start() + line.start(), match[0]) for match in _LOG_ARGV_TOKEN.finditer(line[0])]
+        state = _ArgvSegment()
+        index = 0
+        while index < len(tokens):
+            start, text = tokens[index]
+            index += 1
+            if text in _LOG_ARGV_SEPARATORS:
+                state = _ArgvSegment()
+                continue
+            pending, state.pending = state.pending, None
+            if pending and not (pending == "password" and text.startswith("--")):
+                if pending != "skip":
+                    changes.append(_argv_edit(start, text, userinfo=pending == "userinfo"))
             else:
-                rows.append("    <REDACTED>")
-                incomplete = True
-            continue
-        event, body = entry["event"], entry["body"]
-        if event == "AAA.LogSsh" and (login := _EXOS_SSH_LOGIN.fullmatch(body)):
-            # Assignment punctuation would make the response-wide redactor remove the label too.
-            credential = f" {login['label']} <REDACTED>" if login["label"] else ""
-            diagnostic = _exos_redact_attempted_user(login["diagnostic"], login)
-            rows.append(entry["prefix"] + diagnostic + credential)
-        elif (failure := _EXOS_FAILED_LOGIN.get(event)) and (login := failure.fullmatch(body)):
-            rows.append(entry["prefix"] + _exos_redact_attempted_user(body, login))
-        elif _EXOS_LOGGED_COMMAND.search(body):
-            rows.append(entry["prefix"] + "<REDACTED>")
-        elif event in _EXOS_OPERATIONAL_EVENTS or _exos_fixed_body(event, body) or (
-                event in _EXOS_AAA_LOGIN and _EXOS_AAA_LOGIN[event].fullmatch(body)):
-            rows.append(line)
-        else:
-            rows.append(entry["prefix"] + "<REDACTED>")
-            incomplete = True
-    return "\n".join(rows) + ("\n" if text.endswith("\n") else ""), incomplete
+                if text.startswith("COMMAND="):
+                    start, text, state = start + 8, text[8:], _ArgvSegment()
+                    if not text:
+                        continue
+                if _LOG_PROCESS_TREE.fullmatch(text):
+                    state = _ArgvSegment()
+                    continue
+                if state.sshpass and _sshpass_option(state, start, text, changes):
+                    continue
+                if state.command and _argv_command_prefix(state, text):
+                    continue
+                _argv_option(state, start, text, changes)
+            if text.endswith((";", "&", "|")):
+                state = _ArgvSegment()
+    return [change for change in changes if change]
 
 
-COMMUNITY_VALUE_SECRET = re.compile(r"(?i)(\bcommunity[ \t]+)(?!string\b)\S+")
+def _sshpass_option(state, start, text, changes):
+    """Handle an sshpass option; return False at the command that sshpass runs."""
+    if text == "-p":
+        state.pending = "value"
+    elif text.startswith("-p"):
+        changes.append(_argv_edit(start + 2, text[2:]))
+    elif text in _LOG_SSHPASS_ARGUMENT_OPTIONS:
+        state.pending = "skip"
+    elif not text.startswith("-") or text == "-":
+        state.sshpass, state.command = False, True
+        return False
+    return True
+
+
+def _argv_command_prefix(state, text):
+    """Consume env and VAR=value before a command; classify the command itself."""
+    if state.env and text.startswith("-"):
+        state.pending = "skip" if text in _LOG_ENV_ARGUMENT_OPTIONS else None
+        return True
+    if _LOG_ARGV_ASSIGNMENT.match(text):
+        return True
+    name = text.rsplit("/", 1)[-1]
+    state.env = name == "env"
+    state.command = state.env
+    state.mysql_command = name in _LOG_MYSQL_CLIENTS
+    return state.env
+
+
+def _argv_option(state, start, text, changes):
+    name = text.rsplit("/", 1)[-1]
+    if name in _LOG_MYSQL_CLIENTS:
+        state.mysql = True
+    elif name == "curl":
+        state.curl = True
+    elif name == "sshpass":
+        state.sshpass = True
+    elif state.curl and text in _LOG_CURL_USER_OPTIONS:
+        state.pending = "userinfo"
+    elif state.curl and text.startswith(("--user=", "--proxy-user=")):
+        offset = text.index("=") + 1
+        changes.append(_argv_edit(start + offset, text[offset:], userinfo=True))
+    elif state.curl and text.startswith(("-u", "-U")) and len(text) > 2:
+        changes.append(_argv_edit(start + 2, text[2:], userinfo=True))
+    elif text == "--password" and not state.mysql_command:
+        state.pending = "password"
+    elif state.mysql and text.startswith("-p") and len(text) > 2:
+        changes.append(_argv_edit(start + 2, text[2:]))
+
+
+def redact_log_secrets(output: str, secrets: Iterable[str] = ()) -> str:
+    """Mask enrolled secret values without applying configuration rules to log text."""
+    from .proxy_sanitize import _normalize_secrets
+
+    known = _normalize_secrets(secrets)
+    if not known:
+        return output
+    markers = r"<(?:REDACTED|user-redacted)>"
+    pattern = re.compile(markers + "|(?P<secret>" + "|".join(map(re.escape, known)) + ")")
+    return edits(output, [(match.start(), match.end(), "<REDACTED>")
+                          for match in pattern.finditer(output) if match["secret"]])
+
+
+def _mask_logged_command(command: str, platform: str) -> str:
+    prefix = _cisco._IOS_COMMAND_START.match(command)
+    start = prefix.end() if prefix else 0
+    body = command[start:]
+    if platform in {"juniper_junos", "juniper_junos_els"}:
+        body = _mask_log_values(body, _LOG_JUNOS_CREDENTIAL)
+    if platform == "extreme_exos":
+        body = _mask_log_values(body, _exos._LOG_EXOS_CREDENTIAL)
+        if user := _exos._LOG_EXOS_SNMP_USER_START.match(body):
+            body = body[:user.end()] + _mask_log_values(body[user.end():], _exos._LOG_EXOS_SNMP_USER)
+    if user := _cisco._LOG_CISCO_SNMP_USER_START.match(body):
+        body = body[:user.end()] + _mask_log_values(body[user.end():], _cisco._LOG_CISCO_SNMP_USER)
+    return command[:start] + _mask_log_values(body, _cisco._LOG_COMMAND_TRAILING_CREDENTIAL,
+                                             _cisco._LOG_CISCO_KEY_WRAP, _cisco._LOG_CISCO_KEY_WRAP_MAC,
+                                             _cisco._LOG_CISCO_TRAILING_KEY, _cisco._LOG_COMMAND_CREDENTIAL)
+
+
+def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str = "") -> str:
+    """Preserve captured log text except for credential values and terminal controls."""
+    output = strip_terminal_controls(output.replace("\r\n", "\n").replace("\r", "\n"))
+    output = LOG_PRIVATE_PEM.sub("<REDACTED>", output)
+
+    def logged_command(match):
+        name = match.lastgroup
+        start = match.start(name) - match.start() if name else 0
+        end = match.end(name) - match.start() if name else len(match[0])
+        return match[0][:start] + _mask_logged_command(match[0][start:end], platform) + match[0][end:]
+
+    output = _LOG_COMMAND.sub(logged_command, output)
+    if platform == "cisco_nxos":
+        def nxos_audit(match):
+            start = match.start("body") - match.start()
+            return match[0][:start] + _mask_log_values(_mask_logged_command(match["body"], platform),
+                                                        _cisco._LOG_NXOS_CREDENTIAL)
+
+        output = _cisco._LOG_NXOS_AUDIT.sub(nxos_audit, output)
+    if platform == "extreme_exos":
+        output = _exos._LOG_EXOS_COMMAND.sub(logged_command, output)
+        output = _exos._LOG_EXOS_CONTINUATIONS.sub(
+            lambda m: m[0][:m.start("body") - m.start()] + _mask_log_values(m["body"],
+                                                                            _exos._LOG_EXOS_CONTINUATION_VALUE),
+            output,
+        )
+    if platform in {"fortinet", "fortiadc"}:
+        output = _mask_log_values(output, _forti._LOG_FORTINET_SET, _forti._LOG_FORTINET_QUOTED_SET,
+                                  _LOG_TACACS_KEY)
+    if platform == "fortiadc":
+        output = _mask_log_values(output, _LOG_HTTP_STRUCTURED_AUTH, _forti._LOG_ADC_HTTP_FIELD,
+                                  _forti._LOG_ADC_HTTP_HEADER)
+    if platform == "linux":
+        output = edits(output, _linux_argv_edits(output))
+        output = _mask_log_values(output, _LOG_LINUX_OPTIONS)
+    output = _mask_log_values(output, _LOG_AUTHFAIL_COMMUNITY, _LOG_BAD_COMMUNITY,
+                              _LOG_HTTP_AUTHORIZATION, _LOG_HTTP_QUERY, _LOG_CREDENTIAL)
+    return redact_log_secrets(output, secrets)
+
+
+# The value after `community` only in SNMP syntax: `snmp community X` (Junos `set snmp community X`), `snmp-server
+# community X` also inside a line (SNMP_CLI_SECRET takes it at a line start) and the net-snmp
+# directives `rocommunity`, `rwcommunity`, `rocommunity6` and `rwcommunity6`. `community` alone is a BGP word
+# (`Community: 65000:100`, `BGP community entries`, `community-list`) and stays.
+COMMUNITY_VALUE_SECRET = re.compile(
+    r"(?i)((?<![\w-])(?:snmp(?:-server)?[ \t]+community|r[ow]community6?)[ \t]+)"
+    r"(?!string\b|add[ \t]+[^\r\n]*\bname[ \t]*=|create[ \t]+(?=\S))"
+    r"(?:" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"""|(?:(?!snmp(?:-server)?[ \t]+community|\\[nrt"])[^\s"'])+)"""
+)
+# net-snmp `com2sec[6] [-Cn CONTEXT] NAME SOURCE COMMUNITY`.
+NET_SNMP_COM2SEC = re.compile(
+    r"(?im)((?<![\w-])com2sec6?(?:[ \t]+-Cn[ \t]+\S+)?[ \t]+\S+[ \t]+\S+[ \t]+)(?:" + _DOUBLE_QUOTED + "|"
+    + _SINGLE_QUOTED + r"|\S+)"
+)
+# net-snmp `createUser [-e ENGINE] NAME (MD5|SHA…) AUTH [(DES|AES…) PRIV]`: both passphrases, the algorithms stay.
+NET_SNMP_CREATE_USER = re.compile(
+    r"(?im)((?<![\w-])createUser[ \t]+(?:-e[ \t]+\S+[ \t]+)?\S+[ \t]+(?:MD5|SHA[\w-]*)[ \t]+)(\S+)"
+    r"(?:([ \t]+(?:DES|AES[\w-]*)[ \t]+)(\S+))?"
+)
+# An SNMP authentication failure that names the community: `bad community name (X)`, `bad community (X, 192.0.2.5)`.
+SNMP_BAD_COMMUNITY = re.compile(
+    rf"(?i)\bbad[ \t]+(?:SNMP[ \t]+)?community(?:[ \t]+(?:name|string))?[ \t]*\([ \t]*"
+    rf"(?P<value>{_LOG_QUOTED}|[^\s,;()]+)"
+)
 CISCO_TYPE7_SECRET = re.compile(r"(?im)(\b(?:key|key-string|md5|password)[ \t]+7[ \t]+)\S+")
+# The format words, the type and C9800 `set-key` after the label stay visible: Junos `pre-shared-key ascii-text|hexadecimal
+# <value>` and MACsec `pre-shared-key cak <value>`, IOS `pre-shared-key local|remote <value>`, `wpa-psk ascii 0 <value>`,
+# C9800 `security wpa psk set-key ascii|hex 0|8 <value>` and FortiOS `set psksecret ENC <value>`.
+_PRESHARED_FORMAT = (r"(?:(?:ascii-text|hexadecimal|cak|local|remote|set-key|ascii|hex|ENC)[ \t]+(?=\S))*"
+                     r"(?:[0-9][ \t]+(?=\S))?")
 PRESHARED_SECRET = re.compile(
-    r"(?im)(\b(?:pre-shared-key|psksecret|psk|wpa-passphrase|bind-password)(?:[ \t]*[:=][ \t]*|[ \t]+))(?:"
-    + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"|\S+)"
+    r"(?im)(\b(?:pre-shared-key|psksecret|psk|wpa[-_]passphrase|bind-password)(?:[ \t]*[:=][ \t]*|[ \t]+)"
+    + _PRESHARED_FORMAT + r")(?:" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"|\S+)"
 )
 _JUNOS_SA_KEY = re.compile(
     r"(?im)^([ \t]*(?:(?:authentication|auth|encryption|encrypt|integrity|session|inbound|outbound)"
@@ -937,129 +641,247 @@ def redact_cisco_sa_keys(text: str) -> str:
     return "\n".join(lines)
 
 
-# ipsec status (FP-09): FortiOS IPsec detail reads print live key material even to a read-only account (measured on a
-# FortiGate-60F 7.6.8 build3744): `diagnose vpn ike gateway list` the IKE SA keys (`SK_ei: <hex>-<hex>-<hex>-<hex>`),
-# `diagnose vpn tunnel list` the ESP keys (`esp=aes key=32 <hex>`, `ah=sha256 key=32 <hex>`) and
-# `get vpn ipsec tunnel details` (`enc:  aes-cb  <hex>`, `auth: sha256  <hex>`). The value after the label is
-# withheld whole; as a net for an unknown label any run of 32 or more hex digits (also split by `-`, `:` or one
-# space) is withheld too. SPIs (8 hex digits) and IKE cookies (16) stay, the parser needs them.
-_FORTIOS_SK_KEY = re.compile(r"(?im)^([ \t]*SK_[A-Za-z]{1,4}[ \t]*:[ \t]*)[^\r\n]*")
-_FORTIOS_SA_KEY = re.compile(r"(?i)(\bkey=\d*[ \t]*)[0-9A-Fa-f][^\r\n]*")
-_FORTIOS_SA_ALG_KEY = re.compile(r"(?im)^([ \t]*(?:enc|auth)[ \t]*:[ \t]+[A-Za-z0-9_-]+[ \t]+)[0-9A-Fa-f][^\r\n]*")
-_FORTIOS_LABELED_KEY = re.compile(
-    r"(?im)((?<![\w.-])(?:enc[ \t]+key|auth[ \t]+key|psksecret|psk)[ \t]*[:=][ \t]*"
-    r"|^[ \t]*(?:set[ \t]+)?(?:psksecret|psk)[ \t]+(?![ \t]*[:=]))[^\r\n]*"
-)
-_LONG_HEX = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{2}(?:[-: ]?[0-9A-Fa-f]{2}){15,}(?![0-9A-Za-z])")
-
-
-# FortiOS queries whose output passes redact_fortios_ipsec_keys right after the device read.
-FORTIOS_IPSEC_KEY_QUERIES = frozenset({"ike_gateway_detail", "ipsec_tunnel_detail"})
-
-
-def redact_fortios_ipsec_keys(text: str) -> str:
-    """Withhold IKE/IPsec key material of FortiOS IPsec detail output before hashing, paging or parsing."""
-    text = _FORTIOS_LABELED_KEY.sub(r"\g<1><REDACTED>", text)
-    text = _FORTIOS_SK_KEY.sub(r"\g<1><REDACTED>", text)
-    text = _FORTIOS_SA_KEY.sub(r"\g<1><REDACTED>", text)
-    text = _FORTIOS_SA_ALG_KEY.sub(r"\g<1><REDACTED>", text)
-    return _LONG_HEX.sub("<REDACTED>", text)
-
-
 DYNAMIC_PSK_STATE = re.compile(r"(?i)[ \t]*dynamic[ \t]+psk[ \t]*=[ \t]*(?:enabled|disabled)[ \t]*\r?")
 RUCKUS_PASSPHRASE = re.compile(r"(?im)^([ \t]*passphrase[ \t]*=[ \t]*)[^\r\n]*")
-# Ruckus Unleashed `show` trees (WLAN, AAA, mesh): one `Label = value` per line, values unquoted and possibly with
-# spaces. Any label naming a key, passphrase, PSK, secret or password hides the whole rest of its line
-# (`Key = …`, `RADIUS Key = …`, `SAE-Passphrase = …`, `Secret= …`, wireless network services: `RO Community= …`, `Token= …`,
-# `Authentication Pass Phrase= …`, `Privacy Phrase= …`); the `Dynamic PSK = Enabled|Disabled` state stays.
-RUCKUS_SECRET_LINE = re.compile(
-    r"(?im)^([ \t]*[^\r\n=:]*?\b(?:key|keys|passphrase|pass[ \t]+phrase|privacy[ \t]+phrase|psk|secret|password|passwd|community|token)\b[^\r\n=:]*?[ \t]*[=:][ \t]*)"
-    r"([^\r\n]*?)[ \t]*(?=\r?$)"
-)
-_RUCKUS_SECRET_STATE = re.compile(
-    r"(?i)[ \t]*(?:dynamic[ \t]+psk|guest[ \t]+friendly[ \t]+key)[ \t]*=[ \t]*(?:enabled|disabled)"
-)
-
-def redact_ruckus_secrets(value: str, secrets: Iterable[str] = ()) -> str:
-    """Whole-value redaction of secret lines in Ruckus Unleashed output, before the general rules (wireless inventory).
-
-    The result has no terminal controls when the input had any: the line rule runs both on the text as read and
-    on the text without ANSI sequences and C0 controls, so a label split by them is still recognised.
-
-    The known secrets (`secrets`, e.g. the login password, possibly spanning lines) are replaced first, as the
-    general chain does: a line rule must never cut a known secret and leave its other lines unmatched.
-    """
-    for secret in sorted({item for item in secrets if len(item.encode("utf-8")) >= 3}, key=lambda item: (-len(item), item)):
-        value = value.replace(secret, "<REDACTED>")
-    # Use the equivalent ESC form so both encodings of C1 controls use the same ANSI grammar.
-    value = _RUCKUS_C1_CONTROL.sub(lambda match: "\x1b" + chr(ord(match[0]) - 0x40), value)
-
-    def replace(match: re.Match[str]) -> str:
-        text = match.group(2)
-        if not text or _MARKERS_ONLY.fullmatch(text):
-            return match.group(0)
-        # Only a suffix made up of ANSI controls and horizontal space may follow a public state.
-        state = _RUCKUS_SECRET_STATE.match(match[0])
-        if state and not ANSI_CONTROL.sub("", match[0][state.end():]).strip(" \t"):
-            return match.group(0)
-        return match.group(1) + "<REDACTED>"
-    value = RUCKUS_SECRET_LINE.sub(replace, value)
-    # A label is recognisable only once ANSI sequences and other controls are gone: the line rule runs
-    # again on that cleaned text, which is what the general chain and the response finally carry.
-    cleaned = strip_terminal_controls(value)
-    return RUCKUS_SECRET_LINE.sub(replace, cleaned) if cleaned != value else value
-# wireless network services (RP08): `show config` of Unleashed holds PSKs, RADIUS secrets, the admin password, the network token and SNMP
-# communities spread over many sections. Only these top-level sections are passed on (allowlist); every other block,
-# including any section a later release adds, is replaced by one withheld marker, and the lines of the kept
-# blocks still go through redact_ruckus_secrets (labels naming a key, secret, password, community, token, phrase).
-RUCKUS_CONFIG_SECTIONS = (
-    "Device IP Address", "Country Code", "Identity", "NTP", "Log", "Bonjour Service", "Telnet Server", "FTP Server",
-    "IPv4 Management Interface", "Management ACL", "L2/MAC ACL", "AAA", "DHCP servers for DHCP relay agent",
-    "Static Route", "SNMP Agent", "SNMP Trap", "SNMPV3 Agent",
-)
-RUCKUS_CONFIG_WITHHELD = "[section withheld]"
-
-
-def ruckus_config_allowlist(value: str, secrets: Iterable[str] = ()) -> str:
-    """The allowlisted sections of a Unleashed `show config` with secrets withheld (see RUCKUS_CONFIG_SECTIONS)."""
-    cleaned = strip_terminal_controls(redact_ruckus_secrets(value, secrets))
-    lines = cleaned.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    out: list[str] = []
-    keep = True
-    for number, line in enumerate(lines):
-        if number == 0 and line.strip().startswith("show "):
-            out.append(line)  # the device echo of the command
-            continue
-        if line and not line[0].isspace():
-            heading = line.rstrip()
-            name = heading[:-1] if heading.endswith(":") else None
-            # `Protocol Mode= IPv4-Only` is a top-level setting, not a block heading.
-            keep = name in RUCKUS_CONFIG_SECTIONS or ("=" in heading and heading.split("=", 1)[0].strip() == "Protocol Mode")
-            if not keep:
-                out.append(RUCKUS_CONFIG_WITHHELD + " " + (name or "setting"))
-                continue
-        if keep:
-            out.append(line)
-    return "\n".join(out)
 
 CLI_OPTION_SECRET = re.compile(
     r"(?i)((?<!\S)--(?:password|passwd|secret|token|api-key|api-token|access-token)(?:=|[ \t]+))(?:"
     + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"|\S+)"
 )
-SHADOW_HASH = re.compile(r"(?m)^([^:\r\n]+:)(?:[!*][^:\r\n]*|\$[^:\r\n]+)(?=:)")
-FORTI_ENC = re.compile(r"\bENC\s+\S+")
+# A shadow, passwd or htpasswd line `NAME:HASH[:…]`: NAME is an account name (no path, no blank). A crypt hash keeps
+# its scheme, parameters and salt (`$apr1$salt$`, `$6$rounds=5000$salt$`) and only the hash value is hidden; a locked
+# or empty marker (`!`, `*`, `!!`) is hidden whole as before. A grep listing `path:*.* @@192.0.2.50:514` is no hash.
+SHADOW_HASH = re.compile(
+    r"(?m)^([ \t]*[^\s:]+:(?:[!*]*(?:\$[^$:\s]*)+\$|(?=[!*])))(?:(?<=\$)[^$:\s]+(?=:|[ \t\r]*$)"
+    r"|[!*][^:\s]*(?=:))"
+)
+# FortiOS and FortiADC `ENC <value>`. `ENC` is a value of its own on other platforms (Junos `set vlans ENC vlan-id 30`,
+# `address ENC 192.0.2.5/32`, a description "ENC uplink"): the next token is a secret when it has the shape of the
+# base64 text that FortiOS writes, or when it ends its line (FortiOS `set <attribute> ENC <value>`; in a raw JSON
+# document an escaped line break or the closing quote ends it) and is neither an address nor the first word of a quoted
+# free text (description, comment, alias, name). Only the value is replaced, what ends it stays.
+FORTI_ENC = re.compile(r"\bENC(?:\s|\\[nrt])+\S+")
+_FORTI_ENC_VALUE = re.compile(r"[\"']?[A-Za-z0-9+/]{12,}={0,2}[\"']?[,;}\]\\]?")
+_FORTI_ENC_END = re.compile(r'\\[nrt]|"')
+_FORTI_ENC_SEPARATOR = re.compile(r"(?:\s|\\[nrt])+")
+_FORTI_ENC_FREE_TEXT = re.compile(r"(?i)\b(?:description|descr|comments?|alias|name|label|title|text)[ \t]+[\"']\Z")
+
+
+def _json_text(text) -> bool:
+    """A raw JSON document: its quotes and escaped line breaks end a value."""
+    return str.lstrip(text)[:1] in ("{", "[")
+
+
+def _forti_enc_value(match):
+    """(separator, value, tail) of a FORTI_ENC match: in a raw JSON document the value ends at an escaped line break
+    or a quote; elsewhere a quote is part of the token."""
+    text = match.group(0)
+    separator = _FORTI_ENC_SEPARATOR.match(text, 3).group()
+    value = text[3 + len(separator):]
+    end = _FORTI_ENC_END.search(value) if _json_text(match.string) else None
+    return (separator, value, "") if end is None else (separator, value[:end.start()], value[end.start():])
+
+
+_FORTI_ENC_LABEL = re.compile(r"(?i)(?:pass(?:word|wd|phrase)|secret|key|psk\w*|token|pwd)[\s:=]*\Z")
+
+
+def _forti_enc(match) -> bool:
+    """FORTI_ENC matched the ENC of a FortiOS or FortiADC secret."""
+    separator, value, tail = _forti_enc_value(match)
+    if not value:
+        return False
+    if _FORTI_ENC_VALUE.fullmatch(value) or _FORTI_ENC_VALUE.fullmatch(value + tail):
+        return True
+    if re.search(r"[\r\n]|\\[nr]", separator):
+        return True  # ENC ends its line and the value follows the line break (as a value of 1.0.6 took it)
+    text = match.string
+    line_start = text.rfind("\n", 0, match.start()) + 1
+    if _FORTI_ENC_LABEL.search(text, line_start, match.start()):
+        return True  # `password ENC <value>`: the value of a secret label, whatever follows it
+    end = text.find("\n", match.end())
+    rest = text[match.end():len(text) if end < 0 else end]
+    if not tail:
+        cut = _FORTI_ENC_END.search(rest) if _json_text(text) else None
+        if (rest[:cut.start()] if cut else rest).strip():
+            return False  # more words on the line: ENC is a word, not a FortiOS attribute value
+    if _FORTI_ENC_FREE_TEXT.search(text, line_start, match.start()):
+        return False
+    try:
+        ipaddress.ip_network(value.strip("\"'"), strict=False)
+    except ValueError:
+        return True
+    return False
+
+
+def _replace_forti_enc(match):
+    if not _forti_enc(match):
+        return match.group(0)
+    separator, _, tail = _forti_enc_value(match)
+    return "ENC" + separator + "<REDACTED>" + tail
+
+
+# HTTP credentials in free text (secret classes `http-credential` and `url-secret`): the value of Authorization and
+# Proxy-Authorization after its scheme (a closed list, as in netops_core.secret_classes) or after a Proxmox
+# `PVEAPIToken=<id>=`, the Digest/OAuth parameter list, cookie values, `X-Api-Key` and `*-token` headers, the
+# password of URL userinfo and the query parameters of the class. Header names, schemes, cookie names, hosts, paths
+# and other parameters stay.
+_HTTP_SCHEMES = frozenset((
+    "basic", "bearer", "digest", "negotiate", "ntlm", "token", "ssws", "aws4-hmac-sha256", "hoba", "mutual",
+    "oauth", "dpop", "gnap", "privatetoken", "concealed", "vapid", "scram-sha-1", "scram-sha-256", "kerberos"))
+# A word that names a setting, not a credential, after `Authorization:` without a scheme (AAA status lines).
+_HTTP_NOT_CREDENTIAL = frozenset(("none", "unknown", "n/a", "-", "enabled", "enable", "disabled", "disable", "local",
+                                  "required", "default", "exec", "commands", "console", "config-commands"))
+_HTTP_AUTH_PARAM_VALUE = rf"""(?:{_LOG_QUOTED}|\\["'][^\r\n]*?\\["']|[^\s,"'=][^\s,"']*)"""
+_HTTP_AUTH_PARAM = rf"""([\w-]+)[ \t]*=[ \t]*({_HTTP_AUTH_PARAM_VALUE})"""
+_HTTP_AUTH_PARAMS = re.compile(rf"(?:^|,[ \t]*){_HTTP_AUTH_PARAM}")
+_HTTP_SECRET_PARAM = re.compile(AUTHORIZATION_SECRET_PARAMETER, re.I)
+HTTP_AUTHORIZATION = re.compile(
+    rf"""(?i)((?<![\w-])(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?)"""
+    rf"""(?:(?!(?:basic|bearer|digest|oauth)\b)[\w.+-]+[ \t]+(?P<params>"""
+    rf"""{_HTTP_AUTH_PARAM}(?:[ \t]*,[ \t]*{_HTTP_AUTH_PARAM})*)|(?P<opaque>[^\r\n"']*))""")
+HTTP_COOKIE = re.compile(r"""(?i)((?<![\w-])(set-)?cookie["']?[ \t]*:[ \t]*["']?)([^\r\n"']*)""")
+HTTP_TOKEN_HEADER = re.compile(
+    r"""(?i)((?<![\w-])(?:x-api-key|[\w-]+-token)["']?[ \t]*:[ \t]*["']?)(?!<REDACTED)([^\s"',;]+)""")
+URL_USERINFO = re.compile(r"""(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@"'<>]*:)(?!<REDACTED>@)([^@\s/"'<>]+)(?=@)""")
+URL_QUERY_SECRET = re.compile(
+    r"""(?i)([?&](?:token|apikey|api_key|access_token|sig|signature|password)=)(?!<REDACTED>)([^&#\s"'<>]+)""")
+# WireGuard `PrivateKey = …` and `PresharedKey = …` (wg showconf, wg-quick files).
+WIREGUARD_KEY = re.compile(r"(?im)^([ \t]*(?:PrivateKey|PresharedKey)[ \t]*=[ \t]*)(\S+)")
+# Linux `ip xfrm state`: `enc|auth|auth-trunc|aead <algorithm> 0x<key> [<bits>]`; the algorithm, 0x and the bits stay.
+XFRM_KEY = re.compile(r"(?im)^([ \t]*(?:enc|auth|auth-trunc|aead)[ \t]+[\w.-]+(?:\(\S*\))?[ \t]+0x)([0-9a-f]+)")
+# chrony and ntpd key files: `<id> <algorithm> [HEX:|ASCII:]<key>`.
+NTP_KEY_FILE = re.compile(
+    r"(?im)^([ \t]*\d{1,5}[ \t]+(?:M|MD5|SHA1?|SHA256|SHA384|SHA512|SHA3-\d+|AES\w*|RMD160)[ \t]+(?:HEX:|ASCII:)?)(\S+)")
+# A RADIUS client record of a clients file (`<client prefix> <shared secret>`, aaa-shared-secret): a line of exactly
+# a CIDR prefix and one more field. The format is Linux file syntax, so only a Linux read applies the rule
+# (redact_linux_radius_clients, engine._ssh_read); the generic chain never does, because network devices print
+# forwarding facts in the same shape (IOS `show ip cef` `224.0.0.0/4  drop`, `ipset list` `192.0.2.0/24 nomatch`).
+# On the Linux read a second field that is a network fact stays too: an address, a bracketed or parenthesized state
+# (IOS `[VALID]`, EXOS `(Tentative)`), a statement or block end (`;`, `,`, `{`, `}`) and route-filter, prefix-list
+# and address keywords (Junos `203.0.113.1/32 exact`).
+_RADIUS_CLIENT_FACT = (r"(?:exact|longer|orlonger|upto|through|prefix-length-range|address-mask|except|accept|reject|"
+                       r"permit|deny|any|eui-64|anycast|secondary|primary|tentative|duplicate|deprecated|preferred|"
+                       r"valid)[ \t]*\r?$")
+_RADIUS_CLIENT_ADDRESS = r"(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]*:[0-9a-f:.]*)(?:/\d{1,3})?[ \t]*\r?$"
+RADIUS_CLIENT_SECRET = re.compile(
+    r"(?im)^([ \t]*(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]*:[0-9a-f:.]*)/\d{1,3}[ \t]+)"
+    r"(?!" + _RADIUS_CLIENT_FACT + r"|" + _RADIUS_CLIENT_ADDRESS + r")"
+    r"([^\s\[\](){};,][^\s;{}]*(?<=[^\s;,{}]))[ \t]*\r?$")
+
+
+def _masked(value: str) -> str:
+    """`<REDACTED>` for a value, keeping a value that is already a redaction token."""
+    return value if _MARKERS_ONLY.fullmatch(value) else "<REDACTED>"
+
+
+def _replace_authorization(match):
+    rest = match["opaque"]
+    token = re.match(r"(?i)(PVEAPIToken=[^=\s,;]+=|([A-Za-z][\w.+-]*)[ \t]+(?=\S))?([^\s,;]*)", rest)
+    scheme = (token.group(2) or "").lower()
+    if token.group(2) and scheme not in _HTTP_SCHEMES:
+        # No scheme: the first word is the credential.
+        head, value, tail = "", token.group(2), rest[token.start(2) + len(token.group(2)):]
+        if value.lower() in _HTTP_NOT_CREDENTIAL:
+            return match.group(0)
+        return match.group(1) + _masked(value) + tail
+    if scheme in ("digest", "oauth"):
+        # The parameter list is the credential.
+        body = rest[token.end(1):]
+        stripped = body.rstrip(" \t")
+        return match.group(1) + rest[:token.end(1)] + (_masked(stripped) if stripped else "") + body[len(stripped):]
+    value = token.group(3)
+    if not value or (not token.group(1) and value.lower() in _HTTP_NOT_CREDENTIAL):
+        return match.group(0)
+    return match.group(1) + rest[:token.start(3)] + _masked(value) + rest[token.end(3):]
+
+
+def _replace_cookie(match):
+    pairs = list(re.finditer(r"([^=;,\s]+=)([^;\r\n]*?)(?=[ \t]*(?:;|$))", match.group(3)))
+    if match.group(2):  # Set-Cookie: only the cookie itself, its attributes (Path, Domain, Expires) stay
+        pairs = pairs[:1]
+    if not pairs:
+        value = match.group(3).rstrip(" \t")
+        return match.group(1) + (_masked(value) if value else "") + match.group(3)[len(value):]
+    text, cursor, parts = match.group(3), 0, []
+    for pair in pairs:
+        if pair.group(2):
+            parts.append(text[cursor:pair.start(2)] + _masked(pair.group(2)))
+            cursor = pair.end(2)
+    return match.group(1) + "".join(parts) + text[cursor:]
+
+
+def _replace_value(match):
+    """The value group (the last group) of ``match`` masked, the rest kept."""
+    index = match.re.groups
+    start, end = match.start(index) - match.start(), match.end(index) - match.start()
+    return match.group(0)[:start] + _masked(match.group(index)) + match.group(0)[end:]
+
+
+def _replace_snmp_user(match):
+    """NET_SNMP_CREATE_USER: both passphrases, the algorithms stay."""
+    result = match.group(1) + _masked(match.group(2))
+    if match.group(3) is not None:
+        result += match.group(3) + _masked(match.group(4))
+    return result
+
+
+def _http_credentials(value):
+    changes = []
+    for header in HTTP_AUTHORIZATION.finditer(value):
+        if header["params"] is None:
+            changes.append((*header.span(), _replace_authorization(header)))
+            continue
+        start = header.start("params")
+        for field in _HTTP_AUTH_PARAMS.finditer(header["params"]):
+            if _HTTP_SECRET_PARAM.fullmatch(field[1]):
+                low, high = field.span(2)
+                changes.append((start + low, start + high, _masked(field[2])))
+    if changes:
+        value = edits(value, changes)
+    value = sub(PVE_TOKEN, _replace_value, value)
+    value = sub(HTTP_COOKIE, _replace_cookie, value)
+    value = sub(HTTP_TOKEN_HEADER, _replace_value, value)
+    value = sub(URL_USERINFO, _replace_value, value)
+    return sub(URL_QUERY_SECRET, _replace_value, value)
+
+
+def redact_linux_radius_clients(text: str) -> str:
+    """The shared secret of each RADIUS clients record of a Linux read (the prefix stays); only Linux reads call it."""
+    return sub(RADIUS_CLIENT_SECRET, _replace_value, text)
+
+
+def _linux_credentials(value):
+    value = sub(WIREGUARD_KEY, _replace_value, value)
+    value = sub(XFRM_KEY, _replace_value, value)
+    value = sub(NTP_KEY_FILE, _replace_value, value)
+    value = sub(NET_SNMP_COM2SEC, _replace_credential, value)
+    return sub(NET_SNMP_CREATE_USER, _replace_snmp_user, value)
 PRIVATE_PEM = re.compile(
     r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----.*?"
     r"(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|\Z)",
+    re.DOTALL,
+)
+# Log text: any armor label that ends in PRIVATE KEY, also without a blank before PRIVATE (`RSAPRIVATE KEY`), as the
+# product's KEY_BEGIN. The log paths keep their text from the product (device_logs.strip_log_output), so this rule is
+# their only guard; the response chain keeps PRIVATE_PEM (an unclosed block there runs to the end of a raw JSON text).
+LOG_PRIVATE_PEM = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?"
+    r"(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
     re.DOTALL,
 )
 
 
 def _replace_credential(match):
     value = match.group(0)[len(match.group(1)):]
-    if _CREDENTIAL_MARKER.fullmatch(value):
+    if _CREDENTIAL_MARKER.fullmatch(value) or _quoted_marker(value):
         return match.group(0)
     return match.group(1) + '<REDACTED>'
+
+
+def _quoted_marker(value: str) -> bool:
+    """A value that is already one redaction token in its quotes (`"<REDACTED>"`): the quotes stay."""
+    return (len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]
+            and _MARKERS_ONLY.fullmatch(value[1:-1]) is not None)
 
 
 _MARKER = r"(?:<REDACTED>|<REDACTED:credential#[1-9][0-9]*>|\[REDACTED\]|<PRIVATE-KEY-REDACTED>)"
@@ -1091,7 +913,8 @@ def _replace_preshared(match: re.Match[str]) -> str:
     end = text.find("\n", match.end())
     if DYNAMIC_PSK_STATE.fullmatch(text, start, len(text) if end < 0 else end):
         return match.group(0)
-    if _CREDENTIAL_MARKER.fullmatch(match.group(0)[len(match.group(1)):]):
+    value = match.group(0)[len(match.group(1)):]
+    if _CREDENTIAL_MARKER.fullmatch(value) or _quoted_marker(value):
         return match.group(0)
     return match.group(1) + "<REDACTED>"
 
@@ -1167,7 +990,6 @@ ANSI_CONTROL = re.compile(
     r"|[ -/]*[0-~])"
 )
 C0_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f]")
-_RUCKUS_C1_CONTROL = re.compile(r"[\x80-\x9f]")
 
 
 def strip_terminal_controls(value: str) -> str:
@@ -1180,27 +1002,51 @@ def strip_terminal_controls(value: str) -> str:
 _SNMP_CONTEXTS = {('system snmp community',), ('switch-controller snmp-community',),
     ('switch-controller managed-switch', 'snmp-community'), ('wireless-controller snmp', 'community')}
 _SNMP_PREFIX = r'[ \t]*(?:\x1b\[[0-?]*[ -/]*[@-~][ \t]*)*'
-_SET_COMMUNITY = re.compile(r'(?im)^(' + _SNMP_PREFIX + r'set[ \t]+community[ \t]+)[^\r\n]+')
 _SNMP_VALUE = re.compile(r"(?:\"(?:\\[\s\S]|[^\"\\])*(?:\"|\Z)|'(?:[^'])*(?:'|\Z)|[^\r\n]*)[^\r\n]*")
-_SNMP_LINE = re.compile(r'(?im)^(' + _SNMP_PREFIX + r')(config[ \t]+[^\r\n]+|end[ \t]*|set[ \t]+name[ \t]+)')
+_SNMP_LINE = re.compile(r'(?im)^(' + _SNMP_PREFIX +
+                        r')(config[ \t]+[^\r\n]+|end[ \t]*|set[ \t]+(?:community|name)[ \t]+)')
 _CREDENTIAL_MARKER = re.compile(r'<REDACTED:credential#[1-9][0-9]*>')
 _EXOS_COMMUNITY = re.compile(r'(?im)^(' + _SNMP_PREFIX + r'configure[ \t]+(?:snmp[ \t]+(?:add|delete)[ \t]+community[ \t]+(?:readonly|readwrite|<REDACTED>|\[REDACTED\])|snmpv3[ \t]+(?:add|delete)[ \t]+community)[ \t]+)[^\r\n]+')
 
 
 def _snmp_spans(value):
-    stack, spans, cursor = [], [], 0
+    stack, spans, cursor, snmp_depth = [], [], 0, 0
     # A same-length view gives CR line starts the fast multiline anchor while
     # every captured position still indexes the untouched original string.
     lines = value.replace("\r", "\n")
+    contextual = [match.span("value") for match in SNMP_HOST_COMMUNITY.finditer(lines)]
+    for match in SNMP_LABELED_COMMUNITY.finditer(lines):
+        start, end = match.span("value")
+        if pager := _NXOS_SNMP_PAGER_SUFFIX.search(lines, start, end):
+            newline = lines.find("\n", end)
+            if not lines[end:len(lines) if newline == -1 else newline].strip():
+                end = pager.start()
+        if start < end:
+            contextual.append((start, end))
+    contextual.extend((match.end(1), match.end()) for match in COMMUNITY_VALUE_SECRET.finditer(lines))
+    contextual.extend(junos_snmp_communities(value))
+    for start, end in contextual:
+        credential = value[start:end]
+        if not _MARKERS_ONLY.fullmatch(credential) and not _quoted_marker(credential):
+            spans.append((start, end, 'community'))
     for match in _SNMP_LINE.finditer(lines):
         if match.start() < cursor:
             continue
         command = match.group(2).lower()
         if command.startswith('config'):
-            stack.append(' '.join(command.split()[1:]))
+            section = ' '.join(command.split()[1:])
+            stack.append(section)
+            snmp_depth += bool(FORTINET_SNMP_SECTION.match(section))
         elif command.strip() == 'end':
             if stack:
-                stack.pop()
+                snmp_depth -= bool(FORTINET_SNMP_SECTION.match(stack.pop()))
+        elif command.split()[1] == 'community':
+            end = lines.find('\n', match.end())
+            end = len(value) if end < 0 else end
+            credential = value[match.end():end].strip()
+            if (credential and not _bgp_set_community(credential, snmp_context=bool(snmp_depth))
+                    and credential != '<REDACTED>' and not _CREDENTIAL_MARKER.fullmatch(credential)):
+                spans.append((match.end(), end, 'community'))
         elif any(tuple(stack[-len(context):]) == context for context in _SNMP_CONTEXTS):
             found = _SNMP_VALUE.match(value, match.end())
             if found is not None:
@@ -1208,10 +1054,6 @@ def _snmp_spans(value):
                 if not _CREDENTIAL_MARKER.fullmatch(found.group().strip()) and found.group().strip() != '<REDACTED>':
                     spans.append((match.end(), found.end(), None))
     for match in _EXOS_COMMUNITY.finditer(lines):
-        credential = match.group()[len(match.group(1)):].strip()
-        if credential != '<REDACTED>' and not _CREDENTIAL_MARKER.fullmatch(credential):
-            spans.append((match.end(1), match.end(), 'community'))
-    for match in _SET_COMMUNITY.finditer(lines):
         credential = match.group()[len(match.group(1)):].strip()
         if credential != '<REDACTED>' and not _CREDENTIAL_MARKER.fullmatch(credential):
             spans.append((match.end(1), match.end(), 'community'))
@@ -1285,6 +1127,24 @@ def _line_account_edits(text: str) -> list:
             replacement = replace(match)
             if replacement != match.group(0):
                 changes.append((match.start(), match.end(), replacement))
+    # A decoded string can hold a username command wrapped at any separator.
+    # The current line rules handle quoted values and types first.
+    if "username" not in text.lower():
+        return changes
+    occupied = sorted((start, end) for start, end, _ in changes)
+    window = 0
+    for match in CISCO_USER_SECRET.finditer(text):
+        start = match.end(1)
+        if type_field := _WRAPPED_ACCOUNT_TYPE.match(text, start):
+            start = type_field.end()
+        credential = _ACCOUNT_VALUE.match(text, start)
+        if not credential or _MARKERS_ONLY.fullmatch(credential[0]) or _quoted_marker(credential[0]):
+            continue
+        end = credential.end()
+        while window < len(occupied) and occupied[window][1] <= start:
+            window += 1
+        if window == len(occupied) or occupied[window][0] >= end:
+            changes.append((start, end, "<REDACTED>"))
     return changes
 
 
@@ -1337,24 +1197,48 @@ def _account_credentials(value):
     return edits(value, changes) if changes else value
 
 
+def _known_in_document(value, normalized):
+    """Leave known values in a JSON document to the structured proxy and worker rules."""
+    if not normalized or not json_envelope(value):
+        return False
+    if not any(secret in value or json.dumps(secret)[1:-1] in value for secret in normalized):
+        return False
+    try:
+        return isinstance(json.loads(value), (list, dict))
+    except (ValueError, RecursionError):
+        return False
+
+
+def _replace_known(value, normalized):
+    if not _known_in_document(value, normalized):
+        for secret in normalized:
+            value = replace(value, secret, "<REDACTED>")
+    return value
+
+
 def _redact_1_0_8(value: str, normalized: tuple[str, ...]) -> str:
-    """The released 1.0.8 (61e7de3) ``_redact_credentials``, unchanged: the same
-    expressions, replacements and order. Used only to compute the 1.0.8 floor."""
-    for secret in normalized:
-        value = replace(value, secret, "<REDACTED>")
+    """The order and the replacements of the released 1.0.8 (61e7de3) ``_redact_credentials``.
+
+    Used only to compute the floor. Since 1.0.18 it reads today's shared expressions, which hide only
+    secret-class values (`community` only in SNMP syntax, ENC only as a FortiOS value, an account line's
+    hash value, labels outside words), so the floor keeps every secret-class value the 1.0.8 order hid
+    and no network fact (docs/security/secret-classes.md). The frozen 1.0.8 copies of the tests
+    (tests/release_1_0_8_chain.py) stay references for secret-class values only (tests/support/secret_floor.py)."""
+    value = _replace_known(value, normalized)
     value = sub(PRIVATE_PEM, "<PRIVATE-KEY-REDACTED>", value)
     # Quoted values go first, so that an ENC or bearer token cannot consume their closing quote.
     value = sub(SNMP_CLI_SECRET, _quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
     value = sub(PRESHARED_SECRET, _quoted_only(_replace_preshared), value)
     value = sub(CLI_OPTION_SECRET, _quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
     value = _assigned(ASSIGNED_QUOTED_SECRET, _replace_quoted, value)
-    value = sub(FORTI_ENC, "ENC <REDACTED>", value)
+    value = sub(FORTI_ENC, _replace_forti_enc, value)
     value = sub(SHADOW_HASH, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CISCO_ENABLE_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CISCO_USER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
-    value = sub(SNMP_CLI_SECRET, _replace_credential, value)
-    value = sub(SNMP_STATUS_SECRET, _replace_credential, value)
+    value = sub(SNMP_CLI_SECRET, _replace_snmp_cli, value)
+    # A status label can be followed by a pasted SNMP command. Keep its explicit value in the floor.
     value = sub(COMMUNITY_VALUE_SECRET, _replace_credential, value)
+    value = sub(SNMP_STATUS_SECRET, _replace_credential, value)
     value = sub(CISCO_TYPE7_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(PRESHARED_SECRET, _replace_preshared, value)
     value = sub(RUCKUS_PASSPHRASE, lambda match: match.group(1) + "<REDACTED>", value)
@@ -1659,9 +1543,9 @@ def _redact_credentials(value: str, normalized: tuple[str, ...], cut_bytes: int 
     plain = str.__str__(value)
     current = _redact_current(plain, normalized)
     if not _ACCOUNT_HINT.search(plain) or current == _redact_1_0_8(plain, normalized):
-        # The same text as the 1.0.8 Helper rules give (without an account rule they are the
-        # same rules): the later layers see the 1.0.8 input, and the proxy keeps its own
-        # floor of the 1.0.8 proxy and the product (proxy_sanitize._sanitize_text).
+        # The same text as the 1.0.8 rule order gives, or no account text: without an account rule the current
+        # rules differ from that order only by the secret-class rules of 1.0.18, which replace values only; the proxy
+        # keeps its own floor of the 1.0.8 proxy and the product (proxy_sanitize._sanitize_text).
         return current
     helper = _redact_1_0_8(_origin(plain), normalized)
     base = _unclaimed(plain, helper)
@@ -1692,25 +1576,30 @@ def _redact_credentials(value: str, normalized: tuple[str, ...], cut_bytes: int 
 
 
 def _redact_current(value: str, normalized: tuple[str, ...]) -> str:
-    for secret in normalized:
-        value = replace(value, secret, "<REDACTED>")
+    value = _replace_known(value, normalized)
     value = sub(PRIVATE_PEM, "<PRIVATE-KEY-REDACTED>", value)
     # Quoted values go first, so that an ENC or bearer token cannot consume their closing quote.
+    value = sub(PASSPHRASE_ASSIGNMENT, _quoted_only(_replace_value), value)
     value = sub(SNMP_CLI_SECRET, _quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
     value = sub(PRESHARED_SECRET, _quoted_only(_replace_preshared), value)
     value = sub(CLI_OPTION_SECRET, _quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
     # Before ENC/bearer/type-7 rules, which could split a quoted or escaped value.
     value = sub(CISCO_MANAGEMENT_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = _account_credentials(value)
+    value = _http_credentials(value)
+    value = _linux_credentials(value)
+    value = _mask_log_values(value, SNMP_BAD_COMMUNITY)
     value = _assigned(ASSIGNED_QUOTED_SECRET, _replace_quoted, value)
-    value = sub(FORTI_ENC, "ENC <REDACTED>", value)
+    value = sub(FORTI_ENC, _replace_forti_enc, value)
     value = sub(SHADOW_HASH, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CISCO_ENABLE_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
-    value = sub(SNMP_CLI_SECRET, _replace_credential, value)
-    value = sub(SNMP_STATUS_SECRET, _replace_credential, value)
+    value = sub(SNMP_CLI_SECRET, _replace_snmp_cli, value)
+    # Before the status rule, which could take the `snmp-server` of an SNMP command as its value.
     value = sub(COMMUNITY_VALUE_SECRET, _replace_credential, value)
-    value = sub(CISCO_TYPE7_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
+    value = sub(SNMP_STATUS_SECRET, _replace_credential, value)
     value = sub(PRESHARED_SECRET, _replace_preshared, value)
+    value = sub(CISCO_TYPE7_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
+    value = sub(PASSPHRASE_ASSIGNMENT, _replace_value, value)
     value = sub(RUCKUS_PASSPHRASE, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CLI_OPTION_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(BEARER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
@@ -1730,7 +1619,7 @@ def redact(text: object, secrets: Iterable[str] = (), limit: int | None = None,
     normalized = tuple(sorted({str(item) for item in secrets if len(str(item).encode("utf-8")) >= 3}, key=len, reverse=True))
     value = str(text)
     from .proxy_sanitize import _contains_snmp
-    if C0_CONTROL.search(value) or _contains_snmp(value):
+    if C0_CONTROL.search(value) or _contains_snmp(value) or _known_in_document(value, normalized):
         # The complete chain; see redact_response for its complete passes.
         value = redact_response(value, normalized)
     else:
@@ -1764,7 +1653,8 @@ def _tracked_product():
 
 
 def _proxy_1_0_8(value, secrets):
-    """The released 1.0.8 proxy rules: the current proxy without CISCO_TYPED_SECRET.
+    """The released 1.0.8 proxy rules: the current proxy without CISCO_TYPED_SECRET (since 1.0.18 with the
+    secret-class community, ENC, shadow and label rules shared with the current proxy).
 
     Since 1.0.8 (61e7de3) the proxy changed only by that rule (verification) and by the
     span operations, which give the same results. The 1.0.8 floor chain uses this, so a
@@ -1854,7 +1744,7 @@ def _snmp_response(value, secrets, *, helper=False, credentials=None, proxy=None
     # Context is captured before legacy rules can consume quotes or block headers.
     # Track only actual credential ranges through their unchanged legacy chain.
     from .proxy_sanitize import _contains_snmp
-    original = _mark_tracked(value) if _contains_snmp(value) else value
+    original = _mark_tracked(value) if _contains_snmp(value, document=True) else value
     if not helper:
         from .proxy_sanitize import _sanitize_object
         cleaned = _sanitize_object(original, secrets)
@@ -1907,20 +1797,20 @@ def _same_coverage(first, second) -> bool:
 
 
 def redact_response(text: str, secrets: Iterable[str] = ()) -> str:
-    """Capture original SNMP ranges and preserve the complete legacy secrecy floor.
+    """Capture original SNMP ranges and preserve the secret-class floor of the 1.0.8 rule order.
 
     Preserve the raw-input floor before cleaning terminal controls; repeat the
     complete chain on the cleaned text so controls cannot disguise a label.
 
-    The chain runs with the current credential and proxy rules. Where the released
-    1.0.8 rules give the same text and ranges at every Helper step and every proxy step
+    The chain runs with the current credential and proxy rules. Where the 1.0.8 rule
+    order gives the same text and ranges at every Helper step and every proxy step
     (verification: the proxy has a new rule too), the complete 1.0.8 chain reaches the
     same result. Otherwise the characters the complete 1.0.8 chain
     hides are found by original offset and masked after the last layer of the
-    current chain, which itself runs unchanged (verification). In a JSON document
-    whose 1.0.8 result keeps its shape, the floor keeps only string contents
-    (``_json_value_floor``, verification); a floor the chain cannot carry through JSON
-    decoding still withholds the output.
+    current chain, which itself runs unchanged (verification). Since 1.0.18 both chains
+    share the secret-class expressions, so the floor holds secret-class values only.
+    In a JSON document the floor keeps only string contents (``_json_value_floor``):
+    the document is not withheld for a floor on its structure (1.0.18).
     """
     secrets = tuple(secrets)
     state = {}
@@ -1931,8 +1821,8 @@ def redact_response(text: str, secrets: Iterable[str] = ()) -> str:
     # floor. Until verification, (1) always ran to its end and, with a partial floor,
     # its text served only to be compared with the text of (3). (3) runs the same
     # functions on the same text: the span operations give the text of the plain
-    # operations and a floor range never changes text (a floor that cannot follow
-    # a JSON token raises _UnrepresentableFloor, and the output is withheld). So
+    # operations and a floor range never changes text (since 1.0.18 a floor part that
+    # cannot follow a JSON string token is dropped by ``loads``). So
     # (1) now stops at the first difference when the floor is partial; the
     # differential test in test_response_json_account_floor.py compares both
     # algorithms. Without a floor or with a floor over the whole input, (1) is the
@@ -1990,10 +1880,7 @@ def _floor_response(text, secrets, floor, released):
     """The current chain carrying the 1.0.8 floor, masked after its last layer."""
     plain = str.__str__(text)
     floor = _json_value_floor(plain, floor, released)
-    try:
-        tracked = _response_chain(Marked(plain, [(start, end, _FLOOR) for start, end in floor]), secrets, _redact_current)
-    except _UnrepresentableFloor:
-        raise ValueError('redaction could not be verified; output withheld') from None
+    tracked = _response_chain(Marked(plain, [(start, end, _FLOOR) for start, end in floor]), secrets, _redact_current)
     return _settle_floor_result(_mask_floor(tracked), secrets)
 
 
@@ -2039,21 +1926,21 @@ def _json_value_floor(text: str, floor: list, released) -> list:
     characters outside string-token contents (including the token quotes) leave
     the floor; every character of a key or a string value that 1.0.8 hid stays
     in it. Otherwise (a legacy rule consumed a quote, a separator or a sibling
-    value, or changed a number or a literal) the floor is returned unchanged and
-    the output is withheld as before.
+    value, or changed a number or a literal) the floor keeps only the contents of
+    the string tokens of the original document (1.0.18): the document is not withheld,
+    only the values the floor touches are masked.
 
     A string that holds a JSON document, which the proxy decodes and may
     re-serialize as well, is reduced the same way when the 1.0.8 result holds a
     document of the same shape at the same place (verification): only the contents
     of its own string tokens keep their floor, at any depth. Otherwise that string
-    keeps its floor on all of its contents, as before, and a range on the nested
-    document's punctuation still withholds the output.
+    keeps its floor on all of its contents; a range on the nested document's
+    punctuation is dropped by ``loads`` when the proxy decodes it.
     """
-    if text.lstrip()[:1] not in ("{", "[") or released is None:
+    if text.lstrip()[:1] not in ("{", "["):
         return floor
     tokens = [(match.start(), match.end()) for match in _spans._JSON_STRING.finditer(text)]
-    # Only a floor between string tokens, or on a string that holds a JSON document,
-    # makes the current chain withhold the output.
+    # Only a floor between string tokens, or on a string that holds a JSON document, needs a reduction.
     if (not any(True for start, end in floor for _ in _outside(text, start, end, tokens))
             and not any(_json_container(json.loads(text[a:b])) is not None
                         for a, b in (tokens[index] for index in _touched(tokens, floor)))):
@@ -2061,12 +1948,23 @@ def _json_value_floor(text: str, floor: list, released) -> list:
     from .proxy_sanitize import _unique_pairs
     try:
         original = json.loads(text, object_pairs_hook=_unique_pairs)
-        result = json.loads(str.__str__(released), object_pairs_hook=_unique_pairs)
-        if not isinstance(original, (dict, list)) or not _same_shape(original, result):
-            return floor
-        contents = _content_ranges(text, original, result)
     except (ValueError, RecursionError):
         return floor
+    if not isinstance(original, (dict, list)):
+        return floor
+    contents = None
+    if released is not None:
+        try:
+            result = json.loads(str.__str__(released), object_pairs_hook=_unique_pairs)
+            if _same_shape(original, result):
+                contents = _content_ranges(text, original, result)
+        except (ValueError, RecursionError):
+            pass
+    if contents is None:
+        # The released chain changed the shape (a legacy rule consumed a quote, a separator, a sibling value, a
+        # number or a literal): only the contents of the string tokens it touched keep the floor. The document
+        # structure is no secret value (secret classes), so the document is not withheld for it (1.0.18).
+        contents = [(start + 1, end - 1) for start, end in tokens]
     reduced = []
     for start, end in floor:
         # Index iteration, no copy of the remaining list per floor range (verification).
@@ -2151,98 +2049,56 @@ def digest_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
-# EOS can show the v1/v2c community as a notification destination's "user".
-# Preserve only the documented status grammar before logging, hashing or paging.
-_EOS_HOST = r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,252}"
-_EOS_VRF = r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}"
-_EOS_READ_REFUSAL = re.compile(
-    r"(?:%(?: Invalid input(?: \(privileged mode required\))?| (?:Incomplete command|"
-    r"Ambiguous command|Authorization denied|Authorization failed|Permission denied))"
-    r"(?: at line [0-9]+)?|" + EOS_UNAVAILABLE_LINE + r")", re.I,
+# Platform parts of this module, each in its own file. They import the shared
+# primitives above, so they are bound here as modules (an import in either order works); the chain above
+# reads their rules as attributes when it runs. Every moved name stays importable from this module.
+from . import (  # noqa: E402
+    sanitize_cisco as _cisco, sanitize_cisco_mgmt as _cisco_mgmt, sanitize_eos as _eos,
+    sanitize_exos as _exos, sanitize_forti as _forti, sanitize_ruckus as _ruckus,
 )
-_EOS_BACKEND_COUNTER = (
-    r"(?:Connection (?:opens|closes|disconnects|failures|timeouts)|"
-    r"Messages (?:sent|received)|Requests (?:accepted|rejected|timeout|retransmitted)|"
-    r"Bad responses|Receive (?:errors|timeouts)|Send (?:timeouts|failures)|"
-    r"(?:Access|Accounting)-(?:Requests|Accepts|Rejects|Challenges|Responses)|"
-    r"Retransmissions|Timeouts|Malformed responses|Bad authenticators|"
-    r"Pending requests|Unknown types|Packets dropped)[ \t]*:[ \t]+[0-9]+"
-)
-_EOS_MANAGEMENT_STATUS = {
-    "radius": (
-        rf"RADIUS server[ \t]*:[ \t]+{_EOS_HOST}(?:/[0-9]+)?|"
-        rf"server[0-9]+:[ \t]+{_EOS_HOST}|"
-        rf"No (?:RADIUS )?servers (?:configured|defined)\.?|{_EOS_BACKEND_COUNTER}|"
-        r"Last time counters were cleared: (?:never|[0-9]+(?: days?,)? [0-9:]+ ago|[0-9:]+ ago)"
+
+_MOVED_PARTS = {
+    _cisco: (
+        '_IOS_COMMAND_START', '_LOG_CISCO_KEY_TYPE', '_LOG_CISCO_KEY_WRAP', '_LOG_CISCO_KEY_WRAP_MAC',
+        '_LOG_CISCO_SNMP_USER', '_LOG_CISCO_SNMP_USER_START', '_LOG_CISCO_TRAILING_KEY', '_LOG_COMMAND_CREDENTIAL',
+        '_LOG_COMMAND_TRAILING_CREDENTIAL', '_LOG_NXOS_AUDIT', '_LOG_NXOS_CREDENTIAL'
     ),
-    "radius_status": (
-        r"Probe method: (?:Disabled|Status-Server packet|Access-Request packet)|"
-        r"RADIUS Server[ \t]+Messages Sent[ \t]+Messages Accepted[ \t]+Messages Dropped[ \t]+Status|"
-        r"[- \t]+|"
-        rf"{_EOS_HOST}[ \t]+[0-9]+[ \t]+[0-9]+[ \t]+[0-9]+[ \t]+(?:alive|not alive)"
+    _cisco_mgmt: (
+        'NXOS_SNMP_COMMUNITY_NOTE', '_IOS_MGMT_ADDR', '_IOS_MGMT_DNS', '_IOS_MGMT_HEX_ID',
+        '_IOS_MGMT_NAME', '_IOS_MGMT_PAGER', '_IOS_MGMT_PATTERNS', '_IOS_MGMT_REFUSAL', '_IOS_MGMT_REMOTE_HEADER',
+        '_IOS_MGMT_REMOTE_ROW', '_IOS_MGMT_REQUIRED', '_IOS_MGMT_ROWS', '_IOS_MGMT_TIME', '_IOS_RADIUS_COUNTER',
+        '_NXOS_SNMP_BLOCK_START', '_NXOS_SNMP_KNOWN_HEADER', '_NXOS_SNMP_LABELLED',
+        '_NXOS_SNMP_NAME', '_NXOS_SNMP_ROLE_NOTICE', '_NXOS_SNMP_SECTION_HEADING', '_NXOS_SNMP_SECTION_RULE',
+        '_NXOS_SNMP_STATUS_LINE', '_NXOS_SNMP_VALUE_LINE', '_NX_G95_AAA_COUNTER', '_NX_G95_AAA_GROUP',
+        '_NX_G95_AAA_STATS', '_NX_G95_DATE', '_NX_G95_DNS_HEADER', '_NX_G95_DNS_VRF_HEADER',
+        '_NX_G95_DNS_VRF_SERVER', '_NX_G95_HOST_ROW', '_NX_G95_IPS', '_NX_G95_LINE', '_NX_G95_LINES',
+        '_NX_G95_NAME', '_NX_G95_PAGER', '_NX_G95_REQUIRED', '_NX_G95_SESSION_COUNT', '_NX_G95_SESSION_HEADER',
+        '_NX_G95_SESSION_ROW', '_NX_G95_SNMP_COUNTER', '_NX_G95_SYNTAX',
+        '_NX_G95_USERS_HEADER', '_NX_G95_USER_DATE', '_nxos_community_block_known',
+        '_nxos_community_block_labelled', '_nxos_dns_addresses', 'nxos_management_output', 'redact_ios_management',
+        'redact_nxos_snmp_communities', 'redact_short_nxos_community_values'
     ),
-    "tacacs": (
-        rf"TACACS\+? server[ \t]*:[ \t]+{_EOS_HOST}(?:/[0-9]+)?|"
-        rf"No (?:TACACS\+? )?servers (?:configured|defined)\.?|{_EOS_BACKEND_COUNTER}|"
-        r"Last time counters were cleared: (?:never|[0-9]+(?: days?,)? [0-9:]+ ago|[0-9:]+ ago)"
+    _eos: ('eos_management_status',),
+    _exos: (
+        'EXOS_LOG_EMPTY', 'EXOS_LOG_ENTRY', 'EXOS_LOG_TOTAL', '_LOG_EXOS_COMMAND', '_LOG_EXOS_CONTINUATIONS',
+        '_LOG_EXOS_CONTINUATION_VALUE', '_LOG_EXOS_CREDENTIAL', '_LOG_EXOS_PRIVACY_ALGORITHM',
+        '_LOG_EXOS_SNMP_USER', '_LOG_EXOS_SNMP_USER_START', 'redact_exos_log_commands'
     ),
-    "snmp_status": (
-        rf"SNMP agent enabled in VRFs: {_EOS_VRF}(?:[ \t,]+{_EOS_VRF})*|"
-        r"SNMP agent (?:enabled|disabled)(?:: Either no communities and no users are configured, or no VRFs are configured\.)?|"
-        r"SNMP logging: (?:enabled|disabled)|"
-        r"[0-9]+ (?:SNMP packets (?:input|output)|Bad SNMP version errors|Unknown community name|"
-        r"Illegal operation for community name supplied|Encoding errors|Number of (?:requested|altered) variables|"
-        r"(?:Get-request|Get-next|Set-request|Response|Trap) PDUs|"
-        r"(?:Too big|No such name|Bad value|General) errors)"
+    _forti: (
+        'FORTIOS_IPSEC_KEY_QUERIES', '_FORTIOS_LABELED_KEY', '_FORTIOS_SA_ALG_KEY', '_FORTIOS_SA_KEY',
+        '_FORTIOS_SK_KEY', '_LOG_ADC_HTTP_FIELD', '_LOG_ADC_HTTP_HEADER', '_LOG_FORTINET_QUOTED_SET',
+        '_LOG_FORTINET_SET', '_LOG_FORTINET_SET_FIELDS', '_LONG_HEX', 'redact_fortios_ipsec_keys'
     ),
-    "snmp_targets": (
-        rf"Notification host: {_EOS_HOST}[ \t]+udp-port: [0-9]{{1,5}}[ \t]+"
-        r"type: (?:trap|inform)[ \t]+refresh: (?:True|False)|"
-        r"No (?:SNMP )?(?:notification )?hosts (?:configured|defined)\.?"
-    ),
-    # DHCP option payloads and TFTP URLs may contain credentials.
-    "dhcp_server": (
-        r"IPv[46] DHCP server is (?:active|inactive)|"
-        r"Client ID echo: (?:enabled|disabled)|"
-        r"Lease duration: [0-9]+ days? [0-9]+ hours? [0-9]+ minutes?|Active leases: [0-9]+|"
-        r"IPv[46] DHCP interface status:|Interface[ \t]+Status|[- \t]+|"
-        rf"{_EOS_VRF}[ \t]+(?:Active|Inactive)(?: \((?:Could not determine VRF|"
-        r"Not in default VRF|Kernel interface not created yet|Not up|No IP address|"
-        r"No Link Local address|DHCP relay is configured for this interface|DHCP relay is always on)\))?|"
-        r"Subnet: [0-9a-f:.]+/[0-9]{1,3}(?: \(Subnet is disabled\))?|"
-        rf"Subnet name:(?:[ \t]+{_EOS_VRF})?|"
-        r"(?:Range|Overlapping range): [0-9a-f:.]+ to [0-9a-f:.]+|"
-        r"(?:IPv[46] address|Duplicate IPv[46] address reservation): [0-9a-f:.]+|"
-        r"MAC address: [0-9a-f.:-]+|Reservations:|Disabled reason\(s\):|"
-        r"Overlapping subnets: [0-9a-f:.]+/[0-9]{1,3}(?:[, \t]+[0-9a-f:.]+/[0-9]{1,3})*"
-    ),
-    # AAA-returned attributes can contain arbitrary provider data. Keep the local
-    # authentication diagnosis and VLAN fields without passing those attributes through.
-    "dot1x_clients": (
-        rf"Interface(?: host details)?: {_EOS_VRF}|Operational:|"
-        r"Supplicant MAC: [0-9a-f.:-]+|Supplicant IP: [0-9a-f:.]+(?: sourceLldp)?|"
-        r"(?:Authentication method|Supplicant state|Fallback Applied): [A-Za-z0-9_-]+|"
-        r"VLAN ID: [0-9]{1,4}(?: \((?:static|dynamic)\))?|"
-        rf"VLAN Name: {_EOS_VRF}"
-    ),
-    "logging_status": (
-        r"Syslog logging: (?:enabled|disabled)|"
-        r"(?:Buffer|Console|Monitor|Persistent|Trap) logging: (?:disabled|level "
-        r"(?:emergencies|alerts|critical|errors|warnings|notifications|informational|debugging))|"
-        rf"Logging to (?:'{_EOS_HOST}'|{_EOS_HOST}) port [0-9]{{1,5}} in VRF {_EOS_VRF} via (?:udp|tcp|tls)"
+    _ruckus: (
+        'RUCKUS_CONFIG_SECTIONS', 'RUCKUS_CONFIG_WITHHELD', 'RUCKUS_SECRET_LINE', '_RUCKUS_C1_CONTROL',
+        '_RUCKUS_SECRET_STATE', 'redact_ruckus_secrets', 'ruckus_config_allowlist'
     ),
 }
-_EOS_MANAGEMENT_STATUS = {query: re.compile(pattern, re.I) for query, pattern in _EOS_MANAGEMENT_STATUS.items()}
+_MOVED = {name: module for module, names in _MOVED_PARTS.items() for name in names}
 
 
-def eos_management_status(query: str, output: str) -> str:
-    """Project status-only EOS reads onto fixed fields; unknown lines stay private."""
-    pattern = _EOS_MANAGEMENT_STATUS.get(query)
-    if pattern is None or not output.strip():
-        return output
-    kept = []
-    for line in output.splitlines():
-        line = line.strip()
-        if len(line) <= 512 and (pattern.fullmatch(line) or _EOS_READ_REFUSAL.fullmatch(line)):
-            kept.append(line)
-    return "\n".join(kept) + ("\n" if kept else "")
+def __getattr__(name):
+    module = _MOVED.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(module, name)

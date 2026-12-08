@@ -30,6 +30,7 @@ from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper.sanitize import redact, redact_response
+from support.secret_floor import secret_floor
 
 HERE = pathlib.Path(__file__).parent
 V1_FIXTURES = pathlib.Path(__file__).resolve().parents[3] / "tests/v1/fixtures"
@@ -217,7 +218,7 @@ def test_helper_value_and_continuation_are_hidden(name, gap):
             # The proxy alone has no account rules (as in 1.0.6): only its typed rule hides a value.
             assert CORE not in output, (name, gap, path, output[:200])
     cjk = text.replace(CORE, "一丁丂").replace(CANARY, "丄丅丆")
-    assert not FLOOR._hidden(cjk, _old_helper_chain(cjk)) - FLOOR._hidden(cjk, _helper_chain(cjk)), (name, gap)
+    assert not secret_floor(cjk, FLOOR._hidden(cjk, _old_helper_chain(cjk))) - FLOOR._hidden(cjk, _helper_chain(cjk)), (name, gap)
 
 
 def test_helper_exact_results():
@@ -235,7 +236,7 @@ def test_helper_exact_results():
     # Review fuzz: the proxy rule took the rest of the line in the 1.0.8 chain.
     text = "username admin secret sha512 一丁丂token=丄丅丆" + " " * 5000 + "丏丐丑"
     assert redact(text).startswith("username admin secret <REDACTED>")
-    assert not FLOOR._hidden(text, _old_helper_chain(text)) - FLOOR._hidden(text, _helper_chain(text))
+    assert not secret_floor(text, FLOOR._hidden(text, _old_helper_chain(text))) - FLOOR._hidden(text, _helper_chain(text))
     assert "丏" not in _old_helper_chain(text) and "丏" not in _helper_chain(text)
     # FortiOS `ENC` + `psk VALUE` (full helper run of r5): the value stays hidden.
     text = "tacacs-server key ENC psk 一丁丂\nend"
@@ -341,9 +342,9 @@ def test_fuzz_every_path_keeps_the_1_0_6_and_1_0_8_floors():
     for _, _, text in FUZZ:
         for document in (text, {"output": text}):
             old, new = _old_proxy_worker(document), _proxy_worker(document)
-            assert not FLOOR._hidden(text, old) - FLOOR._hidden(text, new), (text[:120], new[-200:])
+            assert not secret_floor(text, FLOOR._hidden(text, old)) - FLOOR._hidden(text, new), (text[:120], new[-200:])
         old, new = _old_helper_chain(text), _helper_chain(text)
-        assert not FLOOR._hidden(text, old) - FLOOR._hidden(text, new), (text[:120], new[-200:])
+        assert not secret_floor(text, FLOOR._hidden(text, old)) - FLOOR._hidden(text, new), (text[:120], new[-200:])
 
 
 def test_fuzz_value_is_hidden():

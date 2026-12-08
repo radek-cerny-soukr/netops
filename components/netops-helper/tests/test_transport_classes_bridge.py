@@ -18,6 +18,7 @@ from unittest.mock import patch
 from conftest import HOST_KEY_BLOB
 from netops import worker
 from netops.files import write_private
+from netops_core import fabric_engine_ssh, ruckus_zoneflex_ssh
 from netops_core.audit import Recorder
 from netops_core.hostkey import fingerprint_of
 from netops_helper import audit as helper_audit, engine, proxy, server
@@ -108,6 +109,33 @@ class TransportClassesThroughTheBridge(unittest.IsolatedAsyncioTestCase):
     def summaries(self, event):
         lines = self.audit.read_text().splitlines() if self.audit.exists() else []
         return [entry for entry in map(json.loads, lines) if entry["event"] == event and entry["status"] == "failed"]
+
+    async def test_pinned_ssh_reads_refuse_unenrolled_dns_addresses_before_connecting(self):
+        for platform, query, transport in (("fabric_engine", "version", fabric_engine_ssh),
+                                           ("ruckus_zoneflex", "system_info", ruckus_zoneflex_ssh)):
+            with self.subTest(platform=platform):
+                inventory = self.state / "helper" / "inventory.json"
+                listing = json.loads(inventory.read_text())
+                device = listing["devices"][0]
+                device.update(platform=platform, address="fixture.example.invalid")
+                section = device["helper"]
+                section.update(ssh_platform=platform, enabled_queries=[query], read_inventory={})
+                section["egress"].update(allow_dns=True)
+                inventory.write_text(json.dumps(listing))
+
+                with patch.object(engine.socket, "getaddrinfo", return_value=[
+                    (engine.socket.AF_INET, engine.socket.SOCK_STREAM, 6, "", ("192.0.2.41", 0)),
+                ]) as resolve, patch.object(transport, "open_session") as connect:
+                    result = await self.bridge.call(server.mcp, "ssh_read", {
+                        "target": "adc-a", "platform": platform, "query": query,
+                    })
+
+                resolve.assert_called_once()
+                connect.assert_not_called()
+                self.assertTrue(result["isError"], result)
+                error = json.loads(result["content"][0]["text"])
+                self.assertEqual(error.get("data", {}).get("reason"), "egress_scope", error)
+                self.assertIn("egress scope", error["message"])
 
     async def test_every_fortiadc_tool_names_the_transport_class(self):
         for code in SCENARIOS:

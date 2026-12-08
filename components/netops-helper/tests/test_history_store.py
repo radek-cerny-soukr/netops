@@ -624,3 +624,37 @@ def test_unreadable_backups_that_block_retention_are_named(fortios_spec, env, di
     disk.size["free"] = store.FREE_MINIMUM_BYTES
     refused = _read(env)["structuredContent"]
     assert refused["history_retained"] is False and refused["history_reason"] == "history_capacity"
+
+
+def test_a_search_only_system_directory_above_the_helper_state_is_passed(tmp_path, monkeypatch):
+    """The Compose state top directory /var/lib/netops is 0711 (root): the Helper may search it, not read it.
+
+    config_backup and history_capture open the configuration and history trees component by component from /;
+    a directory above the private tree that is search-only is passed by a path descriptor (1.0.18)."""
+    state = tmp_path / "state"
+    helper = state / "helper"
+    helper.mkdir(parents=True)
+    helper.chmod(0o700)
+    monkeypatch.setenv("NETOPS_HELPER_AUDIT_PATH", str(helper / "operations.jsonl"))
+    monkeypatch.delenv("NETOPS_CONFIG_HISTORY_DIR", raising=False)
+    root = store.configuration_root()
+    assert root == helper / "config-history"
+    state.chmod(0o311)
+    try:
+        if os.geteuid() != 0:
+            with pytest.raises(PermissionError):
+                os.listdir(state)
+        with store.open_directory(root / "target", root=root, create=True) as descriptor:
+            assert stat.S_IMODE(os.fstat(descriptor).st_mode) == 0o700
+            os.close(os.open("probe", os.O_CREAT | os.O_WRONLY | os.O_CLOEXEC, 0o600, dir_fd=descriptor))
+        assert stat.S_IMODE(root.stat().st_mode) == stat.S_IMODE((root / "target").stat().st_mode) == 0o700
+        # The private tree is never passed without read permission.
+        (root / "target").chmod(0o300)
+        if os.geteuid() != 0:
+            with pytest.raises((PermissionError, store.StoreError)):
+                with store.open_directory(root / "target", root=root):
+                    pass
+    finally:
+        state.chmod(0o700)
+        if (root / "target").exists():
+            (root / "target").chmod(0o700)

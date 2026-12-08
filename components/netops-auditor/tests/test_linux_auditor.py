@@ -6,6 +6,7 @@ transport that answers each fixed command with its fixture output, exit status a
 """
 import asyncio
 import hashlib
+import io
 import json
 import os
 import re
@@ -19,8 +20,10 @@ from subprocess import CompletedProcess, TimeoutExpired
 
 import pytest
 
+from netops_core.secret_classes import BY_ID
 from netops_auditor import cli, collect, engine, l1_linux, platforms
 from netops_auditor.management import PolicyError, validate_intent
+from netops import auditor_inputs
 from support import linux_fixtures as fx
 from test_channel_events_on_failure import (
     Credential, DEVICE, HOST, KEY_BLOB, KEY_PIN, TENANT, write_inventory, write_vault,
@@ -282,7 +285,9 @@ def test_refused_optional_read_leaves_only_its_rules_not_evaluated(tmp_path, mon
     assert _invoke(tmp_path, LinuxHost(items), monkeypatch) == cli.EXIT_INCOMPLETE
     report = json.loads(capsys.readouterr().out)
     gaps = {rule: item["reason"] for rule, item in report["rule_status"].items() if item["status"] != engine.EVALUATED}
-    assert gaps == {RULES["aaa.empty-password"].id: "access-denied: passwd-status"}
+    # Besides the rules without intent (policy-not-configured), only the refused read's rule.
+    assert gaps == {RULES["aaa.empty-password"].id: "access-denied: passwd-status",
+                    **{RULES[rule].id: reason for rule, reason in NOT_REQUESTED.items()}}
 
 
 def test_timeout_leaves_an_incomplete_snapshot_marker(tmp_path, monkeypatch, capsys):
@@ -388,7 +393,7 @@ def _canary_sources():
                                          'db="log" uid="writer" pwd="%s7")\n'
                                          '/etc/rsyslog.d/60-remote.conf:*.* :ommysql:192.0.2.8,log,writer,%s8'
                                          % (CANARY, CANARY)))
-    items = _changed(items, "apt-config", ('APT::Periodic::Update', 'Acquire::http::Proxy "http://user:%s9@'
+    items = _changed(items, "apt-config", ('APT::Periodic::Update', 'Acquire::http::Proxy "http://audit:pa?ss#1%s9@'
                                            'proxy.example.org:3128";\nAPT::Periodic::Update' % CANARY))
     return items
 
@@ -406,6 +411,7 @@ def test_redaction_keeps_secrets_out_of_snapshot_store_report_and_mcp(tmp_path, 
     assert "netops-audit:NETOPS_REDACTED:1001" in snapshot.text
     assert "auth,authpriv.* /var/log/auth.log" in snapshot.text
     assert 'APT::Periodic::Unattended-Upgrade "1";' in snapshot.text
+    assert 'Acquire::http::Proxy "http://NETOPS_REDACTED@proxy.example.org:3128";' in snapshot.text
     assert CANARY not in json.dumps({name: item.text for name, item in l1_linux.parse(fx.snapshot_text(items)).sources.items()})
 
     assert _invoke(tmp_path, host, monkeypatch) == cli.EXIT_OK
@@ -440,6 +446,80 @@ def test_redaction_keeps_secrets_out_of_snapshot_store_report_and_mcp(tmp_path, 
     answer = asyncio.run(requests())
     assert CANARY not in answer
     assert RULES["snmp.v1v2c-community"].id in answer
+
+
+@pytest.mark.parametrize("form", [syntax.form for class_id in ("snmp-community", "snmp-v3-key")
+                                 for syntax in BY_ID[class_id].syntax if syntax.platform == PLATFORM])
+def test_snmp_secret_classes_stay_out_of_auditor_evidence(form, tmp_path, monkeypatch, capsys):
+    items = _canary_sources()
+    value = "LinuxEvidenceCanary9Q"
+    marker = l1_linux.REDACTED
+    items["snmpd"]["text"] = "rocommunity FixtureCommunity default\n" + form.replace("{secret}", value) + "\n"
+    host = LinuxHost(items)
+    snapshot, _ = host.collect()
+    assert form.replace("{secret}", marker) in snapshot.text and value not in snapshot.text
+
+    assert _invoke(tmp_path, host, monkeypatch) == cli.EXIT_OK
+    report = json.loads(capsys.readouterr().out)
+    finding, = (item for item in report["findings"] if item["rule_id"] == RULES["snmp.v1v2c-community"].id)
+    assert finding["evidence"] == {"count": 1 if form.startswith("createUser") else 2}
+    assert value not in json.dumps(report)
+    assert value.encode() not in (tmp_path / "audit.sqlite").read_bytes()
+    wal = tmp_path / "audit.sqlite-wal"
+    if wal.exists():
+        assert value.encode() not in wal.read_bytes()
+
+
+def _import(tmp_path, monkeypatch, data, name, platform=("--platform", PLATFORM)):
+    uid = os.geteuid()
+    monkeypatch.setitem(auditor_inputs.UIDS, "auditor", uid)
+    monkeypatch.setattr(auditor_inputs.os, "getegid", lambda: uid)
+    tmp_path.chmod(0o700)
+    return auditor_inputs.main(tmp_path, ["import-snapshot", "--name", name, *platform], io.BytesIO(data))
+
+
+def test_import_stores_the_bytes_the_collector_stores_and_run_fingerprints_them(tmp_path, monkeypatch, capsys):
+    items = _canary_sources()
+    items = _changed(items, "group", ("sudo:x:27:", "sudo:$6$%sk$hash:27:" % CANARY))
+    collected = LinuxHost(items).collect()[0]
+    stored = collected.text.encode()
+    assert CANARY not in collected.text and "sudo:NETOPS_REDACTED:27:operator1" in collected.text
+    raw = fx.snapshot_text(items)
+    assert CANARY in raw
+    # The same sources in another order, with CRLF line ends and without the last newline.
+    shuffled = fx.snapshot_text(dict(reversed(items.items()))).replace("\n", "\n\n", 1).replace("\n", "\r\n")
+    for number, (data, platform) in enumerate([(raw, ("--platform", PLATFORM)), (raw, ()),
+                                               (shuffled.rstrip("\r\n"), ("--platform", PLATFORM))]):
+        assert _import(tmp_path, monkeypatch, data.encode(), "host%d" % number, platform) == 0
+        imported = (tmp_path / "inputs" / ("host%d.conf" % number)).read_bytes()
+        assert imported == stored, number
+    assert l1_linux.canonical(collected.text) == collected.text
+    capsys.readouterr()
+
+    path = tmp_path / "inputs/host0.conf"
+    assert cli.main(["run", "--platform", PLATFORM, "--tenant", TENANT, "--device", DEVICE, "--config", str(path),
+                     "--json"]) == cli.EXIT_OK
+    output = capsys.readouterr()
+    assert CANARY not in output.out + output.err
+    report = json.loads(output.out)
+    assert report["snapshot_sha256"] == hashlib.sha256(stored).hexdigest() == collected.sha256
+    assert report["snapshot_sha256"] != hashlib.sha256(raw.encode()).hexdigest()
+    assert RULES["snmp.v1v2c-community"].id in {item["rule_id"] for item in report["findings"]}
+
+
+@pytest.mark.parametrize("platform", [("--platform", PLATFORM), ()])
+def test_invalid_linux_import_is_refused_without_storing(tmp_path, monkeypatch, capsys, platform):
+    items = _canary_sources()
+    items["sshd"] = {"rc": 1, "stderr": "denied", "text": ""}
+    invalid = [fx.snapshot_text(items), fx.snapshot_text(_canary_sources()) + "### netops-linux unknown rc=0 stderr=none\n"]
+    if platform:
+        invalid.append("config system global\n set hostname %s\nend\n" % CANARY)
+    for number, text in enumerate(invalid):
+        assert _import(tmp_path, monkeypatch, text.encode(), "bad%d" % number, platform) == 2
+        output = capsys.readouterr()
+        assert "Invalid Linux audit snapshot" in output.err
+        assert CANARY not in output.out + output.err
+    assert sorted(path.name for path in (tmp_path / "inputs").iterdir()) == []
 
 
 # --- packet filter and sudoers details -----------------------------------------------------------
@@ -525,13 +605,16 @@ SSH_DEFAULTS = {"mgmt.ssh-max-auth-tries": ["maxauthtries"], "mgmt.ssh-root-logi
 STALE_LISTS = {"services.security-updates": "unproven: package lists older than 7 days"}
 # The live captures predate the rp-filter source; on the Debian capture `all` is 0, so the rule needs it.
 NO_RP_FILTER = {"l3.rp-filter": engine.section_missing("rp-filter")}
+# Without intent these rules read nothing: not evaluated (policy-not-configured), never a pass.
+NOT_REQUESTED = {rule: "policy-not-configured" for rule in ("mgmt.ssh-listen-scope", "aaa.baseline-drift",
+                                                            "time.unexpected-server", "services.unexpected-listener")}
 # Per capture: intent, findings (rule -> object keys) and not-evaluated rules (rule -> reason). The
 # values are those of the live run and of an independent manual reading of the same host.
 LIVE_CASES = {
     "debian-13.7.snapshot": [
         ({}, {**SSH_DEFAULTS, "aaa.sudo-nopasswd-all": ["installer"], "logging.no-remote": ["syslog"]},
          {"l3.firewall-none": "command-unavailable: nft", "l3.input-accept-any": "command-unavailable: nft",
-          **STALE_LISTS, **NO_RP_FILTER}),
+          **STALE_LISTS, **NO_RP_FILTER, **NOT_REQUESTED}),
         ({"management_prefixes": ["192.0.2.0/24"],
           "account_baseline": {"login_accounts": ["root", "installer"], "sudo_accounts": ["installer"]},
           "ntp_servers": ["0.pool.example.org", "1.pool.example.org", "2.pool.example.org",
@@ -545,7 +628,7 @@ LIVE_CASES = {
     "ubuntu-26.04.1.snapshot": [
         ({}, {**SSH_DEFAULTS, "l3.firewall-none": ["input"], "logging.no-remote": ["rsyslog"],
               "mgmt.ssh-client-alive": ["clientalive"]},
-         {"aaa.sudo-nopasswd-all": "command-unavailable: sudoers", **STALE_LISTS}),
+         {"aaa.sudo-nopasswd-all": "command-unavailable: sudoers", **STALE_LISTS, **NOT_REQUESTED}),
         ({"management_prefixes": ["192.0.2.0/24"],
           "account_baseline": {"login_accounts": ["root", "installer"], "sudo_accounts": ["installer"]},
           "ntp_servers": ["198.51.100.122", "198.51.100.123", "203.0.113.112", "203.0.113.113"],
@@ -1029,6 +1112,12 @@ def test_documented_import_recipe_builds_a_redacted_snapshot(tmp_path):
     assert CANARY not in text
     assert "-c NETOPS_REDACTED 192.0.2.9:162" in text and "netops-audit:NETOPS_REDACTED:1001" in text
     assert "### netops-linux chrony rc=1 stderr=denied" in text
+    # apt-config: the recipe keeps the lines the collector keeps (APT::Periodic:: and the proxy lines) and masks the
+    # proxy userinfo the same way
+    assert 'Acquire::http::Proxy "http://NETOPS_REDACTED@proxy.example.org:3128";' in text
+    # (the raw block the recipe prints; parse() would mask it again)
+    recipe_apt = "\n".join(next(body for name, *_, body in l1_linux._sections(text) if name == "apt-config"))
+    assert recipe_apt.strip("\n") == l1_linux.redact("apt-config", items["apt-config"]["text"]).strip("\n")
     parsed = l1_linux.parse(text)
     reference = l1_linux.parse(fx.snapshot_text(items))
     assert {name: (item.rc, item.stderr) for name, item in parsed.sources.items()} == {
@@ -1038,3 +1127,20 @@ def test_documented_import_recipe_builds_a_redacted_snapshot(tmp_path):
     assert RULES["services.security-updates"].id in {item.rule_id for item in expected[0]}
     assert [item.as_dict() for item in findings] == [item.as_dict() for item in expected[0]]
     assert states == expected[1]
+
+
+def test_canonical_keeps_the_body_the_collector_keeps():
+    # The collector turns each CRLF of a source's output into LF and keeps any other carriage return;
+    # canonical() does the same, splitting at the headers with the helper that parse() uses.
+    outputs = {"os-release": "ID=debian\nVERSION_ID=12\n", "kernel": "6.1.0\r\r\n6.1.1\r\n", "sshd": "port 22\n"}
+    stored = l1_linux.compose(l1_linux.block(name, 0, "none", text.replace("\r\n", "\n"))
+                              for name, text in outputs.items())
+    assert "6.1.0\r\n6.1.1\n" in stored
+    lf = "# netops-linux-snapshot 1\n" + "".join(
+        "### netops-linux %s rc=0 stderr=none\n%s" % (name, text.replace("\r", "")) for name, text in outputs.items())
+    assert l1_linux.canonical(lf.replace("\n", "\r\n")) == l1_linux.canonical(lf)
+    raw = lf.replace("6.1.0\n6.1.1\n", "6.1.0\r\r\n6.1.1\r\n")
+    assert l1_linux.canonical(raw) == stored
+    assert [s[:4] for s in l1_linux._sections(lf)] == [s[:4] for s in l1_linux._sections(lf.replace("\n", "\r\n"))]
+    with pytest.raises(l1_linux.ParseError):
+        l1_linux.canonical("# netops-linux-snapshot 1\ngarbage\n")

@@ -1691,7 +1691,7 @@ def bgp_peers(text, style):
             r'\d+ networks peaked at \d{2}:\d{2}:\d{2} [A-Z][a-z]{2} \d{1,2} \d{4} \S+ \([^()]+ ago\)', value
         ):
             return []
-        if matches(value, (r'BGP router identifier .*', r'BGP table version .*', r'BGP (?:attribute|community) entries .*', r'BGP community <REDACTED> \[\d+/\d+\].*', r'Router identifier .*', r'Neighbor\s+V\s+AS\s+.*',
+        if matches(value, (r'BGP router identifier .*', r'BGP table version .*', r'BGP (?:attribute|community) entries .*', r'Router identifier .*', r'Neighbor\s+V\s+AS\s+.*',
                            r'\d+(?:/\d+)? .* (?:using|entries) .*', r'BGP using .*', r'BGP activity .*', r'Dampening .*', r'% BGP (?:not active|inactive)', r'(?:\d+ )?Neighbor.*')) or matches(value, (r'.*, local AS number \d+',)):
             return []
         if style == 'eos':
@@ -3556,8 +3556,8 @@ def _nxos_evpn_summary(text):
 
 _EVPN_PATH_ATTRIBUTES = (
     r'AS-Path: .+', r'Imported (?:to|from) .+', r'Gateway IP: \S+',
-    # The shared CLI redactor can mask the optional extended community line.
-    r'Received (?:label|path-id) \d+', r'Ext(?:community: .+|\[REDACTED\])', r'Router MAC:\s*\S+',
+    # The extended community line (route targets) reaches the parser unchanged.
+    r'Received (?:label|path-id) \d+', r'Extcommunity: .+', r'Router MAC:\s*\S+',
 )
 
 

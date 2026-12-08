@@ -1,0 +1,2 @@
+Version: FortiGate-80F v8.0.3,build0253,261125 (GA.F)
+Virtual domain configuration: disable

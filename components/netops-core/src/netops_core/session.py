@@ -525,6 +525,8 @@ class FortinetResult(ssh_module.Result):
     continuation: bool = False
     refusal: str | None = None
     transcript_bytes: int | None = None
+    # The closing prompt line (identity, context and ending) of a command that reached one.
+    prompt: bytes | None = None
 
 
 def _fortinet_prompt(platform, hostname=None):
@@ -541,8 +543,13 @@ class _FortinetOutput:
     """Keep the unfinished line's framing and stream completed body bytes."""
 
     def __init__(self, pattern, *, command=None, previous=None, consumer=None, allow_continuation=False,
-                 exact_prompt=None, keep_refusal=False):
+                 exact_prompt=None, keep_refusal=False, relayed_pager=False):
         self.pattern = pattern
+        # A `--More--` at the end of the bytes read so far is undecided: FortiOS relays the pager
+        # of a managed FortiSwitch inside `diagnose` answers and erases it (`\r   \r`) in a
+        # later chunk. Such a read never answers the marker and ends at the prompt; only the
+        # idle limit with the marker still last proves a pager waiting for a key.
+        self.relayed_pager = relayed_pager
         self.command = command
         self.previous = previous
         self.consumer = consumer
@@ -629,12 +636,16 @@ class _FortinetOutput:
         return self.allow_continuation and self.line_head and self.pending == b"> " and self.erase is None
 
     def pager(self):
-        if self.erase is not None:
+        if self.erase is not None or self.relayed_pager:
             return None
         pending = self.pending.removesuffix(b"\r")
         if self.line_head and self.command is not None and pending in (self.command, self.previous + self.command):
             return None
         return _PAGER_TAIL.search(pending)
+
+    def waits_at_pager(self):
+        """The marker is still the last output: at the idle limit this proves a pager prompt."""
+        return _PAGER_TAIL.search(self.pending.removesuffix(b"\r")) is not None
 
     def advance_page(self, marker):
         self._flush_probe_line()
@@ -761,6 +772,8 @@ class _FortinetSession(Session):
             if now >= deadline:
                 raise SessionError("Fortinet SSH timed out waiting for a prompt", received, code="timeout")
             if now >= last_read + idle:
+                if output.relayed_pager and output.waits_at_pager():
+                    raise SessionError("Fortinet SSH stopped at a pager prompt", received, code="page_limit")
                 raise SessionError("Fortinet SSH reached its idle timeout", received, code="idle_timeout")
             match = output.prompt()
             continuation = output.continuation()
@@ -811,7 +824,10 @@ class _FortinetSession(Session):
             output.feed(chunk)
 
     def run(self, command, *, stdout_consumer=None, timeout_seconds=None, idle_timeout_seconds=None,
-            capture_max_bytes=None, max_pages=None, respect_session_limits=False) -> FortinetResult:
+            capture_max_bytes=None, max_pages=None, respect_session_limits=False, keep_refusal=False,
+            relayed_pager=False) -> FortinetResult:
+        """Run one command line. ``keep_refusal`` keeps the device's refusal text in ``stdout``;
+        ``relayed_pager`` never answers a ``--More--`` marker (see :class:`_FortinetOutput`)."""
         self._alive()
         if not isinstance(command, str) or any(not char.isprintable() for char in command):
             raise SessionError("Fortinet SSH input must be a single line of printable text", code="invalid_command")
@@ -837,7 +853,8 @@ class _FortinetSession(Session):
             before = self.seen_bytes
             output = _FortinetOutput(self._prompt_pattern, command=data, previous=self._last_prompt,
                                      consumer=stdout_consumer, allow_continuation=self._platform == "fortios",
-                                     exact_prompt=self._expected_prompt(command))
+                                     exact_prompt=self._expected_prompt(command), keep_refusal=keep_refusal,
+                                     relayed_pager=relayed_pager)
             self._write_input(data + b"\n", deadline)
             match = self._read_output(output, deadline, idle, budget, pages)
             if match is not None:
@@ -849,7 +866,8 @@ class _FortinetSession(Session):
             status = 1 if refusal else 2 if match is None else 0
             return FortinetResult(status, bytes(output.output), "", started, finished,
                                   context=self.context, continuation=match is None, refusal=refusal,
-                                  transcript_bytes=self.seen_bytes - before)
+                                  transcript_bytes=self.seen_bytes - before,
+                                  prompt=None if match is None else match[0])
         except BaseException:
             self.close()
             raise

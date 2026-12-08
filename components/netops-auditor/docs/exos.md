@@ -16,6 +16,11 @@ their established IDs and semantics.
 | `exos.ports.poe-admin-state` | Read access to `show inline-power info detail ports <port>` for each port in the policy. |
 | All other EXOS rules, including `exos.l2.lag-membership` and `exos.l2.bpdu-guard` | An EXOS administrator-level account for `show configuration`. Live proof of configuration modules also uses `show version` and, when needed, `show switch` for the model. |
 
+The SSH collection reports the identity it read in `collection`: `model` (from `show switch`),
+`version` (image and patch from `show version`) and `firmware_support` (`tested`, or `untested`
+with the same model and version as the `firmware_untested` warning), like the Fabric Engine and
+Ruckus collections. Before 1.0.18 only the warning named the identity.
+
 Auditor uses read commands with either account level. A read-only EXOS account on the
 X440-G2 can run the operational commands in the first two rows. If `show configuration`
 returns exit status 254 with the reply `This user does not have permissions for this command.`
@@ -56,9 +61,20 @@ Enable the additional checks with an EXOS policy passed to `auditor collect --po
 ```
 
 `exos.mgmt.unsaved-configuration` compares the `Config Selected` file from `show switch` with
-running using `show configuration difference <file> context 0`. A framed difference yields a
-finding. The empty success reply for matching configurations was verified with Auditor collection
-on a physical X440-G2 running ExtremeXOS 33.7.1.6. It was also observed on EXOS-VM 33.6.1.14.
+running using `show configuration difference <file> context 256 | count`. A framed difference yields a
+finding. Exact moves of `create sshd2 user-key` and `configure sshd2 user-key ... add user` lines within
+module `exsshd` are not a difference: after a reboot ExtremeXOS prints the user keys in another order
+(X435-8P-4S with ExtremeXOS 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines), so
+the rule passes while the switch's own count is not 0. A changed key or bound user is a finding. The answer counts only with its last line `Total lines: N` matching the lines before it;
+`Total lines: 0` means matching configurations (read on X440-G2 with ExtremeXOS 33.7.1.6-patch1-11,
+4220-12P-4X and 5320-48T-8XE with Switch Engine 33.7.1.6-patch1-32 and X435-8P-4S with
+ExtremeXOS 33.7.1.6, 2026-12-06). Without the filter the one-shot answer of the X440-G2 is empty
+whenever the comparison is longer than about 8 KB, also when the files differ, so an empty or
+uncounted answer leaves the rule `not-evaluated`; before 1.0.18 it counted as no difference.
+Without `compare_saved` the rule reads nothing and is reported `not-evaluated` with reason
+`policy-not-configured` and `required: false`, like every rule the intent does not request
+([audit intent](management-policy.md#audit-intent)): it is outside the score and does not make the
+evaluation incomplete. Before 1.0.18 it was reported as an evaluated pass.
 
 `exos.ports.poe-admin-state` checks the configured state reported by
 `show inline-power info detail ports <port>` against `poe_enabled`. Declare up to 32 PoE ports.
@@ -93,7 +109,13 @@ Visibility gaps are reported in Auditor coverage. `show configuration`
 prints only settings that differ from the default. A pinned SSH collection
 proves a module complete when the dump is clean, ends with the last module
 and `show version` gives the software version (see
-[channels](channels.md)). For a proven module the rules apply the default of
+[channels](channels.md)). The end of the dump is recognized on X435-8P-4S,
+X440G2-12p-10G4, X670G2-48x-4q and EXOS-VM, and on the universal hardware models
+5320-48T-8XE (last module `vpex`) and 4220-12P-4X (last module `vsm`) with 33.7.1.6-patch1-32. These
+two print `Image : Extreme Networks Switch Engine version <version> <build>` in `show version` instead of
+`ExtremeXOS version` and report the model in `show switch` as `5320-48T-8XE-SwitchEngine` and
+`4220-12P-4X-SwitchEngine`; another `<number>-…-SwitchEngine` model is read, but its dump end stays
+`unknown-end-format`. For a proven module the rules apply the default of
 a setting that has no line:
 
 | Setting | Module | Default |

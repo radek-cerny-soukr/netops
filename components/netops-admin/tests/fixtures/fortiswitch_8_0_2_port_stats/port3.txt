@@ -1,0 +1,16 @@
+Vdom: root
+
+S000SSSS00000001:
+Port(port3, hwport 3) is HW Admin up, SW Admin up, line protocol is up
+Interface Type is Serial Gigabit Media Independent Interface(SGMII/SerDes)
+Address is 00:00:5E:00:53:01, None loopback
+MTU 9216 bytes, Encapsulation IEEE 802.3/Ethernet-II
+full-duplex, 1000 Mb/s, link type is auto
+input  : 123915792 bytes, 395739 packets, 0 errors, 0 drops, 0 oversizes
+         388462 unicasts, 7267 multicasts, 10 broadcasts, 0 unknowns
+output : 58049771 bytes, 275321 packets, 0 errors, 0 drops, 0 oversizes
+         162717 unicasts, 105470 multicasts, 7134 broadcasts
+0 fragments, 0 undersizes, 0 collisions, 0 jabbers
+
+
+

@@ -27,10 +27,13 @@ VALIDATION = {"netops_core.validation": frozenset(("unprintable_character",))}
 ACLI_ERROR = {"netops_core.session": frozenset(("SessionError",))}
 FABRIC_CONFIG = {"netops_core.fabric_engine_config": frozenset(("Context", "Snapshot"))}
 FILE_RULES = {
-    # The FortiOS input boundary accepts text only. Decode URL parameter names without URL access
-    # and use the existing local logging configuration for safe unknown table names.
+    # Admin uses the packaged FortiOS policies and text masking shared with Helper.
     "fortios_redact.py": (PLANNING_MODULES | {"hmac"}, {
+        "functools": frozenset(("lru_cache",)),
         "logging": frozenset(("getLogger",)),
+        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION",
+                                                 "URL_USERINFO", "_AUTHORIZATION_SCHEMES", "mask_url_userinfo")),
+        "netops_helper": frozenset(("config_fortios", "configuration")),
         "netops.redaction": frozenset(("SECRET_FIELDS", "redact")),
         "urllib.parse": frozenset(("unquote",)),
     }),
@@ -90,12 +93,17 @@ FILE_RULES = {
         "netops_core": frozenset(("hostkey", "session", "ssh", "tested", "vault")),
     }),
     "notify.py": (EXECUTION_MODULES | {"ssl", "urllib.error", "urllib.request", "subprocess"}, {**INPUTS, **VALIDATION}),
+    # firmware_warnings: the in-process observation of the firmware read by the same call (no I/O), as in
+    # access.py and mcp_server.py; the core redaction of the secret classes (pure text rules, as in fortios_redact.py)
+    # masks the error text of a failed step
     "execute.py": (EXECUTION_MODULES, {**ACLI_ERROR,
                                     "contextlib": frozenset(("ExitStack", "contextmanager")),
-                                    "netops_core": frozenset(("fabric_engine",)),
+                                    "netops.redaction": frozenset(("redact",)),
+                                    "netops_core": frozenset(("fabric_engine", "firmware_warnings")),
                                     "netops_core.target_lock": frozenset(("target_lock", "TargetBusy", "TargetLockError"))}),
     "enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
-    "exec_fortios.py": (EXECUTION_MODULES, {}),
+    # FortiSwitch port-stats header pattern shared with Helper and Auditor
+    "exec_fortios.py": (EXECUTION_MODULES, {"netops_core": frozenset(("fortios",))}),
     "exec_exos.py": (EXECUTION_MODULES, {}),
     "exec_eos.py": (EXECUTION_MODULES, {}),
     "exec_ios.py": (EXECUTION_MODULES, {}),
@@ -112,7 +120,13 @@ FILE_RULES = {
     "ruckus_maintenance.py": (EXECUTION_MODULES, {"uuid": frozenset(("uuid4",))}),
     # E23: the SNMPv2 communities are bound to a plan by their HMAC tag (key of the Admin state directory)
     "ruckus_management_profiles.py": (PLANNING_MODULES | {"hmac"}, {}),
-    "exec_nxos.py": (EXECUTION_MODULES, {}),
+    # Ruckus snapshots: the shared secret-line rules of Core and the versioned public snapshot form
+    "ruckus.py": (PLANNING_MODULES, {
+        "netops_core.ruckus_redaction": frozenset(("SECRET_LINE", "SECRET_STATE")),
+        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS",)),
+    }),
+    # The NX-OS save diff masks secret values with the shared Cisco dialect rules (pure text rules).
+    "exec_nxos.py": (EXECUTION_MODULES, {"netops_helper.secret_syntax": frozenset(("cisco",))}),
     # Direct pool-member operations poll HA synchronization with a bounded delay.
     "fortiadc.py": (PLANNING_MODULES, {"netops_core": frozenset(("prompt",)),
                                      "time": frozenset(("sleep",))}),
@@ -149,6 +163,8 @@ FILE_RULES = {
         "inspect": frozenset(("signature",)),
         "jsonschema": frozenset(("ValidationError", "validate")),
         "netops_core.firmware_warnings": frozenset(("with_firmware_warnings",)),
+        # the device name of a journal record for the model of firmware_support (a plain attribute holder)
+        "types": frozenset(("SimpleNamespace",)),
     }),
     "state.py": (EXECUTION_MODULES | {"math", "subprocess"}, {
         **INPUTS,
@@ -197,11 +213,13 @@ PATH_RULES = {
                                                  {"collections": frozenset(("Counter",))}),
     "src/netops_admin/linux_network_io.py": (PLANNING_MODULES | {"shlex"}, {}),
     # Fabric Engine backup opens pinned read channels. Restore planning only validates a local configuration path.
+    # The preview and the public plan text mask secret values with the shared VOSS dialect rules (pure text rules).
     "src/netops_admin/backup_fabric_engine.py": (PLANNING_MODULES, {
         "datetime": frozenset(("datetime", "timezone")),
-        "netops.redaction": frozenset(("redact",)),
         "netops_core": frozenset(("fabric_engine", "fabric_engine_config", "fabric_engine_ssh", "hostkey", "session", "ssh")),
+        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
         "netops_core.sftp": frozenset(("FABRIC_ENGINE_CONFIG_PATH", "SftpError", "read_fabric_engine_configuration")),
+        "netops_helper.secret_syntax": frozenset(("voss",)),
     }),
     "src/netops_admin/fabric_engine_restore.py": (PLANNING_MODULES | {"difflib"}, {
         "collections.abc": frozenset(("Callable",)),
@@ -257,6 +275,8 @@ PATH_RULES = {
         **ACLI_ERROR,
         "difflib": frozenset(("SequenceMatcher",)),
         "netops_core": frozenset(("fabric_engine_config",)),
+        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
+        "netops_helper.secret_syntax": frozenset(("voss",)),
     }),
     "src/netops_admin/fabric_engine_services.py": (PLANNING_MODULES, {
         "netops_core.fabric_engine_config": frozenset(("Snapshot",)),
@@ -355,9 +375,17 @@ PATH_RULES = {
     "src/netops_admin/profiles.py": (PLANNING_MODULES | {"datetime"}, {}),
     # EXOS tags use HMAC. Restore and maintenance compare approved hashes; only maintenance checks console proof
     # against UTC. Restore shares the saved-file name validator with backup, without gaining SFTP access.
-    "src/netops_admin/exos_secrets.py": (PLANNING_MODULES, {"hmac": frozenset(("new",))}),
+    # The ExtremeXOS text redactor masks secret values with the shared EXOS dialect rules (pure text rules).
+    "src/netops_admin/exos_secrets.py": (PLANNING_MODULES, {"hmac": frozenset(("new",)),
+                                                           "netops_helper.secret_syntax": frozenset(("exos",))}),
+    # The public save diff masks secret values with the shared EXOS dialect rules (pure text rules) and names the
+    # snapshot input form of its redaction version (constants).
     "src/netops_admin/exos_save.py": (PLANNING_MODULES, {
+        # the counted comparison shared with Helper and Auditor (pure text rules)
+        "netops_core": frozenset(("exos_config",)),
         "netops_core.exos_config": frozenset(("comparison_command", "difference_lines")),
+        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
+        "netops_helper.secret_syntax": frozenset(("exos",)),
     }),
     "src/netops_admin/exos_restore.py": (PLANNING_MODULES, {
         "hmac": frozenset(("compare_digest",)),
@@ -374,9 +402,16 @@ PATH_RULES = {
         "netops_core.sftp": frozenset(("SftpError", "put_exos_policy", "read_exos_policy",
                                       "remove_exos_policy", "rename_exos_policy")),
     }),
-    # IOS save computes a configuration diff in memory.
+    # IOS save computes a configuration diff in memory. The IOS and EOS save previews mask secret values with the
+    # shared Cisco dialect rules (pure text rules) and name their redaction version.
     "src/netops_admin/ios_save.py": (PLANNING_MODULES, {
         "difflib": frozenset(("SequenceMatcher",)),
+        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
+        "netops_helper.secret_syntax": frozenset(("cisco",)),
+    }),
+    "src/netops_admin/eos_save.py": (PLANNING_MODULES, {
+        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
+        "netops_helper.secret_syntax": frozenset(("cisco",)),
     }),
     # Operator-only IOS export uses the pinned SSH client and the shared private archive helpers.
     "src/netops_admin/backup_ios.py": (PLANNING_MODULES | {"fcntl", "os"}, {

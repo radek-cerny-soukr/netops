@@ -109,7 +109,7 @@ def parse_identity(profile: str, output: str, warnings: list[str] | None = None)
             raise IdentityError("identity_os_mismatch")
     elif profile == "extreme_exos":
         record.update(
-            os_version=_one(output, r"^[ \t]*Image[ \t]*:[ \t]*ExtremeXOS version[ \t]+(\S+)"),
+            os_version=_one(output, r"^[ \t]*Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version[ \t]+(\S+)"),
             serial_number=_optional(output, r"^Switch[ \t]*:[ \t]*\S+[ \t]+(\S+)[ \t]+Rev\b", "serial_number", warnings),
             model=_optional(output, r"^[ \t]*(?:System Type|Platform|Switch Model)[ \t]*:[ \t]*(\S+)", "model", warnings),
         )

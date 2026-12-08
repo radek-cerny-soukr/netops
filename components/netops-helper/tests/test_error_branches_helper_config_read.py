@@ -128,14 +128,16 @@ def test_minimal_last_record_without_a_newline_is_still_held_to_the_memory_limit
 
 
 def test_minimal_stream_that_ends_inside_a_block_is_not_stored(wire) -> None:
+    # minimal is an alias of full: the full profile names the category and the location.
     _device(wire, {"get system status": [0, STATUS], "show": [0, "config system global\n set alias x\n"]})
-    _refused(lambda: _minimal(_fortios()), "configuration redaction-unverifiable" + WITHHELD)
+    _refused(lambda: _minimal(_fortios()),
+             "configuration stream-incomplete at line 2 in config system global" + WITHHELD)
     assert configuration._SNAPSHOTS == {}
 
 
 def test_minimal_capture_the_device_refuses_with_an_exit_code_is_not_stored(wire) -> None:
     _device(wire, {"get system status": [0, STATUS], "show": [1, ""]})
-    _refused(lambda: _minimal(_fortios()), "configuration read failed" + WITHHELD)
+    _refused(lambda: _minimal(_fortios()), "configuration device-refused during capture" + WITHHELD)
     assert configuration._SNAPSHOTS == {}
 
 

@@ -65,7 +65,7 @@ def public(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "_exec_read", transport)
     bridge = worker.HelperBridge()
 
-    def ask(tool, *, enabled=None, **arguments):
+    def ask(tool, *, enabled=None, full_response=False, **arguments):
         section = {
             "account_role": "read-only", "ssh_platform": "exos", "device_types": ["switch"],
             "enabled_queries": [*HEALTH, *LEGACY_LOGS, "log_history"] if enabled is None else enabled,
@@ -75,7 +75,7 @@ def public(tmp_path, monkeypatch):
         }
         _write(path, _inventory(_device(section, "exos")))
         result = asyncio.run(bridge.call(server.mcp, tool, {"target": "device-a", **arguments}))
-        if "structuredContent" in result:
+        if not full_response and "structuredContent" in result:
             return result["structuredContent"]
         return result
 
@@ -179,7 +179,7 @@ def test_empty_log_is_success(public, sample):
     assert result["normalized"]["records"] == []
 
 
-@pytest.mark.parametrize("cut", ["pager", "missing-footer", "short-count", "unknown", "line-cap"])
+@pytest.mark.parametrize("cut", ["pager", "missing-footer", "short-count", "unknown"])
 def test_incomplete_capture_is_reported(public, cut):
     text = captured("log-port")
     rows = text.splitlines()
@@ -191,13 +191,22 @@ def test_incomplete_capture_is_reported(public, cut):
         text = text.replace("total of 4", "total of 5")
     elif cut == "unknown":
         text = text.replace(rows[0], "Undecodable log entry")
-    else:
-        text = ("\n".join(rows[:4]) + "\n") * 51 + "\nA total of 204 log messages were displayed.\n"
     public[1][LOG.format("memory-buffer", "info")] = text
     result = log_read(public)
     assert result.get("ok"), result
     assert result["ok"] and not result["complete"] and result["status"] == "incomplete"
     assert not result["log_history"]["complete"]
+    if cut == "unknown":
+        assert "Undecodable log entry" in result["untrusted_device_output"]
+
+
+def test_complete_history_keeps_more_than_200_events(public):
+    rows = captured("log-port").splitlines()
+    body = ("\n".join(rows[:4]) + "\n") * 51
+    public[1][LOG.format("memory-buffer", "info")] = body + "\nA total of 204 log messages were displayed.\n"
+    result = log_read(public, max_bytes=48_000)
+    assert result["complete"] and result["status"] == "ok"
+    assert result["untrusted_device_output"] == body
 
 
 def test_device_rejection_never_becomes_empty(public):
@@ -219,20 +228,20 @@ def test_audit_command_secret_removed_before_response_hash(public):
     assert result["ok"] and result["complete"]
     assert "readonly xy" not in json.dumps(result)
     text = result["untrusted_device_output"]
-    assert "<Info:AAA.LogSsh> <REDACTED>" in text
+    assert "<Info:AAA.LogSsh> CLI command: configure snmp add community readonly <REDACTED>" in text
     assert hashlib.sha256(text.encode()).hexdigest() == result["content_sha256"]
 
 
 @pytest.mark.parametrize("query", [*LEGACY_LOGS, "log_history"])
 @pytest.mark.parametrize("shape", ["unknown-event", "unknown-body", "continuation"])
-def test_review_unknown_audit_is_withheld_from_every_page_and_hash(public, query, shape):
+def test_unknown_diagnostics_are_preserved_across_pages(public, query, shape):
     command = LEGACY_LOGS.get(query, LOG.format("memory-buffer", "info"))
     prefix = captured("log-audit").split("CLI command:")[0]
     operational = captured("log-port").splitlines()[:4] * 4
     if shape == "unknown-event":
-        audit = prefix.replace("AAA.LogSsh", "AuthStore.Update") + "server profile radius [{value}]"
+        audit = prefix.replace("AAA.LogSsh", "Vendor.NewEvent") + "Port 11 enabled VLAN 42 {value}"
     elif shape == "unknown-body":
-        audit = prefix + "account service (credential slot {value})"
+        audit = prefix + "STP changed state to BLOCKING on Port 11 VLAN 42 {value}"
     else:
         audit = prefix + "CLI command: configure snmpv3 user service\n    auth {value}"
 
@@ -242,26 +251,45 @@ def test_review_unknown_audit_is_withheld_from_every_page_and_hash(public, query
         return public[0]("ssh_read", platform=PROFILE, query=query, max_bytes=1000, **options)
 
     hashes = []
-    for synthetic in ("~q", "~z"):
+    for synthetic in ("192.0.2.11", "00:00:5e:00:53:11"):
         rows = [*operational[:10], audit.format(value=synthetic), *operational[10:]]
         public[1][command] = "\n".join(rows) + "\n\nA total of 17 log messages were displayed.\n"
         first = page = read()
         assert first.get("ok") is True and first.get("next_offset") is not None
+        key = next(key for key in engine._SSH_PAGE_CACHE if key[-1] == first["content_sha256"])
+        cached = engine._SSH_PAGE_CACHE[key][2]
         pages = []
-        complete = []
         while True:
-            assert synthetic not in json.dumps(page)
             pages.append(page["untrusted_device_output"])
-            complete.append(page["complete"])
             if page["next_offset"] is None:
                 break
             page = read(offset=page["next_offset"], content_sha256=first["content_sha256"])
             assert page["pagination_source"] == "cached"
-        digest = hashlib.sha256("".join(pages).encode()).hexdigest()
+        text = "".join(pages)
+        expected_audit = audit.format(value="<REDACTED>" if shape == "continuation" else synthetic)
+        assert expected_audit in text
+        assert text == cached
+        assert page["complete"]
+        digest = hashlib.sha256(text.encode()).hexdigest()
         assert digest == first["content_sha256"]
         hashes.append(digest)
-        assert not any(complete)
-    assert len(set(hashes)) == 1
+    assert len(set(hashes)) == (1 if shape == "continuation" else 2)
+
+
+def test_history_interface_keeps_only_matching_multiline_records(public):
+    rows = ("11/20/2026 08:04:00.01 <Warn:CLI.Audit> Port 11, CLI command: configure snmpv3 user service\n"
+            "    auth synthetic-auth-key\n"
+            "    VLAN 42\n"
+            "11/20/2026 08:03:00.01 <Warn:Vendor.NewEvent> Link changed state\n"
+            "    explicit local Port 11, VLAN 42\n"
+            "11/20/2026 08:02:00.01 <Warn:Vendor.NewEvent> Port 1 changed state\n"
+            "    explicit local Port 111, VLAN 42\n")
+    public[1][LOG.format("memory-buffer", "info")] = rows + "A total of 3 log messages were displayed.\n"
+    result = log_read(public, params={"interface": "11"})
+    assert result["complete"] and result["log_history"]["selected_messages"] == 2
+    assert result["log_history"]["unparsed_lines_text"] == []
+    assert result["untrusted_device_output"] == rows.split("11/20/2026 08:02")[0].replace(
+        "synthetic-auth-key", "<REDACTED>")
 
 
 @pytest.mark.parametrize("kind", ["future", "overwritten", "equal_start", "missing_clock", "partial_buffer",
@@ -312,7 +340,7 @@ def test_review_legacy_ssh_login_masks_only_trailing_credential(public):
     public[1][MEMORY] = row + " password: ~q\n"
     result = public[0]("ssh_read", platform=PROFILE, query="log_messages")
     assert result.get("ok") is True
-    assert result["untrusted_device_output"] == row + " password <REDACTED>\n"
+    assert result["untrusted_device_output"] == row + " password: <REDACTED>\n"
 
 
 @pytest.mark.parametrize("params", [

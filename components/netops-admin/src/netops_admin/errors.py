@@ -19,6 +19,11 @@ class Rejected(Exception):
         super().__init__("; ".join(self.reasons))
 
 
+def redaction_changed():
+    return Rejected(["The plan uses an earlier redaction format. Run a new preview and approve its plan_sha256."],
+                    reason_codes=["redaction_version_changed"])
+
+
 SNAPSHOT_INCOMPLETE = "snapshot incomplete"
 SNAPSHOT_SCOPE_UNSUPPORTED = "snapshot scope unsupported"
 SNAPSHOT_UNREADABLE = "snapshot unreadable"

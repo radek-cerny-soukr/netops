@@ -16,19 +16,14 @@ in the real formats of fixtures/linux_admin (PROVENANCE.md).
 
 from __future__ import annotations
 
-import base64
-import fcntl
-import fnmatch
-import hashlib
-import ipaddress
+# Every stub call is a new interpreter that imports this module: modules only some stubs need are imported where they
+# are used (base64, fcntl, fnmatch, hashlib, ipaddress, subprocess, tempfile, uuid).
 import json
 import os
 import re
 import signal
-import subprocess
 import sys
 import time
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +34,9 @@ DEVICE_PATH = re.compile(r"(?<![\w./+-])/(etc|var/lib/netops-admin|run/netplan|r
                          r"proc/sys/kernel/random/boot_id|sys/class/net|proc/net/vlan|usr/lib/systemd/network|"
                          r"lib/systemd/network)(?![\w-])")
 START = 1796337600.0
+# The test image has no bytecode of the standard library or the application and its source directories are read-only:
+# the stubs cache their bytecode in a directory of this test process (-X pycache_prefix, which -I does not disable)
+_PYCACHE = []
 WRITE_CLIENT, CHECK_CLIENT, SERVER = "203.0.113.50", "203.0.113.51", "203.0.113.9"
 LOGINS = {"admin": ("netops-admin", "1001"), "check": ("netops-check", "1002")}
 ADMIN_FILE = "etc/netplan/00-installer-config.yaml"
@@ -54,6 +52,10 @@ RSYSLOG_CONF = ("# /etc/rsyslog.conf configuration file for rsyslog (abridged)\n
 DEFINITION_KEYS = ("addresses", "routes", "link", "id", "dhcp4", "match", "set-name", "access-points", "mtu")
 STUBS = ("systemctl", "netplan", "rsyslogd", "sudo", "ip", "timedatectl", "date", "id", "getent", "flock",
          "networkctl", "ifquery", "ifreload", "ss", "netops-linux-account", "nft", "nmcli", "stat", "find", "busctl")
+# ifupdown2 installs its tools in /usr/sbin, outside the PATH of an account (Proxmox VE 9.3.1 on Debian 13.8, measured:
+# PATH=/usr/local/bin:/usr/bin:/bin:/usr/games); sudo (secure_path) and systemd services find them: their stubs are
+# in stub-sbin, named /usr/sbin/<tool> in a command, and only sudo and a started service search it
+SBIN_STUBS = ("ifquery", "ifreload")
 # ExecStart of rsyslog.service on Ubuntu 24.04 (rsyslog 8.2312) in the form of systemctl show -p ExecStart --value
 # (systemd 255); derived, PROVENANCE.md
 RSYSLOG_EXEC = ("{ path=/usr/sbin/rsyslogd ; argv[]=/usr/sbin/rsyslogd -n -iNONE%s ; ignore_errors=no ; "
@@ -72,7 +74,7 @@ class FakeLinux:
         self.log = []
         self.check_log = []
         for directory in ("tmp", "etc/netplan", "etc/systemd/system", "etc/rsyslog.d", "etc/network",
-                          "proc/sys/kernel/random", "stub-bin"):
+                          "proc/sys/kernel/random", "stub-bin", "stub-sbin"):
             (self.root / directory).mkdir(parents=True, exist_ok=True)
         (self.root / "etc/nftables.conf").write_text(f'include "{self.root}/etc/nftables.d/*.nft"\n')
         (self.root / "etc/os-release").write_text((FIXTURES / "os-release").read_text())
@@ -81,10 +83,13 @@ class FakeLinux:
         admin.write_text("# administrator file (JSON flow form)\n" + json.dumps(ADMIN_NETPLAN) + "\n")
         admin.chmod(0o600)
         for name in STUBS:
-            path = self.root / "stub-bin" / name
-            path.write_text("#!%s -SI\nimport sys\nsys.path[:0] = %r\nimport fake_linux\n"
-                            "sys.exit(fake_linux.main(%r, sys.argv[1:]))\n" % (sys.executable, [TESTS, *filter(None, sys.path)], name))
+            path = self.root / ("stub-sbin" if name in SBIN_STUBS else "stub-bin") / name
+            path.write_text("#!%s -SIXpycache_prefix=%s\nimport sys\nsys.path[:0] = %r\nimport fake_linux\n"
+                            "sys.exit(fake_linux.main(%r, sys.argv[1:]))\n"
+                            % (sys.executable, pycache(), [TESTS, *filter(None, sys.path)], name))
             path.chmod(0o755)
+        import uuid
+
         state = {"clock": START, "boot": START - 3600, "boot_id": str(uuid.uuid4()), "timers": {}, "services": {
             "systemd-networkd": "active", "NetworkManager": "inactive", "systemd-timesyncd": "active",
             "chrony": "inactive", "rsyslog": "active"}, "ntp": [], "applied": {}, "kernel_vlans": {},
@@ -94,6 +99,23 @@ class FakeLinux:
             "rsyslog_apparmor": False, "check_writable": [], "check_unsearchable": []}
         save_state(self.root, state)
         apply_config(self.root)
+
+    @classmethod
+    def copy(cls, template, root):
+        """A host of its own with the tree and state of an enrolled template host (the template stays unchanged)."""
+        copy_tree(template.root, root)
+        host = cls.__new__(cls)
+        host.root = Path(root)
+        host.kill_after = None
+        host.hooks = []
+        host.log = []
+        host.check_log = []
+        if hasattr(template, "client_port"):
+            host.client_port = template.client_port
+        if "networkd_loaded_usec" in host.state:
+            # the copied files have new status change times (ctime); networkd of the copy loaded them after that
+            host.update(networkd_loaded_usec=int(time.time() * 1e6))
+        return host
 
     # -- test controls --------------------------------------------------------------------------------------------
 
@@ -159,6 +181,8 @@ class FakeLinux:
     def reboot(self):
         """A restart: the kernel starts with the interfaces of the netplan files, networkd applies them, enabled
         timers start again (OnActiveSec from the boot), disabled ones and their running services are gone."""
+        import uuid
+
         state = load_state(self.root)
         state.update(boot=state["clock"], boot_id=str(uuid.uuid4()), running=[], kernel_vlans={}, foreign_removed=[])
         for unit, timer in list(state["timers"].items()):
@@ -177,6 +201,15 @@ class FakeLinux:
         else:
             apply_config(self.root)
 
+    def stop_hung(self):
+        """Stop the stubs a hang_apply left running (teardown of the test)."""
+        pids = self.root / "hung-stubs"
+        for pid in pids.read_text().split() if pids.exists() else ():
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
     def guard_units(self):
         return sorted(item.name for item in (self.root / "etc/systemd/system").iterdir()
                       if item.name.startswith("netops-guard-"))
@@ -190,14 +223,18 @@ class FakeLinux:
 
     def guard_in_background(self):
         """The guard timer elapses now and its service starts while Admin waits; returns once the service holds the
-        safeguard lock and runs its reload (slow_apply keeps the reload running for that many seconds)."""
+        safeguard lock and runs its reload (slow_apply keeps the reload running until a step waits for the lock, at
+        most that many seconds)."""
         state = load_state(self.root)
         unit = next(unit for unit, timer in state["timers"].items() if timer["next"] is not None)
         state["clock"] = max(state["clock"], state["timers"][unit]["next"])
         state["timers"][unit]["next"] = None
         save_state(self.root, state)
+        import subprocess
+
         marker = self.root / "apply-started"
         marker.unlink(missing_ok=True)
+        (self.root / "lock-waited").unlink(missing_ok=True)
         process = subprocess.Popen([str(self.root / "stub-bin/systemctl"), "start", unit[:-len(".timer")] + ".service"],
                                    env=environment(self.root, "admin"), stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
@@ -251,6 +288,38 @@ class FakeLinux:
         return result.rc, result.stdout.decode(), result.stderr.decode()
 
 
+def pycache():
+    """The bytecode directory of the stubs, one per test process (removed when it exits)."""
+    if not _PYCACHE:
+        import atexit
+        import shutil
+        import tempfile
+
+        _PYCACHE.append(tempfile.mkdtemp(prefix="fake-linux-pycache-"))
+        atexit.register(shutil.rmtree, _PYCACHE[0], True)
+    return _PYCACHE[0]
+
+
+def copy_tree(source, target):
+    """Copy a directory tree; an absolute path of the source in a file (etc/nftables.conf) names the target instead.
+    Modes and modification times are kept."""
+    import shutil
+
+    source, target = Path(source), Path(target)
+    shutil.copytree(source, target, symlinks=True)
+    old, new = str(source).encode(), str(target).encode()
+    for directory, _names, files in os.walk(target):
+        for name in files:
+            path = Path(directory, name)
+            if path.is_symlink():
+                continue
+            data = path.read_bytes()
+            if old in data:
+                info = path.stat()
+                path.write_bytes(data.replace(old, new))
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+
 def write_vault(path):
     path.write_text(json.dumps({"version": 2, "credentials": {
         "netops-admin": {"kind": "password", "login": "netops-admin", "value": "write-account-test-value"},
@@ -277,6 +346,8 @@ def save_state(root, state):
 def rewrite(root, text):
     text = text.replace("/usr/sbin/nft", "nft").replace(
         "/usr/local/libexec/netops-linux-account", "netops-linux-account")
+    for name in SBIN_STUBS:
+        text = text.replace("/usr/sbin/" + name, "%s/stub-sbin/%s" % (root, name))
     return DEVICE_PATH.sub(lambda found: "%s/%s" % (root, found.group(1)), text)
 
 
@@ -285,16 +356,19 @@ def device_path(root, path):
     return text[len(str(root)):] if text.startswith(str(root) + "/") else text
 
 
-def environment(root, account, port=50000):
+def environment(root, account, port=50000, sbin=False):
     client = CHECK_CLIENT if account == "check" else WRITE_CLIENT
-    return {"PATH": "%s/stub-bin:/usr/bin:/bin" % root, "TMPDIR": "%s/tmp" % root, "HOME": "%s/tmp" % root,
+    path = "%s/stub-bin:%s/stub-sbin:/usr/bin:/bin" % (root, root) if sbin else "%s/stub-bin:/usr/bin:/bin" % root
+    return {"PATH": path, "TMPDIR": "%s/tmp" % root, "HOME": "%s/tmp" % root,
             "LC_ALL": "C", "NETOPS_FAKE_ROOT": str(root), "NETOPS_FAKE_ACCOUNT": account,
             "NETOPS_FAKE_PORT": str(port), "SSH_CONNECTION": "%s %d %s 22" % (client, port, SERVER)}
 
 
-def run_sh(root, command, account, args=(), port=50000):
+def run_sh(root, command, account, args=(), port=50000, sbin=False):
+    import subprocess
+
     completed = subprocess.run(["/bin/sh", "-c", command, *args], capture_output=True,
-                               env=environment(root, account, port), timeout=120, check=False)
+                               env=environment(root, account, port, sbin), timeout=120, check=False)
     rc = completed.returncode if completed.returncode >= 0 else 128 - completed.returncode
     return rc, completed.stdout.decode(), completed.stderr.decode()
 
@@ -361,17 +435,31 @@ def sudo(root, account, argv):
         return 0, "User %s may run the following commands on debian-host:\n    %s\n" % (args[2], entry), ""
     # root searches every directory: a directory the test made unsearchable (mode 000, for the accounts that run as
     # the test user) is searchable for the time of a sudo command; a message names the device path, as on the host
+    import subprocess
+
+    env = dict(environment(root, account, sbin=True), NETOPS_FAKE_SUDO="1")
     hidden = [Path(root, path.lstrip("/")) for path in load_state(root).get("check_unsearchable", ())]
     for path in hidden:
         path.chmod(0o755)
     try:
-        completed = subprocess.run(args, capture_output=True, env=dict(environment(root, account), NETOPS_FAKE_SUDO="1"),
-                                   timeout=120, check=False)
+        if args and args[0] in STUB and args[0] not in SUDO_SUBPROCESS:
+            # a stub command (first in the PATH) runs in this process with the environment it would get as a child
+            saved = dict(os.environ)
+            os.environ.clear()
+            os.environ.update(env)
+            try:
+                rc, out, err = STUB[args[0]](root, account, args[1:])
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+        else:
+            completed = subprocess.run(args, capture_output=True, env=env, timeout=120, check=False)
+            rc = completed.returncode if completed.returncode >= 0 else 128 - completed.returncode
+            out, err = completed.stdout.decode(), completed.stderr.decode()
     finally:
         for path in hidden:
             path.chmod(0o000)
-    rc = completed.returncode if completed.returncode >= 0 else 128 - completed.returncode
-    return rc, completed.stdout.decode(), completed.stderr.decode().replace(str(root), "")
+    return rc, out, err.replace(str(root), "")
 
 
 def account_id(root, account, argv):
@@ -418,17 +506,32 @@ def timedatectl(root, account, argv):
 def flock(root, account, argv):
     """util-linux flock -w SECONDS FD, the form of the device scripts (the test image has BusyBox flock without -w):
     lock the descriptor inherited from the script, which keeps the lock after the stub exits, like util-linux."""
+    import fcntl
+
     if len(argv) != 3 or argv[0] != "-w":
         raise AssertionError("unknown flock call %r" % argv)
-    deadline = time.monotonic() + float(argv[1])
-    while True:
-        try:
-            fcntl.flock(int(argv[2]), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return 0, "", ""
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                return 1, "", ""
-            time.sleep(0.05)
+    descriptor, seconds = int(argv[2]), float(argv[1])
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return 0, "", ""
+    except BlockingIOError:
+        # a step waits for the lock another one holds (the slow_apply reload of a guard ends on it)
+        (Path(root) / "lock-waited").touch()
+    if seconds <= 0:
+        return 1, "", ""
+
+    def expired(_signal, _frame):
+        raise TimeoutError
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+    except TimeoutError:
+        return 1, "", ""
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    return 0, "", ""
 
 
 # --- systemd -------------------------------------------------------------------------------------------------------
@@ -511,6 +614,8 @@ def systemctl(root, account, argv):
             return 0, value + "\n", ""
         return (0 if value == "active" else 3), ("" if "--quiet" in argv else value + "\n"), ""
     if command == "list-timers":
+        import fnmatch
+
         pattern = argv[3]
         rows = []
         for unit, timer in sorted(state["timers"].items()):
@@ -546,7 +651,7 @@ def start_service(root, unit):
     state["running"].append(unit)
     save_state(root, state)
     try:
-        rc, _out, _err = run_sh(root, rewrite(root, script), "admin", ["restore"])
+        rc, _out, _err = run_sh(root, rewrite(root, script), "admin", ["restore"], sbin=True)
     finally:
         state = load_state(root)
         if unit in state["running"]:
@@ -744,11 +849,22 @@ def netplan(root, account, argv):
             state["hang_apply"] -= 1
             save_state(root, state)
             (Path(root) / "apply-started").write_text("1")
+            # the hanging stub keeps no descriptor of its callers (no pipe waits for it to end) and the test's teardown
+            # stops it (FakeLinux.stop_hung)
+            with (Path(root) / "hung-stubs").open("a") as pids:
+                pids.write("%d\n" % os.getpid())
+            null = os.open(os.devnull, os.O_RDWR)
+            for descriptor in (0, 1, 2):
+                os.dup2(null, descriptor)
             time.sleep(60)
             return 1, "", ""
         if state["slow_apply"]:
             (Path(root) / "apply-started").write_text("1")
-            time.sleep(state["slow_apply"])
+            # the reload runs until a step waits for the safeguard lock it holds (flock leaves lock-waited), at most
+            # slow_apply seconds
+            deadline = time.monotonic() + state["slow_apply"]
+            while not (Path(root) / "lock-waited").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
         try:
             apply_config(root)
         except NetplanError as exc:
@@ -886,7 +1002,11 @@ def ifquery(root, account, args):
 
 def ifreload(root, account, args):
     if "-s" in args:
-        return load_state(root).get("syntax_rc", 0), "", ""
+        # syntax_err: the messages of the check (ifupdown2 3.3.0 logs them to stderr and exits 1 for a warning too)
+        # syntax_new: further messages while the NetOps drop-in exists (a candidate that adds a warning or an error)
+        state = load_state(root)
+        new = state.get("syntax_new", "") if native_models(root, "ifupdown2") else ""
+        return (1 if new else state.get("syntax_rc", 0)), "", state.get("syntax_err", "") + new
     assert args[:2] == ["-a", "-X"], args
     native_reload(root, "ifupdown2")
     return 0, "", ""
@@ -904,6 +1024,8 @@ def ss(root, account, args):
 def kernel(root):
     """The interfaces, IPv4 addresses and routes of the kernel: links of the hardware and the VLANs created (an apply
     never deletes a VLAN), addresses and routes networkd configured from the applied netplan state."""
+    import ipaddress
+
     state = load_state(root)
     config = state["applied"]
     links = [{"name": name, "kind": "dummy", "mac": MACS[name]} for name in ("eth0", "eth1", "eth2")]
@@ -1023,6 +1145,8 @@ def render_links(root):
 
 
 def render_routes(root):
+    import ipaddress
+
     _links, addresses, routes = kernel(root)
     result = []
     for route in routes:
@@ -1043,6 +1167,8 @@ def render_routes(root):
 
 
 def route_get(root, destination):
+    import ipaddress
+
     _links, addresses, routes = kernel(root)
     target = ipaddress.ip_address(destination)
     best = None
@@ -1184,6 +1310,8 @@ def busctl(root, account, args):
     return 0, "t %d\n" % load_state(root).get("networkd_loaded_usec", 0), ""
 
 
+# sudo runs these stubs as a child: crash_point (systemctl daemon-reload, disable) kills the caller of the stub
+SUDO_SUBPROCESS = frozenset(("systemctl",))
 STUB = {"systemctl": systemctl, "netplan": netplan, "rsyslogd": rsyslogd, "sudo": sudo, "ip": ip,
         "timedatectl": timedatectl, "date": date, "id": account_id, "getent": getent, "flock": flock,
         "networkctl": networkctl, "ifquery": ifquery, "ifreload": ifreload, "ss": ss,
@@ -1192,8 +1320,12 @@ STUB = {"systemctl": systemctl, "netplan": netplan, "rsyslogd": rsyslogd, "sudo"
 
 
 def sha256(data):
+    import hashlib
+
     return hashlib.sha256(data).hexdigest()
 
 
 def b64(data):
+    import base64
+
     return base64.b64encode(data).decode()

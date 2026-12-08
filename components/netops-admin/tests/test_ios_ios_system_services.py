@@ -162,7 +162,7 @@ def test_save_diff_visible_redacted_and_verified(tmp_path):
     diff = preview["predicted"]["before"]["diff"]
     assert f"+logging host {SYSLOG}" in diff
     assert "+ description foreign diagnostic link" in diff
-    assert "+[redacted]" in diff and not any("community ab" in line for line in diff)
+    assert "+snmp-server community <REDACTED> RO" in diff and not any("community ab" in line for line in diff)
     assert not device.sent_lines
     with pytest.raises(Rejected) as caught:
         execute.apply(runtime, TARGET, wanted)
@@ -245,7 +245,7 @@ def test_save_rechecks_timer_after_admission(tmp_path, timer_read, code):
     assert "synthetic private IOS diagnostic" not in repr(runtime.store.records())
 
 
-def test_save_multiline_and_short_credentials_are_masked():
+def test_save_multiline_text_is_returned_and_short_credentials_are_masked():
     old = fixture("iosv-base")
     new = old.replace("end\n", "banner motd ^C\nliteral-banner-data\n^C\n"
                       "crypto pki certificate chain TEST\n certificate self-signed 01\n  1234abcd\n  quit\n"
@@ -253,8 +253,11 @@ def test_save_multiline_and_short_credentials_are_masked():
                       "service password-encryption\nend\n")
     fw = "15.9(3)M12"
     diff = "\n".join(ios_save._diff(ios_save._lines(old, fw), ios_save._lines(new, fw)))
-    assert all(value not in diff for value in ("literal-banner-data", "1234abcd", "key xy", "md5 x"))
-    assert "+service password-encryption" in diff
+    # Banner text and certificate bodies are not secrets (redaction version 2); only the values are masked.
+    for row in ("+literal-banner-data", "+  1234abcd", "+radius-server host 192.0.2.100 key <REDACTED>",
+                "+ntp authentication-key 1 md5 <REDACTED>", "+service password-encryption"):
+        assert row in diff.splitlines(), row
+    assert all(value not in diff for value in ("key xy", "md5 x"))
 
 
 @pytest.mark.parametrize("field", ["server-key", "key"])
@@ -270,7 +273,7 @@ def test_review_8_save_masks_radius_coa_changes_and_context(tmp_path, field, con
     preview = execute.preview(runtime, TARGET, save_request(device))
     assert preview["result"] == "ready"
     diff = preview["predicted"]["before"]["diff"]
-    assert ("   [redacted]" if context else "+  [redacted]") in diff
+    assert (" " if context else "+") + "  " + field + " 7 <REDACTED>" in diff
     assert not any("fake-radius-" in line for line in diff)
 
 

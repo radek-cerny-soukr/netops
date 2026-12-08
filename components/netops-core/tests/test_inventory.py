@@ -345,12 +345,21 @@ def test_platform_fortinet_is_normalised_to_fortios(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "platform", ("fortiswitch", "ios", "junos", "eos", "forti os", "extreme") + NOT_TEXT
+    "platform", ("fortiswitch2", "ios", "junos", "eos", "forti os", "extreme") + NOT_TEXT
 )
 def test_platform_must_be_a_known_name_or_alias(tmp_path, platform):
     path = write(tmp_path, [item(platform=platform)])
     with pytest.raises(InventoryError, match="platform must be one of fortios"):
         load(path)
+
+
+def test_fortiswitch_is_read_only_by_the_auditor_through_its_controller(tmp_path):
+    switch = item(platform="fortiswitch", address=None, port=None, host_key_fingerprint=None)
+    assert load(write(tmp_path, [switch]))[0].platform == "fortiswitch"
+    for changes in ({"helper": {}}, {"address": ADDRESS, "port": PORT}):
+        with pytest.raises(InventoryError, match="read only by the auditor") as error:
+            load(write(tmp_path, [{**switch, **changes}]))
+        assert error.value.diagnostic == ("inventory.devices[].platform", "auditor-only")
 
 
 @pytest.mark.parametrize("role", ROLES)

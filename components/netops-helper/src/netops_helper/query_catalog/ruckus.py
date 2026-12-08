@@ -138,8 +138,8 @@ QUERIES: dict[str, Query] = {
     "aaa_servers": Query(
         "show aaa all",
         NO_SLOTS,
-        "List the AAA servers (local database, guest, RADIUS, Active Directory, LDAP) with their non-secret settings; "
-        "shared secrets and passwords are withheld. An empty output means none is configured.",
+        "List the AAA server settings (local database, guest, RADIUS, Active Directory, LDAP) with shared secret "
+        "and password values masked. An empty output means none is configured.",
         empty_allowed=True,
     ),
     "dhcp_relays": Query(
@@ -157,9 +157,9 @@ QUERIES: dict[str, Query] = {
     "config_settings": Query(
         "show config",
         NO_SLOTS,
-        "Show the common settings of the controller (IP and DNS, NTP, syslog, SNMP, AAA, management and L2 ACL, DHCP "
-        "relay, static routes) from the configuration display. Every other section is withheld and every secret "
-        "(PSK, RADIUS secret, passwords, SNMP communities, token) is redacted; compare two captures to see a change.",
+        "Show every controller configuration section returned by the device, including WLANs, VLAN pools, APs, "
+        "groups, DHCP and ACLs. Mask only credential values, including passphrases, shared secrets, passwords, "
+        "SNMP communities and the network token.",
         high_volume=True,
     ),
 }

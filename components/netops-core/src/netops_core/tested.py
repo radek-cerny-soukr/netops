@@ -27,16 +27,17 @@ UNKNOWN = "unknown"
 STATUSES = (TESTED, UNTESTED, UNKNOWN)
 UNKNOWN_MESSAGE = "the %s version of the device could not be read; tested versions: %s."
 
-# Exact virtual-image identity for the Core ACLI evidence. Downstream operations
-# keep their own tested entries.
-FABRIC_ENGINE_CORE_BUILDS = (("5520-24T", "FEGNS3.9.3.1.0.GA"),)
+# Exact virtual-image and hardware identities for the Core ACLI evidence. Downstream
+# operations keep their own tested entries.
+FABRIC_ENGINE_CORE_BUILDS = (("5520-24T", "FEGNS3.9.3.1.0.GA"), ("5320-48T-8XE", "9.3.3.0.GA"),
+                             ("4220-12P-4X", "9.3.3.0.GA"))
 RUCKUS_ZONEFLEX_CORE_BUILDS = (("7055", "104.0.0.0.1347"),)
 
 
 # Exact firmware identities. ZoneFlex uses the qualified Core capture pending
 # its live rows in release/support-evidence.json.
 VERIFIED_FIRMWARE = {
-    "fortios": ("7.6.8 build3744", "8.0.2 build0251"),
+    "fortios": ("7.6.8 build3744", "7.6.9 build3752", "8.0.2 build0251", "8.0.3 build0253"),
     "fortiadc": ("7.6.7 build0676",),
     "exos": ("33.6.1.14", "33.7.1.6", "33.7.1.6-patch1-11"),
     "fabric_engine": FABRIC_ENGINE_CORE_BUILDS,

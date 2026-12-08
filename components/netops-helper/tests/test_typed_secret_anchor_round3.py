@@ -36,6 +36,7 @@ from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper.sanitize import redact, redact_response
+from support.secret_floor import secret_floor, secret_position
 from support.work_count import growth, hard_stop
 
 HERE = pathlib.Path(__file__).parent
@@ -157,7 +158,8 @@ VARIANTS = {
     "enable-level-set-passwd": "enable password level 3 synthetic-hash set\npasswd synthetic-canary",
     "bare-level-encrypted": "secret level 15 5 synthetic-hash encrypted\npassword synthetic-canary",
     "algorithm-type-colon": "enable algorithm-type sha256 secret $8$synthetic-hash password\n: synthetic-canary",
-    "bare-scrypt-community": "secret scrypt $9$synthetic-hash community synthetic-canary",
+    # W1: `community` alone is a BGP word; the SNMP form takes the value.
+    "bare-scrypt-community": "secret scrypt $9$synthetic-hash snmp-server community synthetic-canary",
     "bare-type-word-json-key": 'secret type10 $6$synthetic-hash "password": "synthetic-canary"',
 }
 
@@ -199,7 +201,7 @@ ANCHOR_VALUES = {
     "encrypted": "password level 3 encrypted\npassword synthetic-canary",
     "token": "secret sha512 token\n= synthetic-canary",
     "password-colon": "secret sha512 password:\nsynthetic-canary",
-    "community": "secret sha512 community synthetic-canary",
+    "community": "secret sha512 snmp community synthetic-canary",
     "json-key": 'secret sha512 "password": "synthetic-canary"',
     "algorithm-set": "enable algorithm-type scrypt secret set\npasswd synthetic-canary",
 }
@@ -394,14 +396,14 @@ def test_fuzz_proxy_and_product_keep_the_1_0_6_floor():
     for text in FUZZ:
         for value in (text, {"output": text}):
             old, new = _old_proxy_worker(value), _proxy_worker(value)
-            missing = FLOOR._hidden(text, old) - FLOOR._hidden(text, new)
+            missing = secret_floor(text, FLOOR._hidden(text, old)) - FLOOR._hidden(text, new)
             assert not missing, (text, sorted(missing), new)
 
 
 def test_fuzz_standalone_redact_keeps_the_1_0_8_floor():
     for text in FUZZ:
         old = FLOOR.RULES_1_0_8._redact_credentials(text, ())
-        assert not FLOOR._hidden(text, old) - FLOOR._hidden(text, redact(text)), (text, redact(text))
+        assert not secret_floor(text, FLOOR._hidden(text, old)) - FLOOR._hidden(text, redact(text)), (text, redact(text))
 
 
 def test_exhaustive_review_shape_keeps_every_floor():
@@ -410,7 +412,7 @@ def test_exhaustive_review_shape_keeps_every_floor():
         text = prefix + kind + value.format(_cjk()) + anchor + "\npasswd " + _cjk()
         hidden_1_0_8, hidden_main, hidden_now, now, _ = FLOOR._check(text)
         old = _old_proxy_worker(text)
-        assert not FLOOR._hidden(text, old) - FLOOR._hidden(text, _proxy_worker(text)), text
+        assert not secret_floor(text, FLOOR._hidden(text, old)) - FLOOR._hidden(text, _proxy_worker(text)), text
 
 
 # --- Linear time -----------------------------------------------------------------------------------
@@ -469,7 +471,8 @@ def test_masked_floor_result_is_a_fixed_point(name):
     assert product_redact(sanitize_object(result))[0] == result
     floor = _old_full(text)
     for canary in set(_V1_CANARY.findall(text)):
-        if canary not in floor:
+        if canary not in floor and any(
+                secret_position(text, match.start()) for match in re.finditer(re.escape(canary), text)):
             assert canary not in result, (canary, result)
     assert "credential#<" not in result and "<<REDACTED>" not in result
 

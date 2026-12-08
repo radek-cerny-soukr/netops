@@ -27,7 +27,7 @@ from netops_helper import audit as helper_audit, configuration, engine, server
 from netops_helper import config_junos_adapter as adapter
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
-from netops_helper.config_junos_adapter import JUNOS_MARKER as M, JunosSetRedactor
+from netops_helper.config_junos_adapter import MASK as M, JunosSetRedactor
 from netops_helper.configuration import ConfigurationRedactionError, ConfigurationRefusedError
 from test_proxy import DEVICE_PIN, _section
 
@@ -87,17 +87,18 @@ def _redact(text, forbidden=()):
 
 # ------------------------------------------------------------------------------ redactor (real capture)
 
-def test_real_display_set_keeps_the_allowlist_and_hides_every_password_hash():
+def test_real_display_set_returns_every_line_and_masks_only_the_password_hashes():
     text, count, summary = _redact(CONFIG)
     lines, source = text.splitlines(), CONFIG.splitlines()
     assert len(lines) == len(source) == 54
     assert SENTINEL not in text and '$6$' not in text and '$9$' not in text
     for original, shown in zip(source, lines):
         if original.startswith(HIDDEN):
-            assert shown == M
+            # the statement stays, only the hash value is masked
+            assert shown == original.split(' "')[0] + ' "' + M + '"'
         else:
             assert shown == original
-    assert count == 3 and summary['unverified_count'] == 3 and summary['credential_redactions'] == 0
+    assert count == 3 and summary['unverified_count'] == 0 and summary['credential_redactions'] == 3
     for kept in ('set version 26.2R1.7', 'set system host-name host02', 'set system login user user01 class super-user',
                  'set interfaces ge-0/0/1 unit 0 family ethernet-switching vlan members D20',
                  'set vlans D20 l3-interface irb.20', 'set routing-options static route 0.0.0.0/0 next-hop 192.0.2.1',
@@ -105,18 +106,22 @@ def test_real_display_set_keeps_the_allowlist_and_hides_every_password_hash():
         assert kept in lines
 
 
-def test_secret_in_an_allowed_section_and_a_forbidden_value_are_hidden():
-    # DERIVED: an OSPF MD5 key and an NTP key in allowed sections; a description holding the session secret.
+def test_only_the_secret_values_and_a_known_secret_are_masked():
+    # DERIVED: an OSPF MD5 key, an NTP key, a description holding the session secret and an SNMP community.
     extra = ('set protocols ospf area 0.0.0.0 interface irb.10 authentication md5 1 key "$9$abcdefgh"\n'
              'set system ntp authentication-key 1 type md5 value "$9$ijklmnop"\n'
              'set interfaces ge-0/0/1 description "uplink ' + B_SECRET + '"\n'
              'set snmp community public authorization read-only\n'
              'deactivate interfaces ge-0/0/2\n')
     text, count, summary = _redact(CONFIG + extra, (B_SECRET,))
-    tail = text.splitlines()[-5:]
-    assert tail == [M, M, M, M, 'deactivate interfaces ge-0/0/2']
+    assert text.splitlines()[-5:] == [
+        'set protocols ospf area 0.0.0.0 interface irb.10 authentication md5 1 key "' + M + '"',
+        'set system ntp authentication-key 1 type md5 value "' + M + '"',
+        'set interfaces ge-0/0/1 description "uplink ' + M + '"',
+        'set snmp community ' + M + ' authorization read-only',
+        'deactivate interfaces ge-0/0/2']
     assert '$9$' not in text and B_SECRET not in text and 'public' not in text
-    assert summary['credential_redactions'] == 3 and count == 3 + 4
+    assert summary['credential_redactions'] == count == 3 + 4 and summary['unverified_count'] == 0
 
 
 @pytest.mark.parametrize('raw, reason', [
@@ -125,7 +130,7 @@ def test_secret_in_an_allowed_section_and_a_forbidden_value_are_hidden():
     (CONFIG[:-1], 'stream-incomplete'),
     ('', 'stream-incomplete'),
     (CONFIG.replace('set version 26.2R1.7\n', ''), 'redaction-unverifiable'),
-    (CONFIG + 'set interfaces ge-0/0/1 description "open\n', 'redaction-unverifiable'),
+    (CONFIG + 'set interfaces ge-0/0/1 description "open\n', 'stream-incomplete'),
     (CONFIG + '---(more 100%)---\n', 'redaction-unverifiable'),
 ], ids=['ro-access-denied', 'error', 'truncated', 'empty', 'no-version', 'open-quote', 'pager'])
 def test_refused_or_incomplete_capture_never_returns_text(raw, reason):
@@ -162,17 +167,21 @@ def test_compare_lines_of_real_and_derived_answers():
     lines, counts = adapter.compare_lines(COMPARE_SECRET)
     text = '\n'.join(lines)
     assert SENTINEL not in text and '$6$' not in text and '$9$' not in text
+    secret = 'encrypted-password "' + M + '"; ## SECRET-DATA'
     assert lines == ['[edit system]', '-  host-name host01;', '+  host-name host02;',
-                     '[edit system root-authentication]', '- ' + M, '+ ' + M,
-                     '[edit system login]', '+ ' + M, '+        uid 2003;', '+        class read-only;', '+ ' + M,
-                     '+ ' + M, '+        }', '+    }',
+                     '[edit system root-authentication]', '-  ' + secret, '+  ' + secret,
+                     '[edit system login]', '+    user user03 {', '+        uid 2003;', '+        class read-only;',
+                     '+        authentication {', '+            ' + secret, '+        }', '+    }',
                      '[edit system syslog]', '+   host 192.0.2.10 {', '+       any notice;', '+   }']
-    assert counts == {'added_lines': 12, 'removed_lines': 2, 'hidden_added_lines': 4, 'hidden_removed_lines': 1,
+    assert counts == {'added_lines': 12, 'removed_lines': 2, 'hidden_added_lines': 2, 'hidden_removed_lines': 1,
                       'unparsed_lines': 0}
     with pytest.raises(ConfigurationRefusedError):
         adapter.compare_lines(COMPARE_99)
+    # A comment is a line of the comparison; a statement without its terminator is an unknown shape.
     lines, counts = adapter.compare_lines('[edit system]\n+  /* note */\n')
-    assert counts['unparsed_lines'] == 1 and lines[-1] == '+ ' + M
+    assert counts['unparsed_lines'] == 0 and lines == ['[edit system]', '+  /* note */']
+    lines, counts = adapter.compare_lines('[edit system]\n+  host-name host03\n')
+    assert counts['unparsed_lines'] == 1 and lines[-1] == '+  host-name host03'
     assert adapter.visible('Count: 0 lines\n') and not adapter.visible('Count: 8 lines\n')
     assert not adapter.visible('\nerror: permission denied\n')
 
@@ -310,9 +319,10 @@ def test_public_config_read_preserves_utf8_description_and_masks_secrets(env):
                           + f'set interfaces ge-0/0/4 description "Přípojka {B_SECRET}"\n'
                           + literal + '\n' + mixed + '\n')
     data = _ok(_call(env, 'config_read', _read_args()))
-    assert data['capture_complete'] is True and data['credential_redactions'] == 1
+    assert data['capture_complete'] is True and data['credential_redactions'] == 3 + 1
     assert data['untrusted_device_output'].splitlines()[-4:] == [
-        r'set interfaces ge-0/0/4 description "P\u0159\xedpojka"', M, literal,
+        r'set interfaces ge-0/0/4 description "P\u0159\xedpojka"',
+        r'set interfaces ge-0/0/4 description "P\u0159\xedpojka ' + M + '"', literal,
         r'set interfaces ge-0/0/6 description "P\u0159\xedpojka \\"core\\""']
     _assert_clean(data)
 
@@ -374,7 +384,8 @@ def test_live_rollback_comparison_through_the_public_chain(env):
     env['wire'].compare = COMPARE_SECRET
     data = _ok(_call(env, 'config_diff', {'target': 'sw-b', 'platform': 'juniper_junos_els',
                                           'base_snapshot': 'rollback:1', 'other_snapshot': 'running'}))
-    assert data['comparison_complete'] is True and data['hidden_added_lines'] == 4
+    assert data['comparison_complete'] is True and data['hidden_added_lines'] == 2
+    assert data['hidden_removed_lines'] == 1 and data['untrusted_device_output'].count(M) == 3
     _assert_clean(data)
     env['wire'].compare = COMPARE_EMPTY
     data = _ok(_call(env, 'config_diff', {'target': 'sw-b', 'platform': 'juniper_junos_els',
@@ -443,7 +454,7 @@ def test_live_shared_candidate_comparison_through_proxy(env, diff, complete):
     assert data['origin'] == 'device' and data['comparison_complete'] is complete
     if complete:
         assert data['identical'] is False
-        assert (data['hidden_added_lines'], data['hidden_removed_lines']) == (1, 4)
+        assert (data['hidden_added_lines'], data['hidden_removed_lines']) == (1, 2)
         assert '[edit system]\n+  host-name host01;\n-  host-name host02;\n' in data['untrusted_device_output']
     else:
         assert data['missing'] == ['difference_refused'] and 'identical' not in data
@@ -453,7 +464,7 @@ def test_live_shared_candidate_comparison_through_proxy(env, diff, complete):
 @pytest.mark.parametrize('probe, compare, missing', [
     ('Count: 8 lines\n', COMPARE_RO, 'configuration_not_visible'),
     ('Count: 0 lines\n', COMPARE_99, 'difference_refused'),
-    ('Count: 0 lines\n', '[edit system]\n+  /* unknown */\n', 'difference_unparsed'),
+    ('Count: 0 lines\n', '[edit system]\n+  host-name host03\n', 'difference_unparsed'),
 ], ids=['read-only-empty-compare', 'out-of-range', 'unparsed'])
 def test_live_rollback_comparison_is_never_identical_when_unverified(env, probe, compare, missing):
     env['wire'].probe, env['wire'].compare = probe, compare

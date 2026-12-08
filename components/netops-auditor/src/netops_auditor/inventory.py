@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 
 from netops_core import inventory as core
 from netops_core.validation import unprintable_character
@@ -11,6 +12,15 @@ from .platforms import PLATFORMS, catalog_key
 CONSUMER = "auditor"
 FILE_VERSION = core.FILE_VERSION
 SECTION_FIELDS = ("channel", "source", "required_sections", "tls_fingerprint")
+# Only a fortiswitch device carries `fortilink`: {"controller": <device name>, "serial": <serial>}.
+OPTIONAL_SECTION_FIELDS = ("fortilink",)
+FORTILINK_FIELDS = ("controller", "serial")
+# Core's auditor-only platform; the Auditor registers it in platforms.PLATFORMS together with its
+# rule catalog (until then `collect` refuses it for want of a catalog, collect.collect_ssh reads it).
+FORTISWITCH = "fortiswitch"
+FORTISWITCH_SERIAL = re.compile(r"S[0-9A-Z]{11,15}")
+# The switch inherits address, port and pin of its controller; it repeats none of them.
+INHERITED_FIELDS = ("address", "port", "host_key_fingerprint", "host_key", "legacy_ssh")
 CHANNEL_FILE = "file"
 CHANNEL_REST = "fortios-rest"
 CHANNEL_SSH = "ssh"
@@ -25,11 +35,21 @@ Device = core.Device
 
 
 @dataclass(frozen=True)
+class FortiLink:
+    """A FortiSwitch behind its FortiLink controller; ``known_switches`` are the serials of the
+    other switches that the inventory places behind the same controller."""
+    controller: str
+    serial: str
+    known_switches: tuple = ()
+
+
+@dataclass(frozen=True)
 class AuditorSection:
     channel: str
     source: str | None
     required_sections: tuple
     tls_fingerprint: str | None
+    fortilink: FortiLink | None = None
 
 
 def _shape(value) -> str:
@@ -107,6 +127,37 @@ def _checked_tls_fingerprint(where: str, channel: str, value):
     return value.lower()
 
 
+def _checked_fortilink(where: str, entry, channel, value):
+    if entry.platform != FORTISWITCH:
+        if value is not None:
+            raise InventoryError("%s: fortilink belongs only to a device of platform %s" % (where, FORTISWITCH),
+                                 field="inventory.devices[].auditor.fortilink", code="null")
+        return None
+    if not isinstance(value, dict) or sorted(value) != sorted(FORTILINK_FIELDS):
+        raise InventoryError(
+            "%s: fortilink must be an object with exactly %s, a FortiSwitch is read through its FortiLink"
+            " controller" % (where, ", ".join(FORTILINK_FIELDS)),
+            field="inventory.devices[].auditor.fortilink", code="fortilink")
+    controller, serial = value["controller"], value["serial"]
+    if not isinstance(controller, str) or not controller.strip():
+        raise InventoryError("%s: fortilink.controller must name the controller device, got %s"
+                             % (where, _shape(controller)), field="inventory.devices[].auditor.fortilink.controller",
+                             code="text")
+    if not isinstance(serial, str) or FORTISWITCH_SERIAL.fullmatch(serial) is None:
+        raise InventoryError("%s: fortilink.serial must be a FortiSwitch serial number (S and 11 to 15 upper-case"
+                             " letters or digits), got %s" % (where, _shape(serial)),
+                             field="inventory.devices[].auditor.fortilink.serial", code="fortiswitch-serial")
+    if channel != CHANNEL_SSH:
+        raise InventoryError("%s: channel must be %s, a FortiSwitch is read over SSH on its controller"
+                             % (where, CHANNEL_SSH), field="inventory.devices[].auditor.channel", code="channel")
+    inherited = [name for name in INHERITED_FIELDS if getattr(entry, name) is not None]
+    if inherited:
+        raise InventoryError(
+            "%s: %s must be null, the switch is reached through its controller and inherits its address and pin"
+            % (where, ", ".join(inherited)), field="inventory.devices[]." + inherited[0], code="inherited")
+    return FortiLink(controller, serial)
+
+
 def _checked_common(where: str, channel: str, entry) -> None:
     if channel == CHANNEL_FILE:
         if entry.credential is not None:
@@ -127,6 +178,8 @@ def _checked_common(where: str, channel: str, entry) -> None:
                 " certificate in tls_fingerprint, got %r"
                 % (where, CHANNEL_REST, entry.host_key_fingerprint)
             , field='inventory.devices[].host_key_fingerprint', code='null')
+        return
+    if entry.platform == FORTISWITCH:
         return
     if entry.address is None:
         raise InventoryError(
@@ -161,7 +214,7 @@ def section(entry) -> AuditorSection:
     missing = [name for name in SECTION_FIELDS if name not in item]
     if missing:
         raise InventoryError("%s: missing fields: %s" % (where, ", ".join(missing)), field='inventory.devices[].auditor.' + missing[0], code='required')
-    unknown = sorted(set(item) - set(SECTION_FIELDS))
+    unknown = sorted(set(item) - set(SECTION_FIELDS) - set(OPTIONAL_SECTION_FIELDS))
     if unknown:
         raise InventoryError("%s: unknown fields: %s" % (where, ", ".join(unknown)), field='inventory.devices[].auditor', code='unknown-fields')
     channel = _checked_choice(where, "channel", item["channel"], CHANNELS)
@@ -179,7 +232,28 @@ def section(entry) -> AuditorSection:
         source=_checked_source(where, channel, item["source"]),
         required_sections=_checked_sections(where, item["required_sections"]),
         tls_fingerprint=_checked_tls_fingerprint(where, pin_channel, item["tls_fingerprint"]),
+        fortilink=_checked_fortilink(where, entry, channel, item.get("fortilink")),
     )
+
+
+def _controller(devices, entry, link):
+    where = "device %s: auditor section" % entry.name
+    controller = next((item for item in devices if item.name == link.controller), None)
+    if controller is None or catalog_key(controller.platform) != "fortios":
+        raise InventoryError("%s: fortilink.controller must name a fortios device of the inventory" % where,
+                             field="inventory.devices[].auditor.fortilink.controller", code="reference")
+    if controller.address is None or controller.host_key_fingerprint is None or controller.host_key is None:
+        raise InventoryError(
+            "%s: the FortiLink controller %s must carry address, host_key_fingerprint and host_key, the switch"
+            " inherits its pinned SSH target" % (where, controller.name),
+            field="inventory.devices[].auditor.fortilink.controller", code="pin-required")
+    return controller
+
+
+def _switches(devices):
+    """(entry, FortiLink) of every auditor fortiswitch device."""
+    return [(entry, section(entry).fortilink) for entry in devices
+            if entry.auditor is not None and entry.platform == FORTISWITCH]
 
 
 def load(path) -> tuple:
@@ -191,7 +265,36 @@ def load(path) -> tuple:
             except InventoryError as error:
                 error.diagnostic_index = index
                 raise
+    serials = {}
+    for entry, link in _switches(devices):
+        try:
+            _controller(devices, entry, link)
+            if link.serial in serials:
+                raise InventoryError("device %s: fortilink.serial %s is already the switch %s"
+                                     % (entry.name, link.serial, serials[link.serial]),
+                                     field="inventory.devices[].auditor.fortilink.serial", code="duplicate")
+            serials[link.serial] = entry.name
+        except InventoryError as error:
+            error.diagnostic_index = devices.index(entry)
+            raise
     return devices
+
+
+def resolved(devices, entry) -> tuple:
+    """The device and its auditor section ready for collection.
+
+    A fortiswitch device comes back with the address, port and pin of its FortiLink controller
+    and with the serials of the other switches behind that controller; it keeps its own name, so
+    history, baseline and status stay per switch. Any other device comes back unchanged.
+    """
+    item = section(entry)
+    if item.fortilink is None:
+        return entry, item
+    controller = _controller(devices, entry, item.fortilink)
+    known = tuple(sorted(link.serial for other, link in _switches(devices)
+                         if other.name != entry.name and link.controller == controller.name))
+    target = replace(entry, **{name: getattr(controller, name) for name in INHERITED_FIELDS})
+    return target, replace(item, fortilink=replace(item.fortilink, known_switches=known))
 
 
 def device(devices, name) -> Device:

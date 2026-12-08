@@ -68,3 +68,30 @@ def test_other_profiles_do_not_normalize_status_250(monkeypatch):
         assert normalization.output_status(text, rc=250, profile=profile) == "transport_error"
     answer = _read_with(monkeypatch, "linux", "hostname", 250, "host\n")
     assert "exit_status_250" not in str(answer.get("normalized", {}).get("warnings"))
+
+
+# X435-8P-4S and X440G2-12p-10G4 (33.7.1.6-patch1-11): the switch answered and refused the command;
+# the reply said transport_error although the transport worked. The LACP text is the reply quoted in the re-test.
+REFUSALS = {
+    "ipv6_neighbor_address": ((REAL / "exosvm_33.6.1.14/ipv6_neighbor_address.txt").read_text(),
+                              {"address": "2001:db8:1::1"}),
+    "lacp_member": ("Error: LACP member-port does not exist\n", {"interface": "1"}),
+}
+
+
+@pytest.mark.parametrize("query", sorted(REFUSALS))
+def test_cli_refusal_with_status_250_is_not_a_transport_error(monkeypatch, query):
+    from dataclasses import replace
+
+    body, parameters = REFUSALS[query]
+    monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
+    monkeypatch.setattr(engine, "_verified_read", lambda *a, **kw: (250, body))
+    auth = replace(_target("extreme_exos", query),
+                   read_inventory={"interfaces": ["1"], "addresses": ["2001:db8:1::1"]})
+    answer = engine.ssh_read(auth, "extreme_exos", query, parameters, 0, 48000)
+    assert answer["ok"] is False and answer["rc"] == 250
+    assert answer["error_code"] == "device_cli_error"
+    # The status of the other CLI refusals that are neither a permission nor an unsupported command (NX-OS and
+    # IOS XE operational reads): the device answered with text that is no result.
+    assert answer["status"] == "unparsed"
+    assert answer.get("complete") is not True and answer["normalized"]["coverage"]["complete"] is False

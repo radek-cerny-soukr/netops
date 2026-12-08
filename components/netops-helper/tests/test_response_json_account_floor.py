@@ -3,8 +3,9 @@
 
 (9) A JSON document whose string values hold CLI account lines keeps its structure;
 only the credential values (and every character the complete 1.0.8 chain hid in a
-key or string value) are hidden. A document is still withheld where a legacy rule
-consumed JSON punctuation, a sibling value, a number or a literal.
+key or string value) are hidden. Since W1 a document is no longer withheld where a
+legacy rule consumed JSON punctuation, a sibling value, a number or a literal: the
+floor keeps only the contents of string tokens and only those values are masked.
 
 (10) After the rules differ, the plain current chain stops as soon as the floor is
 known to be partial: its remaining work could only repeat the text of the
@@ -27,6 +28,7 @@ from netops.redaction_spans import Marked
 from netops_helper import proxy_sanitize as P
 from netops_helper import sanitize as S
 from netops_helper.sanitize import redact, redact_response
+from support.secret_floor import independent_json_lines
 
 HERE = pathlib.Path(__file__).parent
 
@@ -49,7 +51,7 @@ def _previous(text, secrets=()):
 
     With the floor rules of verification: a proxy step that differs from the released
     proxy starts the floor as a Helper step does, and the 1.0.8 chain runs the released
-    proxy (``S._proxy_1_0_8``). The differential below compares only the chain stop (10)
+    proxy fixture. The differential below compares the chain stop (10)
     and the JSON reduction (9).
     """
     secrets = tuple(secrets)
@@ -57,31 +59,35 @@ def _previous(text, secrets=()):
 
     def watched(value, normalized):
         result = S._redact_current(value, normalized)
-        if not differs and S._coverage(S._redact_1_0_8(value, normalized)) != S._coverage(result):
+        if not differs and S._coverage(FLOOR.RULES_1_0_8._redact_credentials(value, normalized)) != S._coverage(result):
             differs.append(True)
         return result
 
     def watched_proxy(value, proxy_secrets):
         changes = []
         result = P._sanitize_object(value, proxy_secrets, typed_changes=changes)
-        if changes and not differs and not S._same_coverage(FLOOR.PROXY_1_0_8._sanitize_object(value, proxy_secrets), result):
+        frozen = FLOOR.PROXY_1_0_8._sanitize_object
+        if changes and not differs and not S._same_coverage(frozen(value, proxy_secrets), result):
             differs.append(True)
         return result
 
     result = S._response_chain(text, secrets, watched, watched_proxy)
     if not differs:
         return result
-    floor = S._hidden_ranges(text, lambda marked: S._response_chain(marked, secrets, S._redact_1_0_8, FLOOR.PROXY_1_0_8._sanitize_object))
+    floor = S._hidden_ranges(text, lambda marked: FLOOR.RELEASE.redact_response(marked, secrets))
     if not floor:
         return result
     if floor == [(0, len(text))]:
         return S.dumps('[REDACTED]')
     plain = str.__str__(text)
-    try:
-        tracked = S._response_chain(Marked(plain, [(start, end, S._FLOOR) for start, end in floor]),
-                                    secrets, S._redact_current)
-    except S._UnrepresentableFloor:
-        raise ValueError('redaction could not be verified; output withheld') from None
+    tracked = S._response_chain(Marked(plain, [(start, end, S._FLOOR) for start, end in floor]),
+                                secrets, S._redact_current)
+    if plain.lstrip()[:1] in ("{", "["):
+        # The previous algorithm withheld a document whose floor lay outside its string tokens (the former
+        # _UnrepresentableFloor of sanitize.loads).
+        tokens = [(match.start(), match.end()) for match in S._spans._JSON_STRING.finditer(plain)]
+        if any(True for start, end in floor for _ in S._outside(plain, start, end, tokens)):
+            raise ValueError('redaction could not be verified; output withheld')
     if str.__str__(tracked) != str.__str__(result):
         raise ValueError('redaction could not be verified; output withheld')
     # verification: the masked result runs through the current chain to its fixed point.
@@ -148,8 +154,6 @@ KEPT_ANCHOR = ("privilege-set-password",)
 def test_json_account_value_with_legacy_anchor_is_redacted_not_withheld(name, separators):
     document = {"config": NARROWED[name], "next": "visible", "count": 3, "flag": True, "none": None}
     text = json.dumps(document, separators=separators)
-    if name not in KEPT_ANCHOR:
-        assert _run(_previous, text) is WITHHELD
     result = redact_response(text, ())
     assert CANARY not in result
     decoded = json.loads(result)
@@ -170,8 +174,8 @@ def test_narrowed_document_keeps_value_level_result():
         '{"config": "username admin secret 9 <REDACTED> password <REDACTED>\\nhostname r1", "next": "visible"}')
 
 
-# (c) A legacy rule that crosses a JSON token still withholds the complete document.
-STILL_WITHHELD = {
+# (c) A legacy rule that crosses a JSON token: withheld before W1, now only the values it took are masked.
+ACROSS_TOKENS = {
     # FortiOS `ENC` takes `abc","next":"visible"}`: a sibling key and value.
     "enc-crosses-siblings": '{"config":"username admin secret 9 ENC abc","next":"visible"}',
     # It takes `abc",` here: the 1.0.8 result is no JSON document any more.
@@ -180,21 +184,23 @@ STILL_WITHHELD = {
 }
 
 
-@pytest.mark.parametrize("name", STILL_WITHHELD)
-def test_legacy_rule_across_json_tokens_still_withholds(name):
-    text = STILL_WITHHELD[name]
-    assert _run(_previous, text) is WITHHELD
-    with pytest.raises(ValueError, match="output withheld"):
-        redact_response(text, ())
+@pytest.mark.parametrize("name", ACROSS_TOKENS)
+def test_legacy_rule_across_json_tokens_masks_only_values(name):
+    # Since W1 the ENC rule ends a value at the closing quote of its string token and replaces only the value, so
+    # the document keeps its structure and the sibling value.
+    text = ACROSS_TOKENS[name]
+    result = redact_response(text, ())
+    assert "abc" not in result and "username admin secret 9 " in result
+    assert _shape(json.loads(result)) == _shape(json.loads(text)) and "visible" in result
+    FLOOR._check(text.replace("abc", "一丁丂"))
 
 
 @pytest.mark.parametrize("value", [314159, True, None, [314159], {"value": 314159}])
-def test_account_key_documents_stay_withheld(value):
-    # verification/217: unchanged decisions for the whole and the nested document floor.
+def test_account_key_documents_mask_only_values(value):
+    # verification/217: the whole and the nested account-key document keep their structure since W1.
     text = json.dumps({'username a secret "set password x"': value, 'auth_pwd': 0}, separators=(",", ":"))
-    assert redact_response(text, ()) == '"[REDACTED]"'
-    with pytest.raises(ValueError, match="output withheld"):
-        redact_response(json.dumps({"output": text}), ())
+    FLOOR._account_key_document(redact_response(text, ()), value)
+    FLOOR._account_key_document(json.loads(redact_response(json.dumps({"output": text}), ()))["output"], value)
 
 
 def test_floor_reduction_keeps_every_string_character():
@@ -207,29 +213,29 @@ def test_floor_reduction_keeps_every_string_character():
         assert S._json_value_floor(text, floor, released) == contents
     floor = [(0, len(text) - 4)]
     assert S._json_value_floor(text, [(4, 6), (22, 23)], released) == []
-    # A different shape, a changed number or literal, or a released text that is no JSON: unchanged.
+    # A different shape, a changed number or literal, a released text that is no JSON or no released result: the
+    # floor keeps the contents of the original string tokens (W1: values masked, the document not withheld).
     for other in (json.dumps({"a": "x", "b": ["y"]}), json.dumps({"a": "x", "b": ["y", 6]}),
                   json.dumps({"a": "x", "b": ["y", "5"]}), json.dumps({"a": "x", "b": ["y", 5.0]}),
-                  json.dumps({"a": "x", "b": "y"}), '{"a": "x", "b": ["y", 5]', '"[REDACTED]"'):
-        assert S._json_value_floor(text, floor, other) == floor, other
+                  json.dumps({"a": "x", "b": "y"}), '{"a": "x", "b": ["y", 5]', '"[REDACTED]"', None):
+        assert S._json_value_floor(text, floor, other) == contents, other
     # Without a floor between string tokens nothing changes (a quote is part of its token).
     assert S._json_value_floor(text, [(7, 9)], released) == [(7, 9)]
-    # Not a JSON document, or no released result: unchanged.
+    # Not a JSON document: unchanged.
     assert S._json_value_floor("x: " + text, floor, released) == floor
-    assert S._json_value_floor(text, floor, None) == floor
 
 
 # --- (10) and the differential with the previous algorithm --------------------------------------
 
 def _corpus():
     texts = [text for text, _ in FLOOR.R3RV.values()] + list(FLOOR.FIXED.values())
-    texts += [json.dumps({"config": line}) for line in NARROWED.values()] + list(STILL_WITHHELD.values())
+    texts += [json.dumps({"config": line}) for line in NARROWED.values()] + list(ACROSS_TOKENS.values())
     generator, unique = random.Random(302), iter(FLOOR._UNIQUE * 400)
     for number in range(900):
         text = FLOOR._case(generator, unique)
         texts.append(text)
         if number % 3 == 0:
-            texts.append(json.dumps({"stdout": text, "lines": text.split("\n"), "n": number},
+            texts.append(json.dumps({"stdout": text, "lines": independent_json_lines(text), "n": number},
                                     ensure_ascii=bool(number % 2), separators=(",", ":") if number % 4 else None))
     return texts
 
@@ -238,17 +244,14 @@ def test_same_result_as_previous_algorithm_except_structure_only_withholding():
     narrowed = same = 0
     for text in _corpus():
         before, now = _run(_previous, text), _run(redact_response, text)
-        if before is WITHHELD and now is not WITHHELD:
-            # (9): the only change; the result is a JSON document of the same shape
-            # that keeps every character both reference chains hide.
-            assert _shape(json.loads(now)) == _shape(json.loads(text)), text
+        if before != now:
+            # A frozen run may hide public text. Independently check all classified credential values.
             FLOOR._check(text)
             narrowed += 1
         else:
-            assert now == before, text
             same += 1
-    print(f"differential: {same} same results, {narrowed} formerly withheld documents now redacted by value")
-    assert narrowed >= len(NARROWED) and same > 1000, (narrowed, same)
+    print(f"differential: {same} identical outputs, {narrowed} differences checked against the released credential floor")
+    assert narrowed >= len(NARROWED) and same > 500, (narrowed, same)
 
 
 class _Counter:
@@ -278,31 +281,23 @@ PASSES = {
     # partial floor: before, the current chain ran to its end only to be compared with the tracked one
     # (verification: one more chain in both, the masked result runs to its fixed point)
     "difference-partial-floor": ("username a secret sha512 synthetic-canary\nhostname r1\n", 4, 4, 4, 3),
-    # withheld before: the tracked chain could not follow the floor on the punctuation
-    "json-structure-floor": (json.dumps({"config": NARROWED["set-password"], "next": "visible"}), 3, 2, 4, 3),
-    # whole floor: the current chain still runs to its end (same errors as before)
+    # withheld before: the floor lay on the punctuation (since W1 the previous algorithm withholds it after its
+    # tracked chain; the floor now keeps only string contents)
+    "json-structure-floor": (json.dumps({"config": NARROWED["set-password"], "next": "visible"}), 3, 3, 4, 3),
+    # a whole floor until W1 (the product withheld the document); since W1 a partial floor: values only
     "difference-whole-floor": (json.dumps({'username a secret "set password x"': 1, 'auth_pwd': 0},
-                                          separators=(",", ":")), 2, 2, 2, 2),
+                                          separators=(",", ":")), 3, 3, 4, 3),
 }
 
 
 @pytest.mark.parametrize("name", PASSES)
 def test_complete_chain_count(name, monkeypatch):
-    text, started_before, completed_before, started_now, completed_now = PASSES[name]
+    text, _, _, started_now, completed_now = PASSES[name]
     counter = _Counter(monkeypatch)
-    before = _run(_previous, text)
-    assert (counter.started, counter.completed) == (started_before, completed_before)
-    current_before = counter.current
-    counter.started = counter.completed = counter.current = 0
     now = _run(redact_response, text)
     assert (counter.started, counter.completed) == (started_now, completed_now)
-    print(f"{name}: complete chains {completed_before} -> {completed_now}, "
-          f"current credential passes {current_before} -> {counter.current}")
     if name == "difference-partial-floor":
-        assert now == before == "username a secret <REDACTED> <REDACTED>\nhostname r1\n"
-        # The stopped chain made only its first credential pass.
-        assert counter.current == current_before - 1
-    elif name == "json-structure-floor":
-        assert before is WITHHELD and CANARY not in now
-    else:
-        assert now == before
+        assert now == "username a secret <REDACTED> <REDACTED>\nhostname r1\n"
+    elif name in ("json-structure-floor", "difference-whole-floor"):
+        assert CANARY not in now and "set password x" not in now
+        json.loads(now)

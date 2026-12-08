@@ -310,6 +310,22 @@ PROBE_ROW = re.compile(r"probe-(amd64|arm64)")
 # Every probe records these measurements, including a documented NOT RUN for any architecture exception.
 PROBE_REQUIRED_MEASUREMENTS = ("openssl-library", "site-packages-scan", "openssl-padlock-engine")
 PROBE_ARCH_EXCEPTIONS = {"amd64": (), "arm64": ("openssl-padlock-engine",)}
+# Engine functional regression rows of the signed set. Releases up to 1.0.17 sign one GitHub Actions report per role
+# and architecture (actions-<arch>-engine-<role>). From 1.0.18 the engine regression runs once outside GitHub Actions
+# on the exact candidate image index for amd64 and the set signs engine-amd64-<role>; the Admin report is merged from
+# its six shards by merge_admin_reports.py. The version of the set selects the rows; a set with rows of the other
+# scheme fails.
+ENGINE_ROLES = ("core", "helper", "auditor", "admin")
+LOCAL_ENGINE_FROM = (1, 0, 18)
+LOCAL_ENGINE_ARCHES = ("amd64",)
+ANY_ENGINE_ROW = re.compile(r"(?:actions-[a-z0-9]+-engine|engine-[a-z0-9]+)-(?:%s)" % "|".join(ENGINE_ROLES))
+ENGINE_BLOCKING_COUNTS = ("failed", "error", "skipped", "deselected", "xfailed")
+# The merged Admin report (1.0.18 on) proves the coverage of its shards in admin_shards, one entry per shard 1 to 6 with
+# the identity and the result of the shard; a report of a direct run of the whole Admin role has none and fails.
+ADMIN_SHARDS = 6
+ADMIN_SHARD_KEYS = ("shard", "candidate_commit", "candidate_image", "architecture", "module_count", "modules_sha256",
+                    "counts", "status")
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 DOCKER_MODES = ("rootful", "rootless")
 STEP3_BRANCHES = ("root", "docker-group", "administrator", "rootless")
 STEP5_BRANCHES = ("download", "files-handed")
@@ -813,11 +829,93 @@ def probe_findings(arch, report, platform_digests):
     return found
 
 
+def local_engine_rows(version):
+    """True when the set of this release version signs the local engine rows engine-<arch>-<role>."""
+    return tuple(int(part) for part in version.split(".")) >= LOCAL_ENGINE_FROM
+
+
+def engine_rows(version):
+    """The engine regression rows that the signed set of this release version requires, as {row: (arch, role)}."""
+    if local_engine_rows(version):
+        return {"engine-%s-%s" % (arch, role): (arch, role) for arch in LOCAL_ENGINE_ARCHES for role in ENGINE_ROLES}
+    return {"actions-%s-engine-%s" % (arch, role): (arch, role) for arch in ARCHES for role in ENGINE_ROLES}
+
+
+def engine_findings(arch, role, report):
+    """A local engine report (1.0.18 on): one role on one architecture, and a PASS only with every selected test passed.
+
+    The candidate commit and image index of the report are checked with every report of the set."""
+    found = []
+    if report.get("architecture") != arch:
+        found.append("engine report: architecture is not " + arch)
+    if report.get("role") != role:
+        found.append("engine report: role is not " + role)
+    checks = report["checks"]
+    if [check.get("check") for check in checks] != [role + "-functional-regression"]:
+        found.append("engine report: checks are not the single check %s-functional-regression" % role)
+    counts = report.get("counts")
+    skips = report.get("conditional_skips")
+    if not isinstance(counts, dict) or not all(integer(value) and value >= 0 for value in counts.values()):
+        found.append("engine report: counts are not test counts")
+    elif not isinstance(skips, list):
+        found.append("engine report: conditional_skips is not a list")
+    elif any(check.get("status") == "PASS" for check in checks) and (
+            not counts.get("passed") or any(counts.get(name, 0) for name in ENGINE_BLOCKING_COUNTS) or skips):
+        found.append("engine report: PASS without every selected test passed")
+    if report.get("shard") is not None or report.get("modules") is not None:
+        found.append("engine report: a single shard, not the report of the whole role")
+    if role == "admin":
+        # The proof of shard coverage of a report that is otherwise a whole passed run of the role.
+        if not found:
+            found.extend(admin_shards_findings(report))
+    elif "admin_shards" in report:
+        found.append("engine report: admin_shards in the report of role " + role)
+    return found
+
+
+def admin_shards_findings(report):
+    """The merged Admin report of merge_admin_reports.py: admin_shards lists shards 1 to 6 in order, each of the
+    commit, image index and architecture of the report, with its own modules and every selected test passed, and
+    the passed tests of the shards add up to the report."""
+    shards = report.get("admin_shards")
+    if not isinstance(shards, list) or not shards:
+        return ["engine report: no admin_shards, not the merge of the six Admin shards"]
+    if len(shards) != ADMIN_SHARDS or any(not isinstance(entry, dict) for entry in shards):
+        return ["engine report: admin_shards does not list the %d Admin shards" % ADMIN_SHARDS]
+    found = []
+    if [entry.get("shard") if integer(entry.get("shard")) else None for entry in shards] != list(range(1, ADMIN_SHARDS + 1)):
+        found.append("engine report: admin_shards does not list the shards 1 to %d once each in order" % ADMIN_SHARDS)
+    if any(sorted(entry) != sorted(ADMIN_SHARD_KEYS) for entry in shards):
+        found.append("engine report: an admin_shards entry does not have exactly the fields " + ", ".join(ADMIN_SHARD_KEYS))
+        return found
+    identity = ("candidate_commit", "candidate_image", "architecture")
+    if any(entry[key] != report.get(key) for entry in shards for key in identity):
+        found.append("engine report: an Admin shard of another candidate commit, image index or architecture")
+    hashes = [entry["modules_sha256"] for entry in shards]
+    if (any(not integer(entry["module_count"]) or entry["module_count"] <= 0 for entry in shards)
+            or any(not isinstance(value, str) or not SHA256_HEX.fullmatch(value) for value in hashes)
+            or len(set(hashes)) != len(hashes)):
+        found.append("engine report: an Admin shard without its own test modules")
+    total = 0
+    for entry in shards:
+        counts = entry["counts"]
+        if (entry["status"] != "PASS" or not isinstance(counts, dict)
+                or not all(integer(value) and value >= 0 for value in counts.values())
+                or not counts.get("passed") or any(counts.get(name, 0) for name in ENGINE_BLOCKING_COUNTS)):
+            found.append("engine report: Admin shard %s did not pass every selected test" % entry["shard"])
+            continue
+        total += counts["passed"]
+    if not found and report["counts"].get("passed") != total:
+        found.append("engine report: passed tests differ from the sum of the Admin shards")
+    return found
+
+
 def acceptance_findings(accepted, required, historical=False):
     """Structural findings of the signed acceptance set, as (file, kind) pairs.
 
     historical: the published 1.0.13 set (see release_addendum.py): its blind installation reports precede the
-    structured fields and it has no image probe reports; every other check applies."""
+    structured fields and it has no image probe reports; every other check applies, including its engine rows.
+    The engine rows follow the version of the set (engine_rows)."""
     if accepted is None:
         return [("acceptance", "no acceptance manifest")] if required else []
     findings = list(accepted.findings)
@@ -834,6 +932,7 @@ def acceptance_findings(accepted, required, historical=False):
         findings.append(("acceptance", "approved client check sets unreadable"))
     clients = []
     probe_measurements = {}
+    engines = engine_rows(accepted.version)
     for row, report in sorted(accepted.reports.items()):
         file = "acceptance-%s.json" % row
         if row in CLIENT_ROWS:
@@ -853,6 +952,9 @@ def acceptance_findings(accepted, required, historical=False):
             findings.extend((file, kind) for kind in blind_install_findings(
                 install.group(2), report, accepted.version, digests, accepted.image, historical))
             continue
+        if row in engines and local_engine_rows(accepted.version):
+            findings.extend((file, kind) for kind in engine_findings(*engines[row], report))
+            continue
         probe = PROBE_ROW.fullmatch(row)
         if probe:
             arch = probe.group(1)
@@ -869,6 +971,11 @@ def acceptance_findings(accepted, required, historical=False):
             findings.append((manifest_name, "required client report missing: " + row))
     if not any(isinstance(row, str) and BLIND_INSTALL_ROW.fullmatch(row) for row in rows):
         findings.append((manifest_name, "no blind installation report"))
+    for row in engines:
+        if row not in rows:
+            findings.append((manifest_name, "required engine report missing: " + row))
+    for row in sorted(row for row in rows if isinstance(row, str) and ANY_ENGINE_ROW.fullmatch(row) and row not in engines):
+        findings.append((manifest_name, "engine report row of another release scheme: " + row))
     if historical:
         return findings
     for arch in ARCHES:
@@ -927,7 +1034,8 @@ def main():
     parser.add_argument("directory")
     parser.add_argument("--acceptance", action="store_true",
                         help="require the signed acceptance set (acceptance manifest, release manifest, checksum list, client, "
-                             "blind installation and image probe reports); a directory with an acceptance manifest is always "
+                             "blind installation, image probe and engine reports: engine-amd64-<role> from 1.0.18, the Admin "
+                             "row with the admin_shards of merge_admin_reports.py; actions-<arch>-engine-<role> before); a directory with an acceptance manifest is always "
                              "checked this way. Use it for every set that is signed or published.")
     args = parser.parse_args()
     lines = gate(args.directory, args.acceptance)

@@ -172,6 +172,18 @@ class AdminUnifiedAuditPaths(unittest.TestCase):
             main.assert_called_once_with([command, "--config", "/var/lib/netops/admin/config.json",
                                           "--device", "adc", "--pool", "P"], require_export=False)
 
+    def test_operator_supplies_state_configuration_to_exos_restore_and_maintenance(self):
+        # 1.0.18 live test X440-E: exos-restore needed --config by hand, unlike preview and apply
+        from netops import operator
+        for command in ("exos-restore", "exos-maintenance"):
+            with self.subTest(command=command), patch("netops.operator.os.geteuid", return_value=0), \
+                 patch("netops.operator.acquire_state", return_value=99), patch("netops.operator.demote"), \
+                 patch("netops.operator._admin_audit_preflight"), patch("netops.operator.role_environment"), \
+                 patch("netops.operator.os.close"), patch("netops_admin.cli.main", return_value=0) as main:
+                self.assertEqual(operator.role_cli("admin", [command, "--device", "x440"]), 0)
+            main.assert_called_once_with([command, "--config", "/var/lib/netops/admin/config.json",
+                                          "--device", "x440"], require_export=False)
+
     def test_worker_selects_unified_audit_policy_before_accepting_mcp_calls(self):
         import asyncio
         import json

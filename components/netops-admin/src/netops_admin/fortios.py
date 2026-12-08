@@ -2517,15 +2517,64 @@ def webhook_part_names(change_id: str) -> dict:
     return names
 
 
-def management_interface(snapshot, address):
-    """Find the interface configured with the inventory address, including an HA management IP."""
-    holders = [(name, entry) for name, entry in (snapshot.entries("system interface") or {}).items()
+# the addresses the interfaces hold now; an interface that takes its address by DHCP shows no address in its
+# configuration (FortiGate 80F 8.0.3 build0253, wan1 by DHCP: "set mode dhcp" and no "set ip"), and the leased
+# address appears under the name of that interface (devname=wan1). PPPoE is not accepted: the Fortinet documentation
+# does not show under which device name diagnose ip address list reports a PPPoE address, so it stays refused.
+QUERY_ADDRESSES = "diagnose ip address list"
+RUNTIME_ADDRESS_MODES = ("dhcp",)
+_ADDRESS_ROW = re.compile(r"IP=(?P<ip>[0-9]{1,3}(?:\.[0-9]{1,3}){3})->[0-9.]+/[0-9.]+ index=[0-9]+ devname=(?P<name>\S+)")
+
+
+def runtime_addresses(text: str) -> list:
+    """(interface, IPv4 address) of every row of diagnose ip address list; an address row in another form or an
+    answer without address rows refuses."""
+    rows = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line.startswith("IP="):
+            continue
+        match = _ADDRESS_ROW.fullmatch(line)
+        if match is None:
+            raise Rejected(["the addresses the interfaces hold cannot be read (%s)" % QUERY_ADDRESSES])
+        rows.append((match["name"], match["ip"]))
+    if not rows:
+        raise Rejected(["the addresses the interfaces hold cannot be read (%s)" % QUERY_ADDRESSES])
+    return rows
+
+
+def management_interface(snapshot, address, runtime=None):
+    """Find the interface configured with the inventory address, including an HA management IP. With the runtime
+    addresses (runtime_addresses) an interface that takes its address by DHCP holds it when exactly that one
+    interface holds the address now and the address is configured on no interface."""
+    entries = snapshot.entries("system interface") or {}
+    holders = [(name, entry) for name, entry in entries.items()
                if entry.values("management-ip")[:1] == (address,) or (
                    entry.value("mode", "static") == "static" and entry.values("ip")[:1] == (address,))]
+    if not holders and runtime is not None:
+        names = [name for name, held in runtime if held == address]
+        holders = [(name, entries[name]) for name in names[:1] if len(names) == 1 and name in entries
+                   and entries[name].value("mode", "static") in RUNTIME_ADDRESS_MODES]
     return holders[0] if len(holders) == 1 else None
 
 
-def webhook_prechecks(snapshot, address: str, credential_kind) -> list:
+def needs_runtime_addresses(snapshot, address) -> bool:
+    """The configuration holds no IPv4 device address: the runtime addresses can show the DHCP interface."""
+    try:
+        ipaddress.IPv4Address(address)
+    except ValueError:
+        return False
+    return management_interface(snapshot, address) is None
+
+
+def read_management_addresses(snapshot, query, *addresses):
+    """Read the interface address list once when an inventory IPv4 address needs DHCP evidence."""
+    if any(needs_runtime_addresses(snapshot, address) for address in addresses):
+        return runtime_addresses(query(QUERY_ADDRESSES))
+    return None
+
+
+def webhook_prechecks(snapshot, address: str, credential_kind, runtime=None) -> list:
     reasons = []
     try:
         ipaddress.IPv4Address(address)
@@ -2533,7 +2582,7 @@ def webhook_prechecks(snapshot, address: str, credential_kind) -> list:
         reasons.append("the webhook safeguard needs the device address as an IPv4 address, not a host name")
         address = None
     if address is not None:
-        holder = management_interface(snapshot, address)
+        holder = management_interface(snapshot, address, runtime)
         if holder is None:
             reasons.append("the webhook safeguard calls the device at %s, but no interface holds that address" % address)
         elif "https" not in holder[1].values("allowaccess"):

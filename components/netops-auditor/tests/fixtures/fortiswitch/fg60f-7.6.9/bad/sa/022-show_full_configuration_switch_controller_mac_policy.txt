@@ -1,0 +1,5 @@
+show full-configuration switch-controller mac-policy
+config switch-controller mac-policy
+end
+
+FortiGate-60F # 

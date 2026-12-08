@@ -13,7 +13,40 @@ from .sanitize import redact
 
 MAX_SNAPSHOT = 2_000_000
 CURRENT_VDOM = re.compile(r"(?m)^Current virtual domain:([^\r\n]+)(?=\n|\Z)")
-SECRET_ATTRIBUTE = re.compile(r"(?:^|[-_])(?:password|passwd|passphrase|pwd|psk|psksecret|secret|token|private.key|community|api.key)(?:$|[-_])",re.I)
+# Only the value of a secret class is masked (docs/security/secret-classes.md): a password-typed attribute of the
+# schema, a secret field or SNMP community of the FortiOS field policy, an attribute named like a secret (exact
+# name, never a part of one), ENC ciphertext, a crypt hash and a private key. The attribute name and ENC stay.
+MASK = "<REDACTED>"
+_HASH = re.compile(r"^\$(?:[0-9]|apr1|2[aby])\$")
+_PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY")
+
+
+def _field_policy(library):
+    from . import config_fortios
+    try:
+        return config_fortios.policy_for(tuple(library.identity))
+    except (ValueError, TypeError):
+        return config_fortios.default_policy()
+
+
+def _secret_attributes(policy, path):
+    """The secret attribute names of a schema path (the configuration levels joined by spaces) in the policy."""
+    from .configuration import _SNMP_COMMUNITY_PATHS
+    names = {field for context, field in policy.secret_fields if " ".join(context) == path}
+    if any(" ".join(context) == path for context in _SNMP_COMMUNITY_PATHS):
+        names.add("name")
+    return names
+
+
+def _listed_attributes(policy, path):
+    """Attribute names that the policy lists at this path as published, free-format or header fields: a secret name
+    there is no secret (configuration.FullConfigPolicy.secret, review sanit-w6)."""
+    listed = policy.public_fields | policy.unverified_fields | policy.inline_header_fields
+    return {field for context, field in listed if " ".join(context) == path}
+
+
+def _masked(values):
+    return ["ENC", MASK] if len(values) > 1 and values[0] == "ENC" else [MASK]
 
 
 def binding(auth, registry_path=None):
@@ -83,6 +116,9 @@ def snapshot(library,text,path,view,vdom,owners,secrets=(),current_vdom=None):
     if not wrapped and vdom is not None and vdom!=current_vdom:
         raise schema.SchemaError("the selected VDOM is outside the verified snapshot")
     metadata=library.node(path)["attrs"]
+    policy=_field_policy(library)
+    secret_names=_secret_attributes(policy,path)
+    listed=_listed_attributes(policy,path)
     objects=[]
     for instance in schema.config_instances(library,tree):
         scope=instance.scope if wrapped or instance.scope is None else current_vdom
@@ -94,9 +130,15 @@ def snapshot(library,text,path,view,vdom,owners,secrets=(),current_vdom=None):
         for name,value in instance.node.attrs.items():
             if value.unset:
                 continue
-            sensitive=(name not in metadata or SECRET_ATTRIBUTE.search(name) or metadata[name].get("type")=="password"
-                       or "ENC" in value.values)
-            attributes[redact(name,secrets)]=["<REDACTED>"] if sensitive else [redact(v,secrets) for v in value.values]
+            values=list(value.values)
+            secret=(name in secret_names or (name in policy.secret_names and name not in listed)
+                    or (name in metadata and metadata[name].get("type")=="password")
+                    or (len(values)>1 and values[0]=="ENC"))
+            if secret:
+                shown=_masked(values)
+            else:
+                shown=[MASK if _HASH.match(v) or _PRIVATE_KEY.search(v) else redact(v,secrets) for v in values]
+            attributes[redact(name,secrets)]=shown
         item={"vdom":redact(scope or "global",secrets),"owners":[[p,redact(k,secrets)] for p,k in instance.owners],
               "attributes":attributes}
         if view=="show":

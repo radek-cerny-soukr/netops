@@ -497,7 +497,8 @@ def test_gigabit_half_duplex_is_an_invalid_request(tmp_path, monkeypatch):
     req = request(table="link-profile", key=key, changes={"speed": "1000", "duplex": "half"}, endpoint_impact=key)
     result = execute.preview(runtime, name, req)
     assert result["reason_codes"] == ["cisco_port_request_invalid"], result
-    assert device.check_queries == before_queries
+    # the prechecks read only the privilege of the check account (check_account_privilege), never the port
+    assert device.check_queries == before_queries + [exec_ios.QUERY_PRIVILEGE]
     assert not device.applied_blocks
 
 

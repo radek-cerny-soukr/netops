@@ -44,7 +44,7 @@ virtual machines; the dates are those of the runs.
 | Refusal of a firewall rule dropping the Admin SSH port | live | refused: unsupported firewall family | 2026-12-04 |
 | Pending systemd-networkd edit (`linux_networkd_pending`), also a copy with an older modification time | – | live | 2026-12-04 |
 | Update of a local user | offline only | unsupported account family | – |
-| ifupdown2 (Proxmox VE) network configuration | offline only (simulated host) | offline only | – |
+| ifupdown2 (Proxmox VE) network configuration | offline only (simulated host) | offline only; IPv4 address apply and undo live on Proxmox VE 9.3.1 (Debian 13.8) | 2026-12-07 |
 | NetworkManager network configuration | offline only (simulated host) | offline only | – |
 
 Offline means tests on a simulated host with real command outputs. Runtime `firmware_support.status` describes the
@@ -119,8 +119,9 @@ finish your own netplan changes with `netplan apply` (or revert them) before you
 
 The IPv4 address, VLAN and static route operations also work with native systemd-networkd on Debian 13.7 and
 ifupdown2 on Proxmox VE 9 (Admin reports the Debian 13 point release it runs on; the profiles list no Proxmox
-version). systemd-networkd was measured live on Debian 13.7 (see Verification); ifupdown2 was
-verified offline using tool outputs and a simulated transport. A Debian host whose network netplan owns (the
+version). systemd-networkd was measured live on Debian 13.7 (see Verification). For ifupdown2, the IPv4 address
+create and its undo were measured live on Proxmox VE 9.3.1 with Debian 13.8 on 2026-12-07. The other ifupdown2
+operations were verified offline using tool outputs and a simulated transport. A Debian host whose network netplan owns (the
 default of the Debian cloud images) has no Admin family: the native families refuse it (`linux_mixed_ownership`,
 netplan configuration is also present) and the netplan family is limited to Ubuntu. Debian names its point release
 only in `/etc/debian_version`; Admin reports that version (for example 13.7) when it belongs to `VERSION_ID`. MTU and
@@ -152,7 +153,15 @@ bridge membership changes are outside these profiles.
 - **ifupdown2** uses `/etc/network/interfaces.d/netops` after proving a direct `source` or `source-directory`
   include with the installed parser. It checks the running configuration with `ifquery -a -c`, parses the candidate
   separately and runs
-  `ifreload -a -s` under the safeguard before reloading. The reload restricts `ifreload -a` to the affected
+  `ifreload -a -s` under the safeguard before reloading. ifupdown2 exits with status 1 for a warning as well, for
+  example `warning: vmbr0: bridge-fd: value of out range "0"` for the `bridge-fd 0` a default Proxmox VE installation
+  writes. ifupdown2 also reports invalid attribute values as warnings, so the preview runs the same check on the
+  installed configuration and only the warnings it reports there pass: they are part of the plan (`reload`,
+  `restore_reload` and `prechecks`), so a change of them before the apply is `plan_changed`. These warnings do not
+  stop the reload or the safeguard return; Admin records the warnings of the write as the `linux_reload_warnings`
+  step in the change journal and the operation log. A warning that the change adds, an `error:` line or any other
+  output stops the reload; an error in the installed configuration refuses the preview with
+  `linux_ifupdown_invalid`. The reload restricts `ifreload -a` to the affected
   interfaces. Routes use ifupdown2 hooks, with explicit removal of an owned route when its hook is removed.
   Proxmox bridges and their ports, corosync links, pending Proxmox configuration and foreign hooks are protected.
 

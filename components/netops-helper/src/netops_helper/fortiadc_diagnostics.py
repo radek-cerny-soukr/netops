@@ -144,12 +144,6 @@ FOOTERS = frozenset({
 RECORD_START = re.compile(r"^date=\d{4}-\d{2}-\d{2} time=\d{2}:\d{2}:\d{2}(?: |$)")
 RECORD_TIMESTAMP = re.compile(r"^date=(\d{4}-\d{2}-\d{2}) time=(\d{2}:\d{2}:\d{2})")
 LOG_FIELD = re.compile(r"(?<!\S)([a-z][a-z0-9_]*)=")
-END_OF_METADATA = {
-    # These tails can include HTTP credentials, request payloads or values from a configuration change.
-    "waf_attack_logs": re.compile(r" (?:http_\w+|pkt_hdr|matched_part|msg|user_agent)="),
-    "slb_http_traffic_logs": re.compile(r" (?:http_\w+|pkt_hdr|msg)="),
-    "configuration_event_logs": re.compile(r" (?:cfgattr|msg)="),
-}
 ADMIN_HEADER = re.compile(
     r"[ \t]+(?:log_id=[0-9]{1,20}[ \t]+)?(?P<kind>type=event)(?=[ \t]|$)"
     r"(?:[ \t]+subtype=[A-Za-z0-9_-]{1,32})?(?:[ \t]+pri=[A-Za-z0-9_-]{1,16})?"
@@ -160,16 +154,12 @@ ADMIN_BOUNDARY = re.compile(r"(?<![ \t])[ \t]+(?:ui|msg)[ \t]*=")
 ADMIN_DETAILS = re.compile(
     r"(?<![ \t])[ \t]+ui[ \t]*=[ \t]*(?P<ui_kind>[A-Za-z]{1,16})\((?P<host>[^\s=()]{1,64})\)"
     r"[ \t]+action[ \t]*=[ \t]*(?P<action>login|logout)[ \t]+status[ \t]*=[ \t]*(?P<status>success|failed)"
-    r"[ \t]+reason[ \t]*=(?P<reason>.{0,256}?)[ \t]+logdesc[ \t]*=.{0,512}?[ \t]+msg[ \t]*="
+    r"[ \t]+reason[ \t]*=.{0,256}?[ \t]+logdesc[ \t]*=(?P<description>.{0,512}?)[ \t]+msg[ \t]*="
 )
 ADMIN_SUCCESS = re.compile(
     r" user=(?P<user>[\w.@-]+) +ui=(?P<ui>[A-Za-z]+\([^\s=()]+\))"
     r" action=(?P<action>login|logout) status=success reason=none logdesc=[^=\r\n]+"
     r" msg=User (?P=user) +(?P=action)(?: successfully)? from (?P=ui)\.?"
-)
-SLB_CONFIG_OBJECT = re.compile(
-    r" action=(?:add|del) cfgpath=load-balance (?:virtual-server|pool|content-routing)"
-    r" cfgobj=name cfgattr=([A-Za-z0-9][A-Za-z0-9_.-]{0,62})(?= logdesc=|$)"
 )
 # Measured on FortiADC-KVM 7.6.7 build0676 (FortiADC-KVM 7.6.7, 2026-11-17, verification): a read profile (all six areas read)
 # has no diagnose subtree at all (`diagnose ?` lists only <Enter>); every catalogue `diagnose server-load-balance ...`
@@ -408,67 +398,24 @@ def _event_rows(text):
 
 
 def _admin_log_record(row):
-    # Usernames and message text can both contain credentials and field-like strings. Construct the response
-    # from recognized fields. Require a unique login/logout structure for status and a full success match for user.
-    stamp = RECORD_TIMESTAMP.match(row)[0]
-    header = ADMIN_HEADER.match(row, len(stamp))
-    if header is None:
-        return stamp, {}
-    prefix = f"{stamp} {header['kind']}"
-    if header["msg_id"] is None:
-        return prefix, {}
-    prefix += f" {header['msg_id']}"
+    stamp = RECORD_TIMESTAMP.match(row)
+    header = ADMIN_HEADER.match(row, stamp.end())
+    if header is None or header["msg_id"] is None:
+        return row, {}
     user = ADMIN_USER.match(row, header.end())
     if user is None:
-        return prefix, {}
+        return row, {}
     boundary = ADMIN_BOUNDARY.search(row, user.end())
     details = ADMIN_DETAILS.match(row, boundary.start()) if boundary else None
     if details is None or ADMIN_DETAILS.search(row, details.start("ui_kind")):
-        return prefix, {}
+        return row, {}
 
     action, status = details["action"], details["status"]
     record = {"action": action, "status": status}
-    metadata = stamp + " " + " ".join(header[0].split())
     success = ADMIN_SUCCESS.fullmatch(row, header.end())
     if success is not None:
         record["user"] = success["user"]
-        metadata += f" user={success['user']}"
-    if details["ui_kind"] in ("SSH", "HTTP", "HTTPS", "GUI"):
-        try:
-            host = ipaddress.ip_address(details["host"])
-        except ValueError:
-            pass
-        else:
-            # IPv6 scope IDs can carry arbitrary text and are unnecessary here.
-            if getattr(host, "scope_id", None) is None:
-                metadata += f" ui={details['ui_kind']}({host})"
-    metadata += f" action={action} status={status}"
-    if details["reason"].strip() == "none":
-        metadata += " reason=none"
-    return metadata, record
-
-
-def _log_metadata(recipe, row):
-    """Keep the diagnostic metadata and withhold request data and configuration values."""
-    boundary = END_OF_METADATA.get(recipe)
-    if boundary is None:
-        return row
-    metadata = boundary.split(row, maxsplit=1)[0]
-    if recipe == "slb_http_traffic_logs":
-        # Fortinet's documented HTTP layout puts the return code after the request fields and the server last.
-        tail = row[len(metadata):]
-        before_server, _, server = tail.rpartition(" real_server=")
-        _, _, after_return_code = before_server.rpartition(" http_retcode=")
-        code = after_return_code.partition(" ")[0]
-        if re.fullmatch(r"[0-9]{3}", code):
-            metadata += f" http_retcode={code}"
-        if VIRTUAL_SERVER.fullmatch(server):
-            metadata += f" real_server={server}"
-    if recipe == "configuration_event_logs":
-        obj = SLB_CONFIG_OBJECT.search(row)
-        if obj:
-            metadata = metadata.removesuffix(" cfgobj=name") + f" cfgobj={obj[1]}"
-    return metadata
+    return row, record
 
 
 def _record_matches(row, since, until, virtual_server, source_address):
@@ -660,8 +607,6 @@ def run(shell, count, timeout, *, recipe=RECIPE, reconnect=None, start_line=0,
             if admin_log:
                 safe_rows = [_admin_log_record(row) for row in rows]
                 rows = [line for line, _ in safe_rows]
-            else:
-                rows = [_log_metadata(recipe, row) for row in rows]
             # A bare "begin to search logs" is also emitted while opening a log and does not prove an empty page.
             end_seen = _clean(display).splitlines()[-1:] == [DISPLAY_END]
             if not timed_out and not unknown and end_seen and 0 < len(rows) <= LOG_PAGE_SIZE:

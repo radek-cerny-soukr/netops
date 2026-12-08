@@ -206,6 +206,7 @@ def test_ruckus_second_page_and_diff_after_restart(monkeypatch, public_ruckus, w
     diff = new_client("config_drift", base_snapshot=first["snapshot_id"], other_snapshot=second["snapshot_id"])
     assert page2["offset"] == page1["next_offset"]
     assert diff["status"] == "incomplete" and diff["identical"] is False
+    assert diff["redaction_version"] == 2
     assert "ntp.example.net" in diff["untrusted_device_output"]
     assert sent[3::4] == ["show config", "show sysinfo"] * 2
 
@@ -230,7 +231,9 @@ def test_v1_read_compatibility_and_explicit_drift_refuses_read_or_foreign_id(env
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
-def test_backup_masks_labels_and_respects_global_capacity(env, archive_paths, monkeypatch):
+def test_backup_publishes_labels_and_respects_global_capacity(env, archive_paths, monkeypatch):
+    # Aliases, contact and location are labels, not secrets (docs/security/secret-classes.md): a backup keeps them
+    # as the ordinary read does. A label that equals a known secret is masked (next test).
     original = env["wire"].config
     env["wire"].config = (
         original.replace("set mode dhcp", f'set alias "{CANARY}"\n        set mode dhcp', 1)
@@ -240,13 +243,14 @@ def test_backup_masks_labels_and_respects_global_capacity(env, archive_paths, mo
     assert first["history_retained"], first
     path, = archive_paths[0].glob("*/*.json")
     before = path.read_bytes()
-    assert CANARY.encode() not in before
-    env["bridge"].proxy._remember_session_secrets((CANARY,))
+    record = json.loads(before)
+    assert record["text"].count(CANARY) == 3 and record["redaction_version"] == 2
     second = backup(env)
     assert second["history_retained"], second
     fresh, = (item for item in archive_paths[0].glob("*/*.json") if item != path)
-    assert CANARY.encode() not in fresh.read_bytes()
-    assert drift(env, base_snapshot=first["snapshot_id"], other_snapshot=second["snapshot_id"])["ok"]
+    assert json.loads(fresh.read_bytes())["text"] == record["text"]
+    compared = drift(env, base_snapshot=first["snapshot_id"], other_snapshot=second["snapshot_id"])
+    assert compared["ok"] and compared["redaction_version"] == 2 and compared["untrusted_device_output"] == ""
     assert not read(env, snapshot_id=first["snapshot_id"])["isError"]
     with monkeypatch.context() as patch:
         patch.setattr(store, "BUDGET_BYTES", 1)
@@ -280,12 +284,18 @@ def test_backup_is_withheld_when_a_visible_value_becomes_secret(env, archive_pat
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
 def test_old_fortios_backup_using_the_read_profile_is_withheld(env, archive_paths, monkeypatch):
+    # 1.0.17 (redaction version 1) wrote backups with their own profile; a version 1 backup record that names the
+    # profile of an ordinary read is not read. From version 2 on, backups and reads share one field policy.
     captured = backup(env)
     path, = archive_paths[0].glob("*/*.json")
     old = json.loads(path.read_bytes())
-    read_profile = config_fortios.policy_for(tuple(old["firmware"])).identifier
-    assert old["profile"] != read_profile
+    firmware = tuple(old["firmware"])
+    assert old["profile"] == config_fortios.policy_for(firmware).identifier == config_fortios.policy_for(
+        firmware, backup=True).identifier
+    read_profile = config_fortios.legacy_identifier(firmware)
+    assert read_profile != config_fortios.legacy_identifier(firmware, backup=True)
     old["profile"] = read_profile
+    del old["redaction_version"]
     path.write_text(json.dumps(old))
     env["bridge"] = restart(monkeypatch)
 
@@ -693,3 +703,23 @@ def test_complete_backup_does_not_match_an_earlier_partial_capture(env, monkeypa
     second = backup(env)
     assert second["status"] == "complete" and second["history_retained"]
     assert "identical_to" not in second
+
+
+SWITCH_ENGINE = REAL / "exos" / "switch-engine_33.7.1.6-patch1-32"
+SWITCH_ENGINE_CONFIG = Path(__file__).resolve().parents[2] / "netops-auditor" / "tests" / "fixtures" / "exos-switch-engine"
+
+
+@pytest.mark.parametrize("switch, configuration_file", [("5320", "5320-48T-8XE__show-configuration.conf"),
+                                                         ("4220", "4220-12P-4X__show-configuration.conf")])
+@pytest.mark.parametrize("env", ["extreme_exos"], indirect=True)
+def test_switch_engine_backup_is_retained(env, monkeypatch, switch, configuration_file):
+    """config_backup of 5320/4220 (33.7.1.6-patch1-32, untested build) with the real captures of the switch."""
+    monkeypatch.setitem(env["spec"], "identity", {
+        "show version": (SWITCH_ENGINE / f"{switch}-version.out").read_text(),
+        "show switch": (SWITCH_ENGINE / f"{switch}-switch.out").read_text()})
+    env["wire"].config = (SWITCH_ENGINE_CONFIG / configuration_file).read_text()
+    result = call(env, "config_backup")
+    assert not result["isError"], result
+    retained = result["structuredContent"]
+    assert retained["history_retained"] is True and retained["ok"] is True, retained
+    assert retained["status"] == "incomplete"

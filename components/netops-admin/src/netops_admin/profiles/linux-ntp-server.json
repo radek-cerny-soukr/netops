@@ -1,7 +1,8 @@
 {
   "platform": "linux",
   "versions": [
-    "26.04.1"
+    "26.04.1",
+    "24.04.5"
   ],
   "ops": [
     "create",
@@ -22,6 +23,15 @@
       "platform": "Ubuntu",
       "version": "26.04.1",
       "date": "2026-12-04",
+      "operations": [
+        "apply",
+        "undo"
+      ]
+    },
+    {
+      "platform": "Ubuntu",
+      "version": "24.04.5",
+      "date": "2026-12-07",
       "operations": [
         "apply",
         "undo"

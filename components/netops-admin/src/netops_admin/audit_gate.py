@@ -110,7 +110,7 @@ def _fabric_engine_tree(text, context):
         raise Rejected(["The Fabric Engine audit snapshot has no matching identity context"],
                        reason_codes=["fabric_engine_audit_unreadable"])
     defaults = (l1_fabric_engine.VM_DEFAULTS
-                if (context.model, context.build) == l1_fabric_engine.VM_BUILD else {})
+                if (context.model, context.build) in l1_fabric_engine.DEFAULT_BUILDS else {})
     tree = l1_fabric_engine.parse(text, verified=True, defaults=defaults)
     if not tree.snapshot.complete:
         raise Incomplete(["The Fabric Engine audit snapshot is incomplete"], {"configuration": "truncated"})
@@ -174,7 +174,7 @@ def rule_status(platform: str, text: str, device: str, policy=None, table=None, 
     fabric = platform == FABRIC_ENGINE
     tree = _fabric_engine_tree(text, context) if fabric else parser.parse(text)
     rules = _configuration_rules(platform)
-    context = AuditContext(management_policy=policy) if fabric else None
+    context = AuditContext(management_policy=policy, intent_read=False) if fabric else None
     found, states = evaluate_rules(tree, TENANT, device, rules, rules_policy, context=context)
     required, prefix = _required(policy, table), "%s.management." % platform
     statuses = {}

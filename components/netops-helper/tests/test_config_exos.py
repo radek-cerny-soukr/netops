@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""ExtremeXOS ``show configuration`` stream consumer (verification-06, part 70).
+"""ExtremeXOS ``show configuration`` stream consumer (verification-06, part 70; redaction version 2 in 1.0.18).
 
 Real input: the two existing PRE-REDACTED golden captures of EXOS 33.7.1.6-patch1-11 under
 components/netops-admin/tests/golden/exos (account/sshd2 lines were already removed there, so they
 prove neither credential redaction nor a new live capture).  DERIVED input: every value containing
 ``FAKE`` / ``NOTREAL`` below is synthetic and invented for this test; it is not a vendor capture.
+
+Since redaction version 2 (docs/security/secret-classes.md) every line is returned; only the value of a
+secret class (``secret_syntax.exos``) and a known secret of the target are replaced by ``MASK``.
 
 The tests drive the real ``config_exos.StreamRedactor`` with the real ``ContentBuilder``/``Content``
 /``HiddenRecords`` and page the result with the existing ``Content.page``.  Nothing is mocked.
@@ -31,24 +34,13 @@ GOLDEN_FILES = {
     "X440G2-12p-10G4": GOLDEN / "X440G2-12p-10G4" / "show-configuration" /
                        "X440-G2-12p-10G4__normal-redacted-secrets.conf",
 }
-# The only non-empty golden lines the conservative policy may keep, in their original order.
-GOLDEN_KEPT = {
-    "X435-8P-4S": [
-        "configure vlan default delete ports all",
-        "configure vlan Default add ports 1-12 untagged  ",
-        "enable ssh2",
-        "disable telnet",
-    ],
-    "X440G2-12p-10G4": [
-        "configure vlan default delete ports all",
-        "configure ports 13 auto off speed 10000 duplex full ",
-        "configure ports 14 auto off speed 10000 duplex full ",
-        "configure ports 15 auto off speed 10000 duplex full ",
-        "configure ports 16 auto off speed 10000 duplex full ",
-        "configure vlan Default add ports 1-16 untagged  ",
-        "enable ssh2",
-        "disable telnet",
-    ],
+# Network facts of the golden captures that the allowlist of redaction version 1 hid.
+GOLDEN_FACTS = {
+    "X435-8P-4S": ("# Module vlan configuration.", 'configure snmp sysName "X435-8P-4S"', "Example Site",
+                   "configure snmpv3 engine-id 03:00:00:5e:00:53:02", "VR-Default", "access-list"),
+    "X440G2-12p-10G4": ("# Module vlan configuration.", 'configure snmp sysName "X440-G2-12p-10G4"', "Example Site",
+                        "configure snmpv3 engine-id 03:00:00:5e:00:53:01", "VR-Default", "access-list",
+                        "configure ospf vlan Default priority 0"),
 }
 
 
@@ -122,32 +114,18 @@ def test_red_baseline_exos_safe_line_survives_finish():
 # ---------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("model", sorted(GOLDEN_FILES))
-def test_golden_exos_keeps_only_verified_lines_in_order(model):
+def test_golden_exos_is_returned_unchanged(model):
+    """The golden captures hold no secret value: every line, comment and blank comes back as it was."""
     raw = GOLDEN_FILES[model].read_bytes()
-    marker = exos().MARKER
     content, hidden, count, summary, unused = run(raw, splits=lambda d: [d[i:i + 257] for i in range(0, len(d), 257)])
-    source = raw.decode("ascii").split("\n")
-    if source[-1] == "":
-        source.pop()
-    output = text_of(content).split("\n")
-    assert output.pop() == ""
-    assert len(output) == len(source)
-    kept = []
-    for before, after in zip(source, output):
-        if before.strip(" \t") == "":
-            assert after == before
-        elif after != marker:
-            assert after == before
-            kept.append(after)
-    assert kept == GOLDEN_KEPT[model]
-    masked = sum(1 for line in output if line == marker)
-    assert count == masked == summary["unverified_count"] > 0
-    assert summary["credential_redactions"] == 0
-    assert isinstance(hidden, HiddenRecords) and len(hidden) == 0
     page = text_of(content)
-    for absent in ("Info: Command executed", "sysName", "Example Site", "ntp.example.net", "engine-id",
-                   "VR-Default", "access-list", "Module", "X435-8P-4S", "X440-G2-12p-10G4"):
-        assert absent not in page
+    assert page == raw.decode("ascii").replace("\r\n", "\n")
+    assert count == 0 and summary == {"credential_redactions": 0, "unverified_count": 0,
+                                      "unsupported_format_count": 0, "unverified_fields": [],
+                                      "unverified_truncated": False}
+    assert isinstance(hidden, HiddenRecords) and len(hidden) == 0
+    for fact in GOLDEN_FACTS[model]:
+        assert fact in page, fact
     assert content.sha256 == hashlib.sha256(page.encode("ascii")).hexdigest()
 
 
@@ -161,60 +139,88 @@ DERIVED_SECRETS = {
     "account-hash": "$5$FAKESALTxNOTREAL$FAKEaccountHASHpayloadNOTREAL0123456789",
     "account-sha512": "$6$FAKESALT6NOTREAL$FAKEsha512PAYLOADnotreal9876543210",
     "snmp-community": "FAKEsnmpCOMMUNITYnotreal42",
+    "snmp-community-v1": "FAKEsnmpREADONLYnotreal43",
     "snmp-auth": "FAKEsnmpAUTHkeyNOTREAL77",
+    "snmp-priv": "FAKEsnmpPRIVkeyNOTREAL78",
     "radius": "FAKEradiusSHAREDnotreal31",
     "tacacs": "FAKEtacacsSECRETnotreal55",
-    "sshd2-key": "AAAAC3NzaC1lZDI1NTE5AAAAIFAKEsshd2KEYmaterialNOTREAL0000000000",
+    "ntp": "FAKEntpKEYnotreal56",
+    "ospf": "FAKEospfMD5notreal57",
+    "bgp": "FAKEbgpPASSWORDnotreal58",
     "pem-body": "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCFAKEpemBODYnotREAL0123456789abcdef",
     "pem-body2": "FAKEsecondPEMlineNOTREALzyxwvutsrqponmlkjihgfedcba9876543210ZZ",
+    "ssh2-key": "FAKEssh2HOSTkeyMATERIALnotreal0123456789abcdefABCDEF",
+}
+# Not secrets: returned as they are (a public key, names, descriptions, unknown commands, quoted text).
+DERIVED_PUBLIC = {
+    "sshd2-key": "AAAAC3NzaC1lZDI1NTE5AAAAIFAKEsshd2KEYmaterialNOTREAL0000000000",
     "long-random": LONG_RANDOM,
     "quoted": 'FAKEquoted\\"escNOTREAL',
     "multiline": "FAKEmultiLINEnotreal",
-    "unicode": "FAKEkancelářNOTREAL",
     "upm-body": "FAKEupmBODYnotreal",
     "desc": "FAKEdescriptionNOTREAL",
     "display": "FAKEdisplayNOTREAL",
 }
-S = DERIVED_SECRETS
+S = {**DERIVED_SECRETS, **DERIVED_PUBLIC}
+R = "<REDACTED>"
+# (input line, line of the capture)
 DERIVED_LINES = [
-    ("# DERIVED synthetic EXOS configuration for config_exos tests", False),
-    ("create vlan Lab-20 tag 20", True),
-    (f'configure account admin encrypted "{S["account-hash"]}"', False),
-    ('configure vlan "Lab-20" add ports 1:1-1:4,2:7 tagged', True),
-    (f'create account admin ops encrypted "{S["account-sha512"]}"', False),
-    ("", True),
-    (f'configure snmpv3 add community "{S["snmp-community"]}" name FAKEname encrypted "{S["snmp-community"]}"', False),
-    ("configure vlan Lab-20 ipaddress 192.0.2.1 255.255.255.0", True),
-    (f"configure snmpv3 add user FAKEuser authentication sha {S['snmp-auth']}", False),
-    (f'configure radius mgmt-access primary shared-secret encrypted "{S["radius"]}"', False),
-    ("enable ipforwarding vlan Lab-20", True),
-    (f'configure tacacs primary shared-secret encrypted "{S["tacacs"]}"', False),
-    (f"create sshd2 user-key k1 {S['sshd2-key']}", False),
-    ("configure vlan Mgmt ipaddress 198.51.100.5/24", True),
-    ("configure ssl privkey pregenerated", False),
-    ("-----BEGIN PRIVATE KEY-----", False),
-    (S["pem-body"], False),
-    ("enable ports 1", False),  # inside the PEM block: masked although it looks safe
-    (S["pem-body2"], False),
-    ("-----END PRIVATE KEY-----", False),
-    ("disable ports 9-12", True),
-    (f"configure fakefeature value {S['long-random']}", False),
-    (f'configure snmp sysContact "ops {S["quoted"]} team"', False),
-    (f'configure snmp sysLocation "first {S["multiline"]}', False),
-    ('second line of the same quoted record"', False),
-    ("configure ports 5 auto off speed 1000 duplex full", True),
-    (f'create vlan "{S["unicode"]}"', False),
-    ("create upm profile p1", False),
-    (f"enable ports 2 {S['upm-body']}", False),
-    ("enable ports 3", False),  # inside the UPM block: masked although it looks safe
-    (".", False),
-    (f'create vlan Lab-30 tag 30 description "{S["desc"]}"', False),
-    (f"configure ports 6 display-string {S['display']}", False),
-    ("configure ports 6 max-frame-size 9216", True),
-    ("\t", True),
-    ("enable ipforwarding", True),
+    ("# DERIVED synthetic EXOS configuration for config_exos tests", None),
+    ("create vlan Lab-20 tag 20", None),
+    (f'configure account admin encrypted "{S["account-hash"]}"', 'configure account admin encrypted "%s"' % R),
+    ('configure vlan "Lab-20" add ports 1:1-1:4,2:7 tagged', None),
+    (f'create account admin ops encrypted "{S["account-sha512"]}"', 'create account admin ops encrypted "%s"' % R),
+    ("", None),
+    (f'configure snmpv3 add community "{S["snmp-community"]}" encrypted name "{S["snmp-community"]}" '
+     'user "v1v2c_ro"', f'configure snmpv3 add community {R} encrypted name {R} user "v1v2c_ro"'),
+    (f"configure snmp add community readonly {S['snmp-community-v1']}", "configure snmp add community readonly " + R),
+    ("configure vlan Lab-20 ipaddress 192.0.2.1 255.255.255.0", None),
+    (f'configure snmpv3 add user "netops-v3" authentication sha "{S["snmp-auth"]}" privacy aes 128 "{S["snmp-priv"]}"',
+     f'configure snmpv3 add user "netops-v3" authentication sha {R} privacy aes 128 {R}'),
+    (f'configure radius mgmt-access primary server 192.0.2.50 1812 client-ip 192.0.2.2 vr VR-Mgmt shared-secret '
+     f'encrypted "{S["radius"]}"', "configure radius mgmt-access primary server 192.0.2.50 1812 client-ip 192.0.2.2 "
+                                   "vr VR-Mgmt shared-secret encrypted " + R),
+    ("enable ipforwarding vlan Lab-20", None),
+    (f'configure tacacs primary shared-secret encrypted "{S["tacacs"]}"', "configure tacacs primary shared-secret "
+                                                                        "encrypted " + R),
+    (f'configure ntp key 4 md5 "{S["ntp"]}"', "configure ntp key 4 md5 " + R),
+    ("configure ntp server add 192.0.2.123 key 4 vr VR-Mgmt", None),
+    (f'configure ospf vlan Lab-20 authentication encrypted md5 1 "{S["ospf"]}"',
+     "configure ospf vlan Lab-20 authentication encrypted md5 1 " + R),
+    ("configure ospf add vlan Lab-20 area 0.0.0.0", None),
+    (f'configure bgp neighbor 192.0.2.9 password encrypted "{S["bgp"]}"',
+     'configure bgp neighbor 192.0.2.9 password encrypted "%s"' % R),
+    (f"create sshd2 user-key k1 {S['sshd2-key']}", None),
+    ("configure vlan Mgmt ipaddress 198.51.100.5/24", None),
+    ("configure ssh2 key pregenerated", None),
+    (S["ssh2-key"], R),
+    ("configure ssl privkey pregenerated", None),
+    ("-----BEGIN PRIVATE KEY-----", None),
+    (S["pem-body"], R),
+    ("enable ports 1", R),  # inside the private key block
+    (S["pem-body2"], R),
+    ("-----END PRIVATE KEY-----", None),
+    ("disable ports 9-12", None),
+    (f"configure fakefeature value {S['long-random']}", None),
+    (f'configure snmp sysContact "ops {S["quoted"]} team"', None),
+    (f'configure snmp sysLocation "first {S["multiline"]}', None),
+    ('second line of the same quoted record"', None),
+    ("configure ports 5 auto off speed 1000 duplex full", None),
+    ('create vlan "FAKEkancelářNOTREAL"', 'create vlan "FAKEkancel\\xe1\\u0159NOTREAL"'),
+    ("create upm profile p1", None),
+    (f"enable ports 2 {S['upm-body']}", None),
+    ("enable ports 3", None),
+    (".", None),
+    (f'create vlan Lab-30 tag 30 description "{S["desc"]}"', None),
+    (f"configure ports 6 display-string {S['display']}", None),
+    ("configure ports 6 max-frame-size 9216", None),
+    ("\t", None),
+    ("enable ipforwarding", None),
 ]
 DERIVED = ("\n".join(line for line, unused in DERIVED_LINES) + "\n").encode("utf-8")
+# account x2, snmpv3 community index and name, readonly community, SNMPv3 auth and priv, RADIUS, TACACS, NTP,
+# OSPF, BGP, the ssh2 key block and the private key block
+DERIVED_MASKED = 14
 
 
 def suffixes(value):
@@ -226,27 +232,24 @@ def assert_no_secret(*texts):
     for name, value in DERIVED_SECRETS.items():
         for fragment in suffixes(value.replace('\\"', '"')) | suffixes(value):
             assert fragment not in joined, name
-    for word in ("FAKE", "NOTREAL", "notreal", "-----BEGIN", "$5$", "$6$", "kancel"):
+    for word in ("$5$", "$6$"):
         assert word not in joined
 
 
-def test_derived_exos_masks_every_unverified_line_and_keeps_safe_text():
-    marker = exos().MARKER
+def test_derived_exos_masks_only_secret_values_and_keeps_every_line():
     content, hidden, count, summary, rendered = run(DERIVED)
     output = text_of(content).split("\n")
     assert output.pop() == ""
     assert len(output) == len(DERIVED_LINES)
-    for (line, keep), after in zip(DERIVED_LINES, output):
-        assert after == (line if keep else marker)
-    masked = sum(1 for keep in DERIVED_LINES if not keep[1])
-    assert count == masked == summary["unverified_count"]
-    assert summary["credential_redactions"] == 0
-    assert summary["unsupported_format_count"] == 2 + 5 + 4  # multiline record + PEM block + UPM block
-    assert summary["unverified_fields"] == ["exos / comment", "exos / unsupported-statement",
-                                            "exos / opaque-block", "exos / multiline-record"]
-    assert summary["unverified_truncated"] is False
+    for (line, expected), after in zip(DERIVED_LINES, output):
+        assert after == (line if expected is None else expected), line
+    assert count == summary["credential_redactions"] == DERIVED_MASKED
+    assert summary["unverified_count"] == summary["unsupported_format_count"] == 0
+    assert summary["unverified_fields"] == [] and summary["unverified_truncated"] is False
     assert len(hidden) == 0
     assert_no_secret(text_of(content), json.dumps(summary), rendered, repr(content), repr(hidden))
+    for name, value in DERIVED_PUBLIC.items():
+        assert value in text_of(content), name
 
 
 def test_summary_has_same_keys_and_types_as_existing_stream_redactor():
@@ -260,7 +263,7 @@ def test_summary_has_same_keys_and_types_as_existing_stream_redactor():
     assert all(type(item) is str for item in summary["unverified_fields"])
 
 
-NEAR_MISSES = [
+UNUSUAL = [
     'create vlan Lab tag 20 description "FAKEnearNOTREAL"',
     "configure vlan Lab add ports 1-4 untagged; FAKEnearNOTREAL",
     "configure vlan Lab tag 4096",
@@ -269,31 +272,30 @@ NEAR_MISSES = [
     "create vlan Lab$FAKEnearNOTREAL",
     'create vlan "Lab"x',
     "configure vlan Lab ipaddress 192.0.2.256 255.255.255.0",
-    # Preserve the non-contiguous mask rejection case without an address-shaped literal.
     "configure vlan Lab ipaddress 192.0.2.1 255.0." + "255.0",
     "configure vlan Lab ipaddress 192.0.2.1/33",
-    "configure vlan Lab ipaddress 192.0.2.01/24",
-    "configure vlan Lab add ports 1-4 untagged FAKEnearNOTREAL",
     "configure vlan Lab add ports 1-4|FAKEnearNOTREAL",
-    "configure ports 5 speed 1000 speed 100",
-    "configure ports 5 speed 1234",
-    "configure ports 5 max-frame-size 99999",
-    "configure ports 5 auto",
     "configure ports 5 display-string FAKEnearNOTREAL",
     "enable ports 1-4 $(FAKEnearNOTREAL)",
-    "enable ipforwarding vlan Lab FAKEnearNOTREAL",
     " enable ports 1",
     "Enable ports 1",
-    "configure vlan Lab add ports 0",
+    "configure iproute add default 192.0.2.254 vr VR-Default",
+    "configure syslog add 192.0.2.9:514 vr VR-Mgmt local0",
+    "configure snmpv3 engine-id 03:00:00:5e:00:53:01",
+    "configure ntp server add 192.0.2.123 key 1 vr VR-Mgmt",
+    "configure ospf vlan v10 authentication md5 1",
+    "configure account all password-policy char-validation all-char-groups",
+    "configure sshd2 user-key example-key01 add user operator01",
+    'configure banner after-login "password and community are words here"',
+    "create vlan ENC tag 5",
 ]
 
 
-@pytest.mark.parametrize("line", NEAR_MISSES)
-def test_near_miss_sentence_is_not_prefix_passed(line):
+@pytest.mark.parametrize("line", UNUSUAL)
+def test_a_sentence_without_a_secret_value_is_copied_unchanged(line):
     content, unused, count, summary, unused = run((line + "\nenable ipforwarding\n").encode())
-    assert text_of(content) == exos().MARKER + "\nenable ipforwarding\n"
-    assert count == summary["unverified_count"] == 1
-    assert "FAKE" not in text_of(content) + json.dumps(summary)
+    assert text_of(content) == line + "\nenable ipforwarding\n"
+    assert count == summary["credential_redactions"] == 0
 
 
 # ---------------------------------------------------------------------------------------------
@@ -352,8 +354,8 @@ def test_content_page_walks_multiple_pages_and_chunks():
         lines.append(f"configure snmp sysName FAKEpageNOTREAL{index}")
     raw = ("\n".join(lines) + "\n").encode()
     content, unused, count, unused, unused = run(raw, splits=every(4093))
-    expected = "".join((line if not line.startswith("configure snmp") else exos().MARKER) + "\n" for line in lines)
-    assert content.total == len(expected) > 2 * CHUNK and count == 2999
+    expected = "".join(line + "\n" for line in lines)
+    assert content.total == len(expected) > 2 * CHUNK and count == 0
     for limit in (48000, 1000, 333):
         pieces, offset = [], 0
         while offset < content.total:
@@ -362,35 +364,35 @@ def test_content_page_walks_multiple_pages_and_chunks():
         assert len(pieces) > 2 and "".join(pieces) == expected
     paged = configuration.payload(content, 0, 48000)
     assert paged["content_sha256"] == content.sha256 and paged["next_offset"] is not None
-    assert "FAKE" not in expected
 
 
 # ---------------------------------------------------------------------------------------------
 # Forbidden values, serialized markers and the builder guard
 # ---------------------------------------------------------------------------------------------
 
-def test_verified_sentence_colliding_with_registered_secret_is_masked():
+def test_registered_secret_is_masked_where_it_stands_and_the_rest_of_the_line_stays():
     secret = "Lab-FAKEvlanSECRET-NOTREAL"
     raw = f"create vlan {secret} tag 30\nenable ports 1\n".encode()
     content, unused, count, summary, unused = run(raw, forbidden=(secret,), splits=every(5))
-    assert text_of(content) == exos().MARKER + "\nenable ports 1\n"
+    assert text_of(content) == "create vlan <REDACTED> tag 30\nenable ports 1\n"
     assert count == summary["credential_redactions"] == 1 and summary["unverified_count"] == 0
     assert_no_secret(text_of(content), json.dumps(summary))
     assert secret[-10:] not in text_of(content)
 
 
-def test_serialized_marker_in_verified_sentence_is_masked_not_released():
-    content, unused, count, summary, unused = run(b"create vlan ENC tag 5\nenable ports 1\n")
-    assert text_of(content) == exos().MARKER + "\nenable ports 1\n"
-    assert summary["unverified_fields"] == ["exos / reserved-marker-collision"]
-    assert summary["credential_redactions"] == 0
+def test_hash_in_free_text_is_masked_and_a_serialized_word_is_kept():
+    raw = b'create vlan ENC tag 5\nconfigure snmp sysContact "see $6$FAKEsalt$FAKEhash"\nenable ports 1\n'
+    content, unused, count, summary, unused = run(raw)
+    assert text_of(content) == ('create vlan ENC tag 5\nconfigure snmp sysContact "see <REDACTED>"\n'
+                                'enable ports 1\n')
+    assert count == summary["credential_redactions"] == 1
 
 
-def test_secret_colliding_with_marker_text_withholds_whole_output():
-    exc, unused = fail(b"enable ports 1\nconfigure fake thing\n", forbidden=("opaque-line",))
+def test_secret_colliding_with_the_mask_withholds_whole_output():
+    exc, unused = fail(b'enable ports 1\nconfigure account admin encrypted "x"\n', forbidden=("REDACTED",))
     assert type(exc) is configuration.ConfigurationRedactionError
     assert exc.reason == "redaction-unverifiable"
-    assert_safe_error(exc, "opaque-line")
+    assert_safe_error(exc)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -461,7 +463,7 @@ def test_pager_prompt_is_withheld(data):
     (b"", "stream-incomplete"),
     (b"\n\n\n", "redaction-unverifiable"),
     (b"#\n# Module vlan configuration.\n#\n", "redaction-unverifiable"),
-    (b"configure snmp sysName FAKEonlyNOTREAL\nenable snmp access\n", "redaction-unverifiable"),
+    (b"Info: FAKEonlyNOTREAL\nsomething else\n", "redaction-unverifiable"),
 ])
 def test_empty_or_unverified_output_is_not_a_configuration(data, reason):
     exc, redactor = fail(data)
@@ -503,9 +505,11 @@ def test_all_bytes_limit_on_raw_stream():
     assert exc.reason == "capture-limit-exceeded"
 
 
-def test_output_cap_counts_marker_expansion():
+def test_output_cap_counts_mask_expansion():
     limits = small(section_bytes=1024, all_bytes=4096, logical_record_bytes=1024)
-    exc, unused = fail(b"enable ports 1\n" + b"#\n" * 1000, limits=limits)
+    # 40 raw bytes per line become 49 bytes (the one-byte value becomes <REDACTED>): the raw stream fits, the
+    # capture does not.
+    exc, unused = fail(b"enable ports 1\n" + b"configure snmp add community readonly x\n" * 100, limits=limits)
     assert type(exc) is configuration.ConfigurationRedactionError and exc.reason == "capture-limit-exceeded"
 
 

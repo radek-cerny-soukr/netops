@@ -443,3 +443,60 @@ def test_dynamic_bvid_and_pvid_are_not_inferred():
 def test_incomplete_vist_table_does_not_confirm_absence():
     text = (LIVE / "vist-empty.txt").read_text()
     assert l1.operational_state("vIST status", text.split("NEGOTIATED", 1)[0]) is None
+
+
+HW = Path(__file__).resolve().parents[2] / "netops-core/tests/fixtures/fabric-engine-9.3.3.0"
+
+
+def test_hardware_ro_account_reads_security_mode_from_the_verbose_configuration(monkeypatch):
+    replies = _responses()
+    replies[fe.SYS_INFO] = (HW / "sys-info.txt").read_bytes()
+    replies[fe.SOFTWARE] = (HW / "software.txt").read_bytes()
+    replies[fe.BOOT_FLAGS] = Result(1, (CORE / "refused.txt").read_bytes(), b"", "", "",
+                                    refusal="device_cli_error", complete=False)
+    replies[capture.VERBOSE] = (LIVE / "running-verbose-5320-fe9330.conf").read_bytes()
+    calls = _fake_transport(monkeypatch, replies)
+    snapshot, _ = _collect()
+    identity = snapshot.metadata.auxiliary["identity"]
+    assert (identity["model"], identity["build"], identity["role"], identity["security_mode"]) == (
+        "5320-48T-8XE", "9.3.3.0.GA", "ro", "classic")
+    assert identity["firmware_support"]["status"] == "tested"
+    assert snapshot.metadata.visibility("security mode").state == "visible"
+    assert snapshot.metadata.visibility("defaults").state == "visible"
+    # The verbose read serves the security mode and the defaults once.
+    assert calls.count(capture.VERBOSE) == 1
+    assert calls.index(fe.BOOT_FLAGS) < calls.index(capture.VERBOSE) < calls.index(capture.RUNNING)
+    context = platforms.AuditContext({}, snapshot.metadata, True, {})
+    _, statuses = cli._audit("fabric-engine", snapshot.text, TENANT, DEVICE, RULES, context=context)
+    for rule in ("fabric-engine.mgmt.http-enabled", "fabric-engine.mgmt.telnet-enabled",
+                 "fabric-engine.mgmt.idle-timeout", "fabric-engine.logging.no-syslog-target"):
+        assert statuses[rule][0] == "evaluated", (rule, statuses[rule])
+
+    # Without the verbose flag line the mode stays unknown and nothing is assumed.
+    replies[capture.VERBOSE] = (LIVE / "running-verbose.conf").read_bytes()
+    snapshot, _ = _collect()
+    assert snapshot.metadata.auxiliary["identity"]["security_mode"] == "unknown"
+    _, statuses = cli._audit("fabric-engine", snapshot.text, TENANT, DEVICE, RULES,
+                             context=platforms.AuditContext({}, snapshot.metadata, True, {}))
+    assert statuses["fabric-engine.mgmt.idle-timeout"][0] == "not-evaluated"
+
+
+def test_hardware_4220_ro_account_uses_the_measured_defaults(monkeypatch):
+    replies = _responses()
+    replies[fe.SYS_INFO] = (HW / "sys-info-4220.txt").read_bytes()
+    replies[fe.SOFTWARE] = (HW / "software-4220.txt").read_bytes()
+    replies[fe.BOOT_FLAGS] = Result(1, (CORE / "refused.txt").read_bytes(), b"", "", "",
+                                    refusal="device_cli_error", complete=False)
+    replies[capture.VERBOSE] = (LIVE / "running-verbose-4220-fe9330.conf").read_bytes()
+    _fake_transport(monkeypatch, replies)
+    snapshot, _ = _collect()
+    identity = snapshot.metadata.auxiliary["identity"]
+    assert (identity["model"], identity["build"], identity["role"], identity["security_mode"]) == (
+        "4220-12P-4X", "9.3.3.0.GA", "ro", "classic")
+    assert identity["firmware_support"]["status"] == "tested"
+    assert snapshot.metadata.visibility("defaults").state == "visible"
+    context = platforms.AuditContext({}, snapshot.metadata, True, {})
+    _, statuses = cli._audit("fabric-engine", snapshot.text, TENANT, DEVICE, RULES, context=context)
+    for rule in ("fabric-engine.mgmt.http-enabled", "fabric-engine.mgmt.telnet-enabled",
+                 "fabric-engine.mgmt.idle-timeout", "fabric-engine.logging.no-syslog-target"):
+        assert statuses[rule][0] == "evaluated", (rule, statuses[rule])

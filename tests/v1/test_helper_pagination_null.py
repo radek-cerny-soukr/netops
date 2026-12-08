@@ -120,11 +120,18 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
         identity = "Cisco IOS Software, IOSv Software (VIOS-ADVENTERPRISEK9-M), Version 15.9(3)M12\r\n"
         rows = ("192.0.2.1 1 FULL/DR 00:00:31 198.51.100.1 Gi0/1\r\n"
                 "192.0.2.2 1 2WAY/DROTHER 00:00:32 198.51.100.2 Gi0/2\r\n")
+        logged_password = "synthetic-audit-password-only"
+        vault_password = "synthetic-pagination-password-only"
         for introducer in ("]", "P", "X", "^", "_"):
             with self.subTest(introducer=introducer):
-                logs = ("Nov 10 10:00:01 sshd: Invalid user \x1b" + introducer + "untrusted-name\r\n"
+                logs = ("Nov 10 10:00:01 net: Neighbor event \x1b" + introducer + "diagnostic\r\n"
                         "Nov 10 10:00:02 sshd: Accepted publickey for operator\r\n"
-                        "Nov 10 10:00:03 config changed\r\n")
+                        "Nov 10 10:00:03 %TOKENRING-4-DIAG: Token Ring monitor: token=lost; "
+                        "IP 192.0.2.1 MAC 00:00:5e:00:53:01 VLAN 40 Gi0/1 state forwarding\r\n"
+                        "Nov 10 10:00:04 %SNMP-4-DIAG: Unknown community name counter increased (source 192.0.2.9)\r\n"
+                        "Nov 10 10:00:05 %PARSER-5-CFGLOG_LOGGEDCMD: User:reader logged command: "
+                        f"username operator password 0 {logged_password}\r\n"
+                        f"Nov 10 10:00:06 net: Echoed value {vault_password} from Gi0/1\r\n")
                 ospf = ("Neighbor ID Pri State Dead Time Address Interface\r\n"
                         "\x1b" + introducer + "unexpected diagnostic\r\n" + rows)
                 def transport(auth, platform, command):
@@ -141,8 +148,12 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(result["isError"], result)
                 raw = result["structuredContent"]
                 expected = logs.replace("\x1b" + introducer, "").replace("\r", "")
+                expected = expected.replace(logged_password, "<REDACTED>").replace(vault_password, "<REDACTED>")
+                self.assertTrue(raw["complete"])
                 self.assertEqual(raw["untrusted_device_output"], expected)
                 self.assertEqual(raw["content_sha256"], hashlib.sha256(expected.encode()).hexdigest())
+                self.assertEqual(json.loads(result["content"][0]["text"]), raw)
+                self.assertEqual(raw["device_output_trust"], "untrusted")
                 result = await self.bridge.call(server.mcp, "switch_read", {
                     "target": "device-a", "table": "ospf_neighbor"})
                 self.assertFalse(result["isError"], result)
@@ -675,7 +686,8 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
         joined, pages = await self.read_pages(body)
         self.assertGreater(len(pages), 3)
         self.assertNotIn(b"synthetic-fixture-only-value", joined)
-        self.assertIn(b"128-length [REDACTED]\n", joined)
+        # 1.0.18: the response redaction keeps the label and hides the value.
+        self.assertRegex(joined, rb"128-length passwd +: ?\[REDACTED\]\n")
         self.assertIn("ž" * 1800, joined.decode("utf-8"))
         self.assertNotIn("synthetic-fixture-only-value", self.log.read_text())
 

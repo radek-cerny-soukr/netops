@@ -93,7 +93,7 @@ The old per-device fields `channel`, `source`, `required_sections` and `tls_fing
 the `auditor` section, `consumer` is gone (the section itself says whose the device is), and the
 target of the `ssh` channel is now the common `address` and `port`.
 
-For a file-channel snapshot, stop NetOps and run `docker compose run -T --rm netops auditor import-snapshot --name fw-c < snapshot.cfg`. Use the printed private destination as `source`. The import is create-only, runs as the Auditor UID and preserves raw UTF-8 bytes up to 64 MiB; `collect` still evaluates `required_sections`. See the [input import workflow](../../../docs/quickstart-1.0.md#private-snapshot-and-policy-files).
+For a file-channel snapshot, stop NetOps and run `docker compose run -T --rm netops auditor import-snapshot --name fw-c < snapshot.cfg`. Use the printed private destination as `source`. The import is create-only, runs as the Auditor UID and preserves raw UTF-8 bytes up to 64 MiB (a Linux snapshot is validated and stored masked like a collected one, a Ruckus snapshot as its validated projection); `collect` still evaluates `required_sections`. See the [input import workflow](../../../docs/quickstart-1.0.md#private-snapshot-and-policy-files).
 
 ## The `auditor` section
 
@@ -103,6 +103,7 @@ For a file-channel snapshot, stop NetOps and run `docker compose run -T --rm net
 | `source` | text, or `null` | a path for `file`, `https://host[:port]` for `fortios-rest`, and **`null` for `ssh`**, which is reached by the common `address` and `port` |
 | `required_sections` | non-empty list of texts | section names the dump must hold, written without the header its platform puts around them - see below |
 | `tls_fingerprint` | 64 hex characters, or `null` | required for `fortios-rest`, optional for FortiADC `ssh`, `null` otherwise |
+| `fortilink` | object, only for platform `fortiswitch` | `{"controller": "<device name>", "serial": "<serial>"}` - see [FortiSwitch through FortiLink](#fortiswitch-through-fortilink) |
 
 ## What a channel requires of the common part
 
@@ -115,11 +116,13 @@ loaded, and the refusal names the device and the field:
 | `credential` | `null` | required | required |
 | `address` / `port` | may be `null` | may be `null` | **required** |
 | `host_key_fingerprint` | - | `null` | **required** |
-| `host_key` | - | omitted | **required for FortiOS, FortiADC, Fabric Engine and the `ruckus` catalog (Unleashed and ZoneFlex)** |
+| `host_key` | - | omitted | **required for FortiOS, FortiADC, Fabric Engine and the `ruckus` catalog (Unleashed and ZoneFlex)**; optional for Linux and ExtremeXOS, which are then not scanned |
 | `tls_fingerprint` of the section | `null` | **required** | optional for FortiADC, `null` otherwise |
 | `legacy_ssh` | `null` (it needs a host key pin) | `null` (it needs a host key pin) | `null` or a profile |
 
-The two fingerprints are pins: there is no trust on first use anywhere in this tool. Take them with
+The two fingerprints are pins: there is no trust on first use anywhere in this tool.
+
+An `ssh` device without `host_key` is scanned for its host key before the collection: one `ssh-keyscan` connection per key type (ed25519, ECDSA, RSA), and the offered key must match the pin. A Linux or ExtremeXOS device with `host_key` is not scanned (ExtremeXOS since 1.0.18): the known-hosts line is the enrolled key. An ExtremeXOS switch with only an RSA host key logs each scan of another key type as a failed key exchange (`exsshd.RejctConnKeyExchgFail`, measured on X435-8P-4S). Take them with
 `ssh-keygen -lf` for a host key and from the certificate for TLS, over a path you trust.
 
 For FortiADC SSH, a TLS pin enables a supplemental read on the same management address at port
@@ -211,6 +214,7 @@ Keep the inventory's platform key to preserve the device variant. IOS and IOS-XE
 | `linux` | [`linux`](linux.md) | `file`, `ssh` |
 | `ruckus_unleashed`, `ruckus_zoneflex` | [`ruckus`](ruckus.md) | `file`, `ssh` |
 | `fortiadc` | `fortiadc` | `ssh`; an exported file only with offline `auditor run` |
+| `fortiswitch` | [`fortiswitch`](fortiswitch.md) | `ssh` through the FortiLink controller; the controller configuration file with offline `auditor run --serial` |
 
 The parser uses names such as `line vty`, `interface`, `ip access-list` and `management ssh`
 for indentation-based configurations. Junos uses top-level hierarchy names such as `system`,
@@ -227,3 +231,40 @@ Linux uses the source names of [the Linux audit](linux.md#sources), such as `ssh
 reported missing.
 
 [Ruckus SSH collection](ruckus.md#collection-and-import) uses the enrolled public host key and the normalized snapshot section names.
+
+## FortiSwitch through FortiLink
+
+A FortiSwitch managed through FortiLink is its own device with `platform: "fortiswitch"`, so history,
+baseline and status stay per switch. It is read through its controller and carries no target of its
+own:
+
+```json
+{"name": "fsw-a", "platform": "fortiswitch", "address": null, "port": null, "role": "lab",
+ "credential": "fsw-audit", "host_key_fingerprint": null, "legacy_ssh": null, "helper": null,
+ "auditor": {"channel": "ssh", "source": null, "required_sections": ["switch-controller managed-switch"],
+             "tls_fingerprint": null,
+             "fortilink": {"controller": "fgt-a", "serial": "S000SSSS00000003"}}}
+```
+
+- `helper`, `address` and `port` are null. Otherwise the configuration is refused with
+  `inventory.devices[].platform: is read only by the Auditor through its FortiLink controller; helper and
+  address must be null` (diagnostic code `auditor-only`). The fields the switch inherits from its controller
+  (`address`, `port`, `host_key_fingerprint`, `host_key`, `legacy_ssh`) must be null; the Auditor reports a
+  value there with code `inherited` (`must be null; a FortiSwitch is reached through its FortiLink controller
+  and inherits its address and pin`).
+- A missing or incomplete `fortilink` object is refused at `inventory.devices[].auditor.fortilink`
+  (code `fortilink`), a malformed serial at `inventory.devices[].auditor.fortilink.serial` (code
+  `fortiswitch-serial`).
+- `fortilink.controller` names a device of platform `fortios` in the same inventory with an address,
+  a host key fingerprint and a public host key. The switch inherits that address, port and pin.
+- `fortilink.serial` is the switch serial as the controller prints it (`S` and 11 to 15 upper-case
+  letters or digits); a serial can belong to one device only.
+- `address`, `port`, `host_key_fingerprint`, `host_key`, `legacy_ssh` and `helper` must be `null`;
+  the channel is `ssh` only. `credential` names the switch's own vault record, which may hold the
+  same account as the controller.
+- `required_sections` names collection steps, such as `switch-controller managed-switch` or
+  `switch-info status`; a step that did not answer completely is reported missing.
+- The serials of the other switches behind the same controller are known switches: an LLDP
+  neighbour with one of them proves an inter-switch link.
+
+[FortiSwitch Auditor](fortiswitch.md)

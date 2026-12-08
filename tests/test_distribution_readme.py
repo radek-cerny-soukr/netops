@@ -136,14 +136,14 @@ class DistributionReadmeTest(unittest.TestCase):
             self.assertEqual(set(downloads), {version})
             self.assertIn(f'netops-{version}-SHA256SUMS.sigstore.json', document)
             self.assertIn(f'netops-{version}-SHA256SUMS', document)
-        self.assertIn('a 1.0.16 instance', readme)
-        self.assertIn('"upgrade":{"from":"1.0.16","to":"1.0.17"}', guide)
+        self.assertIn('a 1.0.17 instance', readme)
+        self.assertIn('"upgrade":{"from":"1.0.17","to":"1.0.18"}', guide)
         self.assertIn('No inventory or credential changes are required', guide)
         for document in (readme, guide):
-            self.assertIn('After upgrading from 1.0.16 to 1.0.17, re-enroll every enrolled Admin device before its next change. This includes EOS devices still using an enrollment issued by 1.0.15, even if they ran under 1.0.16.', document)
+            self.assertIn('After upgrading from 1.0.17 to 1.0.18, check each enrolled Admin device. Admin profile files changed, so enrollments issued by 1.0.17 that bind them no longer match.', document)
         self.assertIn('keyboard-interactive', guide)
         self.assertIn('five seconds', guide)
-        self.assertIn('netops-1017', guide)
+        self.assertIn('netops-1018', guide)
 
     def test_current_release_documents_page_boundary_security_fix(self):
         root = Path(__file__).resolve().parents[1]

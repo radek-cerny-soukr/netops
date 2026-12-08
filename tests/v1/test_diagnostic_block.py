@@ -167,8 +167,11 @@ class DiagnosticBlock(TestCase):
                 result = await client.call_tool("fortios_diagnostics", dict(args, auth_context=envelope))
                 self.assertFalse(result.is_error)
                 return result.data
+        # The server pins the host key with the decoded target plus its private redaction context (_paged_auth):
+        # the authentication envelope is a value the answer must never carry (output_secrets, not in repr).
+        paged = replace(auth, output_secrets=(envelope,))
         try:
-            result, audit = self.invoke(Shell(), auth=auth, runner=lambda: asyncio.run(call()))
+            result, audit = self.invoke(Shell(), auth=paged, runner=lambda: asyncio.run(call()))
         except Exception as error:
             self.fail("H3_REGISTRY_FREE_MCP_REQUIRED: "+type(error).__name__+": "+str(error))
         self.assertEqual(tuple(result["identity"]), ("FortiGate-VM64-KVM", "7.6.7", "3704"))

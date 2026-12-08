@@ -48,11 +48,15 @@ def test_url_userinfo_with_unescaped_delimiter(attribute, delimiter):
     "https://example.test/path@other.test/",
     "https://example.test/?contact=a@other.test",
     "https://example.test/#a@other.test",
+    "https://example.test:8443?to=ops@other.test",
+    "http://[2001:db8::7]:8080/feed?to=ops@other.test",
 ])
-def test_url_with_at_sign_is_treated_conservatively(url):
+def test_url_with_at_sign_outside_the_userinfo_stays_public(url):
+    """w13-dopl-r2 (N2): a structured URL field follows the RFC 3986 rule of uri (§83): an "@" in the path, query or
+    fragment, or an empty userinfo, hides nothing; before, any "@" after the scheme hid the whole value."""
     snapshot = f'config system external-resource\nedit item\nset resource "{url}"\nnext\nend\n'
-    assert fortios_redact.public_text(snapshot) == snapshot.replace(f'"{url}"', fortios_redact.PLACEHOLDER)
-    assert fortios_redact.plan_refusal(None, None, {"resource": url}) == ["resource"]
+    assert fortios_redact.public_text(snapshot) == snapshot
+    assert fortios_redact.plan_refusal(None, None, {"resource": url}) == []
 
 
 @pytest.mark.parametrize("url", [

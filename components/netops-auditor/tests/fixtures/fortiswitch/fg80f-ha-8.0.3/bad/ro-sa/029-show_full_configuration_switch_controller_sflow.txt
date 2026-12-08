@@ -1,0 +1,7 @@
+show full-configuration switch-controller sflow
+config switch-controller sflow
+    set collector-ip 0.0.0.0
+    set collector-port 6343
+end
+
+SSS00SSS00000001(Primary) $ 

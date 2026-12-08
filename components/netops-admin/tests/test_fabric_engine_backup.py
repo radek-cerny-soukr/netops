@@ -106,7 +106,8 @@ def wire(tmp_path, monkeypatch):
 
 def test_seals_and_authenticates_native_bytes_and_masks_preview(wire):
     secret = b"fixture-canary-0"
-    native = STARTUP.replace(b"ssh\n", b"ssh\ncli password " + secret + b"\n").replace(b"\n", b"\r\n")
+    native = STARTUP.replace(b"ssh\n", b"ssh\nsnmp-server community " + secret + b" index first secname readgrp\n"
+                                                  b"cli password alice read-write-all\n").replace(b"\n", b"\r\n")
     wire.state["payload"] = native
     wire.install(running=RUNNING.replace(b"ssh\n", b"ssh\nusername user password " + secret + b"\n"))
     result = backup.run(wire.device, wire.credential, wire.directory, 1)
@@ -122,7 +123,11 @@ def test_seals_and_authenticates_native_bytes_and_masks_preview(wire):
     assert backup.load(sealed).startup.data == native
     inspected = backup.inspect(sealed)
     assert "ssh" in inspected["configuration"]["running"]
-    assert "[REDACTED]" in inspected["configuration"]["startup"]
+    assert "snmp-server community <REDACTED> index first secname readgrp" in inspected["configuration"]["startup"]
+    # cli password names an account; the switch prompts for the password (review W5 2).
+    assert "cli password alice read-write-all" in inspected["configuration"]["startup"]
+    assert "username user password <REDACTED>" in inspected["configuration"]["running"]
+    assert inspected["preview_redaction"] == "redacted-v2"
     assert secret.decode() not in repr(inspected)
 
     with pytest.raises(Rejected, match="separate private directory"):
@@ -201,28 +206,44 @@ def test_no_complete_source_is_not_archived(wire):
     assert list(wire.directory.iterdir()) == []
 
 
-@pytest.mark.parametrize("credential_line", [
-    b"snmp-server community z ro",
-    b"cli password z",
-    b"ip ospf authentication-key encrypted z",
-    b"isis auth-key z",
-    b"ip bgp neighbor 192.0.2.9 password z",
-    b'username read-user secret "z"',
-    b"# snmp-server host 192.0.2.9 v2c z",
-    b"unknown-format z",
+@pytest.mark.parametrize(("credential_line", "masked"), [
+    (b"snmp-server community z ro", "snmp-server community <REDACTED> ro"),
+    (b"cli password alice read-write-all", "cli password alice read-write-all"),
+    (b"ip ospf authentication-key encrypted z", "ip ospf authentication-key encrypted <REDACTED>"),
+    (b"isis auth-key z", "isis auth-key <REDACTED>"),
+    (b"isis hello-auth type hmac-md5 key z key-id 2", "isis hello-auth type hmac-md5 key <REDACTED> key-id 2"),
+    (b"ip bgp neighbor 192.0.2.9 password z", "ip bgp neighbor 192.0.2.9 password <REDACTED>"),
+    (b'username read-user secret "z"', 'username read-user secret "<REDACTED>"'),
+    (b"# snmp-server host 192.0.2.9 v2c z", "# snmp-server host 192.0.2.9 v2c <REDACTED>"),
 ])
-def test_sensitive_and_unclassified_lines_masked(credential_line):
+def test_only_secret_values_are_masked_in_the_preview(credential_line, masked):
     data = RUNNING.replace(b"ssh\n", b"ssh\n" + credential_line + b"\n")
     preview = backup.redact_configuration(backup.accept_configuration(data, "running"))
-    assert "ssh" in preview and "[REDACTED]" in preview
-    assert credential_line.decode() not in preview
+    assert preview == data.decode().replace(credential_line.decode(), masked).split("\n")
+
+
+def test_preview_keeps_unrecognized_lines_comments_and_network_facts():
+    payload = (b"ssh\n# uplink to core, SNMP community for the NMS\nunknown-format 192.0.2.7\n"
+               b"ip route 198.51.100.0 255.255.255.0 192.0.2.1 weight 10\n"
+               b"ntp server 192.0.2.123 auth-enable authentication-key 1\n"
+               b"isis hello-auth type hmac-md5 key-id 2\nip vrf blue-vrf vrfid 2\n")
+    data = RUNNING.replace(b"ssh\n", payload)
+    preview = backup.redact_configuration(backup.accept_configuration(data, "running"))
+    assert preview == data.decode().split("\n")
 
 
 @pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
 def test_preview_preserves_parser_line_numbers(separator):
-    payload = f"ssh\n# comment{separator}continued\nunknown-format fixture-canary\n"
-    config = backup.accept_configuration(RUNNING.replace(b"ssh\n", payload.encode()), "running")
-    assert "fixture-canary" not in repr(backup.redact_configuration(config))
+    payload = f"ssh\n# comment{separator}continued\nunknown-format fixture-kept\nsnmp-server community z\n"
+    data = RUNNING.replace(b"ssh\n", payload.encode())
+    config = backup.accept_configuration(data, "running")
+    preview = backup.redact_configuration(config)
+    lines = data.decode().split("\n")
+    assert len(preview) == len(lines)
+    assert preview[lines.index("unknown-format fixture-kept")] == "unknown-format fixture-kept"
+    assert preview[lines.index("snmp-server community z")] == "snmp-server community <REDACTED>"
+    assert {entry.line for entry in config.parsed.unparsed} <= {
+        number for number, line in enumerate(preview, 1) if line == lines[number - 1]}
 
 
 @pytest.mark.parametrize("status,pending", [(b"Reset in : 57 seconds\n", True), (b"Reset in : unknown\n", None)])

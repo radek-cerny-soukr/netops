@@ -229,15 +229,22 @@ def test_archive_diff_and_recent_history_ignore_content_summary(adc_spec, env, b
     assert first['capture_complete'] and first['history_retained']
     configuration._SNAPSHOTS.clear()
 
-    # The second full capture differs by one unclassified field in LB_HLTHCK_HTTPS.
-    env['wire'].config = f'{prompt} {original.replace(removed, "", 1)}{prompt}\n'
+    # The second full capture differs by one secret value in LB_HLTHCK_HTTPS (the export holds the former
+    # marker text as the value of that field; every field is published now, only secret values are masked).
+    secret = '    set ssl-ciphers ENC fixture-only-adc-ciphertext\n'
+    env['wire'].config = f'{prompt} {original.replace(removed, secret, 1)}{prompt}\n'
     second = _ok(read(env))
     assert second['capture_complete'] and second['history_retained']
-    assert first['unverified_count'] == second['unverified_count'] + 1
+    assert first['unverified_count'] == second['unverified_count'] == 0
+    assert first['credential_redactions'] + 1 == second['credential_redactions']
     result = _ok(diff(env, first['snapshot_id'], second['snapshot_id']))
-    assert result['untrusted_device_output'] == f'--- base\n+++ other\n-{removed}'
-    assert result['base_capture']['unverified_count'] == first['unverified_count']
-    assert result['other_capture']['unverified_count'] == second['unverified_count']
+    lines = result['untrusted_device_output'].splitlines()
+    # The former marker text is an ordinary value now and is printed quoted.
+    assert lines[:3] == ['--- base', '+++ other', '-    set ssl-ciphers "<UNVERIFIED:unclassified-field>"']
+    assert len(lines) == 4 and lines[3].startswith('+    set ssl-ciphers ENC <REDACTED')
+    assert 'fixture-only-adc-ciphertext' not in result['untrusted_device_output']
+    assert result['base_capture']['credential_redactions'] == first['credential_redactions']
+    assert result['other_capture']['credential_redactions'] == second['credential_redactions']
     assert [item['snapshot_id'] for item in second['recent_snapshots']] == [second['snapshot_id'], first['snapshot_id']]
 
 

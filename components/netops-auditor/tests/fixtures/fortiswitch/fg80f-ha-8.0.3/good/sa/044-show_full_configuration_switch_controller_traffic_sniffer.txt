@@ -1,0 +1,10 @@
+show full-configuration switch-controller traffic-sn iffer
+config switch-controller traffic-sniffer
+    edit "snf.fortilink"
+        set fortilink "fortilink"
+        set mode erspan-auto
+        set erspan-ip 0.0.0.0
+    next
+end
+
+SSS00SSS00000001(Primary) # 

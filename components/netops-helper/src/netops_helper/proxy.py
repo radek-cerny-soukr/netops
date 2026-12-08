@@ -67,8 +67,9 @@ from netops_core import hostkey
 from netops_core import vault as core_vault
 from netops_core.snmp import validate_snmp_usm
 from netops_core.inputs import InputError, read_regular
+from netops_helper.device_logs import is_log_recipe, strip_log_output
 from netops_helper import inventory as helper_inventory
-from netops_helper.read_policy import LOG_WINDOW_KINDS, check_log_range
+from netops_helper.read_policy import CATALOG_PLATFORM_FILTER, LOG_WINDOW_KINDS, PLATFORM_MAP, check_log_range
 from netops_helper.read_policy import _validate_slot as validate_template_slot
 from netops_helper import legacy_configuration
 from netops_helper.page_metadata import HISTORY_PAGED_TOOLS, PAGED_TOOLS, page_metadata, strip_page_metadata
@@ -159,24 +160,6 @@ LOGGED_SERVER_METHODS = {"sampling/createMessage", "elicitation/create", "roots/
 SERVER_REQUEST_REFUSAL_MESSAGE = (
     "The NetOps Helper proxy does not relay server requests to the client."
 )
-PLATFORM_MAP = {
-    "linux": "linux",
-    "fortinet": "fortinet",
-    "fortios": "fortinet",
-    "extreme_exos": "extreme_exos",
-    "extreme_switch_engine": "extreme_exos",
-    "fabric_engine": "fabric_engine",
-    "voss": "fabric_engine",
-    "cisco_ios": "cisco_ios",
-    "cisco_xe": "cisco_xe",
-    "cisco_nxos": "cisco_nxos",
-    "arista_eos": "arista_eos",
-    "juniper_junos": "juniper_junos",
-    "juniper_junos_els": "juniper_junos_els",
-    "ruckus_unleashed": "ruckus_unleashed",
-    "ruckus_zoneflex": "ruckus_zoneflex",
-    "fortiadc": "fortiadc",
-}
 SUPPORTED_SSH_PLATFORMS = set(PLATFORM_MAP)
 READ_QUERY_NAMES = {
     "linux": frozenset((
@@ -567,6 +550,7 @@ READ_QUERY_NAMES = {
         "lag_summary",
         "lldp_neighbors",
         "log_messages",
+        "log_warnings",
         "mac_table",
         "memory",
         "ntp_associations",
@@ -687,6 +671,7 @@ READ_QUERY_NAMES = {
         "lag_summary",
         "lldp_neighbors",
         "log_messages",
+        "log_warnings",
         "mac_table",
         "memory",
         "ntp_associations",
@@ -3408,7 +3393,7 @@ class Proxy:
                 cls._validate_drift_arguments(normalized)
         if tool == "read_query_catalog":
             if (not isinstance(normalized.get("platform", ""), str)
-                    or not re.fullmatch(r"[A-Za-z0-9_.-]{0,64}", normalized.get("platform", ""))
+                    or not CATALOG_PLATFORM_FILTER.fullmatch(normalized.get("platform", ""))
                     or not isinstance(normalized.get("query_prefix", ""), str)
                     or not re.fullmatch(r"[a-z0-9_]{0,64}", normalized.get("query_prefix", ""))
                     or type(normalized.get("offset", 0)) is not int
@@ -3514,9 +3499,10 @@ class Proxy:
                            "cisco_xe": config_cisco_xe_adapter, "cisco_nxos": config_cisco_nxos_adapter,
                            "arista_eos": config_arista_eos_adapter, "juniper_junos": config_junos_adapter,
                            "juniper_junos_els": config_junos_adapter}.get(name)
-                field, hint = "redaction", name + " requires redaction full explicitly"
+                field, hint = "redaction", name + " supports only redaction full (the default)"
                 try:
-                    if normalized.get("redaction", "minimal") != "full":
+                    # full is the schema default (an omitted argument was refused).
+                    if normalized.get("redaction", "full") != "full":
                         raise ValueError()
                     section_value = normalized["section"]
                     defaults = normalized.get("include_defaults", False)
@@ -3577,14 +3563,15 @@ class Proxy:
                 raise argument_error("platform", "config_read/config_diff supports fortios, fortinet and fortiadc")
             elif tool == "config_read":
                 from . import configuration, config_fortios, config_fortiadc
-                field, hint = "redaction", "Use minimal or full; FortiADC requires redaction full explicitly"
+                field, hint = "redaction", "Use full (minimal is an alias of full); FortiADC requires redaction full explicitly"
                 try:
-                    mode = normalized.get("redaction", "minimal")
+                    # FortiOS: full is the default and minimal an alias of it (redaction-versions.md, rule 3).
+                    mode = normalized.get("redaction", None if normalized["platform"] == "fortiadc" else "full")
                     defaults = normalized.get("include_defaults", False)
                     if mode not in ("minimal", "full") or (normalized["platform"] == "fortiadc" and mode != "full"):
                         raise ValueError()
-                    field, hint = "include_defaults", "include_defaults must be true or false; defaults require redaction full"
-                    if type(defaults) is not bool or (defaults and mode != "full"):
+                    field, hint = "include_defaults", "include_defaults must be true or false"
+                    if type(defaults) is not bool:
                         raise ValueError()
                     field, hint = "include_all", "include_all must be true only for section all, false for a specific section"
                     include_all = normalized.get("include_all", False)
@@ -3593,11 +3580,8 @@ class Proxy:
                     field, hint = "section", "Provide a documented configuration section; section all requires include_all true"
                     if not isinstance(normalized["section"], str):
                         raise ValueError()
-                    if mode == "full":
-                        adapter = config_fortiadc if normalized["platform"] == "fortiadc" else config_fortios
-                        adapter.read_command(normalized["section"], include_all, defaults)
-                    else:
-                        config_fortios.minimal_read_command(normalized["section"], include_all)
+                    adapter = config_fortiadc if normalized["platform"] == "fortiadc" else config_fortios
+                    adapter.read_command(normalized["section"], include_all, defaults)
                     field, hint = "contains", "contains is 1 to 64 printable ASCII characters or null"
                     configuration.filter_arguments(normalized.get("contains"))
                     field, hint = "context", "context is a whole number from 0 to 10 and requires contains when nonzero"
@@ -5649,7 +5633,8 @@ class Proxy:
             if has_id:
                 self._clear_pending(request_id)
             return None
-        if tool in PAGED_TOOLS or tool in ("config_read", "config_diff") or tool in registry.CONFIGURATION_TOOLS:
+        log_recipe = tool == "fortios_diagnostics" and is_log_recipe(args.get("recipe"))
+        if tool in PAGED_TOOLS or tool in ("config_read", "config_diff") or tool in registry.CONFIGURATION_TOOLS or log_recipe:
             # Existing private proxy -> server handoff; never accepted from a client.
             # Separate from auth_context to avoid recursively growing session envelopes.
             # EXOS config_read stores and hashes its text with the same session secrets that the
@@ -5919,6 +5904,10 @@ class Proxy:
         if metadata is not None:
             message = dict(message)
             message["result"], restore_page = strip_page_metadata(result, metadata)
+        restore_log = None
+        if method == "tools/call" and tool in {"ssh_read", "fortios_diagnostics", "config_read", "config_diff",
+                                                "config_drift"} and isinstance(result, dict):
+            message["result"], restore_log = strip_log_output(message["result"], tool, secrets)
         message = sanitize_object(message, secrets)
         result = message.get("result")
         if isinstance(result, dict) and isinstance(result.get("_meta"), dict):
@@ -5929,6 +5918,8 @@ class Proxy:
             self._sanitize_result_text(message, secrets)
         if metadata is not None and isinstance(message.get("result"), dict):
             restore_page(message["result"])
+        if restore_log is not None and isinstance(message.get("result"), dict):
+            restore_log(message["result"])
         if method == "tools/call":
             if continuation is not None:
                 self._issue_continuation(continuation, message)

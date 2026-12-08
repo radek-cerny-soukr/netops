@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from netops_admin import cisco_accounts, cisco_port_auth, cisco_snmp_profile as snmp, execute, exec_ios, exec_nxos
+from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_cisco_port_settings import SettingsIos, SettingsNxos, outcome, return_change
 from test_ios import make_runtime as ios_runtime, request as ios_request
@@ -814,6 +815,40 @@ def test_xe_reauth_waits_for_authorization(tmp_path, statuses, expected):
     assert record["readback"]["entries"][0]["authorized"] == (expected == "confirmed")
     assert device.uptime - started >= (10 if expected == "confirmed" else 59)
     assert device.sent_lines.count("clear authentication sessions session-id " + "B" * 24) == 1
+
+
+def test_xe_reauth_retries_a_lost_readback_without_clearing_again(tmp_path, monkeypatch):
+    equipment = ios_subject("iolxe-l2", tmp_path)
+    device, _, _, request = equipment
+    device._set(device.port, re.compile(r"^shutdown$"))
+    device.saved = list(device.lines)
+    device.link_up.add(device.port)
+    device.learned_macs[device.port] = 1
+    old_session = "B" * 24
+    device.sessions.append(("0011.2233.4455", "mab", old_session))
+    clear = "clear authentication sessions session-id " + old_session
+    read = "show authentication sessions interface " + device.port
+    check_query_status = device.check_query_status
+    readbacks = 0
+
+    def query(command):
+        nonlocal readbacks
+        if command == read and clear in device.sent_lines:
+            readbacks += 1
+            if readbacks == 1:
+                raise AccessError("Connection closed by remote host")
+        return check_query_status(command)
+
+    monkeypatch.setattr(device, "check_query_status", query)
+    before = device.snapshot()
+    req = request(table="port-reauthentication", op="clear", changes={}, endpoint_impact=device.port)
+    record = apply(equipment, req)
+
+    assert record["result"] == "confirmed", outcome(record)
+    entry, = record["readback"]["entries"]
+    assert entry["authorized"] and entry["session"] != old_session
+    assert readbacks == 2 and device.sent_lines.count(clear) == 1
+    assert device.snapshot() == before
 
 
 @pytest.mark.parametrize("method,status", [("N/A", "Unauth"), ("mab", "Auth D")])

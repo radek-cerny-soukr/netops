@@ -1,0 +1,26 @@
+diagnose switch-controller switch-info poe summary S 000SSSS00000004
+Vdom: root
+Managed Switch : S000SSSS00000004     0
+Unit Power Budget: 180.00W
+Unit Guard Band: 10.00W
+Unit Power Consumption: 8.00W
+Unit Poe Power Mode : Priority Based.
+
+
+Interface   Status    State             Max-Power(W)   Power-consumption(W)   Priority   Class   Error
+------------------------------------------------------------------------------------------------------------
+port1       Enabled   Searching         0.00           0.00                   Low        0       
+port2       Enabled   Searching         0.00           0.00                   Low        0       
+port3       Enabled   Delivering Power  30.0           7.90                   Low        4       
+port4       Enabled   Searching         0.00           0.00                   Low        0       
+port5       Enabled   Searching         0.00           0.00                   Low        0       
+port6       Enabled   Searching         0.00           0.00                   Low        0       
+port7       Enabled   Searching         0.00           0.00                   Low        0       
+port8       Enabled   Searching         0.00           0.00                   Low        0       
+port9       Enabled   Searching         0.00           0.00                   Low        0       
+port10      Enabled   Searching         0.00           0.00                   Low        0       
+port11      Enabled   Searching         0.00           0.00                   Low        0       
+port12      Enabled   Searching         0.00           0.00                   Low        0       
+
+
+SSS00SSS00000001(Primary) # 

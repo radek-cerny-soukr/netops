@@ -1,0 +1,7 @@
+diagnose switch-controller switch-info 
+command parse error before 'diagnose'
+
+FortiGate-60F $ diagnose switch-controller switch-info 
+<<ERASED>>
+[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K
+FortiGate-60F $ 

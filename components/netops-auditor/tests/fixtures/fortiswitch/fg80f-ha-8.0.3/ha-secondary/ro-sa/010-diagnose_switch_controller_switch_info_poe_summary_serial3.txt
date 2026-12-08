@@ -1,0 +1,4 @@
+diagnose switch-controller switch-info poe summary  S000SSSS00000003
+Unknown action 0
+
+SSS00SSS00000002(Secondary) $ 

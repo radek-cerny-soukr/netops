@@ -1,0 +1,9 @@
+show full-configuration switch-controller dynamic-po rt-policy
+config switch-controller dynamic-port-policy
+    edit "fortilink"
+        set description ''
+        set fortilink "fortilink"
+    next
+end
+
+SSS00SSS00000001(Primary) # 

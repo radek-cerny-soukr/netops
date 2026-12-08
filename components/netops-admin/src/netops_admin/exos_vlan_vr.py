@@ -8,6 +8,14 @@ Measured on X440-G2-12p-10G4 with 33.7.1.6-patch1-11 (Advanced Edge license):
   VLAN joins a user VR only when it is created there (``create vlan NAME vr VR``). Both are saved in module vlan as
   ``create vr "NAME" local-only`` and ``create vlan "NAME" vr VR``. ``show virtual-router`` flags such a VR ``U``
   (user) and ``L`` (local-only); the switch returns exit status 250 with a complete listing.
+- The create keyword depends on the model (System Type of ``show switch``, read by every virtual-router plan), as the
+  help ``create virtual-router NAME ?`` (and ``create vr NAME ?``) printed on Switch Engine 33.7.1.6-patch1-32:
+  4220-12P-4X offers only ``local-only`` (no ``<cr>``), 5320-48T-8XE offers ``<cr>`` and ``type`` and no
+  ``local-only`` (``create virtual-router NAME local-only`` answered ``%% Invalid input detected`` under
+  ``local-only``). On a model of WITHOUT_LOCAL_ONLY Admin sends ``create virtual-router NAME`` and reads the VR line
+  without an option as its own; elsewhere it sends and reads only ``local-only``. The live retest on 5320 measured
+  the saved line ``create vr "NAME"`` and the flags ``--------U46`` (U: user VR). A vr-vlan plan accepts a VR saved
+  with ``local-only`` or without an option as a user VR on every model (_user_vrs).
 - A port joins a user VR only after it leaves every VLAN and VR-Default; Admin does not move ports between VRs.
 """
 
@@ -54,11 +62,30 @@ def _created_vlan(command):
     return tokens[2], False
 
 
-def line(table, command, vr_vlans=None):
+# Models (System Type prefix) whose create virtual-router offers no local-only (measured help, see the module text)
+WITHOUT_LOCAL_ONLY = ("5320-",)
+LOCAL_ONLY = "local-only"
+
+
+def vr_type(model) -> str:
+    """The option of create virtual-router on this model: ``local-only``, or "" (none) on WITHOUT_LOCAL_ONLY."""
+    return "" if isinstance(model, str) and model.startswith(WITHOUT_LOCAL_ONLY) else LOCAL_ONLY
+
+
+def plan_type(plan) -> str:
+    """The option of the VR create of a plan (its commands or inverse); ``local-only`` when it creates none."""
+    for command in (*plan.get("commands", ()), *plan.get("inverse", ())):
+        words = command.split() if isinstance(command, str) else []
+        if words[:2] == ["create", "virtual-router"] and len(words) >= 3:
+            return LOCAL_ONLY if words[3:] == [LOCAL_ONLY] else ""
+    return LOCAL_ONLY
+
+
+def line(table, command, vr_vlans=None, kind=LOCAL_ONLY):
     tokens, lower = command.tokens, _lower(command)
     if table == VR:
         if lower[:2] in (("create", "vr"), ("create", "virtual-router")) and len(tokens) >= 3:
-            return tokens[2], ("" if lower[3:] == ("local-only",) else None), ""
+            return tokens[2], ("" if lower[3:] == ((kind,) if kind else ()) else None), ""
         return None
     created = _created_vlan(command)
     if created is not None:
@@ -84,11 +111,12 @@ def entries(snapshot, table, entry_type):
     if "vlan" not in snapshot.configuration.modules:
         refuse("The ExtremeXOS snapshot is missing the vlan module")
     vr_vlans = _vr_vlan_names(snapshot) if table == VR_VLAN else None
+    kind = getattr(snapshot, "vr_type", LOCAL_ONLY)
     found = {}
     for command in snapshot.commands:
         if command.module != "vlan" or command.upm_profile:
             continue
-        item = line(table, command, vr_vlans)
+        item = line(table, command, vr_vlans, kind)
         if item is None:
             continue
         key, attribute, value = item
@@ -153,7 +181,26 @@ def _tags(snapshot, without=None):
 
 
 def _user_vrs(snapshot):
-    return {key.casefold(): key for key, entry in entries(snapshot, VR, _Entry).items() if not entry.unsupported}
+    """The user VRs a VLAN of a vr-vlan plan may be created in, by the VR line the switch saved: ``create vr "NAME"
+    local-only`` (4220-12P-4X, X440-G2: the only form they create) or ``create vr "NAME"`` without an option (5320-48T-8XE,
+    which offers no local-only; measured readback of create virtual-router netops-tvr: the line ``create vr
+    "netops-tvr"`` and the flags ``--------U46`` (U: user) of show virtual-router). A VR line with another option
+    (for example a type), or the two forms for one name, stays outside."""
+    found = {}
+    for kind in (LOCAL_ONLY, ""):
+        found.update({key.casefold(): key for key, entry in entries(_WithKind(snapshot, kind), VR, _Entry).items()
+                      if not entry.unsupported})
+    return found
+
+
+class _WithKind:
+    """The snapshot read with another VR create option (entries reads ``vr_type``)."""
+
+    def __init__(self, snapshot, kind):
+        self._snapshot, self.vr_type = snapshot, kind
+
+    def __getattr__(self, name):
+        return getattr(self._snapshot, name)
 
 
 def _port_order(port):
@@ -222,7 +269,8 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
         refuse("Default and Mgmt are system VLANs")
     state = after if after is not None else before
     if state.get("vr", "").casefold() not in _user_vrs(snapshot):
-        refuse("The VLAN must be created in an existing user local-only VR")
+        refuse("The VLAN must be created in an existing user VR (local-only, or without an option on a model that "
+               "offers no local-only)")
     if after is None:
         used = _mentions(snapshot, key, skip=lambda command: owned(VR_VLAN, key, command))
         if used:
@@ -237,11 +285,14 @@ def validate(snapshot, table, key, before, after, *, impact, undo, protected=Non
     validate_vlan_name(key)
 
 
-def render(table, key, before, after):
+def render(table, key, before, after, *, model=None):
     if table == TAG:
         return ["configure vlan %s tag %s" % (key, after["tag"])]
     if table == VR:
-        return ["create virtual-router %s local-only" % key] if after is not None else ["delete virtual-router %s" % key]
+        if after is None:
+            return ["delete virtual-router %s" % key]
+        kind = vr_type(model)
+        return ["create virtual-router %s%s" % (key, " " + kind if kind else "")]
     if after is None:
         return ["delete vlan %s" % key]
     lines = ["create vlan %s vr %s" % (key, after["vr"])]
@@ -250,25 +301,27 @@ def render(table, key, before, after):
     return lines
 
 
-def _saved(table, key, state):
+def _saved(table, key, state, kind=LOCAL_ONLY):
     if table == TAG:
         return ["configure vlan %s tag %s" % (key, state["tag"])]
     if table == VR:
-        return ['create vr "%s" local-only' % key]
+        return ['create vr "%s"%s' % (key, " " + kind if kind else "")]
     lines = ['create vlan "%s" vr %s' % (key, state["vr"])]
     if "tag" in state:
         lines.append("configure vlan %s tag %s" % (key, state["tag"]))
     return lines
 
 
-def prediction(snapshot, table, key, state):
+def prediction(snapshot, table, key, state, kind=LOCAL_ONLY):
     kept = [command for command in snapshot.commands if not owned(table, key, command)]
-    lines = [] if state is None else _saved(table, key, state)
+    lines = [] if state is None else _saved(table, key, state, kind)
     return "\n".join(membership.modular(snapshot, kept, lines, module="vlan")) + "\n"
 
 
-VR_ROW = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9_-]{0,31})\s+(?P<vlans>\d+)\s+(?P<ports>\d+)\s+(?P<flags>[-A-Za-z0-9]{12})\s*$",
+VR_ROW = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9_-]{0,31})\s+(?P<vlans>\d+)\s+(?P<ports>\d+)\s+(?P<flags>[-A-Za-z0-9]{11,12})\s*$",
                     re.MULTILINE)
+# Flags: 12 characters on ExtremeXOS (X440-G2, 33.7.1.6-patch1-11: "--------S-46"), 11 on Switch Engine (5320 and
+# 4220, 33.7.1.6-patch1-32: "--------S46", the VR admin state in two columns), as in exos.VR_LIST_ROW
 VR_TOTAL = re.compile(r"^Total VRs\s+:\s+(\d+)\s", re.MULTILINE)
 VLAN_ROW = re.compile(r"^(?P<name>[A-Za-z][A-Za-z0-9_-]{0,31})[ \t]+(?P<tag>\d{1,4})[ \t]+\S.*[ \t](?P<vr>[A-Za-z][A-Za-z0-9_-]{0,31})"
                       r"[ \t]*$", re.MULTILINE)
@@ -283,7 +336,8 @@ def vr_state(text, key):
     for row in rows:
         if row["name"] == key:
             flags = row["flags"]
-            if "U" not in flags or "L" not in flags:
+            # the type follows the eight protocol flags; the 11-character Switch Engine layout has no column for L
+            if flags[8] != "U" or (len(flags) == 12 and flags[9] != "L"):
                 unreadable(VR)
             return {}
     return None

@@ -24,7 +24,8 @@ QUERIES: dict[str, Query] = {
     "configuration_revisions": Query(
         "execute revision list config", NO_SLOTS,
         "List local configuration revision IDs and timestamps. " + _SUPER_ADMIN_VERIFIED
-        + " FortiOS 8.0.2 build0251 has no CLI list of configuration revisions; the read returns unsupported on that build.",
+        + " FortiOS 8.0.2 build0251 and 8.0.3 build0253 have no CLI list of configuration revisions; the read returns"
+        " unsupported on these builds.",
         high_volume=True, pty=True,
     ),
     "log_pipeline_stats": Query(
@@ -49,7 +50,7 @@ QUERIES: dict[str, Query] = {
     ),
     "forticare_contract_expiries": Query(
         "diagnose test update info contract", NO_SLOTS,
-        "Show the reported Firmware & General Updates (FMWR) expiry date, with account metadata withheld. "
+        "Show the reported Firmware & General Updates (FMWR) contract code and expiry date (YYYY-MM-DD) when available. "
         + _PROFILE_ACCEPTED,
         high_volume=True, pty=True,
     ),
@@ -140,8 +141,8 @@ QUERIES: dict[str, Query] = {
     "extender_modem_status": Query(
         "get extender modem-status {serial}",
         {"serial": Slot(LITERAL, "fortios_extender_serial")},
-        "Read connection and signal status for one FortiExtender serial number (FX followed by 12 to 14 uppercase "
-        "ASCII letters or digits). Modem and subscriber identifiers are redacted.",
+        "Read modem fields for one FortiExtender serial number (FX followed by 12 to 14 uppercase ASCII letters "
+        "or digits), including connection and signal status, subscriber identifiers and the USB WAN MAC.",
         high_volume=False,
     ),
     "route_cache": Query(
@@ -656,19 +657,20 @@ QUERIES: dict[str, Query] = {
         "Show aggregate IPsec subsystem status.",
     ),
     # ipsec status (FP-09): name-scoped detail of one enrolled phase-1 tunnel. Both commands print key material even to
-    # a read-only account; the Helper withholds it right after the read (sanitize.redact_fortios_ipsec_keys).
+    # a read-only account; the Helper masks the key values right after the read (sanitize.redact_fortios_ipsec_keys).
     "ike_gateway_detail": Query(
         "diagnose vpn ike gateway list name {tunnel}",
         {"tunnel": Slot("ipsec_tunnels", "fortios_ipsec_tunnel")},
         "Show the IKE (phase 1) SAs of one enrolled IPsec tunnel: peer, IKE version, SA counts, state, proposal "
-        "and DPD counters; IKE session keys are withheld; empty output means no IKE SA exists for the name.",
+        "and DPD counters. Full IPv6 addresses are preserved and IKE session key values are masked; "
+        "empty output means no IKE SA exists for the name.",
         empty_allowed=True,
     ),
     "ipsec_tunnel_detail": Query(
         "diagnose vpn tunnel list name {tunnel}",
         {"tunnel": Slot("ipsec_tunnels", "fortios_ipsec_tunnel")},
         "Show the phase 2 selectors, SA presence, packet/byte counters and DPD state of one enrolled IPsec "
-        "tunnel; ESP keys are withheld.",
+        "tunnel. Full IPv6 addresses are preserved and SA key values are masked.",
     ),
     "bgp_advertised_ipv4": Query(
         "get router info bgp neighbors {peer} advertised-routes",

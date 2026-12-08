@@ -1,4 +1,4 @@
-"""Classify Fabric Engine captures and project sensitive ACLI output."""
+"""Classify Fabric Engine captures and mask the secret-class values of ACLI output."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import re
 
 from . import config_fabric_engine_adapter, fabric_engine_tables
 from .query_catalog.fabric_engine import QUERIES, SNAPSHOT_QUERIES
+from .secret_syntax import voss
 
-_ROLE = r"(?:ro|rw|rwa|l1|l2|l3|admin|priv|operator|security|auditor)"
-_ACCOUNT = re.compile(
-    r"(?P<name>[A-Za-z0-9][A-Za-z0-9_.-]{0,19})\s+(?P<role>" + _ROLE + r")(?=\s|$)", re.I)
+REDACTION_VERSION = config_fabric_engine_adapter.REDACTION_VERSION
+
 _REFUSAL = re.compile(r"(?im)^\s*(?:%\s*)?(?:access denied|permission denied|not authorized|"
                       r"command authorization failed|authorization denied)\b")
 _SYNTAX = re.compile(r"(?im)^\s*%\s*(?:invalid|ambiguous|incomplete|unknown|unrecognized)\b")
@@ -30,24 +30,20 @@ _VRF_INSTANCE_QUERIES = {
     "ospf_interfaces_vrf": "ospf",
     "ospfv3_neighbors_vrf": "ospfv3",
 }
-_CLI_METADATA = re.compile(r"(?:more|screen-lines|telnet-sessions|timeout|monitor duration|monitor interval)"
-                           r"\s*:\s*(?:true|false|[0-9]+(?: seconds)?)", re.I)
-_SNMP_FLAGS = re.compile(r"(?:AuthenticationTrap|LoginSuccessTrap|ColdStartTrap|WarmStartTrap)"
-                         r"\s*:\s*(?:true|false)", re.I)
-_SSH_GLOBAL = re.compile(r"(?:Total Active Sessions|version|port|max-sessions|timeout)\s*:\s*(?:v[12]only|[0-9]+)", re.I)
-_BOOT_FLAG = re.compile(r"flags enhancedsecure-mode (?:false|true|jitc|non-jitc)", re.I)
-_FIELD_PROJECTIONS = {
-    "version": re.compile(r"SysDescr\s*:\s*[A-Za-z0-9][-A-Za-z0-9 ._]{0,100} \(v?[0-9]+(?:\.[0-9]+){3}\)", re.I),
-    "cli_info": _CLI_METADATA,
-    "snmp": _SNMP_FLAGS,
-    "ssh_global": _SSH_GLOBAL,
-    "boot_flags": _BOOT_FLAG,
-}
-_LOG_TIME = re.compile(
-    r"^\s*(?:(?:\d+ +)?(?P<iso>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}"
-    r"(?:\.\d{1,9})?(?:Z| UTC|[+-]\d{2}:\d{2})?)\b|"
-    r"CP[0-9]+ +\[(?P<legacy>\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,9})?)\])"
-)
+# Reads whose text passes through the VOSS secret-class rules (redaction version 2): the whole reply is returned and
+# only secret values are masked. They replace the closed projections of redaction version 1 (field allowlists,
+# account name and role only, SNMP and SSH headings only, log time stamps only, withheld NTP and syslog lines).
+_MASKED_READS = frozenset({
+    "version", "cli_info", "snmp", "ssh_global", "boot_flags", "account", "accounts", "ssh_sessions", "log_messages",
+    "syslog", "syslog_host", "ntp", "ntp_servers", "ntp_statistics", "boot_choice",
+})
+_RULE = re.compile(r"[ \t]*[=\-*_]{3,}[ \t]*")
+# Column titles of the SNMP community value: the community table and the v1/v2c security name of a target.
+_COMMUNITY_TITLE = re.compile(r"(?i)^(?:community(?:[ _-]?(?:name|string))?|name)$")
+_SECURITY_NAME_TITLE = re.compile(r"(?i)^(?:sec(?:urity)?[ _-]?name|community(?:[ _-]?(?:name|string))?)$")
+_V1V2C = re.compile(r"(?i)^(?:snmp)?v(?:1|2c?)$")
+_TITLE_SPLIT = re.compile(r"\S+(?: \S+)*")
+_TOTAL = re.compile(r"(?i)[ \t]*total\b")
 _MALFORMED = re.compile(r"(?im)^\s*(?:error:|--More--|\^)\s*")
 _PAGER_COUNT = re.compile(r"(?im)^[ \t]*(\d{1,12}) out of (\d{1,12})\b[^\r\n]*")
 _PAGER = re.compile(r"(?im)^\s*--More--")
@@ -60,9 +56,12 @@ def read_state(answer, query, output, parameters):
     if _SYNTAX.search(output):
         return "unsupported"
     vlan_fdb = query in {"mac_table", "mac_table_backbone_vlan"} and parameters.get("vlan_id") is not None
+    # The compound Ethernet inventory contains a port-scoped FDB selection.
+    # Its parser reconciles the displayed count with the rows in that section.
+    selected_fdb = vlan_fdb or query == "ports"
     if answer.rc == 2 or _PAGER.search(output) or any(
         int(count[1]) != int(count[2])
-        and not (vlan_fdb and int(count[1]) < int(count[2])
+        and not (selected_fdb and int(count[1]) < int(count[2])
                  and fabric_engine_tables.MAC_DISPLAY_COUNT.fullmatch(count[0].strip()))
         for count in _PAGER_COUNT.finditer(output)
     ):
@@ -85,6 +84,15 @@ def read_state(answer, query, output, parameters):
                 if match := _ABSENT_INSTANCE.fullmatch(line):
                     if (match[1].casefold(), match[2].casefold()) == (instance, vrf.casefold()):
                         return "not_applicable"
+        # Measured on 9.3.3.0 for a VRF name that the switch does not have.
+        if parameters.get("vrf") and "error: the vrf name entered does not correspond to any vrf" in {
+            line.casefold() for line in lines
+        }:
+            return "not_applicable"
+    # Any other finished "Error:" reply is the switch refusing the command, as on the other CLIs
+    # (for example "Error: The GlobalRouter cannot be accessed by name."), not a transport failure.
+    if finished_reply and answer.rc == 1:
+        return "unsupported"
     if answer.refusal or answer.rc == 1:
         return "transport_error"
     if not answer.complete or answer.rc != 0:
@@ -100,53 +108,89 @@ def read_state(answer, query, output, parameters):
     return "ok" if output.strip() else "incomplete"
 
 
-def _safe_fields(output, pattern):
-    return [line.strip() for line in output.splitlines() if pattern.fullmatch(line.strip())]
+def _title_rows(lines):
+    """Indexes of the title rows of the ACLI tables.
+
+    A title is a row directly above a ruler. Inside the body of a table (after a title of two or more columns and
+    its ruler) a row above a ruler is the last data row and the ruler is the footer before ``Total …``: it closes
+    the body and is not a title. A banner (``Community Table`` between two rulers) has one column, so the column
+    titles under it are still titles.
+    """
+    found, columns, body = set(), 0, False
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if _RULE.fullmatch(line):
+            if columns:
+                body, columns = columns > 1, 0  # the ruler under a title opens its body
+            continue
+        following = next((other for other in lines[index + 1:] if other.strip()), "")
+        if not _RULE.fullmatch(following):
+            continue
+        if body:
+            body = False  # a data row above the footer ruler
+            continue
+        found.add(index)
+        columns = len(_TITLE_SPLIT.findall(line))
+    return found
 
 
-def _projected_rows(rows, details_withheld):
-    return "".join(row + "\n" for row in rows), {
-        "parsed_records": len(rows), "projected": True, "details_withheld": details_withheld,
-    }
+def _mask_cells(line, starts, selected):
+    """Mask the cells of ``line`` that start in a selected column (columns begin at ``starts``)."""
+    for match in reversed(list(re.finditer(r"\S+", line))):
+        column = max((index for index, start in enumerate(starts) if start <= match.start()), default=0)
+        if column in selected:
+            line = line[:match.start()] + voss.MASK + line[match.end():]
+    return line
+
+
+def _snmp_table(query, text):
+    """Mask the community column of the community table and the v1/v2c security name of a notification target.
+
+    Every row stays. A community table without a recognized title row has every data cell masked, because any of
+    them may be the community; the coverage then says so.
+    """
+    if query not in {"snmp_communities", "snmp_hosts"}:
+        return text, True
+    title = _COMMUNITY_TITLE if query == "snmp_communities" else _SECURITY_NAME_TITLE
+    lines = text.split("\n")
+    titles = _title_rows(lines)
+    starts, selected, community, recognized = (), set(), False, False
+    for number, line in enumerate(lines):
+        if number in titles:
+            columns = [(match.start(), match.group()) for match in _TITLE_SPLIT.finditer(line)]
+            starts = tuple(start for start, _ in columns)
+            selected = {index for index, (_, name) in enumerate(columns) if title.fullmatch(name)}
+            community = any(columns[index][1].casefold().startswith("community") for index in selected)
+            recognized = recognized or bool(selected)
+            continue
+        if not selected or not line.strip() or _RULE.fullmatch(line) or _TOTAL.match(line):
+            continue
+        if query == "snmp_hosts" and not community and not any(_V1V2C.fullmatch(cell) for cell in line.split()):
+            continue  # the security name of an SNMPv3 target is a user name
+        lines[number] = _mask_cells(line, starts, selected)
+    rows = [number for number, line in enumerate(lines)
+            if number not in titles and line.strip() and not _RULE.fullmatch(line) and not _TOTAL.match(line)]
+    if query == "snmp_communities" and not recognized and rows:
+        for number in rows:
+            lines[number] = re.sub(r"\S+", voss.MASK, lines[number])
+        return "\n".join(lines), False
+    return "\n".join(lines), True
 
 
 def project(query, output, state):
-    """Return displayable ACLI text or a closed projection before hashing or paging."""
+    """Return displayable ACLI text before hashing or paging; only secret-class values are masked."""
     if state in {"permission_denied", "unsupported", "transport_error", "not_applicable"}:
         return "", {}
-    if pattern := _FIELD_PROJECTIONS.get(query):
-        lines = [line.strip() for line in output.splitlines() if line.strip()]
-        rows = [line for line in lines if pattern.fullmatch(line)]
-        return _projected_rows(rows, len(rows) != len(lines))
     if query in SNAPSHOT_QUERIES:
         text, coverage = config_fabric_engine_adapter.project(output, query, transport_complete=state == "ok")
         return text, coverage
-    if query in {"account", "accounts"}:
-        lines = [line.strip() for line in output.splitlines() if line.strip()]
-        matches = [match for line in lines if (match := _ACCOUNT.match(line))]
-        withheld = len(matches) != len(lines) or any(match.end() != len(match.string) for match in matches)
-        return _projected_rows([" ".join(match.group("name", "role")) for match in matches], withheld)
-    if query.startswith("snmp_") or query == "ssh_sessions":
-        # These views have arbitrary string columns (including communities and auth keys).
-        # Only known report headings and explicit numeric totals may cross the boundary.
-        metadata = _safe_fields(output, re.compile(
-            r"(?:SNMP(?:v3)? (?:Host|User|Group|Community|Context|Notify Filter|View)(?: Table| Information)?"
-            r"|SSH Session(?:s| Table)?|Total (?:number of )?(?:hosts|users|groups|communities|contexts|views|sessions)"
-            r"\s*:\s*[0-9]+)", re.I))
-        return "".join(row + "\n" for row in metadata), {"projected": True, "details_withheld": True}
-    if query == "log_messages":
-        lines = [line for line in output.splitlines() if line.strip()]
-        snapshots = lines[-200:]
-        timestamps = [match["iso"] or match["legacy"] for line in snapshots if (match := _LOG_TIME.match(line))]
-        return "".join(timestamp + " [message redacted]\n" for timestamp in timestamps), {
-            "parsed_records": len(timestamps), "details_withheld": True, "bounded": len(lines) > len(snapshots),
-        }
-    if query in {"syslog", "syslog_host", "ntp", "ntp_servers", "ntp_statistics", "boot_choice"}:
-        # Keep standard fields, never opaque key/credential material or custom payloads.
-        sensitive = re.compile(r"(?i)\b(?:key(?:id|s|string)?|password\w*|community|passphrase|"
-                               r"auth(?:entication)?(?:-key)?|secret|token|enc|certificate)\b")
-        return "".join(("[redacted]" if sensitive.search(line) else line) + "\n"
-                       for line in output.splitlines()), {}
+    if query.startswith("snmp_") or query in _MASKED_READS:
+        text, recognized = _snmp_table(query, voss.mask_text(output))
+        coverage = {"redaction_version": REDACTION_VERSION}
+        if not recognized:
+            coverage.update(community_column_unverified=True, details_withheld=True)
+        return text, coverage
     return output, {}
 
 

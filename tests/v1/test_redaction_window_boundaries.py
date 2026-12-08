@@ -32,7 +32,12 @@ class WindowBoundaries(unittest.TestCase):
                 for shift in (-len(value), -len(label), -1, 0, 1):
                     with self.subTest(label=label, edge=edge, shift=shift):
                         start = edge + shift
-                        self.same("." * start + " " + value + " " + "." * 100)
+                        text = "." * start + " " + value + " " + "." * 100
+                        if label.lower() == "passphrase":
+                            self.assertEqual(redaction.redact(text),
+                                             (text.replace("synthetic-canary", "[REDACTED]"), [[]]))
+                        else:
+                            self.same(text)
 
     def test_text_lengths_around_window_multiples_and_label_at_the_very_end(self):
         for length in (0, 1, 16383, 16384, 16385, 32768 + 63, 32768 + 64, WINDOW - 1, WINDOW, WINDOW + 1, 2 * WINDOW, 2 * WINDOW + 63, 2 * WINDOW + 64):

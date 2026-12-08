@@ -8,7 +8,6 @@ import re
 from .normalization import normalize_mac
 from .query_catalog import ruckus_zoneflex as cli
 
-WLAN_ID = r"wlan[0-9]{1,3}"
 _ETH = re.compile(
     r"(?P<port>[0-9]+)\s+(?P<interface>eth[0-9]+)\s+(?P<dot1x>\S+)\s+"
     r"(?P<logical>Up|Down)\s+(?P<physical>Up|Down)"
@@ -16,7 +15,7 @@ _ETH = re.compile(
 )
 _INTERFACE = re.compile(r"(\S+)\s+(WAN|LOCAL|L2TP|LAN)\s+(ACCESS|Vlan-Trunk|GENERAL)\s+([0-9]+|-)\s+(\S+)", re.I)
 _WLAN = re.compile(
-    rf"(\S+)\s+(up|down)\s+(AP|MON|STA|WDS)\s+({WLAN_ID})\s+([0-9]{{1,2}})\s+"
+    rf"(\S+)\s+(up|down)\s+(AP|MON|STA|WDS)\s+({cli.WLAN_ID})\s+([0-9]{{1,2}})\s+"
     r"((?:[0-9a-f]{2}:){5}[0-9a-f]{2})(?:\s+(.*))?", re.I,
 )
 _ETH_HEADER = "port interface 802.1x logical link physical link label"
@@ -156,30 +155,38 @@ _SNMP_FIELDS = {
     "snmpv2 trap/inform": r"trap|inform|",
     "snmpv2 trap server": r"[0-9a-f:.]+|",
 }
-_SNMP_PRIVATE = re.compile(r"snmpv2 (?:(?:ro|rw) community|sys (?:contact|location))")
+_SNMP_COMMUNITIES = {"snmpv2 ro community", "snmpv2 rw community"}
+_SNMP_TEXT_FIELDS = {"snmpv2 sys contact", "snmpv2 sys location"}
 
 
 def project_snmp(text):
-    """Keep only recognized agent and SNMPv2 trap fields."""
+    """Read the agent and SNMPv2 trap fields, masking community values."""
     fields = {}
     unknown = False
     for line in text.splitlines():
         if not line.strip():
             continue
         label, colon, value = line.partition(":")
-        label, value = " ".join(label.lower().split()), value.strip().lower()
-        if colon and label in _SNMP_FIELDS:
+        label, value = " ".join(label.lower().split()), value.strip()
+        if not colon or label in fields:
+            unknown = True
+        elif label in _SNMP_COMMUNITIES:
+            fields[label] = "<REDACTED>" if value else ""
+        elif label in _SNMP_TEXT_FIELDS:
+            fields[label] = value
+        elif label in _SNMP_FIELDS:
+            value = value.lower()
             if value and label == "snmpv2 trap server":
                 try:
                     value = str(ipaddress.ip_address(value))
                 except ValueError:
                     unknown = True
                     continue
-            if re.fullmatch(_SNMP_FIELDS[label], value) and label not in fields:
+            if re.fullmatch(_SNMP_FIELDS[label], value):
                 fields[label] = value
             else:
                 unknown = True
-        elif not (colon and _SNMP_PRIVATE.fullmatch(label)):
+        else:
             unknown = True
     return fields, unknown
 
@@ -198,6 +205,46 @@ def _wlan_list(command, read, issues):
     return list(items.values())[:cli.MAX_WLANS]
 
 
+def _labeled_fields(text, labels, issues, command):
+    fields = {}
+    for line in text.splitlines():
+        label, separator, value = line.partition(":")
+        label = " ".join(label.lower().split())
+        if separator and label in labels:
+            if label in fields:
+                issues.append(command)
+            else:
+                fields[label] = value.strip() or None
+    return fields
+
+
+_WLAN_SECURITY_FIELDS = {
+    "net security", "authentication", "protocol version", "encryption", "cipher algorithm", "pmf", "pmf mode",
+}
+
+
+def _wlan_security(row, read, issues):
+    command = cli.ENCRYPTION.format(wlan=row["id"])
+    text = read(command)
+    if text is not None:
+        fields = _labeled_fields(text, _WLAN_SECURITY_FIELDS, issues, command)
+        security, version = fields.get("net security"), fields.get("protocol version")
+        row.update(security=security, wpa_version=version, authentication=fields.get("authentication"),
+                   encryption=fields.get("encryption") or version or security,
+                   cipher=fields.get("cipher algorithm"), pmf_mode=fields.get("pmf mode") or fields.get("pmf"))
+        if not security or not row["authentication"] or (security.lower() == "wpa" and not version):
+            issues.append(command)
+
+    if row["pmf_mode"] is None:
+        command = cli.PMF.format(wlan=row["id"])
+        text = read(command)
+        if text is not None:
+            row["pmf_mode"] = _labeled_fields(text, {"pmf mode"}, issues, command).get("pmf mode")
+            if row["pmf_mode"] is None:
+                issues.append(command)
+    row["pmf"] = {"0": "disabled", "1": "enabled", "2": "enabled"}.get(row["pmf_mode"], row["pmf_mode"])
+
+
 def _wlans(command, read, issues):
     rows = _wlan_list(command, read, issues)
     if not rows:
@@ -205,13 +252,15 @@ def _wlans(command, read, issues):
     config = _interface_config(read(cli.INTERFACES), issues)
     for row in rows:
         wlan = row["id"]
-        row.update(vlan_id=config.get(wlan, {}).get("vlan_id"), authentication=None, encryption=None)
+        row.update(vlan_id=config.get(wlan, {}).get("vlan_id"), security=None, wpa_version=None,
+                   authentication=None, encryption=None, cipher=None, pmf=None, pmf_mode=None)
         if row["type"] != "AP":
             continue
         ssid_command = cli.SSID.format(wlan=wlan)
         ssid = _fullmatch(rf"{wlan}\s+SSID:[ \t]*(.*)", read(ssid_command))
         if ssid is None or (ssid[1] or None) != row["ssid"]:
             issues.append(ssid_command)
+        _wlan_security(row, read, issues)
     return rows
 
 
@@ -320,20 +369,54 @@ def _syslog(command, read, issues):
     return [{**row, "zoneflex": vendor}] if row else []
 
 
+_SNMPV3_ROLES = ("ro", "rw", "trap")
+_SNMPV3_FIELDS = {
+    "snmp enable", "snmp version", "snmpv3 trap enable", "snmpv3 trap svr ip", "snmpv3 trap/inform",
+    *(f"snmpv3 {role} {field}" for role in _SNMPV3_ROLES for field in ("username", "auth type", "privacy type")),
+}
+
+
+def _snmpv3(text, issues):
+    fields = _labeled_fields(text, _SNMPV3_FIELDS, issues, cli.SNMPV3)
+    enabled, versions, trap_enabled = (fields.get(label) for label in
+                                       ("snmp enable", "snmp version", "snmpv3 trap enable"))
+    enabled = enabled.lower() if _fullmatch(_ON_OFF, enabled) else None
+    trap_enabled = trap_enabled.lower() if _fullmatch(_ON_OFF, trap_enabled) else None
+    if enabled is None or trap_enabled is None or not _fullmatch(_SNMP_VERSION, versions):
+        issues.append(cli.SNMPV3)
+    users = []
+    for role in _SNMPV3_ROLES:
+        labels = [f"snmpv3 {role} {key}" for key in ("username", "auth type", "privacy type")]
+        username, auth_type, privacy_type = (fields.get(label) for label in labels)
+        if username and username not in {"<REDACTED>", "[REDACTED]"}:
+            if any(label not in fields for label in labels):
+                issues.append(cli.SNMPV3)
+            users.append({"username": username, "access": role, "auth_type": auth_type, "privacy_type": privacy_type})
+    return {"version": "v3",
+            "enabled": enabled.startswith("enable") if enabled else None,
+            "trap_enabled": trap_enabled.startswith("enable") if trap_enabled else None,
+            "host": fields.get("snmpv3 trap svr ip"),
+            "notification_type": fields.get("snmpv3 trap/inform"),
+            "users": users, "zoneflex": {"configured_versions": versions}}
+
+
 def _snmp(command, read, issues):
     settings = read(command)
-    if settings is None:
-        return []
-    enabled, versions, trap_enabled = (settings.get(label) for label in
-                                       ("snmp enable", "snmp version", "snmpv2 trap enable"))
-    if any(value is None for value in (enabled, versions, trap_enabled)):
-        issues.append(command)
-    return [{"version": "v2c",
-             "enabled": enabled.startswith("enable") if enabled else None,
-             "trap_enabled": trap_enabled.startswith("enable") if trap_enabled else None,
-             "host": settings.get("snmpv2 trap server") or None,
-             "notification_type": settings.get("snmpv2 trap/inform") or None,
-             "zoneflex": {"configured_versions": versions}}]
+    rows = []
+    if settings is not None:
+        enabled, versions, trap_enabled = (settings.get(label) for label in
+                                           ("snmp enable", "snmp version", "snmpv2 trap enable"))
+        if any(value is None for value in (enabled, versions, trap_enabled)):
+            issues.append(command)
+        rows.append({"version": "v2c",
+                     "enabled": enabled.startswith("enable") if enabled else None,
+                     "trap_enabled": trap_enabled.startswith("enable") if trap_enabled else None,
+                     "host": settings.get("snmpv2 trap server") or None,
+                     "notification_type": settings.get("snmpv2 trap/inform") or None,
+                     "zoneflex": {"configured_versions": versions}})
+    if (text := read(cli.SNMPV3)) is not None:
+        rows.append(_snmpv3(text, issues))
+    return rows
 
 
 def system_info(identity, read, issues):

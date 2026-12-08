@@ -105,16 +105,26 @@ class ReleasedApi(unittest.TestCase):
         self.assertIn("changeset_id", tools["admin_status"]["parameters"])
         self.assertEqual(tools["admin_status"]["description"], entry["changed_keys"]["/description"]["sha256"])
 
-    def test_1016_registered_tool_descriptions_match_the_declaration(self):
+    def test_registered_tool_descriptions_match_latest_declarations(self):
         tree = Tree(ROOT)
-        path = "release/acceptance/api-changes-1.0.15-1.0.16.json"
-        _, entries = api_compare.declaration(tree, path, "1.0.15", "1.0.16")
+        expected = {}
+        for old, new in (("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18")):
+            path = ROOT / "release" / "acceptance" / f"api-changes-{old}-{new}.json"
+            self.assertTrue(path.is_file(), path)
+            entries, problems, _ = load_api_changes(path, {"FROM_VERSION": old, "TO_VERSION": new})
+            self.assertEqual(problems, [], path)
+            for entry in entries:
+                description = entry.get("changed_keys", {}).get("/description")
+                if entry["kind"] == "definition" and description:
+                    expected[entry["tool"]] = description["sha256"]
+
+        tools = {}
         for role, source in api_compare.SERVERS:
-            for name, tool in api_compare.server_tools(role, tree.text(source), read_text=tree.text).items():
-                for entry in entries.get((name, "definition"), []):
-                    expected = entry.get("changed_keys", {}).get("/description")
-                    if expected:
-                        self.assertEqual(tool["description"], expected["sha256"], name)
+            tools.update(api_compare.server_tools(role, tree.text(source), read_text=tree.text))
+        for name, sha256 in expected.items():
+            with self.subTest(tool=name):
+                self.assertIn(name, tools)
+                self.assertEqual(tools[name]["description"], sha256)
 
     def test_1016_source_registrations_are_compared_only_as_source(self):
         tree = Tree(ROOT)

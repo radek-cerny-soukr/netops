@@ -1,0 +1,103 @@
+{
+ "ast_dump": {
+  "Defaulted": "ClassDef(name='Defaulted', bases=[], keywords=[], body=[AnnAssign(target=Name(id='x', ctx=Store()), annotation=Name(id='int', ctx=Load()), value=Constant(value=0), simple=1)], decorator_list=[Name(id='dataclass', ctx=Load())])",
+  "Required": "ClassDef(name='Required', bases=[], keywords=[], body=[AnnAssign(target=Name(id='x', ctx=Store()), annotation=Name(id='int', ctx=Load()), simple=1)], decorator_list=[Name(id='dataclass', ctx=Load())])",
+  "collections": "FunctionDef(name='collections', args=arguments(posonlyargs=[], args=[arg(arg='values')], kwonlyargs=[], kw_defaults=[], defaults=[]), body=[Expr(value=Yield()), Expr(value=Yield(value=Tuple(elts=[ListComp(elt=Name(id='x', ctx=Load()), generators=[comprehension(target=Name(id='x', ctx=Store()), iter=Name(id='values', ctx=Load()), ifs=[], is_async=0)]), DictComp(key=Name(id='x', ctx=Load()), value=Name(id='x', ctx=Load()), generators=[comprehension(target=Name(id='x', ctx=Store()), iter=Name(id='values', ctx=Load()), ifs=[], is_async=0)]), SetComp(elt=Name(id='x', ctx=Load()), generators=[comprehension(target=Name(id='x', ctx=Store()), iter=Name(id='values', ctx=Load()), ifs=[], is_async=0)])], ctx=Load())))], decorator_list=[])",
+  "describe": "FunctionDef(name='describe', args=arguments(posonlyargs=[], args=[], vararg=arg(arg='args'), kwonlyargs=[arg(arg='required'), arg(arg='optional')], kw_defaults=[None, Constant(value=None)], kwarg=arg(arg='kwargs'), defaults=[]), body=[Global(names=['result']), ImportFrom(names=[alias(name='x')], level=1), ImportFrom(module='math', names=[alias(name='sqrt', asname='root')], level=0), With(items=[withitem(context_expr=Call(func=Name(id='x', ctx=Load()), args=[], keywords=[]), optional_vars=Name(id='resource', ctx=Store())), withitem(context_expr=Call(func=Name(id='x', ctx=Load()), args=[], keywords=[]))], body=[Assign(targets=[Name(id='result', ctx=Store())], value=JoinedStr(values=[Constant(value='required='), FormattedValue(value=Name(id='required', ctx=Load()), conversion=114), Constant(value=', '), FormattedValue(value=Name(id='optional', ctx=Load()), conversion=114, format_spec=JoinedStr(values=[Constant(value='>10')])), Constant(value=', '), FormattedValue(value=Name(id='resource', ctx=Load()), conversion=-1)]))]), For(target=Name(id='arg', ctx=Store()), iter=Name(id='args', ctx=Load()), body=[Assert(test=Name(id='arg', ctx=Load()))], orelse=[]), Try(body=[Assert(test=Name(id='required', ctx=Load()), msg=Constant(value='required')), Match(subject=Name(id='required', ctx=Load()), cases=[match_case(pattern=MatchSingleton(value=None), body=[Return()]), match_case(pattern=MatchAs(pattern=MatchSequence(patterns=[MatchAs(name='head'), MatchStar(name='tail')]), name='whole'), guard=Name(id='tail', ctx=Load()), body=[Return(value=Subscript(value=Name(id='whole', ctx=Load()), slice=Slice(lower=Name(id='head', ctx=Load()), step=Constant(value=2)), ctx=Load()))]), match_case(pattern=MatchMapping(keys=[Constant(value='x')], patterns=[MatchAs(name='x')]), body=[Return(value=Subscript(value=Name(id='x', ctx=Load()), slice=Slice(), ctx=Load()))]), match_case(pattern=MatchMapping(keys=[Constant(value='y')], patterns=[MatchAs(name='value')], rest='rest'), body=[Return(value=Tuple(elts=[Subscript(value=Name(id='value', ctx=Load()), slice=Slice(lower=Constant(value=1), upper=Constant(value=2)), ctx=Load()), Name(id='rest', ctx=Load())], ctx=Load()))]), match_case(pattern=MatchSequence(patterns=[MatchStar()]), body=[Raise(exc=Call(func=Name(id='ValueError', ctx=Load()), args=[Constant(value='unexpected list')], keywords=[]), cause=Call(func=Name(id='TypeError', ctx=Load()), args=[], keywords=[]))]), match_case(pattern=MatchAs(), body=[Raise(exc=Call(func=Name(id='ValueError', ctx=Load()), args=[Constant(value='unexpected value')], keywords=[]))])])], handlers=[ExceptHandler(body=[Raise()])], orelse=[], finalbody=[]), Return(value=Tuple(elts=[Call(func=Name(id='root', ctx=Load()), args=[Constant(value=4)], keywords=[]), Call(func=Lambda(args=arguments(posonlyargs=[], args=[arg(arg='value')], kwonlyargs=[], kw_defaults=[], defaults=[]), body=Name(id='value', ctx=Load())), args=[Constant(value=0)], keywords=[]), Dict(keys=[None], values=[Name(id='kwargs', ctx=Load())]), Call(func=Name(id='x', ctx=Load()), args=[], keywords=[keyword(value=Name(id='kwargs', ctx=Load()))])], ctx=Load()))], decorator_list=[])",
+  "gather": "AsyncFunctionDef(name='gather', args=arguments(posonlyargs=[], args=[arg(arg='manager'), arg(arg='values')], kwonlyargs=[], kw_defaults=[], defaults=[]), body=[AsyncWith(items=[withitem(context_expr=Call(func=Name(id='manager', ctx=Load()), args=[], keywords=[]), optional_vars=Name(id='resource', ctx=Store()))], body=[AsyncFor(target=Name(id='value', ctx=Store()), iter=Name(id='values', ctx=Load()), body=[Expr(value=Await(value=Call(func=Name(id='resource', ctx=Load()), args=[Name(id='value', ctx=Load())], keywords=[])))], orelse=[])]), Return(value=ListComp(elt=Name(id='value', ctx=Load()), generators=[comprehension(target=Name(id='value', ctx=Store()), iter=Name(id='values', ctx=Load()), ifs=[], is_async=1)]))], decorator_list=[], returns=Name(id='list', ctx=Load()))"
+ },
+ "none_default_fields": {
+  "AnnAssign": [
+   "value"
+  ],
+  "Assert": [
+   "msg"
+  ],
+  "Assign": [
+   "type_comment"
+  ],
+  "AsyncFor": [
+   "type_comment"
+  ],
+  "AsyncFunctionDef": [
+   "returns",
+   "type_comment"
+  ],
+  "AsyncWith": [
+   "type_comment"
+  ],
+  "Constant": [
+   "kind"
+  ],
+  "ExceptHandler": [
+   "type",
+   "name"
+  ],
+  "For": [
+   "type_comment"
+  ],
+  "FormattedValue": [
+   "format_spec"
+  ],
+  "FunctionDef": [
+   "returns",
+   "type_comment"
+  ],
+  "ImportFrom": [
+   "module",
+   "level"
+  ],
+  "MatchAs": [
+   "pattern",
+   "name"
+  ],
+  "MatchMapping": [
+   "rest"
+  ],
+  "MatchStar": [
+   "name"
+  ],
+  "NameConstant": [
+   "kind"
+  ],
+  "Raise": [
+   "exc",
+   "cause"
+  ],
+  "Return": [
+   "value"
+  ],
+  "Slice": [
+   "lower",
+   "upper",
+   "step"
+  ],
+  "With": [
+   "type_comment"
+  ],
+  "Yield": [
+   "value"
+  ],
+  "alias": [
+   "asname"
+  ],
+  "arg": [
+   "annotation",
+   "type_comment"
+  ],
+  "arguments": [
+   "vararg",
+   "kwarg"
+  ],
+  "keyword": [
+   "arg"
+  ],
+  "match_case": [
+   "guard"
+  ],
+  "withitem": [
+   "optional_vars"
+  ]
+ },
+ "python": "3.11.18"
+}

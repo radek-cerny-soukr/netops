@@ -53,7 +53,7 @@ from .engine import (
     tls_probe as engine_tls_probe,
     triage_slb as engine_triage_slb,
 )
-from .read_policy import public_query_catalog, public_query_metadata, normalize_platform
+from .read_policy import CATALOG_PLATFORM_FILTER, public_query_catalog, public_query_metadata, normalize_platform
 from .tables import BINDINGS as SWITCH_TABLE_BINDINGS
 from .tables import FIELDS as SWITCH_TABLE_FIELDS
 from .overview import model as overview
@@ -432,7 +432,7 @@ def helper_status() -> dict[str, Any]:
 
 
 def _query_catalog_payload(platform="", query_prefix="", offset=0, limit=25) -> dict[str, Any]:
-    if (not isinstance(platform, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{0,64}", platform)
+    if (not isinstance(platform, str) or not CATALOG_PLATFORM_FILTER.fullmatch(platform)
             or not isinstance(query_prefix, str) or not re.fullmatch(r"[a-z0-9_]{0,64}", query_prefix)
             or type(offset) is not int or not 0 <= offset <= 1073741824
             or type(limit) is not int or not 1 <= limit <= 100):
@@ -561,6 +561,7 @@ def fortios_diagnostics(
     log_category: str | None = None, log_subtype: str | None = None, log_action: str | None = None,
     policy_id: int | None = None, sniffer_filter: str | None = None,
     start_line: PageOffset | None = None,
+    redaction_context: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run an enrolled bounded recipe; tuple direction is source to address.
 
@@ -615,7 +616,7 @@ def fortios_diagnostics(
     all ARP); interface "any" must be enrolled in interfaces and needs a host address except for arp.
     """
     return engine_fortios_diagnostics(
-        _auth(target, auth_context), recipe, address, interface, count,
+        _paged_auth(target, auth_context, redaction_context), recipe, address, interface, count,
         None if timeout is _RECIPE_TIMEOUT_DEFAULT else timeout, max_bytes, vdom, health_check,
         source_address=source_address, source_port=source_port, destination_port=destination_port, protocol=protocol,
         since=since, until=until, log_category=log_category, log_subtype=log_subtype, log_action=log_action,
@@ -774,12 +775,14 @@ def ftp_list(
 @_refusals
 def config_read(target: str, platform: str, section: str, include_all: bool = False,
                 snapshot_id: str = "", offset: int = 0, limit: int = 48000,
-                auth_context: str = "", redaction: str = "minimal",
+                auth_context: str = "", redaction: str = "full",
                 include_defaults: bool = False, contains: str | None = None,
                 context: Annotated[int, Field(strict=True, ge=0, le=10)] = 0,
                 content_sha256: str | None = None, filter_sha256: str | None = None,
                 redaction_context: list[str] | None = None, approve_baseline: bool = False) -> dict[str, Any]:
-    """Read opted-in redacted configuration. Full mode reports visibility limits.
+    """Read opted-in configuration; only secret values are masked. Full mode reports visibility limits.
+
+    redaction="full" is the default; on FortiOS "minimal" is accepted as an alias of full.
 
     On Cisco, use section="interface", "interface NAME", "vlan" or "vlan ID" with full redaction
     and include_all=False. NX-OS can include defaults for a named Ethernet interface.

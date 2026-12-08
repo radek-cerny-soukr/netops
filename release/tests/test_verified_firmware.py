@@ -1,5 +1,6 @@
 """Keep the Core registry in sync with live firmware evidence and the ZoneFlex capture."""
 
+import ast
 import json
 from pathlib import Path
 import runpy
@@ -20,7 +21,7 @@ class VerifiedFirmwareTest(unittest.TestCase):
             "fortios": ("fortigate-60f", "fortigate-80f"),
             "fortiadc": ("fortiadc-kvm",),
             "exos": ("exos-vm", "x435", "x440-g2"),
-            "fabric_engine": ("fabric-engine-vm",),
+            "fabric_engine": ("fabric-engine-vm", "fabric-engine-5320", "fabric-engine-4220"),
             "cisco_ios": ("iosv", "iosvl2"),
             "cisco_xe": ("iol-xe", "iol-l2-xe"),
             "cisco_nxos": ("nexus-9000v",),
@@ -31,7 +32,8 @@ class VerifiedFirmwareTest(unittest.TestCase):
             "ruckus_zoneflex": ("ruckus-zoneflex",),
         }
         models = {"ceoslab": evidence["platforms"]["ceoslab"]["name"], "fabric-engine-vm": "5520-24T",
-                  "ruckus-zoneflex": "7055"}
+                  "fabric-engine-5320": evidence["platforms"]["fabric-engine-5320"]["name"],
+                  "fabric-engine-4220": evidence["platforms"]["fabric-engine-4220"]["name"], "ruckus-zoneflex": "7055"}
         self.assertEqual(registered.keys(), independent.keys())
         for platform, entries in registered.items():
             evidence_ids = independent[platform]
@@ -54,6 +56,21 @@ class VerifiedFirmwareTest(unittest.TestCase):
                 expected = {("7055", "104.0.0.0.1347")}
             self.assertTrue(expected, platform)
             self.assertEqual(set(entries), expected, platform)
+
+    def test_tested_fortiswitch_builds_track_the_auditor_evidence(self):
+        # Managed switches keep their own tested list in the FortiSwitch Auditor (firmware warnings only).
+        source = (ROOT / "components/netops-auditor/src/netops_auditor/fortiswitch_audit.py").read_text(encoding="utf-8")
+        assignment = next(node for node in ast.parse(source).body if isinstance(node, ast.Assign)
+                          and any(getattr(target, "id", None) == "TESTED_SWITCH_FIRMWARE" for target in node.targets))
+        registered = set(ast.literal_eval(assignment.value))
+        evidence = json.loads((ROOT / "release/support-evidence.json").read_text(encoding="utf-8"))
+        models = {"fortiswitch-108e": "FortiSwitch-108E", "fortiswitch-224e-poe": "FortiSwitch-224E-POE"}
+        expected = {(models[platform], build)
+                    for row in evidence["evidence"] if row["function"].get("profile") == "fortiswitch"
+                    and {"live", "replay"} & set(row["kind"])
+                    for platform, builds in row["build"].items() for build in builds if build is not None}
+        self.assertTrue(expected)
+        self.assertEqual(registered, expected)
 
 
 if __name__ == "__main__":

@@ -4,9 +4,9 @@ Only one documented option set is admitted: platform ``extreme_exos``, redaction
 section ``all`` with ``include_all`` true, no defaults, running view.  The live identity (model, image)
 must be read conclusively; it is compared with the tested identities: another
 model or image is read too and reported as ``firmware_support`` ``untested``, never refused
-for its version.  The accepted consumer :class:`config_exos.StreamRedactor` decides which lines are kept
-on every version (unknown lines stay hidden); this module only checks request options and identity and
-names the profile.
+for its version.  The consumer :class:`config_exos.StreamRedactor` returns every line and masks only the
+values of the secret classes (redaction version 2, ``secret_syntax.exos``); this module only checks request
+options and identity and names the profile.
 
 Evidence for the tested identities (real captures, anonymized):
 
@@ -28,7 +28,7 @@ import re
 
 from netops_core import exos_config, tested
 
-from .config_exos import MARKER
+from .config_exos import MASK, REDACTION_VERSION
 
 PLATFORM = 'extreme_exos'
 COMMAND = 'show configuration'
@@ -39,10 +39,14 @@ TESTED_VM = ('EXOS-VM', '33.6.1.14', '')
 TESTED_NAME = 'ExtremeXOS'
 IDENTITY_MAX_BYTES = 65536
 
-# A small explicit policy version descriptor; a change of any item (consumer policy version, marker,
-# tested identity, capture command) is a new profile, and cached snapshots of the old one are refused.
-POLICY_DESCRIPTOR = (PLATFORM, 'config_exos.StreamRedactor', 'exos-vlan-port-service-sentences-2', MARKER,
-                     COMMAND, IDENTITY_COMMANDS, TESTED)
+# A small explicit policy version descriptor; a change of any item (consumer policy version, redaction version,
+# mask, tested identity, capture command) is a new profile, and cached snapshots of the old one are refused:
+# a snapshot, backup or baseline of redaction version 1 (the allowlist of 1.0.17) is neither paged nor compared
+# with a capture of version 2 (config_snapshot_incomparable); take a fresh capture.
+# exos-secret-classes-2: a quoted account password keeps its quotes around the mask; a snapshot,
+# backup or baseline of the earlier profile is refused instead of being compared line by line with the new form.
+POLICY_DESCRIPTOR = (PLATFORM, 'config_exos.StreamRedactor', 'exos-secret-classes-2',
+                     ('redaction_version', REDACTION_VERSION), MASK, COMMAND, IDENTITY_COMMANDS, TESTED)
 PROFILE = PLATFORM + '-full-1:' + hashlib.sha256(
     json.dumps(POLICY_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest()
 
@@ -51,7 +55,8 @@ VISIBILITY = ('account-rights-not-verified',)
 _CONTROL = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f  �]')
 # The release token is absent on an image without a patch (measured on EXOS-VM 33.6.1.14:
 # ``Image : ExtremeXOS version 33.6.1.14 by release-manager``, verification); such a build is ''.
-_IMAGE = re.compile(r'Image[ \t]*:[ \t]*ExtremeXOS version ([0-9]+(?:\.[0-9]+){3})[ \t]+'
+# Universal hardware (5320, 4220) names the same image ``Extreme Networks Switch Engine version``.
+_IMAGE = re.compile(r'Image[ \t]*:[ \t]*(?:ExtremeXOS|Extreme Networks Switch Engine) version ([0-9]+(?:\.[0-9]+){3})[ \t]+'
                     r'(?:([0-9]+(?:\.[0-9]+){3}-patch[0-9]+-[0-9]+)[ \t]+)?by[ \t]+\S.*')
 # The line after the booted ``Primary ver``/``Secondary ver`` line: its patch, or (no patch) the next
 # label of show switch, which starts in the first column.

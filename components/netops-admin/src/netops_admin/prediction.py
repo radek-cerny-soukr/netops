@@ -130,6 +130,8 @@ def snapshot_after(text, plan):
         return "\n".join(membership.modular(snapshot, kept, added, module="acl")) + "\n"
     if table == "vlan" and exos.plan_kind(plan["predicted"]["before"], state) is not None:
         return exos.predicted_text(snapshot, plan, text)
+    if table == exos.exos_vlan_vr.VR:
+        return exos.exos_vlan_vr.prediction(snapshot, table, key, state, exos.exos_vlan_vr.plan_type(plan))
     if table in exos.SCOPED_TABLES:
         return exos.scoped_module(table).prediction(snapshot, table, key, state)
     if table in exos_g44.TABLES:
@@ -144,7 +146,8 @@ def snapshot_after(text, plan):
     kept = []
     for command in snapshot.commands:
         own = (exos.port_owned(command, table, key) if table in exos.PORT_TABLES
-               else snapshot._is_own(command, key, l3=owns_l3))
+               else snapshot._is_own(command, key, l3=owns_l3,
+                                     edge=exos.edge_expected(plan["predicted"]["before"], state)))
         if not own:
             kept.append(command)
     lines = []

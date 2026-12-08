@@ -29,8 +29,9 @@ class RedactionCandidateContract(unittest.TestCase):
         self.assertEqual(redaction.redact(source),
                          (expected,[["$json","inner","$json","token"],["$json","inner"],[]]))
     def test_text_patterns_and_unterminated_pem_keep_their_semantics(self):
+        # 1.0.18: the label stays, only the value is hidden.
         for text in ("token=a","ſecret=x"):
-            self.assertEqual(redaction.redact(text),("[REDACTED]",[[]]))
+            self.assertEqual(redaction.redact(text),(text[:-1]+"[REDACTED]",[[]]))
         self.assertEqual(redaction.redact("set password x"), ("set password [REDACTED]", [[]]))
         text="-----BEGIN PRIVATE KEY-----unfinished"
         self.assertEqual(redaction.redact(text),(text,[]))
@@ -47,7 +48,7 @@ class RedactionCandidateContract(unittest.TestCase):
         class Text(str):
             def __len__(self):return 0
         self.assertEqual(redaction.redact("abc",(Secret("abc"),)),("[REDACTED]",[[]]))
-        self.assertEqual(redaction.redact(Text("token=a")),("[REDACTED]",[[]]))
+        self.assertEqual(redaction.redact(Text("token=a")),("token=[REDACTED]",[[]]))
     def test_differential_text_json_unicode_and_known_secrets(self):
         rng=random.Random(20261015)
         fragments=("[x]","[xxxxx]",'{"a":0}',"passwordx","token=a","ſecret=x",

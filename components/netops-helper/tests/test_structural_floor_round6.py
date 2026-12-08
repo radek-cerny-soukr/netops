@@ -40,6 +40,7 @@ from netops_helper import sanitize as S
 from netops_helper.proxy import Proxy
 from netops_helper.proxy_sanitize import sanitize_object, sanitize_text
 from netops_helper.sanitize import redact, redact_response
+from support.secret_floor import secret_floor
 
 HERE = pathlib.Path(__file__).parent
 V1_FIXTURES = pathlib.Path(__file__).resolve().parents[3] / "tests/v1/fixtures"
@@ -220,11 +221,11 @@ def test_review_inputs_keep_the_released_floors(name):
     hidden = FLOOR._hidden
     for document in (text, {"output": text}):
         old, new = _old_proxy_worker(document), _proxy_worker(document)
-        assert not hidden(text, old) - hidden(text, new), (name, document)
-        assert not hidden(text, _old_proxy_worker_1_0_6(document)) - hidden(text, new), (name, document)
+        assert not secret_floor(text, hidden(text, old)) - hidden(text, new), (name, document)
+        assert not secret_floor(text, hidden(text, _old_proxy_worker_1_0_6(document))) - hidden(text, new), (name, document)
     new = _helper_chain(text)
-    assert not hidden(text, _old_helper_chain(text)) - hidden(text, new), (name, new[-300:])
-    assert not hidden(text, _old_helper_chain_1_0_6(text)) - hidden(text, new), (name, new[-300:])
+    assert not secret_floor(text, hidden(text, _old_helper_chain(text))) - hidden(text, new), (name, new[-300:])
+    assert not secret_floor(text, hidden(text, _old_helper_chain_1_0_6(text))) - hidden(text, new), (name, new[-300:])
     FLOOR._check(text)
 
 
@@ -235,7 +236,9 @@ def test_review_r5rv_exact_results():
     assert redact(text) == "tacacs-server key <REDACTED>" + "\n" * 4097 + "<REDACTED>"
     # Finding 2: the key body and END line (the product's 1.0.8 range) are masked by redact().
     text = REVIEW["r5rv-key-header"][0]
-    assert redact(text) == "tacacs-server key <REDACTED><REDACTED>"
+    cleaned = redact(text)
+    assert cleaned.startswith("tacacs-server key <REDACTED>") and "synthetic" not in cleaned, cleaned
+    assert "PRIVATE" not in cleaned or "<PRIVATE-KEY-REDACTED>" in cleaned, cleaned
     # A Helper output that already covers the floor does not change in the proxy and product.
     for name in ("r5rv-unclosed-quote", "r5rv-key-header"):
         once = redact(REVIEW[name][0])
@@ -262,7 +265,7 @@ def test_redact_floor_holds_for_a_helper_rule_that_removes_an_anchor(monkeypatch
     for text in ("tacacs-server key k1\nset passwd 一丁丂", "tacacs-server key k1 set passwd 一丁丂",
                  "username a secret 5 x\n  set passwd\n\n一丁丂\n"):
         assert "一" not in _helper_chain(text), text
-        assert not FLOOR._hidden(text, _old_helper_chain(text)) - FLOOR._hidden(text, _helper_chain(text))
+        assert not secret_floor(text, FLOOR._hidden(text, _old_helper_chain(text))) - FLOOR._hidden(text, _helper_chain(text))
         assert "一" not in redact(text)  # redact() masks it itself
 
 
@@ -377,14 +380,14 @@ def test_fuzz_redact_path_keeps_the_1_0_8_and_1_0_6_floors():
     for index, text in enumerate(FUZZ):
         new = _helper_chain(text)
         for name, old in (("1.0.8", _old_helper_chain(text)), ("1.0.6", _old_helper_chain_1_0_6(text))):
-            missing = hidden(text, old) - hidden(text, new)
+            missing = secret_floor(text, hidden(text, old)) - hidden(text, new)
             assert not missing, (index, name, text[:200], sorted(missing), _shown(new)[:400])
         if index % 4 == 0:
             # The same output inside an object and as the JSON text the proxy decodes.
             helper = _redact(text)
             if helper is not WITHHELD:
                 for document in ({"output": helper}, json.dumps({"output": helper})):
-                    assert not hidden(text, _old_helper_chain(text)) - hidden(text, _proxy_worker(document))
+                    assert not secret_floor(text, hidden(text, _old_helper_chain(text))) - hidden(text, _proxy_worker(document))
 
 
 def test_fuzz_redact_on_a_json_document_keeps_the_1_0_8_floor():
@@ -392,7 +395,7 @@ def test_fuzz_redact_on_a_json_document_keeps_the_1_0_8_floor():
     for text in FUZZ[:CASES // 4]:
         document = json.dumps({"config": text}, ensure_ascii=False)
         new = _helper_chain(document)
-        missing = hidden(text, _old_helper_chain(document)) - hidden(text, new)
+        missing = secret_floor(text, hidden(text, _old_helper_chain(document))) - hidden(text, new)
         assert not missing, (document[:200], sorted(missing), _shown(new)[:400])
 
 
@@ -402,7 +405,7 @@ def test_fuzz_proxy_path_keeps_the_1_0_8_and_1_0_6_floors():
         for document in (text, {"output": text}):
             new = _proxy_worker(document)
             for name, old in (("1.0.8", _old_proxy_worker(document)), ("1.0.6", _old_proxy_worker_1_0_6(document))):
-                missing = hidden(text, old) - hidden(text, new)
+                missing = secret_floor(text, hidden(text, old)) - hidden(text, new)
                 assert not missing, (name, text[:200], sorted(missing), new[:400])
 
 

@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shlex
 from netops_core import platforms, prompt
+from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION
 from .config_buffers import Content
 from .read_policy import SAFE_FORTIADC_OBJECT
 from .configuration import FullConfigPolicy, UnsupportedConfigurationFirmware, ConfigurationRedactionError
@@ -249,8 +250,10 @@ def _object_scope(content, section, include_defaults):
             'visibility_limitations': ['access-profile-unverified', 'vdom-unverified']}
 
 
-@lru_cache(maxsize=1)
-def _policy():
+@lru_cache(maxsize=2)
+def _policy(redaction_version=SECRET_CLASS_REDACTION_VERSION):
+    """The field policy: secret fields and explicit secret names (version 2); every other field is published.
+    Version 1 (the 1.0.17 allowlist) is kept only for its identifier, so that its archives stay readable."""
     data = json.loads(Path(__file__).with_name('config-fortiadc-' + SUPPORTED[1] + '.json').read_text())
     if data['version'] != SUPPORTED[1] or data['opaque']:
         raise ValueError('configuration policy identity mismatch')
@@ -259,12 +262,22 @@ def _policy():
     fields |= {(admin, 'access-profile'), (admin, 'accprofile-override')} | {(profile, right) for right in RIGHTS}
     fields |= {(SCHEDULE_MEMBER, field) for field in SCHEDULE_MEMBER_FIELDS}
     edits = {tuple(path) for path in data['edits']} | {admin, profile, ('system vdom',), SCHEDULE_MEMBER}
+    unverified_fields = {(tuple(path), field) for path, field in data['unverified_fields']}
+    inline_headers = {(tuple(path), field) for path, field in data['inline_header_fields']}
+    sibling_headers = {(('security waf api-gateway-rule', 'attach-http-header'), 'http-header-name', 'http-header-value')}
+    if redaction_version != 1:
+        # Older captures also carry complete headers in this field, without a separate name.
+        rewrite = ('load-balance content-rewriting',)
+        unverified_fields.remove((rewrite, 'header-value'))
+        inline_headers.add((rewrite, 'header-value'))
+        sibling_headers.add((rewrite, 'header-name', 'header-value'))
     return FullConfigPolicy('fortiadc', frozenset(fields), frozenset(edits),
                             secret_fields=frozenset((tuple(path), field) for path, field in data['secret_fields']),
-                            unverified_fields=frozenset((tuple(path), field) for path, field in data['unverified_fields']),
-                            inline_header_fields=frozenset((tuple(path), field) for path, field in data['inline_header_fields']),
-                            sibling_header_fields=frozenset(((('security waf api-gateway-rule', 'attach-http-header'),
-                                                             'http-header-name', 'http-header-value'),)))
+                            unverified_fields=frozenset(unverified_fields),
+                            inline_header_fields=frozenset(inline_headers),
+                            sibling_header_fields=frozenset(sibling_headers),
+                            secret_names=frozenset(data['secret_names'] if redaction_version != 1 else ()),
+                            redaction_version=redaction_version)
 
 
 def policy_firmware(firmware):
@@ -278,6 +291,13 @@ def policy_firmware(firmware):
 def policy_for(firmware):
     policy_firmware(firmware)
     return _policy()
+
+
+def readable_identifiers(firmware):
+    """The redaction profiles whose archives of this firmware are read: the current one and the 1.0.17 one
+    (redaction version 1, compared only with archives of the same version)."""
+    policy_firmware(firmware)
+    return frozenset((_policy().identifier, _policy(1).identifier))
 
 
 def full_capture_complete(content):

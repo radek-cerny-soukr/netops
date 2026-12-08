@@ -4,6 +4,9 @@ from __future__ import annotations
 import re
 import shlex
 
+from .sanitize import _LOG_CLI_VALUE, _mask_log_values
+from .sanitize_forti import redact_operational_credentials
+
 ADMIN_SESSIONS = 'admin_sessions'
 RECIPES = frozenset({'disk_usage', 'ntp_status', ADMIN_SESSIONS})
 NTP_TIMEOUT = 60
@@ -14,7 +17,6 @@ COMMANDS = {
     ADMIN_SESSIONS: ('diagnose system ps',),
 }
 REFUSED = re.compile(r'(?mi)^\s*(?:Command fail\.|Parsing error|permission denied|unknown action)')
-SECRET_LINE = re.compile(r'(?im)^.*(?:\bENC\b|\b(?:set\s+)?(?:key|password|secret|passwd|psk|community)\s*(?::|\s)).*$')
 PROCESS_HEADER = 'PID USER VSZ STAT COMMAND'
 PROCESS_ROW = re.compile(r'\s*(\d{1,10})\s+\S+\s+\d+[kKmMgGtT]?\s+(\S+)\s+(.+)')
 SSH_PROCESS = re.compile(r'(?:\{sshd-session\} )?sshd-session: (.+)')
@@ -24,9 +26,14 @@ SSH_PRIVILEGE_PROCESS = re.compile(rf'{SSH_USER}\s+\[priv\]')
 SSH_PREAUTH = re.compile(rf'(?:{SSH_USER}\s+)?\[(?:accepted|net|preauth)\]')
 
 
+_INLINE_CREDENTIAL = re.compile(
+    rf'(?im)(?<![\w.-])(?:authentication[ \t]+key|key|secret)[ \t]*:[ \t]*'
+    rf'(?:ENC[ \t]+)?(?!ENC(?:[ \t]|$))(?P<value>{_LOG_CLI_VALUE})'
+)
+
+
 def safe_text(text):
-    # NTP authentication keys must never reach raw output, audit, hashes or parsers.
-    return SECRET_LINE.sub('<REDACTED>', text.replace('\r\n', '\n').replace('\r', '\n'))
+    return _mask_log_values(redact_operational_credentials(text), _INLINE_CREDENTIAL)
 
 
 def disk_summary(df, rotation):

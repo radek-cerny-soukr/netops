@@ -40,3 +40,23 @@ VLAN had a static I-SID binding and no explicit VLAN creation command.
 The operational vIST table was empty on all three members.
 
 `fabric3-vist-9.3.1.json` contains live ACLI captures from a three-member virtual Fabric Engine (FEGNS3 release 9 · 3 · 1 · 0 GA) on 2026-12-02 UTC. Includes the running configuration excerpt and operational vIST table on both peers. vIST is up with both direct links down and the remaining path through node-3. A temporary incorrect peer IP on node-2 causes vIST to go down. Restoring the peer IP brings both sessions back up. The excerpts preserve the selected configuration heading order and vIST command spacing. Device identifiers, MAC addresses and execution timestamps are anonymized.
+
+`running-verbose-5320-fe9330.conf` is the reduced verbose capture above with
+the two boot flag lines read from a physical 5320-48T-8XE on Fabric Engine
+9 · 3 · 3 · 0 (release 9 · 3 · 3 · 0 GA) on 2026-12-07 UTC under a ro account in
+Privileged EXEC. On that switch `show boot config flags` answered `% Invalid
+input` for ro, while `show running-config verbose` printed
+`no boot config flags enhancedsecure-mode`. Its verbose read also printed the
+same six values as `VM_DEFAULTS`: `no boot config flags telnetd`,
+`cli timeout 900`, `syslog enable`, `no web-server enable`,
+`web-server secure-only` and `ip routing`.
+
+`running-verbose-4220-fe9330.conf` is a reduced verbose capture from a
+physical 4220-12P-4X on Fabric Engine 9 · 3 · 3 · 0 (release 9 · 3 · 3 · 0 GA) on
+2026-12-07 UTC under a ro account in Privileged EXEC. It keeps that switch's
+preamble order, heading delimiters (including `# IP CONFIGURATION -  GlobalRouter `)
+and the lines it printed for the boot flags and the six values of `VM_DEFAULTS`:
+`no boot config flags telnetd`, `cli timeout 900`, `syslog enable`,
+`no web-server enable`, `web-server secure-only` and `ip routing`. Other lines
+and sections were removed. On that switch `show boot config flags` printed
+`flags enhancedsecure-mode false` for rwa.

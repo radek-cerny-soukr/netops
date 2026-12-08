@@ -1,0 +1,5 @@
+get switch-controller managed-switch
+== [ S000SSSS00000002 ]
+switch-id: S000SSSS00000002   
+
+FortiGate-60F # 

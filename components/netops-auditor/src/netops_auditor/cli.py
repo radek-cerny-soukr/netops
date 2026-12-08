@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from netops_core import vault
+from netops_core import firmware_warnings, tested
 from netops_core.firmware_warnings import firmware_result
 
 from . import management
@@ -20,6 +21,7 @@ from . import inventory
 from . import jsontext
 from . import l1_exos
 from . import l1_fortios
+from . import l1_fortiswitch
 from . import l1_cli
 from . import l1_linux
 from . import l1_ruckus
@@ -36,7 +38,7 @@ from .suppressions import MOMENT_FORMAT, SuppressionError, load_for_tenant
 
 PLATFORMS = platforms.PLATFORMS
 PARSE_ERRORS = (l1_exos.ParseError, l1_fortios.ParseError, l1_cli.ParseError, l1_linux.ParseError,
-                l1_ruckus.ParseError)
+                l1_ruckus.ParseError, l1_fortiswitch.ParseError)
 # Platforms the auditor audits only from an exported file (none since live FortiADC collection).
 RUN_ONLY_PLATFORMS = frozenset()
 
@@ -122,6 +124,8 @@ def _parser() -> argparse.ArgumentParser:
     audit.add_argument("--tenant", required=True)
     audit.add_argument("--device", required=True)
     audit.add_argument("--config", required=True)
+    # fortiswitch: the controller's `show full-configuration` and the serial of the audited switch.
+    audit.add_argument("--serial")
     audit.add_argument("--policy")
     audit.add_argument("--snapshot-meta", dest="snapshot_meta")
     audit.add_argument("--store")
@@ -636,12 +640,17 @@ def _command_run(args) -> int:
     if args.as_json and args.sarif:
         raise Failure("--json and --sarif exclude each other")
     text, digest = _read_config(Path(args.config))
+    if (args.serial is not None) != (args.platform == collect.PLATFORM_FORTISWITCH):
+        raise Failure("platform fortiswitch needs --serial, which applies to platform fortiswitch only")
     if args.platform == collect.PLATFORM_RUCKUS:
         try:
             text = l1_ruckus.parse(text).text()
         except l1_ruckus.ParseError as error:
             raise Failure(str(error)) from None
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if args.platform == collect.PLATFORM_FORTISWITCH:
+        text = _fortiswitch_offline(text, args.serial)
+        digest = hashlib.sha256(text.encode("ascii")).hexdigest()
     rules, rules_version = _load_rules(args.platform)
     suppression_items = suppressions_for_device(_load_suppressions(args.suppressions, args.tenant), args.device)
     policy, coverage, intent = _policy(args, args.platform, text, args.config)
@@ -665,6 +674,17 @@ def _command_run(args) -> int:
     if accepted is not None:
         sys.stderr.write("baseline: accepted %d of %d findings\n" % (accepted, len(findings)))
     return _exit_code(report)
+
+
+def _fortiswitch_offline(text, serial) -> str:
+    """The typed snapshot of one switch from its controller's configuration file (no operational state)."""
+    try:
+        snapshot = l1_fortiswitch.offline(text, serial)
+    except l1_fortiswitch.ParseError as error:
+        raise Failure("cannot parse configuration: %s" % error) from None
+    if snapshot.gap("switch.serial") == "switch-not-managed":
+        raise Failure("the configuration manages no switch %s (switch-not-managed); no audit was recorded" % serial)
+    return snapshot.text()
 
 
 def _moment(value) -> datetime:
@@ -717,13 +737,15 @@ def _command_status(args) -> int:
 
 def _inventory_record(path, name) -> tuple:
     try:
-        record = inventory.device(inventory.load(path), name)
+        devices = inventory.load(path)
+        record = inventory.device(devices, name)
         if record.auditor is None:
             raise inventory.InventoryError(
                 "device %s carries no auditor section, the auditor reads only the devices whose"
                 " entry names it" % record.name, field="inventory.devices[].auditor", code="required"
             )
-        return record, inventory.section(record)
+        # A FortiSwitch comes back with the pinned SSH target of its FortiLink controller.
+        return inventory.resolved(devices, record)
     except inventory.InventoryError as error:
         raise Failure("inventory: %s" % error) from error
 
@@ -811,6 +833,9 @@ def _gathered(record, section, credential, max_response_bytes, *, exos_intent=No
         options["inventory_platform"] = record.platform
     if key == collect.PLATFORM_FABRIC_ENGINE:
         options["delegated"] = delegated
+    if key == collect.PLATFORM_FORTISWITCH:
+        options["fortilink"] = section.fortilink
+        options["inventory_platform"] = record.platform
     if key == collect.PLATFORM_FORTIADC and section.tls_fingerprint is not None:
         options["fortiadc_tls_fingerprint"] = section.tls_fingerprint
     snapshot, events = collect.collect_ssh(
@@ -866,6 +891,10 @@ def _completeness(tenant, record, section, snapshot):
             present = platforms.optional_collector(snapshot.platform).present_sections(metadata.tree)
             missing = tuple(dict.fromkeys(name for name in section.required_sections
                                           if " ".join(name.split()) not in present))
+        elif snapshot.platform == collect.PLATFORM_FORTISWITCH and metadata is not None:
+            # Required sections name FortiSwitch steps; an unanswered or failed step is missing.
+            missing = tuple(dict.fromkeys(name for name in section.required_sections
+                                          if metadata.visibility(name).state != platforms.VISIBLE))
         elif (snapshot.platform in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS)
               and metadata is not None and metadata.tree is not None):
             present = metadata.tree
@@ -875,7 +904,8 @@ def _completeness(tenant, record, section, snapshot):
         if metadata is not None:
             missing = tuple(name for name in missing if name not in metadata.sections
                             or metadata.visibility(name).state == platforms.INCOMPLETE)
-            if metadata.complete and snapshot.platform not in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS):
+            if metadata.complete and snapshot.platform not in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS,
+                                                                collect.PLATFORM_FORTISWITCH):
                 parser = PLATFORMS[snapshot.platform].parser
                 families = getattr(parser, "SECTIONS", ())
                 missing = tuple(name for name in missing if name not in families)
@@ -951,6 +981,14 @@ def _collection(snapshot, record, credential) -> dict:
             name: {"state": visible.state, "reason": visible.reason}
             for name, visible in snapshot.metadata.sections.items()
         }
+    if snapshot.platform == collect.PLATFORM_EXOS and snapshot.channel == collect.CHANNEL_SSH:
+        # the identity read of the collection (show version, show switch for the model) as
+        # the Core firmware warning observed it, like the identity of Fabric Engine and Ruckus.
+        version = firmware_warnings.observed_version(snapshot.device)
+        if version:
+            model = firmware_warnings.observed_model(snapshot.device)
+            result.update(model=model, version=version,
+                          firmware_support=tested.device_firmware("exos", version, model))
     return result
 
 

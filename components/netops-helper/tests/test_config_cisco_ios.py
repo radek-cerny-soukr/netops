@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Standalone conservative Cisco IOS running-config stream consumer (verification, bod 06).
+"""Cisco IOS / IOS XE running-config stream consumer (redaction version 2, docs/security/secret-classes.md).
 
-The module under test, ``netops_helper.config_cisco_ios``, is a building block only: it is not a
-public ``config_read``, has no SSH command, no admitted firmware and no gate.  These tests drive the
-real ``config_cisco_ios.StreamRedactor`` with the real shared ``ContentBuilder``/``Content``/
-``HiddenRecords``/``ConfigurationLimits`` and the shared error classes.  Nothing is mocked.
+These tests drive the real ``config_cisco_ios.StreamRedactor`` with the real shared ``ContentBuilder``/
+``Content``/``HiddenRecords``/``ConfigurationLimits`` and the shared error classes.  Nothing is mocked.  Every
+line is returned; only the values of the secret classes (``secret_syntax.cisco``) and the known secrets of the
+target are replaced by ``<REDACTED>``.
 
-All inputs are SYNTHETIC and invented for this test.  Values containing ``FAKE`` or ``NOTREAL`` are
-secret sentinels; they must never appear in Content, HiddenRecords, summary, repr or errors.  None of
-the data is a vendor capture, a "real" fixture or a configuration of any device.
+All inputs are SYNTHETIC and invented for this test.  Values containing ``FAKE`` or ``NOTREAL`` are secret
+sentinels where they stand in a secret position; they must never appear in Content, HiddenRecords, summary,
+repr or errors.  None of the data is a vendor capture, a "real" fixture or a configuration of any device.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from netops_helper.config_limits import ConfigurationLimits
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "netops_helper"
 SENTINELS = ("FAKE", "NOTREAL")
+R = "<REDACTED>"
 
 
 def ios():
@@ -40,19 +41,24 @@ def ios():
 # ---------------------------------------------------------------------------------------------
 
 def K(text):
-    return ("k", text)
+    """A line returned unchanged."""
+    return (text, text)
 
 
-def H(text):
-    return ("h", text)
+def M(text, expected):
+    """A line returned with its secret values replaced by the marker (``expected``)."""
+    return (text, expected)
 
 
 def doc(rows, eol="\r\n"):
-    """Raw bytes and the exact expected Content text for rows of kept (K) / hidden (H) lines."""
-    marker = ios().MARKER
-    raw = "".join(text + eol for unused, text in rows).encode("utf-8")
-    expected = "".join((text if kind == "k" else marker) + eol for kind, text in rows)
+    """Raw bytes and the exact expected Content text for rows of (input, expected output) lines."""
+    raw = "".join(text + eol for text, unused in rows).encode("utf-8")
+    expected = "".join(out + eol for unused, out in rows)
     return raw, expected
+
+
+def masks(rows):
+    return sum(out.count(R) for unused, out in rows)
 
 
 def at(data, *cuts):
@@ -162,57 +168,82 @@ BASIC_ROWS = [
     K("Current configuration : 2048 bytes"),
     K("!"),
     K("version 15.2"),
-    H("service timestamps debug datetime msec"),
-    H("no service password-encryption"),
+    K("service timestamps debug datetime msec"),
+    K("no service password-encryption"),
     K("!"),
     K("hostname LAB-SW1"),
     K("!"),
-    H("enable secret 9 $9$FAKEenableNOTREAL"),
+    M("enable secret 9 $9$FAKEenableNOTREAL", "enable secret 9 " + R),
     K("!"),
-    H("username FAKEadmin privilege 15 secret 5 $1$FAKEhashNOTREAL"),
-    H("aaa new-model"),
+    M("username operator privilege 15 secret 5 $1$FAKEhashNOTREAL", "username operator privilege 15 secret 5 " + R),
+    K("aaa new-model"),
     K("!"),
     K("vlan 20"),
     K(" name LAB_USERS"),
-    H(" state FAKEstateNOTREAL"),
+    K(" state active"),
     K("!"),
     K("interface GigabitEthernet0/1"),
     K(" description Uplink to core"),
     K(" switchport trunk allowed vlan 10,20,30-40"),
     K(" switchport mode trunk"),
-    H(" ip ospf authentication-key 7 FAKEospfNOTREAL"),
+    M(" ip ospf authentication-key 7 FAKEospfNOTREAL", " ip ospf authentication-key 7 " + R),
     K(" no shutdown"),
     K("!"),
     K("interface Vlan20"),
     K(" ip address 192.0.2.1 255.255.255.0"),
     K(" ipv6 address 2001:DB8:20::1/64"),
+    K(" ip helper-address 192.0.2.9"),
+    K(" standby 1 ip 192.0.2.254"),
+    K(" standby 1 authentication md5 key-chain HSRP-KC"),
+    M(" standby 2 authentication text FAKEhsrpNOTREAL", " standby 2 authentication text " + R),
     K(" shutdown"),
     K("!"),
-    K("interface GigabitEthernet0/2"),
-    K(" switchport"),
-    K(" switchport mode access"),
-    K(" switchport access vlan 20"),
-    H(" switchport port-security mac-address FAKEmacNOTREAL"),
-    K(" description Access port"),
+    K("router ospf 1"),
+    K(" router-id 192.0.2.1"),
+    K(" area 0 authentication message-digest"),
+    K(" network 192.0.2.0 0.0.0.255 area 0"),
     K("!"),
-    H("snmp-server community FAKEcommunityNOTREAL RO"),
-    H("tacacs-server host 192.0.2.50 key 7 FAKEtacacsNOTREAL"),
-    H(" interface GigabitEthernet0/9"),
-    H("interface GigabitEthernet0/8"),
-    H(" description FAKEinsideUnknownNOTREAL"),
-    H("radius-server key FAKEradiusNOTREAL"),
-    H("ntp authentication-key 1 md5 FAKEntpNOTREAL"),
-    H("ppp chap password FAKEpppNOTREAL"),
+    K("router bgp 65000"),
+    K(" neighbor 198.51.100.2 remote-as 65001"),
+    M(" neighbor 198.51.100.2 password 7 FAKEbgp NOTREAL", " neighbor 198.51.100.2 password 7 " + R),
+    K(" neighbor 198.51.100.2 route-map RM-IN in"),
+    K(" neighbor 198.51.100.2 send-community both"),
+    K("!"),
+    K("ip route 0.0.0.0 0.0.0.0 192.0.2.254"),
+    K("ip access-list extended ACL-MGMT"),
+    K(" permit tcp 192.0.2.0 0.0.0.255 any eq 22"),
+    K("route-map RM-IN permit 10"),
+    K(" set community 65000:100 additive"),
+    K("!"),
+    M("snmp-server community FAKEcommunityNOTREAL RO 10", "snmp-server community " + R + " RO 10"),
+    M("snmp-server host 192.0.2.61 traps version 2c FAKEtrapNOTREAL", "snmp-server host 192.0.2.61 traps version 2c " + R),
+    K("snmp-server host 192.0.2.62 informs version 3 priv netops-v3"),
+    M("snmp-server user netops-v3 NETOPS v3 auth sha FAKEauthNOTREAL priv aes 256 FAKEprivNOTREAL",
+      "snmp-server user netops-v3 NETOPS v3 auth sha " + R + " priv aes 256 " + R),
+    M("tacacs-server host 192.0.2.50 key 7 FAKEtacacsNOTREAL", "tacacs-server host 192.0.2.50 key 7 " + R),
+    M("radius-server key FAKEradiusNOTREAL", "radius-server key " + R),
+    K("ntp server 192.0.2.123 key 1"),
+    K("ntp trusted-key 1"),
+    M("ntp authentication-key 1 md5 FAKEntpNOTREAL 7", "ntp authentication-key 1 md5 " + R + " 7"),
+    K("logging host 192.0.2.55"),
+    M("ppp chap password FAKEpppNOTREAL", "ppp chap password " + R),
+    K("key chain HSRP-KC"),
+    K(" key 1"),
+    M("  key-string 7 FAKEkeystringNOTREAL", "  key-string 7 " + R),
+    K("crypto key generate rsa modulus 2048"),
+    M("crypto isakmp key FAKEisakmpNOTREAL address 192.0.2.9", "crypto isakmp key " + R + " address 192.0.2.9"),
+    M("boot system tftp://backup:FAKEurlNOTREAL@192.0.2.7/image.bin", "boot system tftp://backup:" + R + "@192.0.2.7/image.bin"),
     K("!"),
     K("interface GigabitEthernet0/3"),
     K(" description Later real port"),
     K("!"),
-    H("line vty 0 4"),
-    H(" password 7 FAKElineNOTREAL"),
+    K("line vty 0 4"),
+    M(" password 7 FAKElineNOTREAL", " password 7 " + R),
+    K(" transport input ssh"),
     K("!"),
     K("end"),
 ]
-BASIC_HIDDEN = sum(kind == "h" for kind, unused in BASIC_ROWS)
+BASIC_MASKS = masks(BASIC_ROWS)
 
 
 def test_module_is_standalone_and_shares_existing_building_blocks():
@@ -224,7 +255,8 @@ def test_module_is_standalone_and_shares_existing_building_blocks():
     assert module.ConfigurationLimits is ConfigurationLimits
     assert module.ConfigurationRedactionError is configuration.ConfigurationRedactionError
     assert module.ConfigurationBudgetError is configuration.ConfigurationBudgetError
-    # Wired only through the reviewed adapter and the public config_read path.
+    assert module.MARKER == R and module.REDACTION_VERSION == 2
+    # Wired only through the adapters and the public config_read path.
     wired = {
         path.name
         for path in SOURCE.glob("*.py")
@@ -245,32 +277,25 @@ def test_module_is_standalone_and_shares_existing_building_blocks():
         module.StreamRedactor((b"bytes-not-str",), "all")
 
 
-def test_basic_safe_lines_stay_readable_and_everything_else_is_hidden():
+def test_every_line_is_returned_and_only_secret_values_are_masked():
     raw, expected = doc(BASIC_ROWS)
     content, hidden, count, summary, rendered = run([raw])
     page = text_of(content)
     assert page == expected
     assert isinstance(content, Content) and isinstance(hidden, HiddenRecords)
     assert content.sha256 == hashlib.sha256(page.encode("ascii")).hexdigest()
-    assert count == BASIC_HIDDEN == len(hidden) == summary["unverified_count"]
-    assert summary == {"credential_redactions": 0, "unverified_count": BASIC_HIDDEN,
-                       "unsupported_format_count": 0,
-                       "unverified_fields": summary["unverified_fields"],
-                       "unverified_truncated": False}
-    assert summary["unverified_fields"] and all(
-        label.startswith("cisco-ios / ") for label in summary["unverified_fields"])
-    assert "schema_fields_verified" not in summary and "formats_verified" not in summary
-    # The later, properly separated interface survives the unknown stanza.
-    assert "interface GigabitEthernet0/3\r\n description Later real port\r\n" in page
-    # Indented and unseparated interface lines inside the unknown stanza were never interpreted.
-    assert "GigabitEthernet0/9" not in page and "GigabitEthernet0/8" not in page
-    assert_no_leak(SENTINELS + ("FAKEcommunityNOTREAL", "tacacs", "radius"),
-                   page, json.dumps(summary), rendered, repr(content), repr(hidden), hidden=hidden)
+    assert count == BASIC_MASKS == len(hidden) == summary["credential_redactions"] == 17
+    assert summary == {"credential_redactions": BASIC_MASKS, "unverified_count": 0, "unsupported_format_count": 0,
+                       "unverified_fields": [], "unverified_truncated": False}
+    for fact in ("192.0.2.254", "ACL-MGMT", "RM-IN", "65000:100", "HSRP-KC", "192.0.2.123", "192.0.2.55",
+                 "netops-v3", "Uplink to core", "message-digest", "modulus 2048"):
+        assert fact in page, fact
+    assert_no_leak(SENTINELS, page, json.dumps(summary), rendered, repr(content), repr(hidden), hidden=hidden)
 
 
 def test_line_endings_are_preserved_lf_cr_and_missing_final_newline():
-    rows = [K("hostname R1"), K("!"), K("interface Vlan1"), H(" ip helper-address 192.0.2.9"), K("!"),
-            K("end")]
+    rows = [K("hostname R1"), K("!"), K("interface Vlan1"), M(" ip ospf authentication-key FAKE", " ip ospf "
+            "authentication-key " + R), K("!"), K("end")]
     for eol in ("\n", "\r\n", "\r"):
         raw, expected = doc(rows, eol)
         content, hidden, count, unused, unused2 = run([raw])
@@ -287,10 +312,10 @@ def test_echo_prompt_and_preamble_are_exact_frames_only():
            b"Current configuration : 99 bytes\r\n!\r\nhostname LAB-SW1\r\n!\r\nend\r\n\r\nLAB-SW1#")
     content, hidden, count, unused, unused2 = run([raw])
     assert text_of(content) == raw.decode("ascii") and count == 0 and len(hidden) == 0
-    # The same frame text inside the body is not a frame; it is hidden.
+    # The same frame text inside the body is an ordinary line.
     body = b"hostname R1\r\n!\r\nBuilding configuration...\r\n!\r\nend\r\n"
     content, unused, count, unused2, unused3 = run([body])
-    assert "Building" not in text_of(content) and count == 1
+    assert text_of(content) == body.decode("ascii") and count == 0
     # Anything other than blank lines or an exact prompt after the global end is refused.
     for trailer in (b"hostname FAKEafterNOTREAL\n", b"R1#show FAKE NOTREAL\n", b" !\n"):
         exc, rendered = fail([b"hostname R1\n!\nend\n" + trailer])
@@ -299,22 +324,22 @@ def test_echo_prompt_and_preamble_are_exact_frames_only():
 
 
 # ---------------------------------------------------------------------------------------------
-# Forbidden values in otherwise safe lines
+# Known secrets of the target
 # ---------------------------------------------------------------------------------------------
 
-def test_forbidden_collision_masks_the_whole_safe_line_without_leaks():
+def test_known_secret_is_masked_where_it_appears_and_the_rest_of_the_line_stays():
     secret, other = "FAKEcollideNOTREAL", "FAKExyzzyNOTREAL"
     rows = [
         K("hostname LAB-SW1"),
         K("!"),
         K("vlan 30"),
-        H(" name " + secret),
+        M(" name " + secret, " name " + R),
         K("!"),
         K("vlan 31"),
         K(" name Printers"),
         K("!"),
         K("interface GigabitEthernet0/4"),
-        H(" description link " + other + " here"),
+        M(" description link " + other + " here", " description link " + R + " here"),
         K(" switchport access vlan 30"),
         K(" description Plain text"),
         K("!"),
@@ -324,19 +349,17 @@ def test_forbidden_collision_masks_the_whole_safe_line_without_leaks():
     content, hidden, count, summary, rendered = run([raw], forbidden=(secret, other, ""))
     page = text_of(content)
     assert page == expected
-    assert count == len(hidden) == 2
-    assert summary["credential_redactions"] == 2 and summary["unverified_count"] == 0
+    assert count == len(hidden) == summary["credential_redactions"] == 2
     assert_no_leak((secret, other), page, json.dumps(summary), rendered, repr(content), repr(hidden),
                    hidden=hidden)
-    # A collision in a stanza header hides the header and its whole stanza (not interpreted).
+    # A known secret in a stanza header masks the value only; the body stays.
     raw = b"hostname R1\n!\ninterface Gi0/" + secret.encode() + b"\n description Body\n!\nend\n"
     content, hidden, count, summary, unused = run([raw], forbidden=(secret,))
-    assert "Body" not in text_of(content) and count == len(hidden) == 2
-    assert summary["credential_redactions"] == 1
-    # A forbidden value in the hostname is hidden, the rest stays.
+    assert text_of(content) == "hostname R1\n!\ninterface Gi0/" + R + "\n description Body\n!\nend\n"
+    assert count == len(hidden) == 1
     content, hidden, count, summary, unused = run([b"hostname " + secret.encode() + b"\n!\nend\n"],
                                                   forbidden=(secret,))
-    assert text_of(content) == ios().MARKER + "\n!\nend\n" and count == 1
+    assert text_of(content) == "hostname " + R + "\n!\nend\n" and count == 1
 
 
 def test_identical_structure_with_other_secret_values_yields_identical_hidden_records():
@@ -347,104 +370,93 @@ def test_identical_structure_with_other_secret_values_yields_identical_hidden_re
     assert first[0] == second[0] and first[2] == second[2] and first[3] == second[3]
     assert list(first[1].records()) == list(second[1].records())
     assert all(len(key) == 16 and len(value) == 16 for key, value in first[1].records())
-    assert len({value for unused, value in first[1].records()}) <= len(first[3]["unverified_fields"]) + 1
+    assert len({value for unused, value in first[1].records()}) == 1
 
 
 # ---------------------------------------------------------------------------------------------
-# Opaque blocks with fake valid-looking content
+# Multi-line records: banners, macros, PEM private keys, public certificate bodies
 # ---------------------------------------------------------------------------------------------
 
 BLOCK_ROWS = [
     K("hostname LAB-SW1"),
     K("!"),
-    H("banner motd ^C"),
-    H("FAKEmotdNOTREAL secret banner text"),
-    H("!"),
-    H("hostname FAKEbannerHOST"),
-    H("interface GigabitEthernet9/9"),
-    H(" ip address 192.0.2.9 255.255.255.0"),
-    H("end"),
-    H("Přístup jen pro oprávněné ✓ NOTREAL"),
-    H("^C"),
-    H("banner login #FAKEinline NOTREAL end hostname X#"),
-    H("banner exec \x03"),
-    H("!"),
-    H("interface GigabitEthernet9/5"),
-    H("FAKErawNOTREAL\x03 trailing"),
-    H("banner incoming XFAKE incoming NOTREAL"),
-    H("!"),
-    H("end"),
-    H("closing X"),
+    K("banner motd ^C"),
+    K("Authorized access only; password policy applies"),
     K("!"),
-    H("macro name FAKEmacroNOTREAL"),
-    H("!"),
-    H("hostname FAKEmacroHOST"),
-    H("interface GigabitEthernet9/8"),
-    H(" description FAKEinMacroNOTREAL"),
-    H("end"),
-    H("@"),
+    K("hostname BANNER-HOST"),
+    K("interface GigabitEthernet9/9"),
+    K("end"),
+    M("hash $9$FAKEbannerNOTREAL in a banner", "hash " + R + " in a banner"),
+    K("^C"),
+    K("banner login #Inline login banner end hostname X#"),
+    K("banner exec \x03"),
     K("!"),
-    H("crypto pki certificate chain TP-FAKE-NOTREAL"),
-    H(" certificate self-signed 01"),
-    H("  3082FAKE 30820194 NOTREAL"),
-    H("interface GigabitEthernet9/7"),
-    H(" ip address 192.0.2.7 255.255.255.0"),
-    H("  \tquit"),
+    K("Exec banner text"),
+    K("trailing\x03 trailing"),
+    K("banner incoming XInbound banner"),
     K("!"),
-    H("key chain FAKEchainNOTREAL"),
-    H(" key 1"),
-    H("  key-string 7 FAKEkeystringNOTREAL"),
+    K("end"),
+    K("closing X"),
     K("!"),
-    H('alias exec FAKEalias "show run'),
-    H("hostname FAKEquotedHOST"),
-    H("!"),
-    H("interface GigabitEthernet9/6"),
-    H("end"),
-    H('still quoted NOTREAL"'),
+    K("macro name ACCESS-PORT"),
+    K(" switchport mode access"),
+    M(" username macro password 0 FAKEmacroNOTREAL", " username macro password 0 " + R),
+    K("end"),
+    K("@"),
+    K("!"),
+    K("crypto pki trustpoint TP-self-signed-1"),
+    K(" enrollment selfsigned"),
+    K(" rsakeypair TP-self-signed-1"),
+    K("crypto pki certificate chain TP-self-signed-1"),
+    K(" certificate self-signed 01"),
+    K("  30820330 30820218 A0030201 02020101"),
+    K("  \tquit"),
+    K("!"),
+    K("crypto key pubkey-chain rsa"),
+    K(" named-key peer-router"),
+    K("  key-string"),
+    K("  30819F30 0D06092A 864886F7"),
+    K("  quit"),
+    K("!"),
+    K("crypto pki import TP pem terminal"),
+    K("-----BEGIN RSA PRIVATE KEY-----"),
+    M("MIIEFAKEprivateNOTREALbody", R),
+    M(" FAKEsecondNOTREALline", " " + R),
+    K("-----END RSA PRIVATE KEY-----"),
+    M("-----BEGIN EC PRIVATE KEY----- FAKEinlineNOTREAL -----END EC PRIVATE KEY-----",
+      "-----BEGIN EC PRIVATE KEY----- " + R + " -----END EC PRIVATE KEY-----"),
+    K("!"),
+    K('alias exec showrun "show running-config'),
     K("!"),
     K("interface GigabitEthernet0/5"),
-    K(" description After blocks"),
-    H(' service-policy input "FAKE'),
-    H("!"),
-    H("interface GigabitEthernet9/4"),
-    H('end NOTREAL"'),
+    K(' description 19" rack, port 5'),
     K(" no shutdown"),
-    H(" storm-control action FAKE\\"),
-    H("!"),
-    K(" switchport access vlan 40"),
     K("!"),
     K("vlan 40"),
     K(" name After_Blocks"),
     K("!"),
     K("end"),
 ]
-# banner(4) + macro(1) + crypto(header + unindented line inside) + key chain(1) + quoted(1)
-# + quoted sub-line in interface(1) + escape continuation(1)
-BLOCK_HIDDEN = 4 + 1 + 2 + 1 + 1 + 1 + 1
-BLOCK_FORMATS = 4 + 1 + 2 + 1 + 1 + 1 + 1
+BLOCK_MASKS = masks(BLOCK_ROWS)
 
 
 def check_blocks(content, hidden, count, summary, rendered, expected):
     page = text_of(content)
-    assert page == expected
-    assert count == len(hidden) == BLOCK_HIDDEN == summary["unverified_count"]
-    assert summary["unsupported_format_count"] == BLOCK_FORMATS
-    assert summary["credential_redactions"] == 0
-    for fake in ("GigabitEthernet9", "10.9.9", "FAKEbannerHOST", "FAKEmacroHOST", "Přístup"):
-        assert fake not in page
-    assert page.count("\nend") == 1 and page.endswith("\nend\r\n")
-    assert "interface GigabitEthernet0/5\r\n description After blocks\r\n" in page
-    assert " name After_Blocks\r\n" in page
-    assert_no_leak(SENTINELS + ("FAKEmotd", "keystring"),
-                   page, json.dumps(summary), rendered, repr(content), repr(hidden), hidden=hidden)
+    assert page == expected.replace("\x03", "\\x03")
+    assert count == len(hidden) == BLOCK_MASKS == summary["credential_redactions"] == 5
+    assert summary["unverified_count"] == summary["unsupported_format_count"] == 0
+    assert page.count("\nend\r\n") == 4 and page.endswith("\nend\r\n")
+    assert "interface GigabitEthernet0/5\r\n description 19\" rack, port 5\r\n" in page
+    assert " name After_Blocks\r\n" in page and "30820330" in page and "peer-router" in page
+    assert_no_leak(SENTINELS, page, json.dumps(summary), rendered, repr(content), repr(hidden), hidden=hidden)
 
 
-def test_opaque_blocks_hide_fake_config_and_keep_later_real_data():
+def test_blocks_are_returned_and_only_their_secret_values_are_masked():
     raw, expected = doc(BLOCK_ROWS)
     check_blocks(*run([raw]), expected)
 
 
-def test_opaque_blocks_are_split_independent():
+def test_blocks_are_split_independent():
     raw, expected = doc(BLOCK_ROWS)
     results = set()
     for name, chunks in splittings(raw).items():
@@ -458,15 +470,16 @@ def test_opaque_blocks_are_split_independent():
 def test_crlf_utf8_and_control_delimiter_exactly_on_chunk_boundaries():
     raw = ("hostname R1\r\n!\r\nbanner motd \x03\r\nŽluťoučký kůň ✓\r\nend\r\n\x03\r\n!\r\n"
            "interface Vlan1\r\n description After\r\n!\r\nend\r\n").encode("utf-8")
-    expected_kept = "hostname R1\r\n!\r\n" + (ios().MARKER + "\r\n") * 4 + \
-        "!\r\ninterface Vlan1\r\n description After\r\n!\r\nend\r\n"
+    # The stored content is ASCII: UTF-8 text and the raw delimiter are written as backslash escapes.
+    expected = ("hostname R1\r\n!\r\nbanner motd \\x03\r\n" + "Žluťoučký kůň ✓".encode("ascii", "backslashreplace").decode()
+                + "\r\nend\r\n\\x03\r\n!\r\ninterface Vlan1\r\n description After\r\n!\r\nend\r\n")
     for index in range(1, len(raw)):
         content, hidden, count, unused, unused2 = run([raw[:index], raw[index:]])
-        assert text_of(content) == expected_kept, index
-        assert count == len(hidden) == 1
+        assert text_of(content) == expected, index
+        assert count == len(hidden) == 0
     cr = raw.index(b"\r\n")
     content, unused, unused2, unused3, unused4 = run([raw[:cr + 1], b"", raw[cr + 1:cr + 2], raw[cr + 2:]])
-    assert text_of(content) == expected_kept
+    assert text_of(content) == expected
 
 
 @pytest.mark.parametrize("data", [
@@ -476,14 +489,12 @@ def test_crlf_utf8_and_control_delimiter_exactly_on_chunk_boundaries():
     b"hostname R1\n!\nbanner exec \x03FAKE NOTREAL\nend\n",
     b"hostname R1\n!\nmacro name FAKEmacro\n hostname NOTREAL\nend\n",
     b"hostname R1\n!\nmacro name FAKEmacro\n hostname NOTREAL\n @\nend\n",
-    b'hostname R1\n!\nalias exec FAKE "NOTREAL\n!\nend\n',
-    b'hostname R1\n!\nalias exec FAKE "NOTREAL\\"\n!\nend\n',
-    b"hostname R1\n!\nalias exec FAKE NOTREAL\\\nend\n",
+    b"hostname R1\n!\n-----BEGIN RSA PRIVATE KEY-----\nFAKE NOTREAL\n!\nend\n",
     b"hostname R1\n!\ninterface Vlan1\n description FAKE NOTREAL\n!\n",
     b"hostname R1\n!\ncrypto pki certificate chain FAKE\n NOTREAL\n",
     b"",
 ], ids=["banner-caret", "banner-caret-half", "banner-hash", "banner-raw", "macro", "macro-indented-at",
-        "quote", "quote-escaped", "escape-eol", "no-end", "crypto-no-end", "empty"])
+        "pem-private", "no-end", "crypto-no-end", "empty"])
 def test_unclosed_block_or_missing_end_is_refused_without_partial_result(data):
     for name, chunks in splittings(data).items() if data else [("empty", [])]:
         exc, rendered = fail(chunks)
@@ -504,14 +515,15 @@ def test_unknown_or_malformed_banner_delimiter_is_refused(header):
     assert_safe_error(exc, "banner", "motd")
 
 
-def test_banner_inside_unknown_stanza_is_still_opaque():
-    rows = [K("hostname R1"), K("!"), H("logging host 192.0.2.7"),
-            H("banner motd ^C"), H("!"), H("interface GigabitEthernet9/3"), H(" description FAKE NOTREAL"),
-            H("^C"), K("!"), K("end")]
+def test_banner_after_any_statement_is_free_text_up_to_its_delimiter():
+    rows = [K("hostname R1"), K("!"), K("logging host 192.0.2.7"),
+            K("banner motd ^C"), K("!"), K("interface GigabitEthernet9/3"), K(" description Inside the banner"),
+            K("snmp-server community is not configured here"), M("known FAKEbannerNOTREAL", "known " + R),
+            K("^C"), K("!"), K("end")]
     raw, expected = doc(rows, "\n")
-    content, hidden, count, summary, unused = run([raw])
-    assert text_of(content) == expected and count == len(hidden) == 2
-    assert summary["unsupported_format_count"] == 1
+    content, hidden, count, summary, unused = run([raw], forbidden=("FAKEbannerNOTREAL",))
+    assert text_of(content) == expected and count == len(hidden) == 1
+    assert summary["unsupported_format_count"] == 0
 
 
 # ---------------------------------------------------------------------------------------------
@@ -598,12 +610,11 @@ def test_physical_line_boundary():
         assert_safe_error(exc, "username")
 
 
-def test_logical_record_boundary_for_banner_macro_and_quote():
+def test_logical_record_boundary_for_banner_and_macro():
     limits = small(physical_line_bytes=64, logical_record_bytes=128)
     bodies = {
         "banner": (b"banner motd ^C\n", b"^C\n"),
         "macro": (b"macro name FAKE\n", b"@\n"),
-        "quote": (b'alias exec FAKE "x\n', b'"\n'),
     }
     for name, (head, tail) in bodies.items():
         fill = 128 - len(head) - len(tail)
@@ -612,7 +623,7 @@ def test_logical_record_boundary_for_banner_macro_and_quote():
         assert len(data) == 128
         content, unused, count, unused2, unused3 = run([b"hostname R1\n!\n" + data + b"!\nend\n"],
                                                        limits=limits)
-        assert count == 1, name
+        assert count == 0 and text_of(content) == "hostname R1\n!\n" + data.decode() + "!\nend\n", name
         exc, unused = fail([b"hostname R1\n!\n" + head + b"N" + lines + tail + b"!\nend\n"], limits=limits)
         assert reason(exc) == "capture-limit-exceeded", name
         assert_safe_error(exc, "alias", "macro")
@@ -622,8 +633,10 @@ def test_capture_limit_on_raw_input_and_on_redacted_output():
     limits = small(all_bytes=4096, section_bytes=4096, logical_record_bytes=512)
     exc, unused = fail([b"hostname R1\n!\n" + b"!\n" * 2100 + b"end\n"], limits=limits)
     assert reason(exc) == "capture-limit-exceeded"
-    # Raw input fits, but the markers of many short hidden lines do not.
-    exc, unused = fail([b"x\n" * 1000 + b"!\nend\n"], limits=limits)
+    # Raw input fits, but the markers of many short masked values do not.
+    data = b"snmp-server community a RO\n" * 150 + b"!\nend\n"
+    assert len(data) < 4096
+    exc, unused = fail([data], limits=limits)
     assert reason(exc) == "capture-limit-exceeded"
     assert_safe_error(exc)
 
@@ -631,9 +644,10 @@ def test_capture_limit_on_raw_input_and_on_redacted_output():
 def test_hidden_record_limit_boundary(monkeypatch):
     module = ios()
     monkeypatch.setattr(module, "MAX_HIDDEN_RECORDS", 3)
-    content, hidden, count, unused, unused2 = run([b"a\nb\nc\n!\nend\n"])
+    three = b"enable secret 0 a\nradius-server key b\nsnmp-server community c RO\n"
+    content, hidden, count, unused, unused2 = run([three + b"!\nend\n"])
     assert count == len(hidden) == 3
-    exc, unused = fail([b"a\nb\nc\nusername FAKE NOTREAL\n!\nend\n"])
+    exc, unused = fail([three + b"username FAKE password 0 NOTREAL\n!\nend\n"])
     assert reason(exc) == "capture-limit-exceeded"
     assert_safe_error(exc, "username")
 

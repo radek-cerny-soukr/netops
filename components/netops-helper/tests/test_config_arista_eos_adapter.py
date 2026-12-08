@@ -168,11 +168,15 @@ def test_constants_and_profile_fingerprint():
     assert ad.TESTED == ('cEOSLab', '4.36.1F') and ad.TESTED_NAME == 'Arista EOS'
     assert not hasattr(ad, 'IMAGE_FAMILY')
     assert ad.VISIBILITY == ('account-rights-not-verified', 'formats-not-verified')
-    desc = ('arista_eos', 'config_indented.EosStreamRedactor', 'eos-indent-allowlist-2', EOS_MARKER,
+    desc = ('arista_eos', 'config_indented.EosStreamRedactor', 'eos-secret-classes-2', EOS_MARKER,
             'show running-config', ('show version',), ('cEOSLab', '4.36.1F'))
-    assert ad.POLICY_DESCRIPTOR == desc
+    assert ad.POLICY_DESCRIPTOR == desc and EOS_MARKER == '<REDACTED>'
     digest = hashlib.sha256(json.dumps(desc, separators=(',', ':')).encode('ascii')).hexdigest()
-    assert ad.PROFILE == 'arista_eos-full-1:' + digest
+    assert ad.PROFILE == 'arista_eos-full-2:' + digest
+    previous = ('arista_eos', 'config_indented.EosStreamRedactor', 'eos-indent-allowlist-2',
+                '<UNVERIFIED:arista-eos-opaque-line>', 'show running-config', ('show version',), ('cEOSLab', '4.36.1F'))
+    assert ad.PREVIOUS_PROFILES == ('arista_eos-full-1:' + hashlib.sha256(
+        json.dumps(previous, separators=(',', ':')).encode('ascii')).hexdigest(),)
     assert ad.PROFILE not in (ios_ad.PROFILE, xe_ad.PROFILE)
     # The verification profile (IOS line consumer) is not this profile.
     old = ('arista_eos', 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1', config_cisco_ios.MARKER,
@@ -214,8 +218,8 @@ def test_real_consumer_summary_feeds_assess():
         redactor.close()
     out = ad.assess(ad.metadata(), summary)
     assert out['configuration_complete'] is False
-    assert out['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified',
-                                             'schema-fields-unverified']
-    assert out['unverified_count'] == summary['unverified_count'] == 2
-    assert text == (EOS_MARKER + '\n!\nhostname ceos1\n!\ninterface Ethernet1\n   description uplink\n' +
-                    EOS_MARKER + '\n!\nend\n')
+    assert out['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified']
+    assert out['unverified_count'] == summary['unverified_count'] == 0
+    assert out['credential_redactions'] == 1
+    assert text == ('! Command: show running-config\n!\nhostname ceos1\n!\ninterface Ethernet1\n   description uplink\n'
+                    '   ip ospf authentication-key 7 <REDACTED>\n!\nend\n')

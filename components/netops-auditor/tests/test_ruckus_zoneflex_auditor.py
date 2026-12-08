@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from netops_auditor import cli, collect, l1_ruckus, mcp_server
+from netops_auditor import cli, collect, l1_ruckus, l1_ruckus_zoneflex, mcp_server
 from netops_core import hostkey, ruckus_zoneflex_ssh, session
 
 from test_ruckus_auditor import CREDENTIAL, _collect_args, _inputs
@@ -80,6 +80,13 @@ def _private_free(*outputs):
 
 def test_zoneflex_replay_to_store_and_mcp(tmp_path, monkeypatch, capsys, caplog):
     answers = _frames()
+    snmp_metadata = {"contact": "Network Operations", "location": "West Wing"}
+    for field, value in snmp_metadata.items():
+        answers["get snmp"], count = re.subn(
+            rf"(?m)^(SNMPv2 sys {field}[ \t]*: )\[REDACTED\]$",
+            rf"\g<1>{value}", answers["get snmp"],
+        )
+        assert count == 1
     for command in ("get encryption wlan102", "get snmp", "get snmpv3", "get login"):
         assert "[REDACTED]" in answers[command]
         answers[command] = answers[command].replace("[REDACTED]", MARKER)
@@ -126,10 +133,17 @@ def test_zoneflex_replay_to_store_and_mcp(tmp_path, monkeypatch, capsys, caplog)
                                    if f["rule_id"] == "ruckus.l2.weak-wlan-encryption"}
     snapshot, events = recorded[0]
     assert l1_ruckus.parse(snapshot.text) == snapshot.metadata.tree
-    data = snapshot.metadata.tree.sections
+    stored = json.loads(snapshot.text)
+    assert stored["format"] == "ruckus-audit-v2"
+    data = stored["sections"]
     assert data["wlan"]["102"]["encryption"] == "wpa2"
     assert data["wlan"]["102"]["cipher"] == "aes"
+    assert data["wlan"]["102"]["ssid"] == "ssid09"
     assert data["wlan"]["102"]["vlan_id"] == 1
+    assert data["ntp"]["active_server"] == "host02.example"
+    assert data["ntp"]["backup_server"] == "host02.example"
+    assert data["syslog"]["target_present"] is False
+    assert "target" not in data["syslog"]
     assert data["wlan"]["0"]["pmf"] == "disabled"
     assert data["wlan"]["0"]["isolation_per_ap"] is False
     assert "admin" not in data and "acl" not in data
@@ -154,6 +168,32 @@ def test_zoneflex_replay_to_store_and_mcp(tmp_path, monkeypatch, capsys, caplog)
     _private_free(snapshot.text.encode(), repr(events).encode(), inputs[2].read_bytes(),
                   json.dumps([report, receipt, status, findings]).encode(),
                   (caplog.text + str(capsys.readouterr())).encode())
+    for field, value in snmp_metadata.items():
+        assert data["snmp"].get(field) == value, f"SNMP {field} missing or incorrect"
+
+
+def test_zoneflex_public_monitoring_fields_and_secret_canary():
+    snmp = l1_ruckus_zoneflex.snmp(
+        f"SNMP enable: enable\nSNMP version: v2c\nSNMPv2 ro community: {MARKER}\n"
+        "SNMPv2 sys contact: Network Operations\nSNMPv2 sys location: West Wing"
+    )
+    assert snmp["contact"] == "Network Operations"
+    assert snmp["location"] == "West Wing"
+    assert snmp["ro_present"] is True
+    assert MARKER not in json.dumps(snmp)
+    syslog = l1_ruckus_zoneflex.syslog(
+        "Syslog is enabled\nSyslog Info:\nServer IP: 2001:db8::1\nServer Port: 514\n"
+        "Server Protocol: UDP\nBusybox syslog daemon is running"
+    )
+    assert syslog["target"] == "2001:db8::1"
+    assert syslog["target_present"] is True
+
+
+@pytest.mark.parametrize("label", ("wlan102 SSID", "Server IP", "SNMPv2 sys contact"))
+def test_zoneflex_rejects_enrolled_password_in_public_field(label):
+    assert l1_ruckus_zoneflex.text(f"{label}: {CREDENTIAL}".encode(), CREDENTIAL) == (
+        None, "authentication-failed",
+    )
 
 
 @pytest.mark.parametrize(("protocol", "outcome", "reason"), [
@@ -298,3 +338,39 @@ def test_enabled_v2c_and_v3_use_agent_evidence_without_traps(rw_value, rw_outcom
     assert outcomes["ruckus.snmp.legacy-read-write"] == rw_outcome
     assert outcomes["ruckus.snmp.legacy-read-only"] == ro_outcome
     assert outcomes["ruckus.snmp.v3-authpriv-unavailable"] == "fail"
+
+
+LIVE_SECURITY = json.loads((HERE.parents[1] / "netops-helper/tests/fixtures/ruckus-zoneflex/security-live.json")
+                           .read_text())["shapes"]
+
+
+@pytest.mark.parametrize(("shape", "typed"), [
+    ("wpa2-psk", {"encryption": "wpa2", "cipher": "aes"}),
+    ("wpa2-eap", {"encryption": "wpa2", "cipher": "aes"}),
+    ("wep", {"encryption": "wep"}),
+])
+def test_zoneflex_live_security_shapes_are_typed_without_the_value(shape, typed, tmp_path, monkeypatch, capsys,
+                                                                     caplog):
+    # Frames captured on the ZoneFlex 7055 (Solo 104.0.0.0.1347) after configuring the down test WLAN wlan1.
+    answers = _frames()
+    frame = LIVE_SECURITY[shape]["get encryption wlan1"]
+    assert "[REDACTED]" in frame
+    answers["get encryption wlan1"] = frame.replace("[REDACTED]", MARKER)
+    _fake_transport(monkeypatch, tmp_path, answers)
+    real_collect = collect.collect_ssh
+    recorded = []
+
+    def capture(*args, **kwargs):
+        result = real_collect(*args, **kwargs)
+        recorded.append(result)
+        return result
+
+    monkeypatch.setattr(collect, "collect_ssh", capture)
+    inputs = _inputs_zoneflex(tmp_path)
+    report, _, _ = cli.collection_report(_collect_args(inputs))
+    snapshot, events = recorded[0]
+    wlan = json.loads(snapshot.text)["sections"]["wlan"]["1"]
+    assert {key: wlan.get(key) for key in typed} == typed
+    assert "cipher" in typed or "cipher" not in wlan
+    _private_free(snapshot.text.encode(), repr(events).encode(), inputs[2].read_bytes(), json.dumps(report).encode(),
+                  (caplog.text + str(capsys.readouterr())).encode())

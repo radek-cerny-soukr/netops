@@ -14,7 +14,8 @@ _LOGIN = re.compile(rb"(?m)^" + _PROMPT.pattern + rb"\Z")
 _PAGER = re.compile(rb"(?m)^--More-- \(q = quit\)[ \t]{0,8}\Z")
 _ENABLE_AUTH = re.compile(rb"(?im)^(?:user(?:name| name)|password):[ \t]{0,8}\Z")
 _ERASE = re.compile(rb"^(?:\x08 \x08){1,64}")
-_LOGGED_OUT = re.compile(rb"(?m)^Received disconnect from [^\r\n]+:7: Logged out\.\r?$")
+# The virtual image closes with reason 7; a physical 5320 on 9.3.3.0 also closed with reason 11.
+_LOGGED_OUT = re.compile(rb"(?m)^Received disconnect from [^\r\n]+:(?:7|11): Logged out\.\r?$")
 _SHOW = re.compile(r"show +[A-Za-z0-9][A-Za-z0-9 /:._=+^$\[\]()*|,\"'-]*", re.I | re.ASCII)
 _FILTER = re.compile(r"(?:no-more|count) *|(?:begin|exclude|head|include|tail) +[^| ]+[^|]*", re.I)
 _REFUSAL = re.compile(
@@ -124,7 +125,8 @@ class FabricEngineSession:
         valid = [prior]
         if enabling:
             valid.append(prior[:-1] + b"#")
-        pattern = re.compile(rb"(?m)^(?:" + rb"|".join(map(re.escape, valid)) + rb")[ \t]{0,8}\Z")
+        # After a final page the switch erases the pager marker and prints the prompt on that line.
+        pattern = re.compile(rb"(?m)(?:^|(?<=\x08 \x08))(?:" + rb"|".join(map(re.escape, valid)) + rb")[ \t]{0,8}\Z")
         patterns = (pattern, _PAGER, _ENABLE_AUTH) if enabling else (pattern, _PAGER)
         deadline = time.monotonic() + self._terminal.timeout_seconds
         budget = self._terminal.max_transcript_bytes
@@ -237,7 +239,7 @@ class FabricEngineSession:
                                           login=self.login, accounts=accounts)
 
     def logout(self) -> None:
-        """Close the ACLI session, accepting the device's disconnect-7 logout."""
+        """Close the ACLI session, accepting the device's disconnect-7 or disconnect-11 logout."""
         with self._operation:
             if self._terminal._closed:
                 return

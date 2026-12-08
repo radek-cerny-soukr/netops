@@ -105,18 +105,17 @@ class UntestedFirmwareConfiguration(TestCase):
         self.assert_untested(result, 'fortiadc', '7.6.7', '0676', '7.6.7')
         self.assertEqual(result['firmware_support']['model'], 'FortiADC-VM')
 
-    def test_redaction_stays_fail_closed_on_an_untested_version(self):
+    def test_untested_version_publishes_unlisted_fields_and_masks_secret_fields(self):
         raw = FW_CONFIG.replace(' next\nend\n', ' set fixture-new-field fixture-private-new-value\n next\nend\n', 1)
         for status in (FG_STATUS, FG_STATUS.replace('7.6.8', '7.6.9').replace('3744', '3800')):
             with self.subTest(status=status.splitlines()[0]):
                 c._SNAPSHOTS.clear()
                 result = self.read('fortios', status, raw)
                 page = result['untrusted_device_output']
-                self.assertIn('<UNVERIFIED:', page)
-                for private in ('fixture-private-new-value', 'fixture-password'):
-                    self.assertNotIn(private, json.dumps(result) + repr(c._SNAPSHOTS))
-                self.assertGreaterEqual(result['unverified_count'], 1)
-                self.assertFalse(result['configuration_complete'])
+                # W6: a field the nearest policy does not list is published; secret fields stay masked.
+                self.assertIn('set fixture-new-field fixture-private-new-value', page)
+                self.assertNotIn('fixture-password', json.dumps(result) + repr(c._SNAPSHOTS))
+                self.assertEqual(result['unverified_count'], 0)
 
     def test_a_cached_page_of_an_untested_snapshot_repeats_the_support_without_a_warning(self):
         first = self.read('fortios', FG_STATUS.replace('3744', '9999'))

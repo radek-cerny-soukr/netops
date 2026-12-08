@@ -289,6 +289,30 @@ def _ruckus_wire(wire) -> None:
     )
 
 
+
+def _relay_tool_result(tool: str, result: dict, *, known=()) -> tuple[dict, dict]:
+    """Send an engine result through the real `Proxy.response`, wrapped as the MCP server returns it.
+
+    Returns the relayed `structuredContent` and the JSON text item; `known` are the session secrets
+    the Proxy has already learned.
+    """
+    import time
+
+    from netops_helper import proxy
+
+    gateway = proxy.Proxy()
+    gateway.session_secrets.update(dict.fromkeys(known))
+    identifier = 907
+    gateway.pending[identifier] = "tools/call"
+    gateway.pending_tools[identifier] = tool
+    gateway.pending_deadlines[identifier] = time.monotonic() + 300
+    raw = json.dumps({"jsonrpc": "2.0", "id": identifier, "result": {
+        "content": [{"type": "text", "text": json.dumps(result)}], "structuredContent": result,
+    }}).encode()
+    relayed = json.loads(gateway.response(raw))["result"]
+    return relayed["structuredContent"], json.loads(relayed["content"][0]["text"])
+
+
 import importlib.util as _sandbox_import  # noqa: E402
 import sys as _sandbox_sys  # noqa: E402
 from pathlib import Path as _SandboxPath  # noqa: E402

@@ -12,15 +12,20 @@ from conftest import request_bytes
 from fake_fortios import FakeFortiOS
 from test_execute import audit_lines, make_runtime, request
 
-from netops_admin import engine, execute, mcp_server, notify, readiness
+from netops_admin import engine, execute, fortios_redact, mcp_server, notify, readiness
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 
 # A FortiOS plan also binds snapshot_input and secret_digest, so its digest differs from
 # the one of 1.0.10-1.0.13 on purpose (a preview of 1.0.13 is never approvable after the upgrade: plan_changed)
 FORTIOS_1013 = "72f85c581357136f1e2f9f457cb42555b76d78e06c2edaa3685fee3873858823"
+# The FortiOS plan of 1.0.14-1.0.17 bound snapshot_input "redacted-v1". 1.0.18 (W13, commit 27cbfc53 "Svaž náhledy
+# FortiOS a Fabric Engine s redakcí v2", §83) binds "redacted-v2", so the digest changed on purpose; the rest of the
+# bound content is unchanged (test_the_redacted_v1_form_differs_only_in_its_snapshot_input), and a plan of the old
+# form ends with redaction_version_changed.
+FORTIOS_REDACTED_V1 = "b9d8269c081cdeb629b0b5e100d1939f764d4c66f6446e2e60cfed8b66a438b7"
 GOLDEN = {
-    ("fortios", None): "b9d8269c081cdeb629b0b5e100d1939f764d4c66f6446e2e60cfed8b66a438b7",
+    ("fortios", None): "fa0b4f4e46b5ef7ca877563143c8a4bc13d8e6398bbda5bf48c133e0a3e820e8",
     ("exos", "33.7.1.6"): "ca1f629e4945153c5122ffe462354ab79cfb6db008f9ad8ea266b4d20d4c95ba",
     ("exos", "33.6.1.14"): "4a54b93d07e0e0d6e0c8f59d843d456c8e6838d33c19eae3cb2b1d44fc2efae9",
 }
@@ -32,14 +37,14 @@ def _plan(platform, snapshot, firmware=None):
                              device="lab")
 
 
-def _content_1011(plan):
+def _content_1011(plan, snapshot_input="redacted-v2"):
     """The digest of 1.0.10 and 1.0.11, written out independently of engine.plan_digest (a FortiOS plan of 1.0.14 adds
     its snapshot input form and its secret digest, None for a file without a key)."""
     bound = {"device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
              "commands": plan["commands"], "inverse": plan["inverse"],
              "before": plan["predicted"]["before"], "after": plan["predicted"]["after"]}
     if plan["platform"] == "fortios":
-        bound.update(snapshot_input="redacted-v1", secret_digest=plan["secret_digest"])
+        bound.update(snapshot_input=snapshot_input, secret_digest=plan["secret_digest"])
     return engine._digest(bound)
 
 
@@ -50,6 +55,18 @@ def test_tested_plans_keep_the_golden_digest(platform, firmware, fortios_snapsho
     assert plan["firmware_support"]["message"] is None
     assert plan["plan_sha256"] == GOLDEN[(platform, firmware)] == _content_1011(plan)
     assert plan["plan_sha256"] != FORTIOS_1013
+
+
+def test_the_redacted_v1_form_differs_only_in_its_snapshot_input(fortios_snapshot):
+    """The golden FortiOS digest changed only by the redaction version of W13: the same content with
+    snapshot_input redacted-v1 has the digest of 1.0.14-1.0.17, and such a plan needs a new preview."""
+    plan = _plan("fortios", fortios_snapshot)
+    assert plan["snapshot_input"] == fortios_redact.SNAPSHOT_INPUT == "redacted-v2"
+    assert _content_1011(plan, "redacted-v1") == FORTIOS_REDACTED_V1
+    old = dict(plan, snapshot_input="redacted-v1", plan_sha256=FORTIOS_REDACTED_V1)
+    with pytest.raises(Rejected) as caught:
+        engine._read_plan(old)
+    assert caught.value.reason_codes == ["redaction_version_changed"]
 
 
 @pytest.mark.parametrize("firmware", ["33.7.2", "33.6.1", "32.6.2.68"])

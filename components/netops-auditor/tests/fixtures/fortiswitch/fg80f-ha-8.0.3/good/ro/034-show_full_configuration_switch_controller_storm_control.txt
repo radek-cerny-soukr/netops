@@ -1,0 +1,10 @@
+show full-configuration switch-controller storm-cont rol
+config switch-controller storm-control
+    set rate 500
+    set burst-size-level 0
+    set unknown-unicast disable
+    set unknown-multicast disable
+    set broadcast disable
+end
+
+SSS00SSS00000001(Primary) $ 

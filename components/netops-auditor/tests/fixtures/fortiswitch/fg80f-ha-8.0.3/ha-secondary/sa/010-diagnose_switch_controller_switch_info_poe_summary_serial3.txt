@@ -1,0 +1,5 @@
+diagnose switch-controller switch-info poe summary  S000SSSS00000003
+Vdom: root
+Managed Switch : S000SSSS00000003     0
+
+SSS00SSS00000002(Secondary) # 

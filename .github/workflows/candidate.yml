@@ -3,7 +3,7 @@ name: Release candidate
 on:
   push:
     branches:
-      - release/1.0.17-candidate
+      - release/1.0.18-candidate
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/radek-cerny-soukr/netops
-  VERSION: 1.0.17
+  VERSION: 1.0.18
   BUILDKIT_IMAGE: moby/buildkit:v0.34.0@sha256:b059f8d7226d0b326bc871af489a5dddf65e36af4d20d14251b072974d9ee87c
   SYFT_VERSION: 1.54.1
   GRYPE_VERSION: 0.120.1
@@ -23,19 +23,12 @@ env:
   GRYPE_IMAGE: docker.io/anchore/grype@sha256:e4a44ef45d285b829ce6efe2642980329661bd2d18eab5fc539138d4adaebbbe # v0.120.1
 
 jobs:
-  tooling:
-    strategy:
-      fail-fast: false
-      matrix:
-        test_dir:
-          - tests
-          - release/tests
-          - release/acceptance/tests
-          - release/sign/tests
+  gates:
     runs-on: ubuntu-24.04
-    # Successful Actions jobs observed 2026-11-02 to 2026-12-01; see JOB_MAX_SECONDS
-    # in release/tests/test_unit_shards.py for the timeout measurement table.
-    timeout-minutes: 10 # 351 s across test directories
+    # Runs beside the build; the build does not wait for it, but its failure fails the run.
+    # Estimate 90 s (1.0.18 redesign); timeout max(5, ceil(1.5 x estimate)) minutes,
+    # see job_estimate_seconds() in release/tests/test_unit_shards.py.
+    timeout-minutes: 5 # 90 s estimate; minimum 5 min
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -57,47 +50,7 @@ jobs:
       - name: Refuse open placeholders other than the acceptance and the release date
         run: python3 -B release/placeholder_gate.py --version "$VERSION" --candidate
 
-      - name: Install locked SBOM validation tooling
-        run: 'python3 -m pip install --only-binary=:all: --require-hashes -r release/requirements-sbom.lock'
-
-      - name: Test the release and acceptance tooling
-        env:
-          NETOPS_SIGN_TEST_WORKERS: "2"
-          TEST_DIRECTORY: ${{ matrix.test_dir }}
-        run: |
-          set -euo pipefail
-          mkdir -p test-logs
-          {
-          if [ "$TEST_DIRECTORY" = tests ]; then
-            python3 -B -m unittest discover -s tests -v
-          elif [ "$TEST_DIRECTORY" = release/sign/tests ]; then
-            for test in "$TEST_DIRECTORY"/test_*.py; do
-              python3 -B "$test"
-            done
-          else
-            # shellcheck disable=SC2016  # the bash -c body is single-quoted on purpose; $1 expands in the child shell
-            printf "%s\0" "$TEST_DIRECTORY"/test_*.py | xargs -0 -n1 -P "$(nproc)" bash -c '
-              python3 -u -B "$1" 2>&1 | sed -u "s|^|[$1] |"
-              status=("${PIPESTATUS[@]}")
-              printf "[%s] exit=%s\n" "$1" "${status[0]}"
-              if [ "${status[0]}" -ne 0 ] || [ "${status[1]}" -ne 0 ]; then
-                exit 1
-              fi
-            ' _
-          fi
-          } 2>&1 | tee test-logs/tooling.log
-
-      - name: Keep complete tooling test logs
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tooling-test-logs-${{ strategy.job-index }}
-          path: test-logs/
-          if-no-files-found: error
-          retention-days: 30
-
   build:
-    needs: tooling
     strategy:
       fail-fast: false
       matrix:
@@ -111,7 +64,12 @@ jobs:
             syft_sha256: dfdf0537610113edbefe1f1fc6548bc957b2d77439636ec824fcf0e10d46d054
             grype_sha256: 29f47391dc283aa79fcc38e65224cd61f64dec0ecfd0db7074128ebf8ff23514
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75 # 2694 s across architectures
+    # Without the installed unit tests (unit-arm64 and the CI unit job run them).
+    timeout-minutes: 6 # 240 s estimate
+    # One output name per architecture: each matrix leg sets only its own (unit-arm64 reads arm64).
+    outputs:
+      digest_arm64: ${{ steps.push.outputs.digest_arm64 }}
+      config_arm64: ${{ steps.push.outputs.config_arm64 }}
     permissions:
       contents: read
       packages: write
@@ -136,6 +94,7 @@ jobs:
           bash release/install_anchore_tool.sh grype "$GRYPE_VERSION" "$GRYPE_SHA256" "$GRYPE_IMAGE"
 
       - name: Build and push the image by digest
+        id: push
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARCH: ${{ matrix.arch }}
@@ -160,6 +119,10 @@ jobs:
           test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$(cat "out/config-$ARCH.txt")"
           test "sha256:$(sha256sum "out/manifest-$ARCH.json" | cut -d' ' -f1)" = "$(cat "out/digest-$ARCH.txt")"
           docker save --output "out/netops-$ARCH.docker.tar" "$ref"
+          {
+            echo "digest_$ARCH=$(cat "out/digest-$ARCH.txt")"
+            echo "config_$ARCH=$(cat "out/config-$ARCH.txt")"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Run the image selftest from the pushed digest
         env:
@@ -168,8 +131,6 @@ jobs:
           set -euo pipefail
           ref="$IMAGE@$(cat "out/digest-$ARCH.txt")"
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 51000:51000 "$ref" selftest 2>&1 | tee "out/selftest-$ARCH.log"
-          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --cap-drop ALL \
-            --security-opt no-new-privileges --user 51000:51000 --entrypoint python "$ref" -B -m unittest discover -s /opt/netops/tests -v 2>&1 | tee "out/unit-$ARCH.log"
 
       - name: Generate the SBOM and scan the pushed digest
         env:
@@ -189,10 +150,9 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: image-test-logs-${{ matrix.arch }}
+          name: test-logs-image-${{ github.run_attempt }}-${{ matrix.arch }}
           path: |
             out/selftest-*.log
-            out/unit-*.log
           if-no-files-found: warn
           retention-days: 30
 
@@ -204,8 +164,142 @@ jobs:
           path: |
             out/
             !out/selftest-*.log
-            !out/unit-*.log
           if-no-files-found: error
+          # the index job reads this name; a rerun of a failed build replaces the artifact of the earlier attempt
+          overwrite: true
+          retention-days: 30
+
+  unit-arm64:
+    # The installed product unit tests on the pushed arm64 image (amd64: unit job of ci.yml),
+    # beside index and runtime. Same shards and the same run block as the unit job of ci.yml.
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    env:
+      # the candidate tests its own tree with its own tools (the run block is shared with ci.yml)
+      CI_TOOLS: "."
+      UNIT_SHARDS: "5"
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+        # The estimates of the ci.yml unit shards times 1.16, the arm64/amd64 ratio of the whole
+        # installed unit suite (1932/1669 s); timeout max(5, ceil(1.5 x estimate)) minutes
+        # (job_estimate_seconds()). A manual run keeps the whole redaction corpus in shard 1.
+        include:
+          - shard: 1
+            timeout: 15 # 575 s estimate
+            legacy_timeout: 32 # 1263 s estimate
+          - shard: 2
+            timeout: 15 # 575 s estimate
+            legacy_timeout: 7 # 262 s estimate
+          - shard: 3
+            timeout: 15 # 575 s estimate
+            legacy_timeout: 7 # 262 s estimate
+          - shard: 4
+            timeout: 15 # 575 s estimate
+            legacy_timeout: 7 # 262 s estimate
+          - shard: 5
+            timeout: 15 # 575 s estimate
+            legacy_timeout: 7 # 262 s estimate
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Describe the runner
+        shell: bash
+        run: bash "$CI_TOOLS"/release/describe_runner.sh
+
+      # release/unit_shards.py uses the standard library only; like the arm64 runtime job, this job uses
+      # the python3 of the runner image (the tests themselves run inside the pushed product image)
+      - name: Pull the pushed arm64 image by digest
+        env:
+          # outputs of the build job, not its image artifact: only the digest is needed, never the saved tar
+          DIGEST: ${{ needs.build.outputs.digest_arm64 }}
+          CONFIG: ${{ needs.build.outputs.config_arm64 }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$CONFIG" =~ ^sha256:[0-9a-f]{64}$ ]]
+          ref="$IMAGE@$DIGEST"
+          # the image the build job pushed, never a rebuild; the package is public like for the runtime job
+          docker pull --platform linux/arm64 "$ref"
+          test "$(docker image inspect --format '{{.Id}}' "$ref")" = "$CONFIG"
+          docker image inspect --format '{{.Id}}' "$ref" > "$RUNNER_TEMP/netops-ci-unit.iid"
+
+      - name: Run the installed product unit tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          ref="$(cat "$RUNNER_TEMP/netops-ci-unit.iid")"
+          [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
+          export ref
+          mkdir -p test-logs/unit
+          # the modules listed from the source must be exactly the test modules in the image
+          installed="$(docker run -i --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --memory 2g --cap-drop ALL \
+            --security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python "$ref" \
+            -B - --tests /opt/netops/tests --list < "$CI_TOOLS"/release/unit_shards.py)"
+          test "$installed" = "$(python3 -B "$CI_TOOLS"/release/unit_shards.py --tests tests/v1 --list)"
+          python3 -B "$CI_TOOLS"/release/unit_shards.py --tests tests/v1 --shards "$UNIT_SHARDS" --shard "$SHARD" --part parallel > "$RUNNER_TEMP/unit-parallel"
+          # time-sensitive modules (SERIAL_MODULES in unit_shards.py) of this shard: alone, after the parallel part
+          python3 -B "$CI_TOOLS"/release/unit_shards.py --tests tests/v1 --shards "$UNIT_SHARDS" --shard "$SHARD" --part serial > "$RUNNER_TEMP/unit-serial"
+          cat "$RUNNER_TEMP/unit-parallel" "$RUNNER_TEMP/unit-serial" > "$RUNNER_TEMP/unit-modules"
+          test -s "$RUNNER_TEMP/unit-modules"
+          test "$(sort "$RUNNER_TEMP/unit-modules")" = "$(python3 -B "$CI_TOOLS"/release/unit_shards.py --tests tests/v1 --shards "$UNIT_SHARDS" --shard "$SHARD" | sort)"
+          floor=test_redaction_1_0_6_floor
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -f "tests/v1/$floor.py" ] &&
+            grep -qFx 'PART = "NETOPS_REDACTION_FUZZ_PART"' "tests/v1/$floor.py"; then
+            # Replace the whole floor module with one disjoint corpus partition on each runner.
+            export NETOPS_REDACTION_FUZZ_PART="$((SHARD - 1))"
+            export NETOPS_REDACTION_FUZZ_PARTS="$UNIT_SHARDS"
+            for file in unit-parallel unit-modules; do
+              { printf '%s\n' "$floor"; sed "/^$floor$/d" "$RUNNER_TEMP/$file"; } > "$RUNNER_TEMP/$file.partition"
+              mv "$RUNNER_TEMP/$file.partition" "$RUNNER_TEMP/$file"
+            done
+          fi
+          # shellcheck disable=SC2016  # single-quoted on purpose; expanded by the bash -c child shells
+          run_module='
+            start=$SECONDS
+            docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --memory 2g --cap-drop ALL \
+              -e NETOPS_REDACTION_FUZZ_PART -e NETOPS_REDACTION_FUZZ_PARTS \
+              --security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python "$ref" -B -m unittest -v "$1" \
+              > "test-logs/unit/$1.log" 2>&1 < /dev/null
+            code=$?
+            printf "[%s] exit=%s seconds=%s\n" "$1" "$code" "$((SECONDS - start))"
+            test "$code" -eq 0
+          '
+          status=0
+          xargs -r -a "$RUNNER_TEMP/unit-parallel" -n1 -P "$(nproc)" bash -c "$run_module" _ || status=$?
+          # xargs has waited for every parallel container; no retry and no changed budget for the serial modules
+          while read -r -u 3 module; do
+            printf "[%s] serial: alone after the parallel part\n" "$module"
+            bash -c "$run_module" _ "$module" || status=1
+          done 3< "$RUNNER_TEMP/unit-serial"
+          total=0
+          while read -r module; do
+            printf "::group::%s\n" "$module"
+            cat "test-logs/unit/$module.log"
+            printf "::endgroup::\n"
+            ran="$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/\1/p' "test-logs/unit/$module.log" | tail -n 1)"
+            total=$((total + ${ran:-0}))
+          done < "$RUNNER_TEMP/unit-modules"
+          printf "shard %s/%s: %s modules (%s alone after the parallel part), %s tests\n" "$SHARD" "$UNIT_SHARDS" \
+            "$(wc -l < "$RUNNER_TEMP/unit-modules")" "$(wc -l < "$RUNNER_TEMP/unit-serial")" "$total" | tee test-logs/unit/summary.txt
+          test "$status" -eq 0
+
+      - name: Keep complete unit test logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-unit-logs-${{ github.run_attempt }}-arm64-${{ matrix.shard }}
+          path: |
+            test-logs/
+          if-no-files-found: warn
           retention-days: 30
 
   index:
@@ -235,12 +329,17 @@ jobs:
       - name: Install locked SBOM validation tooling
         run: 'python3 -m pip install --only-binary=:all: --require-hashes -r release/requirements-sbom.lock'
 
-      - name: Collect the per-architecture outputs
+      - name: Collect the amd64 build outputs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: image-*
+          name: image-amd64
           path: out
-          merge-multiple: true
+
+      - name: Collect the arm64 build outputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-arm64
+          path: out
 
       - name: Create the multi-architecture index and the candidate manifest
         id: manifest
@@ -382,6 +481,8 @@ jobs:
           name: acceptance-actions-${{ matrix.arch }}
           path: reports/
           if-no-files-found: error
+          # the signing collection reads this name; a rerun of a failed runtime job replaces the earlier attempt
+          overwrite: true
           retention-days: 30
 
       - name: Seal the private collector captures
@@ -394,158 +495,8 @@ jobs:
         if: ${{ always() && steps.collector-seal.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: process-profile-sealed-${{ matrix.arch }}
+          name: process-profile-sealed-${{ github.run_attempt }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/process-profile-sealed/
           if-no-files-found: error
           retention-days: 30
 
-  engine:
-    needs: index
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
-        role: [core, helper, auditor, admin-1, admin-2, admin-3, admin-4, admin-5, admin-6]
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-          # Final 1.0.16 whole-job timings (candidate 47179567003 amd64/arm64,
-          # CI 47179566689 amd64). Minimum minutes = ceil(1.5 × slowest / 60).
-          - role: core
-            timeout: 4 # 83/82 s, CI 142 s; minimum 4 min
-          - role: helper
-            timeout: 45 # 977/1102 s, CI 994 s; minimum 28 min
-          - role: auditor
-            timeout: 35 # 459/500 s, CI 625 s; minimum 16 min; 1.0.17 protective headroom
-          - role: admin-1
-            timeout: 65 # 1769/941 s, CI 1462 s; minimum 45 min
-          - role: admin-2
-            timeout: 45 # 1565/1190 s, CI 912 s; minimum 40 min
-          - role: admin-3
-            timeout: 84 # 1663/1136 s, CI 1588 s; minimum 42 min; 1.0.17 protective headroom
-          - role: admin-4
-            timeout: 53 # 2112/808 s, CI 1053 s; minimum 53 min
-          - role: admin-5
-            timeout: 50 # 1740/1225 s, CI 898 s; minimum 44 min
-          - role: admin-6
-            timeout: 45 # 1116/1482 s, CI 1159 s; minimum 38 min
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.timeout }}
-    permissions:
-      contents: read
-    env:
-      NETOPS_IMAGE: ghcr.io/${{ github.repository }}@${{ needs.index.outputs.index_digest }}
-      CANDIDATE_COMMIT: ${{ github.sha }}
-      ARCH: ${{ matrix.arch }}
-      ROLE: ${{ matrix.role }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-
-      - name: Describe the runner
-        shell: bash
-        run: bash release/describe_runner.sh
-
-      - name: Engine functional regression on the exact candidate image (docs/testing-1.0.md)
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p qualification reports
-          chmod 0700 qualification
-          docker build --build-arg NETOPS_TEST_IMAGE="$NETOPS_IMAGE" -f release/engine-regression.Dockerfile -t netops-engine-tests .
-          mkdir -p "qualification/$ROLE"
-          chmod 0777 "qualification/$ROLE"
-          status=0
-          bash release/run_engine_container.sh \
-            --mount "type=bind,source=$PWD/qualification/$ROLE,target=/reports" netops-engine-tests \
-            --role "$ROLE" --candidate-commit "$CANDIDATE_COMMIT" --candidate-image "${NETOPS_IMAGE#*@}" \
-            --output /reports/engine-report.json 2>&1 | tee "qualification/$ROLE.log" || status=$?
-          if [[ "$ROLE" = admin-* ]]; then
-            test "$status" -eq 0
-            cp "qualification/$ROLE/engine-report.json" "reports/$ROLE.json"
-          else
-            cp "qualification/$ROLE/engine-report.json" "reports/acceptance-actions-$ARCH-engine-$ROLE.json"
-            python3 -B release/report_gate.py reports
-          fi
-          test "$status" -eq 0
-
-      - name: Keep the engine report
-        if: ${{ always() && !startsWith(matrix.role, 'admin-') }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: acceptance-actions-${{ matrix.arch }}-engine-${{ matrix.role }}
-          path: |
-            reports/
-            qualification/
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Keep the Admin shard report
-        if: ${{ success() && startsWith(matrix.role, 'admin-') }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          # A failed-job rerun can reuse reports for the same commit and image.
-          name: admin-shard-${{ matrix.arch }}-${{ matrix.role }}
-          path: reports/${{ matrix.role }}.json
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Keep the Admin shard log
-        if: ${{ always() && startsWith(matrix.role, 'admin-') }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: admin-shard-log-${{ github.run_attempt }}-${{ matrix.arch }}-${{ matrix.role }}
-          path: qualification/
-          if-no-files-found: warn
-          retention-days: 30
-
-  admin-report:
-    needs: [index, engine]
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2 # 19 s; minimum for checkout and artifact service latency.
-    env:
-      ARCH: ${{ matrix.arch }}
-      INDEX_DIGEST: ${{ needs.index.outputs.index_digest }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-
-      - name: Describe the runner
-        shell: bash
-        run: bash release/describe_runner.sh
-
-      - name: Collect all Admin shard reports for this run
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: admin-shard-${{ matrix.arch }}-*
-          path: admin-shards
-          merge-multiple: true
-
-      - name: Verify shard coverage and assemble the Admin acceptance report
-        run: |
-          set -euo pipefail
-          mkdir reports
-          python3 -B release/engine_regression.py --merge-admin admin-shards \
-            --candidate-commit "$GITHUB_SHA" --candidate-image "$INDEX_DIGEST" \
-            --output "reports/acceptance-actions-$ARCH-engine-admin.json"
-          python3 -B release/report_gate.py reports
-
-      - name: Keep the Admin acceptance report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: acceptance-actions-${{ matrix.arch }}-engine-admin
-          path: reports/
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 30

@@ -1,4 +1,9 @@
-"""Response redaction is at least as strict as 1.0.6 (0b2ea90).
+"""Response redaction hides every secret-class value that 1.0.6 (0b2ea90) hid.
+
+Since 1.0.18 (docs/security/secret-classes.md) the frozen 1.0.6 chains are references for the secret classes only: a
+canary that they hid must stay hidden when it lies in the value of a secret class
+(``netops_core.secret_classes.secret_at``); a network fact, a BGP community or a word after a label inside a word that
+they hid may be shown now.
 
 The redactors preserve credential keywords and additionally hide SNMP communities. The
 `(set|encrypted) (password|passwd)` rule does not start inside `unset` when `unset password` has no
@@ -35,6 +40,7 @@ SOURCE = Path(__file__).resolve().parents[2]
 OLD_REDACT = runpy.run_path(str(FIXTURES / "redaction_1_0_6.py"))["redact"]
 OLD_HELPER = runpy.run_path(str(FIXTURES / "sanitize_1_0_6.py"))["redact"]
 OLD_SANITIZE = runpy.run_path(str(FIXTURES / "proxy_sanitize_1_0_6.py"))["sanitize_object"]
+required_secret_at = runpy.run_path(str(FIXTURES / "secret_floor_allowlist.py"))["required_secret_at"]
 CASES = int(os.environ.get("NETOPS_REDACTION_FUZZ_CASES", "50000"))
 SEED = int(os.environ.get("NETOPS_REDACTION_FUZZ_SEED", "20261109"))
 PART = "NETOPS_REDACTION_FUZZ_PART"
@@ -193,6 +199,16 @@ def canaries(text):
     return set(re.findall(r"CNRY[0-9]{7}Q", text))
 
 
+def secret_canary(text, canary):
+    """Whether ``canary`` lies in the value of a secret class at one of its places in ``text``."""
+    return any(required_secret_at(text, match.start()) for match in re.finditer(re.escape(canary), text))
+
+
+def required(text, canary, reference):
+    """A secret-class canary that the frozen 1.0.6 output hid must stay hidden."""
+    return canary not in reference and secret_canary(text, canary)
+
+
 def fuzz_partition():
     if PART not in os.environ and PARTS not in os.environ:
         return 0, 1
@@ -235,16 +251,22 @@ def differential_cases(count):
 
 
 class RedactionFloor106(unittest.TestCase):
-    def test_the_proxy_retains_every_1_0_6_rule_plus_snmp_protection(self):
-        # Range tracking changes plumbing, while each legacy matching rule must
-        # remain present verbatim; the independent frozen chains below test behavior.
+    def test_the_proxy_keeps_the_1_0_6_secret_rules_and_narrows_the_others(self):
+        # Range tracking changes plumbing; the rules whose matches are secret-class values remain verbatim, the
+        # independent frozen chains below test behavior.
         frozen = runpy.run_path(str(FIXTURES / "proxy_sanitize_1_0_6.py"))
-        for name in ('FORTI_ENC', 'PRIVATE_PEM', 'CISCO_SECRET', 'SHADOW_HASH',
-                     'LABELED_COMMUNITY', 'SENSITIVE_TEXT_FIELD'):
+        for name in ('FORTI_ENC', 'PRIVATE_PEM'):
             with self.subTest(rule=name):
                 current, old = getattr(proxy_sanitize, name), frozen[name]
                 self.assertEqual((current.pattern, current.flags), (old.pattern, old.flags))
-        self.assertEqual(proxy_sanitize.SENSITIVE_KEYS, frozen['SENSITIVE_KEYS'])
+        current, old = proxy_sanitize.CISCO_SECRET, frozen["CISCO_SECRET"]
+        self.assertEqual((current.pattern, current.flags), (old.pattern, old.flags))
+        # Since 1.0.18 these are narrowed to the secret classes: an account line keeps the scheme and salt of a hash, `community`
+        # is a secret only in SNMP syntax or an SNMP object, a label inside a word is no label.
+        for name in ('SHADOW_HASH', 'LABELED_COMMUNITY', 'SENSITIVE_TEXT_FIELD'):
+            with self.subTest(rule=name):
+                self.assertNotEqual(getattr(proxy_sanitize, name).pattern, frozen[name].pattern)
+        self.assertEqual(proxy_sanitize.SENSITIVE_KEYS, frozen['SENSITIVE_KEYS'] - {'community'})
 
     def test_standalone_control_bearing_helper_uses_the_complete_raw_chain(self):
         for text in ("prompt#\r\npassword: my CNRY0000001Q CNRY0000002Q\r\n",
@@ -300,8 +322,8 @@ class RedactionFloor106(unittest.TestCase):
                     self.assertNotIn(credential, actual)
                     floor = old_proxy_full(text) if name == "proxy-worker" else previous
                     for canary in canaries(text):
-                        if canary not in floor:
-                            self.assertNotIn(canary, actual)
+                        if canary in actual:
+                            self.assertFalse(required(text, canary, floor), canary)
             inputs += 1
             if inputs % 5000 == 0:
                 print("complete helper floor: %d cases checked, 0 leaks" % inputs, flush=True)
@@ -343,13 +365,16 @@ class RedactionFloor106(unittest.TestCase):
                   prefix + '"N0"\nset community "ENC X1"\nset alias <REDACTED>\tCANARY\nset name "N1"\nend\n']
         auth = SimpleNamespace(redaction_secrets=())
         for index, text in enumerate(cases):
+            # 1.0.18: the canary after `set alias` (the quote reproduction) is no secret-class value; the others follow
+            # an SNMP value on its own line and stay hidden.
+            secret = index < 5 or secret_canary(text, "CANARY")
             for name, actual in (("engine", engine._redact_output(text, auth)),
                                  ("response", sanitize.redact_response(text)),
                                  ("proxy-worker", redact(sanitize_object(text))[0])):
                 with self.subTest(text=text, path=name):
                     # The quote reproduction was hidden by proxy+worker only;
                     # helper first already consumed its closing quote in 1.0.6.
-                    if index < 5 or name == "proxy-worker":
+                    if index < 5 or (name == "proxy-worker" and secret):
                         self.assertNotIn("CANARY", actual)
             raw = text.encode()
             content = Content((raw,), len(raw), hashlib.sha256(raw).hexdigest())
@@ -358,7 +383,7 @@ class RedactionFloor106(unittest.TestCase):
                 self.assertNotIn("CANARY", result.page(0, result.total)[0])
             for _, document in representations(text):
                 old, new = shown(old_chain(document, True)), shown(new_chain(document, True))
-                if "CANARY" not in old:
+                if "CANARY" not in old and secret:
                     self.assertNotIn("CANARY", new)
 
     def test_review_reproductions_match_1_0_6(self):
@@ -437,17 +462,19 @@ class RedactionFloor106(unittest.TestCase):
         for raw in cases:
             for _, value in representations(raw):
                 for proxy in (False, True):
-                    old, new = old_chain(value, proxy), new_chain(value, proxy)
-                    for canary in ('CANARY-associated-value', 'CANARY-neighbor'):
-                        if canary not in shown(old):
-                            self.assertNotIn(canary, shown(new))
-                    if raw == cases[0]:
-                        self.assertNotIn('CANARY-', shown(new))
+                    new = new_chain(value, proxy)
+                    if not proxy or 'CANARY-associated-value' not in shown(old_chain(value, proxy)):
+                        # The proxy masks an unterminated key header per string (as in 1.0.6), so through the
+                        # proxy only what 1.0.6 hid is required; the worker alone masks the tokens across the key.
+                        self.assertNotIn('CANARY-associated-value', shown(new))
                     self.assertEqual(new_chain(new, proxy), new)
-            self.assertEqual(json.loads(redact(raw)[0]), '[REDACTED]')
+        # Since 1.0.18 only the affected values are masked, the document stays (withheld whole in 1.0.6).
+        self.assertEqual(json.loads(redact(cases[0])[0]), {"set password ": "[REDACTED]", "sibling": "CANARY-neighbor"})
+        self.assertNotIn("CANARY", redact(cases[1])[0])
+        self.assertNotIn("PRIVATE KEY", redact(cases[1])[0])
 
     def test_differential_fuzz_shows_nothing_that_1_0_6_hid(self):
-        violations, allowed, stricter, compared, inputs, unset_inputs = [], 0, 0, 0, 0, 0
+        violations, allowed, stricter, compared, inputs, unset_inputs, narrowed = [], 0, 0, 0, 0, 0, 0
         for _, text in partitioned_cases(differential_cases(CASES)):
             if inputs and inputs % 5000 == 0:
                 print("redaction fuzz: %d inputs checked" % inputs, flush=True)
@@ -465,11 +492,13 @@ class RedactionFloor106(unittest.TestCase):
                             continue
                         if canary in shown(old_chain(neutral_value, proxy)):
                             allowed += 1
+                        elif not required(text, canary, old):
+                            narrowed += 1
                         else:
                             violations.append((name, proxy, text, canary))
         print("\nredaction fuzz: seed %d, %d inputs (%d with unset), %d comparisons, %d leaks, "
-              "%d canaries after a value-less unset password, %d hidden only here"
-              % (SEED, inputs, unset_inputs, compared, len(violations), allowed, stricter))
+              "%d canaries after a value-less unset password, %d hidden only here, %d shown as no secret value"
+              % (SEED, inputs, unset_inputs, compared, len(violations), allowed, stricter, narrowed))
         self.assertEqual(violations[:5], [])
         part, parts = fuzz_partition()
         self.assertEqual(inputs, len(range(part, CASES, parts)))

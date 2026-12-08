@@ -960,7 +960,7 @@ def _role_main(role, arguments, outcome=None, *, shared_target_lock=False):
         from netops_admin.cli import main
         state_commands = {"apply", "preview", "doctor", "enroll", "status", "recover", "notify-retry", "unblock", "undo",
                           "pool-member", "pool-member-add", "pool-member-remove", "certificate-import",
-                          "restore-lab-measurement-state"}
+                          "restore-lab-measurement-state", "exos-restore", "exos-maintenance"}
         if arguments and arguments[0] in state_commands:
             arguments = [arguments[0], "--config", str(STATE / role / "config.json"), *arguments[1:]]
         return main(arguments, require_export=False)

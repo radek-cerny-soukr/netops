@@ -20,9 +20,11 @@ def selected_config(text):
 
 
 def saved_diff(text, config):
-    """Return whether the native comparison found changes, or None for an invalid frame."""
+    """Return whether the native comparison found changes, or None for an invalid frame. The answer is the counted
+    form (exos_config.counted_comparison_command): without its matching last line Total lines: N (an empty one-shot
+    answer of X440-G2 above about 8 KB, a cut answer, a firmware without the filter) it is invalid, never no change."""
     try:
-        return bool(exos_config.difference_lines(text, config + ".cfg"))
+        return bool(exos_config.difference_lines(exos_config.counted_body(text), config + ".cfg"))
     except ValueError:
         return None
 

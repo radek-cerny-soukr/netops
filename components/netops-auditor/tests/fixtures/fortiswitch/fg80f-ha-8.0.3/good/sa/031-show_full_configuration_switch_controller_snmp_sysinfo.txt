@@ -1,0 +1,10 @@
+show full-configuration switch-controller snmp-sysin fo
+config switch-controller snmp-sysinfo
+    set status disable
+    set engine-id ''
+    set description ''
+    set contact-info ''
+    set location ''
+end
+
+SSS00SSS00000001(Primary) # 

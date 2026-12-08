@@ -1,0 +1,39 @@
+diagnose switch-controller switch-info stp S000SSSS00000002 0
+Vdom: root
+
+S000SSSS00000002:
+
+MST Instance Information, primary-Channel:
+
+Instance ID 0 (CST)
+  Config         Priority 24576 
+                 Bridge MAC 00005e00530c, MD5 Digest 9999b43d77cc58bba8854f9991c4a487
+
+  Root           MAC 00005e00530c, Priority 24576, Path Cost 0, Remaining Hops 20
+                 (This bridge is the root)
+
+  Regional Root  MAC 00005e00530c, Priority 24576, Path Cost 0
+                 (This bridge is the regional root)
+
+  Active Times   Forward Time 15, Max Age 20, Remaining Hops 20
+
+  TCN Events     Triggered 0 (4d 23h 57m 38s ago), Received 0 (4d 23h 57m 38s ago)
+
+  Port               Speed   Cost       Priority   Role         State        HelloTime  Flags
+  ________________   ______  _________  _________  ___________  __________   _________  _______________
+
+  port2              1G      20000      128        DESIGNATED   FORWARDING   2          EN ED 
+  port3              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port4              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port5              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port6              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port7              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port8              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port9              -       200000000  128        DISABLED     DISCARDING   2          ED 
+  port10             -       200000000  128        DISABLED     DISCARDING   2          ED 
+  internal           1G      20000      128        DESIGNATED   FORWARDING   2          ED 
+  00005E00530B-0     1G      1          128        DESIGNATED   FORWARDING   2          ED 
+
+
+
+FortiGate-60F $ 

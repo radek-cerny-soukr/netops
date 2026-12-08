@@ -263,8 +263,11 @@ def test_every_rule_carries_a_status_in_json_sarif_and_store(tmp_path, capsys):
         assert set(item) == {"status", "reason", "required"}
         assert item["required"] is (".management." not in rule and rule not in by_intent)
         assert item["status"] in ("evaluated", "not-evaluated", "unsupported")
-        if ".management." not in rule:
-            assert item == {"status": "evaluated", "reason": "", "required": rule not in by_intent}
+        if rule in by_intent:
+            # Not requested by the intent: nothing was read, so it is not evaluated rather than a pass.
+            assert item == {"status": "not-evaluated", "reason": "policy-not-configured", "required": False}
+        elif ".management." not in rule:
+            assert item == {"status": "evaluated", "reason": "", "required": True}
     code, out, _ = invoke(capsys, run_args(config) + ["--sarif"])
     device = json.loads(out)["runs"][0]["properties"]["devices"][0]
     assert device["rule_status"] == report["rule_status"] and device["evaluation_complete"] is True

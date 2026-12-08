@@ -16,6 +16,10 @@ Source review plus one device run establish syntax. They are not proof that anot
 
 ## Accepted Phase-1 queries
 
+`triage_health` includes rejected system, AP, Ethernet, activity, mesh and `events` rows
+in `coverage.<query>.unparsed_lines_text` with credential values masked. The
+line numbers in `missing` retain their existing reporting limit.
+
 The table is the conservative Phase-1 whitelist. The first four queries take no parameter. Selected client, radio, AP and WLAN reads were run read-only on an access point with Ruckus Unleashed 200.15.6.212.27 on 17 November 2026. Rows with the inventory slot `none`, such as `clients`, take no parameter. The parameterised variants take the values named in the table: a lower-case MAC literal, or an AP device name (`wtp_ids`) or WLAN name (`wlan_names`) that is enrolled or was listed by `access_points` / `wlans` on the same target. An absent object answers `The entry '...' could not be found.`, which the Helper reports as a refusal. `high-volume` follows the generated catalogue definition: a scheduling advisory for collections that grow with the network and can require continuation. `normal` is not a bounded-output promise.
 
 | Query name | Exact command template | Inventory slot | Volume | Primary reference |
@@ -51,7 +55,7 @@ The Ruckus Unleashed 200.15 CLI Reference Guide documents the event and mesh top
 
 ## Excluded families
 
-- A free `show config`, the raw configuration dump and every other configuration display or export: the configuration boundary of Phase 1 holds for this platform too, and the Unleashed dump carries pre-shared keys and RADIUS secrets. The only exception is `config_settings` above: it runs the fixed `show config` and returns only the common settings sections named in its catalogue description, with every other section withheld and every secret redacted.
+- Arbitrary configuration displays and exports. The fixed `config_settings` query and `config_read` run `show config`, return every section the account can read and mask only secret values such as pre-shared keys and RADIUS secrets.
 - Everything inside the `debug` context, `remote_ap_cli` first: it is a raw command channel to an access point, which is exactly what Phase 1 must not offer.
 - `show performance` families other than `ap-radio2-4`, `ap-radio5` and `station` (on 200.13 the command answered with its header only; the three accepted forms returned counters on Ruckus Unleashed 200.15.6.212.27).
 - Every `set`, `enable`/`disable`, `reboot`, `upgrade`, `restart` and support-bundle family.

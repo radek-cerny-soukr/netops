@@ -17,17 +17,14 @@ from test_af2_fortios_redaction import HEADER, KEY, SNMP, RedactingFortiOS, _leg
 from test_af2_r2_review import ADMIN, _device_access, _schema_access, _secret_library
 
 
-# --- L2: an unknown device message outside a block is replaced, not filtered by words ----------------------------------
-
-def test_l2_an_unknown_error_answer_of_a_show_is_replaced_by_a_fixed_message():
-    access = _device_access({"show system admin": ADMIN},
-                            {"show system admin": "Command fail: invalid value CANARY_42\n"})
-    joined = access.own_query("show system admin")
-    assert "CANARY_42" not in joined and "CANARY_42" not in access.last_stderr
-    assert fortios_redact.DEVICE_MESSAGE in access.last_stderr
-    answer = _device_access({"show system admin x": "Command fail: invalid value CANARY_42\n"
-                                                    "Command fail. Return code -3\n"}).query("show system admin x")
-    assert "CANARY_42" not in answer and "Command fail. Return code -3" in answer
+def test_device_messages_keep_network_details_and_mask_credentials():
+    message = "Command fail: invalid value on 192.0.2.42 password=CANARY_42"
+    expected = "Command fail: invalid value on 192.0.2.42 password=<redacted-secret>"
+    access = _device_access({"show system admin": ADMIN}, {"show system admin": message + "\n"})
+    access.own_query("show system admin")
+    assert expected in access.last_stderr
+    answer = _device_access({"show system admin x": message + "\nCommand fail. Return code -3\n"})
+    assert answer.query("show system admin x") == expected + "\nCommand fail. Return code -3\n"
 
 
 # --- L3: rule 7 over the target comes before every other refusal of a profile plan ---------------------------------
@@ -132,7 +129,7 @@ def test_n1_text_after_the_last_end_refuses_the_schema_observation(monkeypatch):
 
 @pytest.mark.parametrize("lines", [
     "        set passwd ENC CANARY-SECRET-308\n        set passwd ENC CANARY-SECRET-309\n",
-    '        set comment "token CANARY-SECRET-310"\n        set comment "token CANARY-SECRET-311"\n',
+    '        set comment "token=CANARY-SECRET-310"\n        set comment "token=CANARY-SECRET-311"\n',
 ])
 def test_n2_two_values_of_one_secret_attribute_in_one_object_are_refused(lines):
     text = 'config user local\n    edit "u"\n%s    next\nend\n' % lines

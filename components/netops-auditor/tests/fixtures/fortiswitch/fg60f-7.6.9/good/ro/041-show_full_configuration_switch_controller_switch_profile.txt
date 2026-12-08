@@ -1,0 +1,11 @@
+show full-configuration switch-controller switch-profile
+config switch-controller switch-profile
+    edit "default"
+        set login-passwd-override disable
+        set login enable
+        set revision-backup-on-logout disable
+        set revision-backup-on-upgrade disable
+    next
+end
+
+FortiGate-60F $ 

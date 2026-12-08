@@ -1,0 +1,6 @@
+show full-configuration switch-controller ip-source-guard-log
+config switch-controller ip-source-guard-log
+    set log-violations disable
+end
+
+FortiGate-60F $ 

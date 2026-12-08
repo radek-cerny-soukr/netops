@@ -29,6 +29,42 @@ The normalized group contains `name` (configured master port), `protocol`,
 A populated physical X440G2 33.7.1.6 sharing group with members was captured on 2026-11-10 and is replayed by the engine tests.
 `aggregate` continues to use `show lacp`.
 
+## Identity and log history dates
+
+Helper identifies the `extreme_exos` profile from the `Image` line of `show version`. ExtremeXOS switches print
+`Image : ExtremeXOS version <version> <build>`; the universal hardware models 5320-48T-8XE and 4220-12P-4X with
+33.7.1.6-patch1-32 print `Image : Extreme Networks Switch Engine version <version> <build>`. Both lines give the same
+version and build, and `show switch` names the model (`System Type`), for example `5320-48T-8XE-SwitchEngine`.
+
+The EXOS `triage_health` report includes rejected rows from `version`, `cpu_monitoring`,
+`mlag_peer`, `ntp`, and the temperature, fan, power and stacking reads in
+`coverage.<query>.unparsed_lines_text`. Credential values are masked and the
+existing `missing` entries still describe any gap.
+
+`log_history` takes `begin_date` and `end_date` as `YYYY-MM-DD` and sends them to the switch as `MM/DD/YYYY`.
+On 33.7.1.6-patch1-32 (5320-48T-8XE, 4220-12P-4X) and 33.7.1.6-patch1-11 (X440-G2) the switch accepts this form;
+`starting date 2026-12-05` is refused with `Error: Invalid starting date format.`
+
+With an `interface` filter, the `log_history` coverage object includes `unparsed_lines_text` (`list[str]`)
+with the log lines whose records could not be parsed, in capture order and with credential values masked.
+Like `untrusted_device_output`, these lines retain diagnostic text such as `password:` and
+`name` in `bad community name` after credential values are masked. This also applies to cached pages:
+a secret learned after the first page that a listed line contains expires the snapshot (restart at offset 0).
+Without the filter, those lines stay in `untrusted_device_output` and `unparsed_lines_text` is empty.
+In both cases, `unreadable_lines` counts the unparsed records and `log_capture_incomplete` signals incomplete coverage.
+
+`accounts` (`show accounts`) and `policies` (`show policy detail`) need a device account above the `user` level:
+on 5320-48T-8XE and 4220-12P-4X with 33.7.1.6-patch1-32 a `user` account receives
+`This user does not have permissions for this command.` and Helper returns `permission_denied`. Leave them disabled
+for a read-only enrollment, or enroll them for an account whose permission was verified.
+
+`traceroute` and `traceroute_source` have no hop limit or probe wait. The 33.7.1 command reference lists only
+`vr`, `ipv4`/`ipv6`, `ttl`, `from`, `port` and `icmp`; measured on 5320-48T-8XE (33.7.1.6-patch1-32, 2026-12-05),
+`ttl 3` makes the trace start at hop 3 and still run to hop 30. A destination or path that does not answer prints
+30 lines of `*` in about 100 seconds (3.3 seconds per hop), beyond the 60-second Helper read deadline. Helper then
+returns `error_code: timeout` with an error text that names this cause instead of the general SSH advice; a
+destination that answers returns the path.
+
 ## Accepted Phase-1 queries
 
 The table is the conservative Phase-1 whitelist. Inventory-bound template slots require matching enrolled inventory; literal slots use their fixed syntax rules, described in the parameter scope of `docs/helper-configuration.md`. `high-volume` follows the generated catalogue definition: it is a scheduling advisory for variable collections or histories that can require continuation, and changes no authorization or runtime limit. `normal` is not a bounded-output promise.
@@ -125,12 +161,17 @@ NetOps 1.0.12 adds these templates:
 | `dns_lookup` | `nslookup {name}` | `None.diagnostic_dns_name` | normal | E-INDEX |
 | `management` | `show management` | none | high-volume | E-INDEX |
 | `snmp_engine` | `show snmpv3 engine-info` | none | normal | E-INDEX |
-| `snmp_targets` | `show snmpv3 target-addr` | none | high-volume | E-INDEX |
+| `snmp_targets` | `show snmpv3 target-addr` | none | high-volume | E-SNMPV3-TARGET |
 | `dhcp_snooping` | `show ip-security dhcp-snooping {vlan}` | `vlans.vlan_name` | high-volume | E-INDEX |
 | `dhcp_snooping_violations` | `show ip-security dhcp-snooping violations vlan {vlan}` | `vlans.vlan_name` | high-volume | E-INDEX |
 | `mac_address` | `show fdb {mac}` | `None.mac_literal` | high-volume | E-INDEX |
 | `mac_vlan` | `show fdb vlan {vlan_id}` | `None.vlan_id` | high-volume | E-INDEX |
 | `arp_vlan` | `show iparp vlan {vlan_id}` | `None.vlan_id` | high-volume | E-INDEX |
+
+The `management` read retains SNMP community counts and notification receiver
+rows. It masks the community values and retains receiver addresses, ports,
+versions and flags. Service reads preserve credential labels and mask their
+values before paging.
 
 ### Source-backed port syntax decisions
 
@@ -206,7 +247,8 @@ All links are first-party Extreme Networks Switch Engine command-reference pages
 
 | ID | Official document title and version | Query-name mapping | URL |
 | --- | --- | --- | --- |
-| E-INDEX | Switch Engine v33.7.1 Command References | baseline and command index for all accepted Extreme query names; chapter source for `stacking`, `stacking_support`, `inline_power`, `inline_power_port`, `access_list_counters`, `qos_profiles`, `licenses`, `ntp`, `sntp_client`, `sessions`, `elrp`, `mcast_cache_summary`, `mirror` and `edp_neighbors` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/ |
+| E-INDEX | Switch Engine v33.7.1 Command References | baseline and command index for all accepted Extreme query names; chapter source for `stacking`, `stacking_support`, `inline_power`, `inline_power_port`, `access_list_counters`, `qos_profiles`, `licenses`, `ntp`, `sntp_client`, `sessions`, `elrp`, `mcast_cache_summary`, `mirror` and `edp_neighbors` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/structure_of_this_guide_1.shtml |
+| E-SNMPV3-TARGET | Switch Engine v33.7.1 Command References: `show snmpv3 target-addr` | `snmp_targets` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_snmpv3_target_addr.shtml |
 | E-LOG | ExtremeXOS Command Reference Guide: show log | `log_history` | https://documentation.extremenetworks.com/exos_commands_22.5/GUID-7A4531BF-8FAE-467D-8EC1-DB655E06C04B.shtml |
 | E-SWITCH | Switch Engine v33.7.1 Command References: `show switch` | `switch` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_switch.shtml |
 | E-VERSION | Switch Engine v33.7.1 Command References: `show version` | `version` | https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_version.shtml |
@@ -247,7 +289,7 @@ These opt-in templates are included in NetOps 1.0. The 20-21 September 2026 resu
 | Query | Source | Live result |
 |---|---|---|
 | `vlan_details` | [E-VLAN](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/show_vlan.shtml) | Switch Engine 33.7.1 returned complete details with status 250 on three VLANs; interactive comparison confirmed the output. The existing exec contract preserves this status. |
-| `dhcp_snooping_entries` | [E-INDEX](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/) | Switch Engine 33.7.1 returned a binding table with exit status 0. |
+| `dhcp_snooping_entries` | [E-INDEX](https://documentation.extremenetworks.com/Switch%20Engine%20v33.7.1%20Command%20References/content/documents/Switch_Operating_Systems/Switch_Engine/Command_References/structure_of_this_guide_1.shtml) | Switch Engine 33.7.1 returned a binding table with exit status 0. |
 
 NetOps 1.0.12 adds the following scoped templates; the September 2026 results above do not cover them:
 

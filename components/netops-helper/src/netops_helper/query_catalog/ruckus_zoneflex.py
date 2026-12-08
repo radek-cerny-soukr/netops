@@ -1,5 +1,7 @@
 """Read-only queries for Ruckus ZoneFlex standalone APs."""
 
+import re
+
 from types import MappingProxyType
 
 from netops_core.ruckus_zoneflex import VERSION
@@ -12,12 +14,19 @@ INTERFACES = "get interface"
 WAN = "get ipaddr wan"
 MGMT = "get ipaddr mgmt"
 WLAN_LIST = "get wlanlist"
+WLAN_ID = r"wlan[0-9]{1,3}"
 SSID = "get ssid {wlan}"
+ENCRYPTION = "get encryption {wlan}"
+PMF = "get pmf {wlan}"
 STATIONS = "get station {wlan} list all"
 COUNTRY = "get countrycode"
 CHANNEL = ("get channel wifi0", "get channel wifi1")
 POWER = ("get txpower wifi0", "get txpower wifi1")
 SNMP = "get snmp"
+SNMPV3 = "get snmpv3"
+
+# Only the internal recipes use these supplementary PTY reads.
+SECURITY_READ = re.compile(rf"(?:get encryption {WLAN_ID}|get pmf {WLAN_ID}|{SNMPV3})")
 
 # A bounded fan-out using only deduplicated IDs from the observed WLAN table.
 MAX_WLANS = 32
@@ -30,7 +39,8 @@ QUERIES = MappingProxyType({
     "management_ip": Query(WAN, NO_SLOTS,
         "Read WAN and management addresses with get ipaddr wan and get ipaddr mgmt where applicable."),
     "wlans": Query(WLAN_LIST, NO_SLOTS,
-        "Read WLAN status, SSID and VLAN by joining get interface and get ssid.", high_volume=True),
+        "Read WLAN status, SSID, VLAN, encryption and PMF using get interface, get ssid, get encryption and get pmf. "
+        "WLAN credential values are masked.", high_volume=True),
     "clients": Query(WLAN_LIST, NO_SLOTS,
         "Read associated stations for each active AP WLAN using get station WLAN-ID list all. "
         "A complete station read with empty output means no associated stations on that WLAN.",
@@ -40,5 +50,6 @@ QUERIES = MappingProxyType({
     "syslog": Query("get syslog info", NO_SLOTS,
         "Read the syslog configuration and daemon state."),
     "snmp": Query(SNMP, NO_SLOTS,
-        "Read agent state, configured versions and SNMPv2c trap settings using get snmp."),
+        "Read agent state, versions, contact, location, traps and SNMPv3 users using get snmp and get snmpv3. "
+        "Community and key values are masked."),
 })

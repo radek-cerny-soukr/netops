@@ -20,6 +20,7 @@ Nothing here measures account rights, the full-config format or any hardware/fir
 import asyncio
 from dataclasses import replace
 import hashlib
+import re
 import json
 from pathlib import Path
 
@@ -50,25 +51,26 @@ SENTINELS = ('SECRET-ENABLE-SENTINEL', 'SECRET-PASSWORD-SENTINEL', 'SECRET-COMMU
              'SECRET-BANNER-SENTINEL', 'SECRET-LINE-SENTINEL', B_SECRET)
 IDENTITY_TEXT = ('Technical Support', 'Processor board ID', 'host06', 'flash0:')
 
-# SYNTHETIC running-config: 'k' kept unless it holds a forbidden value, 'h' one hidden record per line,
-# 'b' the three physical lines of one banner record.
+# SYNTHETIC running-config (not a live capture).
+# Every line is returned (redaction version 2); a SECRET-*-SENTINEL token stands in a secret position and is
+# masked, a known secret of the target is masked where it appears (see consumer()).
 ROWS = (
     ('k', 'Building configuration...'),
     ('k', ''),
     ('k', 'Current configuration : 1873 bytes'),
     ('k', '!'),
     ('k', 'version 15.9'),
-    ('h', 'service timestamps debug datetime msec'),
+    ('k', 'service timestamps debug datetime msec'),
     ('k', '!'),
     ('k', 'hostname lab-r1'),
     ('k', '!'),
-    ('h', 'enable secret 9 $9$SECRET-ENABLE-SENTINEL'),
-    ('h', 'username reader privilege 15 password 0 SECRET-PASSWORD-SENTINEL'),
+    ('k', 'enable secret 9 $9$SECRET-ENABLE-SENTINEL'),
+    ('k', 'username reader privilege 15 password 0 SECRET-PASSWORD-SENTINEL'),
     ('k', '!'),
     ('k', 'interface GigabitEthernet0/0'),
     ('k', ' description Uplink to core'),
     ('k', ' ip address 192.0.2.1 255.255.255.0'),
-    ('h', ' duplex auto'),
+    ('k', ' duplex auto'),
     ('k', ' no shutdown'),
     ('k', '!'),
     ('k', 'interface GigabitEthernet0/1'),
@@ -76,34 +78,45 @@ ROWS = (
     ('k', ' description owner ' + B_SECRET),
     ('k', ' shutdown'),
     ('k', '!'),
-    ('h', 'snmp-server community SECRET-COMMUNITY-SENTINEL RO'),
+    ('k', 'snmp-server community SECRET-COMMUNITY-SENTINEL RO'),
     ('k', '!'),
-    ('b', 'banner motd ^C'),
-    ('b', 'SECRET-BANNER-SENTINEL'),
-    ('b', '^C'),
+    ('k', 'banner motd ^C'),
+    ('k', 'hash $9$SECRET-BANNER-SENTINEL'),
+    ('k', '^C'),
     ('k', '!'),
-    ('h', 'line vty 0 4'),
-    ('h', ' password 7 SECRET-LINE-SENTINEL'),
-    ('h', ' login'),
+    ('k', 'line vty 0 4'),
+    ('k', ' password 7 SECRET-LINE-SENTINEL'),
+    ('k', ' login'),
     ('k', '!'),
     ('k', 'end'),
 )
 CONFIG = ''.join(text + '\n' for _, text in ROWS)
-LABELS = ['cisco-ios / unsupported-statement', 'cisco-ios / unsupported-mode-line',
-          'cisco-ios / unsupported-interface-or-vlan-line', 'cisco-ios / opaque-block']
+
+
+# A token holding a SECRET-*-SENTINEL (quotes, a crypt prefix and 0x included) stands in a secret position.
+SECRET_TOKEN = re.compile(r'(?:(?<=[\s,])|^)[^\s,]*SECRET-[A-Z0-9]+-SENTINEL\S*')
+
+
+def consumer(*secrets):
+    """The consumer text (redaction version 2): every line, secret values and the known secrets masked."""
+    lines = []
+    for unused, text in ROWS:
+        out = SECRET_TOKEN.sub(M, text)
+        for secret in secrets:
+            out = out.replace(secret, M)
+        lines.append(out + '\n')
+    return ''.join(lines)
 
 
 def expected(*secrets):
-    """The consumer-safe text: kept lines unless they hold a forbidden value, everything else masked."""
-    return ''.join((text if kind == 'k' and not any(secret in text for secret in secrets) else M) + '\n'
-                   for kind, text in ROWS)
+    """What the client receives and the snapshot stores: the consumer text after the response chain."""
+    from netops_helper import sanitize
+    return sanitize.redact_response(consumer(*secrets), tuple(secrets))
 
 
 def summary(*secrets):
-    credentials = sum(kind == 'k' and any(secret in text for secret in secrets) for kind, text in ROWS)
-    return {'credential_redactions': credentials,
-            'unverified_count': sum(kind == 'h' for kind, _ in ROWS) + 1,
-            'unsupported_format_count': 1, 'unverified_fields': list(LABELS), 'unverified_truncated': False}
+    return {'credential_redactions': consumer(*secrets).count(M), 'unverified_count': 0,
+            'unsupported_format_count': 0, 'unverified_fields': [], 'unverified_truncated': False}
 
 
 def sha(text):
@@ -309,11 +322,10 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert 'firmware_support' not in first and 'warnings' not in first
     assert first['capture_complete'] is True and first['configuration_complete'] is False
     assert first['identity_scope_verified'] is False and first['config_scope'] == 'device-account-visible'
-    assert first['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified',
-                                               'schema-fields-unverified']
+    assert first['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified']
     assert {key: first[key] for key in summary(B_SECRET)} == summary(B_SECRET)
-    assert first['credential_redactions'] == 1
-    assert first['redacted_count'] == 1 + summary()['unverified_count']
+    assert first['credential_redactions'] == summary(B_SECRET)['credential_redactions']
+    assert first['redacted_count'] == summary(B_SECRET)['credential_redactions']
 
     # Continuations page the stored Content; no further SSH.
     pages, text = _pages(env, first, _b(), 200)
@@ -333,7 +345,7 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert stored.profile == adapter.PROFILE and stored.firmware == adapter.TESTED + (adapter.IMAGE_FAMILY,)
     assert stored.scope[1:3] == ('cisco_ios', 'running') and len(stored.hidden) == 0
     # The caller credential became a marker, not a raw value or <REDACTED>.
-    assert ' description owner' not in text and '<REDACTED' not in text
+    assert ' description owner ' + M in text and B_SECRET not in text
     for page in pages:
         _assert_clean(page)
     _assert_clean(repr(stored) + str(dict(stored.metadata)))
@@ -358,7 +370,7 @@ def test_session_secret_collision_is_redacted_before_store_hash_and_final_respon
     _assert_clean(first, A_SECRET)
     safe = expected(B_SECRET, A_SECRET)
     assert ' description Campus access port\n' in safe and ' description Uplink' not in safe
-    assert data['credential_redactions'] == 2
+    assert data['credential_redactions'] == summary(B_SECRET, A_SECRET)['credential_redactions']
     assert env['wire'].commands('router-b') == ['show version', 'show running-config']
     assert any(target == 'router-b' and A_SECRET in secrets for target, secrets in env['paged'])
 
@@ -443,11 +455,11 @@ def test_ios_projection_pages_only_the_named_interface(env, ending):
     assert len(pages) > 1
     assert first['section_matches'] == 1
     assert first['configuration_complete'] is False
-    assert first['unverified_count'] > 0
-    marker = ' ' + config_cisco_ios.MARKER
-    assert text.splitlines() == ['interface GigabitEthernet0/1.10', marker,
-                                 ' ip address 198.51.100.1 255.255.255.0',
-                                 marker, ' ipv6 address 2001:DB8:0:10::1/64', marker, marker, marker]
+    assert first['unverified_count'] == 0
+    assert text.splitlines() == ['interface GigabitEthernet0/1.10', ' encapsulation dot1Q 10',
+                                 ' ip address 198.51.100.1 255.255.255.0', ' ipv6 address FE80::1 link-local',
+                                 ' ipv6 address 2001:DB8:0:10::1/64', ' ipv6 nd ra suppress all',
+                                 ' ipv6 ospf 69 area 0', ' bfd interval 999 min_rx 999 multiplier 10']
     assert wire.commands() == ['show version', 'show running-config']
 
 
@@ -522,7 +534,7 @@ def test_connection_and_config_read_have_independent_firmware_evidence(env, vers
     # The same consumer, profile and redaction as on the tested identity: nothing more is shown.
     assert first['redaction_profile'] == adapter.PROFILE
     assert {key: first[key] for key in summary(B_SECRET)} == summary(B_SECRET)
-    assert first['redacted_count'] == 1 + summary()['unverified_count']
+    assert first['redacted_count'] == summary(B_SECRET)['credential_redactions']
     pages, text = _pages(env, first, _b(), 200)
     assert text == expected(B_SECRET) and len(wire.calls) == 2
     for page in pages:

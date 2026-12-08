@@ -98,6 +98,15 @@ A standalone intent document contains only the `audit_intent` key. When combined
 policy, the existing policy fields determine its history digest. Audits with different intents
 can share the same device history.
 
+A rule driven by the intent (for example PoE, LAG membership, DHCP snooping, storm control, unused
+ports, NTP authentication or the management prefixes) reads and checks nothing when the intent does
+not request it. `run` and `collect` then report it `not-evaluated` with reason `policy-not-configured`
+and `required: false`: it is outside the score and does not make the evaluation incomplete. Before
+1.0.18 such a rule was reported as an evaluated pass. These
+passes no longer count, so for a device audited without intent the counts of evaluated rules fall
+and the score can change. The Admin audit gate reads no intent and keeps
+these rules evaluated as before.
+
 On ExtremeXOS, `compare_saved`, `ports.<port>.poe_enabled` and `lag_members` enable the
 [configuration and port intent checks](exos.md#configuration-and-port-intent).
 On Linux, `ssh_root_key_login_allowed`, `ssh_password_auth_allowed`, `account_baseline`,

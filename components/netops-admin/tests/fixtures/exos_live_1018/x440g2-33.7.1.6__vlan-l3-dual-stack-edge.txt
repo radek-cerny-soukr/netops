@@ -1,0 +1,15 @@
+# X440G2-12p-10G4, ExtremeXOS 33.7.1.6-patch1-11 with the OSPF Edge license (live test X440-E, 2026-12-06).
+# show configuration after the six commands of a dual-stack vlan create (create vlan, IPv4 address, enable
+# ipforwarding vlan, IPv6 address, enable ipforwarding ipv6 vlan, add ports untagged): the two lines that the switch
+# wrote by itself outside module vlan, in their modules. Anonymised: the test VLAN is named netops-tl3 as in the other
+# fixtures (the live test used documentation addresses only); nothing else of the switch is kept. delete vlan removed
+# both lines.
+#
+# Module ospf configuration.
+#
+configure ospf vlan netops-tl3 priority 0
+
+#
+# Module ospfv3 configuration.
+#
+configure ospfv3 vlan netops-tl3 priority 0

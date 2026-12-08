@@ -53,14 +53,21 @@ def read(setup, monkeypatch):
         version = {'extreme_exos': 'show version', 'arista_eos': 'show version'}.get(
             platform, 'show version | no-more')
         identity = (identity_fixture or (FIXTURES / 'identity' / f'{platform}.txt')).read_text()
-        setup.handlers['192.0.2.10'] = lambda read, _: {version: identity, command: output}[read]
+        answers = {version: identity, command: output}
+        # An untested EXOS image (the identity fixture prints 21.1.2.6): ssh_read reads the model for the
+        # firmware_untested warning from show switch.
+        model_read = platform == 'extreme_exos' and query != 'switch'
+        if model_read:
+            answers['show switch'] = (FIXTURES / 'real/exos/x440g2-12p-10g4_33.7.1.6/switch.txt').read_text()
+        setup.handlers['192.0.2.10'] = lambda read, _: answers[read]
         request = {
             'target': 'edge', 'platform': platform, 'query': query, 'max_bytes': max_bytes,
         }
         if continuation is not None:
             request.update(offset=continuation['next_offset'], content_sha256=continuation['content_sha256'])
         reply = asyncio.run(setup.bridge.call(server.mcp, 'ssh_read', request))
-        assert setup.calls == ([('192.0.2.10', version), ('192.0.2.10', command)] if enabled else []), reply
+        expected = [('192.0.2.10', version)] + ([('192.0.2.10', 'show switch')] if model_read else [])
+        assert setup.calls == (expected + [('192.0.2.10', command)] if enabled else []), reply
         return reply
 
     yield invoke

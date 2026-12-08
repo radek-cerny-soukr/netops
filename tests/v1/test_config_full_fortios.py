@@ -46,9 +46,13 @@ class FortiOSFullConfiguration(TestCase):
                                  'set allowaccess ping https ssh', 'set status up',
                                  'set interface wan1', 'set remote-gw 198.51.100.4'):
                     self.assertIn(expected, visible)
-                self.assertNotIn('PRIVATE-', visible)
-                self.assertNotIn('123456', visible)
-                self.assertEqual((len(hidden), count), (0, 4))
+                # W6: only the secret fields of the policy are masked; an unlisted field is published.
+                self.assertNotIn('PRIVATE-PASSWORD', visible)
+                self.assertNotIn('PRIVATE-PSK', visible)
+                self.assertIn('set unknown PRIVATE-UNKNOWN', visible)
+                pin = f.policy_for(firmware).secret((('system interface',), 'pin'))
+                self.assertEqual('123456' in visible, not pin)
+                self.assertEqual((len(hidden), count), (0, 2 + pin))
 
     def test_reference_mixed_case_underscore_digits_and_plus_are_diagnostic_fields(self):
         raw = ('config alertemail setting\n set FIPS-CC-errors enable\nend\n'
@@ -60,10 +64,11 @@ class FortiOSFullConfiguration(TestCase):
         for expected in ('set FIPS-CC-errors enable', 'set block_ack-flood enable',
                          'set 204-response enable', 'config user tacacs+'):
             self.assertIn(expected, visible)
-        self.assertNotIn('PRIVATE-MIXEDCASE', visible)
+        # W6: an unlisted field is published unless its exact name is a secret name (never a part of a name).
+        self.assertIn('set adminPassword PRIVATE-MIXEDCASE', visible)
         self.assertEqual(len(hidden), 0)
-        minimal, _, _ = c.redact(raw, (), 'all')
-        self.assertNotIn('PRIVATE-MIXEDCASE', minimal.page(0, minimal.total)[0])
+        default, _, _ = c.redact(raw, (), 'all')
+        self.assertIn('set adminPassword PRIVATE-MIXEDCASE', default.page(0, default.total)[0])
 
     def test_wrapped_global_and_vdom_keep_values_in_the_same_exact_context(self):
         raw = ('config global\n config system global\n set hostname gateway\nend\nend\n'
@@ -226,12 +231,13 @@ class FortiOSFullConfiguration(TestCase):
                 self.assertEqual((len(hidden),count),(0,1))
             self.assertFalse(selected.opaque_sections)
 
-    def test_known_unsupported_payload_is_explicitly_unverified_not_secret(self):
+    def test_known_unsupported_payload_is_published_not_secret(self):
         for firmware in (FW,('FortiGate-VM64','8.0.2','0251')):
             raw='config system auto-script\n edit diagnose\n set start manual\n set script "fixture-unknown-operation argument"\nnext\nend\n'
             visible,hidden,count=render(raw,firmware)
             self.assertIn('edit diagnose',visible);self.assertIn('set start manual',visible)
-            self.assertIn('set script <UNVERIFIED:',visible);self.assertNotIn('<REDACTED:',visible)
+            self.assertIn('set script "fixture-unknown-operation argument"',visible);self.assertNotIn('<REDACTED:',visible)
+            self.assertNotIn('<UNVERIFIED:',visible)
 
     def test_exact_named_redistribute_and_http_09_fields_are_verified_on_7_6_8(self):
         routes = {'router bgp': (('redistribute', 'redistribute6'), ('connected', 'isis', 'ospf', 'rip', 'static'),
@@ -267,11 +273,13 @@ class FortiOSFullConfiguration(TestCase):
                      ' config redistribute "BGP"\n  set status enable\n end\n',
                      ' config redistribute "connected"\n  set route-map-evpn enable\n end\n'):
             with self.subTest(near=near):
+                # W6: a near-miss context is no secret: published as printed.
                 visible, hidden, count = render('config router bgp\n' + near + 'end\n')
-                self.assertIn('<UNVERIFIED:', visible)
+                self.assertNotIn('<UNVERIFIED:', visible)
+                self.assertEqual(count, 0)
         visible, hidden, count = render('config firewall profile-protocol-options\n edit default\n config http\n'
                                         ' set http-0 allow\n end\nnext\nend\n')
-        self.assertIn('<UNVERIFIED:', visible)
+        self.assertIn('set http-0 allow', visible)
 
     def test_named_rule_iotd_header_keeps_unicode_name_in_canonical_context(self):
         body = (' set behavior value-1\n set category value-2\n set id 3\n set popularity 4\n set protocol value-5\n'
@@ -420,8 +428,10 @@ class FortiOSFullConfiguration(TestCase):
                      ' set zz enable\n end\n end\n next\nend\n',
                      'config firewall profile-protocol-options\n edit default\n config http\n set http-0 allow\n end\nnext\nend\n'):
             with self.subTest(near=near):
+                # W6: a near-miss context is no secret: published as printed.
                 visible, hidden, count = render(near, firmware)
-                self.assertIn('<UNVERIFIED:', visible)
+                self.assertNotIn('<UNVERIFIED:', visible)
+                self.assertEqual(count, 0)
         for buffer in ('"<p>PRIVATE-REPLACEMSG</p>"', '"-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----"'):
             with self.subTest(buffer=buffer[:12]):
                 stream = c.StreamRedactor(('PRIVATE-REPLACEMSG',), 'all', policy=f.policy_for(firmware))

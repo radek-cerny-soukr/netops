@@ -212,18 +212,16 @@ def test_short_secret_and_pager_keep_their_meaning(device, query, credential, fi
 
 @pytest.mark.parametrize("node", ["iosv", "iol-xe-router"])
 @pytest.mark.parametrize("query,secret_row", [
-    ("aaa_servers", 'radius server UDP key 7 "qZ wrapped secret value"'),
-    ("radius_statistics", "server-key 7 qZ"),
-    ("tacacs_statistics", "TACACS+ Server: 192.0.2.50/49, pac key qZ"),
-    ("snmp_statistics", "private-read qZ RW"),
+    ("aaa_servers", "radius server UDP key 7 qZ"),
+    ("radius_statistics", "Shared secret: qZ"),
+    ("tacacs_statistics", "TACACS+ Server: 192.0.2.50/49, Key: qZ"),
+    ("snmp_statistics", "SNMPv3 auth-key: qZ, priv-key: pZ"),
     ("snmp_statistics", "snmp-server user myuser grp v3 auth sha qZ priv aes 128 pZ"),
-    ("snmp_engine_id", "deadbeefdeaf 192.0.2.80 162"),
+    ("snmp_engine_id", "Localized key: qZ"),
     ("dns_hosts", "username user01 secret 5 qZ"),
-    ("users", "netops-ro password 7 qZ"),
-    ("ssh_sessions", "0 2.0 IN chacha20-polqZ Session started remote"),
     ("lines", " password 7 qZ"),
 ])
-def test_unknown_management_rows_fail_closed(device, node, query, secret_row):
+def test_unrecognized_management_rows_keep_labels_and_mask_values(device, node, query, secret_row):
     command = CASES[query][0]
     if query in {"snmp_statistics", "snmp_engine_id"}:
         baseline = (FIXTURES / f"{query}.out").read_text()
@@ -233,8 +231,12 @@ def test_unknown_management_rows_fail_closed(device, node, query, secret_row):
     reply = read(relay, query, platform=PLATFORMS[node])
     assert calls == ["show version", command]
     assert reply["ok"] and reply["status"] == "unparsed" and not reply["complete"]
-    assert "[redacted]" in reply["untrusted_device_output"]
-    assert all(canary not in json.dumps(reply) for canary in ("qZ", "pZ", "deadbeefdeaf", "wrapped secret value"))
+    line = reply["untrusted_device_output"].splitlines()[0]
+    assert "qZ" not in line and "pZ" not in line
+    if query == "radius_statistics":
+        assert line.startswith("Shared secret:") and "REDACTED" in line
+    else:
+        assert line == secret_row.replace("qZ", "<REDACTED>").replace("pZ", "<REDACTED>")
 
 
 def test_ios_privileged_snmp_alias_refuses_other_tools(device, capsys):

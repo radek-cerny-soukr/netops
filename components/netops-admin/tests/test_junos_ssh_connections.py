@@ -197,9 +197,12 @@ def test_connections_per_operation(tmp_path, monkeypatch, platform):
     counts = series(runtime, name, item, transport.count)
     assert transport.device.snapshot() == before
     print(platform, "SSH (new transports, command/shell channels, key probes)", counts)
-    write_connections = 8 if platform == "ios" else 4
+    if platform == "ios":
+        # IOS and IOS XE close the transport after the first exec channel: every read has its own connection
+        assert all(channels == new and probes == 0 for new, channels, probes in counts.values())
+        return
     assert {operation: new for operation, (new, _, _) in counts.items()} == {
-        "preview": 2, "apply": write_connections, "undo_preview": 2, "undo": write_connections,
+        "preview": 2, "apply": 4, "undo_preview": 2, "undo": 4,
     }
     assert all(channels > new and probes == 0 for new, channels, probes in counts.values())
 
@@ -213,8 +216,8 @@ def test_fortios_connections_per_operation(tmp_path, runtime_for):
     assert set(counts.values()) == {2}
 
 
-def test_ios_can_read_when_the_server_refuses_an_extra_channel(tmp_path, monkeypatch):
-    runtime, name, item, transport = wire(tmp_path, monkeypatch, "ios")
+def test_eos_can_read_when_the_server_refuses_an_extra_channel(tmp_path, monkeypatch):
+    runtime, name, item, transport = wire(tmp_path, monkeypatch, "eos")
     transport.refuse_channel = True
     result = execute.preview(runtime, name, item)
     assert result["result"] == "ready", result
@@ -240,19 +243,19 @@ def test_junos_can_replace_three_lost_masters_without_replaying_commands(tmp_pat
 
 
 def test_fresh_readback_discards_live_connections_and_reopen_state(tmp_path, monkeypatch):
-    runtime, name, _, transport = wire(tmp_path, monkeypatch, "ios")
+    runtime, name, _, transport = wire(tmp_path, monkeypatch, "eos")
     target = runtime.access_factory(runtime.config.devices[name])
     with target.operation():
-        readers = (target.query, target.check_query)
-        for read in readers:
-            assert read("show privilege")
+        reads = ((target.query, "show privilege"), (target.check_query, "show vlan id 1"))
+        for read, command in reads:
+            assert read(command)
         previous = set(transport.sockets)
         assert len(target._ssh_reopen) == 2 and all(path.is_socket() for path in previous)
         target.fresh_ssh_readback()
         assert not target._ssh_connections and not target._ssh_reopen
         assert not any(path.exists() for path in previous)
-        for read in readers:
-            assert read("show privilege")
+        for read, command in reads:
+            assert read(command)
         assert len(transport.sockets) == 2 and previous.isdisjoint(transport.sockets)
     assert transport.count() == (4, 4, 0)
 
@@ -277,7 +280,8 @@ def test_query_after_initial_banner_timeout_can_open_a_master(tmp_path, monkeypa
         transport.failure = b""
         assert target.query("show version")
         assert target.query("show version")
-    assert transport.count() == (2, 3, 0)
+    # IOS opens a connection for every read, the others a new master after the failed one
+    assert transport.count() == ((3, 3, 0) if platform == "ios" else (2, 3, 0))
 
 
 def test_interactive_apply_reports_master_lost_before_spawn(tmp_path, monkeypatch):
@@ -319,7 +323,12 @@ def test_both_accounts_open_fresh_after_the_command(tmp_path, monkeypatch, case)
     result = execute.apply(runtime, name, request, expected_plan_sha256=preview["plan_sha256"])
     assert result["result"] == ("refresh-sent" if case == "bgp-refresh" else "confirmed"), result.get("reason")
     marker, = transport.writes
-    assert sorted(transport.events[marker:]) == sorted(credential.login for credential in transport.credentials.values())
+    logins = [credential.login for credential in transport.credentials.values()]
+    if case in ("ios-save", "bgp-refresh"):
+        # every IOS read after the command has its own connection (the device closes it after the channel)
+        assert set(transport.events[marker:]) == set(logins)
+    else:
+        assert sorted(transport.events[marker:]) == sorted(logins)
     assert transport.device.snapshot() == before
     if case == "ios-save":
         assert fake.check_privilege == 1 and "show privilege" in fake.check_queries

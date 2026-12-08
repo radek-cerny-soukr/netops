@@ -1,0 +1,5 @@
+show full-configuration switch-controller snmp-user
+config switch-controller snmp-user
+end
+
+FortiGate-60F $ 

@@ -1,0 +1,34 @@
+diagnose switch-controller switch-info 
+poe                     PoE-related information.
+lldp                    LLDP-related information.
+fan                     List fan status.
+status                  System status.
+mclag                   Dumps MCLAG related information from FortiSwitch.
+trunk                   Trunk information.
+port-stats              Managed FortiSwitch port statistics.
+port-properties         Managed FortiSwitch port properties.
+acl-counters            Managed FortiSwitch port ACL counters.
+pdu-counters-list       Managed FortiSwitch pdu-counters.
+flapguard               Managed FortiSwitch flap guard.
+qos-stats               Managed FortiSwitch QoS statistics.
+modules                 Dumps modules related information from FortiSwitch.
+stp                     Managed FortiSwitch STP instance status.
+bpdu-guard-status       Managed FortiSwitch STP BPDU guard status.
+mac-table               Managed FortiSwitch MAC address list.
+igmp-snooping           IGMP snooping information.
+loop-guard              Managed FortiSwitch loop-guard status.
+dhcp-snooping           Managed FortiSwitch DHCP snooping interface list.
+arp-inspection          Managed FortiSwitch ARP inspection interface list.
+option82-mapping        Managed FortiSwitch DHCP option 82 mapping.
+802.1X                  Managed FortiSwitch port 802.1X status.
+802.1X-dacl             Managed FortiSwitch port 802.1X dynamic ACL status.
+mac-limit-violations    Managed FortiSwitch violated MACs.
+flow-tracking           Managed FortiSwitch flow information.
+mirror                  Managed FortiSwitch mirror information.
+ip-source-guard         Managed FortiSwitch source guard information in hardware.
+rpvst                   Managed FortiSwitch STP port information are inter-operating with rapid PVST network.
+ 
+FortiGate-60F # diagnose switch-controller switch-info 
+<<ERASED>>
+[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K
+FortiGate-60F # 

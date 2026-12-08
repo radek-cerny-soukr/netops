@@ -1,0 +1,6 @@
+diagnose switch-controller switch-info poe summary S000SSSS00000 002
+Vdom: root
+switch:S000SSSS00000002 is not PoE capable
+Command fail. Return code -7622
+
+FortiGate-60F # 

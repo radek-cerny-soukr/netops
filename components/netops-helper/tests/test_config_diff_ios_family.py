@@ -17,6 +17,7 @@ import asyncio
 from contextlib import nullcontext
 from dataclasses import replace
 import json
+import re
 from types import SimpleNamespace
 from unittest import mock
 
@@ -26,7 +27,7 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, config_cisco_ios, config_exos, configuration, engine, server
+from netops_helper import audit as helper_audit, config_cisco_ios, config_exos, configuration, engine, sanitize, server
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import EgressPolicy, TargetAuth
 from netops_helper.config_indented import EOS_MARKER, NXOS_MARKER
@@ -54,7 +55,7 @@ SPECS = {
     'extreme_exos': dict(
         enrolled='exos', queries=['version', 'switch'], command='show configuration',
         identity={'show version': exos_fixture.VERSION, 'show switch': exos_fixture.SWITCH},
-        config=exos_fixture.CONFIG, b_secret=exos_fixture.B_SECRET, marker=config_exos.MARKER,
+        config=exos_fixture.CONFIG, b_secret=exos_fixture.B_SECRET, marker=config_exos.MASK,
         visible=('disable ports 12', 'disable ports 11'),
         hidden=('create account admin reader "SECRET-PASSWORD-SENTINEL"',
                 'create account admin reader "SECRET-PASSWORD-SENTINEL-CHANGED"'),
@@ -374,13 +375,27 @@ def test_change_only_in_a_hidden_line_is_not_visible(env):
 
 # verification (live finding of scenario 191 on X440 EXOS 33.7.1.6): a hidden line added on the same target
 # changes the content counts of the capture (unverified_count/credential_redactions); the pair stays
-# comparable and the diff shows only the redacted marker line, never its content.  EXOS uses the exact
-# change of ref/scenare-191.md, IOS/XE a username secret; NX-OS/EOS a second copy of their hidden line.
+# comparable.  EXOS shows only the redacted marker line; the IOS family (redaction version 2) shows the added
+# line with only its secret value masked.  EXOS uses the exact change of ref/scenare-191.md, IOS/XE a username
+# secret; NX-OS/EOS a second copy of their secret-bearing line.
 ADDED_HIDDEN = {
-    'extreme_exos': ('disable ports 12', 'configure ports 10 display-string netops-191'),
+    # EXOS since redaction version 2: only a secret value is masked, so the added line carries one.
+    'extreme_exos': ('disable ports 12', 'configure snmp add community readonly SECRET-SNMP-SENTINEL-191'),
     'cisco_ios': ('hostname lab-r1', 'username netops-194 privilege 15 secret 9 $9$SECRET-PASSWORD-SENTINEL'),
     'cisco_xe': ('hostname lab-r1', 'username netops-194 privilege 15 secret 9 $9$SECRET-PASSWORD-SENTINEL'),
 }
+
+
+# The diff line of the added hidden line (redaction version 2): the line with only its secret value masked.
+# EXOS: the consumer's line after the response chain (owned by another work package).
+ADDED_SHOWN = {'extreme_exos': 'configure snmp add community readonly ' + config_exos.MASK}
+
+
+def _shown(env, line):
+    """The added line as the capture shows it."""
+    if env['platform'] in ADDED_SHOWN:
+        return sanitize.redact_response(ADDED_SHOWN[env['platform']] + '\n', ()).rstrip('\n')
+    return re.sub(r'(?:(?<=\s)|^)\S*SECRET-[A-Z0-9]+-SENTINEL\S*', env['spec']['marker'], line)
 
 
 def _masked(capture):
@@ -402,16 +417,16 @@ def test_added_hidden_line_is_a_marker_diff_not_incomparable(env):
     assert _masked(more) == _masked(base) + 1                 # content counts differ, identity does not
     assert more['redaction_profile'] == base['redaction_profile'] and more['firmware'] == base['firmware']
     ssh = list(env['wire'].calls)
-    marker = spec['marker']
     for left, right, sign in ((base, more, '+'), (more, base, '-')):
         diff = _ok(_diff(env, left, right))
         assert diff['identical'] is False and diff['hidden_lines_compared'] is False
-        assert diff['untrusted_device_output'] == '--- base\n+++ other\n' + sign + marker + '\n', diff
+        assert diff['untrusted_device_output'] == '--- base\n+++ other\n' + sign + _shown(env, line) + '\n', diff
         assert diff['secrets_changed'] == [] and diff['secrets_changed_count'] == 0
         # Each capture keeps its own content counts in the reply.
         assert diff['base_capture']['unverified_count'] == left['unverified_count']
         assert diff['other_capture']['unverified_count'] == right['unverified_count']
-        _assert_clean(diff, spec['b_secret'], 'CHANGED', line, 'netops-19', 'display-string')
+        hidden = ('netops-19', 'display-string') if env['platform'] == 'extreme_exos' else ()
+        _assert_clean(diff, spec['b_secret'], 'CHANGED', line, *hidden)
     assert env['wire'].calls == ssh
 
 
@@ -602,10 +617,13 @@ def test_fortios_diff_keeps_its_keys_and_plain_refusal(env):
     for name in ('fortios', 'fortinet'):
         configuration._DIFFS.clear()
         diff = engine.config_diff(auth, name, first['snapshot_id'], second['snapshot_id'])
+        # The default read is the full profile (minimal is its alias): per-capture metadata and the version.
         assert list(diff) == ['ok', 'target', 'platform', 'base_snapshot', 'other_snapshot', 'identical',
                               'secrets_changed', 'secret_offset', 'next_secret_offset', 'secrets_changed_count',
+                              'base_capture', 'other_capture', 'redaction_version',
                               'untrusted_device_output', 'content_sha256', 'total_bytes', 'returned_bytes',
                               'offset', 'next_offset']
+        assert diff['redaction_version'] == 2
         assert diff['platform'] == 'fortios' and diff['identical'] is False
         assert '-    set status up\n' in diff['untrusted_device_output']
         assert '+    set status down\n' in diff['untrusted_device_output']

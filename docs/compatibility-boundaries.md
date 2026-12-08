@@ -26,6 +26,8 @@ NetOps 1.0.13 applies nine compatibility boundaries.
 
 <a id="firmware-support-status"></a>Starting in NetOps 1.0.17, a live result reports `firmware_untested` in `warnings[].code` when the observed firmware is outside the [verified list](verified-support.md). It reports `firmware_version_unknown` when a read of firmware identity yields no usable version. The identity can come from an identity command, a configuration header or a REST response that carries version fields. Each result includes at most one firmware warning per target. Admin preview and remote doctor include these warnings when applicable. Cached reads, offline audits and local doctor have no firmware warnings, and NetOps does not open a new connection to read firmware. Linux hosts have no firmware version and carry no firmware warning. Admin reports their OS release in `firmware_support` and in the top-level `firmware` field of enrollment and remote doctor.
 
+The warning names the `model` when the identity read gives one. ExtremeXOS `show version` names no model; from 1.0.18 the ExtremeXOS warning takes it from `System Type` of `show switch` when the same result read that command (every Admin operation, Helper `version`, `switch` and `config_read`, Auditor collection). Other Helper catalogue reads of ExtremeXOS read only `show version` and keep `model: null`. The `firmware_support` of an ExtremeXOS Admin preview and of the MCP reply of its confirmed apply or undo names the same model; the plan and its `plan_sha256` do not contain it. A refused ExtremeXOS preview (for example `clear_no_entry`, `exos_link_scope` or `port_protected`) has `firmware_support` too when it read the model before the refusal: the support of the requested table (of the clear operation for a clear) with that model. A refusal before the switch was read has no `firmware_support`.
+
 9. **Untested versions.** Helper and Admin operations that report `firmware_support` can continue on an identified device with status `untested`. From NetOps 1.0.14 Admin also runs profiles and functions without a live verification and reports profile qualification via `firmware_support`; the verified scope is documented in [verified support](verified-support.md#verified-scope-and-responsibility-in-netops-1014) and using Admin outside it is the responsibility of the user. Permissions, safety checks and technical refusals still apply. If the required identity cannot be read, the operation can still be refused. The FortiADC Auditor evaluates a FortiADC model, version or build outside the tested identity like the tested one, and no finding reports the identity (NetOps 1.0.14 removed the informational rule `fortiadc.scope.untested-version` of 1.0.12 and 1.0.13); missing identity metadata or another product is reported by `fortiadc.scope.unsupported-version` and prevents evaluation of the other rules. See [verified support](verified-support.md#live-verification-of-netops-1012). Firmware warnings are advisory and appear in the tool result outside Admin plans and their approval hashes.
 
 ## Approved limitations of 1.0.5
@@ -120,9 +122,11 @@ hashes. Both unsaved entries remained listed after timer expiry and reboot.
 Admin compensates account failures by removing the scoped entry and verifying
 its absence. Paired vIST and SMLT qualification covers the virtual control
 plane and uses a memberless MLT for SMLT.
-Physical 9.3.3.0, SMLT forwarding and failover with member ports and a
-dual-homed client, and automatic rollback of configuration changes after
-timer expiry remain unverified. In one measured timer expiry the switch stayed
+On a physical 5320-48T-8XE and a physical 4220-12P-4X with 9.3.3.0 the
+guarded change, save, undo and timer cancellation of one isolated VLAN ran live. Other physical models,
+SMLT forwarding and failover with member ports and a dual-homed client, and
+automatic rollback of configuration changes after timer expiry remain
+unverified. In one measured timer expiry the switch stayed
 unreachable over SSH until a separate cold start. Auxiliary files have separate
 recovery procedures.
 [Fabric Engine qualification](verified-support.md#fabric-engine)

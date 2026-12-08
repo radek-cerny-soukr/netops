@@ -9,6 +9,12 @@ CONFIG_HEADER = re.compile(
     r"-[0-9]+:opmode=[0-9]+:vdom=(?P<vdom>[0-9]+)"
 )
 
+# `diagnose switch-controller switch-info port-stats`: one header per port. FortiSwitchOS 8.0.2 adds the hardware
+# port number, `Port(port1, hwport 1)`; earlier releases print `Port(port1)`. Groups: port, HW admin, SW admin, link.
+SWITCH_PORT_HEADER = re.compile(
+    r"Port\(([^,()\s]+)(?:, hwport [0-9]{1,4})?\) is HW Admin (up|down), SW Admin (up|down), line protocol is (up|down)"
+)
+
 MAX_DEPTH = 64
 VDOM_SECTION = "vdom"
 

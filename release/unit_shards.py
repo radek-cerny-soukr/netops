@@ -24,7 +24,9 @@ the shard has finished, one at a time, with no other test container running.
                          (run alone, one after another, after the parallel
                          part; may be empty)
   --check [--shards N]   prove the shards are disjoint, non-empty and together
-                         contain every test module (default: three shards);
+                         contain every test module (default: five shards,
+                         UNIT_SHARDS of ci.yml and of the arm64 unit job of
+                         candidate.yml);
                          estimates include the redaction corpus. With
                          GITHUB_EVENT_NAME=workflow_dispatch, run the whole
                          corpus as one module; otherwise, use partitions when
@@ -51,8 +53,9 @@ TESTS = ROOT / "tests" / "v1"
 
 # Seconds per module, measured one module per container with four modules in
 # parallel on four pinned cores. The longest changed modules were remeasured
-# with the branch workflow. The full corpus weight estimates three partitions
-# at their mean measured duration.
+# with the branch workflow. The full corpus weight is the sum of its three
+# partitions at their mean measured duration (automatic runs split it into
+# UNIT_SHARDS partitions, one per shard).
 # Only the ratios matter.  A module without a weight gets DEFAULT_WEIGHT;
 # --check refuses weights of modules that no longer exist.
 WEIGHTS = {
@@ -197,9 +200,11 @@ REDACTION_FLOOR = "test_redaction_1_0_6_floor"
 SERIAL_MODULES = (
     "test_admin_text_limits",
 )
-# Test processes per shard: a GitHub ubuntu-24.04 runner has 4 vCPUs and the job runs xargs -P "$(nproc)".
+# Test processes per shard: the GitHub ubuntu-24.04 and ubuntu-24.04-arm runners have 4 vCPUs and the
+# unit jobs run xargs -P "$(nproc)".
 PARALLEL = 4
-DEFAULT_SHARDS = 3
+# UNIT_SHARDS of ci.yml (amd64) and of the unit-arm64 job of candidate.yml (tests check all three).
+DEFAULT_SHARDS = 5
 
 
 class ShardError(Exception):

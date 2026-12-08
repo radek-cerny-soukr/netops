@@ -816,9 +816,21 @@ def test_the_check_account_read_of_the_object_decides(tmp_path, node):
     result = execute.preview(rt, "lab-ios", acl_req("update", V4, "10 permit ip any any"))
     assert result["result"] == "rejected", result
     device.check_override = None
-    device.check_unreadable = True
+    listing = device.check_query
+
+    def unreadable_listing(command):
+        if command.startswith("show ip access-lists"):
+            raise AccessError("check account unavailable")
+        return listing(command)
+
+    device.check_query = unreadable_listing
     result = execute.preview(rt, "lab-ios", acl_req("update", V4, "10 permit ip any any"))
     assert result["result"] == "rejected" and result["reason_codes"] == ["ios_acl_readback_unreadable"], result
+    # 1.0.18: an unavailable check account fails already at its privilege (fail closed, the reason code of doctor)
+    del device.check_query
+    device.check_unreadable = True
+    result = execute.preview(rt, "lab-ios", acl_req("update", V4, "10 permit ip any any"))
+    assert result["result"] == "rejected" and result["reason_codes"] == [exec_ios.CHECK_ACCOUNT_PRIVILEGE], result
 
 
 @pytest.mark.parametrize("node", NODES)

@@ -22,3 +22,6 @@ Device: lab R610 on Ruckus Unleashed 200.15.6.212.27 (single master AP).
 
 The management address of the lab AP was removed from this note. `show sysinfo` prints Ruckus Unleashed 200.15.6.212.27 as
 `200.15.6.212 build 27`; that string is the vendor version of the measured profiles, not an address (the source gate allows it like the EXOS versions).
+- `plan_1017_golden.json`: the real 1.0.17 preview plan and its `plan_sha256`, produced by Admin at `3d066f61` (the last
+  1.0.17 commit in this repository; the release commit `54fb2d10` is not in its history) with the unit-test
+  `FakeRuckus` and `request()` of `test_ruckus_wireless_wlans.py`. Synthetic; it holds no secret value.

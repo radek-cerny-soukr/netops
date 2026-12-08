@@ -1,0 +1,13 @@
+show full-configuration switch-controller storm-cont rol-policy
+config switch-controller storm-control-policy
+    edit "default"
+        set description "desc-redacted"
+        set storm-control-mode global
+    next
+    edit "auto-config"
+        set description "desc-redacted"
+        set storm-control-mode disabled
+    next
+end
+
+SSS00SSS00000001(Primary) $ 

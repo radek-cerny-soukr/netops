@@ -8,7 +8,7 @@ import re
 
 from netops_core import fortios as core_fortios, schema
 from netops_admin import __version__, exec_fortios, fortios, fortios_redact, schema_plan, schema_policy, prediction
-from netops_admin.errors import Rejected, StateUnreadable
+from netops_admin.errors import Rejected, StateUnreadable, redaction_changed
 from netops_auditor import schema_checks, scoped_fortios, checks_fortios
 from netops_auditor.engine import EVALUATED
 from netops_auditor.state import evaluation_complete
@@ -102,10 +102,12 @@ def read_plan(plan):
         raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
     if not isinstance(plan,dict) or (set(plan)!=fields and not marked) or plan.get("format")!=FORMAT:
         raise Rejected(["schema live transaction plan fields are invalid"])
+    if marked and plan["snapshot_input"] == "redacted-v1":
+        raise redaction_changed()
     if marked and (plan["snapshot_input"]!=fortios_redact.SNAPSHOT_INPUT or not (plan["secret_digest"] is None or (isinstance(plan["secret_digest"],str) and re.fullmatch("[0-9a-f]{64}",plan["secret_digest"])))):
         raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
     if not marked and _version(plan.get("admin_version"))>=(1,0,14):
-        raise StateUnreadable(["a schema plan of this Admin version must name its snapshot input form"])
+        raise redaction_changed()
     if plan["platform"]!="fortios" or plan["table"]!="schema" or plan["op"]!="update":
         raise Rejected(["schema live transaction plan identity is invalid"])
     if any(not isinstance(plan[x],str) for x in ("admin_version","firmware","key","device","request_id","request_sha256","snapshot_sha256","rollback_evidence","plan_sha256")):
@@ -119,6 +121,8 @@ def read_plan(plan):
     inner=plan["schema_plan"]
     if not _valid_inner(inner) or not isinstance(inner.get("operations"),list) or not 1<=len(inner["operations"])<=32:
         raise Rejected(["schema live transaction inner plan is invalid"])
+    if marked and inner.get("snapshot_input") != fortios_redact.SNAPSHOT_INPUT:
+        raise redaction_changed()
     if type(plan["budget_changes"]) is not int or plan["budget_changes"]!=len(inner["operations"]):
         raise Rejected(["schema live transaction budget count is invalid"])
     if not isinstance(plan["guard_tables_before"],list) or set(plan["guard_tables_before"])-set(GUARD_TABLES.values()):
@@ -208,7 +212,7 @@ def bind_generated(plan,values):
 def verify(plan,raw,expect,offline=False):
     read_plan(plan)
     if legacy(plan):
-        raise Rejected(["this schema plan was written before 1.0.14 and hashes the unredacted configuration; it cannot be compared with a redacted read"],reason_codes=[fortios_redact.LEGACY_OFFLINE])
+        raise redaction_changed()
     if expect not in ("before","after") or not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
         raise Rejected(["schema transaction verification input is invalid"])
     try:raw=fortios_redact.public_bytes(raw);text=raw.decode("utf-8")

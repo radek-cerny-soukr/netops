@@ -17,6 +17,9 @@ PLATFORMS = (
     "ruckus_zoneflex",
     "fortiadc",
 )
+# Platforms that only the Auditor reads, through another inventory device: a FortiLink-managed
+# FortiSwitch is audited over SSH on its FortiGate controller and has no address of its own.
+AUDITOR_PLATFORMS = ("fortiswitch",)
 ALIASES = {
     "fortinet": "fortios",
     "extreme_exos": "exos",
@@ -46,7 +49,7 @@ class VersionRecordError(Exception):
 def normalize(value) -> str:
     if isinstance(value, str):
         name = value.strip().lower()
-        if name in PLATFORMS:
+        if name in PLATFORMS or name in AUDITOR_PLATFORMS:
             return name
         if name in ALIASES:
             return ALIASES[name]

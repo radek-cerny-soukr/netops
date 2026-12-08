@@ -1,12 +1,14 @@
 """Helper reads through the real Core terminal with substituted OpenSSH."""
 
 from dataclasses import replace
+from hashlib import sha256
 import json
 from pathlib import Path
+import re
 
 import pytest
 
-from conftest import HOST_KEY_BLOB, LOGIN, PASSWORD, PORT, _target, _write_client
+from conftest import HOST_KEY_BLOB, LOGIN, PASSWORD, PORT, _relay_tool_result, _target, _write_client
 from netops_core.firmware_warnings import firmware_result
 from netops_helper import engine, read_policy
 
@@ -14,6 +16,11 @@ TESTS = Path(__file__).parent
 CORE_FRAME = TESTS.parents[1] / "netops-core/tests/fixtures/ruckus-zoneflex/pty.json"
 Z1 = json.loads(CORE_FRAME.read_text())
 Z2 = json.loads((TESTS / "fixtures/ruckus-zoneflex/pty.json").read_text())
+AUDITOR_BASELINE = TESTS.parents[1] / "netops-auditor/tests/fixtures/ruckus-zoneflex/baseline.json"
+SECURITY_FRAMES = {
+    command: frame for command, frame in json.loads(AUDITOR_BASELINE.read_text()).items()
+    if command.startswith(("get encryption ", "get pmf ")) or command == "get snmpv3"
+}
 COMMANDS = Z1["commands"]
 ACTIVE = ("wlan0", "wlan102", "wlan8", "wlan103")
 AP_WLANS = (*[f"wlan{i}" for i in range(8)], "wlan102",
@@ -22,11 +29,12 @@ RECIPES = {
     "system_info": ["get uptime", "get device-name"],
     "ethernet_info": ["get eth", "get interface"],
     "management_ip": ["get ipaddr wan", "get ipaddr mgmt"],
-    "wlans": ["get wlanlist", "get interface", *(f"get ssid {wlan}" for wlan in AP_WLANS)],
+    "wlans": ["get wlanlist", "get interface",
+              *(f"get {field} {wlan}" for wlan in AP_WLANS for field in ("ssid", "encryption", "pmf"))],
     "clients": ["get wlanlist", *(f"get station {wlan} list all" for wlan in ACTIVE)],
     "radios": ["get countrycode", "get channel wifi0", "get txpower wifi0", "get channel wifi1", "get txpower wifi1"],
     "syslog": ["get syslog info"],
-    "snmp": ["get snmp"],
+    "snmp": ["get snmp", "get snmpv3"],
 }
 
 FAKE_AP = r"""
@@ -78,7 +86,7 @@ def _ap(wire, query, *, replacements=None, stop=None, diagnostic=None, refuse=Fa
     recipe = ["get version", *RECIPES[query]]
     if stop is not None:
         recipe = recipe[:recipe.index(stop) + 1]
-    frames = {**COMMANDS, **Z2, **updates}
+    frames = {**COMMANDS, **Z2, **SECURITY_FRAMES, **updates}
     data = {"LOGIN_PROMPT": Z1["login"], "PASSWORD_PROMPT": Z1["password"].replace("super", LOGIN),
             "BANNER": Z1["banner"], "GOODBYE": Z1["logout"], "LOGIN": LOGIN, "PASSWORD": PASSWORD,
             "TRANSCRIPT": str(wire["transcript"]), "STEPS": [(command, frames[command]) for command in recipe],
@@ -95,11 +103,36 @@ def _read(auth, query, *, parameters=None, offset=0, size=48_000, digest=None):
 
 def test_shared_transcripts_match_the_helper_capture():
     supplement = {command for recipe in RECIPES.values() for command in recipe}
+    supplement.difference_update(SECURITY_FRAMES)
     shared = supplement & COMMANDS.keys() & Z2.keys()
     assert shared
     assert (supplement & Z2.keys()) <= COMMANDS.keys()
     for command in shared:
         assert COMMANDS[command] == Z2[command], command
+
+
+def test_zoneflex_continuation_keeps_cached_metadata(monkeypatch):
+    text = "status detail\n" * 100
+    envelope = {"status": "ok", "coverage": {"complete": True}}
+    labels = {"firmware_warning": "fixture warning"}
+    calls = []
+
+    def capture(auth, query, command):
+        calls.append(query)
+        return text, envelope, labels
+
+    monkeypatch.setattr(engine, "_zoneflex_capture", capture)
+    monkeypatch.setattr(engine, "_SSH_PAGE_CACHE", {})
+    monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
+    auth = _target("ruckus_zoneflex", "syslog")
+    first = _read(auth, "syslog", size=1000)
+    assert first["ok"] and first["next_offset"] is not None
+    rest = _read(auth, "syslog", size=1000, offset=first["next_offset"], digest=first["content_sha256"])
+    assert rest["ok"] and rest["complete"] and rest["pagination_source"] == "cached"
+    assert first["untrusted_device_output"] + rest["untrusted_device_output"] == text
+    assert rest["normalized"] == first["normalized"] == envelope
+    assert rest["firmware_warning"] == first["firmware_warning"] == labels["firmware_warning"]
+    assert calls == ["syslog"]
 
 
 @pytest.mark.parametrize(("diagnostic", "refuse", "code"), [
@@ -170,6 +203,7 @@ def test_firmware_warning_uses_existing_version_read(wire, build):
 @pytest.mark.parametrize("query", RECIPES)
 def test_normalized_query_from_captured_pty(wire, query):
     auth = _ap(wire, query)
+    auth = replace(auth, egress=replace(auth.egress, tcp_ports=()))
     result = _read(auth, query)
     normalized = result["normalized"]
     assert result["ok"] and result["complete"], normalized
@@ -194,7 +228,18 @@ def test_normalized_query_from_captured_pty(wire, query):
         assert normalized["sources"][-1]["status"] == "not_applicable"
     elif query == "wlans":
         assert len(rows) == 20
-        assert all(row["authentication"] is None and row["encryption"] is None for row in rows)
+        assert all(row["authentication"] is None and row["encryption"] is None
+                   for row in rows if row["type"] != "AP")
+        for row in (item for item in rows if item["type"] == "AP"):
+            assert (row["authentication"], row["pmf"], row["pmf_mode"]) == ("Open", "disabled", "0")
+            if row["id"] in {"wlan102", "wlan103"}:
+                assert (row["security"], row["wpa_version"], row["encryption"], row["cipher"]) == (
+                    "WPA", "WPA2", "WPA2", "AES-CCMP",
+                )
+            else:
+                assert (row["security"], row["wpa_version"], row["encryption"], row["cipher"]) == (
+                    "Open (plain-text)", None, "disabled", None,
+                )
         assert [(row["id"], row["ssid"], row["vlan_id"]) for row in rows if row["service_enabled"]] == [
             ("wlan0", "ssid01", 1), ("wlan102", "ssid09", None),
             ("wlan8", "ssid10", 1), ("wlan103", "ssid09", None),
@@ -211,7 +256,10 @@ def test_normalized_query_from_captured_pty(wire, query):
                          "zoneflex": {"network_log_level": 3, "local_log_level": 7, "daemon_running": True}}]
     elif query == "snmp":
         assert rows == [{"version": "v2c", "enabled": False, "trap_enabled": True, "host": None,
-                         "notification_type": None, "zoneflex": {"configured_versions": "v2c and v3"}}]
+                         "notification_type": None, "zoneflex": {"configured_versions": "v2c and v3"}},
+                        {"version": "v3", "enabled": False, "trap_enabled": False, "host": None,
+                         "notification_type": None, "users": [],
+                         "zoneflex": {"configured_versions": "v2c and v3"}}]
 
 
 def _frame(command, output, status="OK\n"):
@@ -281,19 +329,141 @@ def test_unsealed_station_output_never_yields_empty_success(wire):
     assert "wlan8" not in wire["transcript"].read_text()
 
 
-def test_snmp_private_fields_are_projected_before_paging_and_evidence(wire):
+def test_snmp_masks_communities_and_returns_contact_and_location(wire):
+    from netops_helper.zoneflex_reads import project_snmp
+
     command = "get snmp"
-    private = {"SNMPv2 ro community": "xz", "SNMPv2 rw community": "qj" * 550,
-               "SNMPv2 sys contact": "mz", "SNMPv2 sys location": "vj"}
+    communities = {"SNMPv2 ro community": "xz", "SNMPv2 rw community": "qj" * 550}
+    fields = {**communities, "SNMPv2 sys contact": "Network Operations",
+              "SNMPv2 sys location": "Office 2"}
     lines = []
     for line in COMMANDS[command].split("\n"):
         label = line.partition(":")[0].strip()
-        lines.append(f"{label}: {private[label]}" if label in private else line)
-    auth = _ap(wire, "snmp", replacements={command: "\n".join(lines)})
-    result = _read(auth, "snmp", size=1000)
+        lines.append(f"{label}: {fields[label]}" if label in fields else line)
+    capture = "\n".join(lines)
+    projected, _ = project_snmp(capture)
+    assert all(projected[label.lower()] == "<REDACTED>" for label in communities)
+    auth = _ap(wire, "snmp", replacements={command: capture})
+    result = _read(auth, "snmp", size=2000)
     assert result["ok"] and result["complete"] and result["next_offset"] is None
-    assert all(secret[:2] not in repr(result) for secret in private.values())
-    assert wire["transcript"].read_text().splitlines() == ["get version", "get snmp", "exit"]
+    assert all(secret[:2] not in repr(result) for secret in communities.values())
+    text = result["untrusted_device_output"]
+    assert "snmpv2 sys contact: Network Operations" in text
+    assert "snmpv2 sys location: Office 2" in text
+    assert text.count("<REDACTED>") == len(communities)
+    for label in communities:
+        # The label form of the projection reaches the response unchanged.
+        assert re.search(rf"(?m)^{label.lower()}: <REDACTED>$", text), label
+    assert result["redaction_version"] == 2
+    assert wire["transcript"].read_text().splitlines() == ["get version", *RECIPES["snmp"], "exit"]
+
+
+@pytest.mark.parametrize("spelling", ["ruckus_zoneflex", " Ruckus_ZoneFlex "])
+def test_snmp_from_the_engine_crosses_the_proxy_unchanged(wire, spelling):
+    """End to end: a real ZoneFlex `snmp` read goes through `Proxy.response` with its labels intact."""
+    command = "get snmp"
+    communities = {"SNMPv2 ro community": "synthetic-e2e-ro", "SNMPv2 rw community": "synthetic-e2e-rw"}
+    fields = {**communities, "SNMPv2 sys contact": "Network Operations", "SNMPv2 sys location": "Office 2"}
+    lines = []
+    for line in COMMANDS[command].split("\n"):
+        label = line.partition(":")[0].strip()
+        lines.append(f"{label}: {fields[label]}" if label in fields else line)
+    auth = _ap(wire, "snmp", replacements={command: "\n".join(lines)})
+    result = engine.ssh_read(auth, spelling, "snmp", None, 0, 48_000, None)
+    assert result["ok"] and result["complete"] and result["next_offset"] is None
+    assert result["platform"] == "ruckus_zoneflex" and result["query"] == "snmp"
+    assert result["redaction_version"] == 2
+    text = result["untrusted_device_output"]
+    assert "snmpv2 sys contact: Network Operations" in text and "snmpv2 sys location: Office 2" in text
+    for label in communities:
+        assert re.search(rf"(?m)^{label.lower()}: <REDACTED>$", text), label
+    for form in _relay_tool_result("ssh_read", result, known=tuple(communities.values())):
+        assert form["platform"] == "ruckus_zoneflex"
+        assert form["untrusted_device_output"] == text
+    aliased = {**result, "platform": spelling.strip().upper()}
+    for form in _relay_tool_result("ssh_read", aliased):
+        assert form["platform"] == aliased["platform"]
+        assert form["redaction_version"] == 2 and form["untrusted_device_output"] == text
+
+
+def _snmp_frame(fields):
+    lines = []
+    for line in COMMANDS["get snmp"].split("\n"):
+        label = line.partition(":")[0].strip()
+        lines.append(f"{label}: {fields[label]}" if label in fields else line)
+    return "\n".join(lines)
+
+
+_MASK = "<REDACTED>"
+
+
+def test_snmp_masks_a_session_secret_in_contact_and_location(wire):
+    """A session secret in a public SNMP text field is masked; the label and the rest of the value stay."""
+    frame = _snmp_frame({"SNMPv2 ro community": "synthetic-zf-ro",
+                         "SNMPv2 sys contact": "Network Operations synthetic-zf-contact",
+                         "SNMPv2 sys location": "synthetic-zf-location"})
+    auth = _ap(wire, "snmp", replacements={"get snmp": frame})
+    auth = replace(auth, output_secrets=("synthetic-zf-contact", "synthetic-zf-location"))
+    result = _read(auth, "snmp")
+    assert result["ok"] and result["complete"] and result["redaction_version"] == 2
+    text = result["untrusted_device_output"]
+    assert "synthetic-zf" not in repr(result)
+    assert re.search(rf"(?m)^snmpv2 sys contact: Network Operations {_MASK}$", text), text
+    assert re.search(rf"(?m)^snmpv2 sys location: {_MASK}$", text), text
+    assert re.search(r"(?m)^snmpv2 ro community: <REDACTED>$", text)
+    assert re.search(r"(?m)^snmp enable: disable$", text) and re.search(r"(?m)^snmp version: v2c and v3$", text)
+    assert result["normalized"]["records"][0] == {"version": "v2c", "enabled": False, "trap_enabled": True,
+                                                "host": None, "notification_type": None,
+                                                "zoneflex": {"configured_versions": "v2c and v3"}}
+
+
+def _paged_snmp(wire, location):
+    frame = _snmp_frame({"SNMPv2 sys contact": "Network Operations synthetic-zf-contact",
+                         "SNMPv2 sys location": location})
+    auth = _ap(wire, "snmp", replacements={"get snmp": frame})
+    return replace(auth, output_secrets=("synthetic-zf-contact",))
+
+
+@pytest.mark.parametrize("spelling", ["ruckus_zoneflex", " Ruckus_ZoneFlex "])
+def test_snmp_continuation_is_served_when_the_session_learns_an_absent_secret(wire, spelling):
+    location = "Office 2 " + "corridor-" * 150
+    auth = _paged_snmp(wire, location)
+    whole = _read(auth, "snmp")["untrusted_device_output"]
+    engine._SSH_PAGE_CACHE.clear()
+    first = _read(auth, "snmp", size=1000)
+    assert first["ok"] and first["next_offset"] is not None
+    later = replace(auth, output_secrets=(*auth.output_secrets, "synthetic-zf-later"))
+    pages = [first]
+    while pages[-1]["next_offset"] is not None:
+        # The audit's continuation check and the read see the normalized platform of any spelling.
+        pages.append(engine.ssh_read(later, spelling, "snmp", None, pages[-1]["next_offset"], 1000,
+                                     first["content_sha256"]))
+        assert pages[-1]["ok"] and pages[-1]["pagination_source"] == "cached", pages[-1]
+    text = "".join(page["untrusted_device_output"] for page in pages)
+    assert text == whole
+    assert re.search(rf"(?m)^snmpv2 sys contact: Network Operations {_MASK}$", text)
+    assert f"snmpv2 sys location: {location}\n" in text
+    assert all(page["redaction_version"] == 2 for page in pages)
+    assert "synthetic-zf-contact" not in repr(pages)
+    stored = repr([(entry[2], entry[4], entry[5]) for entry in engine._SSH_PAGE_CACHE.values()])
+    assert "synthetic-zf-contact" not in stored
+
+
+def test_snmp_continuation_expires_when_a_later_secret_is_in_the_stored_text(wire):
+    location = "Office 2 synthetic-zf-later " + "corridor-" * 150
+    auth = _paged_snmp(wire, location)
+    first = _read(auth, "snmp", size=1000)
+    assert first["ok"] and first["next_offset"] is not None
+    later = replace(auth, output_secrets=(*auth.output_secrets, "synthetic-zf-later"))
+    with pytest.raises(engine.PaginationRefused) as refused:
+        _read(later, "snmp", offset=first["next_offset"], size=1000, digest=first["content_sha256"])
+    assert str(refused.value) == engine._SSH_SNAPSHOT_EXPIRED
+    assert refused.value.restartable is True
+    # A fresh read under the session's current secrets masks the value and keeps the label.
+    engine._SSH_PAGE_CACHE.clear()
+    fresh = _read(later, "snmp")
+    assert "synthetic-zf-later" not in repr(fresh)
+    assert re.search(rf"(?m)^snmpv2 sys location: Office 2 {_MASK} corridor-", fresh["untrusted_device_output"])
 
 
 def test_invalid_snmp_trap_address_is_omitted_from_records_and_evidence(wire):
@@ -306,10 +476,95 @@ def test_invalid_snmp_trap_address_is_omitted_from_records_and_evidence(wire):
     result = _read(auth, "snmp")
 
     assert result["status"] == "incomplete" and not result["complete"]
-    row, = result["normalized"]["records"]
+    row, v3 = result["normalized"]["records"]
     assert row["trap_enabled"] and row["host"] is None
-    assert result["normalized"]["sources"][-1]["status"] == "unparsed"
+    assert v3["version"] == "v3"
+    assert result["normalized"]["sources"][-2]["status"] == "unparsed"
     assert invalid not in repr(result)
+
+
+def _read_paged_security(auth, query, secrets):
+    first = _read(auth, query, size=1000)
+    assert first["ok"] and first["next_offset"] and first["redaction_version"] == 2
+    pages = [first]
+    while (offset := pages[-1]["next_offset"]) is not None:
+        page = _read(auth, query, offset=offset, size=1000, digest=first["content_sha256"])
+        assert page["ok"] and page["pagination_source"] == "cached"
+        assert page["normalized"] == first["normalized"]
+        pages.append(page)
+    assert pages[-1]["complete"]
+    snapshot = "".join(page["untrusted_device_output"] for page in pages)
+    assert sha256(snapshot.encode()).hexdigest() == first["content_sha256"]
+    assert any(entry[2] == snapshot for entry in engine._SSH_PAGE_CACHE.values())
+    for secret in secrets:
+        assert secret not in repr(pages)
+        assert secret not in repr(engine._SSH_PAGE_CACHE)
+        assert secret not in snapshot
+    return first, snapshot
+
+
+def test_wlan_security_values_are_masked_before_paging_and_preserved_by_proxy(wire):
+    wpa, wep = "get encryption wlan102", "get encryption wlan0"
+    passphrase, psk, key, radius = "synthetic-wpa-phrase", "synthetic-wpa-psk", "synthetic-wep-key", "synthetic-radius"
+    wpa_frame = SECURITY_FRAMES[wpa].replace("[REDACTED]", passphrase).replace(
+        "\nOK\n", f"\nWPA PSK: {psk}\nRADIUS Shared Secret: {radius}\nRADIUS Server: 192.0.2.90\nOK\n",
+    )
+    wep_body = ("SSID: ssid01\nNet Security: WEP\nAuthentication: Shared Key\nWEP Key Index: 1\n"
+                f"WEP Key [1]: {key}\nWEP Key [2]: \t\nWEP Key Type: Hex\n")
+    auth = _ap(wire, "wlans", replacements={wpa: wpa_frame, wep: _frame(wep, wep_body)})
+
+    first, snapshot = _read_paged_security(auth, "wlans", (passphrase, psk, key, radius))
+
+    for label in ("WPA PassPhrase", "WPA PSK", "RADIUS Shared Secret", "WEP Key [1]"):
+        assert re.search(rf"(?m)^{re.escape(label)}[ \t]*:[ \t]*<REDACTED>$", snapshot)
+    assert "WEP Key [2]: \t\nWEP Key Type: Hex\n" in snapshot
+    assert "WEP Key Index: 1\n" in snapshot and "RADIUS Server: 192.0.2.90\n" in snapshot
+    assert "PMF mode: 0\n\tAssociation Comeback Time: 1200 milliseconds\n" in snapshot
+    rows = {row["id"]: row for row in first["normalized"]["records"]}
+    assert (rows["wlan0"]["security"], rows["wlan0"]["authentication"]) == ("WEP", "Shared Key")
+    assert (rows["wlan102"]["wpa_version"], rows["wlan102"]["cipher"]) == ("WPA2", "AES-CCMP")
+    assert first["normalized"]["records"] == _relay_tool_result("ssh_read", first)[0]["normalized"]["records"]
+    whole = _read(auth, "wlans")
+    assert whole["untrusted_device_output"] == snapshot
+    for relayed in _relay_tool_result("ssh_read", whole):
+        assert relayed["untrusted_device_output"] == snapshot
+        assert relayed["content_sha256"] == first["content_sha256"]
+
+
+def test_snmpv3_values_are_masked_before_paging_and_preserved_by_proxy(wire):
+    command = "get snmpv3"
+    keys = ("a", "synthetic-snmpv3-ro-private", "synthetic-snmpv3-rw-auth", "synthetic-snmpv3-trap-private")
+    fields = {
+        "SNMPv3 ro username": "observer", "SNMPv3 ro auth type": "SHA",
+        "SNMPv3 ro auth key": keys[0], "SNMPv3 ro privacy type": "AES",
+        "SNMPv3 ro privacy key": keys[1],
+        "SNMPv3 rw username": "operator", "SNMPv3 rw auth type": "MD5",
+        "SNMPv3 rw auth key": keys[2], "SNMPv3 rw privacy type": "None",
+        "SNMPv3 trap username": "receiver", "SNMPv3 trap privacy key": keys[3],
+        "SNMPv3 trap Svr Ip": "192.0.2.100",
+    }
+    frame = "\n".join(f"{line.partition(':')[0]}: {fields[label]}"
+                      if (label := line.partition(":")[0].strip()) in fields else line
+                      for line in SECURITY_FRAMES[command].split("\n"))
+    v2 = _snmp_frame({"SNMPv2 sys location": "Office " + "corridor-" * 130})
+    auth = _ap(wire, "snmp", replacements={command: frame, "get snmp": v2})
+
+    first, snapshot = _read_paged_security(auth, "snmp", keys[1:])
+
+    expected_body = frame.partition("\n")[2].rpartition("\nOK\n")[0] + "\n"
+    expected_body = re.sub(r"(?m)^(SNMPv3 [^\n]+ key[ \t]*:[ \t]*)(\S[^\n]*)$", r"\1<REDACTED>", expected_body)
+    assert snapshot.endswith(command + "\n" + expected_body)
+    assert first["normalized"]["records"][1]["users"] == [
+        {"username": "observer", "access": "ro", "auth_type": "SHA", "privacy_type": "AES"},
+        {"username": "operator", "access": "rw", "auth_type": "MD5", "privacy_type": "None"},
+        {"username": "receiver", "access": "trap", "auth_type": None, "privacy_type": None},
+    ]
+    assert first["normalized"]["records"][1]["host"] == "192.0.2.100"
+    whole = _read(auth, "snmp")
+    assert whole["untrusted_device_output"] == snapshot
+    for relayed in _relay_tool_result("ssh_read", whole):
+        assert relayed["untrusted_device_output"] == snapshot
+        assert relayed["normalized"] == whole["normalized"]
 
 
 def test_caller_cannot_supply_a_wlan_selector_or_another_command(wire):
@@ -320,3 +575,51 @@ def test_caller_cannot_supply_a_wlan_selector_or_another_command(wire):
         with pytest.raises(RuntimeError, match="outside the reviewed read commands"):
             read_policy._validate_query_command("ruckus_zoneflex", command)
     assert not wire["transcript"].exists()
+
+
+LIVE_SECURITY = json.loads((TESTS / "fixtures/ruckus-zoneflex/security-live.json").read_text())["shapes"]
+
+
+def _live_security_frame(shape, values):
+    """Captured frame of the shape; each fixture marker gets the synthetic value of its line label."""
+    lines = []
+    for line in LIVE_SECURITY[shape]["get encryption wlan1"].split("\n"):
+        if "[REDACTED]" in line:
+            label = line.split(":", 1)[0].strip()
+            line = line.replace("[REDACTED]", values[label])
+        lines.append(line)
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize(("shape", "values", "kept", "row"), [
+    ("wpa2-psk", {"WPA PassPhrase": "synthetic-zf-passphrase"},
+     ["WPA PassPhrase   : <REDACTED>", "Protocol Version : WPA2", "Cipher Algorithm : AES-CCMP"],
+     ("WPA", "WPA2", "Open", "AES-CCMP")),
+    ("wpa2-eap", {"Auth(P) Secret": "synthetic-zf-auth-secret", "Acct(P) Secret": "synthetic-zf-acct-secret"},
+     ["Authentication   : 802.1X EAP (Radius)", "(Radius) NAS-ID  : ssid01",
+      "Auth(P) IP       : 192.0.2.137", "Auth(P) Port     : 1812", "Auth(P) Secret   : <REDACTED>",
+      "Acct(P) IP       : 192.0.2.137", "Acct(P) Port     : 1813", "Acct(P) Secret   : <REDACTED>"],
+     ("WPA", "WPA2", "802.1X EAP (Radius)", "AES-CCMP")),
+    ("wep", {"Key 1": "0123456789abcdef0123456789"},
+     ['\tKey 1:128-bit HEX   "<REDACTED>"', "\tdefault transmit key: 1", "Cipher Algorithm : WEP"],
+     ("WEP", None, "Open", "WEP")),
+])
+def test_live_wlan_security_shapes_mask_only_the_value(wire, shape, values, kept, row):
+    # Frames captured on the ZoneFlex 7055 (Solo 104.0.0.0.1347) after configuring a down test WLAN.
+    command = "get encryption wlan1"
+    assert LIVE_SECURITY[shape][command].count("[REDACTED]") == len(values)
+    auth = _ap(wire, "wlans", replacements={command: _live_security_frame(shape, values)})
+
+    first, snapshot = _read_paged_security(auth, "wlans", tuple(values.values()))
+
+    body = snapshot.split(command + "\n", 1)[1]
+    for line in kept:
+        assert "\n" + line + "\n" in "\n" + body
+    record = {item["id"]: item for item in first["normalized"]["records"]}["wlan1"]
+    assert (record["security"], record["wpa_version"], record["authentication"], record["cipher"]) == row
+    whole = _read(auth, "wlans")
+    assert whole["untrusted_device_output"] == snapshot
+    for relayed in _relay_tool_result("ssh_read", whole):
+        assert relayed["untrusted_device_output"] == snapshot
+        for value in values.values():
+            assert value not in repr(relayed)

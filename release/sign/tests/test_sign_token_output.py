@@ -9,7 +9,9 @@ fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
 TOKEN_ROWS = ["actions-%s-token-output" % a for a in fixture.ARCHES]
-EXPECTED_REQUIRED = 24
+# 12 GitHub Actions suite rows, the engine rows of the set version (4 local from 1.0.18, 8 from Actions before),
+# 3 blind rows and code-review.
+EXPECTED_REQUIRED = 20 if fixture.local_engine(fixture.V) else 24
 
 
 def acceptance_rows(output):
@@ -26,10 +28,10 @@ class SignTokenOutput(fixture.SignTool):
 
     def test_token_output_rows_are_only_the_actions_rows(self):
         self.assertEqual(len(TOKEN_ROWS), 2)
-        self.assertEqual(len(set(fixture.ROWS) - set(TOKEN_ROWS)), 22)
+        self.assertEqual(len(set(fixture.ROWS) - set(TOKEN_ROWS)), EXPECTED_REQUIRED - 2)
         self.assertEqual(len(set(fixture.ROWS) | set(TOKEN_ROWS)), EXPECTED_REQUIRED)
 
-    def test_complete_candidate_with_token_rows_passes_and_requires_24_rows(self):
+    def test_complete_candidate_with_token_rows_passes_and_requires_every_row(self):
         rc, out = self.run_tool()
         self.assertEqual(rc, 0, out)
         self.assertIn("OVERALL: PASS", out)

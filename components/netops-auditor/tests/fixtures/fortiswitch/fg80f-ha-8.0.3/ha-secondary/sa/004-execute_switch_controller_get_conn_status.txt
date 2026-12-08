@@ -1,0 +1,12 @@
+execute switch-controller get-conn-status
+Managed-devices in current vdom root:
+
+FortiLink interface : fortilink
+SWITCH-ID                             VERSION           STATUS         FLAG   ADDRESS              JOIN-TIME            SERIAL          
+S000SSSS00000003                      N/A               Authorized/Down 2                    N/A                         S000SSSS00000003
+S000SSSS00000004                      N/A               Authorized/Down 2                    N/A                         S000SSSS00000004
+
+	 Flags: C=config sync, U=upgrading, S=staged, D=delayed reboot pending, E=config sync error, 2=L2, 3=L3, V=VXLAN, T=tunnel, X=External
+	 Managed-Switches: 2 (UP: 0 DOWN: 2 MAX: 24)
+
+SSS00SSS00000002(Secondary) # 

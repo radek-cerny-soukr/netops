@@ -1049,6 +1049,7 @@ def exos_unused_up(tree, context):
             yield port, item, "administratively-enabled"
 
 
+# Without audit_intent compare_saved nothing is read: not evaluated like every rule the intent does not request.
 @_taxonomy(exos_readback.SAVED, "saved-comparison-unproven", intent=lambda i: i.get("compare_saved"))
 def exos_saved_configuration(tree, context):
     result = context.snapshot.auxiliary.get(exos_readback.SAVED) if context.snapshot else None

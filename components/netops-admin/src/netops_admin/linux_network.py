@@ -11,6 +11,24 @@ from netops_admin import linux_network_files as files
 from netops_admin.linux_netplan import ADDRESS, ROUTE, VLAN, Change, refuse
 
 TABLES = (ADDRESS, VLAN, ROUTE)
+# The syntax check of ifupdown2 before its reload (in the write and in the return of the safeguard). ifupdown2 exits 1
+# for a warning too: on a default Proxmox VE (9.3.1, ifupdown2 3.3.0-1+pmx14, measured) the installer's "bridge-fd 0"
+# of vmbr0 gives 'warning: vmbr0: bridge-fd: value of out range "0": valid attribute range: 2-255' and exit status 1,
+# which stopped every write and return. ifupdown2 also reports invalid values as warnings, so only the warnings the
+# check reported before the change pass (the baseline: read with the preview, part of the plan); they go to stderr
+# with the prefix netops-reload- (the write journals them). A new warning, an error or a failure without output stops
+# the reload.
+def ifupdown_syntax(tolerated=()):
+    script = 'o=$(ifreload -a -s 2>&1) && exit 0; '
+    if tolerated:
+        script += (
+            'n=$(printf "%s\\n" "$o" | grep -v "^$" | grep -vxF ' + " ".join(
+                "-e " + shlex.quote(line) for line in sorted(set(tolerated))) + '); '
+            '[ -z "$n" ] && printf "%s\\n" "$o" | grep -q . || { printf "%s\\n" "$o" >&2; exit 1; }; '
+            'printf "%s\\n" "$o" | grep -v "^$" | sed "s/^/netops-reload-/" >&2; exit 0')
+    else:
+        script += 'printf "%s\\n" "$o" >&2; exit 1'
+    return "/bin/sh -c " + shlex.quote(script)
 
 
 def family(release, services):
@@ -129,7 +147,7 @@ def remove_ifupdown(kind, key, values):
     return "/bin/sh -c " + shlex.quote(f'{remove} || {{ result=$({query}) && [ -z "$result" ]; }}')
 
 
-def reloads(backend, interfaces, table, op, parsed, key, values):
+def reloads(backend, interfaces, table, op, parsed, key, values, tolerated=()):
     if backend == files.NETWORKD:
         # After file restoration reconfigure listeners only; the VLAN may need explicit cleanup.
         name = parsed.get("name")
@@ -142,7 +160,7 @@ def reloads(backend, interfaces, table, op, parsed, key, values):
     # ifreload otherwise invokes ifup for every automatic interface, including foreign hooks.
     target = "|".join(re.escape(name) for name in sorted(interfaces))
     exclude = shlex.quote("^(?!(?:" + target + ")$)")
-    baseline = ("ifreload -a -s", "ifreload -a -X " + exclude)
+    baseline = (ifupdown_syntax(tolerated), "ifreload -a -X " + exclude)
     if table == VLAN:
         return baseline, baseline
     deletion = remove_ifupdown("address" if table == ADDRESS else "route", key, values)
@@ -282,10 +300,13 @@ def plan(device, facts, backend, table, op, key, changes, endpoint_impact, read_
         if not owned:
             del model[table]
     after = files.render(backend, model)
-    apply, rollback = reloads(backend, affected, table, op, parsed, key, values)
+    warnings = facts.extra.get("ifupdown_warnings", ())
+    apply, rollback = reloads(backend, affected, table, op, parsed, key, values, warnings)
     return Change(backend, primary, before, after, {**obj, "present": creating}, {**obj, "present": not creating},
                   {"table": table, "op": common.INVERSE[op], "key": key, "changes": inverse},
-                  ["exclusive %s owner for %s" % (backend, name), "management, default routes and PVE links excluded"],
+                  ["exclusive %s owner for %s" % (backend, name), "management, default routes and PVE links excluded",
+                   *("ifupdown2 syntax check warning before the change (tolerated): " + line
+                     for line in sorted(set(warnings)))],
                   apply, impact, extra_files=extra, restore_reload=rollback)
 
 

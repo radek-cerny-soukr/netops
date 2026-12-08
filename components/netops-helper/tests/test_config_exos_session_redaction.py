@@ -30,7 +30,7 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, config_exos, configuration, engine, server
+from netops_helper import audit as helper_audit, config_exos, configuration, engine, sanitize, server
 from netops_helper import proxy as proxy_module
 from test_proxy import DEVICE_PIN, _section
 
@@ -42,7 +42,7 @@ ADDRESS = {'switch-a': '192.0.2.10', 'switch-b': '192.0.2.20', 'fw-c': '192.0.2.
 A_SECRET = 'Users'               # valid alphanumeric password of A, also a safe VLAN name on B
 A_NEW_SECRET = 'Servers'         # A's next password, registered only after B's snapshot exists
 B_SECRET = 'b-switch-password-only'
-M = config_exos.MARKER
+M = config_exos.MASK
 LIMITS = {'section_bytes': 1048576, 'all_bytes': 4194304, 'physical_line_bytes': 4096,
           'logical_record_bytes': 65536, 'idle_seconds': 17, 'total_seconds': 123}
 SENTINELS = ('SECRET-COMMUNITY-SENTINEL', 'SECRET-PASSWORD-SENTINEL', B_SECRET)
@@ -60,15 +60,30 @@ CONFIG_LINES = (
     'disable ports 12',
 )
 CONFIG = ''.join(line + '\n' for line in CONFIG_LINES)
-VERIFIED = ('create vlan Users', 'create vlan Servers tag 20', 'configure vlan Users tag 10',
-            'configure vlan Servers add ports 5,6 tagged', 'enable ports 1',
-            'configure ports 1 auto off speed 1000 duplex full', 'disable ports 12')
+# Redaction version 2: the lines whose secret values the consumer masks; every other line is returned as it is.
+MASKED = {
+    'configure snmpv3 add community "SECRET-COMMUNITY-SENTINEL" name "SECRET-COMMUNITY-SENTINEL" user v1v2c_ro':
+        'configure snmpv3 add community ' + M + ' name ' + M + ' user v1v2c_ro',
+    'create account admin reader "SECRET-PASSWORD-SENTINEL"': 'create account admin reader "' + M + '"',
+}
+
+
+def consumed(*secrets):
+    """The consumer's text: every line, its secret values masked and each session secret masked where it stands."""
+    lines = []
+    for line in CONFIG_LINES:
+        line = MASKED.get(line, line)
+        for secret in sorted(secrets, key=len, reverse=True):
+            line = line.replace(secret, M)
+        lines.append(line + '\n')
+    return ''.join(lines)
 
 
 def expected(*secrets):
-    """The consumer-safe text: verified sentences kept unless they hold a session secret, all else masked."""
-    return ''.join((line if line in VERIFIED and not any(secret in line for secret in secrets) else M) + '\n'
-                   for line in CONFIG_LINES)
+    """The client text: the consumer's text after the response chain (another work package owns its rules)."""
+    text = sanitize.redact_response(consumed(*secrets), secrets)
+    assert 'create account admin reader "' + M + '"\n' in text and 'disable ports 12\n' in text
+    return text
 
 
 def sha(text):

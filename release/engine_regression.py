@@ -1,22 +1,25 @@
 import argparse
 from collections import Counter
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 import json
 import multiprocessing
+from multiprocessing.connection import wait
 import os
 from pathlib import Path
+import platform
 import signal
 import sys
 import sysconfig
 import tempfile
-from threading import Event, Thread
 
 from unit_shards import ShardError, check, ordered_partitions
 
 ROLES = ("core", "helper", "auditor", "admin")
 ADMIN_SHARDS = 6
+# Release architecture names of the machine names that the image platforms report.
+ARCHITECTURES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 PARALLEL_ROLES = ("core", "helper", "admin-1")
 PYTEST_OPTIONS = ("-q", "--tb=long", "-p", "no:cacheprovider")
 PROGRESS_SECONDS = 30
@@ -101,110 +104,196 @@ PYTEST_SECONDS = {
         "tests/test_fortios_a3_ipv6.py::test_ipv6_group_with_a_member_name_containing_spaces_can_be_changed_and_undone[update]": 6,
     },
 }
-# Seconds per module from the 1.0.14 Admin run and the 1.0.16 profiling run on
-# the local AMD host (JUnit times summed per file). Unmeasured modules use the
-# 1.0.14 mean for modules under 10 s.
-ADMIN_DEFAULT_WEIGHT = 3.3
+# Admin engine 1.0.18 JUnit seconds summed per test module with a 2 CPU limit.
+# Times from an x86-64 VM and an AMD Ryzen 7 9800X3D were scaled to an Intel Core i7-9700F.
+# The Linux weights retain that scale through each module's before/after JUnit ratio on the AMD runner.
+# Unlisted modules use the mean for modules under 10 s.
+ADMIN_DEFAULT_WEIGHT = 2.5
 ADMIN_WEIGHTS = {
-    "tests/test_af34_r2.py": 85.9,
-    "tests/test_af34_r3.py": 63.3,
-    "tests/test_af34_r4.py": 71.5,
-    "tests/test_af34_secrets.py": 114.2,
-    "tests/test_af5_r2.py": 53.2,
-    "tests/test_af7b_guards.py": 30.1,
-    "tests/test_af7b_ports.py": 29.3,
-    "tests/test_af7b_r2b.py": 21.2,
-    "tests/test_changeset.py": 97.0,
-    "tests/test_changeset_m1.py": 33.7,
-    "tests/test_changeset_m2.py": 86.1,
-    "tests/test_cisco_context_profiles.py": 33.8,
-    "tests/test_cisco_forwarding_profiles.py": 19.2,
-    "tests/test_cisco_identity.py": 91.6,
-    "tests/test_cisco_maintenance_profiles.py": 9.5,
-    "tests/test_cisco_port_settings.py": 28.4,
-    "tests/test_cisco_routing_profiles.py": 43.9,
-    "tests/test_downstream_switch_execution.py": 10.2,
-    "tests/test_e15_fortios_snmp.py": 29.4,
-    "tests/test_e15_fortios_users.py": 64.3,
-    "tests/test_e15_fortios_webfilter.py": 60.2,
-    "tests/test_eos_boot_operation.py": 1.5,
-    "tests/test_eos_e21_guards.py": 12.3,
-    "tests/test_eos_e21_maintenance.py": 0.1,
-    "tests/test_eos_e21_profiles.py": 32.6,
-    "tests/test_eos_eos_dynamic_routing.py": 10.4,
-    "tests/test_eos_eos_static_routing.py": 10.9,
-    "tests/test_eos_management_identity.py": 26.2,
-    "tests/test_eos_restore_operation.py": 2.9,
-    "tests/test_execute_notify_and_budget.py": 22.0,
-    "tests/test_exos_aaa.py": 39.7,
-    "tests/test_exos_acl.py": 10.2,
-    "tests/test_exos_maintenance.py": 0.5,
-    "tests/test_exos_port_admin_poe.py": 12.7,
-    "tests/test_exos_secret_transport.py": 0.1,
-    "tests/test_exos_switch_aggregation.py": 15.7,
-    "tests/test_exos_switch_ip_routing.py": 11.1,
-    "tests/test_exos_switch_port_controls.py": 21.8,
-    "tests/test_fabric_engine_backup.py": 69.2,
-    "tests/test_fabric_engine_exec.py": 0.3,
-    "tests/test_fabric_engine_mcp_workflows.py": 7.8,
-    "tests/test_fabric_engine_pair.py": 4.0,
-    "tests/test_fabric_engine_profiles.py": 0.2,
-    "tests/test_firewall_policy.py": 10.8,
-    "tests/test_fortiadc_admin_runtime.py": 12.1,
-    "tests/test_fortiadc_admin_session_scope.py": 16.2,
-    "tests/test_fortiadc_audit_read.py": 52.9,
-    "tests/test_fortiadc_e17_profiles.py": 14.7,
-    "tests/test_fortiadc_e18_actions.py": 10.9,
-    "tests/test_fortiadc_snmp_lifecycle.py": 23.2,
-    "tests/test_fortinet_ssh_operation.py": 22.0,
-    "tests/test_fortios_a1_services.py": 103.8,
-    "tests/test_fortios_a2_policy.py": 92.5,
-    "tests/test_fortios_a3_ipv6.py": 286.6,
-    "tests/test_fortios_address_rename.py": 11.2,
-    "tests/test_fortios_admin_trusthost.py": 30.8,
-    "tests/test_fortios_ap.py": 19.0,
-    "tests/test_fortios_firewall_addresses.py": 16.2,
-    "tests/test_fortios_firewall_commit.py": 32.1,
-    "tests/test_fortios_firewall_services.py": 11.1,
-    "tests/test_fortios_lab_measurement.py": 25.7,
-    "tests/test_fortios_maintenance.py": 0.2,
-    "tests/test_fortios_management_tables.py": 144.5,
-    "tests/test_fortios_network.py": 25.2,
-    "tests/test_fortios_ntp.py": 72.5,
-    "tests/test_fortios_oneshot.py": 16.1,
-    "tests/test_fortios_referenced_subnet.py": 6.6,
-    "tests/test_fortios_scoped_actions.py": 11.4,
-    "tests/test_fortios_sdwan.py": 101.9,
-    "tests/test_fortios_service_shapes.py": 16.8,
-    "tests/test_fortios_snmp_community.py": 73.3,
-    "tests/test_fortios_tables_registry.py": 47.1,
-    "tests/test_fortios_write_scope.py": 61.4,
-    "tests/test_gates.py": 16.7,
-    "tests/test_ios.py": 25.0,
-    "tests/test_ios_ios_access_control.py": 15.1,
-    "tests/test_ios_ios_port_maintenance.py": 11.9,
-    "tests/test_ios_ios_port_ownership.py": 14.8,
-    "tests/test_ios_ios_static_routing.py": 13.9,
-    "tests/test_ios_oneshot_endpoints.py": 12.0,
-    "tests/test_ios_xe_access_control.py": 12.2,
-    "tests/test_iosxe_snmp.py": 25.9,
-    "tests/test_junos.py": 11.0,
-    "tests/test_junos_aaa_maintenance.py": 24.9,
-    "tests/test_junos_admin_profiles.py": 44.5,
-    "tests/test_junos_junos_dhcp.py": 10.9,
-    "tests/test_junos_junos_vlan_admin.py": 14.6,
-    "tests/test_junos_ssh_connections.py": 19.7,
-    "tests/test_limits_and_undo.py": 11.1,
-    "tests/test_live_mcp_operations.py": 12.3,
-    "tests/test_malformed_inputs.py": 177.9,
-    "tests/test_mcp_undo_unblock.py": 12.3,
-    "tests/test_nxos.py": 11.1,
-    "tests/test_privacy_canaries.py": 17.7,
-    "tests/test_ruckus_e23.py": 12.6,
-    "tests/test_ruckus_new_profiles.py": 29.8,
-    "tests/test_ruckus_wireless_dhcp.py": 26.1,
-    "tests/test_ruckus_wireless_wlans.py": 20.2,
-    "tests/test_webhook_safeguard.py": 18.1,
+    "tests/test_admin_wait_and_recovery_regressions.py": 23.5,
+    "tests/test_af34_r2.py": 205.9,
+    "tests/test_af34_r3.py": 143.3,
+    "tests/test_af34_r4.py": 164.9,
+    "tests/test_af34_secrets.py": 376.1,
+    "tests/test_af5_r2.py": 101.3,
+    "tests/test_af7b_guards.py": 152.4,
+    "tests/test_af7b_ports.py": 198.3,
+    "tests/test_af7b_r2b.py": 92.3,
+    "tests/test_audit_completeness.py": 21.7,
+    "tests/test_changeset.py": 449.7,
+    "tests/test_changeset_m1.py": 164.0,
+    "tests/test_changeset_m2.py": 459.0,
+    "tests/test_cisco_context_profiles.py": 57.0,
+    "tests/test_cisco_forwarding_profiles.py": 30.5,
+    "tests/test_cisco_identity.py": 199.7,
+    "tests/test_cisco_maintenance_profiles.py": 13.9,
+    "tests/test_cisco_port_settings.py": 44.6,
+    "tests/test_cisco_routing_profiles.py": 70.7,
+    "tests/test_collision_oracle.py": 25.5,
+    "tests/test_concurrent_admission.py": 13.8,
+    "tests/test_doctor_rights.py": 10.8,
+    "tests/test_downstream_switch_execution.py": 48.2,
+    "tests/test_e15_fortios_snmp.py": 48.5,
+    "tests/test_e15_fortios_users.py": 91.4,
+    "tests/test_e15_fortios_webfilter.py": 77.6,
+    "tests/test_enrollment.py": 12.9,
+    "tests/test_eos.py": 48.1,
+    "tests/test_eos_e21_guards.py": 18.0,
+    "tests/test_eos_e21_profiles.py": 45.6,
+    "tests/test_eos_eos_access_control.py": 45.6,
+    "tests/test_eos_eos_dhcp.py": 15.4,
+    "tests/test_eos_eos_dynamic_routing.py": 44.5,
+    "tests/test_eos_eos_mlag_admin.py": 48.7,
+    "tests/test_eos_eos_port_maintenance.py": 28.0,
+    "tests/test_eos_eos_port_maintenance_r2.py": 36.6,
+    "tests/test_eos_eos_port_ownership.py": 26.1,
+    "tests/test_eos_eos_static_routing.py": 45.8,
+    "tests/test_eos_eos_switchport_admin.py": 21.1,
+    "tests/test_eos_eos_switchport_admin_r2.py": 14.7,
+    "tests/test_eos_eos_system_services.py": 34.5,
+    "tests/test_eos_eos_targeted_clear.py": 32.9,
+    "tests/test_eos_management_identity.py": 56.3,
+    "tests/test_eos_mlag_peer_local_subnet.py": 12.2,
+    "tests/test_execute.py": 39.1,
+    "tests/test_execute_exos.py": 21.7,
+    "tests/test_execute_notify_and_budget.py": 89.9,
+    "tests/test_exos_aaa.py": 91.6,
+    "tests/test_exos_acl.py": 40.2,
+    "tests/test_exos_live_defects_1018.py": 72.4,
+    "tests/test_exos_live_fixes_1018.py": 179.1,
+    "tests/test_exos_oneshot_endpoints.py": 56.6,
+    "tests/test_exos_port_admin_poe.py": 50.1,
+    "tests/test_exos_switch_access_control.py": 17.7,
+    "tests/test_exos_switch_aggregation.py": 60.8,
+    "tests/test_exos_switch_dhcp.py": 31.8,
+    "tests/test_exos_switch_dynamic_routing.py": 36.6,
+    "tests/test_exos_switch_engine.py": 26.5,
+    "tests/test_exos_switch_ip_routing.py": 57.3,
+    "tests/test_exos_switch_port_controls.py": 56.7,
+    "tests/test_exos_switch_rest.py": 24.0,
+    "tests/test_exos_switch_vlan_admin.py": 41.7,
+    "tests/test_fabric_engine_backup.py": 72.8,
+    "tests/test_fabric_engine_mcp_workflows.py": 16.4,
+    "tests/test_firewall_policy.py": 50.1,
+    "tests/test_firewall_service_custom.py": 32.8,
+    "tests/test_firmware_support.py": 79.4,
+    "tests/test_fortiadc_adc_ha_state.py": 17.6,
+    "tests/test_fortiadc_adc_pool_members.py": 27.0,
+    "tests/test_fortiadc_adc_pool_members_r2.py": 38.1,
+    "tests/test_fortiadc_admin_runtime.py": 52.8,
+    "tests/test_fortiadc_admin_session_scope.py": 33.0,
+    "tests/test_fortiadc_audit_gate.py": 22.0,
+    "tests/test_fortiadc_audit_read.py": 69.5,
+    "tests/test_fortiadc_e17_profiles.py": 30.3,
+    "tests/test_fortiadc_e18_actions.py": 16.0,
+    "tests/test_fortiadc_snmp_lifecycle.py": 37.3,
+    "tests/test_fortinet_ssh_operation.py": 46.6,
+    "tests/test_fortios_1_0_13_plan_hash.py": 30.9,
+    "tests/test_fortios_a1_services.py": 212.0,
+    "tests/test_fortios_a2_policy.py": 207.5,
+    "tests/test_fortios_a3_ipv6.py": 669.0,
+    "tests/test_fortios_address_rename.py": 15.5,
+    "tests/test_fortios_admin_trusthost.py": 123.5,
+    "tests/test_fortios_ap.py": 31.0,
+    "tests/test_fortios_audit_snapshot.py": 18.8,
+    "tests/test_fortios_dhcp_dns.py": 33.5,
+    "tests/test_fortios_firewall_addresses.py": 61.3,
+    "tests/test_fortios_firewall_commit.py": 124.1,
+    "tests/test_fortios_firewall_policies.py": 28.8,
+    "tests/test_fortios_firewall_services.py": 43.4,
+    "tests/test_fortios_lab_measurement.py": 62.4,
+    "tests/test_fortios_management_tables.py": 203.5,
+    "tests/test_fortios_network.py": 154.2,
+    "tests/test_fortios_ntp.py": 136.0,
+    "tests/test_fortios_oneshot.py": 116.9,
+    "tests/test_fortios_referenced_subnet.py": 10.0,
+    "tests/test_fortios_scoped_actions.py": 17.4,
+    "tests/test_fortios_sdwan.py": 145.6,
+    "tests/test_fortios_service_shapes.py": 35.5,
+    "tests/test_fortios_snmp_community.py": 99.5,
+    "tests/test_fortios_switch_ports.py": 31.4,
+    "tests/test_fortios_switch_vlans.py": 15.7,
+    "tests/test_fortios_tables_registry.py": 83.6,
+    "tests/test_fortios_version_boundaries.py": 26.8,
+    "tests/test_fortios_write_scope.py": 81.6,
+    "tests/test_gates.py": 61.6,
+    "tests/test_gates_5_6.py": 23.9,
+    "tests/test_ios.py": 104.2,
+    "tests/test_ios_ios_access_control.py": 59.5,
+    "tests/test_ios_ios_dhcp.py": 19.5,
+    "tests/test_ios_ios_etherchannel.py": 39.0,
+    "tests/test_ios_ios_port_maintenance.py": 47.1,
+    "tests/test_ios_ios_port_ownership.py": 52.4,
+    "tests/test_ios_ios_static_routing.py": 53.6,
+    "tests/test_ios_ios_switchports.py": 11.6,
+    "tests/test_ios_ios_system_services.py": 51.7,
+    "tests/test_ios_oneshot_endpoints.py": 48.2,
+    "tests/test_ios_xe_access_control.py": 49.2,
+    "tests/test_ios_xe_dhcp.py": 21.1,
+    "tests/test_ios_xe_etherchannel.py": 31.0,
+    "tests/test_ios_xe_port_maintenance.py": 17.5,
+    "tests/test_ios_xe_port_ownership.py": 30.4,
+    "tests/test_ios_xe_static_routing.py": 66.7,
+    "tests/test_ios_xe_system_services.py": 25.1,
+    "tests/test_iosxe_snmp.py": 36.8,
+    "tests/test_issue5_admin.py": 21.0,
+    "tests/test_junos.py": 44.3,
+    "tests/test_junos_aaa_maintenance.py": 40.9,
+    "tests/test_junos_admin_profiles.py": 75.7,
+    "tests/test_junos_junos_dhcp.py": 42.5,
+    "tests/test_junos_junos_dynamic_routing.py": 24.6,
+    "tests/test_junos_junos_firewall_filters.py": 24.6,
+    "tests/test_junos_junos_interface_recovery.py": 32.8,
+    "tests/test_junos_junos_port_maintenance.py": 14.6,
+    "tests/test_junos_junos_port_maintenance_r2.py": 22.1,
+    "tests/test_junos_junos_port_ownership.py": 27.6,
+    "tests/test_junos_junos_srx_security.py": 37.4,
+    "tests/test_junos_junos_static_routing.py": 30.6,
+    "tests/test_junos_junos_system_services.py": 33.4,
+    "tests/test_junos_junos_targeted_clear.py": 11.9,
+    "tests/test_junos_junos_vlan_admin.py": 112.6,
+    "tests/test_junos_ssh_connections.py": 36.3,
+    "tests/test_limits_and_undo.py": 44.8,
+    "tests/test_linux_admin.py": 249.1,
+    "tests/test_linux_l3_accounts_firewall.py": 147.1,
+    "tests/test_linux_native_network.py": 236.0,
+    "tests/test_linux_networkmanager.py": 135.2,
+    "tests/test_live_mcp_operations.py": 32.3,
+    "tests/test_lldp_restore_after_interruption.py": 16.6,
+    "tests/test_lldp_return_freshness.py": 10.7,
+    "tests/test_malformed_inputs.py": 543.5,
+    "tests/test_mcp_server.py": 12.7,
+    "tests/test_mcp_undo_unblock.py": 45.6,
+    "tests/test_notify.py": 15.0,
+    "tests/test_nxos.py": 42.8,
+    "tests/test_nxos_nxos_access_control.py": 36.0,
+    "tests/test_nxos_nxos_channel_admin.py": 38.2,
+    "tests/test_nxos_nxos_interface_ownership.py": 34.2,
+    "tests/test_nxos_nxos_routing_admin.py": 25.9,
+    "tests/test_nxos_nxos_services_admin.py": 26.5,
+    "tests/test_nxos_nxos_switchport_admin.py": 31.1,
+    "tests/test_nxos_oneshot_endpoints.py": 17.8,
+    "tests/test_nxos_targeted_clear.py": 12.7,
+    "tests/test_operations_020.py": 30.5,
+    "tests/test_plan_required_every_table.py": 13.0,
+    "tests/test_port_inventory.py": 35.4,
+    "tests/test_postcheck_reasons.py": 13.3,
+    "tests/test_privacy_canaries.py": 46.9,
+    "tests/test_profile_rollback_text.py": 40.3,
+    "tests/test_recover_after_confirmation.py": 11.6,
+    "tests/test_refusal_integration.py": 13.5,
+    "tests/test_review_025.py": 30.0,
+    "tests/test_ruckus_e23.py": 19.2,
+    "tests/test_ruckus_new_profiles.py": 47.2,
+    "tests/test_ruckus_wireless_dhcp.py": 101.8,
+    "tests/test_ruckus_wireless_dhcp_review.py": 30.1,
+    "tests/test_ruckus_wireless_wlans.py": 82.3,
+    "tests/test_safeguard_lifecycle.py": 10.2,
+    "tests/test_snapshot_values.py": 11.4,
+    "tests/test_vault_reference_responses.py": 31.0,
+    "tests/test_webhook_safeguard.py": 62.5,
+    "tests/test_zoneflex_admin.py": 202.3,
+    "tests/test_zoneflex_families.py": 86.2,
 }
 
 
@@ -227,6 +316,7 @@ class Results:
     def __init__(self):
         self.counts = Counter()
         self.skips = []
+        self.expected_failures = []
 
     def pytest_deselected(self, items):
         self.counts["deselected"] += len(items)
@@ -234,6 +324,18 @@ class Results:
     def pytest_runtest_logreport(self, report):
         if report.failed:
             self.counts["failed" if report.when == "call" else "error"] += 1
+        elif report.skipped and hasattr(report, "wasxfail"):
+            # pytest reports an expected failure (xfail, also strict=True) as skipped with wasxfail. It is a known
+            # gap, not a skip: counted as xfailed and blocking, so that it cannot reach a signed acceptance unnoticed.
+            # A strict XPASS is reported as failed and blocks as such.
+            self.counts["xfailed"] += 1
+            self.expected_failures.append({"nodeid": report.nodeid, "reason": str(report.wasxfail)})
+        elif getattr(report, "passed", False) and hasattr(report, "wasxfail"):
+            # A non-strict XPASS (passed with wasxfail): the xfail mark of a known gap is still in place, so it blocks
+            # as an expected failure does instead of counting as passed.
+            self.counts["xfailed"] += 1
+            self.expected_failures.append({"nodeid": report.nodeid,
+                                           "reason": "XPASS(non-strict) " + str(report.wasxfail)})
         elif report.skipped:
             self.counts["skipped"] += 1
             self.skips.append({"nodeid": report.nodeid, "reason": str(report.longrepr)})
@@ -282,20 +384,20 @@ class LaneDiagnostics:
         lane = self.describe(index, self.snapshot(index), show_nodeid=True)
         print(f"\npytest partition {lane} ({reason}) | {memory_summary()}", flush=True)
 
+    def report_progress(self):
+        parent = multiprocessing.parent_process()
+        while not wait([parent.sentinel], timeout=PROGRESS_SECONDS):
+            lanes = " | ".join(self.describe(index, self.snapshot(index)) for index in self.paths)
+            print(f"\npytest progress | {lanes} | {memory_summary()}", flush=True)
+
     @contextmanager
     def monitor(self):
-        stop = Event()
         # Pytest redirects stdout during serial tests. Keep the job's stream
         # before capture starts so progress and SIGTERM reach the live log.
         try:
             output = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", errors="backslashreplace")
         except (AttributeError, OSError, ValueError):
             output = sys.stdout
-
-        def progress():
-            while not stop.wait(PROGRESS_SECONDS):
-                lanes = " | ".join(self.describe(index, self.snapshot(index)) for index in self.paths)
-                print(f"\npytest progress | {lanes} | {memory_summary()}", file=output, flush=True)
 
         owner = os.getpid()
 
@@ -323,13 +425,18 @@ class LaneDiagnostics:
                 os._exit(128 + signum)
 
         previous = signal.signal(signal.SIGTERM, terminate)
-        reporter = Thread(target=progress, daemon=True)
-        reporter.start()
+        # Serial lanes run pytest in this process and some cases need to fork
+        # with just the main thread. The reporter reads the same snapshots and
+        # inherits stdout before pytest starts capturing it.
+        reporter = multiprocessing.get_context("spawn").Process(target=self.report_progress, daemon=True)
         try:
-            yield
+            reporter.start()
+            try:
+                yield
+            finally:
+                reporter.terminate()
+                reporter.join()
         finally:
-            stop.set()
-            reporter.join()
             signal.signal(signal.SIGTERM, previous)
             if output is not sys.stdout:
                 output.close()
@@ -440,12 +547,18 @@ def run_parallel_pytest(selection, weights, root_tmp_cases, basetemp_root=Path("
     with tempfile.TemporaryDirectory(prefix="engine-progress-", dir=basetemp_root) as directory:
         diagnostics = LaneDiagnostics(directory, [len(lane) for lane, _ in lanes])
         outcomes = {}
-        with diagnostics.monitor(), ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn"),
-                                                         max_tasks_per_child=1) as pool:
+        with (diagnostics.monitor(),
+              ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn"),
+                                  max_tasks_per_child=1) as pool,
+              ThreadPoolExecutor(max_workers=1) as shutdown_executor):
             tasks = {pool.submit(run_pytest, sorted({nodeid.partition("::")[0] for nodeid in lane}),
                                  basetemp_root / f"pytest-{index}", lane, isolate_tmp,
                                  diagnostics.paths[index]): index
                      for index, (lane, isolate_tmp) in enumerate(lanes, 1)}
+            # submit() can wake the manager before adding the last worker's
+            # sentinel. Shut down once submissions are closed so it refreshes
+            # the sentinels. Wait in a thread to keep reporting live results.
+            closing = shutdown_executor.submit(pool.shutdown)
             for task in as_completed(tasks):
                 index = tasks[task]
                 try:
@@ -464,55 +577,55 @@ def run_parallel_pytest(selection, weights, root_tmp_cases, basetemp_root=Path("
                         diagnostics.failure(index, "failed")
                 diagnostics.finished.add(index)
                 outcomes[index] = lane, success
+            closing.result()
     results = Results()
     passed = True
     for lane, success in (outcomes[index] for index in sorted(outcomes)):
         results.counts.update(lane.counts)
         results.skips.extend(lane.skips)
+        results.expected_failures.extend(lane.expected_failures)
         passed &= success
     return results, passed
 
 
+BLOCKING_COUNTS = ("failed", "error", "skipped", "deselected", "xfailed")
+EXPECTED_FAILURE = "expected failure present"
+
+
 def complete_result(exit_code, results):
     return (int(exit_code) == 0 and results.counts["passed"] > 0
-            and not results.skips
-            and not any(results.counts[name] for name in ("failed", "error", "skipped", "deselected")))
+            and not results.skips and not results.expected_failures
+            and not any(results.counts[name] for name in BLOCKING_COUNTS))
 
-def engine_report(args, role, counts, skips, passed):
+
+def report_expected_failures(results):
+    """Name every expected failure (nodeid and reason) on stderr: the report carries only their count."""
+    for item in results.expected_failures:
+        print(f"{EXPECTED_FAILURE}: {item['nodeid']} ({item['reason']})", file=sys.stderr, flush=True)
+
+def machine_architecture():
+    """Release architecture of the machine that runs the tests; an unknown machine keeps its own name."""
+    machine = platform.machine()
+    return ARCHITECTURES.get(machine.lower(), machine)
+
+
+def engine_report(args, role, counts, skips, passed, architecture):
+    # The report names the candidate commit, the image index digest and the architecture that ran the tests:
+    # the signed acceptance row engine-<architecture>-<role> accepts only a report of its own candidate and platform.
+    detail = (json.dumps(dict(counts), sort_keys=True) +
+              "; installed source and runtime data bytes verified; skipped or deselected tests block acceptance")
+    if counts.get("xfailed"):
+        # Only the count: test node ids read as host names to the privacy check of the report gate.
+        detail += f"; {EXPECTED_FAILURE}: {counts['xfailed']} xfail (known gap) blocks acceptance"
     return {
         "candidate_commit": args.candidate_commit, "candidate_image": args.candidate_image,
-        "role": role, "counts": dict(counts), "conditional_skips": skips,
+        "architecture": architecture, "role": role, "counts": dict(counts), "conditional_skips": skips,
         "checks": [{
             "check": role + "-functional-regression",
             "status": "PASS" if passed else "FAIL",
-            "detail": json.dumps(dict(counts), sort_keys=True) +
-                      "; installed source and runtime data bytes verified; skipped or deselected tests block acceptance",
+            "detail": detail,
         }],
     }
-
-
-def merge_admin_reports(args):
-    distribution = Path(__file__).resolve().parents[1] / "components/netops-admin"
-    partitions = admin_partitions(distribution)
-    files = {path.name: path for path in args.merge_admin.iterdir()}
-    expected = {f"admin-{number}.json" for number in range(1, ADMIN_SHARDS + 1)}
-    if files.keys() != expected:
-        raise ValueError(f"Admin report set differs: missing {sorted(expected - files.keys())}, "
-                         f"unexpected {sorted(files.keys() - expected)}")
-    total = 0
-    for number, modules in enumerate(partitions, 1):
-        shard = files[f"admin-{number}.json"]
-        data = json.loads(shard.read_text())
-        counts = data["counts"]
-        passed = counts.get("passed")
-        if type(passed) is not int or passed <= 0 or any(counts.get(key, 0) != 0 for key in
-                                                        ("failed", "error", "skipped", "deselected")):
-            raise ValueError(f"Admin shard {number} must pass every selected test")
-        expected_report = engine_report(args, "admin", counts, [], True)
-        if data != {**expected_report, "shard": number, "modules": modules}:
-            raise ValueError(f"Admin shard {number} report does not match the expected run and modules")
-        total += passed
-    return engine_report(args, "admin", {"passed": total}, [], True)
 
 
 def run(args):
@@ -537,24 +650,31 @@ def run(args):
                                              ROOT_TMP_CASES.get(args.role, ()))
     else:
         plugin, passed = run_pytest(modules, "/pytmp/pytest")
-    report = engine_report(args, role, plugin.counts, plugin.skips, passed)
+    report_expected_failures(plugin)
+    # The report of a direct run of the whole Admin role (--role admin) has no admin_shards: the signed row
+    # engine-amd64-admin takes only the merge of the six shards (merge_admin_reports.py), which carries them.
+    report = engine_report(args, role, plugin.counts, plugin.skips, passed, machine_architecture())
     if shard:
         report.update(shard=int(shard), modules=modules)
     return report, passed
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Engine functional regression of one role on the exact candidate image")
     command = parser.add_mutually_exclusive_group(required=True)
     command.add_argument("--role", choices=(*ROLES, *(f"admin-{n}" for n in range(1, ADMIN_SHARDS + 1))))
-    command.add_argument("--merge-admin", type=Path, help="directory of numbered Admin shard reports")
+    command.add_argument("--merge-admin", type=Path,
+                         help="directory of numbered Admin shard reports; the same checks as release/merge_admin_reports.py, "
+                              "which writes the signed engine-amd64-admin report")
     parser.add_argument("--candidate-commit", required=True)
     parser.add_argument("--candidate-image", required=True)
     parser.add_argument("--output", type=Path, default="/pytmp/engine-report.json")
     args = parser.parse_args()
     if args.merge_admin:
+        # The merge itself lives in merge_admin_reports.py; this option keeps the Actions Admin job of NetOps 1.0.17.
+        from merge_admin_reports import merge
         try:
-            report, passed = merge_admin_reports(args), True
+            report, passed = merge(args.merge_admin, args.candidate_commit, args.candidate_image), True
         except (OSError, ValueError, TypeError, KeyError, AttributeError, ShardError) as error:
             parser.exit(1, f"Admin engine reports: {error}\n")
     else:

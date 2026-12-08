@@ -1,0 +1,5 @@
+show full-configuration switch-controller location
+config switch-controller location
+end
+
+SSS00SSS00000001(Primary) # 

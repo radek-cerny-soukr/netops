@@ -28,11 +28,11 @@ TRAILER = "Crash log interval is 3600 seconds\nMax crash log line number: 16384\
 def _fake_ssh(monkeypatch, body, rc=0):
     sent = []
 
-    def fake_read(auth, platform, command):
+    def fake_read(auth, platform, command, **kwargs):
         sent.append(command)
         return (0, FORTIOS_STATUS) if command == engine._IDENTITY_COMMAND else (rc, body)
 
-    monkeypatch.setattr(engine, "read_from_device", fake_read)
+    monkeypatch.setattr(engine, "_exec_read", fake_read)
     monkeypatch.setattr(engine, "record", lambda event, **fields: None)
     return sent
 
@@ -120,6 +120,7 @@ def test_ssh_read_parses_the_whole_crash_history(monkeypatch):
     assert sent[-1] == "diagnose debug crashlog read"
     rest = _read("crash_log", answer["next_offset"], 48_000, answer["content_sha256"])
     assert rest["ok"] is True and rest["next_offset"] is None
+    assert answer["untrusted_device_output"] + rest["untrusted_device_output"] == CRASH
     log = answer["crash_log"]
     entries = log["entries"] + rest["crash_log"]["entries"]
     assert (log["state"], log["total_lines"], log["unreadable_lines"]) == ("ok", 606, 0)

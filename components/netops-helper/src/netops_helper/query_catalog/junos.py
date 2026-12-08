@@ -142,7 +142,7 @@ COMMON_QUERIES: dict[str, Query] = {
     "tacacs_servers": Query(CONFIG_COMMANDS["tacacs_servers"], NO_SLOTS, "List configured administrative TACACS+ server addresses and non-secret connection settings; empty output means no explicit servers were listed. Requires config_access read.", empty_allowed=True),
     LOG_HISTORY_QUERY: Query(
         LOG_HISTORY_COMMAND, LOG_HISTORY_SLOTS,
-        "Scan up to 2000 lines of the current messages file for event metadata in a start-inclusive, end-exclusive "
+        "Scan up to 2000 lines of the current messages file and return events in a start-inclusive, end-exclusive "
         "device-local YYYY-MM-DDTHH:MM:SS interval of at most seven days. Optionally select an exact severity (0–7) "
         "and enrolled interface; empty output means no matching events were read. Check interval coverage. "
         "Requires the uptime query and CLI access to messages.",

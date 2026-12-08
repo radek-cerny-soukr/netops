@@ -101,3 +101,53 @@ def test_refusal_preserves_previous_backup(operator, wire, capsys, change, reaso
     assert refusal['reason_codes'] == [reason]
     assert list(destination.iterdir()) == [destination / first['artifact']]
     assert calls == ['ls', 'get', 'ls', 'get']
+
+
+def _rsa_host_key():
+    """An OpenSSH ssh-rsa public key ('<type> <base64>') and its SHA-256 pin, like the only host key of X435/X440."""
+    import base64
+    import struct
+
+    def string(value):
+        return struct.pack('>I', len(value)) + value
+
+    blob = string(b'ssh-rsa') + string(b'\x01\x00\x01') + string(b'\x00' + b'\xc3' * 256)
+    text = base64.b64encode(blob).decode('ascii')
+    return 'ssh-rsa ' + text, hashlib.sha256(blob).digest()
+
+
+def test_a_given_host_key_is_pinned_without_a_scan(operator, wire, capsys, monkeypatch):
+    # backup-exos scanned ed25519, ecdsa and rsa: a switch with only an RSA host key logged two
+    # exsshd.RejctConnKeyExchgFail per backup; with --host-key (the host_key of the device entry) nothing is scanned
+    import base64
+
+    destination, flags = operator
+    calls, _ = wire
+    public, digest = _rsa_host_key()
+    pin = 'SHA256:' + base64.b64encode(digest).decode('ascii').rstrip('=')
+    flags = [pin if flag == PIN else flag for flag in flags] + ['--host-key', public]
+
+    def scan(*_args, **_options):
+        raise AssertionError('the host key was scanned')
+
+    monkeypatch.setattr(sftp.hostkey, 'scan', scan)
+    preview = _invoke(capsys, flags)
+    assert preview['result'] == 'ready' and preview['plan']['host_key'] == public and calls == []
+    archived = _invoke(capsys, flags + ['--confirm', preview['plan_sha256']])
+    assert archived['result'] == 'confirmed' and calls == ['ls', 'get']
+    assert (destination / archived['artifact']).is_file()
+
+
+def test_a_host_key_that_does_not_match_the_pin_is_refused_before_any_contact(operator, wire, capsys):
+    destination, flags = operator
+    calls, _ = wire
+    public, _digest = _rsa_host_key()
+    refusal = _invoke(capsys, flags + ['--host-key', public], 3)
+    assert refusal['reason_codes'] == ['backup_request_invalid']
+    assert calls == [] and list(destination.iterdir()) == []
+
+
+def test_without_a_host_key_the_plan_and_the_scan_stay_as_before(operator, wire, capsys):
+    _destination, flags = operator
+    preview = _invoke(capsys, flags)
+    assert 'host_key' not in preview['plan']

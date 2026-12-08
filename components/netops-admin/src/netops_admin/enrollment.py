@@ -131,7 +131,7 @@ def require(runtime, device, accounts, firmware, *, migrate=False, oneshot_proof
 
 def verify_oneshot(runtime, device, access, text, accounts, firmware):
     from netops_admin import fortios, privileges
-    from netops_admin.access import fortios_version_record
+    from netops_admin.access import AccessError, fortios_version_record
 
     def identity(status):
         version = fortios_version_record(status)
@@ -143,18 +143,25 @@ def verify_oneshot(runtime, device, access, text, accounts, firmware):
         return version, serial[0]
 
     snapshot = fortios.Snapshot(text)
+    addresses = dict.fromkeys((device.address, device.check_address or device.address))
+    path_unverified = "enrollment_management_path_unverified"
+    try:
+        live_addresses = fortios.read_management_addresses(snapshot, access.query, *addresses)
+    except (AccessError, Rejected):
+        raise Rejected(["could not read the current FortiOS interface addresses (%s)" % fortios.QUERY_ADDRESSES],
+                       reason_codes=[path_unverified]) from None
     paths = {}
-    for address in dict.fromkeys((device.address, device.check_address or device.address)):
+    for address in addresses:
         try:
             ipaddress.IPv4Address(address)
         except ValueError:
             holder = None
         else:
-            holder = fortios.management_interface(snapshot, address)
+            holder = fortios.management_interface(snapshot, address, live_addresses)
         if holder is None or "ssh" not in holder[1].values("allowaccess"):
-            raise Rejected(["configure the pinned management IPv4 address in Admin address and, if used,"
-                            " check_address; each must be configured on exactly one interface with SSH access"],
-                           reason_codes=["enrollment_management_path_unverified"])
+            raise Rejected(["set the pinned management IPv4 addresses in Admin address and, if used,"
+                            " check_address; each must belong to exactly one interface with SSH access"],
+                           reason_codes=[path_unverified])
         paths[address] = holder[0]
     write_identity = identity(access.query(fortios.QUERY_CLOCK))
     if (access.credential.login == access.check_credential.login

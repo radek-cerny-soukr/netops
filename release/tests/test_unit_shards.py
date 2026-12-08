@@ -20,43 +20,54 @@ UNIT_DOCKER = ("docker run --rm --network none --read-only --tmpfs /tmp:rw,nosui
                "--security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python \"$ref\" "
                "-B -m unittest -v \"$1\"")
 
+CANDIDATE = WORKFLOW.with_name("candidate.yml")
+# Jobs that run the installed product unit tests in shards: ci.yml unit (amd64, image built from the
+# tested commit) and candidate.yml unit-arm64 (the pushed arm64 image of the candidate).
+UNIT_JOBS = {"ci": "unit", "candidate": "unit-arm64"}
+
 # GitHub Actions Jobs API, runs created 2026-11-02 to 2026-12-03 UTC. Values are
-# max(completed_at - started_at) in seconds for successful jobs. Candidate jobs
-# combine architectures or tooling directories where they share one timeout.
-# CI uses push samples for normal limits and workflow_dispatch samples for legacy
-# unit limits.
+# max(completed_at - started_at) in seconds for successful jobs that the 1.0.18
+# redesign did not change. Candidate jobs combine architectures where they share
+# one timeout. Timeout = ceil(seconds / 36) minutes.
 JOB_MAX_SECONDS = {
-    "candidate": {
-        "tooling": 351, "build": 2694, "index": 45, "runtime": 443, "admin-report": 19,
-    },
-    "ci": {
-        "tooling": 519, "report": 5,
-        "unit/1": 1746, "unit/2": 683, "unit/3": 702,
-        "unit/1/legacy": 1091, "unit/2/legacy": 179, "unit/3/legacy": 226,
-    },
+    "candidate": {"index": 45, "runtime": 443},
+    "ci": {"report": 5},
 }
 
-# Final 1.0.16 whole jobs in seconds, from candidate 47179567003
-# (amd64, arm64) and CI 47179566689 (amd64), in that order.
-ENGINE_JOB_SECONDS = {
-    "core": (83, 82, 142),
-    "helper": (977, 1102, 994),
-    "auditor": (459, 500, 625),
-    "admin-1": (1769, 941, 1462),
-    "admin-2": (1565, 1190, 912),
-    "admin-3": (1663, 1136, 1588),
-    "admin-4": (2112, 808, 1053),
-    "admin-5": (1740, 1225, 898),
-    "admin-6": (1116, 1482, 1159),
-}
+# Jobs that the 1.0.18 redesign added or changed have no Jobs API samples of their
+# current form before the first 1.0.18 candidate; their timeouts come from estimates
+# in seconds (the push unit shard from that candidate's measurement):
+# timeout = max(5, ceil(1.5 x estimate / 60)) minutes.
+# - gates 1.5 min, build without the installed unit tests 4 min and tooling per test
+#   directory 5 min (estimates of the redesign);
+# - unit per shard on push: 497 s, the longest amd64 unit shard measured on the first
+#   1.0.18 candidate (Actions CI run 47950490281, shards 460-497 s);
+# - a manual CI run keeps the whole redaction corpus in shard 1: 1091 s measured for
+#   that shard with three shards, at most 226 s for a shard without the corpus;
+# - arm64 unit shards: the amd64 estimates times the arm64/amd64 ratio of the whole
+#   installed unit suite in the candidate build before the redesign (1932/1669 s).
+ARM64_UNIT_RATIO = 1932 / 1669
+UNIT_SHARD_SECONDS = {"push": 497, "manual with the corpus": 1091, "manual": 226}
 
-# Keep the prior 1.0.16 engine limits as floors when they exceed 1.5×.
-# Auditor and Admin-3 use estimated floors as preventive headroom for expanded
-# 1.0.17 suites. The Jobs API measurements above are from 1.0.16.
-ENGINE_TIMEOUT_FLOORS = {
-    "candidate": (3, 45, 35, 65, 45, 84, 53, 50, 45),
-    "ci": (5, 55, 35, 60, 45, 84, 50, 50, 46),
-}
+
+def unit_estimates(job, shards, ratio=1.0):
+    estimates = {}
+    for shard in range(1, shards + 1):
+        estimates[f"{job}/{shard}"] = UNIT_SHARD_SECONDS["push"] * ratio
+        manual = UNIT_SHARD_SECONDS["manual with the corpus" if shard == 1 else "manual"]
+        estimates[f"{job}/{shard}/legacy"] = manual * ratio
+    return estimates
+
+
+def job_estimate_seconds(shards):
+    return {
+        "candidate": {"gates": 90, "build": 240, **unit_estimates("unit-arm64", shards, ARM64_UNIT_RATIO)},
+        "ci": {"tooling": 300, **unit_estimates("unit", shards)},
+    }
+
+
+def estimated_timeout(seconds):
+    return max(5, math.ceil(1.5 * seconds / 60))
 
 
 def workflow_text():
@@ -268,11 +279,12 @@ class RepositoryShards(unittest.TestCase):
 
     def test_ci_modes_keep_redaction_within_the_workflow_timeouts(self):
         count, _ = configured_shards()
-        unit_job = job_bodies()["unit"]
+        unit_jobs = (job_bodies()["unit"], job_bodies(CANDIDATE.read_text(encoding="utf-8"))["unit-arm64"])
         legacy_plan, _ = shards.assign(shards.modules(), count)
-        for event, timeout_key in (("push", "timeout"), ("pull_request", "timeout"),
-                                   ("workflow_dispatch", "legacy_timeout")):
-            with self.subTest(event=event):
+        for (event, timeout_key), unit_job in ((mode, job) for mode in (("push", "timeout"), ("pull_request", "timeout"),
+                                                                        ("workflow_dispatch", "legacy_timeout"))
+                                               for job in unit_jobs):
+            with self.subTest(event=event, job=unit_job.split("\n", 1)[0]):
                 manual = event == "workflow_dispatch"
                 args = ("--tests", "tests/v1", "--shards", str(count))
                 check_args = ("--ignore-stale-weights",) if manual else ()
@@ -400,45 +412,75 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("unittest discover -s /opt/netops/tests", text)
         self.assertNotIn("--privileged", text)
 
-    def test_workflow_timeouts_match_the_measured_budgets(self):
+    def test_workflow_timeouts_match_the_measured_and_estimated_budgets(self):
+        count, _ = configured_shards()
+        estimates = job_estimate_seconds(count)
+        manual_timeout = "${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}"
         for workflow, measured in JOB_MAX_SECONDS.items():
             path = WORKFLOW.with_name(f"{workflow}.yml")
             jobs = job_bodies(path.read_text(encoding="utf-8"))
             expected = {key: (seconds + 35) // 36 for key, seconds in measured.items()}
-            expected.update({"admin-report": 2} if workflow == "candidate" else {"report": 5})
-            for (role, seconds), floor in zip(ENGINE_JOB_SECONDS.items(), ENGINE_TIMEOUT_FLOORS[workflow], strict=True):
-                minimum = math.ceil(1.5 * max(seconds) / 60)
-                key = f"engine/{role}"
-                expected[key] = max(minimum, floor)
-                if workflow == "ci" and role != "auditor":
-                    expected[key + "/legacy"] = max(minimum, floor if role in ("core", "helper", "admin-3") else 50)
             if workflow == "ci":
-                expected["unit/1/legacy"] = max(expected["unit/1/legacy"], expected["unit/1"])
+                # One 5 s sample; the floor covers artifact retrieval and check publishing.
+                expected["report"] = 5
+            expected.update({key: estimated_timeout(seconds) for key, seconds in estimates[workflow].items()})
             self.assertEqual(set(jobs), {key.split("/")[0] for key in expected})
-
             for job, body in jobs.items():
                 with self.subTest(workflow=workflow, job=job):
                     limits = re.findall(r"(?m)^    timeout-minutes: (.+?)(?: #.*)?$", body)
-                    if job not in ("unit", "engine"):
+                    if job != UNIT_JOBS[workflow]:
                         self.assertEqual(limits, [str(expected[job])])
                         continue
-
-                    if job == "unit":
-                        expression = "${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}"
-                        self.assertEqual(limits, [expression])
-                    axis = "role" if job == "engine" else "shard"
-                    matrix = re.search(rf"(?m)^        {axis}: \[([^\]]+)\]$", body)[1].split(", ")
-                    rows = re.findall(rf"(?m)^          - {axis}: ([\w-]+)\n"
+                    self.assertEqual(limits, [manual_timeout])
+                    matrix = re.search(r"(?m)^        shard: \[([^\]]+)\]$", body)[1].split(", ")
+                    rows = re.findall(r"(?m)^          - shard: (\d+)\n"
                                       r"            timeout: (\d+)(?: #.*)?$"
-                                      r"(?:\n            legacy_timeout: (\d+)(?: #.*)?$)?", body)
+                                      r"\n            legacy_timeout: (\d+)(?: #.*)?$", body)
                     self.assertCountEqual([member for member, _, _ in rows], matrix)
                     actual = {}
                     for member, normal, legacy in rows:
-                        key = f"{job}/{member}"
-                        actual[key] = int(normal)
-                        if legacy:
-                            actual[key + "/legacy"] = int(legacy)
+                        actual[f"{job}/{member}"] = int(normal)
+                        actual[f"{job}/{member}/legacy"] = int(legacy)
                     self.assertEqual(actual, {key: val for key, val in expected.items() if key.startswith(job + "/")})
+
+    def test_the_candidate_runs_the_ci_unit_shards_on_the_pushed_arm64_image(self):
+        count, matrix = configured_shards()
+        candidate = CANDIDATE.read_text(encoding="utf-8")
+        body = job_bodies(candidate)["unit-arm64"]
+        self.assertIn("    needs: build\n    runs-on: ubuntu-24.04-arm\n", body)
+        self.assertIn('      CI_TOOLS: "."\n      UNIT_SHARDS: "%d"\n' % count, body)
+        self.assertEqual(re.search(r"(?m)^        shard: \[([0-9, ]+)\]$", body)[1].split(", "), [str(n) for n in matrix])
+        # the same run block as the unit job of ci.yml, byte for byte
+        self.assertEqual(run_block("Run the installed product unit tests", "  unit-arm64:\n" + body),
+                         run_block("Run the installed product unit tests"))
+        self.assertEqual(candidate.count("      - name: Run the installed product unit tests\n"), 1)
+        # the image is the pushed arm64 digest of the build job: pulled by digest, never built here
+        pull = run_block("Pull the pushed arm64 image by digest", "  unit-arm64:\n" + body)
+        self.assertIn("          DIGEST: ${{ needs.build.outputs.digest_arm64 }}\n"
+                      "          CONFIG: ${{ needs.build.outputs.config_arm64 }}\n", body)
+        self.assertIn('[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]', pull)
+        self.assertIn('[[ "$CONFIG" =~ ^sha256:[0-9a-f]{64}$ ]]', pull)
+        self.assertIn('ref="$IMAGE@$DIGEST"', pull)
+        self.assertIn('docker pull --platform linux/arm64 "$ref"', pull)
+        self.assertIn('test "$(docker image inspect --format \'{{.Id}}\' "$ref")" = "$CONFIG"', pull)
+        self.assertIn('> "$RUNNER_TEMP/netops-ci-unit.iid"', pull)
+        # the digest comes as a job output; the image artifact with the saved tar is never downloaded here
+        self.assertNotIn("download-artifact", body)
+        self.assertNotIn("docker load", body)
+        self.assertNotIn(".docker.tar", body)
+        build = job_bodies(candidate)["build"]
+        self.assertIn("    outputs:\n      digest_arm64: ${{ steps.push.outputs.digest_arm64 }}\n"
+                      "      config_arm64: ${{ steps.push.outputs.config_arm64 }}\n", build)
+        push = run_block("Build and push the image by digest", "  build:\n" + build)
+        self.assertIn("      - name: Build and push the image by digest\n        id: push\n", build)
+        self.assertIn('echo "digest_$ARCH=$(cat "out/digest-$ARCH.txt")"', push)
+        self.assertIn('echo "config_$ARCH=$(cat "out/config-$ARCH.txt")"', push)
+        self.assertIn('} >> "$GITHUB_OUTPUT"', push)
+        self.assertLess(push.index('grep -Eqx \'sha256:[0-9a-f]{64}\' "out/digest-$ARCH.txt"'), push.index("$GITHUB_OUTPUT"))
+        self.assertNotIn("docker build", body)
+        self.assertNotIn("buildx", body)
+        self.assertLess(body.index("Pull the pushed arm64 image by digest"), body.index("Run the installed product unit tests"))
+        self.assertNotIn("unittest discover", candidate)
 
     def check_unit_pipeline(self, failing, tools_directory=".", failing_module="test_a"):
         with tempfile.TemporaryDirectory(prefix="unit-pipeline-") as directory:
@@ -535,11 +577,11 @@ CHECKOUT_TOOLS = """      - name: Check out the CI tools of this workflow revisi
 """
 HEAD = "1" * 40
 TAGGED = "2" * 40
-REPORT_ROLES = "core helper auditor admin-1 admin-2 admin-3 admin-4 admin-5 admin-6"
+REPORT_TOOLING = "root release acceptance sign"
 
 
 def expected_items(shards):
-    return ["tooling"] + ["unit-%d" % shard for shard in range(1, shards + 1)] + ["engine-" + role for role in REPORT_ROLES.split()]
+    return ["tooling-" + item for item in REPORT_TOOLING.split()] + ["unit-%d" % shard for shard in range(1, shards + 1)]
 
 
 class ManualRun(unittest.TestCase):
@@ -554,7 +596,8 @@ class ManualRun(unittest.TestCase):
 
     def test_manual_jobs_test_the_input_ref_and_load_tools_from_the_workflow_revision(self):
         jobs = job_bodies()
-        for job in ("tooling", "unit", "engine"):
+        self.assertEqual(set(jobs), {"tooling", "unit", "report"})
+        for job in ("tooling", "unit"):
             with self.subTest(job=job):
                 body = jobs[job]
                 self.assertEqual(body.count("uses: actions/checkout@"), 2)
@@ -567,23 +610,19 @@ class ManualRun(unittest.TestCase):
         self.assertIn("          ref: ${{ github.sha }}", jobs["report"])
         self.assertNotIn("inputs.ref", jobs["report"].split("      - name: Record")[0])
 
-    def test_the_tested_commit_names_the_image_and_the_engine_reports(self):
+    def test_the_tested_commit_names_the_image(self):
         text = workflow_text()
-        jobs = job_bodies(text)
         identity = run_block("Identify the tested commit")
-        # GITHUB_SHA / github.sha only in the identity step (push, pull_request) and for the CI tools checkout
-        self.assertEqual(text.count("GITHUB_SHA"), 3 * identity.count("GITHUB_SHA"))
-        self.assertEqual(text.count("github.sha"), 4)
-        for job in ("unit", "engine"):
-            with self.subTest(job=job):
-                build = run_block("Build the native product image from locked dependencies", "  " + job + ":\n" + jobs[job])
-                self.assertIn('--build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"', build)
-                self.assertEqual(build.count('"netops-ci-product:$TESTED_SHA"'), 2)
-        engine = run_block("Run the installed engine suite")
-        self.assertIn('product="netops-ci-product:$TESTED_SHA"', engine)
-        self.assertIn('--candidate-commit "$TESTED_SHA"', engine)
-        self.assertIn('--entrypoint /testenv/bin/python', engine)
-        self.assertIn('target=/ci-tools,readonly', engine)
+        # GITHUB_SHA / github.sha only in the identity step (push, pull_request) of tooling and unit
+        # and for the CI tools checkouts of tooling, unit and report
+        self.assertEqual(text.count("GITHUB_SHA"), 2 * identity.count("GITHUB_SHA"))
+        self.assertEqual(text.count("github.sha"), 3)
+        build = run_block("Build the native product image from locked dependencies")
+        self.assertIn('--build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"', build)
+        self.assertEqual(build.count('"netops-ci-product:$TESTED_SHA"'), 2)
+        self.assertEqual(text.count("      - name: Build the native product image from locked dependencies\n"), 1)
+        # no engine job: the engine regression runs outside GitHub Actions on the candidate image
+        self.assertNotIn("engine", text)
 
     def run_identity(self, event):
         with tempfile.TemporaryDirectory(prefix="tested-commit-") as directory:
@@ -619,15 +658,15 @@ class ManualRun(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^ *[a-z-]+: write$", text), ["      checks: write"])
         report = job_bodies(text)["report"]
         self.assertIn("    if: ${{ always() && github.event_name == 'workflow_dispatch' }}\n"
-                      "    needs: [tooling, unit, engine]\n", report)
+                      "    needs: [tooling, unit]\n", report)
         self.assertIn("    permissions:\n      checks: write\n      contents: read\n", report)
         self.assertIn("          GH_TOKEN: ${{ github.token }}\n", report)
         # inputs reach the shell only through the environment
-        self.assertEqual(text.count("inputs.ref"), 4)
+        self.assertEqual(text.count("inputs.ref"), 3)
         self.assertIn("          REF: ${{ inputs.ref }}\n", report)
 
-    def run_report(self, results, ref="v1.0.12", shards="3", extra=()):
-        """results maps an item (tooling, unit-<n>, engine-<role>) to the SHA it uploaded; absent = no artifact."""
+    def run_report(self, results, ref="v1.0.12", shards="5", extra=()):
+        """results maps an item (tooling-<item>, unit-<n>) to the SHA it uploaded; absent = no artifact."""
         with tempfile.TemporaryDirectory(prefix="ci-report-") as directory:
             root = Path(directory)
             tools = root / "bin"
@@ -659,7 +698,7 @@ class ManualRun(unittest.TestCase):
             environment = dict(os.environ, CALLS=str(calls), TAGGED=TAGGED, EXPECTED_PATH=urllib.parse.quote(ref, safe=""),
                                GITHUB_REPOSITORY="owner/repo", GITHUB_SERVER_URL="https://server.invalid",
                                GITHUB_RUN_ID="42", ATTEMPT="2", GITHUB_STEP_SUMMARY=str(root / "summary"), REF=ref, GH_TOKEN="token",
-                               UNIT_SHARDS=shards, ENGINE_ROLES=REPORT_ROLES,
+                               UNIT_SHARDS=shards, TOOLING_ITEMS=REPORT_TOOLING,
                                PATH=str(tools) + os.pathsep + os.environ.get("PATH", os.defpath))
             result = subprocess.run(["bash", "-c", run_block("Record the result as the check run CI on the tested commit")],
                                     cwd=root, env=environment, capture_output=True, text=True, timeout=60)
@@ -689,8 +728,8 @@ class ManualRun(unittest.TestCase):
             return fields["conclusion"], summary
 
     def test_report_is_success_only_when_every_matrix_item_passed_on_the_commit_of_ref(self):
-        everything = {item: TAGGED for item in expected_items(3)}
-        self.assertEqual(len(everything), 4 + len(REPORT_ROLES.split()))
+        everything = {item: TAGGED for item in expected_items(5)}
+        self.assertEqual(len(everything), len(REPORT_TOOLING.split()) + 5)
         conclusion, summary = self.run_report(everything)
         self.assertEqual(conclusion, "success")
         self.assertNotIn("missing or failed", summary)
@@ -719,15 +758,21 @@ class ManualRun(unittest.TestCase):
             self.assertEqual(summary.split("missing or failed: ", 1)[1].count("(missing)"), len(everything))
 
     def test_report_expects_one_result_per_configured_shard_and_no_other(self):
-        # a fourth shard that never ran fails a run configured for four shards
-        self.assertEqual(self.run_report({item: TAGGED for item in expected_items(3)}, shards="4")[0], "failure")
-        self.assertEqual(self.run_report({item: TAGGED for item in expected_items(4)}, shards="4")[0], "success")
-        conclusion, summary = self.run_report({item: TAGGED for item in expected_items(3)}, extra=("unit-4",))
+        # a sixth shard that never ran fails a run configured for six shards
+        self.assertEqual(self.run_report({item: TAGGED for item in expected_items(5)}, shards="6")[0], "failure")
+        self.assertEqual(self.run_report({item: TAGGED for item in expected_items(6)}, shards="6")[0], "success")
+        conclusion, summary = self.run_report({item: TAGGED for item in expected_items(5)}, extra=("unit-6",))
         self.assertEqual(conclusion, "failure")
-        self.assertIn("unit-4 (unexpected)", summary)
+        self.assertIn("unit-6 (unexpected)", summary)
+        # results of the removed engine jobs or of the former single tooling job are not expected
+        for stale in ("engine-admin-1", "tooling"):
+            with self.subTest(stale=stale):
+                conclusion, summary = self.run_report({item: TAGGED for item in expected_items(5)}, extra=(stale,))
+                self.assertEqual(conclusion, "failure")
+                self.assertIn(stale + " (unexpected)", summary)
 
     def test_report_resolves_a_commit_sha_and_quotes_the_ref_in_the_api_path(self):
-        everything = {item: TAGGED for item in expected_items(3)}
+        everything = {item: TAGGED for item in expected_items(5)}
         self.assertEqual(self.run_report(everything, ref=TAGGED)[0], "success")
         self.assertEqual(self.run_report(everything, ref="../x?y")[0], "success")
 

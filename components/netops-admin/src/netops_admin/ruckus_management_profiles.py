@@ -55,9 +55,7 @@ CONFIG_SECTIONS = ("SNMP Agent:", "SNMP Trap:", "SNMPV3 Agent:", "Administrator 
 AAA_QUERY = "show aaa all"
 CONFIG_QUERY = "show config"
 FIELD = re.compile(r"^\s+([^=]+?)\s*=\s?(.*?)\s*$")
-TRAP_COMMUNITY_FIELD = re.compile(r"(?i)^([^\S\r\n]*trap server community[^\S\r\n]*=)(.*)$")
-SECRET_LABEL = re.compile(r"(?i)community|phrase|password|secret|key|token")
-REDACTED = "<redacted>"
+_LEGACY_SECRET_LABEL = re.compile(r"community|phrase|password|secret|key|token", re.I)
 COMMUNITY_REF_PREFIX = "<vault-secret:"
 VAULT_REFERENCE = re.compile(r"<vault-secret:([A-Z][A-Z0-9_]+)>")
 COMMUNITY_REF = re.compile(r"^SNMP_COMMUNITY_[A-Z0-9_]{1,48}$")
@@ -75,16 +73,9 @@ def refuse(table: str) -> None:
 
 
 def redact(text: str) -> str:
-    rows = []
-    for line in text.replace("\r", "").split("\n"):
-        if trap := TRAP_COMMUNITY_FIELD.fullmatch(line):
-            rows.append(trap[1] + " " + REDACTED if trap[2].strip() else line)
-            continue
-        found = FIELD.match(line)
-        if found and SECRET_LABEL.search(found.group(1)) and found.group(2):
-            line = line[:line.index("=") + 1] + " " + REDACTED
-        rows.append(line)
-    return "\n".join(rows)
+    from netops_admin.ruckus import redact as redact_listing
+
+    return redact_listing(text)
 
 
 def config_sections(config: str) -> list:
@@ -338,13 +329,17 @@ def entries(snapshot, table: str, entry_class):
     return found
 
 
-def rest_digest(snapshot, table: str, key: str) -> str:
+def rest_digest(snapshot, table: str, key: str, *, legacy=False) -> str:
     rows = ["%s\n%s %s" % (snapshot.firmware, table, key)]
-    rows.extend(snapshot.management.digest_rows(table, key))
+    for row in snapshot.management.digest_rows(table, key):
+        field = FIELD.match(row) if legacy else None
+        if field and field[2] and _LEGACY_SECRET_LABEL.search(field[1]):
+            row = row.partition("=")[0] + "= <redacted>"
+        rows.append(row)
     rows.append("WLANS")
     for name in sorted(snapshot.wlans):
         rows.append("WLAN %s" % name)
-        rows.extend(snapshot.wlans[name]["lines"])
+        rows.extend(snapshot.wlan_lines(name, legacy=legacy))
     return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
 
 

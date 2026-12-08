@@ -22,12 +22,17 @@ import json
 import re
 
 from netops.redaction_spans import Marked, edits, sub, replace, mask, loads, dumps
+import release_1_0_8_chain as released_helper
 
 
-_PROXY_PATH = pathlib.Path(__file__).resolve().parents[3] / "tests/v1/fixtures/proxy_sanitize_1_0_8.py"
+_FIXTURES = pathlib.Path(__file__).resolve().parents[3] / "tests/v1/fixtures"
+_PROXY_PATH = _FIXTURES / "proxy_sanitize_1_0_8.py"
 _PROXY_SPEC = importlib.util.spec_from_file_location("frozen_proxy_1_0_8", _PROXY_PATH)
 PROXY_1_0_8 = importlib.util.module_from_spec(_PROXY_SPEC)
 _PROXY_SPEC.loader.exec_module(PROXY_1_0_8)
+_WORKER_SPEC = importlib.util.spec_from_file_location("frozen_worker_1_0_8", _FIXTURES / "redaction_1_0_8.py")
+WORKER_1_0_8 = importlib.util.module_from_spec(_WORKER_SPEC)
+_WORKER_SPEC.loader.exec_module(WORKER_1_0_8)
 
 
 def _unsupported_frozen_public_api(*args, **kwargs):
@@ -41,13 +46,13 @@ PROXY_1_0_8.sanitize_text = _unsupported_frozen_public_api
 from netops_helper import sanitize as _tracked_spans
 for _name in ("edits", "sub", "replace", "loads", "dumps"):
     setattr(PROXY_1_0_8, _name, getattr(_tracked_spans, _name))
+    setattr(WORKER_1_0_8, _name, getattr(_tracked_spans, _name))
 
 
 def bind_layers():
-    """The later layers, unchanged since 1.0.8; bound at call time."""
-    from netops_helper import sanitize
-    globals().update(_mark_snmp=sanitize._mark_snmp, _mask_snmp=sanitize._mask_snmp,
-                     strip_terminal_controls=sanitize.strip_terminal_controls)
+    """Bind the frozen SNMP context and terminal rules."""
+    globals().update(_mark_snmp=released_helper._mark_snmp, _mask_snmp=released_helper._mask_snmp,
+                     strip_terminal_controls=released_helper.strip_terminal_controls)
 
 
 _SECRET_LABELS = (
@@ -292,14 +297,13 @@ def _redact_credentials(value: str, normalized: tuple[str, ...]) -> str:
     value = _assigned(ASSIGNED_BARE_SECRET, _replace_bare, value)
     return value
 
-def _settle_response(value, secrets, *, helper=False):
+def _settle_response(value, secrets, *, helper=False, credentials=None):
     """Run the pre-SNMP layers to a fixed point on the same document."""
-    from netops.redaction import redact as product_redact
-
+    credentials = credentials or _redact_credentials
     normalized = tuple(sorted({str(item) for item in secrets if len(str(item).encode("utf-8")) >= 3}, key=len, reverse=True))
     for _ in range(8):
-        original = _redact_credentials(value, normalized) if helper else value
-        cleaned = product_redact(PROXY_1_0_8._sanitize_object(original, secrets), secrets)[0]
+        original = credentials(value, normalized) if helper else value
+        cleaned = WORKER_1_0_8.redact(PROXY_1_0_8._sanitize_object(original, secrets), secrets)[0]
         if cleaned == value:
             return value
         value = cleaned
@@ -328,7 +332,7 @@ def _needs_worker_before_mask(value, secrets):
         return any(_needs_worker_before_mask(child, secrets) for child in value)
     return False
 
-def _snmp_response(value, secrets, *, helper=False):
+def _snmp_response(value, secrets, *, helper=False, credentials=None):
     # Context is captured before legacy rules can consume quotes or block headers.
     # Track only actual credential ranges through their unchanged legacy chain.
     original = _mark_snmp(value) if PROXY_1_0_8._contains_snmp(value) else value
@@ -337,23 +341,23 @@ def _snmp_response(value, secrets, *, helper=False):
         if (isinstance(original, Marked) and original.spans and cleaned == original
                 and not _needs_worker_before_mask(cleaned, secrets)):
             return _mask_snmp(cleaned)
-    settled = _settle_response(original, secrets, helper=helper)
+    settled = _settle_response(original, secrets, helper=helper, credentials=credentials)
     for _ in range(8):
         cleaned = _mask_snmp(settled)
         if cleaned == settled:
             return cleaned
         # Legacy matches can remove a CR/newline and extend a community's
         # remaining line. Recheck only after a change, after preserving its floor.
-        settled = _mark_snmp(_settle_response(cleaned, secrets, helper=helper))
+        settled = _mark_snmp(_settle_response(cleaned, secrets, helper=helper, credentials=credentials))
     raise ValueError('redaction could not be verified; output withheld')
 
-def redact_response(text: str, secrets: Iterable[str] = ()) -> str:
+def redact_response(text: str, secrets: Iterable[str] = (), *, credentials=None) -> str:
     """Capture original SNMP ranges and preserve the complete legacy secrecy floor.
 
     Preserve the raw-input floor before cleaning terminal controls; repeat the
     complete chain on the cleaned text so controls cannot disguise a label.
     """
     secrets = tuple(secrets)
-    text = _snmp_response(text, secrets, helper=True)
+    text = _snmp_response(text, secrets, helper=True, credentials=credentials)
     cleaned = strip_terminal_controls(text)
-    return _snmp_response(cleaned, secrets, helper=True) if cleaned != text else text
+    return _snmp_response(cleaned, secrets, helper=True, credentials=credentials) if cleaned != text else text

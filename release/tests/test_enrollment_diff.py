@@ -70,6 +70,35 @@ async def gather(manager, values) -> list:
 """
 
 
+# Python 3.11 reference of the canonical AST serialization. The binding hash must not depend on the
+# Python version, so the tests compare _canonical_ast of the running Python with this fixed data.
+# Generated on Python 3.11 (image python:3.11-slim) from the repository root by:
+#   python3 -B -c 'import json, sys; sys.path.insert(0, "release/tests"); import test_enrollment_diff as t; \
+#     print(json.dumps(t.python_311_reference(), indent=1, sort_keys=True))' \
+#     > release/tests/fixtures/ast-python-3.11.json
+PYTHON_311_FIXTURE = HERE / "fixtures" / "ast-python-3.11.json"
+
+
+def python_311_reference():
+    """Reference data from the running Python; run only on Python 3.11 to regenerate the fixture."""
+    if sys.version_info[:2] != (3, 11):
+        raise RuntimeError("the AST reference must be generated on Python 3.11")
+    dumps = {node.name: ast.dump(node, include_attributes=False) for node in ast.parse(AST_SOURCE).body
+             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))}
+    # Fields that default to None in Python 3.11; ast.dump omits them when they are None.
+    fields = {}
+    for name, cls in vars(ast).items():
+        if isinstance(cls, type) and issubclass(cls, ast.AST):
+            omitted = [field for field in cls._fields if getattr(cls, field, ...) is None]
+            if omitted:
+                fields[name] = omitted
+    return {"python": "%d.%d.%d" % sys.version_info[:3], "ast_dump": dumps, "none_default_fields": fields}
+
+
+def python_311_fixture():
+    return json.loads(PYTHON_311_FIXTURE.read_text(encoding="utf-8"))
+
+
 def snapshot(version):
     return enrollment_diff.load_snapshot(FIXTURES / ("enrollment-%s.json" % version))
 
@@ -79,12 +108,14 @@ def git(directory, *args):
 
 
 class CanonicalBinding(unittest.TestCase):
-    @unittest.skipUnless(sys.version_info[:2] == (3, 11), "reference AST dump is from Python 3.11")
     def test_ast_dump_matches_python_311(self):
-        for node in ast.parse(AST_SOURCE).body:
-            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                with self.subTest(node=node.name):
-                    self.assertEqual(enrollment_diff._canonical_ast(node), ast.dump(node, include_attributes=False))
+        reference = python_311_fixture()["ast_dump"]
+        nodes = {node.name: node for node in ast.parse(AST_SOURCE).body
+                 if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.assertEqual(sorted(nodes), sorted(reference))
+        for name, node in nodes.items():
+            with self.subTest(node=name):
+                self.assertEqual(enrollment_diff._canonical_ast(node), reference[name])
 
     def test_sample_ast_hash_matches_python_311(self):
         serialized = enrollment_diff._canonical_ast(ast.parse(AST_SOURCE))
@@ -115,23 +146,9 @@ class CanonicalBinding(unittest.TestCase):
             self.assertNotIn("is_lazy", ast.ImportFrom._fields)
             self.assert_eager_imports_match_python_311()
 
-    @unittest.skipUnless(sys.version_info[:2] in ((3, 11), (3, 12)), "reference AST fields are from Python 3.11")
     def test_omitted_fields_match_python_311_defaults(self):
-        added_classes = {"TypeAlias", "type_param", "TypeVar", "ParamSpec", "TypeVarTuple"}
-        expected = {}
-        for name, cls in vars(ast).items():
-            if not isinstance(cls, type) or not issubclass(cls, ast.AST) or name in added_classes:
-                continue
-            fields = tuple(field for field in cls._fields
-                           if field != "type_params" and getattr(cls, field, ...) is None)
-            if fields:
-                expected[name] = fields
-        actual = dict(enrollment_diff._LEGACY_NONE_FIELDS)
-        if sys.version_info[:2] == (3, 12):
-            # The deprecated NameConstant constructor produces a Constant on both versions.
-            # Python 3.12 removed its separate field declarations.
-            self.assertEqual(actual.pop("NameConstant"), ("kind",))
-        self.assertEqual(actual, expected)
+        expected = {name: tuple(fields) for name, fields in python_311_fixture()["none_default_fields"].items()}
+        self.assertEqual(enrollment_diff._LEGACY_NONE_FIELDS, expected)
 
     def test_ast_hash_matches_python_311(self):
         source = """def binding():

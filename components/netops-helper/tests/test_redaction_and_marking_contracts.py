@@ -4,14 +4,124 @@ import struct
 from types import SimpleNamespace
 
 import pytest
-from netops_helper import engine, proxy, proxy_sanitize
+from netops_helper import engine, proxy, proxy_sanitize, sanitize
 from netops_helper.auth import PolicyScopeError
+from netops_core.secret_classes import secret_at
 from test_engine_safety import auth
 
 
-@pytest.mark.parametrize("key", ["app_password", "api-secret", "app_token", "app_community", "app_private_key", "password_app", "secret_app", "token_app", "community_app", "private_key_app"])
+@pytest.mark.parametrize("key", ["app_password", "api-secret", "app_token", "snmp_community", "app_private_key", "password_app", "secret_app", "token_app", "rocommunity", "private_key_app"])
 def test_structured_secrets_are_redacted_for_every_documented_key_shape(key):
     assert proxy_sanitize.sanitize_object({key: "fixture-value"}) == {key: "<REDACTED>"}
+
+
+@pytest.mark.parametrize("key", ["community", "app_community", "community_app"])
+def test_a_community_key_is_a_secret_only_in_an_snmp_object(key):
+    # Secret classes: an SNMP community is a secret, a BGP community attribute a routing fact.
+    assert proxy_sanitize.sanitize_object({"snmp": {key: "fixture-value"}}) == {"snmp": {key: "<REDACTED>"}}
+    assert proxy_sanitize.sanitize_object({"type": "snmp", key: "fixture-value"}) == {"type": "snmp", key: "<REDACTED>"}
+    path = {"prefix": "198.51.100.0/24", key: "65000:100 no-export"}
+    assert proxy_sanitize.sanitize_object(path) == path
+
+
+def test_structured_snmp_and_bgp_communities_use_protocol_fields():
+    snmp = {"version": "v2c", "community": "x"}
+    bgp = {"prefix": "198.51.100.0/24", "as_path": [65000], "community": "65000:100",
+           "description": "snmp collector route"}
+    document = {"snmp": [snmp, bgp], "route": bgp}
+    expected = {"snmp": [{**snmp, "community": "<REDACTED>"}, bgp], "route": bgp}
+    assert proxy_sanitize.sanitize_object(document) == expected
+    assert json.loads(proxy_sanitize.sanitize_text(json.dumps(document))) == expected
+    assert proxy_sanitize.sanitize_object({"description": "snmp", "community": "65000:100"}) == {
+        "description": "snmp", "community": "65000:100"}
+
+
+def test_proxy_keeps_records_whose_secret_keys_collide():
+    source = {"synthetic-one": 1, "synthetic-two": 2, "<REDACTED> (2)": 3}
+    expected = [("<REDACTED>", 1), ("<REDACTED> (3)", 2), ("<REDACTED> (2)", 3)]
+    secrets = ("synthetic-one", "synthetic-two")
+    assert list(proxy_sanitize.sanitize_object(source, secrets).items()) == expected
+    assert list(json.loads(proxy_sanitize.sanitize_text(json.dumps(source), secrets)).items()) == expected
+    for redact in (sanitize.redact, sanitize.redact_response):
+        assert list(json.loads(redact(json.dumps(source), secrets)).items()) == expected
+
+
+@pytest.mark.parametrize("line", [
+    'snmp-server host 192.0.2.5 community "synthetic-ro" trap-level all',
+    "snmp-server host 192.0.2.5 trap version v2c community synthetic-ro",
+    "snmp-server host inside 192.0.2.5 community synthetic-ro",
+    "snmp host 192.0.2.5 community synthetic-ro",
+    "snmp-agent target-host trap address udp-domain 192.0.2.5 community synthetic-ro",
+    "Community name: synthetic-ro",
+    "Community SecurityName: synthetic-ro",
+    "snmp community add name=synthetic-ro",
+    "config snmp community create synthetic-ro",
+    "snmp-agent community read synthetic-ro",
+    "snmp {\n    community synthetic-ro { authorization read-only; }\n}",
+    'groups { net { snmp { community "synthetic-ro" { authorization read-only; } } } }',
+])
+def test_contextual_snmp_masks_only_the_community(line):
+    text = line + '\npolicy-options { community routing { members 65000:100; } }'
+    expected = text.replace('"synthetic-ro"', '<REDACTED>').replace('synthetic-ro', '<REDACTED>')
+    assert secret_at(text, text.index('synthetic-ro'))
+    assert not secret_at(text, text.index('routing'))
+    for redact in (sanitize.redact, sanitize.redact_response, proxy_sanitize.sanitize_text):
+        assert redact(text) == expected
+        assert json.loads(redact(json.dumps({"config": text}))) == {"config": expected}
+
+
+def test_junos_snmp_context_ignores_braces_in_strings_and_comments():
+    text = ('snmp { # }\n'
+            '    description "community public { }";\n'
+            '    /* } */ community synthetic-ro { authorization read-only; }\n'
+            '}\n'
+            'policy-options { community public { members 65000:100; } }')
+    assert sanitize.redact_response(text) == text.replace("synthetic-ro", "<REDACTED>")
+
+
+def test_numeric_community_is_secret_only_in_the_snmp_context():
+    snmp = "config system snmp community\n    edit 1\n    set community 12345\n    next\nend"
+    bgp = "\nroute-map OUT permit 10\n    set community 12345\n    set community 65000:100 additive"
+    assert secret_at(snmp, snmp.index("12345"))
+    assert not secret_at(bgp, bgp.index("12345"))
+    for redact in (sanitize.redact, sanitize.redact_response, proxy_sanitize.sanitize_text):
+        assert redact(snmp + bgp) == snmp.replace("12345", "<REDACTED>") + bgp
+
+
+def test_proxy_keeps_snmp_protection_after_a_wrapped_account_label():
+    text = "unset\npassword \r\nsnmp community synthetic-ro\r\n"
+    assert "synthetic-ro" not in proxy_sanitize.sanitize_text(text)
+
+
+def test_snmp_community_cannot_consume_the_outer_json_quote():
+    source = {'config': 'set name \nsnmp-server community synthetic-ro"', 'next': 'visible'}
+    cleaned = json.loads(sanitize.redact_response(json.dumps(source)))
+    assert cleaned == {'config': 'set name \nsnmp-server community <REDACTED>', 'next': 'visible'}
+
+
+def test_proxy_keeps_wrapped_encrypted_password_after_an_assignment():
+    text = "password = synthetic-first\tEncrypted\npasswd \tsynthetic-second"
+    assert "synthetic-second" not in proxy_sanitize.sanitize_text(text)
+
+
+def test_proxy_keeps_a_wrapped_command_at_the_end_of_an_assignment():
+    source = 'password = synthetic-first    unset\nPasswd "synthetic-second"\r\nsnmp community synthetic-third'
+    actual = sanitize.redact_response(source)
+    assert all(value not in actual for value in ("synthetic-first", "synthetic-second", "synthetic-third"))
+
+
+def test_credential_rules_do_not_consume_adjacent_value_labels():
+    encrypted = 'encrypted password\n ENC\\r\\nsynthetic-first"passphrase": "synthetic-second"'
+    assert 'synthetic-second' not in sanitize.redact_response(encrypted)
+    account = 'passphrase = synthetic-firstUnset\npassword\t\r\n\tsecret unset$6$s$synthetic-second Password'
+    assert 'synthetic-second' not in proxy_sanitize.sanitize_text(account)
+
+
+def test_proxy_keeps_wrapped_typed_password_and_inline_enable_covered():
+    wrapped = 'Secret sha512 Encrypted\n\t\n\tpasswd "synthetic-password"'
+    assert 'synthetic-password' not in proxy_sanitize.sanitize_text(wrapped)
+    enable = "status ready\tenable secret 5 synthetic-hash mode cli"
+    assert proxy_sanitize.sanitize_text(enable) == "status ready\tenable secret 5 <REDACTED> mode cli"
 
 
 @pytest.mark.parametrize("secrets", [("xyz", "prefix-xyz-tail"), ("prefix-xyz-tail", "xyz")])

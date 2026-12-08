@@ -82,3 +82,60 @@ def test_junos_identity_without_a_version_record(monkeypatch, platform, register
         warnings.observe_cli("device", platform, "show version | no-more", 0, output)
         codes = [warning["code"] for warning in finish({}).get("warnings", ())]
     assert codes == (["firmware_version_unknown"] if registered else [])
+
+
+SWITCH_ENGINE = Path(__file__).resolve().parents[2] / (
+    "netops-helper/tests/fixtures/real/exos/switch-engine_33.7.1.6-patch1-32")
+
+
+@pytest.mark.parametrize("switch", ["5320", "4220"])
+def test_switch_engine_banner_is_an_untested_exos_build(switch):
+    # Universal hardware prints "Extreme Networks Switch Engine version" for the ExtremeXOS image.
+    output = (SWITCH_ENGINE / f"{switch}-version.out").read_bytes()
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", "exos", "show version", 0, output)
+        [warning] = finish({})["warnings"]
+    assert (warning["code"], warning["platform"], warning["device_version"]) == (
+        "firmware_untested", "exos", "33.7.1.6-patch1-32",
+    )
+    old = (FIXTURES / IDENTITIES["exos"]).read_text().replace("33.7.1.6-patch1-11", "33.7.1.6-patch1-32")
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", "exos", "show version", 0, old)
+        [same] = finish({})["warnings"]
+    assert same["device_version"] == warning["device_version"]
+
+
+MODELS = {"5320": "5320-48T-8XE-SwitchEngine", "4220": "4220-12P-4X-SwitchEngine"}
+
+
+@pytest.mark.parametrize("switch", sorted(MODELS))
+@pytest.mark.parametrize("order", ["switch-first", "version-first"])
+def test_exos_warning_names_the_model_of_show_switch(switch, order):
+    # show version of ExtremeXOS has no model line; show switch, read by every role, names it in System Type.
+    version = (SWITCH_ENGINE / f"{switch}-version.out").read_bytes()
+    switch_text = (SWITCH_ENGINE / f"{switch}-switch.out").read_text()
+    reads = [("show version", version), ("show switch", switch_text)]
+    with warnings.firmware_result() as finish:
+        for command, output in (reads if order == "version-first" else reversed(reads)):
+            warnings.observe_cli("device", "exos", command, 0, output)
+        assert warnings.observed_model("device") == MODELS[switch]
+        assert warnings.observed_model("other") is None
+        [warning] = finish({})["warnings"]
+    assert (warning["code"], warning["model"], warning["device_version"]) == (
+        "firmware_untested", MODELS[switch], "33.7.1.6-patch1-32")
+
+
+def test_show_switch_alone_makes_no_warning_and_a_refused_one_no_model():
+    switch_text = (SWITCH_ENGINE / "5320-switch.out").read_text()
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", "exos", "show switch", 0, switch_text)
+        assert finish({}) == {}
+    version = (SWITCH_ENGINE / "5320-version.out").read_text()
+    with warnings.firmware_result() as finish:
+        warnings.observe_cli("device", "exos", "show switch", 1, switch_text)
+        warnings.observe_cli("device", "exos", "show version", 0, version)
+        [warning] = finish({})["warnings"]
+    assert warning["model"] is None
+    # Without a result scope nothing is observed.
+    assert warnings.observed_model("device") is None
+    warnings.observe_cli("device", "exos", "show switch", 0, switch_text)

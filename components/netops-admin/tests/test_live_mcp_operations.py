@@ -5,8 +5,7 @@ import hashlib
 import json
 import os
 import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
 import pytest
@@ -65,14 +64,26 @@ def status(request_id):
     return call("admin_status", {"request_id": request_id})
 
 
-def wait_for_status(request_id, expected):
-    deadline = time.monotonic() + 8
-    while True:
-        value = status(request_id)
-        if value["status"] == expected:
-            return value
-        assert time.monotonic() < deadline, value
-        time.sleep(0.02)
+@pytest.fixture
+def submission_finished(monkeypatch):
+    finished = Future()
+    original = mcp_server._run_submission
+
+    def run_submission(*args):
+        try:
+            original(*args)
+        finally:
+            finished.set_result(None)
+
+    monkeypatch.setattr(mcp_server, "_run_submission", run_submission)
+    return finished
+
+
+def finished_status(request_id, submission_finished):
+    submission_finished.result()
+    value = status(request_id)
+    assert value["status"] == "finished", value
+    return value
 
 
 def test_status_and_recover_leave_pre_submission_store_unchanged(server, tmp_path):
@@ -91,7 +102,7 @@ def test_status_and_recover_leave_pre_submission_store_unchanged(server, tmp_pat
     assert not opened
 
 
-def test_first_submit_creates_the_receipt_directory(server):
+def test_first_submit_creates_the_receipt_directory(server, submission_finished):
     runtime = mcp_server.configured_runtime()
     submissions = runtime.store.root / "submissions"
     assert not submissions.exists()
@@ -101,23 +112,32 @@ def test_first_submit_creates_the_receipt_directory(server):
     assert call("admin_submit", request)["result"] == "accepted"
     assert submissions.is_dir()
     assert submissions.stat().st_mode & 0o777 == 0o700
-    finished = wait_for_status(request_id, "finished")
+    finished = finished_status(request_id, submission_finished)
     assert Store(runtime.store.root).submission(request_id)["response"] == finished["response"]
     assert call("admin_submit", request)["response"] == finished["response"]
 
 
 def pause_first_snapshot(device, monkeypatch):
-    started, release = threading.Event(), threading.Event()
+    reached, release = Future(), threading.Event()
     original = device.snapshot
 
     def snapshot():
-        if not started.is_set():
-            started.set()
-            assert release.wait(10)
+        if not reached.done():
+            reached.set_result(True)
+            release.wait()
         return original()
 
     monkeypatch.setattr(device, "snapshot", snapshot)
-    return started, release
+    return reached, release
+
+
+def finish_snapshot_wait(operation, reached):
+    # Wake the test if the operation returned before it reached the snapshot.
+    def operation_finished(_):
+        if not reached.done():
+            reached.set_result(False)
+
+    operation.add_done_callback(operation_finished)
 
 
 def test_running_mcp_uses_a_snapshot_and_observes_operator_enrollment(server, capsys, monkeypatch):
@@ -132,18 +152,19 @@ def test_running_mcp_uses_a_snapshot_and_observes_operator_enrollment(server, ca
     preview = call("admin_preview", new)
     assert preview["result"] == "ready", preview
     approved = dict(new, expected_plan_sha256=preview["plan_sha256"])
-    started, release = pause_first_snapshot(device, monkeypatch)
+    reached, release = pause_first_snapshot(device, monkeypatch)
     with ThreadPoolExecutor(max_workers=1) as pool:
         original = pool.submit(call, "admin_apply", approved)
+        finish_snapshot_wait(original, reached)
         try:
-            assert started.wait(8)
+            assert reached.result(), original.result()
             config()
             assert cli.main(enroll_command(path), require_export=False) == cli.EXIT_REJECTED
             refusal = json.loads(capsys.readouterr().out)
             assert refusal["reasons"] == ["another operation holds the device lock"]
         finally:
             release.set()
-        assert original.result(timeout=8)["result"] == "confirmed"
+        assert original.result()["result"] == "confirmed"
     assert device.services[new["key"]]["tcp-portrange"] == "8443"
     opened_before = len(opened)
     after = dict(approved, request_id="request-after-revocation")
@@ -158,25 +179,28 @@ def test_running_mcp_uses_a_snapshot_and_observes_operator_enrollment(server, ca
     assert report["opt_in"] == [] and report["ready"] is True
 
 
-def test_submit_survives_client_disconnect_and_replays_while_running_and_finished(server, capsys, monkeypatch):
+def test_submit_survives_client_disconnect_and_replays_while_running_and_finished(
+    server, capsys, monkeypatch, submission_finished,
+):
     device, _config, _opened, path = server
     enroll(path, capsys)
     request = arguments()
     approved = dict(request, expected_plan_sha256=call("admin_preview", request)["plan_sha256"])
     request_id = request["request_id"]
     submission = {"tool": "admin_apply", "request_id": request_id, "arguments": approved}
-    started, release = pause_first_snapshot(device, monkeypatch)
+    reached, release = pause_first_snapshot(device, monkeypatch)
+    finish_snapshot_wait(submission_finished, reached)
 
     async def accept_then_disconnect():
         async with fastmcp.Client(mcp_server.mcp) as client:
-            result = await asyncio.wait_for(client.call_tool("admin_submit", submission), timeout=5)
+            result = await client.call_tool("admin_submit", submission)
             assert result.structured_content == {
                 "tool": "admin_apply", "request_id": request_id, "status": "running", "result": "accepted",
             }
 
     try:
         asyncio.run(accept_then_disconnect())
-        assert started.wait(8)
+        assert reached.result(), status(request_id)
         running = status(request_id)
         assert running["status"] == "running" and running["request_id"] == request_id
         assert call("admin_submit", submission)["status"] == "running"
@@ -186,7 +210,7 @@ def test_submit_survives_client_disconnect_and_replays_while_running_and_finishe
         assert json.loads(capsys.readouterr().out)["status"] == "running"
     finally:
         release.set()
-    finished = wait_for_status(request_id, "finished")
+    finished = finished_status(request_id, submission_finished)
     assert finished["response"]["result"] == "confirmed"
     assert finished["response"]["request_id"] == request_id
     assert request["key"] in device.addresses and "another-host" not in device.addresses
@@ -196,13 +220,13 @@ def test_submit_survives_client_disconnect_and_replays_while_running_and_finishe
     assert len(device.applied_blocks) == writes
 
 
-def test_prejournal_refusal_remains_available_by_request_id(server, capsys):
+def test_prejournal_refusal_remains_available_by_request_id(server, submission_finished):
     _device, _config, opened, path = server
     request = arguments()
     request_id = request["request_id"]
     submission = {"tool": "admin_apply", "request_id": request_id, "arguments": request}
     assert call("admin_submit", submission)["result"] == "accepted"
-    finished = wait_for_status(request_id, "finished")
+    finished = finished_status(request_id, submission_finished)
     assert finished["response"]["result"] == "rejected"
     assert not opened
     path.write_text("{")
@@ -210,36 +234,51 @@ def test_prejournal_refusal_remains_available_by_request_id(server, capsys):
     assert call("admin_submit", submission)["response"] == finished["response"]
 
 
-def test_client_timeout_before_acceptance_reply_preserves_the_result(server, monkeypatch):
+def test_client_timeout_before_acceptance_reply_preserves_the_result(server, monkeypatch, submission_finished):
     from fastmcp.server.middleware import Middleware
 
     device, _config, _opened, _path = server
-    started, release = pause_first_snapshot(device, monkeypatch)
+    reached, release = pause_first_snapshot(device, monkeypatch)
+    finish_snapshot_wait(submission_finished, reached)
     request_id = "request-timeout-before-ack"
 
-    class DelayReply(Middleware):
-        async def on_call_tool(self, context, call_next):
-            response = await call_next(context)
-            await asyncio.sleep(2)
-            return response
-
     async def lose_reply():
+        reply_ready = asyncio.get_running_loop().create_future()
+        release_reply = asyncio.Event()
+
+        class HoldReply(Middleware):
+            async def on_call_tool(self, context, call_next):
+                response = await call_next(context)
+                reply_ready.set_result(None)
+                await release_reply.wait()
+                return response
+
         slow = fastmcp.FastMCP("delayed-admin-reply")
-        slow.add_middleware(DelayReply())
+        slow.add_middleware(HoldReply())
         slow.tool()(mcp_server.admin_submit)
         async with fastmcp.Client(slow) as client:
-            with pytest.raises(TimeoutError):
-                await asyncio.wait_for(client.call_tool("admin_submit", {
-                    "request_id": request_id, "tool": "admin_doctor", "arguments": {"device": "lab"},
-                }), timeout=1)
+            pending = asyncio.create_task(client.call_tool("admin_submit", {
+                "request_id": request_id, "tool": "admin_doctor", "arguments": {"device": "lab"},
+            }))
+            try:
+                await asyncio.wait((reply_ready, pending), return_when=asyncio.FIRST_COMPLETED)
+                assert reply_ready.done() and not pending.done()
+                # Expire the client deadline only after the server has prepared the held reply.
+                with pytest.raises(TimeoutError):
+                    async with asyncio.timeout_at(asyncio.get_running_loop().time()):
+                        await pending
+            finally:
+                release_reply.set()
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
 
     try:
         asyncio.run(lose_reply())
-        assert started.wait(5)
+        assert reached.result(), status(request_id)
         assert status(request_id)["status"] == "running"
     finally:
         release.set()
-    assert wait_for_status(request_id, "finished")["response"]["device"] == "lab"
+    assert finished_status(request_id, submission_finished)["response"]["device"] == "lab"
 
 
 def test_legacy_journal_status_recovers_the_request_id_without_an_index(server, capsys, caplog):
@@ -352,14 +391,25 @@ def test_status_and_submit_replay_a_running_direct_apply_without_delivery(server
     approved = dict(request, expected_plan_sha256=call("admin_preview", request)["plan_sha256"])
     request_id = request["request_id"]
     submission = {"tool": "admin_apply", "request_id": request_id, "arguments": approved}
-    indexed, release = threading.Event(), threading.Event()
+    # Synchronised by events alone, not by wall-clock timeouts, so a slow or loaded machine cannot fail it:
+    # `reached` is set once the apply indexed its request_id or, failing that, once the apply returned; the
+    # apply stays inside remember_request until the checks below set `release` (always, in finally).
+    reached, release = threading.Event(), threading.Event()
+    indexed = []
     original = Store.remember_request
 
     def wait_after_index(store, recorded_id, *args):
         original(store, recorded_id, *args)
         if recorded_id == request_id:
-            indexed.set()
-            assert release.wait(10)
+            indexed.append(recorded_id)
+            reached.set()
+            release.wait()
+
+    def apply():
+        try:
+            return call("admin_apply", approved)
+        finally:
+            reached.set()
 
     monkeypatch.setattr(Store, "remember_request", wait_after_index)
     refresh = Mock(wraps=execute.refresh_delivery)
@@ -368,9 +418,10 @@ def test_status_and_submit_replay_a_running_direct_apply_without_delivery(server
     monkeypatch.setattr(execute, "_deliver_notification", notify)
     store = mcp_server.configured_runtime().store
     with ThreadPoolExecutor(max_workers=1) as pool:
-        running = pool.submit(call, "admin_apply", approved)
+        running = pool.submit(apply)
         try:
-            assert indexed.wait(8)
+            reached.wait()
+            assert indexed, running.result()
             change_id = store.request(request_id)["change_id"]
             journal = store.operations / (change_id + ".json")
             before = journal.read_bytes()
@@ -389,7 +440,7 @@ def test_status_and_submit_replay_a_running_direct_apply_without_delivery(server
             notify.assert_not_called()
         finally:
             release.set()
-        result = running.result(timeout=8)
+        result = running.result()
     assert result["result"] == "confirmed"
     writes = len(device.applied_blocks)
     assert not list(store.submissions.iterdir())
@@ -501,14 +552,14 @@ def test_status_propagates_a_rejection_from_refresh_delivery(server, capsys, mon
         assert store.operation(change_id)["audit_delivery"] == "pending"
 
 
-def test_submission_receipt_uses_keyed_fingerprint(server):
+def test_submission_receipt_uses_keyed_fingerprint(server, submission_finished):
     _device, _config, _opened, _path = server
     canary = "synthetic-slot-value"
     request = arguments(changes={"subnet": "192.0.2.30/32", "secret-slot": canary})
     request_id = request.pop("request_id")
     submission = {"tool": "admin_apply", "request_id": request_id, "arguments": request}
     assert call("admin_submit", submission)["result"] == "accepted"
-    wait_for_status(request_id, "finished")
+    finished_status(request_id, submission_finished)
     store = mcp_server.configured_runtime().store
     receipt = store.submission(request_id)
     encoded = mcp_server._submission_arguments(mcp_server.admin_apply, dict(request, request_id=request_id))
@@ -525,7 +576,9 @@ def test_submission_receipt_uses_keyed_fingerprint(server):
 
 
 @pytest.mark.parametrize("failure", ["handler", "filter"])
-def test_submission_persists_safe_error_if_execution_or_result_filter_fails(server, monkeypatch, failure):
+def test_submission_persists_safe_error_if_execution_or_result_filter_fails(
+    server, monkeypatch, failure, submission_finished,
+):
     _device, _config, _opened, _path = server
 
     def fail(*args, **kwargs):
@@ -538,7 +591,7 @@ def test_submission_persists_safe_error_if_execution_or_result_filter_fails(serv
     request_id = "request-with-error"
     submission = {"tool": "admin_doctor", "request_id": request_id, "arguments": {"device": "lab", "local": True}}
     assert call("admin_submit", submission)["result"] == "accepted"
-    response = wait_for_status(request_id, "finished")["response"]
+    response = finished_status(request_id, submission_finished)["response"]
     assert response["reason_codes"] == ["operation_failed"]
     assert "synthetic-exception-detail" not in json.dumps(response)
     assert call("admin_submit", submission)["response"] == response

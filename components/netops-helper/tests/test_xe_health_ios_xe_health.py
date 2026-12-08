@@ -240,7 +240,7 @@ def test_hsrp_transitions_timers_tracking_and_short_secret(public):
         94, "Standby", 1, "01:06:09")
     assert (entry["hello_time"], entry["hold_time"]) == ("1 sec", "4 sec")
     assert entry["tracked_objects"][0]["id"] == 8
-    assert "Authentication <REDACTED>" in result["untrusted_device_output"]
+    assert "Authentication text <REDACTED>" in result["untrusted_device_output"]
     assert "Authentication text ab" not in json.dumps(result)
 
 
@@ -315,6 +315,45 @@ def test_logged_events_and_coverage_from_lab(public):
     assert public[1] == ["show version", "show clock", LOG]
 
 
+@pytest.mark.parametrize("prefix", ["*", ".", ""])
+@pytest.mark.parametrize("fraction", [".500", ""])
+@pytest.mark.parametrize("zone", [" UTC", ""])
+def test_log_history_accepts_year_after_day(public, prefix, fraction, zone):
+    legacy = "Nov 19 22:00:00: %SYS-5-CONFIG_I: Configured from console by console"
+    event = f"{prefix}Nov 19 2026 22:00:01{fraction}{zone}: %SYS-5-CONFIG_I: Configured from console by console"
+    previous_year = "Nov 19 2025 22:00:02 UTC: %SYS-5-RESTART: System restarted"
+    public[0]["show clock"] = "23:30:00.000 UTC Thu Nov 19 2026\n"
+    public[0][LOG] = f"Log Buffer (4096 bytes):\n{previous_year}\n{legacy}\n{event}\n"
+
+    result = read(public, "log_history", log_window(start="22:00:00", end="22:01:00"), admin=True)
+
+    assert result["ok"] and result["complete"]
+    assert result["untrusted_device_output"].splitlines() == [legacy, event]
+    coverage = result["log_history"]
+    assert coverage["unreadable_lines"] == 0 and coverage["unparsed_lines_text"] == []
+    assert coverage["by_severity"]["notifications"] == 2
+    assert coverage["buffer_start"] == "2025-11-19T22:00:02"
+    assert coverage["buffer_end"] == ("2026-11-19T22:00:01.500000" if fraction else "2026-11-19T22:00:01")
+    assert public[1] == ["show version", "show clock", LOG]
+
+
+def test_log_history_year_after_a_single_digit_day_and_no_second_year(public):
+    # Review xe-rok: a single-digit day is padded with a second space before the year; a year before the month
+    # excludes a year after the day, so such a line is unreadable instead of a guessed date.
+    single = "*Nov  9 2026 22:00:01.500 UTC: %SYS-5-CONFIG_I: Configured from console by console"
+    doubled = "2026 Nov  9 2026 22:00:02: %SYS-5-CONFIG_I: Configured from console by console"
+    public[0]["show clock"] = "23:30:00.000 UTC Mon Nov 9 2026\n"
+    public[0][LOG] = f"Log Buffer (4096 bytes):\n{single}\n{doubled}\n"
+
+    result = read(public, "log_history", log_window(date="2026-11-09", start="22:00:00", end="22:01:00"), admin=True)
+
+    assert result["untrusted_device_output"].splitlines() == [single]
+    coverage = result["log_history"]
+    assert coverage["unreadable_lines"] == 1 and coverage["unparsed_lines_text"] == [doubled]
+    assert coverage["by_severity"]["notifications"] == 1
+    assert coverage["buffer_start"] == coverage["buffer_end"] == "2026-11-09T22:00:01.500000"
+
+
 @pytest.mark.parametrize("cli", [
     "standby 7 authentication text {}",
     "standby 7 authentication md5 key-string 0 {}",
@@ -352,8 +391,8 @@ def test_ios_command_audit_logs_are_masked_before_hash(public, profile, event, c
                 result = engine.ssh_read(auth, profile, "log_messages", {}, 0, 12_000)
         assert result["ok"], result
         output = result["untrusted_device_output"]
-        assert secret not in output and event in output
-        assert "<REDACTED>" in output
+        assert secret not in output
+        assert line.replace(secret, "<REDACTED>") in output.splitlines()
         results.append(result)
     for field in ("untrusted_device_output", "content_sha256"):
         assert results[0][field] == results[1][field]

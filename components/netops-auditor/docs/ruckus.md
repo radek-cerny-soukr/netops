@@ -4,8 +4,9 @@ The `ruckus` catalog covers Ruckus Unleashed and ZoneFlex standalone.
 Read-only collection was verified on an R610 running Unleashed
 200.15.6.212.27 on 2026-12-03 using a development build of NetOps 1.0.17. The adapter completed the login dialog and four reads.
 Independent CLI reads confirmed the projected facts. The anonymized replay
-reproduces the live snapshot digest and reports eight passes, zero failures
-and eleven inapplicable rules with the default policy. Five of those rules
+reports eight passes, zero failures and eleven inapplicable rules with the
+default policy. Its v1 projection reproduces the original snapshot digest.
+Five of those rules
 record `not-applicable: ssh-projection-unavailable`. The score is 100% across
 the eight evaluated rules. The live configuration had both SNMP agents and
 its only guest WLAN disabled, and an empty management ACL. Synthetic
@@ -35,8 +36,8 @@ SSH availability to the management facts when `show config` supplies them.
 | Command | Evidence used |
 |---|---|
 | `show sysinfo` | Model and firmware build of the controller |
-| `show wlan all` | Numeric WLAN IDs, service state, usage type, encryption, cipher, configured client isolation and PMF |
-| `show config` | Proven labels under Telnet Server, Administrator Name/Password, NTP, Log, SNMP Agent and SNMPV3 Agent |
+| `show wlan all` | Numeric WLAN IDs, SSIDs, VLAN IDs, service state, usage type, encryption, cipher, configured client isolation and PMF |
+| `show config` | Telnet and administrator credential presence, NTP and syslog addresses and settings, SNMP agent state, community presence, contact and location, and SNMPv3 authPriv evidence |
 | `show mgmt-acl all` | Recognizes the listing. Effective management access requires additional evidence of binding, order, address families and the default action. |
 
 ### ZoneFlex standalone
@@ -49,10 +50,10 @@ adapter verifies identity and standalone mode before reading audit settings.
 | Commands | Evidence used |
 |---|---|
 | `get version`, `get ap-mode` | Model, firmware build and standalone mode |
-| `get wlanlist`, `get ssid wlanN`, `get state wlanN`, `get encryption wlanN`, `get ci wlanN`, `get pmf wlanN`, `get interface wlanN` | CLI WLAN IDs, service state, encryption mode and cipher, per-WLAN client isolation, PMF and untagged VLAN where reported. SSIDs stay in memory. |
+| `get wlanlist`, `get ssid wlanN`, `get state wlanN`, `get encryption wlanN`, `get ci wlanN`, `get pmf wlanN`, `get interface wlanN` | CLI WLAN IDs, SSIDs, service state, encryption mode and cipher, per-WLAN client isolation, PMF and untagged VLAN where reported |
 | `get https`, `get ssh`, `get http`, `get telnet` | Configured management services |
-| `get snmp`, `get snmpv3` | Agent activation, version, legacy community presence and SNMPv3 authPriv evidence |
-| `get syslog info`, `get ntp` | Enabled state and configured target presence |
+| `get snmp`, `get snmpv3` | Agent activation, version, legacy community presence, SNMP contact and location, and SNMPv3 authPriv evidence |
+| `get syslog info`, `get ntp` | Enabled state, configured target presence and addresses, syslog port, protocol and levels, and NTP sync interval |
 | `get remote-mgmt`, `get snmp-acl`, `get login` | Remote management mode, SNMP ACL and current login response. Effective management ACL and privileged account coverage remain unproven. |
 
 `get interface wlanN` supplies VLAN evidence on the verified firmware.
@@ -93,9 +94,9 @@ commands, unrecognized frames and marked secrets. Guest authorization
 and separation, account policies, effective management ACLs and firmware
 security support need independent evidence.
 
-The collector projects each framed answer into a small set of typed facts
-before it hashes the snapshot or records channel evidence. PSKs, account names,
-passwords, RADIUS secrets, SNMP communities and SNMPv3 keys remain outside the
+The collector projects each framed answer into typed facts before it hashes
+the snapshot or records channel evidence. PSKs, passwords, RADIUS shared
+secrets, SNMP communities, SNMPv3 keys and tokens remain outside the
 snapshot and findings. An unrecognized frame, refusal or pager produces a
 classified gap. A pager or transport interruption ends the session. Previously
 collected facts remain available to an operator when those facts satisfy the
@@ -112,6 +113,11 @@ management ACL. Rules that depend on unavailable SSH evidence record
 Failed reads for supported facts keep their classified reason.
 
 For a file audit, use the same normalized JSON format as the SSH projection.
+New captures use `ruckus-audit-v2`. Ruckus Auditor still accepts
+`ruckus-audit-v1` files. In v2, `ntp.target` carries the Unleashed NTP server.
+ZoneFlex uses `ntp.active_server` and `ntp.backup_server`. Both variants use
+`syslog.target` for the configured syslog host. The `target_present` flags
+continue to drive the rules. Absent targets have no address field.
 Stop the instance before importing. Operator import validates the snapshot before publishing the private input:
 
 ```sh
@@ -124,15 +130,20 @@ partial capture:
 
 ```json
 {
-  "format": "ruckus-audit-v1",
+  "format": "ruckus-audit-v2",
   "sections": {
     "identity": {"model": "r610", "version": "200.15.6.212.27"},
     "management": {"telnet": false},
-    "ntp": {"enabled": true, "target_present": true}
+    "ntp": {"enabled": true, "target_present": true, "target": "ntp.example.net"},
+    "wlan": {"1": {"ssid": "Office", "vlan_id": 20}}
   },
   "gaps": {"acl": "visibility-unproven"}
 }
 ```
+
+Unleashed SSH captures store SSIDs in `wlan_ssids`, a map keyed by numeric
+WLAN ID. ZoneFlex SSH captures include `ssid` in the corresponding `wlan`
+row. Both use `wlan.<id>.vlan_id` for the VLAN.
 
 Omit fields when evidence is unavailable. Use `false` only for an explicitly
 verified negative. Section names for `required_sections` are `identity`,

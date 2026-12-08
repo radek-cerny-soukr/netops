@@ -49,6 +49,7 @@ _MULTICAST_FIB_HEADER = re.compile(
     r" *MCAST DA +ISID +BVLAN +SYSID +HOST-NAME +(?P<outgoing>OUTGOING-INTERFACES)"
     r" +(?P<incoming>INCOMING) +(?P<area>AREA) +AREA-NAME *", re.I,
 )
+_ISID_SOURCE_HEADER = re.compile(r" *ISID +(?P<source>SOURCE NAME) +(?P<vlan>VLAN) +SYSID +TYPE +HOST_NAME\b.*", re.I)
 _BGP_SECTION = re.compile(r"BGP (NETWORK|NEIGHBOR|CONFEDERATION) INFO :", re.I)
 _VIST_SESSION = re.compile(
     r"(NONE|v\d+\.\d+)\s+(Up|Down|MLT Table Sync In-progress|Dialect Negotiate In-progress)\s+(Master|Slave)",
@@ -57,8 +58,6 @@ _VIST_SESSION = re.compile(
 
 # A table is recognized only after its platform-specific heading or an explicit count.
 _HEADINGS = {
-    "ports": (r"Port Interface", r"PORT +LINK +PORT +PHYSICAL +STATUS",
-              r"NUM +INDEX DESCRIPTION +TRAP +LOCK.*"),
     "port_statistics": (r"Please widen the terminal for optimal viewing of data\.",
                         r"Port Stats Interface Extended", r"PORT_NUM IN_UNICST +OUT_UNICST.*"),
     "port_state": (r"Port State", r"PORT NUM +ADMINSTATUS +PORTSTATE.*"),
@@ -98,7 +97,9 @@ _HEADINGS = {
     "bgp_summary": (r"BGP version - \d+", r"local-as - \d+", r"Identifier - \S+",
                     r"Decision state - [A-Za-z]+", r"The total number of routes is +\d+",
                     r"BGP NEIGHBOR INFO :", r"NEIGHBOR +RMTAS +STATE.*",
-                    r"BGP (?:CONFEDERATION|NETWORK) INFO :", r"confederation identifier \d+", r"confederation peer as"),
+                    r"BGP (?:CONFEDERATION|NETWORK) INFO :", r"confederation identifier \d+", r"confederation peer as",
+                    # 4220-12P-4X, 9.3.3.0 without BGP configured, in the confederation block.
+                    r"rcIpBgpConfederationGrp not found!"),
     "ospf_neighbors": (r"INTERFACE +NBRROUTERID +NBRIPADDR +PRIO +STATE.*", r"STATUS +AGE +EXIT REASON"),
     "ospfv3_neighbors": (r"IFINDX\(VID/BRT/CLIP\) +NBRROUTERID.*", r"NBRAREAID +NBRROUTERID.*",
                          r"INTERFACE +NBRROUTERID +NBRIPADDR +STATE", r"H = Helping a Restarting neighbor"),
@@ -115,7 +116,9 @@ _HEADINGS = {
     "isid_discovery": (r"SPBM ISID DISCOVER", r"ISID +SOURCE NAME +VLAN +SYSID.*"),
     "isid_config": (r"SPBM ISID CONFIG", r"ISID +SOURCE NAME +VLAN +SYSID.*"),
     "poe_port": (r"POE Port Status", r"ADMIN +CURRENT +LIMIT +FAST +PERPETUAL +PD DETECTION",
-                 r"PORT +STATUS +STATUS +CLASSIFICATION.*"),
+                 r"PORT +STATUS +STATUS +CLASSIFICATION.*",
+                 # 4220-12P-4X, 9.3.3.0 names the management port and the uplinks without PoE.
+                 r"Port (?:mgmt|[0-9]+/[0-9]+(?:/[0-9]+)?) does not support DTE power"),
     "optics_basic": (r"Pluggable Optical Module Info", r"PORT +DDM", r"NUM +TYPE +SUPPORTED +VENDOR NAME.*"),
     "optics_temperature": (r"Pluggable Optical Module Temperature\(C\)", r"PORT +LOW_ALARM +LOW_WARN.*",
                            r"NUM +THRESHOLD +THRESHOLD +VALUE.*"),
@@ -248,6 +251,21 @@ def _multicast_fib_row(line, columns):
             "ingress": incoming, "area": area, "area_name": " ".join(area_name) or None}
 
 
+def _isid_source_row(line, columns):
+    # SOURCE NAME can be blank (a local I-SID without an SPBM nickname). The header gives its
+    # boundaries; the columns from VLAN on keep single-word values.
+    if not columns or len(line) <= columns[1] or any(line[start - 1] != " " for start in columns):
+        raise ValueError
+    source_start, vlan_start = columns
+    isid, = line[:source_start].split()
+    nickname = line[source_start:vlan_start].strip()
+    if " " in nickname:
+        raise ValueError
+    bvlan, system, kind, host, *_ = line[vlan_start:].split()
+    return {"isid": int(isid), "nickname": nickname or None, "backbone_vlan": int(bvlan),
+            "system_id": normalize_mac(system), "type": kind, "neighbor": host}
+
+
 def _row(query, line, vrf):
     cells = line.split()
     if query == "ports":
@@ -325,7 +343,8 @@ def _row(query, line, vrf):
                 "interface": _port(interface) or interface, "state": state, "vrf": vrf}
     if query == "vrfs":
         name, vrf_id, vlan_count, arp_count, *_ = cells
-        if len(cells) != 16 or not _TOKEN.fullmatch(name):
+        # 9.3.1.0 and 9.3.3.0 print 15 cells when the LOCAL BREAKOUT column is blank.
+        if len(cells) not in (15, 16) or not _TOKEN.fullmatch(name):
             raise ValueError
         return {"name": name, "vrf_id": int(vrf_id), "vlan_count": int(vlan_count), "arp_count": int(arp_count)}
     if query == "isis_neighbors":
@@ -342,10 +361,6 @@ def _row(query, line, vrf):
         name = re.split(r"\s{2,}", line.rstrip())[-1]
         return {"isid": int(isid), "type": kind, "vlan_id": int(vlan) if vlan.isdecimal() else None,
                 "port_members": ports, "mlt_members": mlts, "origin": origin, "name": name}
-    if query in {"isid_config", "isid_discovery"}:
-        isid, nickname, bvlan, system, kind, host, *_ = cells
-        return {"isid": int(isid), "nickname": nickname, "backbone_vlan": int(bvlan),
-                "system_id": normalize_mac(system), "type": kind, "neighbor": host}
     if query == "lag":
         mlt, ifindex, name, kind, admin, state, *_ = cells
         if kind.lower() not in {"trunk", "access", "normal", "nni"} or (
@@ -499,9 +514,205 @@ def _lldp_line(line, current):
     return None
 
 
+# The unqualified Ethernet command includes the inventory and the detail tables below.
+# The header selects each row format. The "|" separates header lines in this
+# catalogue. The CLI may place blank lines or rulers between them at page breaks.
+_LACP_SYSTEM_HEADER = "INDEX SYS SYS KEY PORT PORT STATE|PRIO ID PRIO"
+_PORT_LAYOUTS = {
+    "Port Interface": {
+        "PORT LINK PORT PHYSICAL STATUS|NUM INDEX DESCRIPTION TRAP LOCK MTU ADDRESS ADMIN OPERATE": "ports",
+        "PORT PKT-RX PKT-RX INCOMING SLPP PDU|NUM THRESHOLD VLAN ID ORIGINATOR": None,
+        "PORT PKT-RX TIME LEFT TO CLEAR|NUM COUNT RX COUNT(IN SECONDS)": None,
+    },
+    "Port Name": {
+        "PORT OPERATE OPERATE OPERATE|NUM NAME DESCRIPTION STATUS DUPLEX SPEED VLAN": "name",
+    },
+    "Port Config": {
+        "PORT DIFF-SERV QOS MLT VENDOR|NUM TYPE EN TYPE LVL ID NAME": "config",
+        "PORT ADMIN OPERATE AUTO ACCESS-SERV RMON FLEX-UNI ADMIN FEC-APPLICABLE OPERATE NODE ALIAS"
+        "|NUM ROUTING ROUTING RECOVER EN FEC FEC STATE": "config_extended",
+    },
+    "Port Config L1": {
+        "PORT AUTO OPERATE CUSTOM AUTO NEGOTIATION CANA ADMIN OPERATE ADMIN OPERATE"
+        "|NUM NEG. AUTO-NEG ADVERTISEMENTS ORIGIN DPLX SPD DPLX SPD TX-FLW-CTRL TX-FLW-CTRL": "l1",
+    },
+    "Port Auto-sense": {
+        "PORT AUTO-SENSE AUTO-SENSE AUTO-SENSE AUTO-SENSE AUTO-SENSE"
+        "|NUM STATUS STATE PORT-DATA-ISID PORT-WAIT-INTERVAL NO-NNI": "port_autosense",
+    },
+    "Port State": {"PORT NUM ADMINSTATUS PORTSTATE REASON DATE FA/Flex UNI": "port_state"},
+    "Port Arp": {"PORT_NUM DOPROXY DORESP": "arp_flags"},
+    "Port Dhcp": {"PORT VRF MAX MIN ALWAYS CIRCUIT REMOTE TRUST|NUM NAME ENABLE HOP SEC MODE BCAST ID ID CIRC": None},
+    "Port High-Secure": {"PORT NUM HIGH_SECURE": "high_secure"},
+    "Port Fdb": {"VLAN MAC SMLT|ID STATUS ADDRESS INTERFACE REMOTE": "fdb"},
+    "Brouter Port Ip": {
+        "PORT VRF IP_ADDRESS NET_MASK ADMIN OPER ADVERTISE DIRECT RPC RPCMODE|NUM NAME STATUS STATE WHEN_DOWN BCAST": None,
+        "PORT VRF BROADCAST REASM|NUM NAME MAXSIZE": None,
+    },
+    "Port Ipv6 Interface": {
+        "IFINDX VRF BROUTER PHYSICAL ADMIN OPER TYPE MTU HOP REACHABLE RETRANSMIT MCAST IPSEC RPC RPCMODE"
+        "|INDX NAME ADDRESS STATE STATE LMT TIME TIME STATUS": None,
+    },
+    "Port Ipv6 Address": {"IPV6 ADDRESS BROUTER TYPE ORIGIN STATUS": None},
+    "Port Ipv6 Nd": {
+        "IFID VRF BTR RTR-ADV MAX-INT MIN-INT LIFETIME MANAG OTHER DAD-NS MTU HOP REACHABLE RETRANSMIT"
+        "|NAME FLAG CONF LIMIT TIME TIME": None,
+    },
+    "Port Ipv6 Nd Prefix": {"INTF VRF IPV6 BTR VALID PREF EUI|INDEX NAME ADDRESS/PREFIX LIFE LIFE": None},
+    "Port Ipv6 MLD": {"BROUTER Q-INT VR QUERIER Q-M-R ROBUST L-M-Q": None},
+    "Port Ospf": {"PORT HELLO RTRDEAD OSPF|NUM ENABLE INTVAL INTVAL PRIORITY METRIC AUTHTYPE AUTHKEY AREA_ID": "ospf"},
+    "Port Ospfv3 Interface": {"IFINDX(BTR) AREAID ADM IFSTATE METRIC PRI DR/BDR IFTYPE": None},
+    "Port Rip": {"PORT DEFAULT DEFAULT TRIGGERED AUTOAGG|NUM ENABLE SUPPLY LISTEN UPDATE ENABLE SUPPLY LISTEN POISON": "rip"},
+    "Port Rip - Extn": {"PORT ADVERTISE HOLD TIME MANUAL|NUM WHEN-DOWN COST DOWN OUT TRIGGER": "rip_timers"},
+    "Port Rip - In Policy": {"PORT IN-POLICY": "policy"},
+    "Port Rip - Out Policy": {"PORT OUT-POLICY": "policy"},
+    "Port Ripng Interface": {"IFINDX COST POISON SEND OPER|STATUS DEFAULT STATUS": None},
+    "Port Vrrp": {"PORT VRF VRRP IP VIRTUAL VERSION|NUM NAME ID ADDRESS MAC ADDRESS": None},
+    "Port Vrrp Extended": {
+        "PORT VRRP VRF MASTER ADVERTISE CRITICAL VERSION|NUM ID NAME STATE CONTROL PRIORITY IPADDR INTERVAL IPADDR": None,
+        "PORT VRRP VRF HOLDDWN ACTION CRITICAL BACKUP BACKUP FAST ADV FAST ADV VERSION"
+        "|NUM ID NAME TIME IP MASTER MASTER INTERVAL ENABLE|ENABLE STATE": None,
+        "PORT VRRP VRF MASTER ADV PREEMPT PSEUDO-HEADER VERSION|NUM ID NAME INTERVAL(ms) MODE CHECKSUM": None,
+    },
+    "Port Vlans": {
+        "PORT DISCARD DISCARD DEFAULT VLAN PORT UNTAG DYNAMIC UNTAG FA/"
+        "|NUM TAGGING TAGFRAM UNTAGFRAM VLANID IDS TYPE DEFVLAN VLANS VLANS Flex UNI": "port_vlan",
+    },
+    "Port VRF Association": {"PORT VRF VRF|NUM COUNT LIST": "vrf"},
+    "Port Ip Igmp": {
+        "PORT QUERY QUERY ROBUST VERSION LAST PROXY SNOOP SNOOP SSM UPnP FAST"
+        "|NUM INTVL MAX MEMB SNOOP ENABLE ORIGIN SNOOP FILTER LEAVE|RESP QUERY ENABLE ENABLE ENABLE ENABLE": "igmp",
+        "PORT DYNAMIC COMPATIBILITY EXPLICIT UPnP|NUM DOWNGRADE MODE HOST FILTER|VERSION TRACKING ADDRESS": "igmp_filter",
+    },
+    "Port limit-fdb-learning": {"PORT FDB MAXMAC MINMAC PORT CURMAC MAC|NUM PROTECT COUNT COUNT DOWN COUNT LEARN": "fdb_limit"},
+    "Port Loop-Detect": {"PORT VLAN MAC LOOP DETECT SMLT REMOTE|ACTION": None},
+    "Port Ip Pim": {"PORT-NUM PIM-ENABLE MODE HELLOINT JPINT CBSRPREF INTF TYPE": None},
+    "Actor Admin": {_LACP_SYSTEM_HEADER: "lacp_partner"},
+    "Actor Oper": {"INDEX KEY SELECTED ATTACHED AGGR STATE|AGGR ID AGGR ID": "lacp_actor"},
+    "Partner Admin": {_LACP_SYSTEM_HEADER: "lacp_partner"},
+    "Partner Operational": {_LACP_SYSTEM_HEADER: "lacp_partner"},
+    "LACP Extension": {
+        "INDEX ADMIN OPER FAST SLOW AGGRWAIT TIMEOUT FAST SLOW AGGRWAIT TIMEOUT"
+        "|ENABLED ENABLED TIME TIME TIME SCALE TIME TIME TIME SCALE|ADMIN ADMIN ADMIN ADMIN OPER OPER OPER OPER": "lacp_timers",
+    },
+    "Port Mroute-Limit": {"PORT MROUTE STR MROUTE STR ENABLE|LIMIT LIMIT TMR": "mroute_limit"},
+    "Port Private Vlans": {"PORT VID|NUM TAGGING ORIGIN PVLAN PVLAN TYPE TYPE VID": None},
+}
+_PORT_HEADERS = {
+    section: {lines[0]: (tuple(lines[1:]), kind)
+              for header, kind in layout.items() for lines in [header.split("|")]}
+    for section, layout in _PORT_LAYOUTS.items()
+}
+_PORT_NOTES = {
+    "Port Fdb": {"c: customer vid u: untagged-traffic"},
+    "Port Ipv6 Address": {"0 out of 0 Total Num of Interface Entries displayed.",
+                          "0 out of 0 Total Num of Address Entries displayed."},
+    "Port Ipv6 Nd": {"Note: (s) = Set, (d) = Default, (i) = inherit.",
+                     "0 out of 0 Total Num of Ipv6 ND Entries displayed."},
+    "Port Ipv6 Nd Prefix": {"0 out of 0 Total Num of Ipv6 ND prefix Entries displayed."},
+    "Port Ipv6 MLD": {"Legend: Q-INT: query-interval VR: version", "Q-M-R: query-max-resp ROBUST: robustval",
+                      "L-M-Q: last-memb-query-int", "0 out of 0 Total Num of Ipv6 MLD Entries displayed."},
+    "Port Ospfv3 Interface": {"0 out of 0 Total Num of Ospf Interface Entries displayed."},
+    "Port Vlans": {"DYNAMIC VLAN Legend:", "P=Protocol enabled."},
+    "Port Private Vlans": {"All 0 out of 0 Total Num displayed"},
+}
+_BOOL = r"(?:true|false)"
+_ENABLE = r"(?:enable|disable)"
+_PORT_DETAIL_ROWS = {
+    kind: re.compile(pattern, re.I)
+    for kind, pattern in {
+        "name": r".+ (?:up|down|testing|unknown) (?:half|full) \d+ \S+",
+        "config": rf"\S+ {_BOOL} \S+ \d+ \d+(?: .+)?",
+        "config_extended": rf"(?:{_ENABLE} ){{3}}{_BOOL}(?: \S+){{6,7}}",
+        "l1": rf"{_BOOL} {_BOOL} .+ {_ENABLE} {_ENABLE}",
+        "arp_flags": rf"{_BOOL} {_BOOL}",
+        "high_secure": _BOOL,
+        "ospf": rf"{_BOOL}(?: \d+){{4}} \S+(?: \S+)? (?:\d{{1,3}}\.){{3}}\d{{1,3}}",
+        "rip": rf"{_BOOL}(?: {_BOOL}){{7}}",
+        "rip_timers": rf"{_ENABLE} \d+ \d+ \d+ \S+",
+        "policy": r".+",
+        "vrf": r"\d+(?: .+)?",
+        "igmp": rf"\d+(?: \d+){{4}} {_BOOL} {_BOOL} \S+ {_BOOL} {_BOOL} {_BOOL}",
+        "igmp_filter": rf"{_ENABLE} {_ENABLE} {_ENABLE} (?:\d{{1,3}}\.){{3}}\d{{1,3}}/\d+",
+        "fdb_limit": rf"\S+ \d+ \d+ \S+ \d+ {_BOOL}",
+        "lacp_timers": rf"{_BOOL} {_BOOL}(?: \d+){{8}}",
+        "mroute_limit": rf"\d+ \d+ {_BOOL}",
+    }.items()
+}
+
+
+def _parse_ports(text, vrf):
+    """Check all measured sections while projecting records from the inventory table."""
+    records, unknown, ports = [], [], set()
+    section, kind, expected = None, None, ()
+    inventory_seen = header_seen = False
+    fdb_rows, fdb_closed = 0, False
+    for number, line in enumerate(text.splitlines(), 1):
+        value = " ".join(line.split())
+        if not value or _SEPARATOR.fullmatch(value) or EXECUTION_TIMESTAMP.fullmatch(value):
+            continue
+        if value in _PORT_HEADERS:
+            if section is not None and (expected or not header_seen or (kind == "fdb" and not fdb_closed)):
+                unknown.append({"line": number})
+            section, kind, expected, header_seen = value, None, (), False
+            fdb_rows, fdb_closed = 0, False
+            continue
+        if expected and value == expected[0]:
+            expected = expected[1:]
+            inventory_seen |= not expected and kind == "ports"
+            continue
+        if not expected and (header := _PORT_HEADERS.get(section, {}).get(value)):
+            expected, kind = header
+            header_seen = True
+            continue
+        try:
+            if expected or not header_seen:
+                raise ValueError
+            if value in _PORT_NOTES.get(section, ()):
+                continue
+            if kind == "ports":
+                row = _row(kind, value, vrf)
+                ports.add(row["name"])
+                records.append(row)
+            elif kind == "fdb":
+                if count := MAC_DISPLAY_COUNT.fullmatch(value):
+                    if fdb_closed:
+                        raise ValueError
+                    fdb_closed = True
+                    if int(count[1]) != fdb_rows or fdb_rows > int(count[2]):
+                        raise ValueError
+                    continue
+                vlan, status, mac, endpoint, remote = value.split()
+                if (fdb_closed or not vlan.isdecimal() or not _TOKEN.fullmatch(status)
+                        or _port(endpoint) not in ports or remote not in _SMLT_REMOTE):
+                    raise ValueError
+                normalize_mac(mac)
+                fdb_rows += 1
+            else:
+                port, detail = value.split(" ", 1)
+                if port not in ports:
+                    raise ValueError
+                if kind in _PORT_DETAIL_ROWS:
+                    if not _PORT_DETAIL_ROWS[kind].fullmatch(detail):
+                        raise ValueError
+                elif kind is not None:
+                    _row(kind, value, vrf)
+                else:
+                    # These sections had headings but no rows in the measured replies.
+                    raise ValueError
+        except (ValueError, KeyError, IndexError):
+            unknown.append({"line": number})
+    complete = (inventory_seen and header_seen and not expected and not unknown and "\ufffd" not in text
+                and (kind != "fdb" or fdb_closed))
+    return records, unknown, {"complete": complete, "parsed_records": len(records),
+                              "unparsed_lines": len(unknown), "scope_verified": True, "reported_counts": []}
+
+
 def parse(query, text, parameters):
     """Return records and coverage. Only recognized framing proves an empty table."""
     base = query.removesuffix("_vrf")
+    if base == "ports":
+        return _parse_ports(text, parameters.get("vrf", "GlobalRouter"))
     if base in {"lldp_neighbors_port", "lacp_actor_port", "lacp_partner_port"}:
         base = base.removesuffix("_port")
     if base in {"mac_table_backbone", "mac_table_backbone_vlan"}:
@@ -521,6 +732,7 @@ def parse(query, text, parameters):
     lag_by_id = {}
     member_columns = ()
     multicast_columns = ()
+    isid_columns = ()
     fdb_extension = False
     bgp_network_section = False
     vist_session_section = False
@@ -532,6 +744,10 @@ def parse(query, text, parameters):
             continue
         if scope := _SCOPE.fullmatch(value):
             scopes.add(scope[1].casefold())
+            seen = True
+            continue
+        if base in {"isid_config", "isid_discovery"} and (header := _ISID_SOURCE_HEADER.fullmatch(line)):
+            isid_columns = (header.start("source"), header.start("vlan"))
             seen = True
             continue
         if base == "isis_spbm_multicast_fib" and (header := _MULTICAST_FIB_HEADER.fullmatch(line)):
@@ -593,6 +809,8 @@ def parse(query, text, parameters):
                 row = _lldp_line(value, current)
             elif base == "isis_spbm_multicast_fib":
                 row = _multicast_fib_row(line, multicast_columns)
+            elif base in {"isid_config", "isid_discovery"}:
+                row = _isid_source_row(line, isid_columns)
             else:
                 row = _row(base, value, vrf)
             if row is not None:

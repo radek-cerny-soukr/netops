@@ -1,0 +1,20 @@
+diagnose switch-controller switch-info loop-guard S000SSSS000000 02
+Vdom: root
+
+
+  Portname             State     Status     Timeout(m)   MAC-Move   Count    Last-Event
+  _________________   _______   _________   __________   ________   _____   __________________
+
+  port2              disabled    -             -           -         -            -
+  port3              disabled    -             -           -         -            -
+  port4              disabled    -             -           -         -            -
+  port5              disabled    -             -           -         -            -
+  port6              disabled    -             -           -         -            -
+  port7              disabled    -             -           -         -            -
+  port8              disabled    -             -           -         -            -
+  port9              disabled    -             -           -         -            -
+  port10             disabled    -             -           -         -            -
+  00005E00530B-0     disabled    -             -           -         -            -
+
+
+FortiGate-60F # 

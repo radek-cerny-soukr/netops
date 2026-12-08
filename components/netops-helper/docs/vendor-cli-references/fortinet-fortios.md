@@ -479,6 +479,13 @@ revision list, DNS proxy and log daemon reads. The same commands succeeded
 with `super_admin`. The registered daemon selectors are the exact counter
 reads `miglogd 6`, `fgtlogd 4`, `syslogd 4` and `dnsproxy 3`.
 
+Typed operational projections return rejected rows in `coverage.unparsed_lines_text`
+after credential-value masking. `unparsed_entries` continues to count structural
+gaps such as a missing record as well as rejected records. LLDP coverage in a
+multi-VDOM read includes rows whose port belongs to the verified VDOM. The
+`triage_health` report uses `coverage.<query>.unparsed_lines_text` for rejected
+text from reads within its verified scope.
+
 - [FortiOS configuration revision listing](https://docs.fortinet.com/document/fortigate/7.6.0/administration-guide/702257)
 - [FortiOS logging pipeline counters](https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/668197/log-related-diagnostic-commands)
 - [FortiOS CLI statistics for logs that failed to send](https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/668490/snmp-oid-for-logs-that-failed-to-send)

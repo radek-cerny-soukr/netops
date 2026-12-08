@@ -88,14 +88,23 @@ def test_run_command_passes_cancelled_to_its_runner_and_refuses_the_cancelled_re
     assert _gone(marker)
 
 
-def _terminal(descriptor, cancelled, monkeypatch):
-    """A session object reduced to what _terminal_ready uses, with every select timeout recorded."""
+def _terminal(descriptor, cancelled, monkeypatch, clock=None):
+    """A session object reduced to what _terminal_ready uses, with every select timeout recorded.
+
+    With ``clock`` (a one-item list) the session reads a controlled monotonic time: no time passes between the
+    deadline and the computed wait, and a wait that finds nothing ready advances the clock by its timeout."""
     waits = []
     real = session.select.select
 
     def recording(readers, writers, errors, timeout):
         waits.append(timeout)
-        return real(readers, writers, errors, timeout)
+        ready = real(readers, writers, errors, timeout)
+        if clock is not None and not any(ready):
+            clock[0] += timeout
+        return ready
+
+    if clock is not None:
+        monkeypatch.setattr(session, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
     monkeypatch.setattr(session, "select", SimpleNamespace(select=recording))
     handle = object.__new__(session._FortinetSession)
@@ -105,11 +114,13 @@ def _terminal(descriptor, cancelled, monkeypatch):
 
 
 def test_terminal_ready_without_cancelled_waits_once_for_the_whole_timeout(monkeypatch):
+    # A controlled monotonic time: a preempted runner can no longer shorten the wait between the deadline and select.
+    clock = [1000.0]
     reader, writer = os.pipe()
     try:
-        handle, waits = _terminal(reader, None, monkeypatch)
+        handle, waits = _terminal(reader, None, monkeypatch, clock)
         assert handle._terminal_ready(read=True, timeout=0.3) is False
-        assert waits == [pytest.approx(0.3, abs=0.05)]
+        assert waits == [pytest.approx(0.3)]
         os.write(writer, b"x")
         assert handle._terminal_ready(read=True, timeout=5) is True
         writable, _ = _terminal(writer, None, monkeypatch)

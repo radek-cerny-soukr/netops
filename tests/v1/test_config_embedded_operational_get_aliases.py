@@ -1,3 +1,4 @@
+import json
 from unittest import TestCase
 
 from netops_helper import configuration as c, config_fortios
@@ -25,9 +26,11 @@ class EmbeddedOperationalGetAliases(TestCase):
                        'get sys stat extra\n', 'get system arpx\n', 'g system status\n'):
             for firmware in FIRMWARES:
                 with self.subTest(script=script, firmware=firmware):
+                    # W6: an unrecognized command is published as printed, not hidden as unsupported.
                     output, summary = self.render('get system status\n' + script, 7, firmware)
-                    self.assertIn('<UNVERIFIED:unsupported-format>', output)
-                    self.assertGreater(summary['unsupported_format_count'], 0)
+                    self.assertIn(json.dumps(script.strip())[1:-1], output)
+                    self.assertNotIn('<UNVERIFIED', output)
+                    self.assertEqual(summary['unsupported_format_count'], 0)
 
     def test_known_secret_in_stored_abbreviation_is_not_published(self):
         for firmware in FIRMWARES:

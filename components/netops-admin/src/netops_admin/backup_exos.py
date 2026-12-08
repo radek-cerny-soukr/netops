@@ -69,7 +69,12 @@ def _credential(login, identity):
         raise _reject("backup_credentials_unavailable", "Supply a private SSH identity or NETOPS_BACKUP_PASSWORD") from None
 
 
-def run(host, port, login, pin, filename, directory, keep, confirmation, *, identity=None, legacy=None):
+def run(host, port, login, pin, filename, directory, keep, confirmation, *, identity=None, legacy=None,
+        host_key=None):
+    """Preview (no confirmation) or export one saved configuration file. host_key, the OpenSSH public host key
+    ('<type> <base64>', the host_key of the device entry) whose SHA-256 must be the pin, builds the known-hosts line
+    without contacting the switch; without it the key is scanned (ssh-keyscan asks one key type per connection, and a
+    switch with only an RSA key logs each other type as exsshd.RejctConnKeyExchgFail)."""
     if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}", host) or not 1 <= port <= 65535
             or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", login) or not 1 <= keep <= 365
             or not EXOS_CONFIG_FILE.fullmatch(filename)):
@@ -77,11 +82,15 @@ def run(host, port, login, pin, filename, directory, keep, confirmation, *, iden
     try:
         hostkey.checked_pin(pin)
         legacy_ssh.checked(legacy)
+        if host_key is not None:
+            hostkey.pinned_line(host, port, pin, host_key)
     except (hostkey.HostKeyError, legacy_ssh.LegacySshError):
-        raise _reject("backup_request_invalid", "Invalid ExtremeXOS SSH pin or legacy profile") from None
+        raise _reject("backup_request_invalid", "Invalid ExtremeXOS SSH pin, host key or legacy profile") from None
     destination = _backup_destination(directory)
     plan = dict(host=host, port=port, login=login, ssh_sha256=pin, file=filename, directory=str(destination),
                 keep=keep, identity=str(identity.absolute()) if identity is not None else None, legacy_ssh=legacy)
+    if host_key is not None:
+        plan["host_key"] = host_key
     digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
     if confirmation is None:
         return {"result": "ready", "plan_sha256": digest, "plan": plan}
@@ -90,7 +99,10 @@ def run(host, port, login, pin, filename, directory, keep, confirmation, *, iden
     key = _key()
     credential = _credential(login, identity)
     try:
-        pinned = hostkey.scan(host, port, pin, DEFAULT_TIMEOUT_SECONDS, legacy=legacy)
+        if host_key is not None:
+            pinned = hostkey.pinned_line(host, port, pin, host_key)
+        else:
+            pinned = hostkey.scan(host, port, pin, DEFAULT_TIMEOUT_SECONDS, legacy=legacy)
     except hostkey.HostKeyError:
         raise _reject("backup_identity_mismatch", "Could not verify the ExtremeXOS SSH host key") from None
     try:

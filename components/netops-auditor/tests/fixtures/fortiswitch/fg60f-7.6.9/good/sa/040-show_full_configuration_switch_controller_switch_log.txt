@@ -1,0 +1,7 @@
+show full-configuration switch-controller switch-log
+config switch-controller switch-log
+    set status enable
+    set severity notification
+end
+
+FortiGate-60F # 

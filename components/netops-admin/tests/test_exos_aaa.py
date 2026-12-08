@@ -278,8 +278,13 @@ def test_resolve_hide_and_mask():
     assert secrets.mask('configure account svc encrypted "%s"' % TOKEN) == \
         'configure account svc encrypted "<device-secret:password>"'
     assert "ExosSecrets(password, previous-password)" == repr(secrets)
+    # redaction version 2: the value is masked, the field name and the rest of the answer stay
     assert exos_secrets.redact("    shared secret   :  #$QUFB==\nIP address : 192.0.2.66") == \
-        "<redacted-secret>\nIP address : 192.0.2.66"
+        "    shared secret   :  <redacted-secret>\nIP address : 192.0.2.66"
+    assert exos_secrets.redact('configure radius mgmt-access primary server 192.0.2.66 1812 client-ip 192.0.2.2 '
+                               'vr VR-Mgmt shared-secret encrypted "#$QUFB=="') == \
+        ('configure radius mgmt-access primary server 192.0.2.66 1812 client-ip 192.0.2.2 vr VR-Mgmt shared-secret '
+         'encrypted <redacted-secret>')
 
 
 # Admin flow over the fake switch -----------------------------------------------------------------------------------
@@ -567,6 +572,17 @@ class AaaExos(FakeExos):
     def check_query(self, command):
         if command == "show switch":
             return self.answer(command)
+        if command == "show vlan Default":
+            # the client-ip check of a server reads the addresses of each VLAN of the VR with a primary address
+            # (exec_exos._aaa_client_precheck); Default of the VLAN list (x440__show-vlan.out) in the measured form
+            # of show vlan <name> (4220, exos_live_1018)
+            return ("VLAN Interface with name Default created by user\n"
+                    "Admin State:\t Enabled     Tagging:\t802.1Q Tag 1\n"
+                    "Description:\t None\n"
+                    "Virtual router:\t VR-Default\n"
+                    "IPv4 Forwarding:\t Disabled\n"
+                    "Primary IP:\t\t 192.0.2.111/24\n"
+                    "IPv6:                None\n")
         return super().check_query(command)
 
     def check_query_status(self, command):
@@ -1325,7 +1341,11 @@ class _ShowAccounts:
     def query(self, command):
         return LOGIN_OK
 
-    check_query = query
+    def check_query(self, command):
+        if command == "show vlan":
+            # the client-ip check of a server (exec_exos._aaa_client_precheck): the VLAN list of FakeExos
+            return (Path(__file__).parent / "fixtures" / "exos_switch_rest" / "x440__show-vlan.out").read_text()
+        return LOGIN_OK
 
     def query_status(self, command):
         assert command == "show accounts"

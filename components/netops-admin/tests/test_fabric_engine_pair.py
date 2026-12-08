@@ -652,14 +652,21 @@ def test_mcp_pair_uses_a_single_hash_and_durable_undo(tmp_path, monkeypatch, mod
 
     preview = mcp_server.admin_fabric_engine_pair_preview(**body)
     assert preview["result"] == "ready", preview
-    refused = mcp_server.admin_fabric_engine_pair_apply(**body, expected_plan_sha256="0" * 64)
-    assert refused["reason_codes"] == ["plan_changed"]
+    for supplied in (None, "", 0, "0" * 64, preview["plan_sha256"].upper()):
+        refused = mcp_server.admin_fabric_engine_pair_apply(**body, expected_plan_sha256=supplied)
+        assert refused["reason_codes"] == ["plan_changed"], supplied
     assert lab.events == []
+    assert runtime.store.operation_for_request(body["request_id"]) is None
     approved = mcp_server.admin_fabric_engine_pair_apply(**body, expected_plan_sha256=preview["plan_sha256"])
     assert approved["result"] == "confirmed", approved
     assert approved["peers"] == list(names)
     assert mcp_server.admin_fabric_engine_pair_apply(
         **body, expected_plan_sha256=preview["plan_sha256"])["change_id"] == approved["change_id"]
+    assert lab.writes == [1, 1]
+    # a repeat of the applied pair with a missing, empty or other hash is refused without a write
+    for supplied in (None, "", "0" * 64):
+        refused = mcp_server.admin_fabric_engine_pair_apply(**body, expected_plan_sha256=supplied)
+        assert refused["reason_codes"] == ["plan_changed"], supplied
     assert lab.writes == [1, 1]
 
     # The next operation uses the separately saved configuration as its restart baseline.
@@ -672,6 +679,10 @@ def test_mcp_pair_uses_a_single_hash_and_durable_undo(tmp_path, monkeypatch, mod
         assert saved["result"] == "confirmed", saved
     inverse = mcp_server.admin_undo_preview(approved["change_id"], "Restore the original pair", body["key"])
     assert inverse["result"] == "ready", inverse
+    for supplied in (None, "", "0" * 64):
+        refused = mcp_server.admin_undo(approved["change_id"], "Restore the original pair", supplied, body["key"])
+        assert refused["reason_codes"] == ["plan_changed"], supplied
+    assert lab.writes == [1, 1]
     restored = mcp_server.admin_undo(approved["change_id"], "Restore the original pair", inverse["plan_sha256"], body["key"])
     assert restored["result"] == "confirmed", restored
     assert lab.sides == [0, 0] and lab.writes == [2, 2] and lab.armed == [False, False]

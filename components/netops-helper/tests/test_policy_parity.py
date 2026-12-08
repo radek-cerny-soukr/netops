@@ -32,7 +32,7 @@ LOGIN = "reader"
 SECRET = "account-secret"
 USM = {"user": "usm-reader", "auth_protocol": "sha256", "auth_key": "fixture-auth-key-1", "priv_protocol": "aes128", "priv_key": "fixture-priv-key-1"}
 KINDS = {CREDENTIAL: "password", SNMP_CREDENTIAL: "snmpv3-authpriv"}
-CANONICAL_PLATFORMS = {"fortinet": "fortios", "extreme_exos": "exos"}
+CANONICAL_PLATFORMS = {"fortinet": "fortios"}
 HOST_KEY_PIN = fingerprint_of(b64encode(b"policy-parity-host-key").decode("ascii"))
 FABRIC_HOST_BLOB = b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + bytes(range(32))).decode("ascii")
 
@@ -361,9 +361,13 @@ class PolicyParityTests(unittest.TestCase):
             "linux": "linux",
             "fortinet": "fortinet",
             "fortios": "fortinet",
+            "exos": "extreme_exos",
             "extreme_exos": "extreme_exos",
             "extreme_switch_engine": "extreme_exos",
             "fabric_engine": "fabric_engine",
+            "extreme_fabric_engine": "fabric_engine",
+            "fabric engine": "fabric_engine",
+            "vsp": "fabric_engine",
             "voss": "fabric_engine",
             "cisco_ios": "cisco_ios",
             "cisco_xe": "cisco_xe",
@@ -380,8 +384,8 @@ class PolicyParityTests(unittest.TestCase):
             "fortinet": 158,
             "extreme_exos": 119,
             "fabric_engine": 97,
-            "cisco_ios": 151,
-            "cisco_xe": 178,
+            "cisco_ios": 152,
+            "cisco_xe": 179,
             "cisco_nxos": 172,
             "arista_eos": 138,
             "juniper_junos": 93,

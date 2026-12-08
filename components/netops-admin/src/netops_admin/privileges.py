@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from netops_admin import fortios
+from netops_admin import fortios, fortios_redact
 from netops_admin.errors import Rejected
 
 OK = "ok"
@@ -16,7 +16,6 @@ AREA_VALUE = re.compile(r"none|read|read-write")
 NOTHING = re.compile(r"(?!)")
 REFUSAL = re.compile(r"not found|command fail|parse error|parsing error|unknown action|permission denied|"
                      r"not authori[sz]ed|return code", re.IGNORECASE)
-SECRET = re.compile(r"ENC|password|passwd|BEGIN|PRIVATE|secret|token|key", re.IGNORECASE)
 TABLE = "Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)"
 NOT_FOUND = re.compile(r"not found", re.IGNORECASE)
 NO_SHOW = re.compile(r"unknown action", re.IGNORECASE)
@@ -30,9 +29,7 @@ def _row(platform, row):
 
 
 def _shown(line):
-    if SECRET.search(line):
-        return "%s (the rest of the line is withheld)" % REFUSAL.search(line).group(0)
-    return line.strip()
+    return fortios_redact.mask_text(line.strip(), diagnostic=True)
 
 
 def _refusal(command, text, entry):

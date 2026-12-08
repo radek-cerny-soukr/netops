@@ -1,0 +1,14 @@
+# 5320-48T-8XE, Switch Engine 33.7.1.6-patch1-32 (2026-12-06, read-only session ai-login): help at '?' only, the
+# typed line was cleared without Enter. Verbatim except the prompt (shown as 'SW #') and the omitted serial line.
+# show switch:
+System Type:      5320-48T-8XE-SwitchEngine
+# show version:
+Image   : Extreme Networks Switch Engine version 33.7.1.6 33.7.1.6-patch1-32 by release-manager
+# SW # create virtual-router netops-tvr ?
+  <cr>            Execute the command
+  type            Type of router
+# SW # create vr netops-tvr ?
+  <cr>            Execute the command
+  type            Type of router
+# live test 5320-C (2026-12-06): create virtual-router netops-tvr local-only, marker under local-only:
+%% Invalid input detected at '^' marker.

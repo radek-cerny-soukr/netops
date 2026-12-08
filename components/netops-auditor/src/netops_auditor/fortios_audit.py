@@ -49,16 +49,20 @@ PROBE_COUNT = re.compile(r"[1-9][0-9]{0,8}")
 # as a path the release lacks. A refusal names the access profile only for a path that a
 # super_admin session read on the same model, version and build.
 RELEASE = re.compile(r"^Version: (FortiGate-[0-9A-Za-z-]{1,40}) v([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}),build([0-9]{1,6})\b", re.M)
+# The paths of the 60F read on 7.6.8 build3744 with super_admin; on 7.6.9 build3752 every one of them was present in
+# `show full-configuration` of the same 60F (2026-12-05), so the release has them as well.
+_PROVEN_60F = frozenset({
+    "system admin", "system global", "system interface", "system snmp sysinfo", "system snmp user",
+    "system ntp", "user group", "user radius", "user tacacs+", "user ldap", "system accprofile",
+    "system api-user", "system automation-action", "system automation-trigger", "system automation-stitch",
+    *(section for pair in SYSLOG for section in pair),
+    "antivirus settings", "application list", "dnsfilter profile", "firewall address", "firewall addrgrp",
+    "firewall policy", "log eventfilter", "log fortianalyzer setting", "system auto-install",
+    "system dhcp server", "system password-policy", "system snmp community", "vpn ipsec phase1-interface",
+})
 PROVEN_PATHS = {
-    ("FortiGate-60F", "7.6.8", "3744"): frozenset({
-        "system admin", "system global", "system interface", "system snmp sysinfo", "system snmp user",
-        "system ntp", "user group", "user radius", "user tacacs+", "user ldap", "system accprofile",
-        "system api-user", "system automation-action", "system automation-trigger", "system automation-stitch",
-        *(section for pair in SYSLOG for section in pair),
-        "antivirus settings", "application list", "dnsfilter profile", "firewall address", "firewall addrgrp",
-        "firewall policy", "log eventfilter", "log fortianalyzer setting", "system auto-install",
-        "system dhcp server", "system password-policy", "system snmp community", "vpn ipsec phase1-interface",
-    }),
+    ("FortiGate-60F", "7.6.8", "3744"): _PROVEN_60F,
+    ("FortiGate-60F", "7.6.9", "3752"): _PROVEN_60F,
 }
 
 SSH_STEPS = (

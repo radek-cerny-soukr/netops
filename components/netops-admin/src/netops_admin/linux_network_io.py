@@ -13,6 +13,13 @@ from netops_admin.linux_netplan import refuse
 NETWORKCTL = "networkctl list --json=short"
 IFQUERY = "sudo -n ifquery -a -o json"
 IFQUERY_CHECK = "sudo -n ifquery -a -c"
+# ifupdown2 installs its tools in /usr/sbin, which is outside the PATH of an account on Debian and Proxmox VE (Proxmox
+# VE 9.3.1 on Debian 13.8, measured: PATH=/usr/local/bin:/usr/bin:/bin:/usr/games, a bare ifquery exits 127); the
+# scripts that run without sudo name it with its path (sudo and the safeguard service search /usr/sbin)
+IFQUERY_TOOL = "/usr/sbin/ifquery"
+# The warnings the syntax check of ifupdown2 reports for the installed configuration (the baseline of the check before
+# the reload, see linux_network.ifupdown_syntax): as root like the reload (sudo searches /usr/sbin)
+IFUPDOWN_BASELINE = 'o=$(ifreload -a -s 2>&1); rc=$?; printf "%s\\n" "$o"; exit "$rc"'
 SOCKETS = "ss -Htn state established"
 ROUTES6 = "ip -6 -j route show"
 # Only interface and include directives leave the host; hooks and other attributes stay in the files.
@@ -36,7 +43,7 @@ PROVE_INCLUDE = (
     'file) printf "source %s/interfaces.d/netops\\n" "$d";; '
     '*) exit 12;; esac > "$d/interfaces"; '
     'printf "auto netops-proof\\niface netops-proof inet manual\\n" > "$d/interfaces.d/netops"; '
-    'result=$(ifquery -i "$d/interfaces" netops-proof 2>/dev/null) || exit 13; '
+    'result=$(' + IFQUERY_TOOL + ' -i "$d/interfaces" netops-proof 2>/dev/null) || exit 13; '
     'printf "%s\\n" "$result" | grep -Eq "^iface netops-proof([[:space:]]|$)"')
 NETPLAN_PRESENT = (
     'for f in /etc/netplan/*.yaml /run/netplan/*.yaml /lib/netplan/*.yaml; do '
@@ -80,7 +87,7 @@ NATIVE_READ = (
 VALIDATE_IFUPDOWN = (
     'd=$(mktemp -d) || exit 10; trap \'rm -rf -- "$d"\' EXIT; '
     'printf %s "$1" | base64 -d > "$d/netops" || exit 11; '
-    'shift; ifquery -i "$d/netops" -o json "$@" >/dev/null 2>&1')
+    'shift; ' + IFQUERY_TOOL + ' -i "$d/netops" -o json "$@" >/dev/null 2>&1')
 
 
 def _interfaces(writer, backend):
@@ -112,6 +119,19 @@ def _interfaces(writer, backend):
                 or writer.run(protocol._sh(PROVE_INCLUDE, "netops-ifupdown-include", sources[0]))[0]):
             raise refuse("linux_ifupdown_source", "ifupdown2 does not parse the declared NetOps file include")
     return frozenset(names)
+
+
+def _syntax_warnings(writer):
+    """The warning lines of the ifupdown2 syntax check of the installed configuration (Proxmox VE: bridge-fd 0 of
+    vmbr0); an error refuses, the reload of the change would stop on it."""
+    rc, output = protocol._read(writer, protocol._sudo(IFUPDOWN_BASELINE, "netops-ifupdown-syntax"),
+                                "ifupdown2 syntax check", allow=(0, 1))
+    lines = [line for line in output.splitlines() if line.strip()]
+    if not rc:
+        return ()
+    if not lines or not all(line.startswith("warning: ") for line in lines):
+        raise refuse("linux_ifupdown_invalid", "the syntax check of the installed ifupdown2 configuration fails")
+    return tuple(sorted(set(lines)))
 
 
 # Admin opens one SSH connection per command: the endpoints of a session and its socket are read in the same exec of
@@ -249,6 +269,9 @@ def facts(writer, checker, release, services, backend):
         if (set(configured) & {name for name, row in nd.items() if row["AdministrativeState"] != "unmanaged"}):
             raise refuse("linux_mixed_ownership", "networkd and ifupdown2 both own configured interfaces")
         protocol._read(writer, IFQUERY_CHECK, "ifupdown2 running configuration")
+        warnings = _syntax_warnings(writer)
+    else:
+        warnings = ()
     sessions, management, management_devices = _session_routes(writer, checker)
     links = protocol._json(writer, protocol.LINKS, "links")
     addresses = protocol._json(writer, protocol.ADDRESSES, "addresses")
@@ -271,6 +294,7 @@ def facts(writer, checker, release, services, backend):
         release, sessions, management, {}, links, addresses, routes, services, names, {}, protocol.guards(writer),
         staged=protocol.staged(writer), extra={"networkd": nd, "ifquery": configured, "routes6": routes6,
                                                "management_devices": management_devices,
+                                               "ifupdown_warnings": warnings,
                                                "corosync": _corosync(writer, addresses) if backend == files.IFUPDOWN2 else set()})
 
 

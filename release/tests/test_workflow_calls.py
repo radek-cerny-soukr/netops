@@ -22,11 +22,18 @@ def invocations():
     return found
 
 
-def tooling_run_block(workflow="candidate.yml"):
-    path = os.path.join(ROOT, ".github", "workflows", workflow)
-    with open(path, encoding="utf-8") as stream:
-        text = stream.read()
-    step = text.index("      - name: Test the release and acceptance tooling\n")
+def workflow_text(workflow):
+    with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
+        return stream.read()
+
+
+def workflow_jobs(workflow):
+    return dict(re.findall(r"(?m)^  ([a-z][a-z0-9_-]*):\n((?:    .*\n|\n)*)", workflow_text(workflow).split("\njobs:\n", 1)[1]))
+
+
+def tooling_run_block():
+    text = workflow_text("ci.yml")
+    step = text.index("      - name: Run the tests of this tooling directory\n")
     lines = text[step:].splitlines()
     start = lines.index("        run: |") + 1
     body = []
@@ -52,36 +59,127 @@ class WorkflowCalls(unittest.TestCase):
                     self.assertIsNotNone(match)
                     self.assertIn(match[1], allowed)
 
-    def test_engine_jobs_select_the_timeout_for_the_workflow_event(self):
-        manual_timeout = "${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}"
-        for workflow, expression in (("candidate.yml", "${{ matrix.timeout }}"),
-                                     ("ci.yml", manual_timeout)):
-            with self.subTest(workflow=workflow):
-                path = os.path.join(ROOT, ".github", "workflows", workflow)
-                with open(path, encoding="utf-8") as stream:
-                    engine = stream.read().split("\n  engine:\n", 1)[1]
-                engine = re.split(r"\n  [a-z][a-z0-9_-]*:", engine, maxsplit=1)[0]
-                limits = re.findall(r"(?m)^    timeout-minutes: (.+)$", engine)
-                self.assertEqual(limits, [expression])
+    def test_candidate_jobs_and_their_needs(self):
+        jobs = workflow_jobs("candidate.yml")
+        self.assertEqual(list(jobs), ["gates", "build", "unit-arm64", "index", "runtime"])
+        needs = {job: re.findall(r"(?m)^    needs: (.+)$", body) for job, body in jobs.items()}
+        # the gates run beside the build, which does not wait for them; unit-arm64 runs beside index and runtime
+        self.assertEqual(needs, {"gates": [], "build": [], "unit-arm64": ["build"], "index": ["build"], "runtime": ["index"]})
+        runners = {job: re.findall(r"(?m)^    runs-on: (.+)$", body) for job, body in jobs.items()}
+        self.assertEqual(runners, {"gates": ["ubuntu-24.04"], "build": ["${{ matrix.runner }}"],
+                                   "unit-arm64": ["ubuntu-24.04-arm"], "index": ["ubuntu-24.04"],
+                                   "runtime": ["${{ matrix.runner }}"]})
+        self.assertIn("            runner: ubuntu-24.04\n", jobs["build"])
+        self.assertIn("            runner: ubuntu-24.04-arm\n", jobs["build"])
+        gates = jobs["gates"]
+        self.assertIn("run: python3 -B release/check_source.py --release\n", gates)
+        self.assertIn('run: python3 -B release/placeholder_gate.py --version "$VERSION" --candidate\n', gates)
+        self.assertEqual(len(re.findall(r"(?m)^        run: ", gates)), 3)
+        text = workflow_text("candidate.yml")
+        # the build pushes by digest and keeps its selftest, SBOM and scan, without the unit suite
+        self.assertIn("--provenance=false --sbom=false --pull", text)
+        self.assertIn("push-by-digest=true", jobs["build"])
+        self.assertIn('"$ref" selftest', jobs["build"])
+        self.assertIn("syft scan", jobs["build"])
+        self.assertIn("release/scan_gate.py", jobs["build"])
+        self.assertNotIn("unittest", jobs["build"])
+        self.assertNotIn("/opt/netops/tests", jobs["build"])
+        self.assertNotIn("out/unit-", jobs["build"])
+        for removed in ("engine", "admin-report", "admin-shard", "\n  tooling:", "run_engine_container", "engine_regression"):
+            with self.subTest(removed=removed):
+                self.assertNotIn(removed, text)
+        # the version and the candidate branch stay where the release check reads them
+        self.assertRegex(text, r"(?m)^  VERSION: [0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertRegex(text, r"(?m)^on:\n  push:\n    branches:\n      - release/[0-9]+\.[0-9]+\.[0-9]+-candidate\n")
 
-    def test_engine_jobs_stream_logs_and_keep_the_runner_status(self):
-        steps = (
-            ("candidate.yml", "Engine functional regression on the exact candidate image (docs/testing-1.0.md)",
-             '2>&1 | tee "qualification/$ROLE.log" || status=$?'),
-            ("ci.yml", "Run the installed engine suite", '2>&1 | tee "test-logs/engine-$ROLE.log"'),
-        )
-        for workflow, name, pipeline in steps:
-            with self.subTest(workflow=workflow):
-                with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
-                    step = stream.read().split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
-                self.assertRegex(step, r"(?m)^          set -[a-z]+ pipefail$")
-                self.assertIn(pipeline, step.replace("\\\n", " "))
+    def test_candidate_permissions_stay_minimal(self):
+        text = workflow_text("candidate.yml")
+        self.assertIn("\npermissions:\n  contents: read\n\n", text)
+        jobs = workflow_jobs("candidate.yml")
+        writers = {job for job, body in jobs.items() if re.search(r"(?m)^ +[a-z-]+: write$", body)}
+        self.assertEqual(writers, {"build", "index"})
+        for job in ("build", "index"):
+            with self.subTest(job=job):
+                self.assertIn("    permissions:\n      contents: read\n      packages: write\n", jobs[job])
+        self.assertIn("    permissions:\n      contents: read\n", jobs["unit-arm64"])
+        # the pushed arm64 image is pulled from the public package without a login, like in the runtime job
+        self.assertNotIn("packages:", jobs["unit-arm64"])
+        self.assertNotIn("docker login", jobs["unit-arm64"])
+        self.assertNotIn("secrets.", jobs["unit-arm64"])
 
-    def test_engine_jobs_share_the_container_memory_and_tmpfs_limits(self):
+    def test_ci_jobs_and_their_needs(self):
+        jobs = workflow_jobs("ci.yml")
+        self.assertEqual(list(jobs), ["tooling", "unit", "report"])
+        self.assertEqual({job: re.findall(r"(?m)^    needs: (.+)$", body) for job, body in jobs.items()},
+                         {"tooling": [], "unit": [], "report": ["[tooling, unit]"]})
+        text = workflow_text("ci.yml")
+        self.assertNotIn("engine", text)
+        self.assertNotIn("ENGINE_ROLES", text)
+        # read by the release check: every branch and tag push, and a report job only for a manual run
+        self.assertIn('  push:\n    branches:\n      - "**"\n', text)
+        self.assertIn("    if: ${{ always() && github.event_name == 'workflow_dispatch' }}\n", jobs["report"])
+
+    def test_index_downloads_only_the_two_image_artifacts_and_no_logs(self):
+        # A pattern such as image-* would also fetch the test logs of every attempt into the same paths.
+        index = workflow_jobs("candidate.yml")["index"]
+        self.assertNotIn("pattern:", index)
+        self.assertNotIn("merge-multiple", index)
+        self.assertEqual(re.findall(r"download-artifact@\S+ # \S+\n        with:\n          name: (\S+)\n", index),
+                         ["image-amd64", "image-arm64"])
+        self.assertEqual(index.count("actions/download-artifact@"), 2)
         for workflow in ("ci.yml", "candidate.yml"):
-            with open(os.path.join(ROOT, ".github", "workflows", workflow), encoding="utf-8") as stream:
-                engine = stream.read().split("\n  engine:\n", 1)[1]
-            self.assertRegex(engine, r'bash (?:"\$CI_TOOLS"/)?release/run_engine_container.sh')
+            text = workflow_text(workflow)
+            self.assertNotIn("image-test-logs", text)
+            self.assertNotRegex(text, r"(?m)^\s+name: image-test|pattern: image-")
+            for name in re.findall(r"(?m)^          name: (test-logs-.+)$", text):
+                self.assertNotIn("image-${{ matrix.arch }}", name)
+
+    def test_artifact_names_survive_a_rerun_of_a_failed_job(self):
+        # Artifact names are unique within a run, across its attempts. Logs and other uploads that can run
+        # after a failure carry the attempt; the names other jobs and tools read stay fixed and are replaced.
+        fixed = {"image-${{ matrix.arch }}", "release-candidate", "acceptance-actions-${{ matrix.arch }}"}
+        found = {}
+        for workflow in ("ci.yml", "candidate.yml"):
+            text = workflow_text(workflow)
+            for step in re.split(r"(?m)^      - (?=name: )", text)[1:]:
+                if "uses: actions/upload-artifact@" not in step:
+                    continue
+                name = re.search(r"(?m)^          name: (.+)$", step)[1]
+                condition = re.search(r"(?m)^        if: (.+)$", step)
+                found[(workflow, name)] = condition[1] if condition else None
+                with self.subTest(workflow=workflow, name=name):
+                    if name in fixed:
+                        self.assertEqual(workflow, "candidate.yml")
+                        if condition and "always()" in condition[1]:
+                            self.assertIn("          overwrite: true\n", step)
+                    else:
+                        self.assertIn("${{ github.run_attempt }}", name)
+                        self.assertNotIn("overwrite:", step)
+        self.assertEqual({name for _, name in found} & fixed, fixed)
+        self.assertEqual({name for workflow, name in found if workflow == "candidate.yml"} - fixed,
+                         {"test-logs-image-${{ github.run_attempt }}-${{ matrix.arch }}",
+                          "candidate-unit-logs-${{ github.run_attempt }}-arm64-${{ matrix.shard }}",
+                          "process-profile-sealed-${{ github.run_attempt }}-${{ matrix.arch }}"})
+        self.assertEqual({name for workflow, name in found if workflow == "ci.yml"},
+                         {"ci-tooling-logs-${{ github.run_attempt }}-${{ matrix.item }}",
+                          "ci-unit-logs-${{ github.run_attempt }}-${{ matrix.shard }}",
+                          "ci-result-${{ github.run_attempt }}-tooling-${{ matrix.item }}",
+                          "ci-result-${{ github.run_attempt }}-unit-${{ matrix.shard }}"})
+
+    def test_ci_tooling_is_a_matrix_of_the_four_test_directories(self):
+        body = workflow_jobs("ci.yml")["tooling"]
+        rows = re.findall(r"(?m)^          - test_dir: (\S+)\n            item: ([a-z]+)$", body)
+        self.assertEqual(rows, [("tests", "root"), ("release/tests", "release"),
+                                ("release/acceptance/tests", "acceptance"), ("release/sign/tests", "sign")])
+        self.assertIn("    strategy:\n      fail-fast: false\n", body)
+        self.assertIn("          TEST_DIRECTORY: ${{ matrix.test_dir }}\n", body)
+        self.assertIn("          name: ci-tooling-logs-${{ github.run_attempt }}-${{ matrix.item }}\n", body)
+        # the report expects one result per tooling item
+        report = workflow_jobs("ci.yml")["report"]
+        self.assertIn("          TOOLING_ITEMS: %s\n" % " ".join(item for _, item in rows), report)
+
+    def test_the_engine_container_keeps_its_memory_and_tmpfs_limits(self):
+        # the engine regression now runs outside GitHub Actions; the shared container runner keeps its limits
         with tempfile.TemporaryDirectory() as directory:
             docker = os.path.join(directory, "docker")
             with open(docker, "w", encoding="utf-8") as stream:
@@ -118,7 +216,7 @@ class WorkflowCalls(unittest.TestCase):
                     calls = re.findall(r"(?m)^      - name: Describe the runner\n        shell: bash\n        run: (.+)$", body)
                     self.assertEqual(calls, ["bash " + script])
                     self.assertLess(body.index("uses: actions/checkout@"), body.index("name: Describe the runner"))
-                    if script.startswith('"$CI_TOOLS"'):
+                    if "'ci-tools'" in body.split("      CI_TOOLS:", 1)[-1].split("\n", 1)[0]:
                         self.assertLess(body.index("path: ci-tools"), body.index("name: Describe the runner"))
 
     def test_shared_runner_description_writes_the_same_summary_to_log_and_job(self):
@@ -151,20 +249,23 @@ class WorkflowCalls(unittest.TestCase):
             for flag in flags:
                 self.assertRegex(helps[script], r"(?<![\w-])%s(?![\w-])" % re.escape(flag), "%s passes %s to %s, which does not accept it" % (workflow, flag, script))
 
-    def check_tooling_pipeline(self, test_directory, failing):
-        with tempfile.TemporaryDirectory(prefix="tooling-pipeline-") as directory:
-            suite = os.path.join(directory, test_directory)
-            os.makedirs(suite)
-            names = ("test_a.py", "test_b.py", "test_c.py")
-            for index, name in enumerate(names):
-                fixture = ("from pathlib import Path\n"
-                           "import sys\n"
-                           "print(\"fixture stdout %s\")\n"
-                           "print(\"fixture stderr %s\", file=sys.stderr)\n"
-                           "Path(__file__).with_suffix(\".done\").write_text(\"complete\")\n"
-                           "raise SystemExit(%d)\n" % (name, name, int(failing) if index == 0 else 0))
-                with open(os.path.join(suite, name), "w", encoding="utf-8") as stream:
-                    stream.write(fixture)
+    def check_ci_tooling_pipeline(self, test_directory, failing):
+        names = ("test_a.py", "test_b.py", "test_c.py")
+        with tempfile.TemporaryDirectory(prefix="ci-tooling-pipeline-") as directory:
+            # a file of another directory of the matrix must not run in this leg
+            for suite_directory in (test_directory, "release/other/tests"):
+                suite = os.path.join(directory, suite_directory)
+                os.makedirs(suite)
+                for name in names:
+                    code = int(failing) if (suite_directory, name) == (test_directory, "test_a.py") else 0
+                    fixture = ("from pathlib import Path\n"
+                               "import sys\n"
+                               "print(\"fixture stdout %s\")\n"
+                               "print(\"fixture stderr %s\", file=sys.stderr)\n"
+                               "Path(__file__).with_suffix(\".done\").write_text(\"complete\")\n"
+                               "raise SystemExit(%d)\n" % (name, name, code))
+                    with open(os.path.join(suite, name), "w", encoding="utf-8") as stream:
+                        stream.write(fixture)
             environment = dict(os.environ, TEST_DIRECTORY=test_directory)
             if failing == 255:
                 tools = os.path.join(directory, "bin")
@@ -174,91 +275,60 @@ class WorkflowCalls(unittest.TestCase):
                     stream.write("#!/bin/sh\nprintf '1\\n'\n")
                 os.chmod(nproc, 0o700)
                 environment["PATH"] = tools + os.pathsep + environment.get("PATH", os.defpath)
-            result = subprocess.run(["bash", "-c", tooling_run_block()], cwd=directory,
-                                    env=environment,
-                                    capture_output=True, text=True, timeout=30)
-            diagnostic = result.stdout + result.stderr
-            if failing:
-                self.assertNotEqual(result.returncode, 0, diagnostic)
-            else:
-                self.assertEqual(result.returncode, 0, diagnostic)
-            self.assertEqual(sorted(name for name in os.listdir(suite) if name.endswith(".done")),
-                             ["test_a.done", "test_b.done", "test_c.done"], diagnostic)
-            for index, name in enumerate(names):
-                prefix = "[%s/%s] " % (test_directory, name)
-                self.assertIn(prefix + "fixture stdout " + name, result.stdout.splitlines(), diagnostic)
-                self.assertIn(prefix + "fixture stderr " + name, result.stdout.splitlines(), diagnostic)
-                self.assertIn(prefix + "exit=%d" % (int(failing) if index == 0 else 0),
-                              result.stdout.splitlines(), diagnostic)
-                with open(os.path.join(suite, name.replace(".py", ".done")), encoding="utf-8") as stream:
-                    self.assertEqual(stream.read(), "complete")
-
-    def test_tooling_pipeline_all_files_pass(self):
-        for directory in ("release/tests", "release/acceptance/tests"):
-            with self.subTest(directory=directory):
-                self.check_tooling_pipeline(directory, failing=False)
-
-    def test_tooling_pipeline_failure_propagates_after_other_files_finish(self):
-        for directory in ("release/tests", "release/acceptance/tests"):
-            for code in (1, 255):
-                with self.subTest(directory=directory, code=code):
-                    self.check_tooling_pipeline(directory, failing=code)
-
-    def check_ci_tooling_pipeline(self, failing):
-        directories = ("release/tests", "release/acceptance/tests", "release/sign/tests")
-        names = ("test_a.py", "test_b.py")
-        with tempfile.TemporaryDirectory(prefix="ci-tooling-pipeline-") as directory:
-            for test_directory in directories:
-                suite = os.path.join(directory, test_directory)
-                os.makedirs(suite)
-                for name in names:
-                    code = int(failing) if (test_directory, name) == ("release/acceptance/tests", "test_a.py") else 0
-                    fixture = ("from pathlib import Path\n"
-                               "import sys\n"
-                               "print(\"fixture stdout %s\")\n"
-                               "print(\"fixture stderr %s\", file=sys.stderr)\n"
-                               "Path(__file__).with_suffix(\".done\").write_text(\"complete\")\n"
-                               "raise SystemExit(%d)\n" % (name, name, code))
-                    with open(os.path.join(suite, name), "w", encoding="utf-8") as stream:
-                        stream.write(fixture)
-            environment = dict(os.environ)
-            if failing == 255:
-                tools = os.path.join(directory, "bin")
-                os.mkdir(tools)
-                nproc = os.path.join(tools, "nproc")
-                with open(nproc, "w", encoding="utf-8") as stream:
-                    stream.write("#!/bin/sh\nprintf '1\\n'\n")
-                os.chmod(nproc, 0o700)
-                environment["PATH"] = tools + os.pathsep + environment.get("PATH", os.defpath)
-            result = subprocess.run(["bash", "-c", tooling_run_block("ci.yml")], cwd=directory, env=environment,
+            result = subprocess.run(["bash", "-c", tooling_run_block()], cwd=directory, env=environment,
                                     capture_output=True, text=True, timeout=60)
             diagnostic = result.stdout + result.stderr
             self.assertEqual(result.returncode != 0, bool(failing), diagnostic)
             lines = result.stdout.splitlines()
-            for test_directory in directories:
-                for name in names:
-                    path = test_directory + "/" + name
-                    code = int(failing) if path == "release/acceptance/tests/test_a.py" else 0
-                    with self.subTest(test=path):
-                        with open(os.path.join(directory, test_directory, name.replace(".py", ".done")), encoding="utf-8") as stream:
-                            self.assertEqual(stream.read(), "complete")
-                        log = os.path.join(directory, "test-logs", "tooling", path.replace("/", "_") + ".log")
-                        with open(log, encoding="utf-8") as stream:
-                            self.assertEqual(stream.read().splitlines(), ["fixture stdout " + name, "fixture stderr " + name])
-                        self.assertTrue(any(line.startswith("[%s] exit=%d seconds=" % (path, code)) for line in lines), diagnostic)
-                        self.assertIn("[%s] fixture stdout %s" % (path, name), lines, diagnostic)
-                        self.assertIn("[%s] fixture stderr %s" % (path, name), lines, diagnostic)
+            for name in names:
+                path = test_directory + "/" + name
+                code = int(failing) if name == "test_a.py" else 0
+                with self.subTest(test=path):
+                    with open(os.path.join(directory, test_directory, name.replace(".py", ".done")), encoding="utf-8") as stream:
+                        self.assertEqual(stream.read(), "complete")
+                    log = os.path.join(directory, "test-logs", "tooling", path.replace("/", "_") + ".log")
+                    with open(log, encoding="utf-8") as stream:
+                        self.assertEqual(stream.read().splitlines(), ["fixture stdout " + name, "fixture stderr " + name])
+                    self.assertTrue(any(line.startswith("[%s] exit=%d seconds=" % (path, code)) for line in lines), diagnostic)
+                    self.assertIn("[%s] fixture stdout %s" % (path, name), lines, diagnostic)
+                    self.assertIn("[%s] fixture stderr %s" % (path, name), lines, diagnostic)
+            self.assertEqual([name for name in os.listdir(os.path.join(directory, "release/other/tests")) if name.endswith(".done")], [])
+            self.assertNotIn("release/other/tests", result.stdout)
 
-    def test_ci_tooling_runs_every_file_in_parallel_with_a_log_per_file(self):
-        self.check_ci_tooling_pipeline(failing=False)
-        block = tooling_run_block("ci.yml")
+    def test_ci_tooling_runs_every_file_of_its_directory_in_parallel_with_a_log_per_file(self):
+        for test_directory in ("release/tests", "release/acceptance/tests", "release/sign/tests"):
+            with self.subTest(directory=test_directory):
+                self.check_ci_tooling_pipeline(test_directory, failing=False)
+        block = tooling_run_block()
         self.assertIn('xargs -0 -n1 -P "$(nproc)"', block)
-        self.assertEqual(block.count("release/sign/tests/test_*.py release/acceptance/tests/test_*.py release/tests/test_*.py"), 2)
+        self.assertEqual(block.count('"$TEST_DIRECTORY"/test_*.py'), 2)
 
     def test_ci_tooling_failure_propagates_after_other_files_finish(self):
-        for code in (1, 255):
-            with self.subTest(code=code):
-                self.check_ci_tooling_pipeline(failing=code)
+        for test_directory in ("release/tests", "release/sign/tests"):
+            for code in (1, 255):
+                with self.subTest(directory=test_directory, code=code):
+                    self.check_ci_tooling_pipeline(test_directory, failing=code)
+
+    def check_root_tooling(self, failing):
+        with tempfile.TemporaryDirectory(prefix="ci-tooling-root-") as directory:
+            os.makedirs(os.path.join(directory, "tests"))
+            with open(os.path.join(directory, "tests", "test_root.py"), "w", encoding="utf-8") as stream:
+                stream.write("import unittest\n\nclass Root(unittest.TestCase):\n"
+                             "    def test_root(self):\n        self.assertFalse(%r)\n" % bool(failing))
+            result = subprocess.run(["bash", "-c", tooling_run_block()], cwd=directory,
+                                    env=dict(os.environ, TEST_DIRECTORY="tests"), capture_output=True, text=True, timeout=60)
+            diagnostic = result.stdout + result.stderr
+            self.assertEqual(result.returncode != 0, failing, diagnostic)
+            with open(os.path.join(directory, "test-logs", "root.log"), encoding="utf-8") as stream:
+                log = stream.read()
+            self.assertIn("test_root (test_root.Root.test_root)", log)
+            self.assertIn("FAILED" if failing else "OK", log)
+            self.assertFalse(os.path.exists(os.path.join(directory, "test-logs", "tooling", "tests_test_root.py.log")))
+
+    def test_ci_tooling_runs_the_repository_tests_with_unittest_discovery(self):
+        for failing in (False, True):
+            with self.subTest(failing=failing):
+                self.check_root_tooling(failing)
 
     def test_ci_report_checks_a_result_artifact_of_every_matrix_item(self):
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as stream:
@@ -271,9 +341,8 @@ class WorkflowCalls(unittest.TestCase):
         download = re.search(r"uses: (actions/download-artifact@[0-9a-f]{40} # v[0-9.]+)\n", candidate).group(1)
         MANUAL = "${{ success() && github.event_name == 'workflow_dispatch' }}"
         # each job and matrix item uploads its own result, only when it passed, as its last two steps
-        for job, name in (("tooling", "ci-result-${{ github.run_attempt }}-tooling"),
-                          ("unit", "ci-result-${{ github.run_attempt }}-unit-${{ matrix.shard }}"),
-                          ("engine", "ci-result-${{ github.run_attempt }}-engine-${{ matrix.role }}")):
+        for job, name in (("tooling", "ci-result-${{ github.run_attempt }}-tooling-${{ matrix.item }}"),
+                          ("unit", "ci-result-${{ github.run_attempt }}-unit-${{ matrix.shard }}")):
             with self.subTest(job=job):
                 body = jobs[job]
                 self.assertNotIn("    outputs:\n", body)
@@ -286,7 +355,7 @@ class WorkflowCalls(unittest.TestCase):
                                  "        if: " + MANUAL + "\n        uses: " + upload + "\n        with:\n"
                                  "          name: " + name + "\n          path: ci-result/sha\n"
                                  "          if-no-files-found: error\n          retention-days: 30")
-        self.assertEqual(text.count("ci-result/sha"), 6)
+        self.assertEqual(text.count("ci-result/sha"), 4)
         report = jobs["report"]
         checkout, describe, collect, record = steps(report)
         self.assertIn("ref: ${{ github.sha }}", checkout)
@@ -298,12 +367,13 @@ class WorkflowCalls(unittest.TestCase):
         # the report reads neither the aggregated job results nor shared matrix outputs
         self.assertIsNone(re.search(r"\$\{\{[^}]*\bneeds\.", text), "ci.yml reads needs.<job> in an expression")
         self.assertNotRegex(text, r"(?m)^    outputs:")
-        # the expected list: tooling, UNIT_SHARDS unit shards and every engine role of the matrix
-        roles = re.search(r"(?m)^        role: \[([a-z0-9, -]+)\]$", jobs["engine"]).group(1).split(", ")
-        self.assertIn("          ENGINE_ROLES: %s\n" % " ".join(roles), record)
-        self.assertIn('expected=(tooling)\n', record)
+        # the expected list: every item of the tooling matrix and UNIT_SHARDS unit shards, no engine role
+        items = re.findall(r"(?m)^            item: ([a-z]+)$", jobs["tooling"])
+        self.assertIn("          TOOLING_ITEMS: %s\n" % " ".join(items), record)
+        self.assertIn('expected=()\n', record)
+        self.assertIn('for item in $TOOLING_ITEMS; do expected+=("tooling-$item"); done\n', record)
         self.assertIn('for shard in $(seq 1 "$UNIT_SHARDS"); do expected+=("unit-$shard"); done\n', record)
-        self.assertIn('for role in $ENGINE_ROLES; do expected+=("engine-$role"); done\n', record)
+        self.assertNotIn("ENGINE_ROLES", text)
         self.assertEqual(record.count("conclusion=success"), 1)
         # only the artifacts of the current attempt count, and the stored attempt must match
         self.assertIn("          ATTEMPT: ${{ github.run_attempt }}\n", record)
@@ -311,7 +381,7 @@ class WorkflowCalls(unittest.TestCase):
         self.assertIn('[ "${attempt:-}" = "$ATTEMPT" ] || tested=""', record)
         self.assertNotIn("ci-result-*", text)
         # no step writing or uploading a result runs for push or pull_request
-        self.assertEqual(text.count(MANUAL), 6)
+        self.assertEqual(text.count(MANUAL), 4)
         self.assertEqual(len(re.findall(r"(?m)^        if: \$\{\{ success\(\) \}\}$", text)), 0)
 
 

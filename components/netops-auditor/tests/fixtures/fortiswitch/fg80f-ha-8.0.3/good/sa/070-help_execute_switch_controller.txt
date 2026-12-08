@@ -1,0 +1,19 @@
+execute switch-controller 
+custom-command            Push a FortiSwitch custom command to a FortiSwitch device.
+diagnose-connection       Get FortiSwitch connection diagnostics.
+diagnose-connection-v6    Get FortiSwitch IPv6 connection diagnostics.
+dsl                       dsl
+flapguard                 Flap guard.
+get-conn-status           Get FortiSwitch connection status.
+get-physical-conn         Get FortiLink connectivity graph.
+get-sync-status           Get current status of all synchronization processes.
+get-upgrade-status        Get FortiSwitch upgrade status.
+ssh                       SSH to FortiSwitch.
+switch-action             Feature actions on FortiSwitch units.
+switch-software           FortiSwitch software image management.
+virtual-port-pool         Operation on virtual ports in pool.
+ 
+SSS00SSS00000001(Primary) # execute switch-controller 
+<<ERASED>>
+[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K[K
+SSS00SSS00000001(Primary) # 

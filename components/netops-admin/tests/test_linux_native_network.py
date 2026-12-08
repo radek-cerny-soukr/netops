@@ -6,10 +6,11 @@ import time
 
 import pytest
 
-from fake_linux import FIXTURES, FakeLinux, Killed
-from netops_admin import access, enrollment, exec_linux, execute, linux_network_files, linux_network_io, readiness
+from fake_linux import FIXTURES, FakeLinux, Killed, copy_tree
+from netops_admin import (access, enrollment, exec_linux, execute, linux_network, linux_network_files,
+                          linux_network_io, readiness)
 from netops_admin.errors import Rejected
-from test_linux_admin import DEVICE, approved, clean, device_writes, make_runtime, request
+from test_linux_admin import DEVICE, addresses, approved, clean, device_writes, make_runtime, request
 
 VLAN = "eth1.42"
 ADDRESS = "eth1:192.0.2.20/24"
@@ -18,13 +19,30 @@ VIA = {"via": "192.0.2.1", "interface": "eth1"}
 BACKENDS = ("networkd", "ifupdown2")
 
 
+@pytest.fixture(scope="module")
+def enrolled():
+    """The enrolled template host of each backend, made once per module on first use (native)."""
+    return {}
+
+
 @pytest.fixture(params=BACKENDS)
-def native(tmp_path, request, monkeypatch):
-    fake = FakeLinux(tmp_path / "device")
+def native(tmp_path, tmp_path_factory, request, monkeypatch, enrolled):
+    # one enrollment (with its self-test) per backend and module; each test gets its own copy of the enrolled host and
+    # of the Admin state and audit directories
+    if request.param not in enrolled:
+        base = tmp_path_factory.mktemp("enrolled-" + request.param)
+        with pytest.MonkeyPatch.context() as patch:
+            host = FakeLinux(base / "device")
+            host.install(patch)
+            host.native(request.param)
+            assert enrollment.run(make_runtime(base, host), DEVICE, None)["self_test"] == "reverted"
+        enrolled[request.param] = base, host
+    base, host = enrolled[request.param]
+    fake = FakeLinux.copy(host, tmp_path / "device")
     fake.install(monkeypatch)
-    fake.native(request.param)
+    for name in ("state", "audit"):
+        copy_tree(base / name, tmp_path / name)
     runtime = make_runtime(tmp_path, fake)
-    assert enrollment.run(runtime, DEVICE, None)["self_test"] == "reverted"
     fake.log.clear()
     fake.check_log.clear()
     return runtime, fake, request.param
@@ -99,6 +117,38 @@ def test_native_networkd_vlan_is_configured_and_takes_an_address(native):
     clean(fake)
 
 
+def test_ifupdown2_tools_outside_the_account_path_are_found(tmp_path, monkeypatch):
+    # measured live (Proxmox VE 9.3.1 on Debian 13.8): ifupdown2 is in /usr/sbin, outside the PATH of the write account
+    # (PATH=/usr/local/bin:/usr/bin:/bin:/usr/games); the include proof ran a bare ifquery without sudo (exit status
+    # 127), so every ifupdown2 preview was refused as linux_ifupdown_source; the candidate validation had the same call
+    fake = FakeLinux(tmp_path / "device")
+    fake.install(monkeypatch)
+    fake.native("ifupdown2")
+    assert fake.linux_command("command -v ifquery")[0] != 0, "the account finds no ifquery in its PATH"
+    assert fake.linux_command("sudo -n /bin/sh -c 'command -v ifquery'")[0] == 0, "sudo searches /usr/sbin"
+    runtime = make_runtime(tmp_path, fake)
+    assert enrollment.run(runtime, DEVICE, None)["enrollment"] == "valid"
+    fake.log.clear()
+    item = request("ip-address", "create", ADDRESS)
+    try:
+        preview = execute.preview(runtime, DEVICE, item)
+    except Rejected as exc:
+        pytest.fail("the ifupdown2 preview was refused: %s" % exc.reason_codes)
+    assert preview["result"] == "ready"
+    record = execute.apply(runtime, DEVICE, item, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed", record.get("reason_codes")
+    # the include proof and the candidate validation ran as the account, without sudo
+    for script, label in ((linux_network_io.PROVE_INCLUDE, "netops-ifupdown-include"),
+                          (linux_network_io.VALIDATE_IFUPDOWN, "netops-ifupdown-validate")):
+        assert any(command.startswith(exec_linux._sh(script, label) + " ") for command in fake.log), label
+    undo = execute.preview_undo(runtime, record["change_id"], "Return the address", issue=True, endpoint_impact=ADDRESS)
+    undone = execute.undo(runtime, record["change_id"], "Return the address", expected_plan_sha256=undo["plan_sha256"],
+                          endpoint_impact=ADDRESS)
+    assert undone["result"] == "confirmed", undone.get("reason_codes")
+    assert fake.read(record["plan"]["file"]) is None
+    clean(fake)
+
+
 def test_native_tool_formats():
     state = linux_network_files.networkd_rows(json.loads((FIXTURES / "networkctl-list.json").read_text()))
     assert state["eth1"]["NetworkFile"] == "/etc/systemd/network/20_eth1.network"
@@ -131,7 +181,7 @@ def test_native_create_and_undo(native, table, key, changes):
             assert len(plan["extra_files"]) == 2
             assert all(fake.read(path) is not None for path in plan["extra_files"])
     else:
-        assert plan["reload"][0] == "ifreload -a -s"
+        assert plan["reload"][0] == linux_network.ifupdown_syntax()
         assert plan["reload"][1].startswith("ifreload -a -X ")
         assert linux_network_io.IFQUERY_CHECK in fake.log
     original = record["change_id"]
@@ -158,6 +208,90 @@ def test_native_failed_verification_restores_file_and_family(native):
     if backend == "networkd":
         assert not fake.path(record["plan"]["file"].rsplit("/", 1)[0]).exists(), "the guard removes the empty directory"
     clean(fake)
+
+
+# measured live (Proxmox VE 9.3.1 on Debian 13.8, ifupdown2 3.3.0-1+pmx14): the installer writes "bridge-fd 0" for
+# vmbr0 and ifreload -a -s exits 1 with this warning alone; ifupdown2 reports an invalid value of an attribute as a
+# warning too (ifup -a -s -i on a copy with address 192.0.2.300/24); an error of the parser (a copy with an unsupported
+# address method) is a line "error: FILE: lineN: ..." beside the warnings, exit status 1 as well
+PVE_SYNTAX_WARNING = 'warning: vmbr0: bridge-fd: value of out range "0": valid attribute range: 2-255\n'
+NEW_WARNING = ('warning: eth1: address: invalid value "192.0.2.300/24": valid attribute value: '
+               'IPv4/IPv6 address with prefixlen\n')
+NEW_ERROR = "error: /etc/network/interfaces.d/netops: line3: iface eth1: unsupported address method 'bogusmethod'\n"
+
+
+@pytest.mark.parametrize("native", ["ifupdown2"], indirect=True)
+def test_ifupdown2_baseline_syntax_warnings_pass_and_are_journaled(native):
+    # live (round 1): the warning of the default Proxmox VE stopped the write (linux_reload_failed) and the return of
+    # the safeguard as well (revert-failed, device blocked); the warnings the check reported before the change pass,
+    # bound to the plan, and are journaled
+    runtime, fake, _backend = native
+    fake.update(syntax_rc=1, syntax_err=PVE_SYNTAX_WARNING)
+    record = approved(runtime, request("ip-address", "create", ADDRESS))
+    assert record["result"] == "confirmed", record.get("reason_codes")
+    assert record["plan"]["reload"][0] == linux_network.ifupdown_syntax([PVE_SYNTAX_WARNING.strip()])
+    assert record["plan"]["restore_reload"][0] == record["plan"]["reload"][0]
+    assert any(PVE_SYNTAX_WARNING.strip() in check for check in record["plan"]["prechecks"])
+    warnings = [step["detail"] for step in record["steps"] if step["step"] == "linux_reload_warnings"]
+    assert warnings == [PVE_SYNTAX_WARNING.strip()]
+    assert record["linux_transaction"]["warnings"] == [PVE_SYNTAX_WARNING.strip()]
+    preview = execute.preview_undo(runtime, record["change_id"], "Return the address", issue=True,
+                                   endpoint_impact=ADDRESS)
+    undone = execute.undo(runtime, record["change_id"], "Return the address", expected_plan_sha256=preview["plan_sha256"],
+                          endpoint_impact=ADDRESS)
+    assert undone["result"] == "confirmed", undone.get("reason_codes")
+    assert fake.read(record["plan"]["file"]) is None
+    clean(fake)
+
+
+@pytest.mark.parametrize("native", ["ifupdown2"], indirect=True)
+def test_ifupdown2_baseline_syntax_warnings_pass_in_the_return_of_the_safeguard(native):
+    runtime, fake, _backend = native
+    fake.update(syntax_rc=1, syntax_err=PVE_SYNTAX_WARNING, ignore=["192.0.2.20/24"])
+    record = approved(runtime, request("ip-address", "create", ADDRESS))
+    assert record["result"] == "reverted" and record["reason_codes"] == ["linux_verification_failed"], record
+    assert fake.read(record["plan"]["file"]) is None
+    clean(fake)
+
+
+@pytest.mark.parametrize("native", ["ifupdown2"], indirect=True)
+@pytest.mark.parametrize("new", [NEW_WARNING, NEW_ERROR], ids=["new-warning", "error"])
+def test_ifupdown2_new_syntax_message_stops_the_write(native, new):
+    # a warning the candidate adds (ifupdown2 reports invalid values as warnings) or an error stops the write; the
+    # return of the safeguard reloads the configuration before the change, whose baseline warning passes
+    runtime, fake, _backend = native
+    fake.update(syntax_rc=1, syntax_err=PVE_SYNTAX_WARNING, syntax_new=new)
+    record = approved(runtime, request("ip-address", "create", ADDRESS))
+    assert record["result"] == "reverted" and record["reason_codes"] == ["linux_reload_failed"], record
+    assert "linux_reload_warnings" not in [step["step"] for step in record["steps"]]
+    assert fake.read(record["plan"]["file"]) is None
+    assert "192.0.2.20" not in addresses(fake)
+    clean(fake)
+
+
+@pytest.mark.parametrize("native", ["ifupdown2"], indirect=True)
+def test_ifupdown2_syntax_baseline_is_part_of_the_plan(native):
+    # a warning that appears after the preview changes the plan: the apply is refused before any write
+    runtime, fake, _backend = native
+    item = request("ip-address", "create", ADDRESS)
+    preview = execute.preview(runtime, DEVICE, item)
+    assert preview["result"] == "ready"
+    assert preview["plan"]["reload"][0] == linux_network.ifupdown_syntax()
+    fake.update(syntax_rc=1, syntax_err=PVE_SYNTAX_WARNING)
+    with pytest.raises(Rejected) as exc:
+        execute.apply(runtime, DEVICE, item, expected_plan_sha256=preview["plan_sha256"])
+    assert exc.value.reason_codes == ["plan_changed"]
+    assert not device_writes(fake)
+
+
+@pytest.mark.parametrize("native", ["ifupdown2"], indirect=True)
+def test_ifupdown2_syntax_error_before_the_change_refuses_the_preview(native):
+    runtime, fake, _backend = native
+    fake.update(syntax_rc=1, syntax_err=NEW_ERROR + PVE_SYNTAX_WARNING)
+    with pytest.raises(Rejected) as exc:
+        execute.preview(runtime, DEVICE, request("ip-address", "create", ADDRESS))
+    assert exc.value.reason_codes == ["linux_ifupdown_invalid"]
+    assert not device_writes(fake)
 
 
 @pytest.mark.parametrize("boot", [False, True])

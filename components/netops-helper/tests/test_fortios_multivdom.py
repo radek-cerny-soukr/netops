@@ -537,6 +537,24 @@ def test_lldp_rows_are_assigned_to_the_vdom_of_their_local_port(device):
     assert refused["records"] == []
 
 
+def test_lldp_details_withholds_rows_when_interface_membership_is_refused(device):
+    command = "diagnose lldp rx neighbor details"
+    details = (FIXTURES.parent / "fortios_7.6.8_operational/lldp.txt").read_text()
+    prompt = "FortiGate-60F (root) # "
+    replay = device("512-A-root-arp", override={
+        (prompt, command): (details, prompt),
+        (prompt, "show system interface"): ("Command fail. Return code -61", prompt),
+    })
+
+    auth = fortigate("lldp_details", "interface_vlan_ids")
+    result = engine.ssh_read(auth, "fortinet", "lldp_details", None, 0, 16000)
+
+    assert not result["ok"] and not result["complete"]
+    assert (result["status"], result["error_code"]) == ("incomplete", "vdom_membership_unverified")
+    assert "untrusted_device_output" not in result
+    assert replay.sent == ["config vdom", "edit root", command, "show system interface", "end"]
+
+
 def test_every_read_that_lists_interfaces_of_any_vdom_is_joined_or_labelled():
     assert vdom.MEMBERSHIP_READS == {
         "physical_interfaces", "system_interfaces", "ipv6_interface_addresses", "lldp_summary", "lldp_details",

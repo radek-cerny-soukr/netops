@@ -26,6 +26,7 @@ capture.  Nothing here measures account rights, the full-config format or any ha
 import asyncio
 from dataclasses import replace
 import hashlib
+import re
 import json
 from pathlib import Path
 
@@ -66,19 +67,20 @@ SENTINELS = ('SECRET-ENABLE-SENTINEL', 'SECRET-PASSWORD-SENTINEL', 'SECRET-SNMP-
              'SECRET-EAPI-SENTINEL', B_SECRET)
 IDENTITY_TEXT = ('Serial number', 'S000S0000', 'Internal build ID', 'da7ae8ea', '20481232', 'Kernel version')
 
-# SYNTHETIC Arista EOS running-config (not a live capture).  'k' kept unless it (or its block header)
-# holds a forbidden value, 'h' one hidden record, 'c' a further hidden physical line of the same record.
+# SYNTHETIC running-config (not a live capture).
+# Every line is returned (redaction version 2); a SECRET-*-SENTINEL token stands in a secret position and is
+# masked, a known secret of the target is masked where it appears (see consumer()).
 ROWS = (
-    ('h', '! Command: show running-config'),
-    ('h', '! device: lab-eos1 (cEOSLab, EOS-4.36.1F)'),
+    ('k', '! Command: show running-config'),
+    ('k', '! device: lab-eos1 (cEOSLab, EOS-4.36.1F)'),
     ('k', '!'),
-    ('h', '! boot system flash:/cEOS-lab.swi'),
+    ('k', '! boot system flash:/cEOS-lab.swi'),
     ('k', '!'),
     ('k', 'no aaa root'),
     ('k', '!'),
-    ('h', 'username admin privilege 15 role network-admin secret sha512 $6$salt$SECRET-PASSWORD-SENTINEL'),
+    ('k', 'username admin privilege 15 role network-admin secret sha512 $6$salt$SECRET-PASSWORD-SENTINEL'),
     ('k', '!'),
-    ('h', 'enable password sha512 $6$salt$SECRET-ENABLE-SENTINEL'),
+    ('k', 'enable password sha512 $6$salt$SECRET-ENABLE-SENTINEL'),
     ('k', '!'),
     ('k', 'management api http-commands'),
     ('k', '   no shutdown'),
@@ -86,22 +88,22 @@ ROWS = (
     ('k', '   vrf MGMT'),
     ('k', '      no shutdown'),
     ('k', '!'),
-    ('h', 'daemon TerminAttr'),
-    ('h', '   exec /usr/bin/TerminAttr -cvauth=token,SECRET-EAPI-SENTINEL -taillogs'),
-    ('h', '   no shutdown'),
+    ('k', 'daemon TerminAttr'),
+    ('k', '   exec /usr/bin/TerminAttr -cvauth=key,SECRET-EAPI-SENTINEL -taillogs'),
+    ('k', '   no shutdown'),
     ('k', '!'),
     ('k', 'service routing protocols model multi-agent'),
     ('k', '!'),
     ('k', 'hostname lab-eos1'),
     ('k', 'ip name-server vrf default 192.0.2.53'),
     ('k', '!'),
-    ('h', 'banner login'),
-    ('c', 'SECRET-BANNER-SENTINEL'),
-    ('c', 'EOF'),
+    ('k', 'banner login'),
+    ('k', 'hash $9$SECRET-BANNER-SENTINEL'),
+    ('k', 'EOF'),
     ('k', '!'),
-    ('h', 'snmp-server user u1 g1 v3 auth sha 0xSECRET-SNMP-SENTINEL priv aes 0xSECRET-SNMP-SENTINEL'),
+    ('k', 'snmp-server user u1 g1 v3 auth sha 0xSECRET-SNMP-SENTINEL priv aes 0xSECRET-SNMP-SENTINEL'),
     ('k', '!'),
-    ('h', 'tacacs-server host 198.51.100.1 key 7 SECRET-TACACS-SENTINEL'),
+    ('k', 'tacacs-server host 198.51.100.1 key 7 SECRET-TACACS-SENTINEL'),
     ('k', '!'),
     ('k', 'spanning-tree mode mstp'),
     ('k', '!'),
@@ -116,7 +118,7 @@ ROWS = (
     ('k', '   description circuit ' + B_SECRET),
     ('k', '   no switchport'),
     ('k', '   ip address 198.51.100.1/31'),
-    ('h', '   ip ospf authentication-key 7 SECRET-OSPF-SENTINEL'),
+    ('k', '   ip ospf authentication-key 7 SECRET-OSPF-SENTINEL'),
     ('k', '!'),
     ('k', 'interface Ethernet2'),
     ('k', '   switchport access vlan 10'),
@@ -137,7 +139,7 @@ ROWS = (
     ('k', 'router bgp 65000'),
     ('k', '   router-id 192.0.2.1'),
     ('k', '   neighbor 198.51.100.2 remote-as 65001'),
-    ('h', '   neighbor 198.51.100.2 password 7 SECRET-BGP-SENTINEL'),
+    ('k', '   neighbor 198.51.100.2 password 7 SECRET-BGP-SENTINEL'),
     ('k', '   !'),
     ('k', '   address-family ipv4'),
     ('k', '      neighbor 198.51.100.2 activate'),
@@ -155,47 +157,32 @@ READABLE = ('hostname lab-eos1', 'vlan 10', '   name users', '   name servers', 
             'ip route 0.0.0.0/0 203.0.113.1', 'router bgp 65000', '   neighbor 198.51.100.2 remote-as 65001',
             '      network 192.0.2.1/32', 'router ospf 1', '   network 198.51.100.0/31 area 0.0.0.0',
             'spanning-tree mode mstp', 'end')
-LABELS = ['arista-eos / comment-line', 'arista-eos / unsupported-statement', 'arista-eos / opaque-mode-line',
-          'arista-eos / opaque-block', 'arista-eos / unsupported-sub-line']
 
 
-def _indent(text):
-    return len(text) - len(text.lstrip(' '))
+# A token holding a SECRET-*-SENTINEL (quotes, a crypt prefix and 0x included) stands in a secret position.
+SECRET_TOKEN = re.compile(r'(?:(?<=[\s,])|^)[^\s,]*SECRET-[A-Z0-9]+-SENTINEL\S*')
 
 
-def _model(*secrets):
-    """[(line, outcome)] with outcome 'kept', 'credential', 'hidden' (new record) or 'continued'.
-
-    A kept candidate holding a forbidden value is masked and its block becomes opaque: every later line
-    indented deeper than it is hidden, until a less or equally indented statement ('!' separators never
-    end a block)."""
-    rows, opaque = [], None
-    for kind, text in ROWS:
-        body = text.strip(' ')
-        if opaque is not None and body and body != '!' and _indent(text) <= opaque:
-            opaque = None
-        if kind == 'c':
-            rows.append((text, 'continued'))
-        elif kind == 'h' or (opaque is not None and body and _indent(text) > opaque):
-            rows.append((text, 'hidden'))
-        elif any(secret in text for secret in secrets):
-            rows.append((text, 'credential'))
-            opaque = _indent(text)
-        else:
-            rows.append((text, 'kept'))
-    return rows
+def consumer(*secrets):
+    """The consumer text (redaction version 2): every line, secret values and the known secrets masked."""
+    lines = []
+    for unused, text in ROWS:
+        out = SECRET_TOKEN.sub(M, text)
+        for secret in secrets:
+            out = out.replace(secret, M)
+        lines.append(out + '\n')
+    return ''.join(lines)
 
 
 def expected(*secrets):
-    """The consumer-safe text: kept lines unchanged, every other physical line one EOS marker."""
-    return ''.join((text if outcome == 'kept' else M) + '\n' for text, outcome in _model(*secrets))
+    """What the client receives and the snapshot stores: the consumer text after the response chain."""
+    from netops_helper import sanitize
+    return sanitize.redact_response(consumer(*secrets), tuple(secrets))
 
 
 def summary(*secrets):
-    outcomes = [outcome for _, outcome in _model(*secrets)]
-    return {'credential_redactions': outcomes.count('credential'),
-            'unverified_count': outcomes.count('hidden'),
-            'unsupported_format_count': 1, 'unverified_fields': list(LABELS), 'unverified_truncated': False}
+    return {'credential_redactions': consumer(*secrets).count(M), 'unverified_count': 0,
+            'unsupported_format_count': 0, 'unverified_fields': [], 'unverified_truncated': False}
 
 
 def sha(text):
@@ -404,24 +391,23 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert 'firmware_support' not in first and 'warnings' not in first
     assert first['capture_complete'] is True and first['configuration_complete'] is False
     assert first['identity_scope_verified'] is False and first['config_scope'] == 'device-account-visible'
-    assert first['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified',
-                                               'schema-fields-unverified']
+    assert first['visibility_limitations'] == ['account-rights-not-verified', 'formats-not-verified']
     assert {key: first[key] for key in summary(B_SECRET)} == summary(B_SECRET)
-    assert first['credential_redactions'] == 1
-    assert first['redacted_count'] == 1 + summary()['unverified_count']
-    assert first['unsupported_format_count'] == 1
-    # hostname, descriptions, addresses, VLAN names and static/BGP/OSPF statements stay readable;
-    # AAA/SNMP/TACACS/management/banner lines and every secret are masked (one EOS marker per line).
-    assert text_expected.splitlines()[:3] == [M, M, '!']
+    assert first['credential_redactions'] == summary(B_SECRET)['credential_redactions']
+    assert first['redacted_count'] == summary(B_SECRET)['credential_redactions']
+    assert first['unsupported_format_count'] == 0
+    # Every line is returned (redaction version 2); only the secret values are masked.
+    assert text_expected.splitlines()[:3] == [ROWS[0][1], ROWS[1][1], '!']
     for line in READABLE + ('interface Ethernet2', '   switchport access vlan 10', 'interface Ethernet3'):
         assert line in text_expected.splitlines()
-    assert text_expected.count(M) == sum(kind != 'k' for kind, _ in ROWS) + 1
+    assert consumer(B_SECRET).count(M) == summary(B_SECRET)['credential_redactions'] == 1 + len(
+        [token for _, text in ROWS for token in SECRET_TOKEN.findall(text)])
     # The real profile consumer, run directly, gives the same text and summary as the public path.
     direct = EosStreamRedactor((B_SECRET,), 'all')
     try:
         direct.feed(CONFIG.encode())
         content = direct.finish()[0]
-        assert content.page(0, content.total)[0] == text_expected
+        assert content.page(0, content.total)[0] == consumer(B_SECRET)
         assert direct.summary() == summary(B_SECRET)
     finally:
         direct.close()
@@ -444,7 +430,7 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert stored.profile == adapter.PROFILE and stored.firmware == FIRMWARE
     assert stored.scope[1:3] == ('arista_eos', 'running') and len(stored.hidden) == 0
     # The caller credential became a marker, not a raw value or <REDACTED>.
-    assert 'circuit' not in text and '<REDACTED' not in text and config_cisco_ios.MARKER not in text
+    assert 'description circuit ' + M in text and B_SECRET not in text
     for page in pages:
         _assert_clean(page)
     _assert_clean(repr(stored) + str(dict(stored.metadata)))
@@ -469,10 +455,10 @@ def test_session_secret_collision_is_redacted_before_store_hash_and_final_respon
     _assert_clean(first, A_SECRET)
     safe = expected(B_SECRET, A_SECRET)
     assert 'interface Ethernet1\n' in safe and 'interface Ethernet2' not in safe
-    # A's credential hides B's 'interface Ethernet2' header and, as an opaque block, its sub-line.
-    assert '   switchport access vlan 10' not in safe.splitlines()
-    assert data['credential_redactions'] == 2
-    assert data['unverified_count'] == summary()['unverified_count'] + 1
+    # A's credential masks the value in B's 'interface Ethernet2' header; its sub-lines stay.
+    assert 'interface ' + M in safe.splitlines() and '   switchport access vlan 10' in safe.splitlines()
+    assert data['credential_redactions'] == summary(B_SECRET, A_SECRET)['credential_redactions']
+    assert data['unverified_count'] == 0
     assert env['wire'].commands('router-b') == ['show version', 'show running-config']
     assert any(target == 'router-b' and A_SECRET in secrets for target, secrets in env['paged'])
 
@@ -641,8 +627,6 @@ def _replace_row(old, new):
      'redaction-unverifiable'),
     (lambda: Wire(config=_replace_row('hostname lab-eos1\n', 'hostname lab-eos1\nbanner exec ^C SECRET-BANNER-SENTINEL\n')),
      'redaction-unverifiable'),
-    (lambda: Wire(config=_replace_row('   description uplink to spine1\n',
-                                      '\tdescription SECRET-PASSWORD-SENTINEL\n')), 'redaction-unverifiable'),
     (lambda: Wire(config=(CONFIG + 'hostname SECRET-PASSWORD-SENTINEL\n').encode()), 'redaction-unverifiable'),
     (lambda: Wire(config=_replace_row('hostname lab-eos1\n', 'hostname lab-eos1\n --More-- SECRET-PASSWORD-SENTINEL\n')),
      'redaction-unverifiable'),
@@ -653,7 +637,7 @@ def _replace_row(old, new):
     (lambda: Wire(stdout=b'accumulated SECRET-PASSWORD-SENTINEL'), 'transport-contract-failed'),
     (lambda: Wire(config=_replace_row('hostname lab-eos1\n', 'hostname ' + 'a' * 5000 + '\n')),
      'capture-limit-exceeded'),
-], ids=['no-end', 'unclosed-banner', 'indented-banner', 'unknown-banner', 'tab-indent', 'data-after-end',
+], ids=['no-end', 'unclosed-banner', 'indented-banner', 'unknown-banner', 'data-after-end',
         'pager', 'bad-utf8', 'device-refusal', 'rc', 'accumulated-raw', 'line-limit'])
 def test_damaged_or_incomplete_capture_is_refused_without_store_or_leak(env, wire, message):
     auth = _engine_auth(env)
@@ -811,21 +795,23 @@ def test_eos_config_incomplete_native_diff_keeps_the_redacted_difference(env):
 
 def test_eos_config_public_config_read_preserves_acl_and_routing_with_credentials_masked(env):
     wire = _rewire(env, G121Wire('running-changed.out'))
-    # Derived negative security cases: inject fictitious credentials into the measured structure,
-    # including a short known credential embedded in the name of an otherwise admissible ACL.
+    # Derived cases: remarks and a public host key setting are configuration text and are returned; a short known
+    # credential embedded in an ACL name is masked where it appears, the ACL and its entries stay.
     _vault(env['helper'], 'xy', replace=True)
     _call(env, 'ssh_read', {'target': 'router-a', 'platform': 'arista_eos', 'query': 'version'})
     assert 'xy' in env['bridge'].proxy.session_secrets
     wire.answers['show running-config'] = wire.answers['show running-config'].replace(
         b'   20 deny ip any any log\n',
-        b'   20 deny ip any any log\n   30 remark FAKE-ACL-VALUE\n').replace(
+        b'   20 deny ip any any log\n   30 remark Remark-ACL-VALUE\n').replace(
         b'ip routing\n',
         b'ip access-list eos-config-xy-hidden\n   10 permit ip any any\n!\n'
-        b'management ssh\n   idle-timeout 10\n   hostkey FAKE-MANAGEMENT-VALUE\n!\nip routing\n')
+        b'management ssh\n   idle-timeout 10\n   hostkey Public-MANAGEMENT-VALUE\n!\nip routing\n')
     result = _page(_call(env, 'config_read', _b()))
     text = result['untrusted_device_output']
-    for line in ('ip access-list EOS-CONFIG-VERIFY', '   20 deny ip any any log', 'management ssh',
-                 '   idle-timeout 10', 'ip routing', 'router ospf 29', 'aaa authorization exec default local'):
+    for line in ('ip access-list EOS-CONFIG-VERIFY', '   20 deny ip any any log', '   30 remark Remark-ACL-VALUE',
+                 'management ssh', '   idle-timeout 10', '   hostkey Public-MANAGEMENT-VALUE', 'ip routing',
+                 'router ospf 29', 'aaa authorization exec default local',
+                 'ip access-list eos-config-<REDACTED>-hidden', '   10 permit ip any any'):
         assert line in text.splitlines()
-    _assert_clean(result, 'FAKE-ACL-VALUE', 'FAKE-MANAGEMENT-VALUE', 'eos-config-xy-hidden', '10 permit ip any any')
-    assert result['credential_redactions'] >= 1 and result['unverified_count'] >= 1
+    _assert_clean(result, 'eos-config-xy-hidden')
+    assert result['credential_redactions'] >= 1 and result['unverified_count'] == 0

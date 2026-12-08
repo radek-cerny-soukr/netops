@@ -1,0 +1,18 @@
+diagnose switch-controller switch-info status S000SSSS00000002
+Vdom: root
+Managed Switch : S000SSSS00000002     0
+Version: FortiSwitch-108E v7.4.9,build0946,260122 (GA)
+Serial-Number: S000SSSS00000002
+Firmware Signature: valid
+Boot: Coldboot 
+BIOS version: 04000006
+System Part-Number: P21371-01
+Burn in MAC: 00:00:5e:00:53:0c
+Hostname: S000SSSS00000002
+Security mode: none
+Distribution: International (r)
+Branch point: 946 
+System time: Sat Dec  5 18:29:57 2026
+
+
+FortiGate-60F $ 

@@ -561,9 +561,10 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         reviewed = {
             "get uptime", "get device-name", "get eth", "get interface",
             "get ipaddr wan", "get ipaddr mgmt", "get wlanlist", "get ssid {wlan}",
+            "get encryption {wlan}", "get pmf {wlan}",
             "get station {wlan} list all", "get countrycode",
             "get channel wifi0", "get channel wifi1", "get txpower wifi0", "get txpower wifi1",
-            "get syslog info", "get snmp",
+            "get syslog info", "get snmp", "get snmpv3",
         }
         commands = {node.value for node in ast.walk(source_trees[zoneflex_path])
                     if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("get ")}

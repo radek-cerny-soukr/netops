@@ -1,0 +1,12 @@
+show full-configuration switch-controller snmp-user
+config switch-controller snmp-user
+    edit "fswd1canaryuser"
+        set queries enable
+        set query-port 161
+        set security-level auth-no-priv
+        set auth-pwd ENC <enc-redacted>
+        set auth-proto sha256
+    next
+end
+
+FortiGate-60F # 

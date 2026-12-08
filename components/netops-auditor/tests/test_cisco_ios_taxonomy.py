@@ -73,9 +73,10 @@ def test_rule_fixture(name, kind):
 
 @pytest.mark.parametrize("name", INTENTS)
 def test_intent_is_optional_before_visibility(name):
+    # A rule the intent does not request reads nothing: not evaluated, never a pass.
     hits, state = evaluate(name, framed("version 17.18\nend\n"), full=False, intent={})
     assert not hits
-    assert state == (engine.EVALUATED, "")
+    assert state == (engine.NOT_EVALUATED, "policy-not-configured")
 
 
 def test_weak_vty_retains_explicit_finding_without_inferring_absence():

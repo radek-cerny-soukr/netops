@@ -8,8 +8,8 @@ family (e.g. a Catalyst 9300) is read too and reported as ``firmware_support`` `
 only (for the tested IOL also checked against the header), never from file names, serial numbers or host
 names; when no single hardware line is recognized the model is unknown (``None``).  The header may be
 repeated verbatim; two different headers are never admitted.  The running configuration goes through the
-unchanged ``config_cisco_ios.StreamRedactor`` on every version (same line syntax; unknown or opaque blocks
-are refused or hidden by it).  A tested identity does not verify account rights, the full-config format
+``config_cisco_ios.StreamRedactor`` of IOS on every version (same line syntax: every line returned, the values
+of the secret classes masked).  A tested identity does not verify account rights, the full-config format
 or complete redaction.
 
 Core reports the connection-level firmware warning separately from this field.
@@ -21,7 +21,7 @@ import re
 
 from netops_core import tested
 
-from .config_cisco_ios import MARKER
+from .config_cisco_ios import MARKER, REDACTION_VERSION
 from . import config_cisco_projection
 from .normalization import is_ios_xe
 
@@ -37,10 +37,17 @@ TESTED_NAME = 'Cisco IOS XE'
 IMAGE_FAMILY = 'X86_64BI_LINUX-ADVENTERPRISEK9-M'
 IDENTITY_MAX_BYTES = 65536
 
-POLICY_DESCRIPTOR = (PLATFORM, 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1', MARKER,
-                     COMMAND, IDENTITY_COMMANDS, IMAGE_FAMILY, TESTED)
-PROFILE = PLATFORM + '-full-1:' + hashlib.sha256(
+POLICY_DESCRIPTOR = (PLATFORM, 'config_cisco_ios.StreamRedactor', 'ios-secret-classes-%d' % REDACTION_VERSION,
+                     MARKER, COMMAND, IDENTITY_COMMANDS, IMAGE_FAMILY, TESTED)
+PROFILE = PLATFORM + '-full-%d:' % REDACTION_VERSION + hashlib.sha256(
     json.dumps(POLICY_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest()
+
+_PREVIOUS_DESCRIPTOR = (PLATFORM, 'config_cisco_ios.StreamRedactor', 'ios-lines-menu-reject-1',
+                        '<UNVERIFIED:cisco-ios-opaque-line>', COMMAND, IDENTITY_COMMANDS, IMAGE_FAMILY, TESTED)
+# Redaction version 1 (allowlist with opaque-line markers). Its saved snapshots, backups and baselines are
+# refused as redaction_version_changed: take a fresh capture or backup (docs/security/redaction-versions.md).
+PREVIOUS_PROFILES = (PLATFORM + '-full-1:' + hashlib.sha256(
+    json.dumps(_PREVIOUS_DESCRIPTOR, separators=(',', ':')).encode('ascii')).hexdigest(),)
 
 VISIBILITY = ('account-rights-not-verified', 'formats-not-verified')
 

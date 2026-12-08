@@ -99,12 +99,12 @@ def _own_line(line: str, table: str) -> bool:
     return field in FIELD_GROUPS[table].values()
 
 
-def rest_digest(snapshot, key: str, table: str) -> str:
+def rest_digest(snapshot, key: str, table: str, *, legacy=False) -> str:
     """Every other WLAN as listed and the lines of this WLAN outside the profile."""
     rows = []
     for name in sorted(snapshot.wlans):
         rows.append("WLAN %s" % name)
-        rows.extend(line for line in snapshot.wlans[name]["lines"] if name != key or not _own_line(line, table))
+        rows.extend(line for line in snapshot.wlan_lines(name, legacy=legacy) if name != key or not _own_line(line, table))
     return hashlib.sha256(("%s\n%s\n" % (snapshot.firmware, table) + "\n".join(rows)).encode("utf-8")).hexdigest()
 
 

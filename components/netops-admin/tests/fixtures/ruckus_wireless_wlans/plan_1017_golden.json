@@ -1,0 +1,65 @@
+{
+ "_source": "Real 1.0.17 preview plan: execute.preview of Admin at 3d066f61 (last 1.0.17 commit in this repository; the release commit 54fb2d10 is not in its history) for request() of test_ruckus_wireless_wlans against FakeRuckus with host01 'Dynamic PSK= Disabled' and 'Authentication Server Key Index= 1'. The preview returned the same plan_sha256 as this document.",
+ "plan": {
+  "admin_version": "1.0.17",
+  "commands": [
+   "config",
+   "wlan netops-wireless-wlans-test",
+   "type standard-usage",
+   "ssid netops-wireless-wlans-test",
+   "open wpa2 passphrase <generated-passphrase> algorithm aes",
+   "no service",
+   "end",
+   "exit"
+  ],
+  "device": "ap",
+  "firmware": "200.15.6.212 build 27",
+  "firmware_support": {
+   "device_version": "200.15.6.212 build 27",
+   "message": null,
+   "model": null,
+   "platform": "Ruckus Unleashed",
+   "status": "tested",
+   "tested_versions": [
+    "200.15.6.212 build 27"
+   ]
+  },
+  "format": "netops-admin-plan/1",
+  "ignored_attributes": [],
+  "inverse": [
+   "config",
+   "no wlan netops-wireless-wlans-test",
+   "exit"
+  ],
+  "inverse_identity_changes": [],
+  "key": "netops-wireless-wlans-test",
+  "op": "create",
+  "plan_sha256": "6e87e5dcd142672b4a7359d032ee7eedd9f549841bfbd4c9f3084e12b6b42100",
+  "platform": "ruckus",
+  "prechecks": [
+   "key is valid and not protected",
+   "key is unused in the table of the snapshot",
+   "new object is created with service disabled; change it with a separate update"
+  ],
+  "predicted": {
+   "after": {
+    "authentication": "open",
+    "encryption": "wpa2",
+    "service": "disabled",
+    "ssid": "netops-wireless-wlans-test"
+   },
+   "before": null
+  },
+  "reason_characters": 19,
+  "request_id": "req-ruckus-0001",
+  "request_sha256": "4235e695452a9cd2fdb370898efca34ab069ffbc22b644497da7e5fba84766ae",
+  "rest_sha256": "b70b27e4de369954b3b3aefd8aacdf611c51ce31e09a56f0b6ab213813900d63",
+  "rollback_evidence": "The Unleashed CLI has no on-device timer, so Admin returns an unverified change itself in the same run by writing the inverse (compensation), as on FortiADC. A WLAN is created in the unsaved config-wlan context with 'type standard-usage', 'ssid', 'open wpa2 passphrase <generated> algorithm aes', optional 'description' and 'vlan', 'no service' and saved by 'end'; it never broadcasts, because the service is disabled before the save. 'service' and 'no service' switch one WLAN without touching the radios, 'vlan <1-4094>' sets its client VLAN, 'no wlan <name>' deletes it (the answer 'has been deleted' is immediate). The passphrase is generated at the write, held only in memory and not recorded; set the real passphrase of a created WLAN in the Unleashed web interface. Undo of a delete creates the WLAN again with a new generated passphrase, disabled; the old passphrase is not read by Admin and cannot be restored. Only WLANs named in the device entry (wlans) are written; every other WLAN is refused before any write. In the context of the WLAN 'open wpa2|wpa3 passphrase <vault reference> algorithm aes' sets a personal passphrase (the plan holds only the vault entry name WLAN_PSK_*, the privileged transport resolves it), 'dot1x wpa2|wpa3 algorithm AES auth-server name <aaa>' sets enterprise authentication (the listing shows 802.1x-eap and the server), 'acl l2acl|l3acl <name>' / 'no l2acl|l3acl' the ACLs, 'client-isolation isolation-on-ap enable|disable', 'max-clients <1-512>', 'rate-limit perssid_uplink|perssid_downlink <0-500>' and 'rate-limit uplink <n> downlink <n>' / 'no rate-limit' (per client). The inverse writes the previous values; a passphrase cannot be restored (the plan never holds one), so the inverse types a newly generated passphrase the administrator must replace in the web interface. A change to a broadcasting WLAN needs endpoint_impact.",
+  "ruckus_rest_bound": true,
+  "safeguard_id": null,
+  "snapshot_sha256": "809afaf8a5b9de946a54a7b7118ff4c886d3fa473c8b042947acdc4122105c09",
+  "table": "wlan",
+  "user_request_characters": 19
+ },
+ "preview_plan_sha256": "6e87e5dcd142672b4a7359d032ee7eedd9f549841bfbd4c9f3084e12b6b42100"
+}

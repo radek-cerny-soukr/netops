@@ -2,7 +2,7 @@
 
 The snapshot is not a configuration export (Unleashed has no CLI command that prints the whole configuration to a
 write account in a parseable form): Admin composes it from the identity of ``show sysinfo`` and the WLAN listing of
-``show wlan all`` with every secret line removed and the WLAN group memberships from ``show config`` (see
+``show wlan all`` with secret values masked and the WLAN group memberships from ``show config`` (see
 ``exec_ruckus.snapshot``). The table ``wlan`` is keyed by the WLAN name; Admin writes only the SSID, the
 description, the client VLAN and the service state of a WLAN, and
 creates a WLAN only with WPA2 and a passphrase generated at the moment of the write (never part of a plan).
@@ -25,8 +25,11 @@ from netops_admin import ruckus_radio_profiles as radio
 from netops_admin import ruckus_users
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
 from netops_admin.request import canonical_value
+from netops_core.ruckus_redaction import SECRET_LINE, SECRET_STATE
+from netops_core.secret_classes import ADMIN_SNAPSHOT_INPUTS
 
 TABLE = "wlan"
+SNAPSHOT_INPUT = ADMIN_SNAPSHOT_INPUTS[2]
 HEADER = "#netops-ruckus-snapshot firmware="
 GROUPS_HEADER = "\n#netops-ruckus-wlan-groups "
 DEFAULT_GROUP = "System Default"
@@ -45,8 +48,10 @@ TERMINAL_CONTROLS = re.compile(
     r"|\x1b[ -/]*[0-~]"
     r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"
 )
-SECRET_LINE = re.compile(r"(?i)^(\s*[^=:\n]*\b(?:passphrase|password|passwd|secret|psk|key|token)\b[^=:\n]*[=:])[ \t]*(\S.*)$")
-DYNAMIC_PSK_DISABLED = re.compile(r"^\s*Dynamic PSK\s*=\s*Disabled\s*$")
+_LEGACY_SECRET_LINE = re.compile(
+    r"(?i)^([ \t]*[^=:\n]*\b(?:passphrase|password|passwd|secret|psk|key|token)\b[^=:\n]*[=:])[ \t]*(\S.*)$"
+)
+_LEGACY_DYNAMIC_PSK_DISABLED = re.compile(r"^[ \t]*Dynamic PSK[ \t]*=[ \t]*Disabled[ \t]*$")
 REDACTED = "<redacted>"
 # the mark of the passphrase in the commands of a plan; the write replaces it with a passphrase it generates and
 # forgets, so no plan, journal or audit record holds a passphrase
@@ -186,10 +191,13 @@ def strip_terminal_controls(text: str) -> str:
 
 
 def redact(text: str) -> str:
-    """The listing without the value of any line that names a passphrase, key, secret or similar."""
-    return "\n".join(line if DYNAMIC_PSK_DISABLED.fullmatch(line)
-                     else SECRET_LINE.sub(lambda found: "%s %s" % (found.group(1), REDACTED), line)
-                     for line in strip_terminal_controls(text).split("\n"))
+    """Mask values on exact secret labels in the listing."""
+    def replace(found: re.Match[str]) -> str:
+        if SECRET_STATE.fullmatch(found[0].rstrip(" \t")):
+            return found[0]
+        return found[1].rstrip(" \t") + " " + REDACTED
+
+    return SECRET_LINE.sub(replace, strip_terminal_controls(text))
 
 
 def sysinfo_firmware(text: str) -> str:
@@ -452,11 +460,17 @@ class Snapshot:
     def ssids(self) -> dict:
         return {name: block["values"]["SSID"] for name, block in self.wlans.items()}
 
-    def rest_digest(self, table: str, key: str, safeguard_id=None, *, legacy=False) -> str:
+    def wlan_lines(self, name, *, legacy=False, mask_disabled=False):
+        for line in self.wlans[name]["lines"]:
+            if legacy and (mask_disabled or not _LEGACY_DYNAMIC_PSK_DISABLED.fullmatch(line)):
+                line = _LEGACY_SECRET_LINE.sub(r"\1 " + REDACTED, line)
+            yield line
+
+    def rest_digest(self, table: str, key: str, safeguard_id=None, *, legacy=False, mask_disabled=False) -> str:
         if table in radio.TABLES:
-            return radio.rest_digest(self, key, table)
+            return radio.rest_digest(self, key, table, legacy=legacy)
         if table in management.TABLES:
-            return management.rest_digest(self, table, key)
+            return management.rest_digest(self, table, key, legacy=legacy)
         rows = []
         if table == RELAY_TABLE:
             # a relay entry is planned against the whole WLAN listing and every other relay entry
@@ -468,10 +482,7 @@ class Snapshot:
             if name == key:
                 continue
             rows.append("WLAN %s" % name)
-            for line in self.wlans[name]["lines"]:
-                if legacy and DYNAMIC_PSK_DISABLED.fullmatch(line):
-                    line = SECRET_LINE.sub(lambda found: "%s %s" % (found.group(1), REDACTED), line)
-                rows.append(line)
+            rows.extend(self.wlan_lines(name, legacy=legacy, mask_disabled=mask_disabled))
         return hashlib.sha256(("%s\n" % self.firmware + "\n".join(rows)).encode("utf-8")).hexdigest()
 
 

@@ -145,6 +145,37 @@ def test_enrollment_rejects_unverified_guard_build(version, build):
     assert set(shell.commands) == {"enable", fabric_engine.SYS_INFO, fabric_engine.SOFTWARE}
 
 
+HW = Path(__file__).resolve().parents[2] / "netops-core/tests/fixtures/fabric-engine-9.3.3.0"
+
+
+def test_hardware_5320_guard_build_enrolls_and_reads_the_measured_countdown():
+    shell = Shell()
+    shell.reads[fabric_engine.SYS_INFO] = (HW / "sys-info.txt").read_text()
+    shell.reads[fabric_engine.SOFTWARE] = (HW / "software.txt").read_text()
+    result = example_enrollment(shell, firmware="9.3.3.0.GA")
+    assert result.identity == fabric_engine.Identity("5320-48T-8XE", "9.3.3.0", "9.3.3.0.GA")
+    assert execute.countdown((HW / "software.txt").read_text()) is None
+    assert execute.countdown((HW / "software-reset.txt").read_text()) == 300
+    # The same release on a model without its own measurement keeps the guard refusal.
+    other = Shell()
+    other.reads[fabric_engine.SYS_INFO] = shell.reads[fabric_engine.SYS_INFO].replace("5320-48T-8XE", "5420F-24P-4XE")
+    other.reads[fabric_engine.SOFTWARE] = shell.reads[fabric_engine.SOFTWARE]
+    with pytest.raises(Rejected) as error:
+        example_enrollment(other, firmware="9.3.3.0.GA")
+    assert error.value.reason_codes == ["fabric_engine_guard_unverified"]
+
+
+def test_hardware_4220_guard_build_enrolls_and_reads_the_measured_countdown():
+    # Measured on a physical 4220-12P-4X, 9.3.3.0: same question, countdown and cancel reply as on 5320.
+    shell = Shell()
+    shell.reads[fabric_engine.SYS_INFO] = (HW / "sys-info-4220.txt").read_text()
+    shell.reads[fabric_engine.SOFTWARE] = (HW / "software-4220.txt").read_text()
+    result = example_enrollment(shell, firmware="9.3.3.0.GA")
+    assert result.identity == fabric_engine.Identity("4220-12P-4X", "9.3.3.0", "9.3.3.0.GA")
+    assert execute.countdown((HW / "software-4220.txt").read_text()) is None
+    assert execute.countdown((HW / "software-reset-4220.txt").read_text()) == 300
+
+
 @pytest.mark.parametrize("line", [
     "sav", "res", "del", "ren", "rename",
     "exit", " EXIT ", "exit-vrf", "end", "logout", "logou",
@@ -481,9 +512,26 @@ def test_redacted_diff_still_binds_secret_changes(prepared):
     first = save.preview(save.snapshot(shell), target=executor.enrolled.binding)
     shell.reads[save.RUNNING] = shell.reads[save.RUNNING].replace("sensitive1", "sensitive2")
     second = save.preview(save.snapshot(shell), target=executor.enrolled.binding)
-    assert first["diff"] == second["diff"] == [plan.diff[0], "+ [redacted]"]
+    assert first["diff"] == second["diff"] == [plan.diff[0], '+ snmp-server community "<REDACTED>" ro']
     assert first["plan_sha256"] != second["plan_sha256"]
     assert "sensitive" not in repr(second)
+    assert first["snapshot_input"] == save.SNAPSHOT_INPUT == "redacted-v2"
+
+
+def test_save_plan_of_redaction_version_1_is_refused_with_a_new_preview(prepared):
+    """A save previewed under redaction version 1 had another public diff and no snapshot input: its plan_sha256
+    is recognized as an earlier format and a new preview is required."""
+    shell, _, executor, _ = prepared
+    shell.reads[save.RUNNING] = fixture("running-changed-derived").replace(
+        "end\n", 'snmp-server community "sensitive1" ro\nend\n')
+    current = save.preview(save.snapshot(shell), target=executor.enrolled.binding)
+    legacy = {key: value for key, value in current.items() if key not in ("plan_sha256", "snapshot_input")}
+    legacy["diff"] = [line if "snmp-server" not in line else "+ [redacted]" for line in current["diff"]]
+    legacy_sha256 = save.digest(legacy)
+    assert legacy_sha256 != current["plan_sha256"]
+    with pytest.raises(Rejected, match="new preview") as refused:
+        save.verify_plan(save.snapshot(shell), executor.enrolled.binding, legacy_sha256)
+    assert refused.value.reason_codes == ["redaction_version_changed"]
 
 
 def test_save_diff_shows_typed_vist_rows_and_redacts_adjacent_secret_syntax():
@@ -498,8 +546,47 @@ def test_save_diff_shows_typed_vist_rows_and_redacts_adjacent_secret_syntax():
         "+ spbm 1 smlt-peer-system-id 02ff.0000.0010",
         "+ spbm 1 smlt-virtual-bmac 00:00:5e:00:53:3e",
         "+ virtual-ist peer-ip 198.51.100.2 vlan 3993",
-        "+ [redacted]",
+        '+ snmp-server community "<REDACTED>" ro',
     ]
+
+
+def test_save_diff_returns_every_changed_line_with_only_secret_values_masked():
+    before = save._parsed("config terminal\nrouter isis\nexit\nend\n", "running")[0]
+    after = save._parsed(
+        "config terminal\nip vrf blue-vrf vrfid 2\n"
+        "ip route 198.51.100.0 255.255.255.0 192.0.2.1 weight 10\n"
+        "ntp server 192.0.2.123 auth-enable authentication-key 1\n"
+        "router isis\nsystem-id 0200.0000.0001\n"
+        "isis hello-auth type hmac-sha-256 key Ksecretvalue1 key-id 3\nexit\n"
+        "username op level rwa password Ksecretvalue2\n"
+        "snmp-server user netops-ro sha Ksecretvalue3 aes Ksecretvalue4\nend\n", "running")[0]
+    result = save.diff(before, after)
+    assert result["diff"] == [
+        "+ ip vrf blue-vrf vrfid 2",
+        "+ ip route 198.51.100.0 255.255.255.0 192.0.2.1 weight 10",
+        "+ ntp server 192.0.2.123 auth-enable authentication-key 1",
+        "+ system-id 0200.0000.0001",
+        "+ isis hello-auth type hmac-sha-256 key <REDACTED> key-id 3",
+        "+ username op level rwa password <REDACTED>",
+        "+ snmp-server user netops-ro sha <REDACTED> aes <REDACTED>",
+    ]
+    assert "Ksecretvalue" not in repr(result)
+
+
+def test_save_preview_keeps_opaque_and_comment_lines(prepared):
+    shell, _, executor, _ = prepared
+    shell.reads[save.RUNNING] = fixture("running-derived").replace(
+        "end\n", "# new switch setting\nnew-format 192.0.2.17\n# snmp-server host 192.0.2.9 v2c synthetic\nend\n")
+    configs = save.snapshot(shell, allow_unparsed=True)
+    plan = save.preview(configs, target=executor.enrolled.binding)
+    assert plan["diff"] == [
+        "+ # new switch setting",
+        "+ new-format 192.0.2.17",
+        "+ # snmp-server host 192.0.2.9 v2c <REDACTED>",
+    ]
+    assert configs.running_sha256 != configs.startup_sha256
+    with pytest.raises(Rejected, match="unrecognized"):
+        save.snapshot(shell)
 
 
 @pytest.mark.parametrize("overrides", [{"saved": fixture("startup-derived")},

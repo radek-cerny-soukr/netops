@@ -153,6 +153,26 @@ def complete(snapshot, table):
         refuse("the %s configuration module is missing" % MODULE[table], "port_usage_unreadable")
 
 
+# System Type prefixes of platforms without MLAG: the switch runs no vsm process, and show configuration prints no
+# "# Module vsm configuration." header (measured on X435-8P-4S, ExtremeXOS 33.7.1.6-patch1-11, 2026-12-06; the X435
+# series offers no MLAG). On another platform a missing vsm module is an incomplete configuration and stays refused.
+NO_MLAG_MODELS = ("X435-",)
+
+
+def without_mlag(snapshot) -> bool:
+    """The configuration has no vsm module and show switch of this operation names a platform without MLAG
+    (snapshot.model, None when it was not read): the switch can hold no MLAG binding."""
+    model = getattr(snapshot, "model", None)
+    return (MODULE[BINDING] not in snapshot.configuration.modules and isinstance(model, str)
+            and model.upper().startswith(NO_MLAG_MODELS))
+
+
+def mlag_bindings(snapshot, entry_class) -> dict:
+    """The MLAG port bindings that a port change must not touch: none on a platform without MLAG, otherwise the
+    bindings of the vsm module (a missing module is refused as unreadable)."""
+    return {} if without_mlag(snapshot) else entries(snapshot, BINDING, entry_class)
+
+
 def _same(key, other):
     return key.casefold() == other.casefold()
 
@@ -226,6 +246,35 @@ def _link_command(key, state):
     mode = "off" if state.get("autonegotiation") == "disabled" else "on"
     extras = "".join(" %s %s" % (name, state[name]) for name in ("speed", "duplex") if name in state)
     return "configure ports %s auto %s%s" % (key, mode, extras)
+
+
+# The media line of show ports N information detail. X435-8P-4S 33.7.1.6-patch1-11 prints "Type: NONE" for an
+# empty SFP slot (port 12, live test 2026-12-06); a port with media names it ("Type: UTP" on X440-G2 and 4220).
+MEDIA_TYPE = re.compile(r"^[ \t]*Type:[ \t]*(\S*)[ \t]*$", re.M)
+
+
+def link_mode_changes(key, before, after) -> bool:
+    """True when the plan writes a configure ports N auto line (autonegotiation, speed or duplex)."""
+    return _link_command(key, before or {}) != _link_command(key, after or {})
+
+
+def media_check(text, key, before, after):
+    """Refuse an autonegotiation, speed or duplex change of a port without media before any write.
+
+    Measured on X435-8P-4S 33.7.1.6-patch1-11 (port 12, empty SFP slot, Type NONE): the switch accepted
+    configure ports 12 auto off speed 1000 duplex full, but refused the undo configure ports 12 auto on with
+    "Error: Speed has to be specified on port 12", and unconfigure ports 12 configuration did not restore the
+    autonegotiation either, so the change could not be returned. A jumbo-frame change of the same port was returned.
+    """
+    if not link_mode_changes(key, before, after):
+        return
+    media = MEDIA_TYPE.findall(text)
+    if not media or not media[0]:
+        read_error("the media type of the port could not be established")
+    if media[0].upper() == "NONE":
+        raise Rejected(["port %s has no media (Type NONE, an empty slot): the switch would not accept the return of "
+                        "the autonegotiation, speed or duplex, so the change cannot be undone" % key],
+                       reason_codes=["port_media_absent"])
 
 
 def _member_list(ports):
@@ -410,7 +459,7 @@ def validate(snapshot, table, key, before, after, protected, entry_class):
     if guarded.intersection({key.casefold(), *scope, *vlans}) or "mgmt" in vlans:
         refuse("the change affects a protected port, VLAN or object", "port_protected")
 
-    mlag = {} if table == STPD else entries(snapshot, BINDING, entry_class)
+    mlag = {} if table == STPD else mlag_bindings(snapshot, entry_class)
     if (scope if table != BINDING else scope - {key}).intersection(mlag):
         refuse("the change affects an existing MLAG binding")
 

@@ -12,16 +12,17 @@ class RedactionFastpathContract(unittest.TestCase):
         opaque = ("password=untouched",)
         blob = b"token=untouched"
         source = [None, False, number, 1.5, sentinel, opaque, blob,
-                  "secret=hidden", {"token": "hidden"}, [0, "community=hidden"]]
+                  "secret=hidden", {"token": "hidden"}, [0, "snmp_community=hidden"]]
+        # 1.0.18: a label stays, only the value is hidden.
         expected = [None, False, number, 1.5, sentinel, opaque, blob,
-                    "[REDACTED]", {"token": "[REDACTED]"}, [0, "[REDACTED]"]]
+                    "secret=[REDACTED]", {"token": "[REDACTED]"}, [0, "snmp_community=[REDACTED]"]]
         cleaned, paths = redact(source)
         self.assertEqual((cleaned, paths),
                          (expected, [["7"], ["8", "token"], ["9", "1"]]))
         for index in (2, 4, 5, 6):
             self.assertIs(cleaned[index], source[index])
         self.assertEqual(source[7:], ["secret=hidden", {"token": "hidden"},
-                                      [0, "community=hidden"]])
+                                      [0, "snmp_community=hidden"]])
 
     def test_container_and_string_subclasses_follow_public_contract(self):
         class Sequence(list):
@@ -32,7 +33,7 @@ class RedactionFastpathContract(unittest.TestCase):
             pass
         source = Sequence([Mapping({"PASSWORD": Text("hidden")}), Text("token=hidden")])
         self.assertEqual(redact(source),
-                         ([{"PASSWORD": "[REDACTED]"}, "[REDACTED]"],
+                         ([{"PASSWORD": "[REDACTED]"}, "token=[REDACTED]"],
                           [["0", "PASSWORD"], ["1"]]))
 
     def test_tail_guard_does_not_call_new_subclass_methods(self):
@@ -82,7 +83,7 @@ class RedactionFastpathContract(unittest.TestCase):
                 self.assertEqual(redact(text), (text, []))
 
     def test_malformed_json_still_applies_text_and_known_secret_redaction(self):
-        cases = [("[token=hidden", "[[REDACTED]"),
+        cases = [("[token=hidden", "[token=[REDACTED]"),
                  ('{"safe":"canary"}tail', '{"safe":"[REDACTED]"}tail'),
                  ('["canary"}', '["[REDACTED]"}'),
                  ('{"safe":"canary"}\u00a0', '{"safe":"[REDACTED]"}\u00a0')]
@@ -96,7 +97,7 @@ class RedactionFastpathContract(unittest.TestCase):
                   "set password hidden\nplain", {"note": "secret=hidden; token=hidden"}]
         self.assertEqual(redact(source),
                          (["a[REDACTED]z", "set password [REDACTED]\nplain",
-                           {"note": "[REDACTED]; [REDACTED]"}],
+                           {"note": "secret=[REDACTED]; token=[REDACTED]"}],
                           [["0"], ["1"], ["2", "note"]]))
 
 

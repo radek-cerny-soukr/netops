@@ -1,0 +1,9 @@
+show full-configuration switch-controller dynamic-port-policy
+config switch-controller dynamic-port-policy
+    edit "fortilink"
+        set description ''
+        set fortilink "fortilink"
+    next
+end
+
+FortiGate-60F $ 

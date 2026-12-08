@@ -1,30 +1,28 @@
 #!/usr/bin/env python3
-"""Private indentation-based running-config consumers for NX-OS and EOS (verification, 1.0.9 bod 06).
+"""Indentation-based running-config consumers for NX-OS and EOS (redaction version 2).
 
-The module under test, ``netops_helper.config_indented``, is an internal consumer that the public NX-OS and
-EOS ``config_read`` uses through their adapters and the engine; it adds no SSH command.  These tests drive the
-real ``NxosStreamRedactor`` / ``EosStreamRedactor`` the way the engine drives the IOS consumer (fresh
-redactor, section ``all``, ``ConfigurationLimits``, bytes fed through ``configuration.bounded_consumer``,
-``finish()``) with the real shared ``ContentBuilder``/``Content``/``HiddenRecords``.  Nothing is mocked.
+The module under test, ``netops_helper.config_indented``, is the consumer that the public NX-OS and EOS
+``config_read`` uses through their adapters and the engine; it adds no SSH command.  These tests drive the real
+``NxosStreamRedactor`` / ``EosStreamRedactor`` the way the engine does (fresh redactor, section ``all``,
+``ConfigurationLimits``, bytes fed through ``configuration.bounded_consumer``, ``finish()``) with the real shared
+``ContentBuilder``/``Content``/``HiddenRecords``.  Nothing is mocked.  Every line is returned; only the values of
+the secret classes (``secret_syntax.cisco``, docs/security/secret-classes.md) and the known secrets of the target
+are replaced by ``<REDACTED>``.
 
 All configurations are SYNTHETIC, invented for these tests; none is a capture of any device.
-* NX-OS: taken over from the verification gate (``ref/gate142_test_config_cisco_nxos_redaction.py``), whose
-  shape follows the Cisco Nexus 9000 Series NX-OS 9.3(x) Fundamentals, Security, System Management and
-  Unicast Routing Configuration Guides (``!Command:``/``!Time:`` header, two-space indentation, no
-  ``!`` separators and no ``end``; ``username ... password 5``, ``tacacs-server key 7 "..."``,
-  ``snmp-server user ... auth md5 ... priv ... localizedkey``, ``ip ospf authentication-key 3``,
-  ``ip ospf message-digest-key ... md5 3``, ``key chain`` / ``key-string 7``).  The appended BGP /
-  spanning-tree / static route rows follow the Unicast Routing (BGP ``neighbor`` block with
-  ``remote-as`` and ``password 3``) and Layer 2 Switching (``spanning-tree``) guides of the same release.
-* EOS: taken over from the verification gate (``ref/gate143_test_config_arista_eos_redaction.py``), built
-  from the Arista EOS User Manual (https://www.arista.com/en/um-eos): ``username ... secret sha512``,
-  ``enable password sha512``, ``tacacs-server host ... key 7``, ``snmp-server user ... v3 auth sha ...
-  priv aes``, ``router bgp`` / ``neighbor ... password 7``, ``ip ospf authentication-key 7``,
-  ``management api http-commands``, ``daemon TerminAttr`` with ``-cvauth=``, ``banner login`` ...
-  ``EOF``; ``! Command:`` / ``! device:`` frame, three-space indentation, final ``end``.
+* NX-OS: shape of the Cisco Nexus 9000 Series NX-OS 9.3(x) Fundamentals, Security, System Management and Unicast
+  Routing Configuration Guides (``!Command:``/``!Time:`` header, two-space indentation, no ``end``;
+  ``username ... password 5``, ``tacacs-server key 7 "..."``, ``snmp-server user ... auth md5 ... priv ...
+  localizedkey``, ``ip ospf authentication-key 3``, ``ip ospf message-digest-key ... md5 3``, ``key chain`` /
+  ``key-string 7``, BGP ``neighbor`` block with ``password 3``).
+* EOS: built from the Arista EOS User Manual (https://www.arista.com/en/um-eos): ``username ... secret sha512``,
+  ``enable password sha512``, ``tacacs-server host ... key 7``, ``snmp-server user ... v3 auth sha ... priv aes``,
+  ``router bgp`` / ``neighbor ... password 7``, ``ip ospf authentication-key 7``, ``management api
+  http-commands``, ``daemon TerminAttr`` with ``-cvauth=key,``, ``banner login`` ... ``EOF``; ``! Command:`` /
+  ``! device:`` frame, three-space indentation, final ``end``.
 
-Values containing ``FAKE``/``NOTREAL``/``SECRET`` are secret sentinels; no fragment of 8 or more
-characters of them may appear in Content, summary, repr or an error.
+Values containing ``FAKE``/``NOTREAL``/``SECRET`` are secret sentinels; no fragment of 8 or more characters of
+them may appear in Content, summary, repr or an error.
 """
 
 from __future__ import annotations
@@ -39,6 +37,7 @@ from netops_helper.config_buffers import Content, HiddenRecords
 from netops_helper.config_limits import ConfigurationLimits
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "netops_helper"
+R = "<REDACTED>"
 
 
 def module():
@@ -47,15 +46,21 @@ def module():
 
 
 def K(text):
-    return ("k", text)
+    """A line returned unchanged."""
+    return (text, text)
 
 
-def H(text):
-    return ("h", text)
+def M(text, expected):
+    """A line returned with its secret values replaced by the marker."""
+    return (text, expected)
+
+
+def masks(rows):
+    return sum(out.count(R) for unused, out in rows)
 
 
 # ---------------------------------------------------------------------------------------------
-# SYNTHETIC NX-OS running-config (gate 142) + BGP / spanning-tree / static route rows
+# SYNTHETIC NX-OS running-config
 # ---------------------------------------------------------------------------------------------
 
 NXOS_SESSION = "FAKEsessionNOTREAL1"
@@ -75,31 +80,40 @@ NXOS_SECRETS = (
 NXOS_ROWS = (
     K(""),
     K("!Command: show running-config"),
-    H("!Running configuration last done at: Sat Nov 14 09:12:44 2026"),
-    H("!Time: Sat Nov 14 10:05:31 2026"),
+    K("!Running configuration last done at: Sat Nov 14 09:12:44 2026"),
+    K("!Time: Sat Nov 14 10:05:31 2026"),
     K(""),
-    H("version 9.3(12) Bios:version"),
+    K("version 9.3(12) Bios:version"),
     K("hostname host01"),
-    H("vdc host01 id 1"),
-    H("  limit-resource vlan minimum 16 maximum 4094"),
-    H("  limit-resource vrf minimum 2 maximum 4096"),
+    K("vdc host01 id 1"),
+    K("  limit-resource vlan minimum 16 maximum 4094"),
+    K("  limit-resource vrf minimum 2 maximum 4096"),
     K(""),
     K("feature tacacs+"),
     K("feature ospf"),
     K("feature interface-vlan"),
     K("feature lldp"),
     K(""),
-    H("username admin password 5 " + NXOS_SECRETS[0] + "  role network-admin"),
-    H("ip domain-lookup"),
-    H('tacacs-server key 7 "' + NXOS_SECRETS[3] + '"'),
-    H("tacacs-server host 192.0.2.10"),
-    H("aaa group server tacacs+ TACACS"),
-    H("    server 192.0.2.10"),
-    H("copp profile strict"),
-    H("snmp-server user admin network-admin auth md5 " + NXOS_SECRETS[1] + " priv " + NXOS_SECRETS[2]
-      + " localizedkey"),
-    H("snmp-server community " + NXOS_SECRETS[7] + " group network-operator"),
-    H("rmon event 1 description FATAL(1) owner PMON@FATAL"),
+    M("username admin password 5 " + NXOS_SECRETS[0] + "  role network-admin",
+      "username admin password 5 " + R + "  role network-admin"),
+    K("username admin passphrase  lifetime 99999 warntime 14 gracetime 3"),
+    K("ip domain-lookup"),
+    M('tacacs-server key 7 "' + NXOS_SECRETS[3] + '"', "tacacs-server key 7 " + R),
+    K("tacacs-server host 192.0.2.10"),
+    K("aaa group server tacacs+ TACACS"),
+    K("    server 192.0.2.10"),
+    K("copp profile strict"),
+    M("snmp-server user admin network-admin auth md5 " + NXOS_SECRETS[1] + " priv " + NXOS_SECRETS[2]
+      + " localizedkey", "snmp-server user admin network-admin auth md5 " + R + " priv " + R + " localizedkey"),
+    M("snmp-server community " + NXOS_SECRETS[7] + " group network-operator",
+      "snmp-server community " + R + " group network-operator"),
+    K("snmp-server host 192.0.2.61 use-vrf management"),
+    M("snmp-server host 192.0.2.61 traps version 2c " + NXOS_SECRETS[7],
+      "snmp-server host 192.0.2.61 traps version 2c " + R),
+    K("rmon event 1 description FATAL(1) owner PMON@FATAL"),
+    K("ntp server 192.0.2.123 use-vrf management"),
+    K("logging server 192.0.2.55 5 use-vrf management"),
+    K("ssh key rsa 2048"),
     K(""),
     K("vlan 1,10,20"),
     K("vlan 10"),
@@ -107,9 +121,9 @@ NXOS_ROWS = (
     K("vlan 20"),
     K("  name SERVERS"),
     K(""),
-    H("key chain OSPF-KEYS"),
-    H("  key 1"),
-    H("    key-string 7 " + NXOS_SECRETS[6]),
+    K("key chain OSPF-KEYS"),
+    K("  key 1"),
+    M("    key-string 7 " + NXOS_SECRETS[6], "    key-string 7 " + R),
     K("vrf context management"),
     K("  ip route 0.0.0.0/0 192.0.2.1"),
     K(""),
@@ -117,15 +131,19 @@ NXOS_ROWS = (
     K("interface Vlan10"),
     K("  no shutdown"),
     K("  ip address 203.0.113.1/24"),
-    H("  ip router ospf 1 area 0.0.0.0"),
+    K("  ip router ospf 1 area 0.0.0.0"),
+    K("  hsrp 10"),
+    K("    authentication md5 key-chain HSRP-KC"),
+    K("    ip 203.0.113.254"),
     K(""),
     K("interface Ethernet1/1"),
     K("  description uplink-core"),
     K("  no switchport"),
     K("  ip address 198.51.100.1/30"),
-    H("  ip ospf authentication-key 3 " + NXOS_SECRETS[4]),
-    H("  ip ospf message-digest-key 1 md5 3 " + NXOS_SECRETS[5]),
-    H("  ip router ospf 1 area 0.0.0.0"),
+    M("  ip ospf authentication-key 3 " + NXOS_SECRETS[4], "  ip ospf authentication-key 3 " + R),
+    M("  ip ospf message-digest-key 1 md5 3 " + NXOS_SECRETS[5], "  ip ospf message-digest-key 1 md5 3 " + R),
+    K("  ip ospf authentication message-digest"),
+    K("  ip router ospf 1 area 0.0.0.0"),
     K("  no shutdown"),
     K(""),
     K("interface Ethernet1/2"),
@@ -138,16 +156,19 @@ NXOS_ROWS = (
     K("interface mgmt0"),
     K("  vrf member management"),
     K("  ip address 192.0.2.5/24"),
-    H("line console"),
-    H("line vty"),
-    H("boot nxos bootflash:/nxos.9.3.12.bin"),
+    K("line console"),
+    K("line vty"),
+    K("boot nxos bootflash:/nxos.9.3.12.bin"),
     K("router ospf 1"),
     K("  router-id 192.0.2.254"),
     K(""),
-    # Appended rows (same guides): spanning-tree, a global static route, a BGP neighbor block.
     K("spanning-tree mode mst"),
     K("spanning-tree port type edge bpduguard default"),
     K("ip route 198.51.100.0/24 192.0.2.1"),
+    K("ip access-list ACL-MGMT"),
+    K("  10 permit tcp 192.0.2.0/24 any eq 22"),
+    K("route-map RM-IN permit 10"),
+    K("  set community 65000:100 additive"),
     K("interface Ethernet1/4"),
     K("  description server-a"),
     K("  switchport mode trunk"),
@@ -162,17 +183,18 @@ NXOS_ROWS = (
     K("  router-id 192.0.2.254"),
     K("  address-family ipv4 unicast"),
     K("    network 203.0.113.0/24"),
-    H("    maximum-paths 4"),
+    K("    maximum-paths 4"),
     K("  neighbor 198.51.100.2"),
     K("    remote-as 65001"),
-    H("    password 3 " + NXOS_SECRETS[8]),
-    H("    address-family ipv4 unicast"),
-    H("      send-community"),
+    M("    password 3 " + NXOS_SECRETS[8], "    password 3 " + R),
+    K("    address-family ipv4 unicast"),
+    K("      send-community"),
+    K("      route-map RM-IN in"),
     K(""),
 )
 
 # ---------------------------------------------------------------------------------------------
-# SYNTHETIC EOS running-config (gate 143), expectations of the EOS consumer
+# SYNTHETIC EOS running-config
 # ---------------------------------------------------------------------------------------------
 
 EOS_SESSION = "LOGIN-SECRET-FAKE-0143"
@@ -184,21 +206,22 @@ EOS_SECRETS = (
     "070C2E5F4D0A16SECRETFAKETACACS",
     "094F471A1A0ASECRETFAKEBGP",
     "0207165218120ESECRETFAKEOSPF",
-    "SECRET-FAKE-EAPI-TOKEN",
+    "SECRET-FAKE-EAPI-KEY",
     EOS_SESSION,
 )
 
 EOS_ROWS = (
-    H("! Command: show running-config"),
-    H("! device: ceos-lab1 (cEOSLab, EOS-4.36.1F)"),
+    K("! Command: show running-config"),
+    K("! device: ceos-lab1 (cEOSLab, EOS-4.36.1F)"),
     K("!"),
-    H("! boot system flash:/cEOS-lab.swi"),
+    K("! boot system flash:/cEOS-lab.swi"),
     K("!"),
     K("no aaa root"),
     K("!"),
-    H("username admin privilege 15 role network-admin secret sha512 " + EOS_SECRETS[0]),
+    M("username admin privilege 15 role network-admin secret sha512 " + EOS_SECRETS[0],
+      "username admin privilege 15 role network-admin secret sha512 " + R),
     K("!"),
-    H("enable password sha512 " + EOS_SECRETS[1]),
+    M("enable password sha512 " + EOS_SECRETS[1], "enable password sha512 " + R),
     K("!"),
     K("management api http-commands"),
     K("   no shutdown"),
@@ -206,18 +229,23 @@ EOS_ROWS = (
     K("   vrf MGMT"),
     K("      no shutdown"),
     K("!"),
-    H("daemon TerminAttr"),
-    H("   exec /usr/bin/TerminAttr -cvauth=token," + EOS_SECRETS[7] + " -taillogs"),
-    H("   no shutdown"),
+    K("daemon TerminAttr"),
+    M("   exec /usr/bin/TerminAttr -cvauth=key," + EOS_SECRETS[7] + " -taillogs",
+      "   exec /usr/bin/TerminAttr -cvauth=key," + R + " -taillogs"),
+    K("   no shutdown"),
+    K("daemon Onboarding"),
+    K("   exec /usr/bin/TerminAttr -cvauth=token,/tmp/cv-onboarding-token -cvvrf=MGMT"),
     K("!"),
     K("service routing protocols model multi-agent"),
     K("!"),
     K("hostname ceos-lab1"),
     K("ip name-server vrf default 192.0.2.53"),
     K("!"),
-    H("snmp-server user u1 g1 v3 auth sha " + EOS_SECRETS[2] + " priv aes " + EOS_SECRETS[3]),
+    M("snmp-server user u1 g1 v3 auth sha " + EOS_SECRETS[2] + " priv aes " + EOS_SECRETS[3],
+      "snmp-server user u1 g1 v3 auth sha " + R + " priv aes " + R),
+    K("snmp-server host 192.0.2.62 version 3 priv u1"),
     K("!"),
-    H("tacacs-server host 198.51.100.1 key 7 " + EOS_SECRETS[4]),
+    M("tacacs-server host 198.51.100.1 key 7 " + EOS_SECRETS[4], "tacacs-server host 198.51.100.1 key 7 " + R),
     K("!"),
     K("spanning-tree mode mstp"),
     K("!"),
@@ -231,7 +259,7 @@ EOS_ROWS = (
     K("   description uplink to spine1"),
     K("   no switchport"),
     K("   ip address 198.51.100.1/31"),
-    H("   ip ospf authentication-key 7 " + EOS_SECRETS[6]),
+    M("   ip ospf authentication-key 7 " + EOS_SECRETS[6], "   ip ospf authentication-key 7 " + R),
     K("!"),
     K("interface Ethernet2"),
     K("   switchport access vlan 10"),
@@ -249,7 +277,8 @@ EOS_ROWS = (
     K("router bgp 65000"),
     K("   router-id 192.0.2.1"),
     K("   neighbor 198.51.100.2 remote-as 65001"),
-    H("   neighbor 198.51.100.2 password 7 " + EOS_SECRETS[5]),
+    M("   neighbor 198.51.100.2 password 7 " + EOS_SECRETS[5], "   neighbor 198.51.100.2 password 7 " + R),
+    K("   neighbor 198.51.100.2 route-map RM-IN in"),
     K("   !"),
     K("   address-family ipv4"),
     K("      neighbor 198.51.100.2 activate"),
@@ -261,19 +290,22 @@ EOS_ROWS = (
     K("end"),
 )
 
-# (b) Lines that must stay readable verbatim (exact physical lines).
 NXOS_READABLE = (
     "hostname host01", "vlan 10", "  name USERS", "interface Ethernet1/1", "  description uplink-core",
     "  ip address 198.51.100.1/30", "  switchport access vlan 10", "  switchport mode trunk",
     "  switchport trunk allowed vlan 10,20", "  ip route 0.0.0.0/0 192.0.2.1", "ip route 198.51.100.0/24 192.0.2.1",
     "router ospf 1", "  router-id 192.0.2.254", "router bgp 65000", "    network 203.0.113.0/24",
     "  neighbor 198.51.100.2", "    remote-as 65001", "feature ospf", "spanning-tree mode mst",
+    "snmp-server host 192.0.2.61 use-vrf management", "ntp server 192.0.2.123 use-vrf management",
+    "logging server 192.0.2.55 5 use-vrf management", "ip access-list ACL-MGMT", "  set community 65000:100 additive",
+    "    authentication md5 key-chain HSRP-KC", "tacacs-server host 192.0.2.10",
 )
 EOS_READABLE = (
     "hostname ceos-lab1", "vlan 10", "   name users", "interface Ethernet1", "   description uplink to spine1",
     "   ip address 198.51.100.1/31", "   switchport access vlan 10", "ip route 0.0.0.0/0 203.0.113.1",
     "router bgp 65000", "   neighbor 198.51.100.2 remote-as 65001", "      network 192.0.2.1/32", "router ospf 1",
-    "   network 198.51.100.0/31 area 0.0.0.0", "spanning-tree mode mstp", "end",
+    "   network 198.51.100.0/31 area 0.0.0.0", "spanning-tree mode mstp", "end", "daemon TerminAttr",
+    "! device: ceos-lab1 (cEOSLab, EOS-4.36.1F)", "snmp-server host 192.0.2.62 version 3 priv u1",
 )
 
 DIALECTS = {
@@ -291,9 +323,8 @@ def redactor_class(dialect):
 
 
 def doc(dialect, rows, eol="\n"):
-    marker = redactor_class(dialect).MARKER
-    raw = "".join(text + eol for unused, text in rows).encode("ascii")
-    expected = "".join((text if kind == "k" else marker) + eol for kind, text in rows)
+    raw = "".join(text + eol for text, unused in rows).encode("ascii")
+    expected = "".join(out + eol for unused, out in rows)
     return raw, expected
 
 
@@ -364,6 +395,15 @@ def refused(dialect, data, reason, **options):
 NXOS_HEAD = "!Command: show running-config\n"
 
 
+def frame(dialect, body):
+    """``body`` inside the frame of the dialect (NX-OS command header, EOS final end)."""
+    return (NXOS_HEAD if dialect == "nxos" else "") + body + ("" if dialect == "nxos" else "end\n")
+
+
+def pad(dialect):
+    return "  " if dialect == "nxos" else "   "
+
+
 # ---------------------------------------------------------------------------------------------
 # API and module boundaries
 # ---------------------------------------------------------------------------------------------
@@ -388,8 +428,9 @@ def test_api_matches_the_ios_consumer_and_shares_building_blocks():
                                       "unsupported_format_count": 0, "unverified_fields": [],
                                       "unverified_truncated": False}
         redactor.close()
-    assert mod.NxosStreamRedactor.MARKER == mod.NXOS_MARKER == "<UNVERIFIED:cisco-nxos-opaque-line>"
-    assert mod.EosStreamRedactor.MARKER == mod.EOS_MARKER == "<UNVERIFIED:arista-eos-opaque-line>"
+    assert mod.NxosStreamRedactor.MARKER == mod.NXOS_MARKER == R
+    assert mod.EosStreamRedactor.MARKER == mod.EOS_MARKER == R
+    assert mod.REDACTION_VERSION == 2
     assert mod.ContentBuilder is config_buffers.ContentBuilder
     assert mod.HiddenRecords is config_buffers.HiddenRecords
     assert mod.ConfigurationLimits is ConfigurationLimits
@@ -407,7 +448,7 @@ def test_module_is_used_only_by_the_nxos_and_eos_config_read_path():
 
 
 # ---------------------------------------------------------------------------------------------
-# (a) secrets, (b) readable lines, (c) MARKER, (e) chunking, (f) CRLF/LF
+# Every line returned, secret values masked; chunking and line endings
 # ---------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("eol", ["\n", "\r\n"], ids=["lf", "crlf"])
@@ -417,24 +458,16 @@ def test_synthetic_running_config_exact_result(dialect, size, eol):
     unused, rows, secrets, forbidden, readable = DIALECTS[dialect]
     raw, expected = doc(dialect, rows, eol)
     text, count, summary, rendered = accepted(dialect, raw, size=size)
-    # (c) every non-allowlisted line is exactly one MARKER, the rest is copied verbatim.
     assert text == expected
-    # (a) nothing of any secret, in content, summary, repr or count.
     assert_no_secret(rendered, secrets)
-    for fragment in ("FAKE", "NOTREAL", "SECRET", "$5$", "$6$", "key-string", "password", "localizedkey",
-                     "community", "cvauth", "authentication-key", "message-digest-key"):
+    for fragment in ("FAKE", "NOTREAL", "SECRET", "$5$", "$6$"):
         assert fragment not in text
-    # (b) the allowlisted statements stay readable verbatim.
     lines = text.split(eol)
     missing = [line for line in readable if line not in lines]
     assert not missing
-    hidden = sum(kind == "h" for kind, unused in rows)
-    assert count == hidden == text.count(redactor_class(dialect).MARKER)
-    assert summary["credential_redactions"] == 0
-    assert summary["unverified_count"] == hidden
-    assert summary["unsupported_format_count"] == 0
-    prefix = "cisco-nxos / " if dialect == "nxos" else "arista-eos / "
-    assert summary["unverified_fields"] and all(label.startswith(prefix) for label in summary["unverified_fields"])
+    assert count == masks(rows) == text.count(R) == summary["credential_redactions"] == (10 if dialect == "nxos" else 8)
+    assert summary["unverified_count"] == summary["unsupported_format_count"] == 0
+    assert summary["unverified_fields"] == []
 
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
@@ -459,36 +492,29 @@ def test_lf_and_crlf_differ_only_in_line_endings(dialect):
 
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_forbidden_value_or_secret_keyword_hides_an_allowed_line(dialect):
-    marker = redactor_class(dialect).MARKER
-    pad = "  " if dialect == "nxos" else "   "
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
+def test_known_secret_is_masked_in_place_and_free_text_stays(dialect):
+    p = pad(dialect)
     session = DIALECTS[dialect][3][0]
     body = ("hostname h1\n"
             "interface Ethernet1/9\n"
-            + pad + "description peer " + session + "\n"
-            + pad + "description the password is FAKEdescrNOTREAL\n"
-            + pad + "description auth FAKEtokenNOTREAL\n"
-            + pad + "description $6$FAKEcryptNOTREAL\n"
-            + pad + "no shutdown\n"
+            + p + "description peer " + session + "\n"
+            + p + "description the password is not here\n"
+            + p + "description hash $6$FAKEcryptNOTREAL end\n"
+            + p + "description backup tftp://user:FAKEurlNOTREAL@192.0.2.7/cfg\n"
+            + p + "no shutdown\n"
             "interface Ethernet1/10\n")
-    raw = (head + body + tail).encode("ascii")
-    text, count, summary, rendered = accepted(dialect, raw)
-    expected = (head + "hostname h1\ninterface Ethernet1/9\n" + (marker + "\n") * 4 + pad + "no shutdown\n"
-                "interface Ethernet1/10\n" + tail)
-    assert text == expected
-    assert_no_secret(rendered, (session, "FAKEdescrNOTREAL", "FAKEtokenNOTREAL", "FAKEcryptNOTREAL"))
-    # '$6$...' is a recognizable password hash (verification): a credential redaction, not a reserved marker.
-    assert summary["credential_redactions"] == 4 and count == 4
-    assert summary["unverified_count"] == 0
+    text, count, summary, rendered = accepted(dialect, frame(dialect, body).encode("ascii"))
+    expected = ("hostname h1\ninterface Ethernet1/9\n" + p + "description peer " + R + "\n"
+                + p + "description the password is not here\n" + p + "description hash " + R + " end\n"
+                + p + "description backup tftp://user:" + R + "@192.0.2.7/cfg\n" + p + "no shutdown\n"
+                "interface Ethernet1/10\n")
+    assert text == frame(dialect, expected)
+    assert_no_secret(rendered, (session, "FAKEcryptNOTREAL", "FAKEurlNOTREAL"))
+    assert summary["credential_redactions"] == count == 3 and summary["unverified_count"] == 0
 
 
-# Review finding 2: a recognizable password hash in an allowed line (description) is hidden
-# whole even with an empty ``forbidden``; the shared ContentBuilder markers only know '$6$' / '$9$'.
-REVIEW_HASH = "$5$saltsalt$0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg"
 HASH_VARIANTS = (
-    REVIEW_HASH,
+    "$5$saltsalt$0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg",
     "$1$FAKEsalt$NOTREALmd5cryptHash01",
     "$y$j9T$FAKEyescryptSalt$NOTREALyescryptHash",
     "$2a$10$FAKEbcryptSaltNOTREALbcryptHashValue0",
@@ -497,200 +523,68 @@ HASH_VARIANTS = (
     "$6$FAKEsha512$NOTREALsha512cryptHash",
     "$8$FAKEtype8salt$NOTREALtype8HashValue",
     "$9$FAKEtype9salt$NOTREALtype9HashValue",
-    "7 0822455D0A165B1E0A1F1C",
 )
-
-
-@pytest.mark.parametrize("size", [None, 1, 7])
-def test_review_nxos_sha256_crypt_in_description_is_hidden(size):
-    marker = module().NXOS_MARKER
-    raw = ("!Command: show running-config\ninterface Ethernet1/1\n  description " + REVIEW_HASH
-           + "\n").encode("ascii")
-    text, count, summary, rendered = accepted("nxos", raw, forbidden=(), size=size)
-    assert text == "!Command: show running-config\ninterface Ethernet1/1\n" + marker + "\n"
-    assert summary["credential_redactions"] == 1 and summary["unverified_count"] == 0 and count == 1
-    assert_no_secret(rendered, (REVIEW_HASH,))
-    assert "$5$" not in rendered
-
-
-@pytest.mark.parametrize("size", [None, 1, 7])
-def test_review_eos_sha256_crypt_in_description_is_hidden(size):
-    marker = module().EOS_MARKER
-    raw = ("interface Ethernet1/1\n   description " + REVIEW_HASH + "\nend\n").encode("ascii")
-    text, count, summary, rendered = accepted("eos", raw, forbidden=(), size=size)
-    assert text == "interface Ethernet1/1\n" + marker + "\nend\n"
-    assert summary["credential_redactions"] == 1 and summary["unverified_count"] == 0 and count == 1
-    assert_no_secret(rendered, (REVIEW_HASH,))
-    assert "$5$" not in rendered
 
 
 @pytest.mark.parametrize("value", HASH_VARIANTS, ids=range(len(HASH_VARIANTS)))
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_password_hash_in_an_allowed_line_is_hidden_whatever_forbidden_holds(dialect, value):
-    marker = redactor_class(dialect).MARKER
-    pad = "  " if dialect == "nxos" else "   "
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    raw = (head + "interface Ethernet1/2\n" + pad + "description " + value + "\n"
-           + pad + "description peer " + value + " uplink\n"
-           + pad + "description cost $5 and 7 rooms\n" + tail).encode("ascii")
+def test_password_hash_anywhere_is_masked_whatever_forbidden_holds(dialect, value):
+    p = pad(dialect)
+    raw = frame(dialect, "interface Ethernet1/2\n" + p + "description " + value + "\n"
+                + p + "description peer " + value + " uplink\n"
+                + p + "description cost $5 and 7 rooms\n").encode("ascii")
     for forbidden in ((), ("FAKEunrelatedNOTREAL",)):
         text, count, summary, rendered = accepted(dialect, raw, forbidden=forbidden)
-        assert text == (head + "interface Ethernet1/2\n" + (marker + "\n") * 2
-                        + pad + "description cost $5 and 7 rooms\n" + tail)
+        assert text == frame(dialect, "interface Ethernet1/2\n" + p + "description " + R + "\n"
+                             + p + "description peer " + R + " uplink\n" + p + "description cost $5 and 7 rooms\n")
         assert summary["credential_redactions"] == 2 and summary["unverified_count"] == 0 and count == 2
         assert_no_secret(rendered, (value,))
 
 
-# Review finding: a type 7 value followed by punctuation must not escape, a plain number
-# after '7' (seed outside 00-15, too short) stays readable.
-TYPE7_VALUE = "0822455D0A165B1E0A1F1C"
-TYPE7_LEAKS = (
-    "peer 7 " + TYPE7_VALUE + ", uplink",
-    "peer 7 " + TYPE7_VALUE + "; uplink",
-    "peer 7 " + TYPE7_VALUE + ": uplink",
-    "peer (7 " + TYPE7_VALUE + ")",
-    "peer [7 " + TYPE7_VALUE + "]",
-    "peer {7 " + TYPE7_VALUE + "}",
-    "peer 7 " + TYPE7_VALUE + ".",
-    "peer 7 " + TYPE7_VALUE + "/uplink",
-    "peer '7 " + TYPE7_VALUE + "'",
-    "peer 7 " + TYPE7_VALUE + "!",
-    "peer 7 " + TYPE7_VALUE + "G-wall",
-    "pw 7 0822455D0A16,",
-    "x 7 1508AB",
-    "peer 7 0005",
-    "peer 7 0005, uplink",
-    "room 7 1500",
-)
-TYPE7_READABLE = (
-    "rack 7 2026",
-    "rack 7 2026, row 4",
-    "floor 7 1999",
-    "cost 7 08224",
-    "item7 0512AB34CD",
-    "7 16AABBCC",
-)
-
-
-@pytest.mark.parametrize("size", [None, 1, 7])
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_review_type7_with_trailing_punctuation_in_description_is_hidden(dialect, size):
-    marker = redactor_class(dialect).MARKER
-    pad = "  " if dialect == "nxos" else "   "
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    raw = (head + "interface Ethernet1/1\n" + pad + "description peer 7 " + TYPE7_VALUE + ", uplink\n"
-           + tail).encode("ascii")
-    text, count, summary, rendered = accepted(dialect, raw, forbidden=(), size=size)
-    assert text == head + "interface Ethernet1/1\n" + marker + "\n" + tail
-    assert summary["credential_redactions"] == 1 and summary["unverified_count"] == 0 and count == 1
-    assert_no_secret(rendered, (TYPE7_VALUE,))
-
-
-# Review (verification): a one-character password is a single encrypted byte ('7 0005': seed 00,
-# byte 05); it must be hidden with or without trailing punctuation, '7 2026' (seed 20) stays readable.
-@pytest.mark.parametrize("size", [None, 1, 7])
-@pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_review_type7_single_byte_password_in_description_is_hidden(dialect, size):
-    marker = redactor_class(dialect).MARKER
-    pad = "  " if dialect == "nxos" else "   "
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    raw = (head + "interface Ethernet1/1\n" + pad + "description peer 7 0005\n"
-           + pad + "description peer 7 0005, uplink\n" + pad + "description rack 7 2026\n" + tail).encode("ascii")
-    text, count, summary, rendered = accepted(dialect, raw, forbidden=(), size=size)
-    assert text == (head + "interface Ethernet1/1\n" + marker + "\n" + marker + "\n"
-                    + pad + "description rack 7 2026\n" + tail)
-    assert summary["credential_redactions"] == 2 and summary["unverified_count"] == 0 and count == 2
-    assert "0005" not in text
-    assert "7 0005" not in rendered  # shorter than the fragments() minimum, checked directly
+def test_type7_shapes_in_free_text_are_returned(dialect):
+    # A description is free text: only a known secret, a crypt hash, a URL password or a PEM key is masked in it.
+    p = pad(dialect)
+    body = "".join(p + "description " + value + "\n" for value in (
+        "rack 7 2026", "peer 7 0822455D0A165B1E0A1F1C, uplink", "room 7 1500", "item7 0512AB34CD"))
+    text, count, summary, rendered = accepted(dialect, frame(dialect, "interface Ethernet1/3\n" + body).encode(),
+                                              forbidden=())
+    assert text == frame(dialect, "interface Ethernet1/3\n" + body) and count == 0
 
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_type7_shapes_in_description_are_hidden_and_plain_numbers_kept(dialect):
-    marker = redactor_class(dialect).MARKER
-    pad = "  " if dialect == "nxos" else "   "
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    lines = ([(False, value) for value in TYPE7_LEAKS] + [(True, value) for value in TYPE7_READABLE])
-    raw = (head + "interface Ethernet1/3\n" + "".join(pad + "description " + value + "\n"
-                                                      for unused, value in lines) + tail).encode("ascii")
-    text, count, summary, rendered = accepted(dialect, raw, forbidden=())
-    assert text == (head + "interface Ethernet1/3\n"
-                    + "".join((pad + "description " + value if keep else marker) + "\n" for keep, value in lines)
-                    + tail)
-    assert summary["credential_redactions"] == len(TYPE7_LEAKS) and count == len(TYPE7_LEAKS)
-    assert summary["unverified_count"] == 0
-    assert_no_secret(rendered, (TYPE7_VALUE,))
-
-
-@pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_forbidden_value_in_a_block_header_hides_the_whole_block(dialect):
-    marker = redactor_class(dialect).MARKER
-    pad = "  " if dialect == "nxos" else "   "
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    raw = (head + "vlan 10\n" + pad + "name users\n" + "interface Vlan10\n" + pad + "shutdown\n"
-           + tail).encode("ascii")
+def test_known_secret_in_a_block_header_masks_the_value_and_keeps_the_block(dialect):
+    p = pad(dialect)
+    raw = frame(dialect, "vlan 10\n" + p + "name users\n" + "interface Vlan10\n" + p + "shutdown\n").encode()
     text, count, summary, rendered = accepted(dialect, raw, forbidden=("Vlan10",))
-    # The interface header carries the forbidden value: header and its whole block are hidden.
-    assert text == head + "vlan 10\n" + pad + "name users\n" + (marker + "\n") * 2 + tail
-    assert summary["credential_redactions"] == 1 and count == 2
+    assert text == frame(dialect, "vlan 10\n" + p + "name users\n" + "interface " + R + "\n" + p + "shutdown\n")
+    assert summary["credential_redactions"] == 1 and count == 1
 
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_unknown_lines_and_wrong_indentation_are_markers(dialect):
-    marker = redactor_class(dialect).MARKER
-    pad = "  " if dialect == "nxos" else "   "
+def test_unknown_lines_and_any_indentation_are_returned(dialect):
+    p = pad(dialect)
     other = "   " if dialect == "nxos" else "  "
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    # A wrongly indented line opens an opaque context.  NX-OS: 3 spaces is deeper than the unit, so the
-    # next 2-space line is again a direct child of the interface.  EOS: 2 spaces is shallower than the
-    # unit, so the following 3-space lines are children of that opaque line and stay hidden (run 1).
-    later = K if dialect == "nxos" else H
-    rows = (
-        K("interface Ethernet1/1"),
-        H(other + "description wrong-indent"),
-        H(pad + pad + "description too-deep"),
-        H(pad + "ip router ospf 1 area 0.0.0.0"),
-        later(pad + "description ok"),
-        H("some unknown global statement"),
-        H(pad + "description under-an-unknown-parent"),
-        H(pad + "hostname nested"),
-        H("logging server 192.0.2.9"),
-        K("hostname h1"),
-        H(pad + "description under-a-leaf"),
-        H("interface Ethernet1/1 extra words"),
-        H("vlan 5000"),
-        H("vlan 20-10"),
-        K("vlan 30"),
-        H(pad + "name bad name with spaces"),
-        H(pad + "state suspend"),
-        H("ip route 198.51.100.0/24 999.0.0.1"),
-        H("router eigrp 1"),
-        H(pad + "router-id 198.51.100.1"),
-    )
-    raw = (head + "".join(text + "\n" for unused, text in rows) + tail).encode("ascii")
-    expected = head + "".join((text if kind == "k" else marker) + "\n" for kind, text in rows) + tail
-    text, count, summary, rendered = accepted(dialect, raw)
-    assert text == expected
-    assert count == sum(kind == "h" for kind, unused in rows)
+    body = ("interface Ethernet1/1\n" + other + "description wrong-indent\n" + p + p + "description too-deep\n"
+            + p + "ip router ospf 1 area 0.0.0.0\nsome unknown global statement\n" + p + "hostname nested\n"
+            "logging server 192.0.2.9\nvlan 5000\n" + p + "name bad name with spaces\n"
+            "ip route 198.51.100.0/24 999.0.0.1\nrouter eigrp 1\n" + p + "router-id 198.51.100.1\n"
+            "\thostname tabbed\n" + "".join(" " * level + "x\n" for level in range(70)))
+    text, count, summary, rendered = accepted(dialect, frame(dialect, body).encode("ascii"))
+    assert text == frame(dialect, body) and count == 0
 
 
 # ---------------------------------------------------------------------------------------------
-# (d) banners and other opaque multi-line blocks
+# Banners, here-documents and PEM blocks
 # ---------------------------------------------------------------------------------------------
 
-def test_eos_banner_with_eof_is_hidden_up_to_its_real_end():
-    marker = module().EOS_MARKER
-    raw = ("hostname h1\n!\nbanner login\nhostname FAKEbannerNOTREAL\n   interface Ethernet9\n!\nend\n"
-           "EOF\n!\nbanner motd\nEOF\n!\nend\n").encode("ascii")
-    text, count, summary, rendered = accepted("eos", raw)
-    assert text == "hostname h1\n!\n" + (marker + "\n") * 6 + "!\n" + (marker + "\n") * 2 + "!\nend\n"
+def test_eos_banner_is_returned_up_to_its_real_end():
+    raw = ("hostname h1\n!\nbanner login\nhostname BANNER-HOST\n   interface Ethernet9\n!\nend\n"
+           "password policy reminder $6$FAKEbannerNOTREAL\nEOF\n!\nbanner motd\nEOF\n!\nend\n")
+    text, count, summary, rendered = accepted("eos", raw.encode("ascii"))
+    assert text == raw.replace("$6$FAKEbannerNOTREAL", R)
     assert_no_secret(rendered, ("FAKEbannerNOTREAL",))
-    assert count == 2 and summary["unsupported_format_count"] == 2
+    assert count == 1 and summary["unsupported_format_count"] == 0
 
 
 @pytest.mark.parametrize("size", [None, 1, 7, 4096])
@@ -709,21 +603,17 @@ def test_eos_unknown_banner_form_is_refused(header):
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
 def test_indented_banner_header_is_refused(dialect):
-    pad = "  " if dialect == "nxos" else "   "
     head = NXOS_HEAD if dialect == "nxos" else ""
-    raw = (head + "interface Ethernet1\n" + pad + "banner motd #\nFAKEbodyNOTREAL\n#\nend\n").encode("ascii")
+    raw = (head + "interface Ethernet1\n" + pad(dialect) + "banner motd #\nFAKEbodyNOTREAL\n#\nend\n").encode()
     rendered = refused(dialect, raw, "redaction-unverifiable")
     assert_no_secret(rendered, ("FAKEbodyNOTREAL",))
 
 
-def test_nxos_banner_with_delimiter_is_hidden():
-    marker = module().NXOS_MARKER
-    raw = (NXOS_HEAD + "hostname h1\nbanner motd #FAKEinlineNOTREAL#\nbanner exec ^C\nhostname FAKEmlNOTREAL\n"
-           "  description x\n^C\ninterface mgmt0\n  ip address 192.0.2.5/24\n").encode("ascii")
-    text, count, summary, rendered = accepted("nxos", raw)
-    assert text == (NXOS_HEAD + "hostname h1\n" + (marker + "\n") * 5 + "interface mgmt0\n  ip address 192.0.2.5/24\n")
-    assert_no_secret(rendered, ("FAKEinlineNOTREAL", "FAKEmlNOTREAL"))
-    assert count == 2 and summary["unsupported_format_count"] == 2
+def test_nxos_banner_with_delimiter_is_returned():
+    body = ("hostname h1\nbanner motd #Inline banner#\nbanner exec ^C\nhostname IN-BANNER\n"
+            "  description x\n^C\ninterface mgmt0\n  ip address 192.0.2.5/24\n")
+    text, count, summary, rendered = accepted("nxos", (NXOS_HEAD + body).encode("ascii"))
+    assert text == NXOS_HEAD + body and count == 0 and summary["unsupported_format_count"] == 0
 
 
 @pytest.mark.parametrize("size", [None, 1, 7])
@@ -739,112 +629,45 @@ def test_nxos_banner_without_delimiter_is_refused():
     assert_no_secret(rendered, ("FAKEnoDelimNOTREAL",))
 
 
+@pytest.mark.parametrize("size", [None, 1, 7])
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_pem_block_with_end_is_hidden_and_without_end_refused(dialect):
-    marker = redactor_class(dialect).MARKER
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    pem = ("crypto pki certificate FAKEcertNOTREAL\n-----BEGIN CERTIFICATE-----\nMIIFAKEpemBodyNOTREAL\n"
-           "hostname leak\n-----END CERTIFICATE-----\n")
-    raw = (head + pem + "hostname h1\n" + tail).encode("ascii")
-    text, count, summary, rendered = accepted(dialect, raw)
-    assert text == head + (marker + "\n") * 5 + "hostname h1\n" + tail
-    assert_no_secret(rendered, ("FAKEcertNOTREAL", "MIIFAKEpemBodyNOTREAL"))
-    assert count == 2
-    raw = (head + "-----BEGIN PRIVATE KEY-----\nMIIFAKEpemBodyNOTREAL\nhostname h1\n" + tail).encode("ascii")
+def test_certificate_is_returned_and_private_key_body_is_masked(dialect, size):
+    p = pad(dialect)
+    cert = ("crypto ca certificate TP-1\n-----BEGIN CERTIFICATE-----\nMIIBcertificateBodyPublic\n"
+            "-----END CERTIFICATE-----\n")
+    key = (p + "-----BEGIN EC PRIVATE KEY-----\n" + p + "MIIFAKEecKeyBodyNOTREAL\nhostname FAKEkeyBodyNOTREAL\n\n"
+           + p + "-----END EC PRIVATE KEY-----\n")
+    raw = frame(dialect, cert + key + "hostname h1\n").encode("ascii")
+    text, count, summary, rendered = accepted(dialect, raw, forbidden=(), size=size)
+    assert text == frame(dialect, cert + p + "-----BEGIN EC PRIVATE KEY-----\n" + p + R + "\n" + R + "\n\n"
+                         + p + "-----END EC PRIVATE KEY-----\nhostname h1\n")
+    assert count == 2 and summary["unsupported_format_count"] == 0
+    assert_no_secret(rendered, ("MIIFAKEecKeyBodyNOTREAL", "FAKEkeyBodyNOTREAL"))
+
+
+@pytest.mark.parametrize("dialect", ["nxos", "eos"])
+def test_private_key_without_end_is_refused_and_any_end_line_closes_it(dialect):
+    raw = frame(dialect, "-----BEGIN PRIVATE KEY-----\nMIIFAKEpemBodyNOTREAL\nhostname h1\n").encode("ascii")
     rendered = refused(dialect, raw, "stream-incomplete")
     assert_no_secret(rendered, ("MIIFAKEpemBodyNOTREAL",))
+    raw = frame(dialect, "-----BEGIN PRIVATE KEY-----\nMIIFAKEpemBodyNOTREAL\n-----END CERTIFICATE-----\n"
+                         "hostname h1\n").encode("ascii")
+    text, count, summary, rendered = accepted(dialect, raw, forbidden=())
+    assert text == frame(dialect, "-----BEGIN PRIVATE KEY-----\n" + R + "\n-----END CERTIFICATE-----\nhostname h1\n")
+    assert_no_secret(rendered, ("MIIFAKEpemBodyNOTREAL",))
+    raw = frame(dialect, "description -----BEGIN RSA PRIVATE KEY----- FAKEinlineNOTREAL -----END RSA PRIVATE KEY-----\n"
+                         "hostname h1\n").encode("ascii")
+    text, count, summary, rendered = accepted(dialect, raw, forbidden=())
+    assert text == frame(dialect, "description -----BEGIN RSA PRIVATE KEY----- " + R
+                         + " -----END RSA PRIVATE KEY-----\nhostname h1\n")
 
 
-# Review finding 1: a PEM block ends only on the exact '-----END <same label>-----' line (after
-# the indentation); a foreign or malformed boundary refuses the whole stream, so no body line is
-# ever read as configuration.
-REVIEW_PEM = ("-----BEGIN CERTIFICATE-----\n-----END PRIVATE KEY-----\nhostname CERTBODY123\n"
-              "-----END CERTIFICATE-----\n")
-
-
-@pytest.mark.parametrize("size", [None, 1, 7])
-def test_review_eos_foreign_pem_end_refuses_the_stream(size):
-    rendered = refused("eos", (REVIEW_PEM + "end\n").encode("ascii"), "redaction-unverifiable",
-                       forbidden=(), size=size)
-    assert_no_secret(rendered, ("CERTBODY123",))
-
-
-@pytest.mark.parametrize("size", [None, 1, 7])
-def test_review_nxos_foreign_pem_end_refuses_the_stream(size):
-    rendered = refused("nxos", (NXOS_HEAD + REVIEW_PEM).encode("ascii"), "redaction-unverifiable",
-                       forbidden=(), size=size)
-    assert_no_secret(rendered, ("CERTBODY123",))
-
-
-PEM_BAD_BOUNDARIES = (
-    "x-----ENDx",
-    "-----END PRIVATE KEY-----",
-    "-----END CERTIFICATE",
-    "-----END CERTIFICATE-----x",
-    "-----END CERTIFICATE----- ",
-    "   -----END  CERTIFICATE-----",
-    "-----BEGIN CERTIFICATE-----",
-    "MIIFAKEbody-----ENDNOTREAL",
-)
-
-
-@pytest.mark.parametrize("boundary", PEM_BAD_BOUNDARIES, ids=range(len(PEM_BAD_BOUNDARIES)))
-@pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_foreign_or_malformed_pem_end_refuses_the_stream(dialect, boundary):
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    raw = (head + "hostname h1\n-----BEGIN CERTIFICATE-----\nMIIFAKEpemBodyNOTREAL\n" + boundary
-           + "\nhostname FAKEcertBodyNOTREAL\n-----END CERTIFICATE-----\n" + tail).encode("ascii")
-    rendered = refused(dialect, raw, "redaction-unverifiable", forbidden=())
-    assert_no_secret(rendered, ("MIIFAKEpemBodyNOTREAL", "FAKEcertBodyNOTREAL"))
-
-
-PEM_BAD_OPENINGS = (
-    "-----BEGIN CERTIFICATE----------END CERTIFICATE-----",
-    "-----BEGIN CERTIFICATE----- -----END CERTIFICATE-----",
-    "-----BEGIN CERTIFICATE-----x-----ENDx",
-    "-----BEGIN CERTIFICATE-----x",
-    "-----BEGIN CERTIFICATE",
-    "x-----ENDx",
-    "-----END CERTIFICATE-----",
-    "description -----BEGIN CERTIFICATE-----",
-)
-
-
-@pytest.mark.parametrize("opening", PEM_BAD_OPENINGS, ids=range(len(PEM_BAD_OPENINGS)))
-@pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_inline_or_malformed_pem_opening_refuses_the_stream(dialect, opening):
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    raw = (head + "hostname h1\n" + opening + "\nhostname FAKEcertBodyNOTREAL\n" + tail).encode("ascii")
-    rendered = refused(dialect, raw, "redaction-unverifiable", forbidden=())
-    assert_no_secret(rendered, ("FAKEcertBodyNOTREAL",))
-
-
-@pytest.mark.parametrize("size", [None, 1, 7])
-@pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_indented_pem_block_ends_on_its_exact_end_line(dialect, size):
-    marker = redactor_class(dialect).MARKER
-    pad = "  " if dialect == "nxos" else "   "
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    raw = (head + "crypto ca certificate FAKEcaNameNOTREAL\n" + pad + "-----BEGIN EC PRIVATE KEY-----\n"
-           + pad + "MIIFAKEecKeyBodyNOTREAL\nhostname FAKEkeyBodyNOTREAL\n\n"
-           + pad + "-----END EC PRIVATE KEY-----\nhostname h1\n" + tail).encode("ascii")
-    text, count, summary, rendered = accepted(dialect, raw, forbidden=(), size=size)
-    assert text == head + (marker + "\n") * 6 + "hostname h1\n" + tail
-    assert count == 2 and summary["unsupported_format_count"] == 1
-    assert_no_secret(rendered, ("FAKEcaNameNOTREAL", "MIIFAKEecKeyBodyNOTREAL", "FAKEkeyBodyNOTREAL"))
-
-
-def test_eos_management_fields_are_selective_and_heredoc_stays_opaque():
-    marker = module().EOS_MARKER
+def test_eos_here_documents_are_returned_and_script_commands_masked():
     raw = ("hostname h1\n!\nmanagement api http-commands\n   protocol https\n   !\n   vrf MGMT\n      no shutdown\n!\n"
-           "event-handler h\n   action bash\nhostname FAKEscriptNOTREAL\n      EOF\n   delay 5\n!\nend\n").encode("ascii")
-    text, count, summary, rendered = accepted("eos", raw)
-    assert text == ("hostname h1\n!\nmanagement api http-commands\n" + marker + "\n"
-                    "   !\n   vrf MGMT\n      no shutdown\n!\n" + (marker + "\n") * 5 + "!\nend\n")
+           "event-handler h\n   action bash\nFastCli -p 15 -c 'username x secret FAKEscriptNOTREAL'\n      EOF\n"
+           "   delay 5\n!\ninterface Ethernet1\n   comment\n   password policy of the room\n   EOF\n!\nend\n")
+    text, count, summary, rendered = accepted("eos", raw.encode("ascii"))
+    assert text == raw.replace("FAKEscriptNOTREAL'", R)
     assert_no_secret(rendered, ("FAKEscriptNOTREAL",))
     raw = b"hostname h1\n!\nevent-handler h\n   action bash\n      FAKEopenScriptNOTREAL\n!\nend\n"
     rendered = refused("eos", raw, "stream-incomplete")
@@ -852,17 +675,17 @@ def test_eos_management_fields_are_selective_and_heredoc_stays_opaque():
 
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_open_quoted_value_is_one_opaque_record(dialect):
-    marker = redactor_class(dialect).MARKER
-    head = NXOS_HEAD if dialect == "nxos" else ""
-    tail = "" if dialect == "nxos" else "end\n"
-    raw = (head + 'alias exec x "FAKEquoteNOTREAL\nhostname leak\nstill" open\nhostname h1\n' + tail).encode("ascii")
-    text, count, summary, rendered = accepted(dialect, raw)
-    assert text == head + (marker + "\n") * 3 + "hostname h1\n" + tail
-    assert count == 1 and summary["unsupported_format_count"] == 1
-    raw = (head + 'alias exec x "FAKEquoteNOTREAL\nhostname leak\n' + tail).encode("ascii")
-    rendered = refused(dialect, raw, "stream-incomplete")
-    assert_no_secret(rendered, ("FAKEquoteNOTREAL",))
+def test_unbalanced_quotes_are_returned(dialect):
+    body = 'alias exec x "show run\nhostname leak\nstill" open\nhostname h1\n'
+    text, count, summary, rendered = accepted(dialect, frame(dialect, body).encode("ascii"))
+    assert text == frame(dialect, body) and count == 0
+
+
+@pytest.mark.parametrize("dialect", ["nxos", "eos"])
+def test_non_ascii_text_is_escaped(dialect):
+    body = "interface Ethernet1\n" + pad(dialect) + "description Přízemí \\ sál\n"
+    text, count, summary, rendered = accepted(dialect, frame(dialect, body).encode("utf-8"))
+    assert text == frame(dialect, "interface Ethernet1\n" + pad(dialect) + "description P\\u0159\\xedzem\\xed \\\\ s\\xe1l\n")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -904,8 +727,7 @@ def test_eos_requires_end_and_nothing_after_it():
 
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-@pytest.mark.parametrize("line", ["\thostname h1", "  \tdescription x", "hostname h1 --More-- ",
-                                  "hostname h1\x00", "hostname h1\x1b[0m"])
+@pytest.mark.parametrize("line", ["hostname h1 --More-- ", "hostname h1\x00", "hostname h1\x1b[0m"])
 def test_unsupported_input_refuses_the_stream(dialect, line):
     head = NXOS_HEAD if dialect == "nxos" else ""
     raw = (head + "interface Ethernet1\n" + line + "\nend\n").encode("ascii")
@@ -921,12 +743,10 @@ def test_device_error_line_is_a_refusal(dialect):
 
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])
-def test_invalid_utf8_and_deep_nesting_are_refused(dialect):
+def test_invalid_utf8_is_refused(dialect):
     head = NXOS_HEAD if dialect == "nxos" else ""
     refused(dialect, (head + "hostname h1\n").encode("ascii") + b"\xc3\n", "redaction-unverifiable")
     refused(dialect, (head + "hostname h1\n").encode("ascii") + b"\xc3", "stream-incomplete")
-    deep = "".join(" " * level + "x\n" for level in range(70))
-    refused(dialect, (head + deep + "end\n").encode("ascii"), "redaction-unverifiable")
 
 
 @pytest.mark.parametrize("dialect", ["nxos", "eos"])

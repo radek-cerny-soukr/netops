@@ -242,7 +242,7 @@ def test_redacted_diff_still_binds_secret_only_change(tmp_path):
     req = save_request()
     p = execute.preview(runtime, DEVICE, req)
     diff = p["predicted"]["before"]["diff"]
-    assert p["result"] == "ready" and " snmp-server [redacted]" in diff
+    assert p["result"] == "ready" and " snmp-server community <REDACTED> ro" in diff
     assert " aa ro" not in "\n".join(diff)
     device.diff = device.diff.replace(" aa ro", " bb ro")
     with pytest.raises(Rejected) as error:

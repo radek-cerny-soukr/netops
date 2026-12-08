@@ -125,7 +125,7 @@ def _with_metadata(document: dict[str, Any], order: list[str], metadata: dict[st
     return restored
 
 
-def strip_page_metadata(result: dict[str, Any], metadata: dict[str, Any]):
+def strip_page_metadata(result: dict[str, Any], metadata: dict[str, Any], *, match=None):
     """Copy of an MCP tool result without the page metadata, and a function that puts it back.
 
     The metadata is removed from `structuredContent` and from every JSON text item, so no
@@ -144,7 +144,7 @@ def strip_page_metadata(result: dict[str, Any], metadata: dict[str, Any]):
         stripped["content"] = list(content)
         for index, item in enumerate(content):
             document = _text_document(item)
-            if document is None:
+            if document is None or (match and any(document.get(name) != value for name, value in match.items())):
                 continue
             orders[index] = list(document)
             text = json.dumps({name: value for name, value in document.items() if name not in metadata},

@@ -1,0 +1,5 @@
+show full-configuration switch-controller vlan-polic y
+config switch-controller vlan-policy
+end
+
+SSS00SSS00000001(Primary) $ 

@@ -33,6 +33,59 @@ def refuse(message, code="exos_service_scope"):
     raise Rejected([message], reason_codes=[code])
 
 
+FACTORY_NAME = "exos_sysname_factory_default"
+FACTORY_FIELD = "exos_factory_sysname"
+
+
+def factory_name():
+    """The switch runs with its factory system name (no configure snmp sysName line) and this plan has no SysName
+    of show switch to restore: without the name the change could not be returned."""
+    refuse("The switch uses its factory system name (show configuration has no configure snmp sysName line) and "
+           "the operation read no usable system name from show switch, so Admin cannot return the change",
+           FACTORY_NAME)
+
+
+def factory_state(sysname):
+    """The state of a switch with its factory system name: the SysName of show switch that the operation read.
+    ExtremeXOS and Switch Engine document no unconfigure snmp sysName (command references 31.1 and 33.1: only
+    configure snmp sysName, default = model name), so the inverse writes this name back with configure snmp sysName
+    and the check account confirms it with show switch."""
+    if sysname is None or not re.fullmatch(SYSTEM_NAME, sysname):
+        factory_name()
+    return {"sysname": sysname}
+
+
+def factory_of(snapshot, before, after, undo_plan):
+    """The factory system name that the plan records (FACTORY_FIELD): the name in effect on a switch without
+    configure snmp sysName, or, for the undo of such a change, the factory name it returns to. Either side may then
+    show no configure snmp sysName line (the switch may omit the default) and still be that name."""
+    if not snapshot.entries(NAME):
+        return (before or {}).get("sysname")
+    factory = (undo_plan or {}).get(FACTORY_FIELD)
+    if factory is not None and (after or {}).get("sysname") == factory:
+        return factory
+    return None
+
+
+CRITICAL = "critical-only"
+
+
+def _severity(value, only=False):
+    """Critical is the highest syslog severity: the switch stores "severity critical" as "severity Critical only" and
+    shows it as "Critical (only)" (measured on 4220, 33.7.1.6-patch1-32). Both read as critical-only, the form that
+    Admin read before 1.0.18."""
+    value = value.lower()
+    return CRITICAL if value == "critical" else value + ("-only" if only else "")
+
+
+def canonical_changes(table, changes):
+    """A request for severity critical is the stored critical-only (one level, one state): the plan writes and
+    expects critical-only, so both inputs work and the readback of the switch matches either."""
+    if table == SYSLOG and isinstance(changes.get("severity"), str) and changes["severity"].lower() == "critical":
+        return {**changes, "severity": CRITICAL}
+    return changes
+
+
 def unreadable(table):
     refuse("The ExtremeXOS operational output for %s is incomplete or unsupported" % table,
            "exos_service_readback_unreadable")
@@ -143,7 +196,7 @@ def _syslog_line(tokens, lower):
         opts = opts[2:]
     if len(opts) in (2, 3) and opts[0] == "severity" and opts[1].lower() in SEVERITIES:
         if len(opts) == 2 or opts[2] == "only":
-            return key, "severity", opts[1].lower() + ("-only" if len(opts) == 3 else "")
+            return key, "severity", _severity(opts[1], len(opts) == 3)
     return key, None, opts in (SYSLOG_FORMAT, ["match", "Any"])
 
 
@@ -353,8 +406,7 @@ def _syslog_state(text, key):
             if identity == key:
                 unreadable(SYSLOG)
             continue
-        seen[identity] = {"enabled": enabled[1], "severity": severity[1].lower() +
-                          ("-only" if severity[2].lower() == "only" else "")}
+        seen[identity] = {"enabled": enabled[1], "severity": _severity(severity[1], severity[2].lower() == "only")}
     return seen.get(key)
 
 

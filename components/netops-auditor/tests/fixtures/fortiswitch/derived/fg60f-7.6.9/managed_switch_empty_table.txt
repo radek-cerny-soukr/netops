@@ -1,0 +1,5 @@
+show full-configuration switch-controller managed-switch S000SSS S00000002
+config switch-controller managed-switch
+end
+
+FortiGate-60F $ 

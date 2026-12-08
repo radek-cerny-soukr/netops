@@ -75,10 +75,11 @@ class SiblingHeaders(TestCase):
                 credential = pair(name_field, value_field, 'Authorization', 'Bearer PAIR-RESET-PRIVATE', True)
                 raw = config(path, [first, missing, credential]) + config(path, [missing])
                 output, hidden, count, summary = render(raw, selected(platform, firmware), 1)
+                # W6: a value without its header name may be a credential and is masked (not unverified).
                 self.assertIn('first public', output)
                 self.assertNotIn('PAIR-', output)
-                self.assertEqual(summary['unsupported_format_count'], 2)
-                self.assertEqual(summary['credential_redactions'], 1)
+                self.assertEqual(summary['unsupported_format_count'], 0)
+                self.assertEqual(summary['credential_redactions'], 3)
                 self.assertEqual((len(hidden), count), (0, 3))
 
     def test_nested_context_boundary_cannot_reuse_a_parent_header_name(self):
@@ -87,9 +88,9 @@ class SiblingHeaders(TestCase):
                     'set ' + value_field + ' "PAIR-NESTED-PRIVATE"\n')
             output, hidden, count, summary = render(config(path, [body]), selected(platform, firmware), 1)
             self.assertNotIn('PAIR-', output)
-            self.assertEqual((summary['credential_redactions'], summary['unsupported_format_count']), (0, 1))
+            self.assertEqual((summary['credential_redactions'], summary['unsupported_format_count']), (1, 0))
 
-    def test_duplicate_malformed_and_unset_names_or_values_are_unverified(self):
+    def test_duplicate_malformed_and_unset_names_or_values_are_masked(self):
         for platform, firmware, path, name_field, value_field in FIRMWARES:
             for body in (
                 'set {v} "PAIR-AMBIGUOUS-PRIVATE"\n',
@@ -104,10 +105,11 @@ class SiblingHeaders(TestCase):
                 with self.subTest(firmware=firmware, body=body):
                     output, hidden, count, summary = render(config(path, [body.format(n=name_field, v=value_field)]),
                                                             selected(platform, firmware), 1)
+                    # W6: the name of the value is not known for certain, so the value may be a credential.
                     self.assertNotIn('PAIR-', output)
-                    self.assertIn('UNVERIFIED:unsupported-format', output)
-                    self.assertEqual(summary['credential_redactions'], 0)
-                    self.assertGreaterEqual(summary['unsupported_format_count'], 1)
+                    self.assertNotIn('UNVERIFIED', output)
+                    self.assertGreaterEqual(summary['credential_redactions'], 1)
+                    self.assertEqual(summary['unsupported_format_count'], 0)
                     self.assertFalse(hidden.data)
 
     def test_empty_known_value_and_secret_priority(self):
@@ -128,7 +130,7 @@ class SiblingHeaders(TestCase):
                 config(path, [pair(name_field, value_field, 'X-Trace-Key', 'PAIR-UNKNOWN-NAME-PRIVATE')]), private_name, 1)
             self.assertNotIn('PAIR-', output)
             self.assertNotIn('X-Trace-Key', output)
-            self.assertEqual((summary['credential_redactions'], summary['unsupported_format_count']), (1, 1))
+            self.assertEqual((summary['credential_redactions'], summary['unsupported_format_count']), (2, 0))
 
     def test_exact_declarations_and_unclassified_context(self):
         for platform, firmware, path, name_field, value_field in FIRMWARES:
@@ -138,9 +140,11 @@ class SiblingHeaders(TestCase):
             unknown = (path[0], 'unverified-headers')
             output, hidden, count, summary = render(
                 config(unknown, [pair(name_field, value_field, 'Authorization', 'PAIR-UNKNOWN-CONTEXT-PRIVATE')]), policy, 1)
+            # W6: an undeclared header table is published; the value of a credential header name is masked.
             self.assertNotIn('PAIR-', output)
-            self.assertEqual(summary['credential_redactions'], 0)
-            self.assertGreater(summary['unverified_count'], 0)
+            self.assertIn('set ' + name_field + ' Authorization', output)
+            self.assertEqual(summary['credential_redactions'], 1)
+            self.assertEqual(summary['unverified_count'], 0)
         for prefix in (('global',), ('vdom',)):
             policy = config_fortios.policy_for(FIRMWARES[0][1])
             self.assertIn((prefix + FG_PATH, 'key', 'value'), policy.sibling_header_fields)
@@ -169,10 +173,10 @@ class SiblingHeaders(TestCase):
             return 0, ''
         with mock.patch.object(engine, 'record'), mock.patch.object(config_fortios, 'policy_for', return_value=policy), mock.patch.object(engine, 'read_from_device', side_effect=wire):
             result = engine.config_read(enrolled(), 'fortios', 'all', True, redaction='full')
-        self.assertFalse(result['configuration_complete'])
-        self.assertIn('formats-not-verified', result['visibility_limitations'])
-        self.assertEqual(result['unsupported_format_count'], 1)
+        self.assertNotIn('formats-not-verified', result['visibility_limitations'])
+        self.assertEqual(result['unsupported_format_count'], 0)
+        self.assertEqual(result['credential_redactions'], 1)
         with mock.patch.object(engine, 'record'), mock.patch.object(config_fortios, 'policy_for', return_value=policy), mock.patch.object(engine, 'read_from_device', side_effect=AssertionError('no SSH')):
             cached = engine.config_read(enrolled(), 'fortios', 'all', True, redaction='full', snapshot_id=result['snapshot_id'])
-        self.assertFalse(cached['configuration_complete'])
+        self.assertEqual(cached['configuration_complete'], result['configuration_complete'])
         self.assertNotIn('PAIR-', json.dumps(cached))

@@ -1,0 +1,4 @@
+diagnose switch-controller switch-info port-stats S000SSSS000000 02
+Unknown action 0
+
+FortiGate-60F $ 

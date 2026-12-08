@@ -1,0 +1,15 @@
+show full-configuration switch-controller 802-1X-settings
+config switch-controller 802-1X-settings
+    set link-down-auth set-unauth
+    set reauth-period 60
+    set max-reauth-attempt 3
+    set tx-period 30
+    set mab-reauth disable
+    set mac-username-delimiter hyphen
+    set mac-password-delimiter hyphen
+    set mac-calling-station-delimiter hyphen
+    set mac-called-station-delimiter hyphen
+    set mac-case lowercase
+end
+
+FortiGate-60F $ 

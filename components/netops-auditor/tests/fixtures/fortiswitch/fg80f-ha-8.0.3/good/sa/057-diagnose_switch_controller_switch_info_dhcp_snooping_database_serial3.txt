@@ -1,0 +1,29 @@
+diagnose switch-controller switch-info dhcp-snooping  database S000SSSS00000003
+Vdom: root
+
+S000SSSS00000003:
+
+snoop-enabled-vlans 		: 
+verifysrcmac-enabled-vlans 	:  
+option82-enabled-vlans 		:  
+option82-trust-enabled-intfs	:
+trusted ports 	 : SS00SSS00000005 SS00SSS00000006 _FlInK1_ICL0_
+untrusted ports	 : port1 port3 port4 port5 port6 port7 port8 port9 port10 port11
+		  port12 port15 port16 port17 port18 port19 port20 port21 port22 port24
+		  port25 port26 port27 port28
+Max Client Database Entries	 : 2000
+	Client Database 	 : 0
+	Client6 Database 	 : 0
+Max Server Database Entries	 : 256
+	Server Database 	 : 0
+	Server6 Database 	 : 0 
+Limit Database 		 : 0 / 256
+
+DHCP Global Configuration: 
+========================== 
+DHCP Broadcast Mode 		 : Trusted 
+DHCP Allowed Server List 	 : Disable 
+Add hostname in Option82 	 : Disable 
+
+
+SSS00SSS00000001(Primary) # 

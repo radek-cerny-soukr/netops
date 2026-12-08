@@ -125,7 +125,13 @@ def collect_fabric_engine(device, target, credential, timeout, budget, clock, au
             # This transitions the current ACLI session only. It never supplies another credential.
             event(phase, started, b"", "")
             cli, _, _ = request(fabric_engine.CLI_INFO, "CLI role")
-            flags, _, _ = request(fabric_engine.BOOT_FLAGS, "security mode")
+            flags, _, why = request(fabric_engine.BOOT_FLAGS, "security mode")
+            verbose_read = None
+            if why == "command-rejected":
+                # ro cannot read the boot flags; the verbose running configuration prints the
+                # flag and is reused below for the defaults.
+                verbose_read = request(VERBOSE, "security mode", required=True)
+                flags = verbose_read[0]
             try:
                 account_command = fabric_engine.account_query(credential.login)
             except ValueError:
@@ -148,13 +154,17 @@ def collect_fabric_engine(device, target, credential, timeout, budget, clock, au
             if reason:
                 return snapshot("", read_event, reason=reason)
             verified = caps.security_mode == "classic"
-            profile = (identity.model, identity.build) == l1_fabric_engine.VM_BUILD
+            profile = (identity.model, identity.build) in l1_fabric_engine.DEFAULT_BUILDS
             defaults = l1_fabric_engine.VM_DEFAULTS if verified and profile else {}
             tree = l1_fabric_engine.parse(text, verified=verified, defaults=defaults)
             if not tree.snapshot.complete:
                 return snapshot("", read_event, reason="truncated")
             if verified:
-                verbose, _, why = request(VERBOSE, "defaults", required=True)
+                if verbose_read is None:
+                    verbose_read = request(VERBOSE, "defaults", required=True)
+                else:
+                    sections["defaults"] = sections["security mode"]
+                verbose, _, why = verbose_read
                 if not why:
                     verbose_tree = l1_fabric_engine.parse(verbose, origin="running-verbose")
                     if verbose_tree.snapshot.complete:

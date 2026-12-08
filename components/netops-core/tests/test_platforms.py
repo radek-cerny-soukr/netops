@@ -57,7 +57,7 @@ def test_case_and_surrounding_whitespace_do_not_matter(value):
 
 @pytest.mark.parametrize(
     "value",
-    ("fortiswitch", "ios", "nxos", "junos", "eos", "extreme", "forti os", "cisco-ios", "linux2"),
+    ("fortiswitch2", "ios", "nxos", "junos", "eos", "extreme", "forti os", "cisco-ios", "linux2"),
 )
 def test_unknown_name_is_refused(value):
     with pytest.raises(PlatformError) as caught:
@@ -83,3 +83,10 @@ def test_refusal_lists_the_aliases():
     message = str(caught.value)
     for alias in ALIASES:
         assert alias in message
+
+
+def test_fortiswitch_is_an_auditor_only_platform():
+    # A FortiLink-managed FortiSwitch is read by the Auditor through its FortiGate controller; it
+    # is a valid inventory platform but no Helper or Admin platform.
+    assert normalize("FortiSwitch") == "fortiswitch"
+    assert "fortiswitch" not in PLATFORMS

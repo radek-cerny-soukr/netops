@@ -238,7 +238,7 @@ def test_xe_save_masks_bare_keys_and_keeps_a_description(tmp_path):
     plan = execute.preview(runtime, TARGET, wanted)
     assert plan["result"] == "ready", plan
     diff = plan["predicted"]["before"]["diff"]
-    assert diff.count("+ [redacted]") == 2
+    assert "+ key <REDACTED>" in diff and "+ server-key <REDACTED>" in diff
     assert "+ description server-key rotation status" in diff
     assert not any("qZ" in row or "mV" in row for row in diff)
     assert device.sent_lines == []
@@ -259,6 +259,8 @@ def test_xe_save_masks_aaa_server_private_key_in_diff_and_context(tmp_path, prot
     assert plan["result"] == "ready", plan
     diff = plan["predicted"]["before"]["diff"]
     assert any(header in row for row in diff)
-    assert all(leader + " [redacted]" in diff for leader in (" ", "-", "+"))
+    assert "  server-private 192.0.2.54 key 7 <REDACTED>" in diff
+    assert "- server-private 192.0.2.55 key <REDACTED>" in diff
+    assert "+ server-private 192.0.2.55 key 0 <REDACTED>" in diff
     assert all("REVIEW675_" not in row for row in diff)
     assert not device.sent_lines

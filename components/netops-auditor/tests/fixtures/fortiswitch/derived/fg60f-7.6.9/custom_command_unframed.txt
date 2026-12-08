@@ -1,0 +1,3 @@
+show full-configuration switch-controller custom-command
+
+FortiGate-60F $ 

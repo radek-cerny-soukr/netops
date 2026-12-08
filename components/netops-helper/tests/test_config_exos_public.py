@@ -22,8 +22,8 @@ import re
 
 import pytest
 
-from netops_core import ssh as core_ssh
-from netops_helper import configuration, config_exos, config_exos_adapter as adapter, engine
+from netops_core import firmware_warnings, ssh as core_ssh
+from netops_helper import configuration, config_exos, config_exos_adapter as adapter, engine, sanitize
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
 from test_proxy import DEVICE_PIN, _paths, _rewrite, _tool_call
@@ -33,9 +33,9 @@ VERSION = (FIXTURES / 'dom_33.7.1.6_20261114' / 'sample_a-version.txt').read_tex
 SWITCH = (FIXTURES / 'x440g2-12p-10g4_33.7.1.6' / 'switch.txt').read_text()
 KNOWN_HOSTS = '192.0.2.10 ssh-ed25519 ' + 'AAAAC3NzaC1lZDI1NTE5AAAAIFakeFixtureHostKeyMaterialForTask81Only'
 CALLER_SECRET = 'selected-secret'      # the vault password of device-a-account in test_proxy
-M = config_exos.MARKER
-SENTINELS = ('SECRET-COMMUNITY-SENTINEL', 'SECRET-PASSWORD-SENTINEL', 'SECRET-BANNER-SENTINEL',
-             'SECRET-PEM-SENTINEL', CALLER_SECRET)
+M = config_exos.MASK
+# Secret values; the banner text (SECRET-BANNER-SENTINEL) is configuration and comes back since redaction version 2.
+SENTINELS = ('SECRET-COMMUNITY-SENTINEL', 'SECRET-PASSWORD-SENTINEL', 'SECRET-PEM-SENTINEL', CALLER_SECRET)
 LIMITS = {'section_bytes': 1048576, 'all_bytes': 4194304, 'physical_line_bytes': 4096,
           'logical_record_bytes': 65536, 'idle_seconds': 17, 'total_seconds': 123}
 
@@ -64,8 +64,10 @@ CONFIG = (
     '-----END RSA PRIVATE KEY-----\n'
     'configure vlan Users add ports 7 untagged\n'
 )
-EXPECTED = (
-    M + '\n' + M + '\n' + M + '\n'
+CONSUMED = (
+    '#\n'
+    '# Module vlan configuration.\n'
+    '#\n'
     'create vlan Users\n'
     'create vlan Servers tag 20\n'
     'configure vlan Users tag 10\n'
@@ -75,13 +77,24 @@ EXPECTED = (
     'enable ipforwarding vlan Users\n'
     'configure ports 1 auto off speed 1000 duplex full\n'
     'disable ports 12\n'
-    '\n' + (M + '\n') * 9 +
+    '\n'
+    'create vlan ' + M + '\n'
+    'configure snmpv3 add community ' + M + ' name ' + M + ' user v1v2c_ro\n'
+    'create account admin reader "' + M + '"\n'    # the quotes stay
+    'configure banner after-login "Welcome\n'
+    'SECRET-BANNER-SENTINEL line\n'
+    'end"\n'
+    '-----BEGIN RSA PRIVATE KEY-----\n'
+    + M + '\n'
+    '-----END RSA PRIVATE KEY-----\n'
     'configure vlan Users add ports 7 untagged\n'
 )
-SUMMARY = {'credential_redactions': 1, 'unverified_count': 11, 'unsupported_format_count': 6,
-           'unverified_fields': ['exos / comment', 'exos / unsupported-statement', 'exos / multiline-record',
-                                 'exos / opaque-block'],
-           'unverified_truncated': False}
+# The client text: the consumer's text after the response chain of Helper, proxy and worker (the chain belongs to
+# another work package; this test does not pin its rules).
+EXPECTED = sanitize.redact_response(CONSUMED, (CALLER_SECRET,))
+# The caller credential, the snmpv3 community index and name, the account password and the private key.
+SUMMARY = {'credential_redactions': 5, 'unverified_count': 0, 'unsupported_format_count': 0,
+           'unverified_fields': [], 'unverified_truncated': False}
 
 
 class Wire:
@@ -188,6 +201,24 @@ def _assert_no_sentinel(*values):
             assert sentinel not in shown
 
 
+# ---------------------------------------------------------------------------- enrolled host key
+
+def test_exos_target_with_the_enrolled_public_key_is_not_scanned(env):
+    # X435-8P-4S with only an RSA host key logged a pair of exsshd.RejctConnKeyExchgFail for every ssh-keyscan
+    # (ed25519 and ecdsa before rsa); an enrolled host_key builds the known-hosts line without contacting the switch
+    import base64
+    from netops_core import hostkey
+
+    blob = base64.b64encode(b"".join(len(field).to_bytes(4, "big") + field for field in (
+        b"ssh-rsa", b"\x01\x00\x01", b"\x00" + bytes(range(1, 129))))).decode("ascii")
+    auth = replace(_auth(env), host_key="ssh-rsa " + blob, host_key_fingerprint=hostkey.fingerprint_of(blob))
+    wire = _wire(env, Wire())
+    assert _read(auth, limit=200)['ok'] is True
+    assert wire.commands == ['show version', 'show switch', 'show configuration']
+    assert {call['host_key_line'] for call in wire.calls} == {'192.0.2.10 ssh-rsa ' + blob}
+    assert env['scans'] == []
+
+
 # ---------------------------------------------------------------------------- positive public read
 
 def test_fresh_public_read_redacts_stores_and_pages_without_more_ssh(env):
@@ -216,10 +247,9 @@ def test_fresh_public_read_redacts_stores_and_pages_without_more_ssh(env):
     assert first['view'] == 'running' and first['section'] == 'all' and first['command'] == 'show configuration'
     assert first['capture_complete'] is True and first['configuration_complete'] is False
     assert first['config_scope'] == 'device-account-visible' and first['identity_scope_verified'] is False
-    assert first['visibility_limitations'] == ['account-rights-not-verified', 'schema-fields-unverified',
-                                               'formats-not-verified']
+    assert first['visibility_limitations'] == ['account-rights-not-verified']
     assert {key: first[key] for key in SUMMARY} == SUMMARY
-    assert first['redacted_count'] == 12
+    assert first['redacted_count'] == 5
     assert first['firmware'] == {'model': 'X440G2-12p-10G4', 'version': '33.7.1.6', 'build': 'patch1-11'}
     assert first['redaction_profile'] == adapter.PROFILE
     assert re.fullmatch(r'extreme_exos-full-1:[0-9a-f]{64}', adapter.PROFILE)
@@ -254,9 +284,12 @@ def test_fresh_public_read_redacts_stores_and_pages_without_more_ssh(env):
     assert len(stored.hidden) == 0
     _assert_no_sentinel(text, first, pages, repr(stored), str(dict(stored.metadata)))
 
-    # The caller credential reached the consumer: its verified sentence became a marker, not <REDACTED>.
+    # The caller credential reached the consumer: only the value is masked, the command stays.
     lines = EXPECTED.split('\n')
-    assert lines[13] == M and '<REDACTED' not in text
+    assert lines[13] == 'create vlan ' + M and 'SECRET-BANNER-SENTINEL line' in text
+    for line in ('create account admin reader "' + M + '"', 'configure banner after-login "Welcome',
+                 'configure vlan Users add ports 7 untagged'):
+        assert line + '\n' in CONSUMED and line in text
 
 
 def test_filter_and_cached_filtered_continuation_without_ssh(env):
@@ -301,11 +334,24 @@ def test_proxy_reserves_three_reads_for_a_capture_and_none_for_a_cached_page(env
     assert again is None and emitted[-1]['error']['data']['category'] == 'rate_limit'
 
 
+def test_proxy_forwards_a_read_without_redaction_as_the_full_default(env):
+    # the MCP schema names "full" as the default, but an EXOS read without the argument was
+    # refused with -32602 "extreme_exos requires redaction full explicitly".
+    _, forwarded, emitted = _proxy(env, {'target': 'device-a', 'platform': 'extreme_exos', 'section': 'all',
+                                         'include_all': True})
+    assert forwarded is not None and not emitted, emitted
+    arguments = json.loads(forwarded)['params']['arguments']
+    auth = TargetAuth.decode('device-a', arguments['auth_context'])
+    _wire(env, Wire())
+    first = engine.config_read(auth, 'extreme_exos', 'all', True, limit=200)
+    assert first['ok'] is True and first['redaction'] == 'full'
+    assert first['redaction_profile'] == adapter.PROFILE
+
+
 # ---------------------------------------------------------------------- refusals before any transport
 
 @pytest.mark.parametrize('arguments, field', [
     ({'redaction': 'minimal'}, 'redaction'),
-    ({'redaction': None}, 'redaction'),
     ({'include_defaults': True}, 'include_defaults'),
     ({'section': 'vlan'}, 'section'),
     ({'section': 'vlan', 'include_all': True}, 'section'),
@@ -316,9 +362,7 @@ def test_proxy_refuses_other_exos_options_before_transport(env, arguments, field
     wire = _wire(env, Wire())
     base = {'target': 'device-a', 'platform': 'extreme_exos', 'section': 'all', 'include_all': True,
             'redaction': 'full'}
-    if arguments.get('redaction', 'x') is None:
-        del base['redaction']
-        arguments = {}
+    # An omitted redaction is the full default: test_proxy_forwards_a_read_without_redaction_as_the_full_default.
     _, forwarded, emitted = _proxy(env, {**base, **arguments})
     assert forwarded is None and emitted[-1]['error']['data']['field'] == field
     assert wire.calls == []
@@ -473,7 +517,7 @@ def test_untested_consistent_firmware_reads_without_a_warning(env, wire, firmwar
         'message': None}
     assert 'firmware_untested' not in [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
     # The redaction is the same consumer and profile as on the tested identity: unknown lines stay hidden.
-    assert first['redaction_profile'] == adapter.PROFILE and first['redacted_count'] == 12
+    assert first['redaction_profile'] == adapter.PROFILE and first['redacted_count'] == 5
     assert {key: first[key] for key in SUMMARY} == SUMMARY
     pages, page = [first], first
     while page['next_offset'] is not None:
@@ -736,3 +780,49 @@ def test_real_image_without_patch_is_a_consistent_identity_not_unverifiable(env)
 ], ids=['nopatch-vs-patch', 'patch-vs-nopatch', 'indented-non-patch', 'bare-release', 'no-by'])
 def test_image_without_patch_stays_strict(env, wire):
     _identity_refusal(env, wire(), 'identity-unverifiable')
+
+
+# ---------------------------------------------------------------------------- Switch Engine (5320, 4220)
+
+SWITCH_ENGINE = FIXTURES / 'switch-engine_33.7.1.6-patch1-32'
+SWITCH_ENGINE_CONFIG = Path(__file__).resolve().parents[2] / 'netops-auditor' / 'tests' / 'fixtures' / 'exos-switch-engine'
+SWITCH_ENGINE_MODELS = {'5320': ('5320-48T-8XE-SwitchEngine', '5320-48T-8XE__show-configuration.conf', 'vpex'),
+                        '4220': ('4220-12P-4X-SwitchEngine', '4220-12P-4X__show-configuration.conf', 'vsm')}
+
+
+@pytest.mark.parametrize('switch', sorted(SWITCH_ENGINE_MODELS))
+def test_switch_engine_config_read_through_the_public_path(env, switch):
+    """A fresh config_read of 5320/4220 (33.7.1.6-patch1-32) through the real proxy, engine and exec transport.
+
+    The three answers are the real anonymised captures of the same switch: show version and show switch
+    (Helper fixtures) and show configuration (the Auditor fixture of the same live read)."""
+    model, configuration_file, last_module = SWITCH_ENGINE_MODELS[switch]
+    config = (SWITCH_ENGINE_CONFIG / configuration_file).read_bytes()
+    auth = _auth(env)
+    wire = _wire(env, Wire(version=(SWITCH_ENGINE / f'{switch}-version.out').read_text(),
+                           switch=(SWITCH_ENGINE / f'{switch}-switch.out').read_text(), config=config))
+    with firmware_warnings.firmware_result() as finish:
+        first = finish(_read(auth, limit=200))
+    assert wire.commands == ['show version', 'show switch', 'show configuration']
+    assert first['ok'] is True and first['capture_complete'] is True
+    assert first['firmware'] == {'model': model, 'version': '33.7.1.6', 'build': 'patch1-32'}
+    support = first['firmware_support']
+    assert (support['status'], support['model'], support['device_version']) == ('untested', model, '33.7.1.6 patch1-32')
+    # The Core warning of the tool result: untested, not unknown, with the model of show switch.
+    codes = [w.get('code') for w in first.get('warnings', ()) if isinstance(w, dict)]
+    assert 'firmware_untested' in codes and 'firmware_version_unknown' not in codes
+    [warning] = [w for w in first['warnings'] if isinstance(w, dict) and w.get('code') == 'firmware_untested']
+    assert (warning['model'], warning['device_version']) == (model, '33.7.1.6-patch1-32')
+    pages, page = [first], first
+    while page['next_offset'] is not None:
+        page = _read(auth, snapshot_id=first['snapshot_id'], offset=page['next_offset'], limit=200)
+        pages.append(page)
+    assert len(wire.calls) == 3
+    text = ''.join(item['untrusted_device_output'] for item in pages)
+    assert text.count('\n') == config.decode().count('\n')
+    # The closing module header (# Module vpex/vsm configuration.) is a comment; since redaction version 2 every
+    # line, comments included, is returned as the switch printed it, and the capture is still complete.
+    assert config.decode().splitlines()[-2] == f'# Module {last_module} configuration.'
+    assert text.splitlines()[-3:] == config.decode().splitlines()[-3:]
+    # The anonymised fixture carries its own placeholders: public user keys are public and come back as they are.
+    assert text.count('<redacted-public-key>') == config.decode().count('<redacted-public-key>')

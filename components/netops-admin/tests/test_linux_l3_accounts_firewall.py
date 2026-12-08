@@ -17,7 +17,7 @@ import pytest
 from fake_linux import FIXTURES, Killed
 from netops_admin import access, exec_linux, execute, linux_account_host, linux_accounts, linux_admin, linux_firewall
 from netops_admin.errors import Rejected
-from test_linux_admin import DEVICE, NETPLAN, approved, clean, device_writes, fake, request, runtime
+from test_linux_admin import DEVICE, NETPLAN, approved, clean, device_writes, enrolled, fake, request, runtime
 
 USER, KEY, FIREWALL = linux_accounts.USER, linux_accounts.KEY, linux_firewall.TABLE
 LOGIN = "testuser"

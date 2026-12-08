@@ -9,6 +9,9 @@ README platform summary and the host and client qualification by release.
 
   support_matrix.py --check              report every difference; exit 0 (report mode, before freeze)
   support_matrix.py --check --enforce    the same; exit 1 on any finding (from the freeze on)
+  support_matrix.py --check-live-roles --release 1.0.N
+                                         exit 1 unless every shown role has live evidence recorded with that
+                                         release on every listed build (except LIVE_ROLE_EXCEPTIONS)
   support_matrix.py --generate PART      print a generated part: matrix, summary, roles, hosts,
                                          verified-intro or all
   support_matrix.py --generate docs --output DIR
@@ -24,11 +27,18 @@ awaiting live verification against the profile registry, the host and client tab
 roles (Helper, Auditor, Admin) of every platform against the evidence of each listed build and the
 Auditor and Admin platform registries of the code.
 
-The role cells are generated from the evidence: a ✓ without a note means live evidence of the role on
-every listed build; otherwise the note names, per build, live, replay or missing evidence. The tested
+The role cells are generated from the evidence: ✓ means live evidence of the role on every current build
+(a record of kind live whose build map names exactly that platform and build; a null build, replay and unit
+records never give ✓), – means that NetOps has no such role, and otherwise the cell reads not verified live
+with a note naming the builds without live evidence. The tested
 firmware of a row is structured (label, shown version, platform builds), so a shown version must be
 part of the recorded build, and every catalogued platform is either in exactly one row or listed in
-`devices.unlisted` with its reason.
+`devices.unlisted` with its reason. Firmware items marked `historical` must consist of exact live role
+exception pairs. Their evidence remains in the per-build table and the summary links to it.
+A listed build needs live or replay evidence unless its item names the
+release of the live role matrix that will record it (`awaiting_live`: "1.0.N"); --check-live-roles requires it.
+A row may mark a shown role as awaiting the live matrix of a release (`awaiting_live`: {role: "1.0.N"}); its note
+says so, and the live role release check still requires that live evidence.
 Only the standard library is used; the Helper registry is read by a child interpreter.
 """
 from __future__ import annotations
@@ -56,16 +66,32 @@ ROLE_EVIDENCE_HEADING = "Role evidence by build"
 ROLE_INSERT_BEFORE = "Helper qualification"
 # The evidence a role has on one listed build, strongest first; None means that nothing is recorded.
 ROLE_STATUS = ("live", "live-unrecorded", "replay", None)
-ROLE_PHRASES = {"live": "live on", "live-unrecorded": "live without a recorded build on", "replay": "replay on",
+# The note of a role cell names the current builds without live evidence of the role, grouped by what is recorded.
+ROLE_PHRASES = {"live-unrecorded": "live without a recorded build on", "replay": "replay only on",
                 None: "no recorded evidence on"}
 ROLE_STATUS_NAMES = {"live": "live", "live-unrecorded": "live, build not recorded", "replay": "replay", None: "none"}
-ROLE_LEGEND = ("✓ means that NetOps provides the role for the platform. Without a note, live evidence of the role is "
-               "recorded on every build in the Tested firmware column. Otherwise the note names its scope and the "
-               "evidence on each listed build: *live on* means that the role ran against the device; *live without a "
-               "recorded build on* means that the role ran against that model, but the build was not recorded; *replay "
-               "on* means that automated tests replay configurations or outputs captured live from that build; "
-               "*no recorded evidence on* means that the support evidence overview contains no qualifying record for "
-               "the role on that build. – means that NetOps has no such role for the platform.")
+ROLE_NOT_LIVE = "not verified live"
+# The note of a role that a row marks with `awaiting_live` (role -> release whose live matrix will verify it).
+ROLE_AWAITING = "awaiting the live matrix of NetOps %s"
+ROLE_LEGEND = ("The Tested firmware column lists current builds. ✓ means that the role was tested live on every "
+               "current build. Its note, if any, gives the scope of the live tests. *not verified live* means that "
+               "NetOps provides the role, but at least one current build has no live evidence of it. The note names "
+               "these builds and shows the available evidence as *live without a recorded build on* (the role ran "
+               "against that model and the build was not recorded), *replay only on* (automated "
+               "tests replay outputs captured from that build) or *no recorded evidence on*. – means that NetOps has no "
+               "such role for the platform.")
+SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+# What an alternative notation of an excepted build adds to it: a numeric build id (4.36.1F-48405728.4361F),
+# never a patch name (33.7.1.6-patch1-11 is another build than 33.7.1.6).
+ALTERNATIVE_SUFFIX = re.compile(r"[-.+][0-9][0-9A-Za-z.]*")
+# Exact platform/build pairs that the live role release check (--check-live-roles) does not require for a new
+# release: these builds are not installed live again, their existing evidence stays (maintainer decision §80,
+# NetOps 1.0.18; §81 for the FortiOS and FortiSwitchOS builds replaced in the lab by 7.6.9, 8.0.3 and 8.0.2).
+LIVE_ROLE_EXCEPTIONS = (("x440-g2", "33.7.1.6"), ("proxmox-ve", "13.7"), ("fortigate-60f", "7.6.8 build3744"),
+                        ("fortigate-80f", "8.0.2 build0251"), ("fortiswitch-224e-poe", "8.0.1 build0069"))
+# Tool names of the Auditor server (TOOL_NAMES and its delegated collection tool): their evidence counts for Auditor.
+AUDITOR_TOOLS = frozenset(("audit_collect", "audit_status", "list_rules", "rule_detail", "list_findings",
+                           "finding_detail", "compare", "schema_report", "findings_summary"))
 # Role -> (source file, assigned dictionary): the platform keys a role registers in the product.
 ROLE_REGISTRIES = {
     "Auditor": ("components/netops-auditor/src/netops_auditor/platforms.py", "PLATFORMS"),
@@ -233,36 +259,64 @@ def render_readme_summary(data, current):
              else f"**Host qualification for NetOps {current}.** See the evidence below.", "",
              '<a name="tested-mcp-clients"></a>', "",
              f"**Tested MCP clients.** {qualified_clients}." if qualified_clients else "**MCP clients.** See the evidence below.", "",
-             render_role_table(data), "",
-             "[Roles and evidence by build](docs/verified-support.md#roles-by-platform) · "
+             render_role_table(data), ""]
+    if historical := render_historical_firmware(data, "docs/verified-support.md"):
+        lines += [historical, ""]
+    lines += ["[Roles and evidence by build](docs/verified-support.md#roles-by-platform) · "
              "[Details per function, dated evidence and limits](docs/verified-support.md)."]
     return "\n".join(lines)
 
 
-def render_role_table(data):
-    """The role table and its legend: the same bytes in the README summary and in the support guide."""
+def role_cells(data):
+    """[(row, [cell per role])] and the notes of the role table, numbered in table order."""
     found = role_evidence(data)
+    rows, notes = [], []
+    for row in data["devices"]["rows"]:
+        cells = []
+        for role in ROLES:
+            cell, note = role_cell(row, role, found)
+            if note:
+                notes.append(f"{row['platform']} {role}: {note}.")
+                cell += str(len(notes)).translate(SUPERSCRIPT)
+            cells.append(cell)
+        rows.append((row, cells))
+    return rows, notes
+
+
+def render_role_table(data):
+    """The role table, its notes and its legend: the same bytes in the README summary and in the support guide."""
+    rows, notes = role_cells(data)
     lines = ["| Platform | " + " | ".join(ROLES) + " | Tested firmware |",
              "|---" * (len(ROLES) + 2) + "|"]
-    for row in data["devices"]["rows"]:
-        lines.append("| " + " | ".join([row["platform"]] + [role_cell(row, role, found) for role in ROLES]
-                                       + [firmware_text(row)]) + " |")
-    return "\n".join(lines) + "\n\n" + ROLE_LEGEND
+    for row, cells in rows:
+        lines.append("| " + " | ".join([row["platform"]] + cells + [firmware_text(row)]) + " |")
+    marked = [str(number).translate(SUPERSCRIPT) + " " + note for number, note in enumerate(notes, 1)]
+    return "\n\n".join(["\n".join(lines)] + marked + [ROLE_LEGEND])
+
+
+def render_historical_firmware(data, link):
+    """List the historical builds below the summary with a link to their per-build evidence."""
+    names = list(dict.fromkeys(firmware_name(item) for row in data["devices"]["rows"]
+                               for item in row.get("firmware") or () if is_historical_firmware(item)))
+    if not names:
+        return ""
+    shown = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"Historical evidence on {shown} is listed in [Role evidence by build]({link}#role-evidence-by-build)."
 
 
 def render_role_section(data):
     """The role section of the support guide: the README role table and the evidence of each role per listed build."""
     found = role_evidence(data)
+    historical = render_historical_firmware(data, "")
     lines = [f"## {ROLE_HEADING}", "",
-             "This table is generated from the same evidence overview as the "
-             "[README platform summary](../README.md#supported-platforms) and is identical to it.", "",
-             render_role_table(data), "",
+             "This summary also appears in the [README platform summary](../README.md#supported-platforms).", "",
+             render_role_table(data), ""] + ([historical, ""] if historical else []) + [
              f"### {ROLE_EVIDENCE_HEADING}", "",
-             "One line per role and listed build, generated from the evidence overview: the strongest recorded "
-             "evidence, the number of evidence records, their dates and the NetOps releases they were recorded with. "
+             "Each row gives the strongest recorded evidence for a role and build, the number of evidence records, "
+             "their dates, the NetOps releases they were recorded with and the build's current or historical status. "
              "The sections below give the scope and limits of each result.", "",
-             "| Platform | Role | Build | Evidence | Records | Dates | Releases |",
-             "|---|---|---|---|---|---|---|"]
+             "| Platform | Role | Build | Evidence | Records | Dates | Releases | Build status |",
+             "|---|---|---|---|---|---|---|---|"]
     for row in data["devices"]["rows"]:
         for role in ROLES:
             if role not in row.get("roles", ()):
@@ -272,8 +326,9 @@ def render_role_section(data):
                 dates = sorted(date for record in records for date in str(record.get("date", "")).split("/") if date)
                 releases = sorted({str(record.get("release")) for record in records}, key=_release_sort_key)
                 span = "–" if not dates else dates[0] if dates[0] == dates[-1] else f"{dates[0]} to {dates[-1]}"
+                build_status = "historical" if is_historical_firmware(item) else "current"
                 lines.append("| " + " | ".join([row["platform"], role, firmware_name(item), ROLE_STATUS_NAMES[status],
-                                               str(len(records)), span, ", ".join(releases) or "–"]) + " |")
+                                               str(len(records)), span, ", ".join(releases) or "–", build_status]) + " |")
     return "\n".join(lines)
 
 
@@ -282,18 +337,41 @@ def _release_sort_key(release):
 
 
 def evidence_role(evidence):
-    """Admin for Admin profiles and tools, Auditor for Auditor collection records, Helper for other tools."""
+    """The role whose evidence a record is, from its function.
+
+    Admin: an Admin profile or an admin_* tool.
+    Auditor: an Auditor server tool.
+    Helper: any other tool, table or catalogue query. Anything else (such as CLI records) counts for no role.
+    A known tool decides; the record id (`<x>.admin.<y>`, `<x>.auditor.<y>`) decides only for a record with
+    no tool (an action or collection recorded by its profile), see id_role_conflict()."""
     function = evidence.get("function") or {}
     tool = str(function.get("tool") or "")
-    if "admin_profile" in function or tool.startswith("admin_"):
+    record = str(evidence.get("id", ""))
+    if "admin_profile" in function or tool.startswith("admin_") or (not tool and ".admin." in record):
         return "Admin"
-    if ".auditor." in str(evidence.get("id", "")):
+    if tool in AUDITOR_TOOLS or (not tool and ".auditor." in record):
         return "Auditor"
-    return "Helper" if tool else None
+    return "Helper" if tool or function.get("table") or function.get("queries") else None
+
+
+def id_role_conflict(evidence):
+    """The role that the id of a record names when a tool of the record decides another role, else None."""
+    tool = str((evidence.get("function") or {}).get("tool") or "")
+    record = str(evidence.get("id", ""))
+    named = "Admin" if ".admin." in record else "Auditor" if ".auditor." in record else None
+    return named if tool and named and named != evidence_role(evidence) else None
+
+
+def record_kinds(record):
+    kinds = record.get("kind")
+    return kinds if isinstance(kinds, list) else ()
 
 
 def role_evidence(data):
-    """(role, platform) -> {build or None: [evidence rows]} for the evidence that the role table counts."""
+    """(role, platform) -> {build or None: [evidence rows]} for the evidence that the role table counts.
+
+    A record counts only for the exact platform/build pairs of its `build` map; a null build is kept apart (None)
+    and never stands for a listed build."""
     found = {}
     for evidence in data["evidence"]:
         role = evidence_role(evidence)
@@ -301,26 +379,35 @@ def role_evidence(data):
             continue
         for platform, builds in evidence["build"].items():
             for build in builds if isinstance(builds, list) else ():
-                found.setdefault((role, platform), {}).setdefault(build, []).append(evidence)
+                if build is None or isinstance(build, str):
+                    found.setdefault((role, platform), {}).setdefault(build, []).append(evidence)
     return found
 
 
 def item_evidence(item, role, found):
-    """The weakest, over the platforms of a listed build, of the strongest evidence of the role, and its records."""
+    """The weakest, over the platforms of a listed build, of the strongest evidence of the role, and its records.
+
+    Live needs a record whose kind includes live and whose build map names this platform with one of the build
+    strings of the listed item (alternative notations of the same build); unit records never count. A live record
+    without a build gives live-unrecorded, except to an item awaiting its live matrix (awaiting_live)."""
     statuses, records = [], []
     listed = item.get("builds") if isinstance(item, dict) else None
     for platform, builds in (listed if isinstance(listed, dict) else {}).items():
         recorded = found.get((role, platform), {})
         best, best_records = None, []
         for build in builds if isinstance(builds, list) else ():
+            if build is None:
+                continue
             for record in recorded.get(build, ()):
-                kinds = record.get("kind") or ()
+                kinds = record_kinds(record)
                 status = "live" if "live" in kinds else "replay" if "replay" in kinds else None
                 if status and ROLE_STATUS.index(status) < ROLE_STATUS.index(best):
                     best = status
                 if status:
                     best_records.append(record)
-        unrecorded = [record for record in recorded.get(None, ()) if "live" in (record.get("kind") or ())]
+        # a build awaiting its live matrix was installed after every record without a build: none stands for it
+        unrecorded = [record for record in recorded.get(None, ()) if "live" in record_kinds(record)
+                      and not item.get("awaiting_live")]
         if unrecorded and best != "live":
             best = "live-unrecorded"
             best_records += unrecorded
@@ -331,31 +418,74 @@ def item_evidence(item, role, found):
     return max(statuses, key=ROLE_STATUS.index), records
 
 
+def live_role_gaps(data, release):
+    """(row, role, platform, build) of every listed build and shown role without live evidence from `release`.
+
+    Each platform of a listed build is required on its own (evidence of X440-G2 does not stand for X435); the exact
+    platform/build pairs of LIVE_ROLE_EXCEPTIONS are not required. An exception covers its exact build string
+    only: the other strings of the item are still required (check_device_roles keeps them alternative notations)."""
+    found = role_evidence(data)
+    exceptions = set(LIVE_ROLE_EXCEPTIONS)
+    gaps = []
+    for row in data["devices"]["rows"]:
+        for role in ROLES:
+            if role not in row.get("roles", ()):
+                continue
+            for item in row.get("firmware") or ():
+                listed = item.get("builds") if isinstance(item, dict) else None
+                for platform, builds in (listed if isinstance(listed, dict) else {}).items():
+                    builds = [build for build in builds if isinstance(build, str)] if isinstance(builds, list) else []
+                    builds = [build for build in builds if (platform, build) not in exceptions]
+                    if not builds:
+                        continue
+                    recorded = found.get((role, platform), {})
+                    if not any("live" in record_kinds(record) and str(record.get("release")) == release
+                               for build in builds for record in recorded.get(build, ())):
+                        gaps.append((row["platform"], role, platform, builds[0]))
+    return gaps
+
+
 def firmware_name(item):
     if not isinstance(item, dict):
         return str(item)
     return f"{item.get('label', '')} {item.get('version', '')}".strip()
 
 
+def is_historical_firmware(item):
+    """Only a marked item made up of exact release exceptions can leave the summary."""
+    if not isinstance(item, dict) or item.get("historical") is not True:
+        return False
+    pairs = build_pairs(item.get("builds"))
+    return bool(pairs) and pairs.issubset(LIVE_ROLE_EXCEPTIONS)
+
+
+def current_firmware(row):
+    return [item for item in row.get("firmware") or () if not is_historical_firmware(item)]
+
+
 def firmware_text(row):
-    names = [firmware_name(item) for item in row.get("firmware") or ()]
+    names = [firmware_name(item) for item in current_firmware(row)]
     if row.get("firmware_note"):
         names.append(row["firmware_note"])
     return ", ".join(names)
 
 
 def role_cell(row, role, found):
-    """– for a role that NetOps does not provide; ✓ with the scope note and the evidence of each listed build."""
+    """(cell, note): – for a role that NetOps does not provide, ✓ for live evidence on every current build, otherwise
+    not verified live; the note gives the scope of the role and the current builds without live evidence."""
     if role not in row.get("roles", ()):
-        return "–"
-    statuses = [(item, item_evidence(item, role, found)[0]) for item in row.get("firmware") or ()]
+        return "–", ""
+    statuses = [(item, item_evidence(item, role, found)[0]) for item in current_firmware(row)]
     parts = [note] if (note := (row.get("role_notes") or {}).get(role)) else []
-    if any(status != "live" for _, status in statuses):
-        for status in ROLE_STATUS:
-            names = [firmware_name(item) for item, found_status in statuses if found_status == status]
-            if names:
-                parts.append(ROLE_PHRASES[status] + " " + ", ".join(names))
-    return "✓" + (f" ({'; '.join(parts)})" if parts else "")
+    for status in ROLE_STATUS[1:]:
+        names = [firmware_name(item) for item, found_status in statuses if found_status == status]
+        if names:
+            parts.append(ROLE_PHRASES[status] + " " + ", ".join(names))
+    live = bool(statuses) and all(status == "live" for _, status in statuses)
+    awaiting = row.get("awaiting_live")
+    if isinstance(awaiting, dict) and (awaited := awaiting.get(role)) and not live:
+        parts.append(ROLE_AWAITING % awaited)
+    return ("✓" if live else ROLE_NOT_LIVE), "; ".join(parts)
 
 
 def _status(row, product, qualified):
@@ -854,6 +984,14 @@ def check_firmware(row, data, evidenced_builds, findings):
                 or not item["version"] or not build_pairs(builds) or None in {b for _, b in build_pairs(builds)}):
             findings.add("devices", f"{name}: tested firmware {label} needs a label, a shown version and platform builds")
             continue
+        if "historical" in item and not is_historical_firmware(item):
+            findings.add("devices", f"{name}: tested firmware {label} can only be marked historical with exact "
+                         "live role release exceptions")
+        # awaiting_live "1.0.N": a build listed for the live role matrix of that release before its evidence exists;
+        # --check-live-roles still requires its live evidence.
+        awaiting = item.get("awaiting_live")
+        if awaiting is not None and not (isinstance(awaiting, str) and RELEASE.match(awaiting)):
+            findings.add("devices", f"{name}: tested firmware {label} has awaiting_live {awaiting!r}, not a release 1.0.N")
         for platform, versions in builds.items():
             if platform not in platforms:
                 findings.add("devices", f"{name}: tested firmware {label} names {platform}, which the row does not list")
@@ -863,7 +1001,7 @@ def check_firmware(row, data, evidenced_builds, findings):
                 if build not in data["platforms"].get(platform, {}).get("builds", ()):
                     findings.add("devices", f"{name}: tested firmware {label} names build {build} of {platform}, "
                                  "which the platform catalogue does not record")
-                elif (platform, build) not in evidenced_builds:
+                elif (platform, build) not in evidenced_builds and awaiting is None:
                     findings.add("devices", f"{name}: tested firmware {label} has no live or replay evidence "
                                  f"for {platform} build {build}")
                 if item["version"] not in build:
@@ -880,7 +1018,7 @@ def check_device_roles(root, data, findings):
     shown role needs registered platform keys and live or replay evidence on a listed build; the Auditor and Admin
     evidence of a row must exercise a platform key that the row maps; every catalogued platform is in exactly one
     row or named in `devices.unlisted` with its reason. The notes of the role cells are generated from the same
-    evidence, so a ✓ without a note always rests on live evidence on every listed build. Each listed
+    evidence, so a ✓ always rests on live evidence on every current build. Each listed
     platform and build pair needs at least one live or replay record, regardless of role."""
     tools = tool_names_by_role(root)
     try:
@@ -942,6 +1080,14 @@ def check_device_roles(root, data, findings):
         notes = row.get("role_notes") or {}
         for role in sorted(set(notes) - declared):
             findings.add("devices", f"{row['platform']}: scope note for {role}, which the row does not show")
+        awaiting = row.get("awaiting_live", {})
+        if not isinstance(awaiting, dict):
+            findings.add("devices", f"{row['platform']}: awaiting_live must map shown roles to a release 1.0.N")
+            awaiting = {}
+        for role, release in sorted(awaiting.items()):
+            if role not in declared or not RELEASE.match(str(release)):
+                findings.add("devices", f"{row['platform']}: awaiting_live {role} {release!r} needs a shown role "
+                             "and a release 1.0.N")
         if registered is None:
             continue
         mapping = row.get("registry") or {}
@@ -976,6 +1122,28 @@ def check_device_roles(root, data, findings):
             mapped = {key for row in rows for key in (row.get("registry") or {}).get(role, ())}
             for key in sorted(keys - mapped):
                 findings.add("devices", f"the code registers {role} platform {key}, but no overview row names it")
+    listed_pairs = {pair for row in rows for item in row.get("firmware") or () if isinstance(item, dict)
+                    for pair in build_pairs(item.get("builds"))}
+    for platform, build in LIVE_ROLE_EXCEPTIONS:
+        if (platform, build) not in listed_pairs:
+            findings.add("devices", f"live role exception {platform} {build} is not a listed tested firmware build")
+    for row in rows:
+        for item in row.get("firmware") or ():
+            listed = item.get("builds") if isinstance(item, dict) else None
+            for platform, builds in (listed if isinstance(listed, dict) else {}).items():
+                for build in builds if isinstance(builds, list) else ():
+                    if (platform, build) in LIVE_ROLE_EXCEPTIONS:
+                        for other in builds:
+                            if other != build and not (isinstance(other, str) and other.startswith(build)
+                                                       and ALTERNATIVE_SUFFIX.fullmatch(other[len(build):])):
+                                findings.add("devices", f"{row['platform']}: {firmware_name(item)} lists {platform} "
+                                             f"{other!r} beside the excepted build {build}, which is not an "
+                                             f"alternative notation of it")
+    for evidence in data["evidence"]:
+        named = id_role_conflict(evidence)
+        if named:
+            findings.add("evidence", f"{evidence.get('id')}: the id names {named}, but the tool "
+                         f"{evidence['function']['tool']} makes the record {evidence_role(evidence)} evidence")
 
 
 def _first_difference(left, right):
@@ -1103,10 +1271,30 @@ def main(argv=None):
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--check", action="store_true", help="compare the documents and the code with the overview")
     action.add_argument("--generate", choices=("matrix", "summary", "roles", "hosts", "verified-intro", "all", "docs"))
+    action.add_argument("--check-live-roles", action="store_true",
+                        help="exit 1 unless every shown role has live evidence from --release on every listed build "
+                             "(except the exact builds of LIVE_ROLE_EXCEPTIONS)")
+    parser.add_argument("--release", help="with --check-live-roles: the NetOps release (1.0.N) of the live evidence")
     parser.add_argument("--enforce", action="store_true", help="with --check: exit 1 on any finding (from the freeze on)")
     parser.add_argument("--output", help="file (or directory for --generate docs) instead of standard output")
     args = parser.parse_args(argv)
+    if args.check_live_roles and not RELEASE.match(args.release or ""):
+        parser.error("--check-live-roles needs --release 1.0.N")
     try:
+        if args.check_live_roles:
+            data = load_evidence(args.evidence)
+            gaps = live_role_gaps(data, args.release)
+            awaited = {(row["platform"], role) for row in data["devices"]["rows"]
+                       if isinstance(row.get("awaiting_live"), dict)
+                       for role, release in row["awaiting_live"].items() if release == args.release}
+            for row, role, platform, build in gaps:
+                mark = " (awaiting the live matrix)" if (row, role) in awaited else ""
+                print(f"MISSING live {args.release}: {row} / {role} / {platform} {build}{mark}")
+            for platform, build in LIVE_ROLE_EXCEPTIONS:
+                print(f"EXCEPTION {platform} {build}: existing evidence kept, not required")
+            print(f"support_matrix: live roles {args.release}: {'FAIL' if gaps else 'PASS'}, {len(gaps)} missing "
+                  "platform/role/build triple(s)")
+            return 1 if gaps else 0
         if args.check:
             data, findings = run_check(args.root, args.evidence)
             for category, message in findings:

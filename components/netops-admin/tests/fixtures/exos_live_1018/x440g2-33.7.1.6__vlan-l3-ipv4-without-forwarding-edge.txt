@@ -1,0 +1,15 @@
+# X440G2-12p-10G4, ExtremeXOS 33.7.1.6-patch1-11 with the OSPF Edge license (live tests X440-B and X440-C, 2026-12-06).
+# The lines of a VLAN that got only an IPv4 address, without enable ipforwarding vlan, in the difference of show
+# configuration against the start of the test: the switch wrote the ospf priority line by itself also without IP
+# forwarding (the same in both tests). Anonymised: the test VLAN is named netops-tl3 as in the other fixtures (the live
+# tests used documentation addresses only); nothing else of the switch is kept. delete vlan removed the line.
+#
+# Module vlan configuration.
+#
+create vlan "netops-tl3"
+configure vlan netops-tl3 tag 3984
+configure vlan netops-tl3 ipaddress 198.51.100.65 255.255.255.252
+#
+# Module ospf configuration.
+#
+configure ospf vlan netops-tl3 priority 0

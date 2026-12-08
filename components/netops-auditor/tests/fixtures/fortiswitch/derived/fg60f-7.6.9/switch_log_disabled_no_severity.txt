@@ -1,0 +1,6 @@
+show full-configuration switch-controller switch-log
+config switch-controller switch-log
+    set status disable
+end
+
+FortiGate-60F # 

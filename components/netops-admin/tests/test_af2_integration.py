@@ -20,7 +20,7 @@ from test_af2_r4 import ADDRESS, SERVER_TEXT
 
 SNMP = b'config system snmp community\n    edit 1\n        set name "fixture-secret-1"\n    next\nend\n'
 GLOBAL = b'config system global\n    set hostname "fixture"\nend\n'
-VDOM = b'config firewall address\n    edit "fixture-vdom"\n        set description "token fixture-secret-2"\n    next\nend\n'
+VDOM = b'config firewall address\n    edit "fixture-vdom"\n        set description "token=fixture-secret-2"\n    next\nend\n'
 
 
 @pytest.fixture
@@ -152,6 +152,31 @@ def test_prompted_configuration_survives_schema_composition_and_binds_the_plan(r
 
 
 
+def test_schema_preview_and_readbacks_agree_when_a_vault_value_is_in_the_text(readers):
+    base, scoped, set_answers = readers
+    base.fortios_redaction_values = ("fixture-vault-value-77",)
+    vdom = VDOM.replace(b"token=fixture-secret-2", b"uplink fixture-vault-value-77")
+    set_answers(SNMP + GLOBAL, vdom)
+    assert scoped.fortios_redaction_values == base.fortios_redaction_values
+    request = SimpleNamespace(
+        operations=[{"path": "system global", "owners": [], "op": "update", "scope": None,
+                     "changes": {"hostname": "new-host"}}],
+        request_id="fixture", fingerprint=lambda: "f" * 64, reason="fixture", user_request="fixture",
+    )
+    preview = scoped.snapshot()
+    assert "fixture-vault-value-77" not in preview and "uplink <redacted-secret>" in preview
+    plan = schema_runtime.build(scoped.device, request, preview)
+    assert plan["secret_digest"] == preview.secret_digest is not None
+    # the readbacks: the audit gate input of the schema session and the before check of the engine
+    raw = exec_fortios.audit_source(scoped, preview)
+    assert "fixture-vault-value-77" in raw
+    again = scoped.snapshot()
+    assert again == preview and again.secret_digest == preview.secret_digest
+    assert engine.verify(plan, again.encode(), "before")["secrets"] == "unchanged"
+    # the same read without the known value would differ: the values are passed, not silently left out
+    assert fortios_redact.public_text(raw, KEY, preview.firmware) != preview
+
+
 @pytest.mark.parametrize("readers", ["community"], indirect=True)
 def test_schema_accepts_the_verified_hostname_with_a_secret_word(readers):
     _, scoped, set_answers = readers
@@ -244,7 +269,7 @@ def test_vap_exception_does_not_cover_subtables():
 @pytest.mark.parametrize("wrap", [False, True])
 def test_guard_exception_does_not_cover_a_slash_in_a_peer_name(wrap):
     template = ('config system automation-action\n    edit "%s"\n'
-                '        config headers\n            set value "%s"\n        end\n    next\nend\n')
+                '        set headers "Cookie: %s"\n    next\nend\n')
     guard = "netops-sg-0123456789ab-a"
     digest = []
     for own, peer in (("first", "first"), ("second", "first"), ("first", "second")):
@@ -292,7 +317,7 @@ def test_create_collision_prefers_secret_target_refusal(key):
     assert caught.value.reason_codes == ["unspecified_refusal"]
 
 
-def test_own_query_preserves_only_the_fixed_unknown_action_message():
+def test_own_query_preserves_unknown_action_messages():
     command = 'show system admin "fixture"'
     access = _device_access({command: "Unknown action 0\nUnknown action 0 fixture-value\n"})
-    assert access.own_query(command) == "Unknown action 0\n<redacted-device-message>\n"
+    assert access.own_query(command) == "Unknown action 0\nUnknown action 0 fixture-value\n"

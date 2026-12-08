@@ -28,6 +28,8 @@ class DeviceRefused(Exception):
 class FakeFortiOS:
     firmware = ("8.0.0", "0167")
     system_status_banner = None
+    # like DeviceAccess: the known vault values every keyed read and readback masks (a simulated device holds none)
+    fortios_redaction_values = ()
 
     def __init__(self, hostname="fw-lab"):
         self.hostname = hostname

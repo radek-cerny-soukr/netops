@@ -1,0 +1,53 @@
+# 4220-12P-4X, Switch Engine 33.7.1.6-patch1-32 (live retest 4220, 2026-12-06, read-only session ai-login,
+# evidence manual-start.txt): show vlan and show vlan Mgmt verbatim as logged (the log strips the leading blanks of
+# a line; the pager prompts are removed). Anonymised: the lab address of Mgmt is 192.0.2.29, the column width kept.
+# Sections start with a line '# SW # <command>'.
+# SW # show vlan
+Untagged ports auto-move: Inform
+-----------------------------------------------------------------------------------------------
+Name            VID  Protocol Addr       Flags                         Proto  Ports  Virtual
+Active router
+/Total
+-----------------------------------------------------------------------------------------------
+Default         1    --------------------------------T--------------   ANY    1 /16  VR-Default
+Mgmt            4095 192.0.2.29     /24  ---------------------------   ANY    1 /1   VR-Mgmt
+-----------------------------------------------------------------------------------------------
+Flags : (B) BFD Enabled, (c) 802.1ad customer VLAN, (C) EAPS Control VLAN,
+(d) Dynamically created VLAN, (D) VLAN Admin Disabled,
+(E) ESRP Enabled, (f) IP Forwarding Enabled,
+(F) Learning Disabled, (i) ISIS Enabled,
+(I) Inter-Switch Connection VLAN for MLAG, (k) PTP Configured,
+(l) MPLS Enabled, (L) Loopback Enabled, (m) IPmc Forwarding Enabled,
+(M) Translation Member VLAN or Subscriber VLAN, (n) IP Multinetting Enabled,
+(N) Network Login VLAN, (o) OSPF Enabled, (O) Virtual Network Overlay,
+(p) PIM Enabled, (P) EAPS protected VLAN, (r) RIP Enabled,
+(R) Sub-VLAN IP Range Configured, (s) Sub-VLAN, (S) Super-VLAN,
+(t) Translation VLAN or Network VLAN, (T) Member of STP Domain,
+(v) VRRP Enabled, (V) VPLS Enabled, (w) Layer 2 Forwarding Disabled,
+(W) VPWS Enabled, (Y) Policy Enabled
+
+Total number of VLAN(s) : 2
+# SW # show vlan Mgmt
+VLAN Interface with name Mgmt created by user
+Admin State:	 Enabled     Tagging:	802.1Q Tag 4095
+Description:	 Management VLAN
+Virtual router:	 VR-Mgmt
+IP Anycast:		 Disabled
+IPv4 Forwarding:	 Disabled
+IPv4 MC Forwarding:  Disabled
+Primary IP:		 192.0.2.29/24
+IPv6 Forwarding:	 Disabled
+IPv6 MC Forwarding:  Disabled
+IPv6:                None
+STPD:      		 None
+Layer 2 Forwarding:  Enabled
+Protocol:            Match all unfiltered protocols
+Loopback:            Disabled
+NetLogin:            Disabled
+QosProfile:     	 None configured
+Flood Rate Limit QosProfile:       None configured
+Suppress ARP:        Disabled
+Suppress ND:         Disabled
+Proxy ARP:           Entry required
+Ports:   1. 	  (Number of active ports=1)
+Untag: Mgmt-port on Mgmt is active

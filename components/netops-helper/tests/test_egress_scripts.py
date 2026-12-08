@@ -362,13 +362,21 @@ class GeneratorTests(unittest.TestCase):
             with self.subTest(platform=platform, canonical=canonical):
                 build(document, policy)
 
-    def test_the_section_refuses_a_platform_alias_of_the_inventory(self) -> None:
-        for alias in ("fortinet", "extreme_exos", "extreme_switch_engine"):
+    def test_platform_aliases_preserve_egress_scope(self) -> None:
+        for platform, query, aliases in (
+            ("fortios", "system_status", ("fortinet",)),
+            ("extreme_exos", "version", ("exos", "extreme_switch_engine")),
+        ):
             document, policy = fixture()
-            helper(document, "device-alpha")["ssh_platform"] = alias
-            with self.subTest(alias=alias):
-                with self.assertRaises(generator.EgressContractError):
-                    build(document, policy)
+            entry = device(document, "device-alpha")
+            entry["platform"] = platform
+            section = entry["helper"]
+            section.update(ssh_platform=platform, enabled_queries=[query])
+            expected = build(document, policy)["manifest"]["targets"]
+            for alias in aliases:
+                with self.subTest(alias=alias):
+                    section["ssh_platform"] = alias
+                    self.assertEqual(build(document, policy)["manifest"]["targets"], expected)
 
     def test_ipv6_and_unscoped_hostname_fail_closed(self) -> None:
         document, policy = fixture()

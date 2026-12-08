@@ -28,10 +28,14 @@ PLATFORM_MAP = {
     "linux": "linux",
     "fortinet": "fortinet",
     "fortios": "fortinet",
+    "exos": "extreme_exos",
     "extreme_exos": "extreme_exos",
     "extreme_switch_engine": "extreme_exos",
     "fabric_engine": "fabric_engine",
+    "extreme_fabric_engine": "fabric_engine",
+    "fabric engine": "fabric_engine",
     "voss": "fabric_engine",
+    "vsp": "fabric_engine",
     "cisco_ios": "cisco_ios",
     "cisco_xe": "cisco_xe",
     "cisco_nxos": "cisco_nxos",
@@ -42,6 +46,7 @@ PLATFORM_MAP = {
     "ruckus_zoneflex": "ruckus_zoneflex",
     "fortiadc": "fortiadc",
 }
+CATALOG_PLATFORM_FILTER = re.compile(r"(?:[A-Za-z0-9_.-]{0,64}|fabric engine)")
 
 
 SAFE_INTERFACE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}")
@@ -1142,6 +1147,13 @@ def validate_query_inventory(
         raise ValueError("enrolled diagnostic HTTP endpoints and health checks exist only on FortiADC")
     if inventory.get("diagnostic_virtual_servers") and normalized != "fortiadc":
         raise ValueError("enrolled virtual servers exist only on FortiADC")
+    if normalized == "fabric_engine" and any(
+        value.casefold() == "globalrouter" for value in inventory.get("vrfs", ())
+    ):
+        raise ValueError(
+            "Fabric Engine refuses GlobalRouter by name; enroll named VRFs only and read the global "
+            "routing table with the query without vrf"
+        )
     interface_kinds = {
         slot.kind
         for query_name in query_names
@@ -1295,8 +1307,7 @@ def _validate_query_command(platform: str, command: object) -> None:
     # wireless path (R02): the Unleashed CLI ping is bounded by the device (three echo requests); one enrolled IPv4 slot.
     if platform == "ruckus_unleashed" and inspected == "ping {address}":
         return
-    # The Ruckus configuration display goes through `ruckus_config_allowlist`, which only returns approved
-    # sections and redacts secret labels.
+    # This fixed Ruckus configuration display redacts secret values before returning the configuration.
     if platform == "ruckus_unleashed" and inspected == "show config":
         return
     words = inspected.split(" ")

@@ -67,6 +67,8 @@ ALLOWED_LITERALS = frozenset(
         "239.255.255.250",  # SSDP discovery group
         # Ruckus Unleashed firmware version of the measured Admin profiles (like the EXOS versions above)
         "200.15.6.212",
+        # ExtremeXOS release of the measured X670G2-48x-4q (31.7.1.4-patch1-56)
+        "31.7.1.4",
         # non-contiguous IOS wildcard mask of the measured IOS XE ACL fixture (a mask, not an address)
         "0.0.0.254",)
 )

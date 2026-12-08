@@ -25,7 +25,7 @@ DOCS = HERE.parent / "docs"
 ADMIN = COMPONENTS / "netops-admin/tests/fixtures/ruckus_wireless_wlans"
 HELPER = COMPONENTS / "netops-helper/tests/fixtures/ruckus_wireless_network_services"
 LIVE = HERE / "fixtures/ruckus-unleashed-live"
-# Digest of the snapshot that the live collection produced from the unanonymized replies.
+# Digest of the v1 snapshot produced from the unanonymized live replies.
 LIVE_SNAPSHOT_SHA256 = "5792dd3b75dc17832fc5fcea4f212ad92a5ad68af8ad54651e870933d8b5c8c0"
 AUTHORITATIVE_POLICY = {
     "version": 1, "platform": "ruckus", "wpa3_required": True, "pmf_required": True,
@@ -36,7 +36,8 @@ PSK = "AUDIT_TEST_PSK"
 RADIUS = "AUDIT_TEST_RADIUS"
 PASSWORD = "AUDIT_TEST_PASSWORD"
 COMMUNITY = "AUDIT_TEST_COMMUNITY"
-PRIVATE = (b"AUDIT_TEST_", b"FAKE-SECRET", b"host01", b"ssid02")
+TOKEN = "AUDIT_TEST_TOKEN"
+PRIVATE = (b"AUDIT_TEST_", b"FAKE-SECRET", b"host01")
 
 
 def _responses():
@@ -149,12 +150,17 @@ def test_replay_commits_and_mcp_reads_only_the_projected_snapshot(tmp_path, monk
     responses[l1_ruckus.WLANS] = responses[l1_ruckus.WLANS].replace("<redacted>", PSK).replace(
         "Encryption = wpa2", "Encryption = wep", 1)
     config = responses[l1_ruckus.CONFIG]
-    config = config.replace("AAA:\n", f"AAA:\n  RADIUS Secret= {RADIUS}\n", 1)
+    config = config.replace("AAA:\n", f"AAA:\n  Shared Secret= {RADIUS}\n", 1)
+    config = config.replace("Token= FAKE-SECRET-01", f"Token= {TOKEN}", 1)
     config = config.replace("Password= ", f"Password= {PASSWORD} ", 1)
     config = config.replace("RW Community= ", f"RW Community= {COMMUNITY} ", 1)
+    config = config.replace("  Contact=\n", "  Contact= Network Operations\n", 1)
+    config = config.replace("  Location=\n", "  Location= West Wing\n", 1)
     config = config.replace("SNMP Agent:\n  Status= Disabled", "SNMP Agent:\n  Status= Enabled", 1)
     responses[l1_ruckus.CONFIG] = config
-    assert PSK in responses[l1_ruckus.WLANS] and all(marker in config for marker in (RADIUS, PASSWORD, COMMUNITY))
+    assert PSK in responses[l1_ruckus.WLANS] and all(
+        marker in config for marker in (RADIUS, PASSWORD, COMMUNITY, TOKEN)
+    )
     calls = _fake_transport(monkeypatch, responses, legacy="rsa-sha1")
     inputs = _inputs(tmp_path, legacy="rsa-sha1")
     snapshots = []
@@ -171,9 +177,17 @@ def test_replay_commits_and_mcp_reads_only_the_projected_snapshot(tmp_path, monk
     assert calls == ["open", "enable", *l1_ruckus.COMMANDS, "close"]
     snapshot, = snapshots
     assert l1_ruckus.parse(snapshot.text) == snapshot.metadata.tree
-    assert snapshot.metadata.tree.sections["management"] == {"telnet": False, "ssh": True}
-    assert snapshot.metadata.tree.sections["wlan"]["1"]["encryption"] == "wep"
-    assert snapshot.metadata.tree.sections["snmp"]["rw_present"] is True
+    data = snapshot.metadata.tree.sections
+    assert data["management"] == {"telnet": False, "ssh": True}
+    assert data["wlan"]["1"]["encryption"] == "wep"
+    assert data["wlan_ssids"]["1"] == "ssid02"
+    assert data["wlan"]["1"]["vlan_id"] == 1
+    assert data["ntp"]["target"] == "tik.cesnet.cz" and data["ntp"]["target_present"] is True
+    assert data["syslog"]["target"] == "192.0.2.34" and data["syslog"]["target_present"] is True
+    assert data["snmp"]["rw_present"] is True
+    assert data["snmp"]["contact"] == "Network Operations"
+    assert data["snmp"]["location"] == "West Wing"
+    assert json.loads(snapshot.text)["format"] == "ruckus-audit-v2"
     assert snapshot.metadata.tree.sections["admin"] == {"credential_present": True}
     assert snapshot.metadata.tree.gaps == {"acl": "visibility-unproven"}
     assert report["collection"]["version"] == "200.15.6.212.27"
@@ -226,7 +240,7 @@ def test_replay_commits_and_mcp_reads_only_the_projected_snapshot(tmp_path, monk
         assert store.last_run("example", "ap-a")["snapshot_sha256"] == snapshot.sha256
         wlan_event = next(row for row in store.channel_events_for_run("example", run_id)
                           if row["request"].endswith(l1_ruckus.WLANS))
-    wlan_projection = l1_ruckus.Snapshot({"wlan": snapshot.metadata.tree.section("wlan")}, {}).text().encode()
+    wlan_projection = l1_ruckus.Snapshot({key: data[key] for key in ("wlan", "wlan_ssids")}, {}).text().encode()
     assert wlan_event["response_sha256"] == hashlib.sha256(wlan_projection).hexdigest()
     assert wlan_event["response_bytes"] == len(wlan_projection)
     channels_doc = " ".join((DOCS / "channels.md").read_text().split())
@@ -434,7 +448,7 @@ def _live_responses():
     return replies
 
 
-def test_live_capture_replays_to_the_live_snapshot_and_rule_outcomes(tmp_path, monkeypatch):
+def test_live_capture_replays_with_public_values_and_live_rule_outcomes(tmp_path, monkeypatch):
     calls = _fake_transport(monkeypatch, _live_responses(), legacy="rsa-sha1")
     inputs = _inputs(tmp_path, legacy="rsa-sha1")
     snapshots = []
@@ -450,10 +464,8 @@ def test_live_capture_replays_to_the_live_snapshot_and_rule_outcomes(tmp_path, m
     assert calls == ["open", "enable", *l1_ruckus.COMMANDS, "close"]
     snapshot, = snapshots
     tree = snapshot.metadata.tree
-    # Anonymization changes names and addresses only, so the projected facts keep the live digest.
-    assert snapshot.sha256 == LIVE_SNAPSHOT_SHA256
     closed = {"isolation_across_ap": False, "isolation_per_ap": False, "pmf": "disabled"}
-    assert tree.sections == {
+    legacy = {
         "admin": {"credential_present": True},
         "identity": {"model": "r610", "version": "200.15.6.212.27"},
         "management": {"ssh": True, "telnet": False},
@@ -467,6 +479,21 @@ def test_live_capture_replays_to_the_live_snapshot_and_rule_outcomes(tmp_path, m
         },
     }
     assert tree.gaps == {"acl": "visibility-unproven"}
+    assert tree.sections["ntp"]["target"] == "ntp.example.org"
+    assert tree.sections["syslog"]["target"] == "192.0.2.34"
+    for identifier, vlan in (("1", 1), ("2", 30), ("3", 20)):
+        assert tree.sections["wlan_ssids"][identifier] == f"ssid0{identifier}"
+        assert tree.sections["wlan"][identifier]["vlan_id"] == vlan
+    for section, facts in legacy.items():
+        if section == "wlan":
+            for identifier, row in facts.items():
+                assert row.items() <= tree.sections[section][identifier].items()
+        else:
+            assert facts.items() <= tree.sections[section].items()
+    legacy_text = json.dumps({"format": "ruckus-audit-v1", "sections": legacy, "gaps": tree.gaps},
+                             sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
+    assert hashlib.sha256(legacy_text.encode()).hexdigest() == LIVE_SNAPSHOT_SHA256
+    assert l1_ruckus.parse(legacy_text).text() == legacy_text
     coverage_report = report["coverage"]
     unavailable = {
         "ruckus.aaa.admin-policy-missing", "ruckus.aaa.unauthorized-admin",
@@ -517,8 +544,9 @@ def test_both_snmp_agents_are_independent(auth_priv, tmp_path, monkeypatch):
     ("show wlan all\nPermission denied: AUDIT_TEST_ECHO", "permission-denied"),
     ("show wlan all\nWLAN Service:\n  ID:\n    1:\n      Service = Enabled\n --More-- AUDIT_TEST_ECHO", "pager"),
     ("AUDIT_TEST_ECHO\nWLAN Service:", "unrecognized-output"),
+    (f"show wlan all\nWLAN Service:\n  ID:\n    1:\n      SSID = {CREDENTIAL}", "authentication-failed"),
     (SessionError("AUDIT_TEST_ECHO", code="timeout"), "timeout"),
-], ids=["refusal", "permission", "pager", "bad-echo", "timeout"])
+], ids=["refusal", "permission", "pager", "bad-echo", "known-secret-in-ssid", "timeout"])
 def test_unproven_frames_do_not_disclose_or_pass(reply, reason, tmp_path, monkeypatch):
     responses = _responses()
     responses[l1_ruckus.WLANS] = reply
@@ -594,6 +622,8 @@ def test_import_publishes_only_validated_projection_and_offline_score(tmp_path, 
     assert auditor_inputs.main(tmp_path, args, io.BytesIO(document.encode())) == 0
     imported = tmp_path / "inputs/offline.conf"
     _assert_clean(imported.read_bytes())
+    # The Ruckus projection is stored as before the Linux import change: the canonical document.
+    assert imported.read_bytes() == document.encode()
     capsys.readouterr()
     code = cli.main(["run", "--device", "ap-a", "--tenant", "example", "--platform", "ruckus",
                      "--config", str(imported), "--json"])

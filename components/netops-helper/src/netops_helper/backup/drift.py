@@ -10,6 +10,8 @@ class BackupRequired(ValueError):
 
 
 def _reason(newest, previous):
+    if newest.redaction_version != previous.redaction_version:
+        return "redaction_version_changed"
     if newest.identity[1] != previous.identity[1]:
         return "firmware_changed"
     if newest.identity[2] != previous.identity[2]:
@@ -67,7 +69,8 @@ def compare(auth, arguments):
                 if entries:
                     newest = entries[0]
                     for previous in entries[1:]:
-                        if previous.identity == newest.identity and previous.snapshot_id != newest.snapshot_id:
+                        if (previous.identity == newest.identity and previous.snapshot_id != newest.snapshot_id
+                                and previous.redaction_version == newest.redaction_version):
                             base, other = previous.snapshot_id, newest.snapshot_id
                             break
                 if base is None:
@@ -75,10 +78,15 @@ def compare(auth, arguments):
             text, changed, identical, metadata = configuration.compare(
                 auth, base, other, platform=platform, with_metadata=True, admit=admit, disk_only=True)
             # Check the assembled lines with the same session material as config_diff.
-            text = configuration.response_content(text, auth.redaction_secrets)
+            profile = metadata.get("base_capture", {}).get("redaction_profile")
+            text = configuration.response_content(text, auth.redaction_secrets, profile=profile)
             page = configuration.payload(text, offset, limit)
     except configuration.HistoryRedactionChanged:
         return incomplete("redaction_changed")
+    except configuration.RedactionVersionChanged:
+        # Backups of different redaction versions are never compared (redaction-versions.md, rule 1): rebase on a
+        # fresh backup.
+        return incomplete("redaction_version_changed")
     except configuration.ConfigurationCaptureBusy:
         return incomplete("capture_busy", retry_after_seconds=30)
     except (configuration.ConfigurationBudgetError, configuration.DiffLimitExceeded):

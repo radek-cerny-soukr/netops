@@ -605,6 +605,9 @@ def _executor(runtime, device, writer, checker, record, path):
 
     def journal(tx):
         record["linux_transaction"] = exec_linux.transaction_data(tx)
+        if tx.warnings and not any(step["step"] == "linux_reload_warnings" for step in record.get("steps", ())):
+            # warnings of the ifupdown2 syntax check that did not stop the reload (bridge-fd 0 of Proxmox VE)
+            execute._step(runtime, record, "linux_reload_warnings", "\n".join(tx.warnings))
         execute._step(runtime, record, "linux_" + tx.phase.replace("-", "_"), tx.reason)
 
     family = record["linux_change"]["family"]

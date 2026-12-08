@@ -1,0 +1,5 @@
+diagnose switch-controller switch-info port-stats  S000SSSS00000003
+Vdom: root
+S000SSSS00000003 is currently offline.
+
+SSS00SSS00000002(Secondary) # 

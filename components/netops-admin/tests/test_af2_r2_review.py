@@ -39,9 +39,8 @@ def _refused(text):
 # --- finding 1: rules 1, 2 and 6 -----------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("line", [
-    # check 1: ENC as the first word of one quoted token, of a secret and of a free text
+    # check 1: ENC in one quoted token of a structured secret field
     'set psksecret "ENC CANARY-SECRET-202"',
-    'set comments "ENC CANARY-SECRET-203"',
     # check 2: ENC after a quoted name of a common attribute
     'set "comments" ENC CANARY-SECRET-204',
     'set "password" CANARY-SECRET-205',
@@ -71,14 +70,19 @@ def test_rule_1_comes_before_the_exceptions_of_rule_2_and_tabs_separate_like_spa
     assert marks[("vpn ipsec phase1-interface/=p1", "psksecret")] == "enc"
 
 
-def test_a_reference_attribute_on_the_device_is_no_exception_and_rule_7_lets_only_a_declared_one_through():
-    # check 5: the exception of *-ref is bound to the declaration of a profile, never to a device read
-    public = fortios_redact.public_text('config vpn ipsec phase1-interface\n    edit "p1"\n'
-                                        '        set psksecret-ref "CANARY-SECRET-213"\n    next\nend\n')
-    assert leaks(public) == [] and "psksecret-ref ENC <redacted-secret>" in public
-    assert fortios_redact.plan_refusal(None, None, {"psksecret-ref": "vault-entry"}) == ["psksecret-ref"]
+def test_a_reference_label_stays_visible_and_its_enc_value_is_masked():
+    template = ('config vpn ipsec phase1-interface\n    edit "p1"\n'
+                '        set psksecret-ref %s\n    next\nend\n')
+    assert fortios_redact.public_text(template % '"vault-entry"') == template % '"vault-entry"'
+    encrypted = fortios_redact.public_text(template % "ENC CANARY-SECRET-213")
+    assert leaks(encrypted) == [] and "psksecret-ref ENC <redacted-secret>" in encrypted
     assert fortios_redact.plan_refusal(None, None, {"psksecret-ref": "vault-entry"},
                                        references=("psksecret-ref",)) == []
+
+
+def test_an_enc_value_inside_a_description_is_masked_in_place():
+    template = 'config firewall address\nedit a\nset comments "prefix ENC %s"\nnext\nend\n'
+    assert fortios_redact.public_text(template % "CANARY-SECRET-203") == template % "<redacted-secret>"
 
 
 # --- finding 2: every show answer and its errors --------------------------------------------------------------------
@@ -121,17 +125,19 @@ def test_the_error_channel_of_a_show_is_public_or_refused():
                             {"show system admin": 'config system admin\n    edit "x"\n'
                                                   '        set password ENC CANARY-SECRET-214\n    next\nend\n'})
     assert leaks(access.own_query("show system admin")) == [] and leaks(access.last_stderr) == []
-    refused = _device_access({"show system admin": ADMIN},
-                             {"show system admin": "Command fail: the password CANARY-SECRET-215 is wrong\n"})
-    with pytest.raises(Rejected) as caught:
-        refused.own_query("show system admin")
-    assert caught.value.reason_codes == ["snapshot_secret_unredacted"] and leaks(str(caught.value)) == []
+    diagnostic = _device_access({"show system admin": ADMIN},
+                                {"show system admin": "Command fail: the password CANARY-SECRET-215 is wrong\n"})
+    diagnostic.own_query("show system admin")
+    assert diagnostic.last_stderr.strip() == "Command fail: the password <redacted-secret> is wrong"
 
 
-def test_unknown_text_outside_a_block_that_names_a_secret_is_refused():
-    # check 8: redact kept unknown text outside a configuration block
-    _refused("node_check_object fail! for password CANARY-SECRET-216\n")
+def test_device_messages_mask_values_and_refuse_ambiguous_enc():
+    assert fortios_redact.public_text("node_check_object fail! for password CANARY-SECRET-216\n") == (
+        "node_check_object fail! for password <redacted-secret>\n")
     _refused("Command fail. ENC CANARY-SECRET-217\n")
+    _refused("Command fail. -----BEGIN PRIVATE KEY-----\nCANARY-SECRET-217\n")
+    assert fortios_redact.public_text('Parse error at "address on 192.0.2.9\n') == (
+        'Parse error at "address on 192.0.2.9\n')
     assert fortios_redact.public_text("Command fail. Return code -3\n") == "Command fail. Return code -3\n"
 
 
@@ -153,7 +159,7 @@ def test_an_interactive_reader_of_a_fortios_show_returns_the_public_text():
 
 def _schema_access(answers):
     access = SchemaAccess.__new__(SchemaAccess)
-    access.base = SimpleNamespace(secret_tag_key=KEY, operation=contextlib.nullcontext)
+    access.base = SimpleNamespace(secret_tag_key=KEY, operation=contextlib.nullcontext, fortios_redaction_values=())
     access.device = SimpleNamespace(schema={"vdoms": ["root"]})
     access._context_raw = lambda domain, command, check=False, allow_not_found=False: answers[command]
     return access
@@ -161,7 +167,7 @@ def _schema_access(answers):
 
 def test_the_schema_vdom_inventory_and_every_schema_show_are_public():
     # check 11: _require_vdom parsed the answer of _context directly
-    vdoms = ('config system vdom-property\n    edit "root"\n        set description "token CANARY-SECRET-219"\n'
+    vdoms = ('config system vdom-property\n    edit "root"\n        set description "token=CANARY-SECRET-219"\n'
              '    next\nend\n')
     access = _schema_access({"show full-configuration system vdom-property": vdoms, "show\tsystem admin": ADMIN})
     assert leaks(access._context(None, "show full-configuration system vdom-property")) == []
@@ -223,13 +229,12 @@ def test_rule_7_names_the_secrets_of_nested_objects_of_the_target():
 
     tree = core_fortios.parse(fortios_redact.public_text(
         'config system automation-action\n    edit "hook"\n        config http-headers\n            edit 1\n'
-        '                set key "Authorization"\n            next\n        end\n    next\nend\n'))
+        '                set key "Authorization"\n                set value "Bearer CANARY-SECRET-220"\n            next\n        end\n    next\nend\n'))
     node = tree.section("system automation-action").entries["hook"]
-    assert fortios_redact.node_redacted(node, "system automation-action") == ["key"]
+    assert fortios_redact.node_redacted(node, "system automation-action") == ["value"]
 
 
 @pytest.mark.parametrize("changes", [{"subnet": "192.0.2.30/32", "psksecret": "CANARY-SECRET-222"},
-                                     {"subnet": "192.0.2.30/32", "passwd-ref": "vault-entry"},
                                      {"subnet": "192.0.2.30/32", "comment": "ENC CANARY-SECRET-223"}])
 def test_a_profile_request_with_a_secret_attribute_is_refused_with_the_af2_code(changes):
     # check 13: the profile path refused a direct secret attribute with a general code after its validation
@@ -243,7 +248,7 @@ def test_a_profile_request_with_a_secret_attribute_is_refused_with_the_af2_code(
 def test_an_object_that_merely_starts_with_netops_sg_keeps_its_secrets_in_the_digest():
     # check 14: a secret change of an unrelated object with the prefix kept public, snapshot, secret and plan hash
     template = ('config user local\n    edit "netops-sg-0123456789ab-a"\n        set passwd ENC %s\n    next\nend\n'
-                'config firewall address\n    edit "netops-sg-other"\n        set comment "token %s"\n    next\nend\n')
+                'config firewall address\n    edit "netops-sg-other"\n        set comment "token=%s"\n    next\nend\n')
     first = fortios_redact.public_text(template % ("CANARY-SECRET-224", "CANARY-SECRET-225"), KEY)
     for changed in (template % ("CANARY-SECRET-226", "CANARY-SECRET-225"),
                     template % ("CANARY-SECRET-224", "CANARY-SECRET-227")):
@@ -255,7 +260,7 @@ def test_an_object_that_merely_starts_with_netops_sg_keeps_its_secrets_in_the_di
 
 def test_only_the_exact_objects_of_the_running_safeguard_stay_out_of_the_digest():
     guard = ('config system automation-action\n    edit "netops-sg-0123456789ab-a"\n'
-             '        set action-type cli-script\n        set script "CANARY-SECRET-228"\n    next\nend\n')
+             '        set action-type cli-script\n        set script "set password CANARY-SECRET-228"\n    next\nend\n')
     base = fortios_redact.public_text(SNMP, KEY)
     with_guard = fortios_redact.public_text(SNMP + guard, KEY)
     assert with_guard.secret_digest != base.secret_digest
@@ -442,11 +447,12 @@ def test_a_partial_schema_plan_with_both_marks_is_refused_without_a_key_error():
     assert not isinstance(caught.value, KeyError)
 
 
-def test_an_unmarked_profile_plan_of_1_0_14_is_unreadable_also_offline(monkeypatch):
+def test_an_unmarked_profile_plan_of_1_0_14_requires_a_new_preview(monkeypatch):
     plan = _legacy_plan(SNMP, monkeypatch)
     newer = _signed(dict(plan), admin_version="1.0.14")
-    with pytest.raises(StateUnreadable):
+    with pytest.raises(Rejected, match="new preview") as caught:
         engine.verify(newer, (HEADER + SNMP).encode(), "before", offline=True)
+    assert caught.value.reason_codes == ["redaction_version_changed"]
     assert not engine.legacy_fortios(newer)
 
 

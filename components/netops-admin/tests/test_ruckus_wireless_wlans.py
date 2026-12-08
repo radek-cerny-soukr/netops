@@ -8,6 +8,7 @@ import re
 import time
 from contextlib import nullcontext
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -137,7 +138,7 @@ def test_ansi_in_another_wlans_secret_field_does_not_change_plan_digests(monkeyp
 def test_redaction_keeps_ordinary_lines_that_contain_pass_in_a_word():
     text = "      Bypass Apple CNA Feature = Disabled\n      Passphrase = hunter2hunter2\n      Dynamic PSK = Enabled"
     assert ruckus.redact(text) == ("      Bypass Apple CNA Feature = Disabled\n      Passphrase = <redacted>\n"
-                                   "      Dynamic PSK = <redacted>")
+                                   "      Dynamic PSK = Enabled")
 
 
 def test_secret_scan_of_the_measured_fixtures():
@@ -210,10 +211,127 @@ def test_preview_of_a_create_has_no_secret_and_writes_nothing(tmp_path):
     assert any("passphrase is generated" in item for item in preview["prechecks"])
 
 
-def test_a_create_must_name_service_disabled(tmp_path):
-    runtime = make_runtime(tmp_path, FakeRuckus())
-    preview = execute.preview(runtime, "ap", request(changes={"ssid": TEST}))
+def test_ruckus_1017_snapshot_form_remains_readable_but_its_preview_cannot_apply(tmp_path):
+    target = FakeRuckus()
+    target._set(target.wlans["host01"], "Dynamic PSK", "Disabled")
+    target.wlans["host01"].append("      Authentication Server Key Index= 1")
+    runtime = make_runtime(tmp_path, target)
+    req = request()
+    snapshot = target.snapshot()
+    assert re.search(r"(?m)^ +Dynamic PSK\s*= Disabled$", snapshot)
+    old_snapshot = snapshot.replace("Authentication Server Key Index= 1", "Authentication Server Key Index= <redacted>")
+    old_plan = engine.build_plan("ruckus", old_snapshot.encode(), req, device="ap")
+    old_plan["admin_version"] = "1.0.17"
+    old_plan.pop("snapshot_input", None)
+    old_plan["plan_sha256"] = engine.plan_digest(old_plan)
+
+    with pytest.raises(Rejected) as refused:
+        execute.apply(runtime, "ap", req, expected_plan_sha256=old_plan["plan_sha256"])
+    assert refused.value.reason_codes == ["redaction_version_changed"]
+    assert target.applied == [] and target.sent == []
+    assert engine.verify(old_plan, snapshot.encode(), expect="before")["result"] == "match"
+
+    preview = execute.preview(runtime, "ap", req)
+    assert preview["snapshot_input"] == "redacted-v2"
+    assert preview["plan_sha256"] != old_plan["plan_sha256"]
+    assert execute.apply(runtime, "ap", req, expected_plan_sha256=preview["plan_sha256"])["result"] == "confirmed"
+
+
+GOLDEN_1017 = json.loads((Path(__file__).parent / "fixtures" / "ruckus_wireless_wlans" / "plan_1017_golden.json")
+                         .read_text(encoding="utf-8"))
+
+
+def test_ruckus_1017_golden_plan_keeps_its_hash_and_its_approval_is_refused(tmp_path):
+    """The real plan of a 1.0.17 preview (not rebuilt by today's build_plan) against the same listing."""
+    plan = GOLDEN_1017["plan"]
+    assert plan["admin_version"] == "1.0.17" and "snapshot_input" not in plan
+    assert engine.plan_digest(plan) == plan["plan_sha256"] == GOLDEN_1017["preview_plan_sha256"]
+    target = FakeRuckus()
+    target._set(target.wlans["host01"], "Dynamic PSK", "Disabled")
+    target.wlans["host01"].append("      Authentication Server Key Index= 1")
+    runtime = make_runtime(tmp_path, target)
+    req = request()
+    assert engine.build_plan("ruckus", target.snapshot().encode(), req, device="ap")["plan_sha256"] != plan["plan_sha256"]
+    with pytest.raises(Rejected) as refused:
+        execute.apply(runtime, "ap", req, expected_plan_sha256=plan["plan_sha256"])
+    assert refused.value.reason_codes == ["redaction_version_changed"]
+    assert target.applied == [] and target.sent == []
+    assert engine.verify(plan, target.snapshot().encode(), expect="before")["result"] == "match"
+    preview = execute.preview(runtime, "ap", req)
+    assert preview["snapshot_input"] == "redacted-v2" and preview["plan_sha256"] != plan["plan_sha256"]
+
+
+@pytest.mark.parametrize("drift", [None, "value", "label"])
+def test_ruckus_1017_golden_plan_undo_checks_legacy_rest(tmp_path, drift):
+    target = FakeRuckus()
+    block = target.wlans["host01"]
+    target._set(block, "Dynamic PSK", "Disabled")
+    key_index = "      Authentication Server Key Index= 1"
+    block.append(key_index)
+    runtime = make_runtime(tmp_path, target)
+    changed = apply_approved(runtime, request())
+    assert changed["result"] == "confirmed"
+    change_id = changed["change_id"]
+    record = runtime.store.operation(change_id)
+    record["plan"] = {**GOLDEN_1017["plan"], "safeguard_id": record["plan"]["safeguard_id"]}
+    runtime.store.save(record)
+    target.sent.clear()
+
+    if drift == "value":
+        target._set(block, "Description", "foreign description")
+    elif drift == "label":
+        block[block.index(key_index)] = "      Authentication Server Key Slot= 1"
+
+    preview = execute.preview_undo(runtime, change_id, "remove the test WLAN", issue=True)
+    if drift is None:
+        assert preview["result"] == "ready"
+        assert preview["snapshot_input"] == ruckus.SNAPSHOT_INPUT
+        undone = execute.undo(runtime, change_id, "remove the test WLAN", preview["plan_sha256"])
+        assert undone["result"] == "confirmed"
+        assert TEST not in target.wlans
+    else:
+        assert preview["result"] == "rejected"
+        with pytest.raises(Rejected, match="configuration outside the planned object changed"):
+            execute.undo(runtime, change_id, "remove the test WLAN")
+        assert TEST in target.wlans and target.sent == []
+
+
+@pytest.mark.parametrize("label", ["WEP Key", "Mesh Passphrase", "WPA Passphrase", "Backup Secret"])
+def test_admin_redact_masks_prefixed_secret_labels_and_keeps_public_neighbours(label):
+    listing = (f"      {label}= synthetic-admin-secret\n      Key Index= 1\n"
+               "      Authentication Server Key Index= 2\n      Encryption Key Type= AES\n      Dynamic PSK= Disabled\n"
+               f"      {label}=\n      Description= after-empty\n")
+    assert ruckus.redact(listing) == (
+        f"      {label}= {ruckus.REDACTED}\n      Key Index= 1\n"
+        "      Authentication Server Key Index= 2\n      Encryption Key Type= AES\n      Dynamic PSK= Disabled\n"
+        f"      {label}=\n      Description= after-empty\n")
+
+
+def test_create_without_service_previews_and_verifies_a_disabled_wlan(tmp_path):
+    target = FakeRuckus()
+    runtime = make_runtime(tmp_path, target)
+    implicit = request(changes={"ssid": TEST})
+    preview = execute.preview(runtime, "ap", implicit)
+    explicit = execute.preview(runtime, "ap", request())
+
+    assert preview["result"] == "ready", preview
+    assert preview["predicted"]["after"]["service"] == "disabled"
+    assert preview["commands"].index("no service") < preview["commands"].index("end")
+    assert preview["plan_sha256"] == explicit["plan_sha256"]
+    assert target.sent == []
+
+    record = execute.apply(runtime, "ap", implicit, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed", record
+    assert "postcheck_passed" in names(record)
+    assert target.state(TEST)["service"] == "Disabled"
+
+
+def test_create_refuses_explicitly_enabled_service(tmp_path):
+    target = FakeRuckus()
+    runtime = make_runtime(tmp_path, target)
+    preview = execute.preview(runtime, "ap", request(changes={"ssid": TEST, "service": "enabled"}))
     assert preview["result"] == "rejected" and "service disabled" in " ".join(preview["reasons"])
+    assert target.sent == []
 
 
 def test_create_refuses_a_ssid_that_another_wlan_already_broadcasts(tmp_path):

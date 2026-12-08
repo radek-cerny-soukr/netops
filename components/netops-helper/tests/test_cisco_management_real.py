@@ -72,6 +72,8 @@ def test_recorded_management_output(monkeypatch, device, row):
         assert result['next_offset'] is None
     else:
         assert result['status'] in ('permission_denied', 'unsupported', 'unparsed', 'transport_error', 'not_applicable')
+        if 'invalid autocommand' in row['stdout']:
+            assert row['stdout'].strip() in result['untrusted_device_output']
 
 
 @pytest.mark.parametrize('device,row', CASES)
@@ -148,7 +150,7 @@ def test_nxos_session_summary_is_an_exact_exception():
         _validate_query_command('cisco_ios', 'show configuration session summary')
 
 
-def test_nxos_snmp_community_table_hidden_in_every_page_and_json(monkeypatch):
+def test_nxos_snmp_community_values_hidden_in_every_page_and_json(monkeypatch):
     device,row = next((d,r) for d,r in CASES if d['device']=='nxos' and r['role']=='ADMIN' and r['command']=='show snmp')
     raw = re.sub(r'(?m)^<REDACTED>$', '"nx-canary with spaces" network-operator default', row['stdout'])
     assert 'nx-canary' in raw
@@ -171,38 +173,31 @@ def test_nxos_snmp_community_table_hidden_in_every_page_and_json(monkeypatch):
     assert calls == ['show version','show snmp']
 
 
-@pytest.mark.parametrize("command,query,counter", [
-    ("show snmp", "snmp_statistics", "SNMP packets input"),
-    ("show aaa authentication", "aaa_authentication", "default: local"),
-    ("show configuration session summary", "configuration_sessions", "Session Manager Database:"),
-    ("show users", "users", "PID COMMENT"),
-])
-def test_nxos_nxos_management_unknown_sensitive_lines_never_leave_engine(monkeypatch, command, query, counter):
+def test_nxos_management_preserves_non_ip_dns_value(monkeypatch):
     device, row = next((d, r) for d, r in CASES if d["device"] == "nxos" and r["role"] == "ADMIN"
-                       and r["command"] == command)
-    extra = "pwd qZ secret-phrase-tail\n"
-    body = extra + row["stdout"] + extra
-    auth, _, calls = setup(monkeypatch, device, row, body=body)
+                       and r["command"] == "show hosts")
+    capture = (FIXTURES.parent / "cisco_nxos/nxos_management_9.3.12/dns-default-vrf.out").read_text()
+    body = capture.replace("Name servers are   192.0.2.30", "Name servers are   resolver.example")
+    assert body != capture
+    auth, query, calls = setup(monkeypatch, device, row, body=body)
     result = read(auth, query)
-    serialized = json.dumps(result)
-    assert "qZ" not in serialized and "secret-phrase-tail" not in serialized
-    assert "[redacted]" in result["untrusted_device_output"]
-    assert counter in result["untrusted_device_output"]
+    assert result["untrusted_device_output"] == body
     assert result["status"] == "unparsed" and not result["complete"]
-    assert calls == ["show version", command]
+    assert calls == ["show version", "show hosts"]
 
 
 def test_nxos_nxos_management_snmp_keys_outside_community_section(monkeypatch):
     device, row = next((d, r) for d, r in CASES if d["device"] == "nxos" and r["role"] == "ADMIN"
                        and r["command"] == "show snmp")
-    body = row["stdout"].replace("SNMP USERS", "SNMP USERS\nuser-v3  auth qZ priv secret-phrase-tail")
+    body = row["stdout"].replace("SNMP Tcp Authentication Flag",
+                                 "Auth key: qZ, Priv key: secret-phrase-tail\nSNMP Tcp Authentication Flag")
     assert "secret-phrase-tail" in body
     auth, query, _ = setup(monkeypatch, device, row, body=body)
     result = read(auth, query)
-    assert result["status"] == "ok"
+    assert result["status"] == "unparsed" and not result["complete"]
     serialized = json.dumps(result)
     assert "qZ" not in serialized and "secret-phrase-tail" not in serialized
-    assert "[redacted]" in result["untrusted_device_output"]
+    assert "Auth key: <REDACTED>, Priv key: <REDACTED>" in result["untrusted_device_output"]
 
 
 def test_nxos_nxos_management_untested_firmware_runs_without_blocking(monkeypatch):
@@ -240,7 +235,7 @@ def test_nxos_nxos_management_redaction_precedes_snapshot_paging(monkeypatch):
     lines = "\n".join(f"{value} Trap PDU" for value in range(120))
     body, replacements = re.subn(r"(?m)^\s*[0-9]+ Trap PDU[ \t]*$", lines, row["stdout"])
     assert replacements == 1
-    body += "\nqZ very-private-tail--More--"
+    body += '\nAuth key: "qZ very-private-tail"--More--'
     auth, query, calls = setup(monkeypatch, device, row, body=body)
     first = engine.ssh_read(auth, auth.ssh_platform, query, {}, 0, 1024)
     assert first["next_offset"] is not None
@@ -250,7 +245,7 @@ def test_nxos_nxos_management_redaction_precedes_snapshot_paging(monkeypatch):
         assert result["status"] == "truncated" and not result["complete"]
         assert "qZ" not in json.dumps(result) and "very-private-tail" not in json.dumps(result)
     assert last["next_offset"] is None
-    assert last["untrusted_device_output"].rstrip().endswith("[redacted]--More--")
+    assert last["untrusted_device_output"].rstrip().endswith('Auth key: "<REDACTED>"--More--')
     assert calls == ["show version", "show snmp"]
 
 

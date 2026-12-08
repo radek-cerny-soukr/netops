@@ -37,6 +37,7 @@ from typing import Any
 
 from icmplib import ping
 from netops_core import firmware_warnings
+from netops_core import tested as core_tested
 from netops_core import hostkey as core_hostkey
 from netops_core import legacy_ssh as core_legacy_ssh
 from netops_core import platforms as core_platforms
@@ -81,10 +82,13 @@ from .read_policy import (
 )
 from . import fortios_vdom
 from . import normalization
+from .device_logs import is_log_query
+from .ruckus_profile import REDACTION_VERSION as RUCKUS_REDACTION_VERSION, uses_scoped_ssh_redaction
+from .sanitize_cisco_mgmt import redact_access_session_redirect
 from .sanitize import (
     FORTIOS_IPSEC_KEY_QUERIES, digest_text, eos_management_status, nxos_management_output, redact,
-    redact_cisco_sa_keys, redact_exos_log_commands, redact_fortios_ipsec_keys, redact_ios_log_commands, redact_ios_management,
-    redact_nxos_snmp_communities, strip_terminal_controls,
+    redact_cisco_sa_keys, redact_device_log, redact_fortios_ipsec_keys, redact_ios_management,
+    redact_log_secrets, redact_nxos_snmp_communities, strip_terminal_controls,
 )
 from . import wifi_parse
 from .switch_dhcp import (DHCP_BINDINGS_QUERY, FORTIOS_LEASES_QUERY, eos_relay_counters, fortios_leases as fortios_leases_summarize,
@@ -184,23 +188,14 @@ _HOST_KEY_PROBE_TIMEOUT_SECONDS = 5.0
 _SSH_CACHE_TTL_SECONDS = 120.0
 _SSH_CACHE_MAX_ENTRIES = 8
 _SSH_CAPTURE_MAX_BYTES = 2_000_000
-_EXOS_BLANK_STATUS_250_QUERIES = frozenset({"bfd_sessions", "ospf_lsdb", "ospf_neighbors"})
-# Log message queries: fixed line limit applied to the redacted output before it is stored or paged.
-# EXOS lists the newest message first; IOS, IOS XE, NX-OS, EOS and Junos print the oldest first, so the limit keeps the trailing lines.
+_EXOS_BLANK_STATUS_250_QUERIES = frozenset({"bfd_sessions", "ospf_interfaces", "ospf_lsdb", "ospf_neighbors"})
 _EXOS_LOG_QUERIES = frozenset({"log_messages", "log_warnings"})
-_OLDEST_FIRST_LOG_PROFILES = frozenset({"cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos", "juniper_junos_els"})
-# eos health: the EOS time-window and time-range reads are capped the same way (oldest first).
-_OLDEST_FIRST_LOG_QUERIES = frozenset({"log_messages", "log_interactive_commands"}) | EOS_LOG_WINDOW_QUERIES
 # Junos `| last 200 | no-more` prints the pager mark of the `last` stage in front of the final line, e.g. "---(more 100%)---  <line>".
 _JUNOS_LAST_PAGER_MARK = re.compile(r"(?m)^[ \t]*---\(more 100%\)---[ \t]*\r?\n(?:[ \t]*\r?\n)?|---\(more 100%\)---[ \t]*")
-_LOG_MAX_LINES = 200
-_LOG_MESSAGE_START = re.compile(r"\d\d/\d\d/\d{4} \d\d:\d\d:\d\d")
-# Entry: expiry, rc, redacted text, the secret set it was redacted with, identity response, log line limit,
-# response labels (VDOM or Junos snapshot labels), EOS log metadata (capture status before filtering/capping and
-# unreadable lines removed by filtering).
+_SSH_CACHE_SECRET_KEY = secrets.token_bytes(32)
+# Entry: expiry, rc, redacted text, secret fingerprints, identity response, labels, EOS log metadata.
 _SSH_PAGE_CACHE: dict[
-    tuple[Any, ...], tuple[float, int | None, str, frozenset[str], dict | None, dict | None,
-                           dict | None, tuple[str, int] | None]
+    tuple[Any, ...], tuple[float, int | None, str, frozenset[bytes], dict | None, dict | None, tuple[str, int] | None]
 ] = {}
 _SSH_CACHE_LOCK = threading.Lock()
 
@@ -395,7 +390,10 @@ def host_key_line(
     """Build a Fortinet pin locally, or use the cached scan for other platforms."""
     target = _resolve_target_ipv4(auth)[0] if address is None else address
     effective_platform = auth.ssh_platform if platform is None else platform
-    if effective_platform in _IDENTITY_PLATFORMS or effective_platform == "fortios":
+    if effective_platform in _IDENTITY_PLATFORMS or effective_platform == "fortios" or (
+            effective_platform == "extreme_exos" and getattr(auth, "host_key", None)):
+        # An enrolled ExtremeXOS host_key is used without a scan: ssh-keyscan asks one key type per connection, and
+        # a switch with only an RSA host key logs every other type as a failed key exchange (measured on X435-8P-4S).
         return core_hostkey.pinned_line(target, auth.port, auth.host_key_fingerprint, getattr(auth, "host_key", None))
     cache_key = (target, auth.port, auth.host_key_fingerprint)
     cached = _cached_host_key_line(cache_key)
@@ -1236,8 +1234,9 @@ class _ProductIdentityError(Exception):
                        "may lack the permission to run it (FortiOS admin profile `cli-get enable`). "
                        "No query output was returned")
         else:
+            product = "fortios" if platform == "fortinet" else platform
             message = ("The live device did not identify itself as the selected product "
-                       f"({core_platforms.normalize(platform)}); no query output was returned")
+                       f"({product}); no query output was returned")
         super().__init__(message)
         self.rc = rc
         self.reason = reason
@@ -1257,6 +1256,26 @@ def _require_product(platform: str, rc: int | None, status: str) -> None:
     except core_platforms.PlatformError:
         reason = "identity_refused" if refused and platform == "fortinet" else "identity_os_mismatch"
         raise _ProductIdentityError(platform, rc, reason) from None
+
+
+def _exos_warning_model(auth: TargetAuth, read) -> None:
+    """Name the model in the firmware warning of an EXOS catalogue read.
+
+    `show version` prints no model; `show switch` (System Type) does, and the Core observation of the read
+    completes the warning. Read once per result, only when the firmware is not a tested one and no model is
+    known yet; a failed read leaves the warning without a model and never fails the query. A planned read has an
+    exact command budget for its sources, so it never adds this read.
+    """
+    if _PLANNED_COMMANDS.get() is not None:
+        return
+    version = firmware_warnings.observed_version(auth.alias)
+    support = core_tested.device_firmware("exos", version) if version else None
+    if support is None or support["status"] == core_tested.TESTED or firmware_warnings.observed_model(auth.alias):
+        return
+    try:
+        read(auth, "extreme_exos", READ_QUERIES["extreme_exos"]["switch"].command)
+    except Exception:
+        pass
 
 
 def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | None, str]:
@@ -1285,6 +1304,8 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
                     holder["product_identity"] = identity
                 if platform == "extreme_exos" and holder is not None and holder.get("exos_log_history"):
                     holder["exos_log_firmware"] = health_rules.exos_firmware(identity, status, EXOS_LOG_HISTORY)
+                if platform == "extreme_exos" and holder is not None and holder.get("exos_model"):
+                    _exos_warning_model(auth, read)
             except normalization.IdentityError as exc:
                 raise _ProductIdentityError(platform, rc, exc.reason) from None
             return command, rc, _redact_output(status, auth)
@@ -1743,8 +1764,11 @@ def _redact_schema_report(report: Any, auth: TargetAuth) -> str:
 
     Probe both the structured and textual rules so suffix labels (e.g. fortitoken),
     containers under secret keys, numeric credentials and nested JSON strings get
-    at least the protection of every response layer. A changed leaf is withheld
-    as a whole, rather than retaining a fragment of a secret.
+    at least the protection of every response layer. Only values are masked: a leaf
+    that the rules change is published as the rules leave it (they mask the value of a
+    secret, not the rest of the string), the value under a sensitive key is one marker
+    while the key stays, and a `show` line keeps its label where the rules allow it.
+    A leaf that the rules do not settle is masked as a whole.
 
     The known secrets are prepared once. A string that holds no form of any of them
     and cannot hide one behind a JSON escape or a nested document is judged by the
@@ -1774,7 +1798,35 @@ def _redact_schema_report(report: Any, auth: TargetAuth) -> str:
     plain_verdicts: dict[str, bool] = {}
     text_verdicts: dict[str, bool] = {}
     key_verdicts: dict[str, bool] = {}
+    cleaned_text: dict[str, str] = {}
     risky = False  # a string that may hold a secret behind an escape or in a nested document
+
+    def settled(text: str) -> bool:
+        """The response layers leave this string unchanged also as a JSON value of the report (escaped)."""
+        if any(form in text for form in forms):
+            return False
+        encoded = json.dumps(text, ensure_ascii=False)
+        probe = encoded + "#"
+        return (product_redact(sanitize_object(encoded, secrets), secrets)[0] == encoded and
+                product_redact(sanitize_object(probe, secrets), secrets)[0] == probe and
+                redact(text, secrets) == text)
+
+    def clean(value: str) -> str:
+        """The string as every response layer leaves it (the value of a secret masked, the rest kept), until none
+        changes it; a marker if it does not settle or would still change inside the JSON report."""
+        result = cleaned_text.get(value)
+        if result is None:
+            result, current = marker, value
+            for _ in range(_RESPONSE_ROUNDS):
+                following = product_redact(sanitize_object(redact(current, secrets), secrets), secrets)[0]
+                if following == current:
+                    if type(current) is str and settled(current):
+                        result = current
+                    break
+                current = following
+            cleaned_text[value] = result
+        return result
+
 
     def plain(value: str) -> bool:
         verdict = plain_verdicts.get(value)
@@ -1813,8 +1865,8 @@ def _redact_schema_report(report: Any, auth: TargetAuth) -> str:
     def show_text(attributes: Any) -> str:
         """The `show` lines of schema_read.snapshot, built from the redacted attributes.
 
-        A line the rules still change, such as `set password "[REDACTED]"`, becomes a marker line
-        as in 1.0.6; anything unexpected hides the whole text.
+        A line the rules still change, such as `set password "[REDACTED]"`, is published as the rules
+        leave it, so its label stays; anything unexpected hides the whole text.
         """
         if not isinstance(attributes, dict) or any(type(name) is not str for name in attributes):
             return marker
@@ -1824,9 +1876,14 @@ def _redact_schema_report(report: Any, auth: TargetAuth) -> str:
             if not all(type(part) is str for part in parts):
                 return marker
             line = "set " + name + " " + " ".join(json.dumps(part, ensure_ascii=False) for part in parts)
-            lines.append(marker if hidden(line) else line)
+            lines.append(clean(line) if hidden(line) else line)
         text = "\n".join(lines)
-        return marker if hidden(text) else text
+        if not hidden(text) and settled(text):
+            return text
+        # A line that is unchanged alone can still change next to another one: mark the lines that changed.
+        lines = [marker if hidden(line) or not settled(line) else line for line in lines]
+        text = "\n".join(lines)
+        return text if not hidden(text) and settled(text) else marker
 
     def walk(value: Any) -> Any:
         if isinstance(value, dict):
@@ -1837,6 +1894,7 @@ def _redact_schema_report(report: Any, auth: TargetAuth) -> str:
                 name = f"[REDACTED_FIELD_{index}]" if key_hidden else key
                 if name in result:
                     raise ValueError("schema redaction produced ambiguous field names")
+                # The value under a sensitive key is one marker, as the proxy writes it; the key stays.
                 result[name] = marker if key_hidden or sensitive_key(key) else walk(child)
             if "show" in value and "attributes" in value and result.get("attributes") != value["attributes"]:
                 # Do not retain a second, textual copy of a structurally hidden attribute.
@@ -1844,7 +1902,9 @@ def _redact_schema_report(report: Any, auth: TargetAuth) -> str:
             return result
         if isinstance(value, (list, tuple)):
             return [walk(child) for child in value]
-        return marker if hidden(value) else value
+        if not hidden(value):
+            return value
+        return clean(value) if type(value) is str else marker
 
     encoded = json.dumps(walk(report), ensure_ascii=False, separators=(",", ":"))
     # A known string can span JSON punctuation between leaves. Never let paging
@@ -2050,6 +2110,20 @@ def _named_snapshot(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
+def _label_preserving_ssh_read(platform: object, query: object) -> bool:
+    """Whether an `ssh_read` is a version 2 Ruckus read whose text keeps its labels.
+
+    These are Unleashed `config_settings` and ZoneFlex `wlans` and `snmp`. The read, its cache key and the audit's
+    continuation check all use this one definition, so an accepted spelling of the platform counts as
+    its normalized name everywhere.
+    """
+    try:
+        normalized = normalize_platform(platform)
+    except ValueError:
+        return False
+    return uses_scoped_ssh_redaction(normalized, query)
+
+
 def _missing_continuation(
     event: str, auth: TargetAuth, arguments: dict[str, Any],
 ) -> str | None:
@@ -2066,7 +2140,15 @@ def _missing_continuation(
         key = (*key_of(auth, arguments), snapshot)
     except Exception:
         return None
-    return message if _load_continuation(key, auth) is None else None
+    scoped = _label_preserving_ssh_read(arguments.get("platform"), arguments.get("query"))
+    # The read rechecks a device log page with the log rule (`device_log`); the audit's check uses the same rule.
+    try:
+        device_log = event == "ssh_read" and is_log_query(normalize_platform(arguments.get("platform")),
+                                                          arguments.get("query"))
+    except ValueError:
+        device_log = False
+    return message if _load_continuation(key, auth, device_log=device_log,
+                                         known_secrets_only=scoped) is None else None
 
 
 def _audit_device_call(function: Any) -> Any:
@@ -2170,14 +2252,21 @@ def _audit_device_call(function: Any) -> Any:
 def _ssh_cache_key(
     auth: TargetAuth, platform: str, query: str, parameters: dict[str, str] | None,
 ) -> tuple[Any, ...]:
-    return (
+    key = (
         auth.alias, auth.host, auth.port, auth.login,
         hashlib.sha256(auth.secret.encode("utf-8", "replace")).hexdigest(),
         platform, query, tuple(sorted((parameters or {}).items())),
     )
+    if _label_preserving_ssh_read(platform, query):
+        return (*key, RUCKUS_REDACTION_VERSION)
+    return key
 
 
-def _load_cached_ssh_record(key: tuple[Any, ...]) -> tuple[int | None, str, frozenset[str]] | None:
+def _ssh_cache_secret_fingerprint(secret: str) -> bytes:
+    return hmac.digest(_SSH_CACHE_SECRET_KEY, secret.encode("utf-8", "surrogatepass"), "sha256")
+
+
+def _load_cached_ssh_record(key: tuple[Any, ...]) -> tuple[int | None, str, frozenset[bytes]] | None:
     now = time.monotonic()
     with _SSH_CACHE_LOCK:
         for candidate, entry in list(_SSH_PAGE_CACHE.items()):
@@ -2193,44 +2282,66 @@ def _load_cached_ssh_output(key: tuple[Any, ...]) -> tuple[int | None, str] | No
 
 
 def _store_cached_ssh_output(
-    key: tuple[Any, ...], rc: int | None, output: str, redacted_with: Iterable[str] = (),
-    normalized: dict | None = None, line_limit: dict | None = None, labels: dict | None = None,
+    key: tuple[Any, ...], rc: int | None, output: str, redacted_with: Iterable[str] = (), *,
+    normalized: dict | None = None, labels: dict | None = None,
     eos_log_metadata: tuple[str, int] | None = None,
 ) -> None:
     """Store redacted text and the metadata that belongs to this snapshot."""
+    fingerprints = frozenset(map(_ssh_cache_secret_fingerprint, redacted_with))
     with _SSH_CACHE_LOCK:
         if len(_SSH_PAGE_CACHE) >= _SSH_CACHE_MAX_ENTRIES:
             oldest = min(_SSH_PAGE_CACHE, key=lambda item: _SSH_PAGE_CACHE[item][0])
             _SSH_PAGE_CACHE.pop(oldest, None)
         _SSH_PAGE_CACHE[key] = (
-            time.monotonic() + _SSH_CACHE_TTL_SECONDS, rc, output, frozenset(redacted_with), normalized, line_limit,
+            time.monotonic() + _SSH_CACHE_TTL_SECONDS, rc, output, fingerprints, normalized,
             dict(labels) if labels else None, eos_log_metadata,
         )
 
 
-def _load_continuation(key: tuple[Any, ...], auth: TargetAuth) -> tuple[int | None, str] | None:
+def _load_continuation(key: tuple[Any, ...], auth: TargetAuth, *, device_log=False,
+                       known_secrets_only=False) -> tuple[int | None, str] | None:
     """The stored result of a paged read, if the current secrets leave its text as it is.
 
     The stored text was redacted with the secrets known at the first page; later calls of the
     session can know more (another target was used). The text is still served, with its hash,
     when the added secrets neither occur in it nor are changed by the response rules, which
     apply a known secret only as a substring. Otherwise the result counts as expired.
+    Device logs and the version 2 Ruckus reads (`known_secrets_only`) recheck the added secrets
+    with the label-preserving rule that produced their first page.
     """
     record = _load_cached_ssh_record(key)
     if record is None:
         return None
     rc, text, stored = record
-    added = tuple(secret for secret in auth.redaction_secrets if secret not in stored)
+    added = {fingerprint: secret for secret in auth.redaction_secrets
+             if (fingerprint := _ssh_cache_secret_fingerprint(secret)) not in stored}
     if added:
-        from netops.redaction import redact as product_redact
-        from .proxy_sanitize import sanitize_object
+        if device_log or known_secrets_only:
+            cleaned = redact_log_secrets(text, _redaction_secret_forms(auth))
+        else:
+            from netops.redaction import redact as product_redact
+            from .proxy_sanitize import sanitize_object
 
-        if product_redact(sanitize_object(text, added), added)[0] != text:
+            added_secrets = tuple(added.values())
+            cleaned = product_redact(sanitize_object(text, added_secrets), added_secrets)[0]
+        if cleaned != text:
+            return None
+        # Contract K1: the log coverage stored with the page (`log_history`, the EOS log metadata) lists device
+        # lines that are not in the text (`unparsed_lines_text`), redacted with the same secrets as the text. An
+        # added secret that one of them carries expires the result like a secret in the text.
+        with _SSH_CACHE_LOCK:
+            entry = _SSH_PAGE_CACHE.get(key)
+        labels, eos_log_metadata = entry[5:7] if entry is not None else (None, None)
+        lines = [line for coverage in (labels or {}).values() if isinstance(coverage, dict)
+                 for line in coverage.get("unparsed_lines_text") or () if isinstance(line, str)]
+        lines += getattr(eos_log_metadata[1], "lines", ()) if eos_log_metadata else ()
+        forms = _redaction_secret_forms(auth)
+        if any(redact_log_secrets(line, forms) != line for line in lines):
             return None
         with _SSH_CACHE_LOCK:
             entry = _SSH_PAGE_CACHE.get(key)
             if entry is not None and entry[1:3] == (rc, text):
-                _SSH_PAGE_CACHE[key] = (*entry[:3], entry[3] | frozenset(added), *entry[4:])
+                _SSH_PAGE_CACHE[key] = (*entry[:3], entry[3].union(added), *entry[4:])
     return rc, text
 
 
@@ -2286,26 +2397,6 @@ def _ruckus_wifi_payload(auth: TargetAuth, query: str, text: str) -> dict[str, A
     elif query == "wlans":
         _remember_wtp_ids(auth, [item["name"] for item in parsed["records"] if item["name"]], "wlan_names")
     return {"wifi": parsed}
-
-
-def _limit_log_lines(text: str, oldest_first: bool = False) -> tuple[str, dict[str, Any]]:
-    """At most `_LOG_MAX_LINES` newest lines of a log listing: the leading ones when the newest message comes first
-    (cut at a message boundary), the trailing ones when the oldest comes first (one line per message)."""
-    lines = text.splitlines()
-    limit = {"max_lines": _LOG_MAX_LINES, "total_lines": len(lines), "returned_lines": len(lines), "truncated": False}
-    if len(lines) <= _LOG_MAX_LINES:
-        return text, limit
-    if oldest_first:
-        limit.update(returned_lines=_LOG_MAX_LINES, truncated=True)
-        note = f"[netops-helper: log output limited to the last {_LOG_MAX_LINES} of {len(lines)} lines]"
-        return note + "\n" + "\n".join(lines[-_LOG_MAX_LINES:]) + "\n", limit
-    keep = _LOG_MAX_LINES
-    while keep > 0 and not _LOG_MESSAGE_START.match(lines[keep]):
-        keep -= 1
-    keep = keep or _LOG_MAX_LINES
-    limit.update(returned_lines=keep, truncated=True)
-    note = f"[netops-helper: log output limited to the first {keep} of {len(lines)} lines]"
-    return "\n".join(lines[:keep]) + "\n" + note + "\n", limit
 
 
 _NXOS_PROBES = frozenset({"ping", "ping_source", "ping6", "ping6_source",
@@ -2471,7 +2562,7 @@ def _junos_platform_output(auth, profile, query, output, rc, parameters, clock_r
         projected, coverage = junos_management.log_history(
             output, parameters, clock, zone, truncated=False,
             date_reference=date_reference, clock_verified=clock_verified)
-        return _redact_output(projected, auth), {"log_history": coverage}, None
+        return redact_device_log(projected, _redaction_secret_forms(auth), platform=profile), {"log_history": coverage}, None
     if query == "snmp_statistics":
         try:
             counters, extended = junos_management.snmp_counters(output)
@@ -2513,6 +2604,8 @@ def _ssh_read(
     offset, max_bytes = _validate_pagination(offset, max_bytes)
     normalized, command, cache_key = _ssh_read_state(auth, platform, query, parameters)
     entry = READ_QUERIES[normalized].get(query)
+    device_log = is_log_query(normalized, query)
+    ruckus_settings = _label_preserving_ssh_read(normalized, query)
     extender_modem = normalized == "fortinet" and query == health_rules.EXTENDER_MODEM_QUERY
     fortios_monitor = normalized == "fortinet" and query in fortios_monitoring.QUERIES
     empty_allowed = fortios_monitor or entry is not None and entry.empty_allowed
@@ -2542,34 +2635,38 @@ def _ssh_read(
     empty_allowed = empty_allowed or qfp_read
     xe_probe = normalized == "cisco_xe" and query in IOS_XE_PROBE_QUERIES
     xe_log = normalized in {"cisco_ios", "cisco_xe"} and query == XE_LOG_HISTORY
+    ios_warnings = normalized in {"cisco_ios", "cisco_xe"} and query == "log_warnings"
     exos_log = normalized == "extreme_exos" and query == EXOS_LOG_HISTORY
     exos_buffer_log = normalized == "extreme_exos" and query in _EXOS_LOG_QUERIES
     xe_detail = normalized in {"cisco_ios", "cisco_xe"} and query in health_rules.XE_DETAIL_KEYS
     xe_logs_or_details = xe_log or xe_detail
     ios_management = normalized in {"cisco_ios", "cisco_xe"} and query in IOS_MANAGEMENT_QUERIES
+    exos_management = normalized == "extreme_exos" and query in {"management", "snmp_targets"}
     management_complete = False
     ios_management_refusal = None
     xe_source_privileged = False
-    line_limit = None
     labels: dict[str, Any] = {}
     junos_labels: dict[str, Any] = {}
     eos_log_metadata = None
     stderr_failure = None
     ruckus_config_refused = False
+    ruckus_wifi = None
     exos_log_refused = False
     if offset:
         if not _named_snapshot(content_sha256):
             raise _pagination_refused(_SSH_SNAPSHOT_UNNAMED)
-        cached = _load_continuation((*cache_key, content_sha256), auth)
+        cached = _load_continuation((*cache_key, content_sha256), auth, device_log=device_log,
+                                    known_secrets_only=ruckus_settings)
         if cached is None:
             raise _pagination_refused(_SSH_SNAPSHOT_EXPIRED)
         rc, cleaned = cached
         with _SSH_CACHE_LOCK:
             capture = _SSH_PAGE_CACHE.get((*cache_key, content_sha256))
             if capture is not None:
-                identity_response, line_limit, cached_labels, eos_log_metadata = capture[4:]
+                identity_response, cached_labels, eos_log_metadata = capture[4:]
                 labels = dict(cached_labels or {})
-                management_complete = labels.pop("_ios_management_complete", False)
+                management_complete = labels.pop("_management_complete", False)
+                ruckus_wifi = labels.pop("_ruckus_wifi", None)
                 if junos_platform:
                     junos_labels, labels = labels, {}
         pagination_source = "cached"
@@ -2591,6 +2688,8 @@ def _ssh_read(
                     holder["xe_log_history"] = True
                 if exos_log:
                     holder["exos_log_history"] = parameters["source"]
+                elif normalized == "extreme_exos" and query != "switch":
+                    holder["exos_model"] = True
                 if xe_detail:
                     holder["xe_detail"] = True
                 if extender_modem or normalized == "fortinet" and query in FORTIOS_IPSEC_KEY_QUERIES:
@@ -2716,9 +2815,13 @@ def _ssh_read(
             status = _transport_status(exc) if normalized in normalization.IDENTITY_PROFILES else None
             if exos_log and status == "truncated":
                 status = "incomplete"
+            failure = _read_failure(exc, auth)
+            if (normalized == "extreme_exos" and query in _EXOS_TRACEROUTE_QUERIES
+                    and failure["error_code"] == "timeout"):
+                failure["error"] = _EXOS_TRACEROUTE_TIMEOUT
             return {
                 "ok": False, "target": auth.alias, "platform": normalized,
-                "query": query, "transport": transport, **_read_failure(exc, auth),
+                "query": query, "transport": transport, **failure,
                 **({"complete": False} if adc_interface_read or xe_probe or xe_logs_or_details or nxos_operational or exos_log else {}),
                 **(labels if xe_probe or xe_logs_or_details else {}),
                 **({"status": status} if status else {}),
@@ -2757,11 +2860,11 @@ def _ssh_read(
                 if count is not None:
                     labels.update(status="ok" if count else "empty", access_point_count=count)
         if extender_modem:
-            # This command can contain subscriber identifiers anywhere in the reply, including refusal text.
-            # Only the typed projection is exposed. Do not cache or page the original bytes.
+            # The modem result carries the device fields in its structured response.
             body = strip_terminal_controls(output)
             refused = rc not in (0, None) or _cli_refused(normalized, body, command=command)
-            summary = health_rules.fortiextender_modem_status("" if refused else body)
+            safe = "" if refused else redact_log_secrets(body, _redaction_secret_forms(auth))
+            summary = health_rules.fortiextender_modem_status(safe)
             return {
                 "ok": not refused, "target": auth.alias, "platform": normalized, "query": query,
                 "transport": transport, "rc": rc, "pagination_source": "fresh", **labels, **_page_text("", 0, max_bytes),
@@ -2814,16 +2917,16 @@ def _ssh_read(
                 and junos_redundancy.simulation_refused(query, rc, output)):
             labels["status"] = "not_applicable"
         if normalized == "extreme_exos" and query in {"radius", "tacacs", "accounts", "netlogin", "netlogin_port", "management", "snmp_targets"}:
-            from .exos_services import redact_credentials
-            output = redact_credentials(output)
-        if normalized == "ruckus_unleashed":
+            from .exos_services import service_output
+            output, management_complete = service_output(output)
+        if normalized == "ruckus_unleashed" and not device_log:
             from .sanitize import redact_ruckus_secrets, ruckus_config_allowlist
             secrets = _redaction_secret_forms(auth)
-            output = redact_ruckus_secrets(output, secrets)
-            if query == "config_settings":
-                # Test the CLI reply before the section filter replaces top-level refusal text.
+            if ruckus_settings:
                 ruckus_config_refused = _cli_refused(normalized, output, command=command)
                 output = "" if ruckus_config_refused else ruckus_config_allowlist(output, secrets)
+            else:
+                output = redact_ruckus_secrets(output, secrets)
         if normalized == "arista_eos":
             projected = eos_management_status(query, output)
             if output.strip() and not projected.strip():
@@ -2846,7 +2949,7 @@ def _ssh_read(
             output = redact_fortios_ipsec_keys(output)
         if normalized == "cisco_xe" and query == "authentication_sessions_interface":
             # Cisco redirect URLs can include per-session tokens of any length.
-            output = _ACCESS_SESSION_REDIRECT.sub(r"\1 <REDACTED>", strip_terminal_controls(output))
+            output = redact_access_session_redirect(output)
         if ios_management:
             state = normalization.output_status(strip_terminal_controls(output), rc=rc, profile=normalized, command=command)
             if state in {"permission_denied", "unsupported"}:
@@ -2854,6 +2957,10 @@ def _ssh_read(
             output, management_complete = redact_ios_management(query, output, classic_ios=normalized == "cisco_ios")
         if normalized == "cisco_xe" and query == "c9800_client_deletes":
             output = wifi_parse.c9800_preserve_numeric_counters(output)
+        if normalized == "linux":
+            # A RADIUS clients record is Linux file syntax; network devices print facts in its shape (`show ip cef`).
+            from .sanitize import redact_linux_radius_clients
+            output = redact_linux_radius_clients(output)
         community_secrets: set[str] = set()
         if nxos_management:
             if query == "snmp_statistics":
@@ -2866,13 +2973,10 @@ def _ssh_read(
             elif state == "ok" and not recognized:
                 state = "unparsed"
             labels["_nxos_management_state"] = state
-        if normalized in {"cisco_ios", "cisco_xe"} and (xe_log or query in {"log_messages", "log_warnings"}):
-            output = redact_ios_log_commands(output)
         if exos_log or exos_buffer_log:
             exos_log_refused = _cli_refused(normalized, output, command=command)
             exos_state = normalization.output_status(output, rc=rc, profile=normalized, command=command)
-            output, exos_withheld = redact_exos_log_commands(output)
-            if exos_buffer_log and (exos_withheld or exos_state == "truncated"):
+            if exos_buffer_log and exos_state == "truncated":
                 labels["status"] = "incomplete"
         if (xe_detail or nxos_gateway) and query in {"hsrp_detail", "vrrp_detail", "vrrpv3_detail"}:
             ios_paged = normalized == "cisco_ios" and normalization.output_status(
@@ -2901,11 +3005,22 @@ def _ssh_read(
                     **({"archive_correlation": "external_archive_unavailable"}
                        if query == LOG_HISTORY_QUERY and state == "permission_denied" else {}),
                 }
+        elif device_log:
+            cleaned = redact_device_log(output, _redaction_secret_forms(auth), platform=normalized)
+            if ios_warnings and not _cli_refused(normalized, cleaned, command=command):
+                if normalization.output_status(cleaned, rc=rc, profile=normalized, command=command) == "truncated":
+                    labels["status"] = "truncated"
+                cleaned = health_rules.ios_log_warnings(cleaned)
         else:
             if normalized in {"cisco_ios", "cisco_xe", "cisco_nxos"} and query in {"boot_variables", "boot_switch"}:
                 from .cisco_system_state import redact_boot_urls
                 output = redact_boot_urls(output)
-            cleaned = _redact_output(output, auth, extra_secrets=community_secrets)
+            if ruckus_settings:
+                # The listing was classified by `ruckus_config_allowlist` (as in `config_read`); recheck the
+                # session values with the rule that keeps labels, section headings and blank values.
+                cleaned = redact_log_secrets(output, _redaction_secret_forms(auth))
+            else:
+                cleaned = _redact_output(output, auth, extra_secrets=community_secrets)
         if query == FILTER_BINDING_QUERY:
             from .tables import junos_firewall_bindings
             if not (re.fullmatch(r"\s*error: (?:permission denied(?:: [\w-]+)?|unknown command)[^\S\n]*\s*", cleaned)
@@ -2923,6 +3038,8 @@ def _ssh_read(
                 **({"complete": False} if adc_interface_read or xe_logs_or_details or nxos_operational or exos_log else {}),
                 **({"status": "incomplete"} if exos_log else {}),
             }
+        if ruckus_settings and not ruckus_config_refused:
+            ruckus_wifi = _ruckus_wifi_payload(auth, query, cleaned)
         try:
             cleaned = _fortiswitch_configuration_output(normalized, query, parameters, cleaned, read_scope)
         except fortios_vdom.VdomRefused as exc:
@@ -2953,14 +3070,15 @@ def _ssh_read(
         if xe_log and not _cli_refused(normalized, cleaned, command=command):
             state = normalization.output_status(cleaned, rc=rc, profile=normalized, command=command)
             cleaned, coverage = health_rules.xe_log_history(
-                cleaned, parameters or {}, holder.get("xe_log_clock", {}), state, _LOG_MAX_LINES, profile=normalized)
+                cleaned, parameters or {}, holder.get("xe_log_clock", {}), state, profile=normalized)
             labels["log_history"] = coverage
         if nxos_log and not _cli_refused(normalized, cleaned, command=command):
             if stderr_failure is not None and not cleaned.strip():
                 return stderr_failure
             state = normalization.output_status(cleaned, rc=rc, profile=normalized, command=command)
             cleaned, labels["log_history"] = health_rules.nxos_log_history(
-                cleaned, parameters if query == NXOS_LOG_HISTORY else {"count": "200"}, state)
+                cleaned, parameters if query == NXOS_LOG_HISTORY else {"count": "200"}, state,
+                latest=query == "log_messages")
         if exos_log:
             if rc not in (0, None) or exos_log_refused:
                 denied = exos_state == "permission_denied"
@@ -2972,7 +3090,7 @@ def _ssh_read(
                     "error": "The EXOS log read was refused or failed",
                 }
             cleaned, coverage = health_rules.exos_log_history(
-                cleaned, parameters, exos_state, _LOG_MAX_LINES, withheld=exos_withheld,
+                cleaned, parameters, exos_state,
                 clock=holder.get("exos_log_clock"), oldest=holder.get("exos_log_oldest"))
             labels.update(log_history=coverage, status=coverage["status"])
         if normalized == "arista_eos" and query in EOS_LOG_WINDOW_QUERIES:
@@ -2984,14 +3102,8 @@ def _ssh_read(
                 from .triage_health import eos_filter_log_interface
                 cleaned, unreadable = eos_filter_log_interface(cleaned, interface)
             eos_log_metadata = (state, unreadable)
-        if exos_buffer_log:
-            cleaned, line_limit = _limit_log_lines(cleaned)
-            if line_limit["truncated"]:
-                labels["status"] = "incomplete"
-        elif normalized in _OLDEST_FIRST_LOG_PROFILES and query in _OLDEST_FIRST_LOG_QUERIES:
-            if normalized.startswith("juniper_junos"):
-                cleaned = _JUNOS_LAST_PAGER_MARK.sub("", cleaned)
-            cleaned, line_limit = _limit_log_lines(cleaned, oldest_first=True)
+        if normalized in JUNOS_PROFILES and query in {"log_messages", "log_interactive_commands"}:
+            cleaned = _JUNOS_LAST_PAGER_MARK.sub("", cleaned)
     management_state = labels.pop("_nxos_management_state", None)
     snmp_table_masked = labels.pop("_snmp_table_masked", False)
     empty_output = not cleaned.strip()
@@ -3170,9 +3282,11 @@ def _ssh_read(
         capture_state = management_state
         if capture_state != "ok":
             page["complete"] = False
-    if ios_management and capture_state == "ok" and not management_complete:
+    if (ios_management or exos_management) and capture_state == "ok" and not management_complete:
         capture_state = "unparsed"
-    if capture_state == "truncated" or (ios_management and capture_state == "unparsed"):
+    if ios_warnings and labels.get("status") == "truncated":
+        capture_state = "truncated"
+    if capture_state == "truncated" or ((ios_management or exos_management) and capture_state == "unparsed"):
         page["complete"] = False
     if nxos_overlay and offset:
         # A continuation page cannot supply a complete set of normalized records.
@@ -3309,17 +3423,16 @@ def _ssh_read(
         "ok": not overlay_failed, "target": auth.alias, "platform": normalized, "query": query,
         "transport": transport, "rc": rc, **labels, **junos_labels,
         "pagination_source": pagination_source, **page, **interface_payload, **c9800_payload, **bgp_paths,
+        **({"redaction_version": RUCKUS_REDACTION_VERSION} if ruckus_settings else {}),
         **qfp_payload, **chassis_payload, **adc_traffic_groups,
         **({"status": capture_state} if ios_management else {}),
         **({"error_code": "device_cli_error", "error": "The device command exited unsuccessfully",
             "complete": False} if overlay_failed else {}),
-        **({"line_limit": line_limit} if line_limit else {}),
         **({"normalized": identity_response}
            if identity_response is not None and query == "version" and not (junos_security or junos_platform) else {}),
         **({"_warnings": (["exit_status_250"] if exos_success_250 else [])
-                          + (["log_line_limit"] if line_limit and line_limit["truncated"] else [])
                           + (["snmp_community_table_unrecognized"] if snmp_table_masked else [])}
-           if exos_success_250 or (line_limit and line_limit["truncated"]) or snmp_table_masked else {}),
+           if exos_success_250 or snmp_table_masked else {}),
         **({"status": management_state} if nxos_management else {}),
         **({"_capture_state": capture_state} if normalized in normalization.IDENTITY_PROFILES else {}),
         **({"mclag": mclag_summarize(query, cleaned, parameters)} if mclag else {}),
@@ -3327,7 +3440,7 @@ def _ssh_read(
         **({"traceroute": trace_summary} if trace_summary is not None else {}),
         **mlag_eos_payload(normalized, query, cleaned, capture_state),
         **(_eos_management_payload(query, cleaned, parameters) if normalized == "arista_eos" else {}),
-        **(_eos_health_routing_payload(query, cleaned, parameters, capture_state, page, line_limit,
+        **(_eos_health_routing_payload(query, cleaned, parameters, capture_state, page,
                                        eos_log_metadata[1] if eos_log_metadata else 0)
            if normalized == "arista_eos" else {}),
         **mlag_exos_payload(normalized, query, cleaned, capture_state),
@@ -3350,7 +3463,7 @@ def _ssh_read(
         **(_wifi_payload(auth, query, cleaned, mac_filter, output_filter.get("mac_literal"))
            if normalized == "fortinet" and query in wifi_parse.PARSERS else {}),
         **(_ruckus_wifi_payload(auth, query, cleaned)
-           if normalized == "ruckus_unleashed" and query in wifi_parse.RUCKUS_PARSERS else {}),
+           if ruckus_wifi is None and normalized == "ruckus_unleashed" and query in wifi_parse.RUCKUS_PARSERS else {}),
         **({"ha_standby": fortiadc_diagnostics.standby_status(
             cleaned, complete=page["complete"] and not offset)}
            if normalized == "fortiadc" and query == "ha_standby_status" else {}),
@@ -3369,6 +3482,11 @@ def _ssh_read(
         **xe_summary,
         **firmware,
     }
+    if ruckus_wifi is not None:
+        from .proxy_sanitize import sanitize_object
+
+        # The structured settings come from the scoped listing. Recheck known session values on every page.
+        result.update(sanitize_object(ruckus_wifi, _redaction_secret_forms(auth)))
     if (stderr_failure is not None
             and result.get("normalized", {}).get("status", chassis_payload.get("status", capture_state)) == "empty"):
         return stderr_failure
@@ -3377,10 +3495,12 @@ def _ssh_read(
             cache_labels = {**labels, **junos_labels}
             if nxos_management:
                 cache_labels.update(_nxos_management_state=management_state, _snmp_table_masked=snmp_table_masked)
-            if ios_management:
-                cache_labels["_ios_management_complete"] = management_complete
-            _store_cached_ssh_output(cache_key, rc, cleaned, auth.redaction_secrets, identity_response, line_limit,
-                                     cache_labels, eos_log_metadata)
+            if ios_management or exos_management:
+                cache_labels["_management_complete"] = management_complete
+            if ruckus_wifi is not None:
+                cache_labels["_ruckus_wifi"] = ruckus_wifi
+            _store_cached_ssh_output(cache_key, rc, cleaned, auth.redaction_secrets, normalized=identity_response,
+                                     labels=cache_labels, eos_log_metadata=eos_log_metadata)
     else:
         with _SSH_CACHE_LOCK:
             _SSH_PAGE_CACHE.pop(cache_key, None)
@@ -3412,12 +3532,12 @@ def _chassis_page(parse, text, capture_state, page):
             "status": status, "complete": complete}
 
 
-def _eos_health_routing_payload(query, output, parameters, capture_state, page, line_limit, unreadable_logs):
+def _eos_health_routing_payload(query, output, parameters, capture_state, page, unreadable_logs):
     """eos health (EP09/EP10): EOS log window, health and routing summaries."""
     from .triage_health import eos_health_payload
     from .triage_routing import eos_routing_payload
     return (eos_health_payload(query, output, capture_state, page["offset"], page["offset"] + page["returned_bytes"],
-                               parameters, line_limit, unreadable_logs)
+                               parameters, unreadable_logs)
             or eos_routing_payload(query, output, parameters, capture_state))
 
 
@@ -3460,7 +3580,6 @@ def _nxos_firmware(holder, query):
 
 
 _IOS_SECURITY_QUERIES = {"cisco_ios": IOS_SECURITY_QUERIES, "cisco_xe": XE_SECURITY_QUERIES}
-_ACCESS_SESSION_REDIRECT = re.compile(r"(?mi)^([ \t]*URL[ \t]+Redirect[ \t]*:)[^\n]*?(?=--More--[ \t]*$|$)")
 
 
 def _ios_security_firmware(holder, profile, query):
@@ -3701,6 +3820,16 @@ def _normalized_identity(auth, profile, rc, output):
     # overwrites the state of the successful version read.
     return normalization.response_envelope(profile, "unparsed" if missing else "ok", sources, identity=record, warnings=warnings)
 
+
+# ExtremeXOS / Switch Engine traceroute has no hop limit or probe wait (33.7.1 command reference: vr, ttl, from,
+# port, icmp; measured on 33.7.1.6-patch1-32: `ttl N` sets the first hop and the trace still runs to hop 30). A
+# destination or path that does not answer prints 30 lines of `*` in about 100 seconds, beyond the read deadline.
+_EXOS_TRACEROUTE_QUERIES = frozenset({"traceroute", "traceroute_source"})
+_EXOS_TRACEROUTE_TIMEOUT = (
+    "The traceroute did not finish before the Helper read deadline (60 seconds): ExtremeXOS traces up to 30 hops "
+    "with three probes per hop and has no option to limit the hops or the wait, so a destination or path that does "
+    "not answer traceroute takes about 100 seconds. When other queries of this target answer, SSH and reachability "
+    "are not the cause; check the path with ping or trace an address that answers")
 
 # Only these constants and their fixed advice may leave the transport diagnostic boundary.
 _TRANSPORT_ADVICE = {
@@ -4028,7 +4157,6 @@ def _fabric_engine_capture(auth, query, command, parameters):
         envelope["sources"].append(source)
 
     try:
-        auth.require_tcp_port(auth.port)
         address = _resolve_target_ipv4(auth)[0]
         device = SimpleNamespace(platform=profile, host_key_fingerprint=auth.host_key_fingerprint,
                                  host_key=auth.host_key, legacy_ssh=auth.legacy_ssh)
@@ -4085,7 +4213,8 @@ def _fabric_engine_capture(auth, query, command, parameters):
                     answer, output, state = send(shell, query, command, redact=False, parameters=parameters)
                     rc = answer.rc
                     safe, projection = fabric_engine_reads.project(query, output, state)
-                    text = _redact_output(safe, auth)
+                    text = (redact_device_log(safe, _redaction_secret_forms(auth), platform=profile)
+                            if is_log_query(profile, query) else _redact_output(safe, auth))
                     if len(text.encode("utf-8")) > _SSH_CAPTURE_MAX_BYTES:
                         text, state = "", "truncated"
                     rows, unknown, coverage, state = fabric_engine_reads.analyze(query, text, state, parameters, projection)
@@ -4145,11 +4274,11 @@ def _fabric_engine_ssh_read(auth, query, parameters, offset, max_bytes, content_
         key = (*key, content_sha256)
         with _SSH_CACHE_LOCK:
             capture = _SSH_PAGE_CACHE.get(key)
-        cached = _load_continuation(key, auth)
+        cached = _load_continuation(key, auth, device_log=is_log_query(profile, query))
         if cached is None or capture is None:
             raise _pagination_refused(_SSH_SNAPSHOT_EXPIRED)
         rc, text = cached
-        envelope, failure = capture[4], capture[6] or {}
+        envelope, failure = capture[4], capture[5] or {}
     else:
         text, rc, _, _, envelope, failure = _fabric_engine_capture(auth, query, command, parameters or {})
     page = _page_text(text, offset, max_bytes, whole_lines=True)
@@ -4177,6 +4306,7 @@ def _zoneflex_capture(auth, query, command):
     from netops_core import ruckus_zoneflex, ruckus_zoneflex_ssh, tested
     from . import zoneflex_reads
     from .query_catalog import ruckus_zoneflex as queries
+    from .sanitize_ruckus import redact_zoneflex_security, ruckus_config_allowlist
 
     profile = ruckus_zoneflex.PLATFORM
     sources, issues, chunks = [], [], []
@@ -4184,10 +4314,17 @@ def _zoneflex_capture(auth, query, command):
     rows, attempted, capture_bytes = [], "login", 0
     stopped = False
 
-    def evidence(cli, output, state, *, answer=None):
+    def evidence(cli, output, state, *, answer=None, snmp_projection=False):
         nonlocal capture_bytes, stopped
-        safe = _redact_output(output, auth)
-        chunk = f"{cli}\n{safe.rstrip()}\n"
+        security_read = queries.SECURITY_READ.fullmatch(cli) is not None
+        if security_read:
+            safe = redact_zoneflex_security(output, _redaction_secret_forms(auth))
+        elif snmp_projection:
+            safe = ruckus_config_allowlist(output, _redaction_secret_forms(auth))
+        else:
+            safe = _redact_output(output, auth)
+        body = safe if security_read else safe.rstrip()
+        chunk = f"{cli}\n{body}" + ("" if body.endswith("\n") else "\n")
         capture_bytes += len(chunk.encode("utf-8"))
         if capture_bytes > _SSH_CAPTURE_MAX_BYTES:
             stopped = True
@@ -4207,9 +4344,9 @@ def _zoneflex_capture(auth, query, command):
             return None
         attempted = cli
         try:
-            _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
+            timeout = _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
             _charge_command()
-            answer = shell.run(cli)
+            answer = shell.run(cli, additional_read=queries.SECURITY_READ.fullmatch, timeout_seconds=timeout)
         except _TRANSPORT_EXCEPTIONS as exc:
             state = _transport_status(exc)
             evidence(cli, "", state)
@@ -4232,7 +4369,7 @@ def _zoneflex_capture(auth, query, command):
         if cli == queries.SNMP:
             fields, unknown = zoneflex_reads.project_snmp(output)
             evidence(cli, "".join(f"{key}: {value}\n" for key, value in fields.items()),
-                     "unparsed" if unknown else "ok", answer=answer)
+                     "unparsed" if unknown else "ok", answer=answer, snmp_projection=True)
             return fields if not stopped else None
         if not output.strip():
             state = "empty" if cli.startswith("get station ") else "unparsed"
@@ -4242,7 +4379,6 @@ def _zoneflex_capture(auth, query, command):
         return safe if not stopped else None
 
     try:
-        auth.require_tcp_port(auth.port)
         address = _resolve_target_ipv4(auth)[0]
         device = SimpleNamespace(platform=profile, host_key_fingerprint=auth.host_key_fingerprint,
                                  host_key=auth.host_key)
@@ -4301,18 +4437,19 @@ def _zoneflex_capture(auth, query, command):
 
 def _zoneflex_ssh_read(auth, query, parameters, offset, max_bytes, content_sha256):
     profile, command, key = _ssh_read_state(auth, "ruckus_zoneflex", query, parameters)
+    scoped_redaction = _label_preserving_ssh_read(profile, query)
     offset, max_bytes = _validate_pagination(offset, max_bytes)
     if offset:
         if not _named_snapshot(content_sha256):
             raise _pagination_refused(_SSH_SNAPSHOT_UNNAMED)
         key = (*key, content_sha256)
-        cached = _load_continuation(key, auth)
+        cached = _load_continuation(key, auth, known_secrets_only=scoped_redaction)
         with _SSH_CACHE_LOCK:
             capture = _SSH_PAGE_CACHE.get(key)
         if cached is None or capture is None:
             raise _pagination_refused(_SSH_SNAPSHOT_EXPIRED)
         _, text = cached
-        envelope, errors = capture[4], capture[6] or {}
+        envelope, errors = capture[4], capture[5] or {}
     else:
         text, envelope, errors = _zoneflex_capture(auth, query, command)
 
@@ -4326,6 +4463,7 @@ def _zoneflex_ssh_read(auth, query, parameters, offset, max_bytes, content_sha25
     page["complete"] = page["complete"] and envelope["coverage"]["complete"]
     return {"ok": ok, "target": auth.alias, "platform": profile, "query": query, "rc": rc,
             "transport": "pty", "device_output_trust": "untrusted", "status": status, "normalized": envelope,
+            **({"redaction_version": RUCKUS_REDACTION_VERSION} if scoped_redaction else {}),
             "pagination_source": "cached" if offset else "fresh", **page, **errors}
 
 
@@ -4392,6 +4530,11 @@ def ssh_read(
                                                                   command=READ_QUERIES[result["platform"]][query].command.format_map(parameters or {}))
             if result.get("error_code") == "empty":
                 state = "empty"
+            elif (state == "transport_error" and result["platform"] == "extreme_exos" and not result["ok"]
+                  and result.get("error_code") == "device_cli_error" and body.strip()):
+                # EXOS answered and refused the command (rc 250, `Error: ...`); the transport worked.
+                # Same status as the other CLI refusals that are no permission or unsupported command.
+                state = "unparsed"
             elif not result["ok"] and state == "ok":
                 state = "unparsed"
             elif result["ok"] and state == "ok":
@@ -4581,7 +4724,9 @@ def _fortiadc_logs(auth, recipe, address, interface, count, timeout, max_bytes, 
             return _diagnostic_transport_failure(auth, recipe, code, platform="fortiadc")
 
     raw_text = result["raw_output"]
-    text = redact(raw_text, auth.secrets)
+    log_read = recipe in diagnostics.RECIPES
+    log_secrets = _redaction_secret_forms(auth) if log_read else ()
+    text = redact_device_log(raw_text, log_secrets, platform="fortiadc") if log_read else redact(raw_text, auth.secrets)
     total = text.encode("utf-8")
     state = result["state"]
     returned_records = result["returned_records"]
@@ -4589,7 +4734,8 @@ def _fortiadc_logs(auth, recipe, address, interface, count, timeout, max_bytes, 
     if recipe == "admin_event_logs":
         # Each sanitized line is one device record. Fit whole records after redaction so that
         # the textual output, structured records and continuation all describe the same rows.
-        lines = [redact(line, auth.secrets) for line in result["output"].split("\n")] if returned_records else []
+        lines = [redact_device_log(line, log_secrets, platform="fortiadc")
+                 for line in result["output"].split("\n")] if returned_records else []
         selected = "\n".join(lines)
         used_bytes = 0
         returned_records = 0
@@ -4609,7 +4755,8 @@ def _fortiadc_logs(auth, recipe, address, interface, count, timeout, max_bytes, 
                 next_start_line = None
     else:
         # Cut to max_bytes below: the floor must hold in every prefix (verification).
-        selected = redact(result["output"], auth.secrets, cut_bytes=max_bytes)
+        selected = (redact_device_log(result["output"], log_secrets, platform="fortiadc") if log_read
+                    else redact(result["output"], auth.secrets, cut_bytes=max_bytes))
         returned = selected.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
         byte_truncated = returned != selected
         if byte_truncated:
@@ -4835,7 +4982,7 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
                 partial=diagnostics.session_partial(recipe, source_address, source_port, destination_port,
                                                     protocol, policy_id))))
     if recipe == "logs":
-        text = redact(raw["output"], auth.secrets, cut_bytes=max_bytes)  # cut below (verification)
+        text = redact_device_log(raw["output"], _redaction_secret_forms(auth), platform="fortinet")
         page = text.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
         return {"ok": raw["state"] in {"ok", "empty"}, "target": auth.alias, "recipe": recipe, "vdom": domain,
                 "identity": identity, "deadline_reached": timed_out, "cleanup": "verified",
@@ -6962,7 +7109,7 @@ def ftp_list(
 @_audit_device_call
 def config_read(auth: TargetAuth, platform: str, section: str, include_all: bool = False,
                 snapshot_id: str = '', offset: int = 0, limit: int = 48000,
-                redaction: str = 'minimal', include_defaults: bool = False, *,
+                redaction: str = 'full', include_defaults: bool = False, *,
                 contains: str | None = None, context: int = 0,
                 content_sha256: str | None = None, filter_sha256: str | None = None,
                 approve_baseline: bool = False) -> dict[str, Any]:
@@ -6977,7 +7124,7 @@ def config_read(auth: TargetAuth, platform: str, section: str, include_all: bool
 
 
 def _config_read(auth, platform, section, include_all=False, snapshot_id='', offset=0, limit=48000,
-                 redaction='minimal', include_defaults=False, *, contains=None, context=0,
+                 redaction='full', include_defaults=False, *, contains=None, context=0,
                  content_sha256=None, filter_sha256=None, approve_baseline=False, persist=False):
     from . import configuration
     configuration.require(auth, platform, 'read')
@@ -7020,13 +7167,12 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
     if platform in ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'juniper_junos', 'juniper_junos_els'):
         return _ios_config_read(auth, section, include_all, snapshot_id, offset, limit, redaction,
                                 include_defaults, view, platform, persist=persist)
+    if platform == 'fortiadc' and redaction != 'full':
+        raise ValueError('config_platform_not_supported: full redaction mode required')
     try:
-        if redaction == 'full':
-            return _full_config_read(auth, platform, section, include_all, snapshot_id, offset, limit,
-                                     include_defaults, view, persist=persist)
-        if platform == 'fortiadc' or include_defaults:
-            raise ValueError('config_platform_not_supported: full redaction mode required')
-        return _minimal_config_read(auth, section, include_all, snapshot_id, offset, limit, view)
+        # FortiOS 'minimal' is an alias of 'full' (docs/security/redaction-versions.md, rule 3): the reply says full.
+        return _full_config_read(auth, platform, section, include_all, snapshot_id, offset, limit,
+                                 include_defaults, view, persist=persist)
     except _ConfigurationTransportFailed as failure:
         return {'ok': False, 'target': auth.alias, 'platform': 'fortiadc' if platform == 'fortiadc' else 'fortios',
                 'section': section, **_transport_failure(failure.code, auth)}
@@ -7046,82 +7192,15 @@ def _raise_transport(exc: BaseException) -> None:
         raise _ConfigurationTransportFailed(code) from None
 
 
-def _minimal_config_read(auth, section, include_all, snapshot_id, offset, limit, view):
-    from . import configuration, config_fortios
-    command = config_fortios.minimal_read_command(section, include_all)
-    configuration.page_arguments(offset, limit)
-    with configuration.capture(auth.configuration_limits, target=configuration.scope(auth, 'fortios')):
-        forbidden = auth.redaction_secrets
-        if snapshot_id:
-            capture = configuration.get_snapshot(auth, snapshot_id, section)
-            text, count, firmware, identity = capture.text, capture.redacted_count, capture.firmware, snapshot_id
-            if not configuration.snapshot_redaction_current(capture, forbidden):
-                raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
-        else:
-            if snapshot_id != '' or offset != 0:
-                raise ValueError('a nonzero page offset requires an existing snapshot')
-            try:
-                identity_rc, status = read_from_device(auth, 'fortinet', 'get system status')
-            except Exception as exc:
-                _raise_transport(exc)
-                raise ValueError('configuration identity read failed; output withheld') from None
-            if identity_rc != 0:
-                raise ValueError('configuration identity read refused; output withheld')
-            firmware = configuration.require_single_vdom(status)
-            if _cli_refused('fortinet', status):
-                raise ValueError('configuration identity read refused; output withheld')
-            capture = configuration.StreamRedactor(forbidden, section, limits=auth.configuration_limits)
-            try:
-                rc, raw = read_from_device(auth, 'fortinet', command, stdout_consumer=configuration.bounded_consumer(capture.feed))
-                if rc != 0 or raw:
-                    raise ValueError('configuration read refused; output withheld')
-                text, hidden, count = capture.finish()
-                text = configuration.response_content(text, forbidden)
-            except core_ssh.OutputLimitError:
-                raise ValueError('configuration capture-limit-exceeded; output withheld') from None
-            except core_ssh.OutputConsumerError:
-                if capture.budget_refusal is not None:
-                    raise configuration.ConfigurationBudgetError(capture.budget_refusal) from None
-                raise ValueError('configuration redaction-unverifiable; output withheld') from None
-            except configuration.ConfigurationBudgetError:
-                raise
-            except configuration.ConfigurationRedactionError as exc:
-                category = 'capture-limit-exceeded' if exc.reason == 'capture-limit-exceeded' else 'redaction-unverifiable'
-                raise ValueError('configuration ' + category + '; output withheld') from None
-            except Exception as exc:
-                _raise_transport(exc)
-                raise ValueError('configuration read failed; output withheld') from None
-            finally:
-                capture.close()
-            identity = configuration.store(auth, text, hidden, count, section, firmware, response_secrets=forbidden)
-        capture = hidden = None
-        try:
-            view_fields = _filtered_view(configuration, identity, view, offset, limit,
-                                         lambda: configuration.get_snapshot(auth, identity, section), forbidden, current=True)
-            response = {'ok': True, 'target': auth.alias, 'platform': 'fortios', 'view': 'running',
-                    'snapshot_id': identity, 'snapshot_sha256': configuration.content_digest(text),
-                    'redaction_profile': configuration.PROFILE, 'redacted_count': count,
-                    'section': section, 'command': command,
-                    'firmware': dict(zip(('model', 'version', 'build'), firmware)), **view_fields}
-            if not snapshot_id:
-                response.update(configuration.retain_history(auth, identity, section))
-            response.update(_firmware_fields(config_fortios.firmware_support(firmware)))
-            text = None
-            return response
-        except BaseException:
-            if not snapshot_id:
-                configuration.discard_snapshot(identity)
-            raise
-
-
-def _filtered_view(configuration, identity, view, offset, limit, lookup, secrets=(), *, current=False):
+def _filtered_view(configuration, identity, view, offset, limit, lookup, secrets=(), *, current=False, profile=None):
     contains, context, content_sha256, filter_sha256 = view
     fingerprint = configuration.filter_digest(identity, contains, context)
     if filter_sha256 is not None and not hmac.compare_digest(filter_sha256, fingerprint):
         raise ValueError('configuration filter changed; restart at offset 0')
     filtered, total_lines, matched_lines = configuration.filtered_snapshot(lookup, identity, contains, context, offset,
                                                                            secrets)
-    if current and contains is not None and configuration.response_content(filtered, secrets) is not filtered:
+    if (current and contains is not None and
+            configuration.response_content(filtered, secrets, profile=profile) is not filtered):
         # A cached filtered view predates a session secret; never page it with its old hash.
         raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
     if content_sha256 is not None and not hmac.compare_digest(
@@ -7146,7 +7225,22 @@ def _full_config_read(auth, platform, section, include_all, snapshot_id, offset,
     configuration.page_arguments(offset, limit)
     with configuration.capture(auth.configuration_limits,
                                target=configuration.scope(auth, 'fortiadc' if platform == 'fortiadc' else 'fortios')):
-        if snapshot_id:
+        # A retained FortiOS record of the 1.0.17 minimal profile (redaction version 1) is paged as stored, under
+        # its own profile and version and with its own redaction mode (docs/security/redaction-versions.md, rules 1
+        # and 3); config_diff refuses to compare it with a record of version 2 (redaction_version_changed).
+        minimal = (configuration.get_minimal_record(auth, snapshot_id, section, include_defaults=include_defaults)
+                   if snapshot_id and platform == 'fortios' else None)
+        if minimal is not None:
+            if persist:
+                raise SnapshotIncomparable('redaction_version_changed', configuration.REDACTION_VERSION_CHANGED)
+            cached = minimal
+            firmware, text, count, identity = cached.firmware, cached.text, cached.redacted_count, snapshot_id
+            if not configuration.snapshot_redaction_current(cached, forbidden):
+                raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
+            profile = cached.profile
+            version = cached.redaction_version
+            metadata = configuration.snapshot_metadata(cached)
+        elif snapshot_id:
             cached = configuration.get_full_snapshot(auth, snapshot_id, section, platform=platform,
                                                        include_defaults=include_defaults)
             firmware, text, count, identity = cached.firmware, cached.text, cached.redacted_count, snapshot_id
@@ -7154,8 +7248,14 @@ def _full_config_read(auth, platform, section, include_all, snapshot_id, offset,
                 raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
             policy = (config_fortios.policy_for(firmware, backup=cached.origin == 'backup')
                       if platform == 'fortios' else adapter.policy_for(firmware))
-            if cached.profile != policy.identifier:
+            # A retained record of redaction version 1 (the 1.0.17 policy or its predecessor) is paged as stored,
+            # under its own identifier and version.
+            readable = (config_fortios.readable_identifiers(firmware, backup=cached.origin == 'backup')
+                        if platform == 'fortios' else adapter.readable_identifiers(firmware))
+            if cached.profile != policy.identifier and not (cached.historical and cached.profile in readable):
                 raise ValueError('configuration snapshot policy mismatch')
+            profile = cached.profile
+            version = cached.redaction_version
             metadata = configuration.snapshot_metadata(cached)
         else:
             if snapshot_id != '' or offset != 0:
@@ -7175,6 +7275,8 @@ def _full_config_read(auth, platform, section, include_all, snapshot_id, offset,
                 raise ValueError('configuration identity-unverifiable; output withheld') from None
             policy = (config_fortios.policy_for(firmware, backup=persist)
                       if platform == 'fortios' else adapter.policy_for(firmware))
+            profile = policy.identifier
+            version = policy.redaction_version
             capture_section = (adapter.object_section(section)[0]
                                if platform == 'fortiadc' and section != 'all' else section)
             capture = configuration.StreamRedactor(forbidden, capture_section, policy=policy, limits=auth.configuration_limits)
@@ -7261,18 +7363,21 @@ def _full_config_read(auth, platform, section, include_all, snapshot_id, offset,
                 return configuration.retain_backup(auth, identity, section, platform=platform)
             view_fields = _filtered_view(
                 configuration, identity, view, offset, limit,
-                lambda: configuration.get_full_snapshot(auth, identity, section, platform=platform,
-                                                        include_defaults=include_defaults), forbidden,
+                (lambda: configuration.get_snapshot(auth, identity, section)) if minimal is not None else
+                (lambda: configuration.get_full_snapshot(auth, identity, section, platform=platform,
+                                                         include_defaults=include_defaults)), forbidden,
                 current=True)
             response = {'ok': True, 'target': auth.alias, 'platform': platform, 'view': 'running',
                     'snapshot_id': identity, 'snapshot_sha256': configuration.content_digest(text),
-                    'redaction_profile': policy.identifier, 'redacted_count': count,
-                    'redaction': 'full', 'include_defaults': include_defaults, 'capture_complete': True,
+                    'redaction_profile': profile, 'redaction_version': version, 'redacted_count': count,
+                    'redaction': 'minimal' if minimal is not None else 'full',
+                    'include_defaults': include_defaults, 'capture_complete': True,
                     'section': section, 'command': command, **metadata,
                     'firmware': dict(zip(('model', 'version', 'build'), firmware)), **view_fields}
             support = adapter.firmware_support(firmware)
             if support['status'] != 'tested':
-                # The field policy of the nearest tested version redacted this snapshot (fail-closed).
+                # The field policy of the nearest tested version redacted this snapshot: its secret fields and
+                # secret names; fields it does not list are published.
                 response['policy_firmware'] = adapter.policy_firmware(firmware)
             response.update(_firmware_fields(support))
             if (platform == 'fortiadc' and section != 'all' and
@@ -7305,7 +7410,8 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
     with configuration.capture(limits, target=configuration.scope(auth, platform)):
         fresh = not snapshot_id
         if snapshot_id:
-            snapshot = configuration.get_snapshot(auth, snapshot_id, section, platform=platform, profile=profile)
+            snapshot = configuration.get_full_snapshot(auth, snapshot_id, section, platform=platform,
+                                                       include_defaults=False)
             if not configuration.snapshot_redaction_current(snapshot, forbidden):
                 raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
             model, version = snapshot.firmware
@@ -7322,7 +7428,7 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
             if len(output.encode('utf-8')) > byte_limit:
                 return {**response, 'ok': False, 'complete': False, 'error_code': 'incomplete_output',
                         'error': 'The configuration output exceeds its capture limit'}
-            cleaned = _redact_output(ruckus_config_allowlist(output, forbidden), auth)
+            cleaned = ruckus_config_allowlist(output, forbidden)
             parsed = wifi_parse.parse_ruckus_config(cleaned)
             model, version = _read_ruckus_identity(auth)
             if parsed["incomplete"] or parsed["unparsed_count"]:
@@ -7335,14 +7441,14 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
             builder = ContentBuilder(byte_limit, forbidden, serialized_markers=False)
             try:
                 builder.add(cleaned.encode('ascii', 'backslashreplace'))
-                text = configuration.response_content(builder.finish(), forbidden)
+                text = builder.finish()
             except ContentLimitError:
                 return {**response, 'ok': False, 'complete': False, 'error_code': 'incomplete_output',
                         'error': 'The redacted configuration exceeds its capture limit'}
             finally:
                 builder.close()
             metadata = {'config_scope': 'device-account-visible', 'configuration_complete': False,
-                        'visibility_limitations': ['requested-section-only', 'account-rights-not-verified']}
+                        'visibility_limitations': ['account-rights-not-verified']}
             snapshot_id = configuration.store(
                 auth, text, configuration.HiddenRecords(), 0, section, (model, version),
                 platform=platform, profile=profile, metadata=metadata, response_secrets=forbidden)
@@ -7351,10 +7457,12 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
             if persist:
                 return configuration.retain_backup(auth, snapshot_id, section, platform=platform)
             page = _filtered_view(configuration, snapshot_id, view, offset, limit, lambda: snapshot, forbidden,
-                                  current=not fresh)
+                                  current=not fresh, profile=snapshot.profile)
             return {**response, 'ok': True, 'complete': True, 'capture_complete': True, 'view': 'running',
                     'snapshot_id': snapshot_id, 'snapshot_sha256': configuration.content_digest(text),
-                    'redaction': 'full', 'redaction_profile': profile, 'include_defaults': False,
+                    'redaction': 'full', 'redaction_profile': snapshot.profile,
+                    'redaction_version': snapshot.redaction_version,
+                    'include_defaults': False,
                     **configuration.snapshot_metadata(snapshot), **_ruckus_firmware_fields(auth, model, version), **page}
         except BaseException:
             if fresh:
@@ -7466,7 +7574,10 @@ def _exos_live_diff(auth, base, offset, secret_offset):
     except ValueError:
         return {'ok': False, 'target': auth.alias, 'platform': adapter.PLATFORM,
                 'comparison_complete': False, 'reason': 'saved_configuration_unverified'}
-    command = exos_config.comparison_command(saved)
+    # the counted form (netops_core.exos_config.counted_body): the one-shot answer without | count is empty above about
+    # 8 KB although the files differ (X440-G2), so only an answer with its matching Total lines counts, and any other
+    # answer is difference_unverified, never no difference
+    command = exos_config.counted_comparison_command(saved)
     response = {'ok': True, 'target': auth.alias, 'platform': adapter.PLATFORM, 'view': 'running',
                 'origin': 'device', 'saved_configuration': saved, 'selected_configuration': selected,
                 'booted_configuration': booted, 'firmware': dict(zip(('model', 'version', 'build'), firmware)),
@@ -7482,7 +7593,7 @@ def _exos_live_diff(auth, base, offset, secret_offset):
         if rc != 0 or _cli_refused(adapter.PLATFORM, output):
             missing.append('difference_refused')
         else:
-            removed, added = adapter.diff_counts(output, saved)
+            removed, added = adapter.diff_counts(exos_config.counted_body(output), saved)
             response.update(content_changed=bool(removed or added), added_lines=added, removed_lines=removed,
                             hidden_changed_lines=removed + added)
     except core_ssh.OutputLimitError:
@@ -7670,7 +7781,9 @@ def _exos_capture(auth, section, include_all, snapshot_id, offset, limit, redact
                 current=bool(snapshot_id))
             response = {'ok': True, 'target': auth.alias, 'platform': platform, 'view': 'running',
                         'snapshot_id': identity, 'snapshot_sha256': configuration.content_digest(text),
-                        'redaction_profile': adapter.PROFILE, 'redacted_count': count,
+                        'redaction_profile': adapter.PROFILE,
+                        'redaction_version': configuration.profile_redaction_version(platform, adapter.PROFILE),
+                        'redacted_count': count,
                         'redaction': 'full', 'include_defaults': include_defaults, 'capture_complete': True,
                         'section': section, 'command': command, **metadata,
                         'firmware': dict(zip(('model', 'version', 'build'), firmware)),
@@ -7844,7 +7957,9 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
             response = {'ok': True, 'target': auth.alias, 'platform': platform,
                         'view': metadata.get('comparison_view', 'running'),
                         'snapshot_id': identity, 'snapshot_sha256': configuration.content_digest(text),
-                        'redaction_profile': adapter.PROFILE, 'redacted_count': count,
+                        'redaction_profile': adapter.PROFILE,
+                        'redaction_version': configuration.profile_redaction_version(platform, adapter.PROFILE),
+                        'redacted_count': count,
                         'redaction': 'full', 'include_defaults': include_defaults,
                         'capture_complete': not projecting or platform != 'cisco_nxos',
                         'section': section, 'command': command, **metadata,
@@ -7939,7 +8054,7 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
         def admit(snapshot):
             # The same guard as a config_read page from a snapshot: a session secret added after the
             # capture would change the stored text, so neither snapshot is compared; a fresh pair redacts it.
-            if configuration.response_content(snapshot.text, forbidden) is not snapshot.text:
+            if configuration.response_content(snapshot.text, forbidden, profile=snapshot.profile) is not snapshot.text:
                 raise _pagination_refused(_CONFIG_REDACTION_CHANGED)
     with configuration.capture(auth.configuration_limits, target=configuration.scope(auth, stored)):
         try:
@@ -7949,6 +8064,9 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
             raise
         except configuration.HistoryRedactionChanged:
             raise _pagination_refused(_CONFIG_REDACTION_CHANGED) from None
+        except configuration.RedactionVersionChanged as exc:
+            # docs/security/redaction-versions.md, rule 1: records of different redaction versions are never compared.
+            raise SnapshotIncomparable('redaction_version_changed', str(exc)) from None
         except configuration.ConfigurationBaselineError as exc:
             raise ConfigurationRefusal('config_baseline_unavailable', str(exc)) from None
         except configuration.DiffLimitExceeded as exc:
@@ -7966,7 +8084,8 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
         if guarded:
             # The paged diff text is redacted with the same session secrets as the final reply.
             try:
-                text = configuration.response_content(text, forbidden)
+                profile = metadata.get('base_capture', {}).get('redaction_profile')
+                text = configuration.response_content(text, forbidden, profile=profile)
             except configuration.ConfigurationBudgetError:
                 raise ConfigurationRefusal('config_diff_limit_exceeded',
                                            configuration.DIFF_BUDGET_EXCEEDED) from None

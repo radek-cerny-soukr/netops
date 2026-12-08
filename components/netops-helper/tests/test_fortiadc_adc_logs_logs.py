@@ -1,15 +1,16 @@
 """FortiADC log recipes through the Helper engine with fortiadc-kvm terminal bodies."""
 
+import asyncio
+import json
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-import re
 
 import pytest
 
 from conftest import _target
-from netops_helper import engine, proxy
+from netops_helper import engine, proxy, server
 from netops_helper.read_policy import validate_query_inventory
 
 
@@ -24,13 +25,6 @@ def body(name):
 
 def rows(name):
     return [line for line in body(name).splitlines() if line.startswith("date=")]
-
-
-def admin_metadata(row):
-    prefix, _, user_and_details = row.partition(" user=")
-    user = user_and_details.split()[0]
-    fields = re.search(r" ui=SSH\(192\.0\.2\.20\) action=(?:login|logout) status=success reason=none", row)[0]
-    return f"{prefix} user={user}{fields}"
 
 
 class LogTransport:
@@ -81,7 +75,8 @@ class LogTransport:
         return self.prompt, command.encode() + b"\r\n" + response.encode() + self.prompt
 
 
-def run(monkeypatch, recipe, log_type, subtype, displays, *, address="", stuck=False, virtual_server=VS, **filters):
+def run(monkeypatch, recipe, log_type, subtype, displays, *, address="", stuck=False, virtual_server=VS,
+        through_mcp=False, **filters):
     transport = LogTransport(log_type, subtype, displays, stuck=stuck)
     monkeypatch.setattr(engine.core_session, "fortinet_session", lambda *a, **kw: transport)
     monkeypatch.setattr(engine, "host_key_line", lambda *_: "pin checked by transport")
@@ -90,7 +85,16 @@ def run(monkeypatch, recipe, log_type, subtype, displays, *, address="", stuck=F
     auth = replace(_target("fortiadc", "system_status"),
                    read_inventory={"diagnostic_recipes": (recipe,), "diagnostic_virtual_servers": (virtual_server,),
                                    "addresses": (CLIENT,)})
-    result = engine.fortios_diagnostics(auth, recipe, address, "", **filters)
+    if through_mcp:
+        monkeypatch.setattr(server, "_auth", lambda *_: auth)
+        response = asyncio.run(server.mcp.call_tool("fortios_diagnostics", {
+            "target": auth.alias, "recipe": recipe, "address": address, "interface": "", **filters,
+        }))
+        assert not response.is_error
+        result = response.structured_content
+        assert result == json.loads(response.content[0].text)
+    else:
+        result = engine.fortios_diagnostics(auth, recipe, address, "", **filters)
     assert transport.commands[:5] == [
         "get system status", "execute log filter show", "execute log display 0",
         f"execute log filter type {log_type}", f"execute log filter subtype {subtype}",
@@ -109,12 +113,7 @@ def run(monkeypatch, recipe, log_type, subtype, displays, *, address="", stuck=F
 def test_enrolled_event_history_matches_cli(monkeypatch, recipe, subtype, capture):
     result = run(monkeypatch, recipe, "event", subtype, {"execute log display 0": body(capture)})
     assert result["state"] == "more_pages" and result["cleanup"] == "verified"
-    expected = rows(capture)[:3]
-    if capture == "admin":
-        expected = [admin_metadata(line) for line in expected]
-    if capture == "configuration":
-        expected = [line.replace("cfgobj=name cfgattr=", "cfgobj=") for line in expected]
-    assert result["untrusted_device_output"].splitlines() == expected
+    assert result["untrusted_device_output"].splitlines() == rows(capture)[:3]
     assert result["loaded_records"] == 20 and result["next_start_line"] == 3
 
 
@@ -130,12 +129,12 @@ def test_admin_success_preserves_distinct_accounts_in_output_and_records(monkeyp
                  {"execute log display 0": body("admin")}, count=9, max_bytes=16000)
     assert result["ok"] and result["returned_records"] == 9
     output = result["untrusted_device_output"].splitlines()
+    assert output == rows("admin")[:9]
     for index, user, action in ((0, "user01", "login"), (6, "user02", "login"), (8, "user02", "logout")):
-        assert f" user={user} ui=SSH(192.0.2.20) action={action} status=success " in output[index]
         assert result["records"][index] == {"user": user, "action": action, "status": "success"}
 
 
-def test_admin_success_with_unverified_tail_omits_account(monkeypatch):
+def test_admin_success_with_unverified_tail_preserves_the_log_row(monkeypatch):
     original = rows("admin")[0]
     # Derived from fortiadc-kvm: a success-shaped row with an unrecognized suffix in the message.
     unverified = original.replace("user=user01", "user=opaque-account").replace("User user01", "User opaque-account")
@@ -143,22 +142,21 @@ def test_admin_success_with_unverified_tail_omits_account(monkeypatch):
     result = run(monkeypatch, "admin_event_logs", "event", "admin",
                  {"execute log display 0": body("admin").replace(original, unverified, 1)}, count=1)
     assert result["ok"]
-    assert result["untrusted_device_output"] == admin_metadata(original).replace(" user=user01", "")
-    assert result["records"] == [{"action": "login", "status": "success"}]
+    assert result["untrusted_device_output"] == unverified
 
 
-def test_failed_admin_login_is_clipped_before_output_and_hashing(monkeypatch):
+def test_failed_admin_login_preserves_attempted_user_in_output_and_hashing(monkeypatch):
     page = rows("admin")
     original = page[0]
     prefix, _, details = original.partition(" user=")
     # Derived from the recorded fortiadc-kvm success row, with a synthetic username containing field-like text.
-    failed = prefix + "\tuser = " + details.replace("user01", "opaque-test-value status=success").replace(
+    attempted = "opaque-test-value status=success"
+    failed = prefix + "\tuser = " + details.replace("user01", attempted).replace(
         "action=login status=success", "action=login status=failed").replace("login successfully", "login failed")
     result = run(monkeypatch, "admin_event_logs", "event", "admin",
                  {"execute log display 0": body("admin").replace(original, failed, 1)})
     assert result.get("records", [None])[0] == {"action": "login", "status": "failed"}
-    failed_metadata = admin_metadata(original).replace(" user=user01", "").replace("status=success", "status=failed")
-    expected = [failed_metadata, *map(admin_metadata, page[1:])]
+    expected = [failed, *page[1:]]
     assert result["untrusted_device_output"].splitlines() == expected[:3]
     assert result["content_sha256"] == engine.digest_text("\n".join(expected))
     assert result["selected_sha256"] == engine.digest_text("\n".join(expected[:3]))
@@ -169,14 +167,14 @@ def test_failed_admin_login_is_clipped_before_output_and_hashing(monkeypatch):
     "\tmsg = opaque-test-value",
     " unknown_field=opaque-test-value",
 ])
-def test_unknown_admin_format_keeps_only_safe_prefix(monkeypatch, tail):
+def test_unknown_admin_format_keeps_diagnostic_fields(monkeypatch, tail):
     page = rows("admin")
     original = page[0]
     header = original.partition(" user=")[0]
     # Derived from fortiadc-kvm: keep the captured header and replace only the unrecognized tail.
     result = run(monkeypatch, "admin_event_logs", "event", "admin",
                  {"execute log display 0": body("admin").replace(original, header + tail, 1)})
-    expected = ["date=2026-11-17 time=11:06:49 type=event msg_id=35695", *map(admin_metadata, page[1:])]
+    expected = [header + tail, *page[1:]]
     assert result["untrusted_device_output"].splitlines()[0] == expected[0]
     assert result["content_sha256"] == engine.digest_text("\n".join(expected))
     assert result["selected_sha256"] == engine.digest_text("\n".join(expected[:3]))
@@ -190,7 +188,7 @@ def test_admin_byte_limit_returns_whole_records_and_resumes(monkeypatch, until, 
                  count=20, max_bytes=1000, until=until)
     assert result["ok"] and not result["complete"] and result["truncated"]
     assert result["state"] == "more_pages" and result["cleanup"] == "verified"
-    selected = [admin_metadata(row) for row in page[offset:]]
+    selected = page[offset:]
     returned = result["untrusted_device_output"].splitlines()
     count = len(returned)
     assert 0 < count < len(selected) and returned == selected[:count]
@@ -226,16 +224,16 @@ def test_waf_requires_time_virtual_server_and_source_to_match(monkeypatch):
     assert result["returned_records"] == 3 and result["next_start_line"] is None
 
 
-def test_request_data_and_config_values_are_omitted_from_log_responses(monkeypatch):
+def test_waf_and_configuration_diagnostic_fields_are_preserved(monkeypatch):
     for recipe, log_type, subtype, capture, field in (
         ("waf_attack_logs", "attack", "waf", "waf", "pkt_hdr"),
         ("configuration_event_logs", "event", "configuration", "configuration", "cfgattr"),
     ):
         first = next(row for row in rows(capture) if field + "=" not in row)
-        response = body(capture).replace(first, first + f" {field}=opaque-test-value", 1)
+        expected = first + f" {field}=port-11-vlan-42"
+        response = body(capture).replace(first, expected, 1)
         result = run(monkeypatch, recipe, log_type, subtype, {"execute log display 0": response}, count=20)
-        assert result["cleanup"] == "verified" and first in result["untrusted_device_output"].splitlines()
-        assert "opaque-test-value" not in result["untrusted_device_output"]
+        assert result["cleanup"] == "verified" and expected in result["untrusted_device_output"].splitlines()
 
 
 def test_system_page_with_no_matching_rows_can_have_more_pages(monkeypatch):
@@ -267,32 +265,20 @@ def test_traffic_search_header_alone_is_incomplete(monkeypatch, recipe, capture)
     assert result["next_start_line"] is None
 
 
-HTTP_REQUEST_FIELDS = ("http_method=", "http_host=", "http_agent=", "http_url=", "http_qry=", "http_referer=",
-                       "http_cookie=", "user=", "usrgrp=", "auth_status=", "srccountry=")
-
-
-def http_metadata(row):
-    """fortiadc-kvm HTTP traffic row as returned: connection fields, return code and real server, no request data."""
-    code = re.search(r" http_retcode=([0-9]{3}) ", row)[1]
-    return row.split(" http_method=", 1)[0] + f" http_retcode={code} real_server={row.rsplit(' real_server=', 1)[1]}"
-
-
 def traffic(monkeypatch, recipe, capture, virtual_server, start_line=0, **filters):
     subtype = recipe.removesuffix("_traffic_logs")
     return run(monkeypatch, recipe, "traffic", subtype, {f"execute log display {start_line}": body(capture)},
                address=virtual_server, virtual_server=virtual_server, start_line=start_line, **filters)
 
 
-def test_http_traffic_page_selects_virtual_server_and_withholds_request_data(monkeypatch):
+def test_http_traffic_page_selects_virtual_server_and_preserves_diagnostics(monkeypatch):
     page = rows("traffic-http-page0")
     result = traffic(monkeypatch, "slb_http_traffic_logs", "traffic-http-page0", "host10")
     assert result["state"] == "more_pages" and result["cleanup"] == "verified" and result["loaded_records"] == 20
-    assert result["untrusted_device_output"].splitlines() == [http_metadata(page[i]) for i in (1, 3, 5)]
+    assert result["untrusted_device_output"].splitlines() == [page[i] for i in (1, 3, 5)]
     assert result["returned_records"] == 3 and result["count_truncated"] and result["next_start_line"] == 7
     assert all(" policy=host10 " in row and " src=203.0.113.253 " in row
                for row in result["untrusted_device_output"].splitlines())
-    for field in HTTP_REQUEST_FIELDS + ("adc-logs-r2", "curl/"):
-        assert field not in result["untrusted_device_output"]
 
 
 def test_http_traffic_second_page_and_client_filter(monkeypatch):
@@ -300,14 +286,14 @@ def test_http_traffic_second_page_and_client_filter(monkeypatch):
     result = traffic(monkeypatch, "slb_http_traffic_logs", "traffic-http-page20", "host11", start_line=20,
                      source_address=CLIENT)
     assert result["state"] == "more_pages" and result["start_line"] == 20
-    assert result["untrusted_device_output"].splitlines() == [http_metadata(page[i]) for i in (0, 2, 4)]
+    assert result["untrusted_device_output"].splitlines() == [page[i] for i in (0, 2, 4)]
     assert result["next_start_line"] == 26
     # The SNAT address (trans_src) is not the client: a row from another client is skipped by `src` only.
     other = page[2].replace(" src=203.0.113.253 ", " src=203.0.113.254 ", 1)
     changed = body("traffic-http-page20").replace(page[2], other, 1)
     result = run(monkeypatch, "slb_http_traffic_logs", "traffic", "slb_http", {"execute log display 20": changed},
                  address="host11", virtual_server="host11", start_line=20, source_address=CLIENT)
-    assert result["untrusted_device_output"].splitlines() == [http_metadata(page[i]) for i in (0, 4, 6)]
+    assert result["untrusted_device_output"].splitlines() == [page[i] for i in (0, 4, 6)]
     assert result["next_start_line"] == 28
 
 
@@ -317,7 +303,7 @@ def test_http_traffic_time_window_inside_page(monkeypatch):
     result = traffic(monkeypatch, "slb_http_traffic_logs", "traffic-http-page40", "host10", start_line=40,
                      since=stamp, until=stamp, count=20)
     assert result["state"] == "more_pages" and result["returned_records"] == 10 and not result["count_truncated"]
-    assert result["untrusted_device_output"].splitlines() == [http_metadata(row) for row in page[10:]]
+    assert result["untrusted_device_output"].splitlines() == page[10:]
     assert result["next_start_line"] == 60
 
 
@@ -384,3 +370,93 @@ def test_proxy_accepts_only_enrolled_log_scope():
                    {"until": "2026-10-01 02:17:02"}, {"start_line": True}, {"start_line": -1}):
         with pytest.raises(proxy.ToolArgumentsError):
             proxy.Proxy._validate_tool_arguments(tool, dict(args, **change))
+
+
+@pytest.mark.parametrize("existing, fields, masked", [
+    ("http_cookie=none", 'http_cookie="id={value}; session={value}"', 'http_cookie="<REDACTED>"'),
+    ("http_cookie=none", 'http_cookie=id={value}; Secure; session={value} route=main',
+     'http_cookie=<REDACTED> route=main'),
+    ("", 'Proxy-Authorization=Negotiate {value}== action=allow',
+     'Proxy-Authorization=Negotiate <REDACTED> action=allow'),
+    ("http_host=203.0.113.252", 'http_authorization=dGVzdDp0ZXN0 http_host="example.com"',
+     'http_authorization=<REDACTED> http_host="example.com"'),
+    ("http_host=203.0.113.252", 'msg="Authorization=abc123 rejected" http_host="example.com"',
+     'msg="Authorization=<REDACTED> rejected" http_host="example.com"'),
+    ("http_host=203.0.113.252", 'Authorization: {value} x-id=1 http_host="example.com"',
+     'Authorization: <REDACTED> x-id=1 http_host="example.com"'),
+    ("http_host=203.0.113.252", 'msg="Authorization: {value} rejected" http_host="example.com"',
+     'msg="Authorization: <REDACTED> rejected" http_host="example.com"'),
+    ("http_host=203.0.113.252", 'http_authorization=sCrAm-ShA-256 {value} http_host="example.com"',
+     'http_authorization=sCrAm-ShA-256 <REDACTED> http_host="example.com"'),
+    ("http_cookie=none", 'http_cookie=id=a; s="{value} with spaces" route=main',
+     'http_cookie=<REDACTED> route=main'),
+    ("http_cookie=none", 'http_cookie=s="{value} with spaces"; id=a route=main',
+     'http_cookie=<REDACTED> route=main'),
+    ("", 'Cookie="session={value}" Set-Cookie="id={value}; Path=/" Authorization="Bearer {value}"',
+     'Cookie="<REDACTED>" Set-Cookie="<REDACTED>" Authorization="<REDACTED>"'),
+    ("", 'msg="Cookie: id={value}; session={value} Set-Cookie: id={value}; Path=/; HttpOnly '
+     'Authorization: Bearer {value} Host: 192.0.2.9"',
+     'msg="Cookie: <REDACTED> Set-Cookie: <REDACTED> Authorization: Bearer <REDACTED> Host: 192.0.2.9"'),
+    ("", 'Authorization: Digest username="reader", response="{value}" Host: 192.0.2.9',
+     "Authorization: Digest <REDACTED> Host: 192.0.2.9"),
+    ("", 'Cookie: id={value}; session={value}', 'Cookie: <REDACTED>'),
+    ("http_url=/adc-logs-r2-mix",
+     'http_url=/health?token={value}&apikey={value}&access_token={value}&sig={value}'
+     '&password={value}&api_key={value}&signature={value}&page=2#status',
+     'http_url=/health?token=<REDACTED>&apikey=<REDACTED>&access_token=<REDACTED>'
+     '&sig=<REDACTED>&password=<REDACTED>&api_key=<REDACTED>&signature=<REDACTED>&page=2#status'),
+    ("http_qry=i=25", 'http_qry="password={value}&page=2&token={value}"',
+     'http_qry="password=<REDACTED>&page=2&token=<REDACTED>"'),
+])
+def test_http_traffic_masks_credentials_before_mcp_hashes(monkeypatch, existing, fields, masked):
+    page = rows("traffic-http-page0")
+    original = page[1]
+    fields = fields.format(value="synthetic-http-value")
+    if existing:
+        assert existing in original
+        source = original.replace(existing, fields, 1)
+        expected = original.replace(existing, masked, 1)
+    else:
+        source = f"{original} {fields}"
+        expected = f"{original} {masked}"
+    monkeypatch.setattr(engine, "_SSH_PAGE_CACHE", {})
+    result = run(monkeypatch, "slb_http_traffic_logs", "traffic", "slb_http", {
+        "execute log display 0": body("traffic-http-page0").replace(original, source, 1),
+    }, address=VS, count=1, through_mcp=True)
+    assert result["ok"] and result["untrusted_device_output"] == expected
+    assert result["selected_sha256"] == engine.digest_text(expected)
+    assert result["content_sha256"] == engine.digest_text("\n".join([page[0], expected, *page[2:]]))
+    assert not engine._SSH_PAGE_CACHE  # The recipe pages by device record index.
+    serialized = json.dumps(result)
+    assert all(value not in serialized for value in ("synthetic-http-value", "dGVzdDp0ZXN0", "abc123"))
+
+
+def test_http_traffic_mcp_retains_full_record_with_credential_values_masked(monkeypatch):
+    original = rows("traffic-http-page0")[1]
+    cookie, authorization, token = "fixture-cookie", "fixture-authorization", "fixture-url-token"
+    source = original.replace("http_cookie=none", f'http_cookie="id={cookie}"').replace(
+        "http_url=/adc-logs-r2-mix", f"http_url=/health?token={token}&page=2"
+    ) + f" http_authorization=Bearer {authorization}"
+    result = run(monkeypatch, "slb_http_traffic_logs", "traffic", "slb_http", {
+        "execute log display 0": body("traffic-http-page0").replace(original, source, 1),
+    }, address=VS, count=1, through_mcp=True)
+    assert result["ok"] and result["returned_records"] == 1
+    expected = original.replace(
+        "http_cookie=none", 'http_cookie="<REDACTED>"'
+    ).replace("http_url=/adc-logs-r2-mix", "http_url=/health?token=<REDACTED>&page=2")
+    assert result["untrusted_device_output"] == expected + " http_authorization=Bearer <REDACTED>"
+    assert all(value not in json.dumps(result) for value in (cookie, authorization, token))
+
+
+def test_configuration_log_keeps_nonsecret_fields_around_http_credentials(monkeypatch):
+    original = rows("configuration")[0]
+    source = (original + ' http_cookie="id=synthetic-cookie-value"'
+              ' method=GET url=/status?api_key=synthetic-query-value&page=2'
+              ' http_authorization=Bearer synthetic-authorization-value reason=check')
+    expected = (original + ' http_cookie="<REDACTED>" method=GET url=/status?api_key=<REDACTED>&page=2'
+                ' http_authorization=Bearer <REDACTED> reason=check')
+    result = run(monkeypatch, "configuration_event_logs", "event", "configuration", {
+        "execute log display 0": body("configuration").replace(original, source, 1),
+    }, count=1, through_mcp=True)
+    assert result["ok"] and result["untrusted_device_output"] == expected
+    assert result["selected_sha256"] == engine.digest_text(expected)
