@@ -14,9 +14,10 @@ and a JSON string; no value hidden by 1.0.6 may be visible here, except the line
 
 NETOPS_REDACTION_FUZZ_CASES sets the number of random inputs (default 50000) and
 NETOPS_REDACTION_FUZZ_SEED the seed (default 20261109).
-NETOPS_REDACTION_FUZZ_PART and NETOPS_REDACTION_FUZZ_PARTS select a zero-based
-part of both corpora. The other checks run in part 0. Without either variable,
-the module checks the full corpora and runs every test.
+NETOPS_TEST_PART and NETOPS_TEST_PARTS select a zero-based part of both corpora
+(branch CI runs the parts in parallel, release/unit_shards.py). The other checks
+run in part 0. Without either variable, the module checks the full corpora and
+runs every test.
 """
 import json
 import os
@@ -43,8 +44,8 @@ OLD_SANITIZE = runpy.run_path(str(FIXTURES / "proxy_sanitize_1_0_6.py"))["saniti
 required_secret_at = runpy.run_path(str(FIXTURES / "secret_floor_allowlist.py"))["required_secret_at"]
 CASES = int(os.environ.get("NETOPS_REDACTION_FUZZ_CASES", "50000"))
 SEED = int(os.environ.get("NETOPS_REDACTION_FUZZ_SEED", "20261109"))
-PART = "NETOPS_REDACTION_FUZZ_PART"
-PARTS = "NETOPS_REDACTION_FUZZ_PARTS"
+PART = "NETOPS_TEST_PART"
+PARTS = "NETOPS_TEST_PARTS"
 
 MARKERS = ("<REDACTED>", "<REDACTED:credential#99>", "<redacted:credential#99>", "[REDACTED]",
            "<UNVERIFIED:unclassified-field>", "<UNVERIFIED:unsupported-format>", "<UNVERIFIED:x>",

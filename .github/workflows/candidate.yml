@@ -187,7 +187,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
         # The estimates of the ci.yml unit shards times 0.94, the arm64/amd64 ratio of the unit test
         # steps of the 1.0.18 candidate 3 (1874/1994 s); timeout max(5, ceil(2.0 x estimate)) minutes
-        # (job_estimate_seconds(), UNIT_TIMEOUT_FACTOR). A manual run keeps the whole redaction corpus in shard 1.
+        # (job_estimate_seconds(), UNIT_TIMEOUT_FACTOR). A manual run of a tree without parts
+        # (SPLIT_MODULES in release/unit_shards.py) keeps the whole redaction corpus in shard 1.
         include:
           - shard: 1
             timeout: 10 # 286 s estimate
@@ -260,23 +261,19 @@ jobs:
           cat "$RUNNER_TEMP/unit-parallel" "$RUNNER_TEMP/unit-serial" > "$RUNNER_TEMP/unit-modules"
           test -s "$RUNNER_TEMP/unit-modules"
           test "$(sort "$RUNNER_TEMP/unit-modules")" = "$(python3 -B "$CI_TOOLS"/release/unit_shards.py --tests tests/v1 --shards "$UNIT_SHARDS" --shard "$SHARD" | sort)"
-          floor=test_redaction_1_0_6_floor
-          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -f "tests/v1/$floor.py" ] &&
-            grep -qFx 'PART = "NETOPS_REDACTION_FUZZ_PART"' "tests/v1/$floor.py"; then
-            # Replace the whole floor module with one disjoint corpus partition on each runner.
-            export NETOPS_REDACTION_FUZZ_PART="$((SHARD - 1))"
-            export NETOPS_REDACTION_FUZZ_PARTS="$UNIT_SHARDS"
-            for file in unit-parallel unit-modules; do
-              { printf '%s\n' "$floor"; sed "/^$floor$/d" "$RUNNER_TEMP/$file"; } > "$RUNNER_TEMP/$file.partition"
-              mv "$RUNNER_TEMP/$file.partition" "$RUNNER_TEMP/$file"
-            done
-          fi
           # shellcheck disable=SC2016  # single-quoted on purpose; expanded by the bash -c child shells
           run_module='
             start=$SECONDS
+            # a unit is a test module or part K of N of a split module (<module>@<K>of<N>)
+            module="${1%%@*}"
+            if [ "$module" != "$1" ]; then
+              part="${1#*@}"
+              [[ "$part" =~ ^[0-9]+of[0-9]+$ ]] || { printf "[%s] not a test unit\n" "$1"; exit 1; }
+              export NETOPS_TEST_PART="${part%of*}" NETOPS_TEST_PARTS="${part#*of}"
+            fi
             docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --memory 2g --cap-drop ALL \
-              -e NETOPS_REDACTION_FUZZ_PART -e NETOPS_REDACTION_FUZZ_PARTS \
-              --security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python "$ref" -B -m unittest -v "$1" \
+              -e NETOPS_TEST_PART -e NETOPS_TEST_PARTS \
+              --security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python "$ref" -B -m unittest -v "$module" \
               > "test-logs/unit/$1.log" 2>&1 < /dev/null
             code=$?
             printf "[%s] exit=%s seconds=%s\n" "$1" "$code" "$((SECONDS - start))"
@@ -297,7 +294,7 @@ jobs:
             ran="$(sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/\1/p' "test-logs/unit/$module.log" | tail -n 1)"
             total=$((total + ${ran:-0}))
           done < "$RUNNER_TEMP/unit-modules"
-          printf "shard %s/%s: %s modules (%s alone after the parallel part), %s tests\n" "$SHARD" "$UNIT_SHARDS" \
+          printf "shard %s/%s: %s units (%s alone after the parallel part), %s tests\n" "$SHARD" "$UNIT_SHARDS" \
             "$(wc -l < "$RUNNER_TEMP/unit-modules")" "$(wc -l < "$RUNNER_TEMP/unit-serial")" "$total" | tee test-logs/unit/summary.txt
           test "$status" -eq 0
 
