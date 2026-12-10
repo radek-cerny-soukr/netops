@@ -32,8 +32,12 @@ def workflow_jobs(workflow):
 
 
 def tooling_run_block():
-    text = workflow_text("ci.yml")
-    step = text.index("      - name: Run the tests of this tooling directory\n")
+    return workflow_run_block("ci.yml", "Run the tests of this tooling directory")
+
+
+def workflow_run_block(workflow, name):
+    text = workflow_text(workflow)
+    step = text.index("      - name: " + name + "\n")
     lines = text[step:].splitlines()
     start = lines.index("        run: |") + 1
     body = []
@@ -121,18 +125,65 @@ class WorkflowCalls(unittest.TestCase):
 
     def test_index_downloads_only_the_two_image_artifacts_and_no_logs(self):
         # A pattern such as image-* would also fetch the test logs of every attempt into the same paths.
-        index = workflow_jobs("candidate.yml")["index"]
+        jobs = workflow_jobs("candidate.yml")
+        index = jobs["index"]
         self.assertNotIn("pattern:", index)
         self.assertNotIn("merge-multiple", index)
         self.assertEqual(re.findall(r"download-artifact@\S+ # \S+\n        with:\n          name: (\S+)\n", index),
                          ["image-amd64", "image-arm64"])
         self.assertEqual(index.count("actions/download-artifact@"), 2)
+        build = jobs["build"]
+        artifact = build.split("          name: image-${{ matrix.arch }}\n", 1)[1]
+        paths = re.search(r"(?m)^          path: \|\n((?: {12}[^\n]+\n)+)", artifact)[1]
+        self.assertEqual(paths.splitlines(), [
+            "            out/digest-${{ matrix.arch }}.txt",
+            "            out/sbom-${{ matrix.arch }}.cdx.json",
+            "            out/grype-${{ matrix.arch }}.json",
+            "            out/gate-${{ matrix.arch }}.json",
+        ])
+        self.assertNotIn("docker save", build)
         for workflow in ("ci.yml", "candidate.yml"):
             text = workflow_text(workflow)
             self.assertNotIn("image-test-logs", text)
             self.assertNotRegex(text, r"(?m)^\s+name: image-test|pattern: image-")
             for name in re.findall(r"(?m)^          name: (test-logs-.+)$", text):
                 self.assertNotIn("image-${{ matrix.arch }}", name)
+
+    def test_candidate_acceptance_joins_both_checks_and_reports_each_failure(self):
+        step = workflow_run_block("candidate.yml", "Black-box, red-team, fail-closed, syslog and device acceptance")
+        # The isolated checks wait for the device check. The device check waits for both to have started.
+        fixture = r'''
+wait_for() {
+  for ((attempt=0; attempt<250; attempt++)); do
+    if [ -f "$1" ]; then return 0; fi
+    sleep 0.02
+  done
+  return 99
+}
+python3() {
+  case "$2" in
+    */failclosed.py) touch failclosed; wait_for device || return; touch failclosed-done; return "$FAILCLOSED_RC" ;;
+    */syslog_delivery.py) touch syslog; wait_for device || return; touch syslog-done; return "$SYSLOG_RC" ;;
+    */blackbox.py) touch blackbox ;;
+    */redteam.py) test -f blackbox && touch redteam ;;
+    */device_read.py) test -f redteam && wait_for failclosed && wait_for syslog && touch device ;;
+    */report_gate.py) test -f failclosed-done && test -f syslog-done && test -f device ;;
+    *) return 98 ;;
+  esac
+}
+systemctl() { return 0; }
+sudo() { return 0; }
+'''
+        for failclosed, syslog in ((0, 0), (23, 42)):
+            with self.subTest(failclosed=failclosed, syslog=syslog), tempfile.TemporaryDirectory() as work:
+                env = dict(os.environ, ARCH="amd64", IMAGE="netops", INDEX_DIGEST="test", GITHUB_SHA="test",
+                           RUNNER_TEMP=work, FAILCLOSED_RC=str(failclosed), SYSLOG_RC=str(syslog))
+                run = subprocess.run(["bash", "-c", fixture + step], cwd=work, env=env,
+                                     capture_output=True, text=True, timeout=20)
+                self.assertEqual(run.returncode, int(bool(failclosed or syslog)), run.stdout + run.stderr)
+                for name, code in {"blackbox": 0, "redteam": 0, "device": 0, "failclosed": failclosed,
+                                   "syslog": syslog, "report-gate": 0}.items():
+                    self.assertIn(f"[{name}] exit={code}\n", run.stdout)
 
     def test_artifact_names_survive_a_rerun_of_a_failed_job(self):
         # Artifact names are unique within a run, across its attempts. Logs and other uploads that can run
