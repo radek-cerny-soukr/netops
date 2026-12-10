@@ -213,7 +213,7 @@ cosign version &&
 cd ~
 ```
 
-`apt-get` can print a note that the download is performed unsandboxed as root because user `_apt` cannot read the file, and without a terminal the `debconf` messages described in [step 1](#1-install-docker-engine). Neither affects the installation.
+`apt-get` can print a note that the download is performed unsandboxed as root because user `_apt` cannot read the file, and without a terminal the `debconf` messages described in [step 1](#1-install-docker-engine). Neither affects the installation. `sha256sum` prints the package name followed by `OK`, and `cosign version` prints the cosign logo and version details, among them `GitVersion:    v3.1.4`. The checksum shows that the package matches the file list of the cosign release.
 
 Fedora:
 
