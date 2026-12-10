@@ -57,7 +57,7 @@ sudo apt-get install -y -o DPkg::Lock::Timeout=300 docker-ce docker-ce-cli docke
 sudo systemctl enable --now docker
 ```
 
-`docker-ce` brings the container runtime package of Docker's repository as a dependency. `dpkg --print-architecture` must print `amd64` or `arm64`; a 32-bit Raspberry Pi OS (`armhf`) is not supported.
+`docker-ce` brings the container runtime package of Docker's repository as a dependency; `apt-get` also installs packages that `docker-ce` recommends, such as `docker-ce-rootless-extras` and `git`. `dpkg --print-architecture` must print `amd64` or `arm64`; a 32-bit Raspberry Pi OS (`armhf`) is not supported.
 
 On a freshly installed Debian 13, `unattended-upgrades` can hold the dpkg lock for some minutes after the first boot. `-o DPkg::Lock::Timeout=300` makes every `apt-get install` of this guide wait up to 300 seconds for the lock instead of failing at once with `Could not get lock /var/lib/dpkg/lock-frontend`. Without a terminal (a script, or `ssh` without a terminal) `apt-get` prints `debconf` messages that start with `debconf: unable to initialize frontend` and say that `debconf` falls back to the `Noninteractive` frontend; they do not affect the installation. Between fallback messages, debconf may also print a Perl ReadLine error about a missing terminal. When the first `apt-get install` updates `ca-certificates`, Debian 13, Ubuntu 26.04 and Raspberry Pi OS can print `rehash: warning: skipping ca-certificates.crt, it does not contain exactly one certificate or CRL`; this message of the distribution also does not affect the installation.
 
@@ -72,7 +72,7 @@ sudo systemctl enable --now docker
 
 `docker-ce` brings the container runtime package of Docker's repository as a dependency. `dnf` imports Docker's signing key during the installation; its fingerprint is `060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35`. On a new Fedora installation the first `dnf` command of this step can also print `Importing OpenPGP key` for a file below `/etc/pki/rpm-gpg/` (`RPM-GPG-KEY-fedora-<release>-<architecture>`); that is the signing key of Fedora itself, which `dnf` imports from the installed system.
 
-On Fedora 44 the installation can print SELinux policy messages such as `libsepol.context_from_string: could not create context structure`, `invalid context system_u:object_r:systemd_coredump_var_run_t:s0` and `Failed to commit changes to booleans: Success` while the package scripts load their policy. DNF can also install the rootless extras package, update SELinux policy packages and print additional policy messages. These messages do not stop the installation; check the exit status of `dnf` and Docker's SELinux support in [step 2](#2-fedora-enable-selinux-support-in-docker).
+On Fedora 44 the installation can print SELinux policy messages such as `libsepol.context_from_record: type systemd_coredump_var_run_t is not defined`, `libsepol.context_from_string: could not create context structure`, `libsepol.sepol_context_to_sid: ...`, `invalid context system_u:object_r:systemd_coredump_var_run_t:s0` and `Failed to commit changes to booleans: Success` while the package scripts load their policy. DNF can also install the rootless extras package, update SELinux policy packages and print additional policy messages. These messages do not stop the installation; check the exit status of `dnf` and Docker's SELinux support in [step 2](#2-fedora-enable-selinux-support-in-docker).
 
 Check on every host:
 
@@ -205,8 +205,8 @@ Debian, Ubuntu and Raspberry Pi OS:
 mkdir -p ~/cosign-install && cd ~/cosign-install &&
 COSIGN_VERSION=3.1.4 &&
 ARCH="$(dpkg --print-architecture)" &&
-curl -fLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign_${COSIGN_VERSION}_$ARCH.deb" &&
-curl -fLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign_checksums.txt" &&
+curl -fsSLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign_${COSIGN_VERSION}_$ARCH.deb" &&
+curl -fsSLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign_checksums.txt" &&
 sha256sum -c --ignore-missing cosign_checksums.txt &&
 sudo apt-get install -y -o DPkg::Lock::Timeout=300 "./cosign_${COSIGN_VERSION}_$ARCH.deb" &&
 cosign version &&
@@ -221,15 +221,15 @@ Fedora:
 mkdir -p ~/cosign-install && cd ~/cosign-install &&
 COSIGN_VERSION=3.1.4 &&
 ARCH="$(uname -m)" &&
-curl -fLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-$COSIGN_VERSION-1.$ARCH.rpm" &&
-curl -fLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign_checksums.txt" &&
+curl -fsSLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-$COSIGN_VERSION-1.$ARCH.rpm" &&
+curl -fsSLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign_checksums.txt" &&
 sha256sum -c --ignore-missing cosign_checksums.txt &&
 sudo dnf -y install "./cosign-$COSIGN_VERSION-1.$ARCH.rpm" &&
 cosign version &&
 cd ~
 ```
 
-On a default Fedora installation `dnf` may print `Warning: skipped OpenPGP checks for 1 package from repository: @commandline`: by default dnf does not check the signature of a package installed from a local file. The `sha256sum` check above verifies the package. `sha256sum` prints the package name followed by `OK`, and `cosign version` prints `GitVersion:    v3.1.4`. The checksum shows that the package matches the file list of the cosign release. To verify the cosign release signature as well, follow the section Verifying Cosign Releases of the [Sigstore installation documentation](https://docs.sigstore.dev/cosign/system_config/installation/). You can remove `~/cosign-install` afterwards.
+On a default Fedora installation `dnf` may print `Warning: skipped OpenPGP checks for 1 package from repository: @commandline`: by default dnf does not check the signature of a package installed from a local file. The `sha256sum` check above verifies the package. `sha256sum` prints the package name followed by `OK`, and `cosign version` prints the cosign logo and version details, among them `GitVersion:    v3.1.4`. The checksum shows that the package matches the file list of the cosign release. To verify the cosign release signature as well, follow the section Verifying Cosign Releases of the [Sigstore installation documentation](https://docs.sigstore.dev/cosign/system_config/installation/). You can remove `~/cosign-install` afterwards.
 
 **Without sudo.** Ask the administrator of the host to install `jq` with the command for your distribution above; the checks from step 9 on and the upgrade use it. Install cosign from the same official release as a program of your account:
 
@@ -237,15 +237,15 @@ On a default Fedora installation `dnf` may print `Warning: skipped OpenPGP check
 mkdir -p ~/cosign-install ~/.local/bin && cd ~/cosign-install &&
 COSIGN_VERSION=3.1.4 &&
 case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; *) echo "unsupported architecture" >&2; false ;; esac &&
-curl -fLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-$ARCH" &&
-curl -fLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign_checksums.txt" &&
+curl -fsSLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-$ARCH" &&
+curl -fsSLO "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign_checksums.txt" &&
 sha256sum -c --ignore-missing cosign_checksums.txt &&
 install -m 0755 "cosign-linux-$ARCH" ~/.local/bin/cosign &&
 ~/.local/bin/cosign version &&
 cd ~
 ```
 
-`sha256sum` prints `cosign-linux-amd64: OK` or `cosign-linux-arm64: OK`, and `cosign version` prints `GitVersion:    v3.1.4`. Then run `command -v cosign`. When it prints nothing, in this shell or in a later one, run `export PATH="$HOME/.local/bin:$PATH"` in that shell before step 5, as for Claude Code in step 10.
+`sha256sum` prints `cosign-linux-amd64: OK` or `cosign-linux-arm64: OK`, and `cosign version` prints the cosign logo and version details, among them `GitVersion:    v3.1.4`. Then run `command -v cosign`. When it prints nothing, in this shell or in a later one, run `export PATH="$HOME/.local/bin:$PATH"` in that shell before step 5, as for Claude Code in step 10.
 
 If a download fails, the block stops before it installs anything, for example with `curl: (22) The requested URL returned error: 504`. The block is safe to run again: `mkdir -p` keeps the directory and `curl -O` overwrites a file of an earlier attempt. A server error (HTTP 5xx) usually means that GitHub is temporarily unavailable; wait a few minutes and run the block again. If the error persists, download the package and `cosign_checksums.txt` of the same version on another machine that can reach GitHub, for example in a browser from the [cosign release page](https://github.com/sigstore/cosign/releases), copy both files into `~/cosign-install` on the host and run the block without its two `curl` lines: `sha256sum` checks the copied package in the same way. The NetOps release files of [step 5](#5-download-and-verify-the-release) are also downloaded from GitHub and need the same access.
 
