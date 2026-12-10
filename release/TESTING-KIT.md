@@ -30,7 +30,7 @@ Compare all 64 hexadecimal digits in the first field with the digest received th
 
 ## Step 5 of the quickstart with the kit
 
-With a kit, this section replaces step 5 of the quickstart: confirm the TEST public key as above, copy the files, run verification 1 and verification 2, then continue with step 6 of the quickstart. Record as `step5.rc` the exit code of verification 1.
+With a kit, this section replaces step 5 of the quickstart: confirm the TEST public key as above, copy the files, run verification 1 and verification 2, then continue with step 6 of the quickstart. Record as `step5.rc` the exit code of verification 1. In the report, this path is `step5.branch` `files-handed` (the kit is handed to you, not downloaded), although it replaces the **Files handed to you** blocks of the quickstart.
 
 Set `SOURCE` to the absolute path of the directory that holds the handed kit, for example `SOURCE="$HOME/netops-files"`, in the shell where you run the blocks. Then run this block to copy the files for this candidate into `~/netops`. The block does not set `SOURCE`; it stops with `Set SOURCE to the kit directory` when it is empty. If `~/netops` already holds `.env`, or a file of the kit is missing, the block stops before copying and names the reason. The copied files get the mode they had in `SOURCE`, limited by the umask; the instance directory (mode 700) keeps them private.
 
@@ -66,7 +66,7 @@ sha256sum -c --ignore-missing netops-<VERSION>-SHA256SUMS
 
 Require `Verified OK` from cosign and an `OK` line from `sha256sum` for each of `compose.yaml`, `env.example`, `netops-<VERSION>-manifest.json` and `TESTING-KIT.md`. The block must exit with 0. The `--ignore-missing` option skips the files left in the kit directory. If a required line is missing or a command fails, stop before step 6 and report the output. cosign also prints `WARNING: Skipping tlog verification is an insecure practice…`; this warning is expected for the TEST signature of the kit, which has no transparency-log entry, and `Verified OK` decides the result.
 
-To check the complete kit, use the same cosign command in the kit directory and then run `sha256sum -c netops-<VERSION>-SHA256SUMS` there. Require an `OK` line for every listed file and for every acceptance report handed over with the kit. A kit issued before the acceptance contains no acceptance reports.
+The checksum list covers the candidate assets, `TESTING-KIT.md` and any acceptance files of the kit, but `~/netops` receives only the files needed for the installation, so verification 1 checks only the four files above, with `--ignore-missing`. To check the complete kit as well (optional), use the same cosign command in the kit directory and then run `sha256sum -c netops-<VERSION>-SHA256SUMS` there, without `--ignore-missing`. Require an `OK` line for every listed file and for every acceptance report handed over with the kit. A kit issued before the acceptance contains no acceptance reports.
 
 After verification 1, use only `source.commit` from the verified kit manifest for `candidate_commit` in your blind installation report (see [The report of a blind installation](#the-report-of-a-blind-installation)). `jq -r '.source.commit' netops-<VERSION>-manifest.json` prints the 40 hexadecimal digits of the commit. It is the commit the candidate was built from. `jq -r '.vulnerability_gate' netops-<VERSION>-manifest.json` prints the scan summary of the candidate: `pass` (no findings) or `needs-assessment` (findings remain; their written assessments are `netops-<VERSION>-vulnerability-assessments.json` of the kit, covered by the checksum list). Both need no action for the installation test; continue. A candidate with `fail` or `unknown` cannot be released: report the value to the release maintainer.
 
@@ -85,7 +85,7 @@ Before publication, expect a nonzero exit code and a first error line that names
 Error: reading netops-<VERSION>-SHA256SUMS.sigstore.json: open netops-<VERSION>-SHA256SUMS.sigstore.json: no such file or directory
 ```
 
-Record the exit code in the report (`step5.release_rc`) and the first error line in the private protocol. Keep the TEST bundle under its original name. After publication, the same command on the files of the GitHub release prints `Verified OK`.
+cosign then prints a second line, starting with `error during command execution:`, with the same cause. Record the exit code in the report (`step5.release_rc`) and the first error line in the private protocol. Keep the TEST bundle under its original name. After publication, the same command on the files of the GitHub release prints `Verified OK`.
 
 ## The report of a blind installation
 

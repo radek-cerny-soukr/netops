@@ -82,7 +82,7 @@ NetOps 1.0.20 accepts Admin enrollments issued by 1.0.19 when the enrollment inp
 
 ## Verification and release
 
-Use cosign to verify the netops-1.0.20-SHA256SUMS file with `netops-1.0.20-SHA256SUMS.sigstore.json`. Check the downloaded files against the verified list and retain the signed image digest. [Verification steps](docs/quickstart-1.0.md#5-download-and-verify-the-release)
+Use cosign to verify the netops-1.0.20-SHA256SUMS file with `netops-1.0.20-SHA256SUMS.sigstore.json`. Check the downloaded files against the verified list and retain the signed image digest. A pre-publication test kit carries a TEST bundle (`.test-sigstore.json`) instead; its `TESTING-KIT.md` describes the verification. [Verification steps](docs/quickstart-1.0.md#5-download-and-verify-the-release)
 
 **Acceptance of 1.0.20:** The results are unconfirmed. Once the release is published, verify any published installation and MCP client acceptance reports against the signed `netops-1.0.20-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
 
