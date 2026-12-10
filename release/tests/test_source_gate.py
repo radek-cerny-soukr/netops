@@ -944,7 +944,7 @@ class ReleaseVersionText(unittest.TestCase):
         v = self.version
         for old, new in (("This README describes NetOps " + v + ",", "This README describes NetOps 0.9.9,"),
                          ("releases/download/v" + v + "/", "releases/download/v0.9.9/"),
-                         ("netops-" + v + "-SHA256SUMS ", "netops-0.9.9-SHA256SUMS "),
+                         ("netops-" + v + "-SHA256SUMS", "netops-0.9.9-SHA256SUMS"),
                          ("**Acceptance of " + v + ":**", "**Acceptance of 0.9.9:**")):
             with self.subTest(old=old):
                 self.assertIn(old, self.readme)

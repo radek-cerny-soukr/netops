@@ -8,6 +8,16 @@ loaded process slot of all shards (PARALLEL slots per shard; ties: lower
 slot, then lower shard) using the measured WEIGHTS, so the same tree always
 gives the same shards.
 
+Every CI run (push, pull request, candidate and a manual run) splits the
+modules of SPLIT_MODULES, when the tested tree supports it (the module has the line
+``PART = "NETOPS_TEST_PART"``), into disjoint parts ``<module>@<K>of<N>``: the
+runner runs part K of N in its own container with NETOPS_TEST_PART=K and
+NETOPS_TEST_PARTS=N, and the parts are placed like any other unit.  Together the
+parts run every test and every corpus case of the module exactly once, so the
+longest unit no longer sets the length of its shard.  A tested tree without
+the line (for example a release tag tested by a manual run,
+GITHUB_EVENT_NAME=workflow_dispatch) keeps the module whole.
+
 Time-sensitive modules (SERIAL_MODULES: a test with a wall-clock budget that
 fails when other test containers compete for the CPU) stay in the shard the
 split gives them, but the runner starts them only after the parallel part of
@@ -16,7 +26,7 @@ the shard has finished, one at a time, with no other test container running.
   --list                 print every test module, sorted (CI runs it on the
                          source and, from stdin, inside the product image and
                          compares both lists)
-  --shards N --shard K   print the modules of shard K, one per line: the
+  --shards N --shard K   print the units (modules or module parts) of shard K, one per line: the
                          parallel part longest first (the order the runner
                          starts them in), then the serial part
   --part parallel|serial with --shard: print only the modules the runner starts
@@ -27,10 +37,11 @@ the shard has finished, one at a time, with no other test container running.
                          contain every test module (default: eight shards,
                          UNIT_SHARDS of ci.yml and of the arm64 unit job of
                          candidate.yml);
-                         estimates include the redaction corpus. With
-                         GITHUB_EVENT_NAME=workflow_dispatch, run the whole
-                         corpus as one module; otherwise, use partitions when
-                         supported by the tested tree.
+                         estimates include the redaction corpus. The
+                         SPLIT_MODULES are split into parts when supported by
+                         the tested tree (also with
+                         GITHUB_EVENT_NAME=workflow_dispatch); otherwise
+                         every module is one unit.
   --tests DIR            split the test modules of another tree (a manual CI
                          run tests a released tag with the tools of the
                          workflow revision)
@@ -43,7 +54,6 @@ Standard library only; it never imports the product or the tests.
 """
 
 import argparse
-import os
 from pathlib import Path
 import sys
 
@@ -52,159 +62,175 @@ ROOT = Path(globals().get("__file__", "unit_shards.py")).resolve().parents[1]
 TESTS = ROOT / "tests" / "v1"
 
 # Seconds per module in the step "Run the installed product unit tests" of a CI unit job (4 vCPU
-# runner, PARALLEL processes). Measured on a reference workstation on 2026-12-08 (product image of
-# this tree, Python 3.15.2): one module per container with --cpus 1, six containers in parallel, whole
-# seconds (at least 1), times 0.91, the CI/workstation ratio of a 1.0.18 release candidate: its longest
-# unit test step took 426 s (a five-shard CI run) and the same split simulated with the module
-# durations measured on the workstation gives 468 s for its longest shard.
-# On 2026-12-10, the first redaction partition took 592.658 s with eight parts and 447.024 s
-# with twelve on a pinned Ryzen 7 9800X3D core (installed image, Python 3.15.2). Every partition
-# generates the whole corpus. Fit a fixed cost plus a cost divided by the partition count, then
-# scale to 406 s at eight parts (the 461 s amd64 job median minus the historical 55 s overhead).
-# The full corpus in a manual run is one partition, extrapolated by the same model. Apply the
-# same scale to the measured redaction window boundaries (414.034 s) and candidate scan (65.530 s).
+# runner, PARALLEL processes). Measured on 2026-12-10 on a reference workstation (i7-9700F, product
+# image of this tree, Python 3.15.2): one module per container with --cpus 1, six containers in
+# parallel, whole seconds (at least 1), times 1.39, the CI/workstation ratio of the module durations
+# in the amd64 CI runs 48558188419 and 48628930418 (four test containers on a 4 vCPU runner; the
+# arm64 runner of the candidate took 0.82 times the workstation duration).
+# The two split modules keep the CI durations of the whole module (a tree without parts): the eight floor
+# corpus partitions of the amd64 CI runs 48558188419 and 48628930418 took 3497 s and 3508 s together
+# (mostly beside idle slots), the window boundaries 282 s and 355 s. Their parts (SPLIT_MODULES) run
+# beside three other containers like every module and were measured on the workstation: a 32nd of the
+# floor corpus took 110 s plus 4.3 s of container start, module import and corpus generation (part 0
+# 22.4 s more for the tests that are not split); the window boundaries took 340 s, 13.1 s of them in
+# the tests that only part 0 runs.
 # The --check estimates cover the test step. Checkout, image preparation, selftest and upload
 # take additional job time.
 # A module without a weight gets DEFAULT_WEIGHT; --check refuses weights of modules that no longer exist.
 REDACTION_FLOOR = "test_redaction_1_0_6_floor"
-REDACTION_FLOOR_FIXED = 107.0
-REDACTION_FLOOR_SPLIT = 2394.0
+REDACTION_WINDOWS = "test_redaction_window_boundaries"
 WEIGHTS = {
-    "test_abandoned_large": 7.3,
-    "test_admin_running_enrollment": 2.7,
-    "test_admin_text_limits": 9.1,
-    "test_admission_negatives": 7.3,
-    "test_admission_uvicorn": 3.6,
-    "test_argument_items_contract": 2.7,
-    "test_argument_items_independent": 101.0,
-    "test_audit_admission_owner_parent": 0.9,
-    "test_audit_cancellation": 2.7,
-    "test_audit_contract_negatives": 2.7,
-    "test_audit_file_order": 11.8,
-    "test_audit_pending_truth": 3.6,
-    "test_audit_shutdown": 13.7,
-    "test_auditor_admin_gate_compatibility": 1.8,
-    "test_auditor_ctrl_c_message": 2.7,
-    "test_auditor_inputs": 1.8,
-    "test_auditor_running_collect": 13.7,
-    "test_auditor_text_limits": 6.4,
-    "test_body_receive_deadline": 4.5,
-    "test_bootstrap_directories": 0.9,
-    "test_ca_and_audit_recovery": 5.5,
-    "test_catalog_paging_block": 8.2,
-    "test_cli_operation_scope": 2.7,
-    "test_collect_inventory_guidance": 2.7,
-    "test_config_block": 22.8,
-    "test_config_embedded_cli": 0.9,
-    "test_config_embedded_operational": 1.8,
-    "test_config_embedded_operational_actual802": 1.8,
-    "test_config_embedded_operational_families": 1.8,
-    "test_config_embedded_operational_get_aliases": 1.8,
-    "test_config_embedded_operational_shell": 1.8,
-    "test_config_export_integrity": 199.3,
-    "test_config_export_integrity_pages": 66.4,
-    "test_config_filter_block": 11.8,
-    "test_config_fortiadc": 3.6,
-    "test_config_fortios_visibility": 27.3,
-    "test_config_framed_stream_block": 2.7,
-    "test_config_full_engine": 83.7,
-    "test_config_full_exceptions": 1.8,
-    "test_config_full_filter": 15.5,
-    "test_config_full_fortios": 1.8,
-    "test_config_full_redaction": 0.9,
-    "test_config_minimal_real_fortios": 46.4,
-    "test_config_semantic_redaction": 2.7,
-    "test_config_sibling_headers": 14.6,
-    "test_config_unsupported_firmware": 7.3,
-    "test_configuration_diagnostics": 3.6,
-    "test_configure_exception_boundary": 2.7,
-    "test_configure_failure_origin": 2.7,
-    "test_configure_guidance_boundary": 3.6,
-    "test_diagnostic_block": 7.3,
-    "test_diagnostic_precision": 3.6,
-    "test_f3_unreachable_ssh": 17.3,
-    "test_fortiadc_audit_parity": 1.8,
-    "test_fortiadc_f1_contract": 3.6,
-    "test_fortiadc_live_export": 3.6,
-    "test_fortiadc_profile_coverage": 1.8,
-    "test_gateway_operator_inputs": 13.7,
-    "test_health_live_tail": 1.8,
-    "test_health_queue_bytes": 0.9,
-    "test_healthz": 3.6,
-    "test_helper_assigned_secrets": 30.0,
-    "test_helper_pagination_null": 49.1,
-    "test_helper_prompts": 2.7,
-    "test_helper_redaction_contract": 29.1,
-    "test_helper_redaction_formats": 3.6,
-    "test_helper_status_version": 1.8,
-    "test_helper_text_limits": 30.0,
-    "test_history_bridge": 3.6,
-    "test_import_read_only": 5.5,
-    "test_init_audit_choice": 0.9,
-    "test_init_server_name_placeholder": 1.8,
-    "test_initialization_guidance": 1.8,
-    "test_linear_time_parsers": 4.5,
-    "test_mcp_argument_guidance": 7.3,
-    "test_network_overview_bridge": 4.5,
-    "test_nul_rejection_syslog": 0.9,
-    "test_operator_failure_consistency": 3.6,
-    "test_operator_faults": 2.7,
-    "test_parser_watchdog": 4.5,
-    "test_partial_body_ownership": 2.7,
-    "test_pending_truth_contract": 0.9,
-    "test_port_ranges": 2.7,
-    "test_probe_vantage": 1.8,
-    "test_progress_bridge": 0.9,
-    "test_progress_delivery_failures": 2.7,
-    "test_progress_stream": 7.3,
-    "test_proxy_banner_classification": 1.8,
-    "test_proxy_negotiation_diagnostics": 1.8,
-    "test_pseudonym_root_backup": 1.8,
-    "test_psk_occurrence_labels": 4.5,
-    "test_read_admission_permissions": 0.9,
-    REDACTION_FLOOR: REDACTION_FLOOR_FIXED + REDACTION_FLOOR_SPLIT,
-    "test_redaction_adversarial": 12.7,
-    "test_redaction_candidate_contract": 0.9,
-    "test_redaction_candidate_scan": 45.0,
-    "test_redaction_capability": 0.9,
-    "test_redaction_fastpath_contract": 0.9,
-    "test_redaction_json_accounts": 2.7,
-    "test_redaction_private_keys": 0.9,
-    "test_redaction_secret_class_values": 0.9,
-    "test_redaction_short_string_contract": 1.8,
-    "test_redaction_spans_serialization": 0.9,
-    "test_redaction_window_boundaries": 284.0,
-    "test_required_nul_rejection": 1.8,
-    "test_response_send_deadline": 3.6,
-    "test_response_snmp_context": 0.9,
-    "test_results": 4.5,
-    "test_runtime": 7.3,
-    "test_scope_field_names": 1.8,
-    "test_security_modes": 5.5,
-    "test_selftest_manifest_contract": 5.5,
-    "test_selftest_tools": 6.4,
-    "test_snmp_config_credentials": 2.7,
-    "test_snmpv3_auth": 0.9,
-    "test_snmpv3_engine": 2.7,
-    "test_start_role_config_admission": 2.7,
-    "test_start_semantic_admission": 2.7,
-    "test_startup_rpc": 2.7,
-    "test_state_version": 2.7,
-    "test_switch_managed_bridge": 3.6,
-    "test_switch_read_audit_g2a": 1.8,
-    "test_syslog_completed_bytes_preserved": 9.1,
-    "test_syslog_parts": 40.0,
-    "test_syslog_reassemble_cli": 20.9,
-    "test_syslog_tls": 10.0,
-    "test_tls_ca_guidance": 2.7,
-    "test_triage_unreachable_bridge": 3.6,
-    "test_upgrade_previous_release": 2.7,
-    "test_webhook_safeguard_redaction": 1.8,
-    "test_worker_configuration_guidance": 4.5,
-    "test_worker_owned_transform": 0.9,
-    "test_worker_snmp_get": 1.8,
+    "test_abandoned_large": 9.7,
+    "test_admin_running_enrollment": 2.8,
+    "test_admin_text_limits": 13.9,
+    "test_admission_negatives": 9.7,
+    "test_admission_uvicorn": 4.2,
+    "test_argument_items_contract": 2.8,
+    "test_argument_items_independent": 155.7,
+    "test_audit_admission_owner_parent": 1.4,
+    "test_audit_cancellation": 4.2,
+    "test_audit_contract_negatives": 4.2,
+    "test_audit_file_order": 36.1,
+    "test_audit_pending_truth": 9.7,
+    "test_audit_shutdown": 20.8,
+    "test_auditor_admin_gate_compatibility": 1.4,
+    "test_auditor_ctrl_c_message": 2.8,
+    "test_auditor_inputs": 2.8,
+    "test_auditor_running_collect": 22.2,
+    "test_auditor_text_limits": 8.3,
+    "test_body_receive_deadline": 5.6,
+    "test_bootstrap_directories": 1.4,
+    "test_ca_and_audit_recovery": 12.5,
+    "test_catalog_paging_block": 12.5,
+    "test_cli_operation_scope": 2.8,
+    "test_collect_inventory_guidance": 4.2,
+    "test_config_block": 36.1,
+    "test_config_embedded_cli": 1.4,
+    "test_config_embedded_operational": 1.4,
+    "test_config_embedded_operational_actual802": 1.4,
+    "test_config_embedded_operational_families": 1.4,
+    "test_config_embedded_operational_get_aliases": 1.4,
+    "test_config_embedded_operational_shell": 1.4,
+    "test_config_export_integrity": 155.7,
+    "test_config_export_integrity_pages": 105.6,
+    "test_config_filter_block": 16.7,
+    "test_config_fortiadc": 5.6,
+    "test_config_fortios_visibility": 41.7,
+    "test_config_framed_stream_block": 4.2,
+    "test_config_full_engine": 125.1,
+    "test_config_full_exceptions": 1.4,
+    "test_config_full_filter": 25.0,
+    "test_config_full_fortios": 1.4,
+    "test_config_full_redaction": 1.4,
+    "test_config_minimal_real_fortios": 72.3,
+    "test_config_semantic_redaction": 4.2,
+    "test_config_sibling_headers": 23.6,
+    "test_config_unsupported_firmware": 11.1,
+    "test_configuration_diagnostics": 5.6,
+    "test_configure_exception_boundary": 2.8,
+    "test_configure_failure_origin": 4.2,
+    "test_configure_guidance_boundary": 5.6,
+    "test_diagnostic_block": 11.1,
+    "test_diagnostic_precision": 5.6,
+    "test_f3_unreachable_ssh": 26.4,
+    "test_fortiadc_audit_parity": 1.4,
+    "test_fortiadc_f1_contract": 4.2,
+    "test_fortiadc_live_export": 4.2,
+    "test_fortiadc_profile_coverage": 2.8,
+    "test_gateway_operator_inputs": 34.8,
+    "test_health_live_tail": 1.4,
+    "test_health_queue_bytes": 1.4,
+    "test_healthz": 5.6,
+    "test_helper_assigned_secrets": 52.8,
+    "test_helper_pagination_null": 83.4,
+    "test_helper_prompts": 2.8,
+    "test_helper_redaction_contract": 50.0,
+    "test_helper_redaction_formats": 5.6,
+    "test_helper_status_version": 1.4,
+    "test_helper_text_limits": 52.8,
+    "test_history_bridge": 4.2,
+    "test_import_read_only": 9.7,
+    "test_init_audit_choice": 2.8,
+    "test_init_server_name_placeholder": 1.4,
+    "test_initialization_guidance": 2.8,
+    "test_linear_time_parsers": 8.3,
+    "test_mcp_argument_guidance": 11.1,
+    "test_network_overview_bridge": 6.9,
+    "test_nul_rejection_syslog": 1.4,
+    "test_operator_failure_consistency": 4.2,
+    "test_operator_faults": 2.8,
+    "test_parser_watchdog": 5.6,
+    "test_partial_body_ownership": 2.8,
+    "test_pending_truth_contract": 1.4,
+    "test_port_ranges": 4.2,
+    "test_probe_vantage": 2.8,
+    "test_progress_bridge": 1.4,
+    "test_progress_delivery_failures": 2.8,
+    "test_progress_stream": 11.1,
+    "test_proxy_banner_classification": 1.4,
+    "test_proxy_negotiation_diagnostics": 1.4,
+    "test_pseudonym_root_backup": 11.1,
+    "test_psk_occurrence_labels": 5.6,
+    "test_read_admission_permissions": 1.4,
+    REDACTION_FLOOR: 3500.0,
+    "test_redaction_adversarial": 30.6,
+    "test_redaction_candidate_contract": 1.4,
+    "test_redaction_candidate_scan": 59.8,
+    "test_redaction_capability": 1.4,
+    "test_redaction_fastpath_contract": 1.4,
+    "test_redaction_json_accounts": 4.2,
+    "test_redaction_private_keys": 1.4,
+    "test_redaction_secret_class_values": 1.4,
+    "test_redaction_short_string_contract": 2.8,
+    "test_redaction_spans_serialization": 1.4,
+    REDACTION_WINDOWS: 320.0,
+    "test_required_nul_rejection": 1.4,
+    "test_response_send_deadline": 6.9,
+    "test_response_snmp_context": 1.4,
+    "test_results": 5.6,
+    "test_runtime": 12.5,
+    "test_scope_field_names": 2.8,
+    "test_security_modes": 13.9,
+    "test_selftest_manifest_contract": 8.3,
+    "test_selftest_tools": 9.7,
+    "test_snmp_config_credentials": 4.2,
+    "test_snmpv3_auth": 1.4,
+    "test_snmpv3_engine": 2.8,
+    "test_start_role_config_admission": 2.8,
+    "test_start_semantic_admission": 2.8,
+    "test_startup_rpc": 2.8,
+    "test_state_version": 2.8,
+    "test_switch_managed_bridge": 5.6,
+    "test_switch_read_audit_g2a": 2.8,
+    "test_syslog_completed_bytes_preserved": 27.8,
+    "test_syslog_parts": 58.4,
+    "test_syslog_reassemble_cli": 61.2,
+    "test_syslog_tls": 19.5,
+    "test_tls_ca_guidance": 2.8,
+    "test_triage_unreachable_bridge": 5.6,
+    "test_upgrade_previous_release": 4.2,
+    "test_webhook_safeguard_redaction": 1.4,
+    "test_worker_configuration_guidance": 5.6,
+    "test_worker_owned_transform": 1.4,
+    "test_worker_snmp_get": 2.8,
 }
 DEFAULT_WEIGHT = 10.0
+# Modules that CI (also a manual run) splits into disjoint parts: module -> (number of parts, seconds of all parts
+# together without SPLIT_OVERHEAD, seconds that only part 0 adds: the tests that are not split run
+# there), workstation times 1.39 like WEIGHTS. 48 parts of the floor corpus
+# (six per shard of eight) fill the process slots evenly (estimates 237-251 s; 32 parts leave 264-315 s);
+# the window boundaries are split by label and known-secret shift. The module reads its part
+# from PART_ENV and the number of parts from PARTS_ENV; without both it runs whole.
+SPLIT_MODULES = {
+    REDACTION_FLOOR: (48, 4892.8, 31.1),
+    REDACTION_WINDOWS: (4, 454.7, 18.2),
+}
+# Cost of every part beyond its share: container start, module import, regenerating a seeded corpus.
+SPLIT_OVERHEAD = 6.0
+PART_ENV = "NETOPS_TEST_PART"
+PARTS_ENV = "NETOPS_TEST_PARTS"
+# A split module declares the support with this line (a tree without it keeps the module whole).
+SPLIT_MARKER = 'PART = "%s"' % PART_ENV
 # Modules with a wall-clock budget inside the test: under four concurrent test
 # containers test_admin_text_limits exceeded its 10 s parser budget on GitHub
 # (runs 45022462276 and 45022466018) although it passes alone.  Each runs in its
@@ -237,6 +263,53 @@ def modules(tests=TESTS):
     if not found:
         raise ShardError("no test modules in %s" % tests)
     return found
+
+
+def unit(module, part, parts):
+    return "%s@%dof%d" % (module, part, parts)
+
+
+def split_unit(name):
+    """(module, part, parts) of a unit; part and parts are None for a whole module."""
+    module, separator, rest = name.partition("@")
+    if not separator:
+        return name, None, None
+    part, of, parts = rest.partition("of")
+    if not (of and part.isdigit() and parts.isdigit() and 0 <= int(part) < int(parts)):
+        raise ShardError("not a test unit: %s" % name)
+    return module, int(part), int(parts)
+
+
+def splittable(tests, names, event=None):
+    """The SPLIT_MODULES that the tested tree can split, in every CI event.
+
+    A manual run (workflow_dispatch) splits too: the whole floor corpus in one process (~3500 s on
+    GitHub) would exceed the manual timeout of its shard.  A tree without SPLIT_MARKER (an older
+    release) keeps the module whole as before.  ``event`` is kept for callers and tests.
+    """
+    found = {}
+    for module, split in SPLIT_MODULES.items():
+        if module in names:
+            source = Path(tests, module + ".py").read_text(encoding="utf-8")
+            if SPLIT_MARKER in source.splitlines():
+                found[module] = split
+    return found
+
+
+def units(names, weights, split):
+    """Replace every module of ``split`` by its parts; weights of other names (also stale ones) stay."""
+    result, unit_weights = [], dict(weights)
+    for name in names:
+        if name not in split:
+            result.append(name)
+            continue
+        parts, seconds, first = split[name]
+        unit_weights.pop(name, None)
+        share = seconds / parts
+        for part in range(parts):
+            result.append(unit(name, part, parts))
+            unit_weights[result[-1]] = share + SPLIT_OVERHEAD + (first if part == 0 else 0.0)
+    return result, unit_weights
 
 
 def assign(names, shards, weights=None, parallel=None, serial=None):
@@ -311,6 +384,17 @@ def check(names, shards, weights=None, ignore_stale=False, serial=None, parallel
             if name in seen:
                 errors.append("%s is in shards %d and %d" % (name, seen[name], number))
             seen[name] = number
+    split = {}
+    for name in names:
+        module, part, count = split_unit(name)
+        if part is not None:
+            split.setdefault(module, []).append((part, count))
+    for module, found in sorted(split.items()):
+        counts = {count for _, count in found}
+        if module in names or len(counts) != 1 or sorted(part for part, _ in found) != list(range(counts.pop())):
+            errors.append("parts of %s do not cover it exactly once" % module)
+        if module in serial:
+            errors.append("serial module %s is split" % module)
     missing = sorted(set(names) - set(seen))
     if missing:
         errors.append("modules in no shard: " + ", ".join(missing))
@@ -349,40 +433,28 @@ def main(argv=None):
             args.shards = DEFAULT_SHARDS
         if args.part and (args.check or args.shard is None):
             parser.error("--part needs --shard and cannot be combined with --check")
-        weights = WEIGHTS
-        parallel = PARALLEL
-        partitioned = False
-        if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" and REDACTION_FLOOR in names:
-            floor_source = Path(args.tests, REDACTION_FLOOR + ".py").read_text(encoding="utf-8")
-            partitioned = 'PART = "NETOPS_REDACTION_FUZZ_PART"' in floor_source.splitlines()
-            if partitioned:
-                # Branch CI starts one partition in each runner's first slot.
-                # Balance the other modules across the remaining slots.
-                weights = {**WEIGHTS, REDACTION_FLOOR: 0}
-                parallel = PARALLEL - 1
+        split = splittable(args.tests, names)
+        unweighted = sorted(set(names) - set(WEIGHTS))
+        names, weights = units(names, WEIGHTS, split)
         if args.check:
-            errors, plan, loads = check(names, args.shards, weights,
-                                       ignore_stale=args.ignore_stale_weights, parallel=parallel)
-            if partitioned:
-                print("branch CI: redaction corpus split into %d partitions" % args.shards)
-            unweighted = sorted(set(names) - set(WEIGHTS))
+            errors, plan, loads = check(names, args.shards, weights, ignore_stale=args.ignore_stale_weights)
+            for module, (count, _, _) in sorted(split.items()):
+                print("CI: %s split into %d parts" % (module, count))
             if unweighted:
                 print("modules without a measured weight (%.0f s assumed): %s" % (DEFAULT_WEIGHT, ", ".join(unweighted)))
             for number, (members, load) in enumerate(zip(plan, loads), 1):
                 alone = parts(members)[1]
-                if partitioned:
-                    floor_seconds = REDACTION_FLOOR_FIXED + REDACTION_FLOOR_SPLIT / args.shards
-                    load = max(load, floor_seconds + sum(weights.get(name, DEFAULT_WEIGHT) for name in alone))
-                print("shard %d/%d: %d modules (%d run alone afterwards%s), estimated %.0f s at the measured speed with %d processes"
+                print("shard %d/%d: %d units (%d run alone afterwards%s), estimated %.0f s at the measured speed with %d processes"
                       % (number, args.shards, len(members), len(alone), (": " + ", ".join(alone)) if alone else "",
                          load, PARALLEL))
-            print("%d test modules in %d shards" % (sum(len(members) for members in plan), args.shards))
+            print("%d test units of %d test modules in %d shards"
+                  % (sum(len(members) for members in plan), len(modules(args.tests)), args.shards))
             for error in errors:
                 print("error: " + error, file=sys.stderr)
             return 1 if errors else 0
         if args.shard is None or not 1 <= args.shard <= args.shards:
             parser.error("--shard must be between 1 and --shards")
-        plan, _ = assign(names, args.shards, weights, parallel=parallel)
+        plan, _ = assign(names, args.shards, weights)
         members = plan[args.shard - 1]
         if args.part:
             members = parts(members)[0 if args.part == "parallel" else 1]

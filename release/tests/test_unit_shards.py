@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,9 +17,9 @@ shards = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(shards)
 
 UNIT_DOCKER = ("docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --memory 2g --cap-drop ALL "
-               "-e NETOPS_REDACTION_FUZZ_PART -e NETOPS_REDACTION_FUZZ_PARTS "
+               "-e NETOPS_TEST_PART -e NETOPS_TEST_PARTS "
                "--security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python \"$ref\" "
-               "-B -m unittest -v \"$1\"")
+               "-B -m unittest -v \"$module\"")
 
 CANDIDATE = WORKFLOW.with_name("candidate.yml")
 # Jobs that run the installed product unit tests in shards: ci.yml unit (amd64, image built from the
@@ -74,6 +75,18 @@ def unit_timeouts(count, automatic, manual):
             for shard in range(1, count + 1)
         }
     return matrices
+
+
+def workflow_unit_timeouts():
+    # the limits deployed in the workflows: {workflow: {shard: (automatic, manual)}}
+    limits = {}
+    for workflow, job in UNIT_JOBS.items():
+        body = job_bodies(WORKFLOW.with_name(workflow + ".yml").read_text(encoding="utf-8"))[job]
+        rows = re.findall(r"(?m)^          - shard: (\d+)\n"
+                          r"            timeout: (\d+)(?: #.*)?$"
+                          r"\n            legacy_timeout: (\d+)(?: #.*)?$", body)
+        limits[workflow] = {int(shard): (int(normal), int(legacy)) for shard, normal, legacy in rows}
+    return limits
 
 
 def workflow_text():
@@ -243,6 +256,63 @@ class SerialModules(unittest.TestCase):
         self.assertTrue(set(shards.SERIAL_MODULES) <= set(shards.WEIGHTS))
 
 
+class SplitModules(unittest.TestCase):
+    """Branch CI runs the parts of a split module like separate modules; together they are the module once."""
+
+    def test_units_replace_a_split_module_by_its_parts(self):
+        names, weights = shards.units(["test_a", "test_big", "test_c"], {"test_big": 30.0, "test_gone": 1.0},
+                                      {"test_big": (4, 40.0, 3.0)})
+        self.assertEqual(names, ["test_a"] + ["test_big@%dof4" % part for part in range(4)] + ["test_c"])
+        overhead = shards.SPLIT_OVERHEAD
+        # the parts share their 40 s; part 0 also runs the tests that are not split (3 s)
+        self.assertEqual([weights["test_big@%dof4" % part] for part in range(4)],
+                         [10.0 + overhead + 3.0] + [10.0 + overhead] * 3)
+        # weights of modules that do not exist stay, so --check still names them
+        self.assertNotIn("test_big", weights)
+        self.assertEqual(weights["test_gone"], 1.0)
+        self.assertEqual(shards.units(["test_a"], {}, {"test_big": (4, 40.0, 3.0)}), (["test_a"], {}))
+
+    def test_unit_names_are_parsed_strictly(self):
+        self.assertEqual(shards.split_unit("test_a"), ("test_a", None, None))
+        self.assertEqual(shards.split_unit("test_a@3of32"), ("test_a", 3, 32))
+        for wrong in ("test_a@32of32", "test_a@-1of4", "test_a@xof4", "test_a@1of", "test_a@1", "test_a@of4"):
+            with self.subTest(unit=wrong), self.assertRaises(shards.ShardError):
+                shards.split_unit(wrong)
+
+    def test_check_proves_that_the_parts_cover_a_module_exactly_once(self):
+        whole = ["test_a", "test_b@0of2", "test_b@1of2"]
+        self.assertEqual(shards.check(whole, 2, {}, serial=())[0], [])
+        for broken in (["test_a", "test_b@0of2"], ["test_a", "test_b@0of2", "test_b@1of3", "test_b@2of3"],
+                       ["test_a", "test_b", "test_b@0of2", "test_b@1of2"], ["test_a", "test_b@0of2", "test_b@1of2", "test_b@1of2"]):
+            with self.subTest(units=broken):
+                errors, _, _ = shards.check(broken, 2, {}, serial=())
+                self.assertIn("parts of test_b do not cover it exactly once", errors)
+        errors, _, _ = shards.check(whole, 2, {}, serial=("test_b",), ignore_stale=True)
+        self.assertIn("serial module test_b is split", errors)
+
+    def test_every_ci_event_splits_only_a_tree_that_declares_the_parts(self):
+        with tempfile.TemporaryDirectory(prefix="unit-split-") as directory:
+            tree = Path(directory)
+            floor, windows = shards.REDACTION_FLOOR, shards.REDACTION_WINDOWS
+            (tree / (floor + ".py")).write_text('PART = "NETOPS_REDACTION_FUZZ_PART"\n', encoding="utf-8")
+            (tree / (windows + ".py")).write_text(shards.SPLIT_MARKER + "\n", encoding="utf-8")
+            names = [floor, windows, "test_other"]
+            self.assertEqual(shards.splittable(tree, names, event="push"), {windows: shards.SPLIT_MODULES[windows]})
+            self.assertEqual(shards.splittable(tree, names, event="pull_request"), {windows: shards.SPLIT_MODULES[windows]})
+            self.assertEqual(shards.splittable(tree, names, event="workflow_dispatch"), {windows: shards.SPLIT_MODULES[windows]})
+            self.assertEqual(shards.splittable(tree, ["test_other"], event="push"), {})
+
+    def test_the_split_modules_of_this_tree_declare_their_parts(self):
+        tests = ROOT / "tests" / "v1"
+        self.assertEqual(set(shards.splittable(tests, shards.modules(), event="push")), set(shards.SPLIT_MODULES))
+        self.assertFalse(set(shards.SPLIT_MODULES) & set(shards.SERIAL_MODULES))
+        for module in shards.SPLIT_MODULES:
+            with self.subTest(module=module):
+                source = (tests / (module + ".py")).read_text(encoding="utf-8")
+                self.assertIn('PARTS = "%s"' % shards.PARTS_ENV, source.splitlines())
+                self.assertIn("def load_tests(", source)
+
+
 class RepositoryShards(unittest.TestCase):
     def run_tool(self, *args, event=None):
         environment = os.environ.copy()
@@ -277,16 +347,16 @@ class RepositoryShards(unittest.TestCase):
         explicit = self.run_tool("--shards", str(count), "--check")
         self.assertEqual((default.returncode, explicit.returncode), (0, 0), default.stderr + explicit.stderr)
         self.assertEqual(default.stdout, explicit.stdout)
-        self.assertIn("redaction corpus split into %d partitions" % count, default.stdout)
+        for module, (parts, _, _) in shards.SPLIT_MODULES.items():
+            self.assertIn("CI: %s split into %d parts" % (module, parts), default.stdout)
         estimates = [int(value) for value in re.findall(r"estimated (\d+) s", default.stdout)]
         self.assertEqual(len(estimates), count)
         serial_seconds = sum(shards.WEIGHTS[name] for name in shards.SERIAL_MODULES)
         self.assertLessEqual(max(estimates) - min(estimates), math.ceil(serial_seconds))
 
-    def test_ci_modes_keep_redaction_within_the_proposed_workflow_timeouts(self):
+    def test_ci_modes_keep_redaction_within_the_deployed_workflow_timeouts(self):
         count, _ = configured_shards()
-        timeouts = unit_timeouts(count, UNIT_SHARD_SECONDS, MANUAL_SHARD_SECONDS)
-        legacy_plan, _ = shards.assign(shards.modules(), count)
+        timeouts = workflow_unit_timeouts()
         for event in ("push", "pull_request", "workflow_dispatch"):
             manual = event == "workflow_dispatch"
             with self.subTest(event=event):
@@ -294,7 +364,8 @@ class RepositoryShards(unittest.TestCase):
                 check_args = ("--ignore-stale-weights",) if manual else ()
                 report = self.run_tool(*args, "--check", *check_args, event=event)
                 self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
-                self.assertEqual("redaction corpus split" in report.stdout, not manual)
+                # a manual run splits a tree that declares the parts like branch CI does
+                self.assertIn("CI: %s split into" % shards.REDACTION_FLOOR, report.stdout)
                 estimates = [int(value) for value in re.findall(r"estimated (\d+) s", report.stdout)]
                 self.assertEqual(len(estimates), count)
                 for workflow, limits in timeouts.items():
@@ -303,12 +374,27 @@ class RepositoryShards(unittest.TestCase):
                             automatic_limit, manual_limit = limits[shard]
                             self.assertLess(estimate + 55, (manual_limit if manual else automatic_limit) * 60)
                 if manual:
-                    self.assertIn(shards.REDACTION_FLOOR, legacy_plan[0])
-                    self.assertGreaterEqual(estimates[0], round(shards.WEIGHTS[shards.REDACTION_FLOOR]))
-                    for number, expected in enumerate(legacy_plan, 1):
-                        plan = self.run_tool(*args, "--shard", str(number), event=event)
-                        self.assertEqual(plan.returncode, 0, plan.stderr)
-                        self.assertEqual(plan.stdout.splitlines(), expected)
+                    self.assertEqual(report.stdout, self.run_tool(*args, "--check", *check_args, event="push").stdout)
+
+    def test_a_manual_run_of_a_tree_without_parts_keeps_every_module_whole(self):
+        # an older release tree: the same modules, no SPLIT_MARKER in the split modules
+        count, _ = configured_shards()
+        legacy_plan, _ = shards.assign(shards.modules(), count)
+        self.assertIn(shards.REDACTION_FLOOR, legacy_plan[0])
+        with tempfile.TemporaryDirectory(prefix="unit-legacy-") as directory:
+            for name in shards.modules():
+                (Path(directory) / (name + ".py")).write_text("", encoding="utf-8")
+            args = ("--tests", directory, "--shards", str(count))
+            report = self.run_tool(*args, "--check", "--ignore-stale-weights", event="workflow_dispatch")
+            self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
+            self.assertNotIn("split into", report.stdout)
+            estimates = [int(value) for value in re.findall(r"estimated (\d+) s", report.stdout)]
+            self.assertEqual(len(estimates), count)
+            self.assertGreaterEqual(estimates[0], round(shards.WEIGHTS[shards.REDACTION_FLOOR]))
+            for number, expected in enumerate(legacy_plan, 1):
+                plan = self.run_tool(*args, "--shard", str(number), event="workflow_dispatch")
+                self.assertEqual(plan.returncode, 0, plan.stderr)
+                self.assertEqual(plan.stdout.splitlines(), expected)
 
     def test_union_of_the_configured_shards_is_every_test_module_once(self):
         count, _ = configured_shards()
@@ -334,7 +420,10 @@ class RepositoryShards(unittest.TestCase):
                 self.assertTrue(set(serial.stdout.split()) <= set(shards.SERIAL_MODULES))
                 self.assertFalse(set(running.stdout.split()) & set(shards.SERIAL_MODULES))
                 alone += serial.stdout.split()
-        self.assertEqual(sorted(union), everything)
+        parts = {name for name in union if "@" in name}
+        self.assertEqual(parts, {shards.unit(module, part, count) for module, (count, _, _) in shards.SPLIT_MODULES.items()
+                                 for part in range(count)})
+        self.assertEqual(sorted({name.split("@")[0] for name in union}), everything)
         self.assertEqual(len(union), len(set(union)))
         # every time-sensitive module runs alone in exactly one shard
         self.assertEqual(sorted(alone), sorted(shards.SERIAL_MODULES))
@@ -487,18 +576,19 @@ class Workflow(unittest.TestCase):
         self.assertLess(body.index("Pull the pushed arm64 image by digest"), body.index("Run the installed product unit tests"))
         self.assertNotIn("unittest discover", candidate)
 
-    def check_unit_pipeline(self, failing, tools_directory=".", failing_module="test_a"):
+    def check_unit_pipeline(self, failing, tools_directory=".", failing_module="test_a", names=("test_a", "test_b", "test_c")):
         with tempfile.TemporaryDirectory(prefix="unit-pipeline-") as directory:
             root = Path(directory)
             # a manual run keeps the shard tool of the workflow revision in ci-tools/, the tested tree has none
             (root / tools_directory / "release").mkdir(parents=True)
-            names = ("test_a", "test_b", "test_c")
-            # test_c is the time-sensitive module of the shard
+            # the last unit (test_c) is the time-sensitive module of the shard; a unit <module>@<K>of<N> is a part
             (root / tools_directory / "release" / "unit_shards.py").write_text(
                 "import sys\n"
                 "names = %r\n"
-                "if '--part' in sys.argv:\n"
-                "    names = names[2:] if sys.argv[sys.argv.index('--part') + 1] == 'serial' else names[:2]\n"
+                "if '--list' in sys.argv:\n"
+                "    names = sorted({name.split('@')[0] for name in names})\n"
+                "elif '--part' in sys.argv:\n"
+                "    names = names[-1:] if sys.argv[sys.argv.index('--part') + 1] == 'serial' else names[:-1]\n"
                 "print('\\n'.join(names))\n" % (names,), encoding="utf-8")
             temp = root / "runner-temp"
             temp.mkdir()
@@ -510,9 +600,9 @@ class Workflow(unittest.TestCase):
             docker = tools / "docker"
             docker.write_text(
                 "#!/bin/bash\n"
-                "module=\"${@: -1}\"\n"
+                "module=\"${@: -1}${NETOPS_TEST_PART:+@${NETOPS_TEST_PART}of${NETOPS_TEST_PARTS}}\"\n"
                 "if [[ \"$*\" == *\"--tests /opt/netops/tests --list\"* ]]; then printf 'test_a\\ntest_b\\ntest_c\\n'; exit 0; fi\n"
-                "printf '%s\\n' \"$*\" > \"$CALLS/$module\"\n"
+                "printf '%s\\nenvironment=%s/%s\\n' \"$*\" \"${NETOPS_TEST_PART-unset}\" \"${NETOPS_TEST_PARTS-unset}\" > \"$CALLS/$module\"\n"
                 "printf 'start %s\\n' \"$module\" >> \"$EVENTS\"\n"
                 "sleep 0.3\n"
                 "printf 'fixture output %s\\n' \"$module\"\n"
@@ -532,21 +622,27 @@ class Workflow(unittest.TestCase):
                                     env=environment, capture_output=True, text=True, timeout=60)
             diagnostic = result.stdout + result.stderr
             self.assertEqual(result.returncode != 0, bool(failing), diagnostic)
-            self.assertEqual(sorted(os.listdir(calls)), list(names), diagnostic)
+            self.assertEqual(sorted(os.listdir(calls)), sorted(names), diagnostic)
             for name in names:
                 with self.subTest(module=name):
                     call = (calls / name).read_text(encoding="utf-8")
+                    module, _, part = name.partition("@")
+                    # the container runs the module; only a part gets its part and the number of parts
+                    self.assertIn(" -m unittest -v %s\n" % module, call)
+                    self.assertIn("environment=%s\n" % ("/".join(part.split("of")) if part else "unset/unset"), call)
                     self.assertIn("--network none --read-only", call)
                     self.assertIn("--cap-drop ALL", call)
                     self.assertIn("--security-opt no-new-privileges --user 51000:51000", call)
                     log = (root / "test-logs" / "unit" / (name + ".log")).read_text(encoding="utf-8")
                     self.assertIn("fixture output " + name, log)
                     self.assertIn("[%s] exit=%d" % (name, int(failing) if name == failing_module else 0), result.stdout)
-            self.assertIn("shard 1/1: 3 modules (1 alone after the parallel part), 6 tests", result.stdout, diagnostic)
-            # the serial module starts only after both parallel modules ended, and nothing runs beside it
+            self.assertIn("shard 1/1: %d units (1 alone after the parallel part), %d tests" % (len(names), 2 * len(names)),
+                          result.stdout, diagnostic)
+            # the serial module starts only after all parallel units ended, and nothing runs beside it
             events = (root / "events").read_text(encoding="utf-8").splitlines()
             self.assertEqual(events[-2:], ["start test_c", "end test_c"], events)
-            self.assertEqual(sorted(events[:-2]), ["end test_a", "end test_b", "start test_a", "start test_b"], events)
+            self.assertEqual(sorted(events[:-2]), sorted(["%s %s" % (event, name) for name in names[:-1] for event in ("start", "end")]),
+                             events)
             self.assertIn("[test_c] serial: alone after the parallel part", result.stdout)
 
     def test_unit_pipeline_all_modules_pass(self):
@@ -559,6 +655,25 @@ class Workflow(unittest.TestCase):
             for code in (1, 125, 255):
                 with self.subTest(tools=tools, code=code):
                     self.check_unit_pipeline(failing=code, tools_directory=tools)
+
+    def test_unit_pipeline_runs_every_part_of_a_split_module_with_its_part(self):
+        names = ("test_a", "test_b@0of3", "test_b@2of3", "test_b@1of3", "test_c")
+        self.check_unit_pipeline(failing=False, names=names)
+        for code in (1, 255):
+            with self.subTest(code=code):
+                self.check_unit_pipeline(failing=code, failing_module="test_b@2of3", names=names)
+
+    def test_unit_pipeline_refuses_a_malformed_part(self):
+        with tempfile.TemporaryDirectory(prefix="unit-part-") as directory:
+            root = Path(directory)
+            (root / "test-logs" / "unit").mkdir(parents=True)
+            run_module = re.search(r"(?ms)^run_module='\n(.*?)^'$", run_block("Run the installed product unit tests"))[1]
+            for unit in ("test_b@xof2", "test_b@1of", "test_b@of2", "test_b@1of2;true"):
+                with self.subTest(unit=unit):
+                    result = subprocess.run([shutil.which("bash"), "-c", run_module, "_", unit], cwd=root, capture_output=True, text=True,
+                                            timeout=60, env=dict(os.environ, PATH="/nonexistent"))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("[%s] not a test unit" % unit, result.stdout)
 
     def test_unit_pipeline_failure_of_a_serial_module_fails_the_shard(self):
         for code in (1, 255):

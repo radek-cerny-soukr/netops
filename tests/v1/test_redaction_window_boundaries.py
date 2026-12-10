@@ -1,5 +1,12 @@
+"""Windowed redaction redacts like the full scan at every window edge.
+
+NETOPS_TEST_PART and NETOPS_TEST_PARTS select a zero-based part of the labels and of the known-secret
+shifts (branch CI runs the parts in parallel, release/unit_shards.py); the other tests run in part 0.
+Without either variable, the module runs every case.
+"""
 import asyncio
 import importlib.util
+import os
 import threading
 import unittest
 from pathlib import Path
@@ -19,6 +26,23 @@ EDGES = (16384, 32768, WINDOW, 2 * WINDOW)
 CANDIDATE_STEP, CANDIDATE_OVERLAP = 16384, 64
 LABELS = sorted({variant for field in redaction.SECRET_FIELDS for variant in (field, field.replace("_", "-"), field.upper())}
                 | {"passwd", "PASSWD", "community", "Community", "-----BEGIN ", "\\"})
+PART = "NETOPS_TEST_PART"
+PARTS = "NETOPS_TEST_PARTS"
+
+
+def partition():
+    if PART not in os.environ and PARTS not in os.environ:
+        return 0, 1
+    part, parts = int(os.environ[PART]), int(os.environ[PARTS])
+    if not 0 <= part < parts:
+        raise ValueError(f"{PART} must be between 0 and {PARTS} - 1")
+    return part, parts
+
+
+def partitioned(cases):
+    """Every case of the selected part, in order; the parts together are every case once."""
+    part, parts = partition()
+    return [case for index, case in enumerate(cases) if index % parts == part]
 
 
 class WindowBoundaries(unittest.TestCase):
@@ -26,7 +50,7 @@ class WindowBoundaries(unittest.TestCase):
         self.assertEqual(redaction.redact(text, secrets), baseline.redact(text, secrets), repr(text[:40]) + "..." + repr(text[-60:]))
 
     def test_every_label_on_every_side_of_a_window_edge_redacts_like_the_full_scan(self):
-        for label in LABELS:
+        for label in partitioned(LABELS):
             value = label + "=synthetic-canary" if label not in ("\\", "-----BEGIN ") else label + "RSA PRIVATE KEY-----x-----END RSA PRIVATE KEY-----"
             for edge in EDGES:
                 for shift in (-len(value), -len(label), -1, 0, 1):
@@ -49,12 +73,11 @@ class WindowBoundaries(unittest.TestCase):
     def test_known_secret_across_a_window_edge_is_still_redacted(self):
         secret = "synthetic-known-value"
         self.assertIsNone(redaction.CANDIDATE.search(secret))
-        for edge in EDGES:
-            for shift in range(-len(secret), 2):
-                with self.subTest(edge=edge, shift=shift):
-                    text = "." * (edge + shift) + secret + "." * 50
-                    self.same(text, (secret,))
-                    self.assertNotIn(secret, str(redaction.redact(text, (secret,))))
+        for edge, shift in partitioned([(edge, shift) for edge in EDGES for shift in range(-len(secret), 2)]):
+            with self.subTest(edge=edge, shift=shift):
+                text = "." * (edge + shift) + secret + "." * 50
+                self.same(text, (secret,))
+                self.assertNotIn(secret, str(redaction.redact(text, (secret,))))
 
     def test_known_secret_inside_list_items_is_redacted_like_the_full_scan(self):
         secret = "synthetic-known-value"
@@ -82,6 +105,41 @@ class WindowBoundaries(unittest.TestCase):
         self.assertEqual(result, (value, []))
         self.assertEqual(answers, [True], "the event loop must run while the text is scanned")
         scans.check(self, len(value), CANDIDATE_STEP, CANDIDATE_OVERLAP)
+
+
+PARTITIONED_METHODS = (
+    "test_every_label_on_every_side_of_a_window_edge_redacts_like_the_full_scan",
+    "test_known_secret_across_a_window_edge_is_still_redacted",
+)
+
+
+def load_tests(loader, tests, pattern):
+    part, _ = partition()
+    if part == 0:
+        return tests
+    return unittest.TestSuite(WindowBoundaries(name) for name in PARTITIONED_METHODS)
+
+
+class WindowPartition(unittest.TestCase):
+    def test_the_parts_are_every_case_once(self):
+        cases = list(range(23))
+        with patch.dict(os.environ):
+            os.environ.pop(PART, None)
+            os.environ.pop(PARTS, None)
+            self.assertEqual(partitioned(cases), cases)
+        for parts in (1, 2, 4, 5):
+            found = []
+            for part in range(parts):
+                with patch.dict(os.environ, {PART: str(part), PARTS: str(parts)}):
+                    found += partitioned(cases)
+            self.assertEqual(sorted(found), cases)
+        for wrong in ({PART: "4", PARTS: "4"}, {PART: "-1", PARTS: "4"}, {PART: "0"}, {PARTS: "4"}):
+            with self.subTest(environment=wrong), patch.dict(os.environ):
+                os.environ.pop(PART, None)
+                os.environ.pop(PARTS, None)
+                os.environ.update(wrong)
+                with self.assertRaises((ValueError, KeyError)):
+                    partition()
 
 
 if __name__ == "__main__":
