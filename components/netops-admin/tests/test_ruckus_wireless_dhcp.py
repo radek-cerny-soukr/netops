@@ -1,4 +1,4 @@
-"""Wireless dhcp (R06, R22, R23, R24): WPA2/WPA3 passphrase by vault reference or enterprise server, MAC/L3 ACL, client
+"""Wireless dhcp: WPA2/WPA3 passphrase by vault reference or enterprise server, MAC/L3 ACL, client
 isolation, client and rate limits of a Ruckus Unleashed WLAN and its DHCP relay server entries, through the common Admin
 engine, against the measured answers of the lab R610 (200.15.6.212 build 27, tests/fixtures/ruckus_wireless_dhcp).
 """
@@ -118,7 +118,7 @@ def test_a_value_the_profile_cannot_write_back_is_outside_the_profile(tmp_path, 
     assert preview["result"] == "rejected" and "outside the profile" in " ".join(preview["reasons"])
 
 
-# --- R22 / R24: ACL, isolation and limits ----------------------------------------------------------------------------
+# --- ACL, isolation and limits ----------------------------------------------------------------------------
 
 ALL = {"max-clients": 37, "isolation-ap": "enabled", "l2acl": "allow-list", "l3acl": "guest-l3",
        "rate-perssid-uplink": 10, "rate-perssid-downlink": 20, "rate-uplink": 5, "rate-downlink": 6}
@@ -281,7 +281,7 @@ def test_summary_undo_of_enabling_wlan_binds_impact_to_the_preview(tmp_path):
     assert runtime.store.operation(undone["change_id"])["plan"]["endpoint_impact"] == TEST
 
 
-# --- R06: passphrase by vault reference, enterprise authentication -----------------------------------------------------
+# --- passphrase by vault reference, enterprise authentication -----------------------------------------------------
 
 def personal(mode="wpa3", ref=REF):
     return update(authentication="open", encryption=mode, passphrase_ref=ref)
@@ -614,7 +614,7 @@ def measured_ok():
     return "The command was executed successfully. To save the changes, type 'end' or 'exit'."
 
 
-# --- R23: DHCP relay server entries ---------------------------------------------------------------------------------------
+# --- DHCP relay server entries ---------------------------------------------------------------------------------------
 
 def test_relay_entry_create_update_delete_with_readback_and_undo(tmp_path):
     runtime, target = lab(tmp_path)

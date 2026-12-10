@@ -2563,7 +2563,7 @@ fortigate_tables.register(QUERY_PARSERS)
 QUERY_PARSERS[('fortinet', 'route', 'route_lookup')] = lambda table, text: switch_managed.routes(table, text, lookup=True)
 QUERY_PARSERS[('fortinet', 'route', 'ipv6_route_lookup')] = _route_ipv6.routes
 QUERY_PARSERS[('fortinet', 'route', 'ipv6_routing_table')] = _route_ipv6.fortios_table
-# firewall routing (FP-07): FortiGate-local routing and aggregate tables (requests are built by fortigate_tables.request).
+# firewall routing: FortiGate-local routing and aggregate tables (requests are built by fortigate_tables.request).
 BINDINGS['fortinet'].update(ospf_neighbor='ospf_neighbors', bgp_peer='bgp_summary', lag='lacp_detail',
                            stp_port='local_stp_ports', port_vlan='local_switch_vlans',
                            ip_interface_v6='ipv6_interface_addresses')

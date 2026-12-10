@@ -1,4 +1,4 @@
-"""ExtremeXOS restore (X36) and maintenance (X37) through the real modules on a model of the switch boot state.
+"""ExtremeXOS restore and maintenance through the real modules on a model of the switch boot state.
 
 The model answers the measured X440-G2 outputs (fixtures/exos_maintenance) and changes its state only by the real
 lines (use configuration, use image, download image, reboot).  Every test compares the state of the model before and
@@ -174,7 +174,7 @@ def test_restore_preview_compares_ssh_user_key_content_independently_of_order(be
 
     outcome = exos_restore.run(runtime, device, "site-a.cfg")["difference"]
 
-    # redaction version 2 (§83): a user key is a public key, no secret value; the line stays as the switch printed it
+    # redaction version 2: a user key is a public key, no secret value; the line stays as the switch printed it
     key01 = next(line[1:].strip() for line in diff("saved-diff.txt").split("\n")
                  if line.startswith("-create sshd2 user-key example-key01 "))
     expected = {
@@ -514,7 +514,7 @@ def test_the_cli_previews_and_applies_with_the_hash(bench, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["state"]["config_selected"] == "e20-test.cfg"
 
 
-# --- r2: the interactive questions through the production transport ---------------------------------------------
+# --- the interactive questions through the production transport ---------------------------------------------
 
 def test_the_reboot_question_is_matched_by_the_transport_before_y_is_written(bench):
     runtime, device, switch = bench
@@ -592,7 +592,7 @@ def test_a_download_answers_the_install_question_and_an_interruption_installs_no
     assert switch.slots["secondary"][3] == "33.7.1.6-patch1-11"
 
 
-# --- r2: other sessions must be proven absent ----------------------------------------------------------------------
+# --- other sessions must be proven absent ----------------------------------------------------------------------
 
 @pytest.mark.parametrize("answer", [
     lambda text: "",
@@ -627,7 +627,7 @@ def test_the_measured_session_list_counts_the_other_sessions():
     assert exos_maintenance.foreign_sessions(text + other + "\n") == 1
 
 
-# --- r2: the exact build of the download ---------------------------------------------------------------------------
+# --- the exact build of the download ---------------------------------------------------------------------------
 
 def test_a_base_release_never_matches_a_patch_build_before_or_after_the_download(bench):
     runtime, device, switch = bench
@@ -659,7 +659,7 @@ def test_a_download_that_changes_the_selected_image_is_never_confirmed(bench):
     assert switch.image_selected == "secondary"  # the model changed it; Admin reports it instead of confirming
 
 
-# --- r2: backup-exos never reports an unverified build as tested --------------------------------------------------
+# --- backup-exos never reports an unverified build as tested --------------------------------------------------
 
 @pytest.mark.parametrize("version, model, status, verified, base_tested", [
     ("33.7.1.6", "X440G2-12p-10G4", "untested", False, True),          # measured: the file names the base only
@@ -678,7 +678,7 @@ def test_backup_exos_keeps_a_base_release_match_apart_from_a_verified_build(vers
     assert tested.valid(support)
 
 
-# --- r4: the live restart (measured reboot dialogue) ---------------------------------------------------------------
+# --- the live restart (measured reboot dialogue) ---------------------------------------------------------------
 
 def test_the_emulated_reboot_dialogue_is_the_measured_one():
     """REBOOT_TEXT and the echo of the answer are the bytes of the measured X440-G2 session (fixture)."""

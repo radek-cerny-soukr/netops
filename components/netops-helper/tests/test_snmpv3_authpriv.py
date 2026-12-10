@@ -242,13 +242,13 @@ def test_snmp_usm_is_optional_for_non_snmp_tools():
 
 # ---- server -------------------------------------------------------------
 
-def test_server_snmp_get_signature_is_unchanged_and_documents_authpriv_only():
+def test_server_snmp_get_signature_and_authpriv_documentation():
     tree = ast.parse((ROOT / "src/netops_helper/server.py").read_text(encoding="utf-8"))
     function = next(
         node for node in ast.walk(tree)
         if isinstance(node, ast.AsyncFunctionDef) and node.name == "snmp_get"
     )
-    assert [argument.arg for argument in function.args.args] == ["target", "oids", "port", "auth_context"]
+    assert [argument.arg for argument in function.args.args] == ["target", "oids", "port", "auth_context", "disclosure"]
     doc = ast.get_docstring(function)
     assert "SNMPv3" in doc and "authPriv" in doc
     assert "v2c" not in doc

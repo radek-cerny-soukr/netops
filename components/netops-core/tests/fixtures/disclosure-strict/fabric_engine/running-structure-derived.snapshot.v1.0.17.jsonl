@@ -1,0 +1,21 @@
+{"arguments": ["101", "type", "port-mstprstp", "0"], "command": "vlan create", "kind": "command", "line": 5, "path": [{"key": "101", "kind": "vlan"}]}
+{"arguments": ["[redacted]"], "command": "vlan members", "kind": "command", "line": 6, "path": [{"key": "101", "kind": "vlan"}]}
+{"arguments": ["[redacted]"], "command": "interface vlan", "kind": "context", "line": 7, "path": [{"key": "101", "kind": "vlan"}]}
+{"arguments": ["[redacted]"], "command": "vrf", "kind": "command", "line": 8, "path": [{"key": "101", "kind": "vlan"}]}
+{"arguments": ["[redacted]"], "command": "ip address", "kind": "command", "line": 9, "path": [{"key": "101", "kind": "vlan"}]}
+{"arguments": ["[redacted]"], "command": "interface gigabitethernet", "kind": "context", "line": 11, "path": [{"key": "1/1", "kind": "gigabitethernet"}]}
+{"arguments": ["[redacted]"], "command": "description", "kind": "command", "line": 12, "path": [{"key": "1/1", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 13, "path": [{"key": "1/1", "kind": "gigabitethernet"}]}
+{"arguments": ["[redacted]"], "command": "interface gigabitethernet", "kind": "context", "line": 15, "path": [{"key": "1/1/2", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 17, "path": [{"key": "isis", "kind": "router"}]}
+{"arguments": ["[redacted]"], "command": "spbm", "kind": "command", "line": 18, "path": [{"key": "isis", "kind": "router"}]}
+{"arguments": ["[redacted]"], "command": "i-sid", "kind": "context", "line": 20, "path": [{"key": "300", "kind": "i-sid"}]}
+{"arguments": ["[redacted]"], "command": "c-vid", "kind": "command", "line": 21, "path": [{"key": "300", "kind": "i-sid"}]}
+{"arguments": ["[redacted]"], "command": "mlt", "kind": "command", "line": 23, "path": [{"key": "5", "kind": "mlt"}]}
+{"arguments": ["[redacted]"], "command": "interface mlt", "kind": "context", "line": 24, "path": [{"key": "5", "kind": "mlt"}]}
+{"arguments": ["[redacted]"], "command": "flex-uni", "kind": "command", "line": 25, "path": [{"key": "5", "kind": "mlt"}]}
+{"arguments": ["[redacted]"], "command": "ip vrf", "kind": "command", "line": 27, "path": [{"key": "[redacted]", "kind": "vrf"}]}
+{"arguments": ["[redacted]"], "command": "router vrf", "kind": "context", "line": 28, "path": [{"key": "[redacted]", "kind": "vrf"}]}
+{"arguments": [], "command": "ipvpn", "kind": "command", "line": 29, "path": [{"key": "[redacted]", "kind": "vrf"}]}
+{"arguments": ["[redacted]"], "command": "i-sid", "kind": "command", "line": 30, "path": [{"key": "[redacted]", "kind": "vrf"}]}
+{"arguments": ["[redacted]"], "command": "ipvpn", "kind": "command", "line": 31, "path": [{"key": "[redacted]", "kind": "vrf"}]}

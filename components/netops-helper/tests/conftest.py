@@ -38,6 +38,17 @@ def _pseudonym_root(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _standard_disclosure(monkeypatch):
+    """Tests call the Helper without the gateway input; they check the standard view (disclosure=standard) unless
+    they select the strict mode themselves (test_ssh_read_visibility.py)."""
+    from netops_core import security_modes
+    from netops_helper import disclosure
+
+    monkeypatch.setattr(disclosure, "DEFAULT", disclosure.Input(
+        {"schema": security_modes.SCHEMA, "disclosure": disclosure.STANDARD}))
+
+
+@pytest.fixture(autouse=True)
 def _reset_connection_pacing(monkeypatch, tmp_path):
     """Isolate each test's SSH connection lanes and host-key cache.
 

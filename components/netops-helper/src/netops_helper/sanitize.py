@@ -1226,7 +1226,7 @@ def _replace_known(value, normalized):
 
 
 def _redact_1_0_8(value: str, normalized: tuple[str, ...]) -> str:
-    """The order and the replacements of the released 1.0.8 (61e7de3) ``_redact_credentials``.
+    """The order and the replacements of the released 1.0.8 ``_redact_credentials``.
 
     Used only to compute the floor. Since 1.0.18 it reads today's shared expressions, which hide only
     secret-class values (`community` only in SNMP syntax, ENC only as a FortiOS value, an account line's
@@ -1436,7 +1436,7 @@ def _covering_floor(plain: str, released: list, output, later):
 
 
 def _floor_1_0_8_ranges(value: str, normalized: tuple[str, ...]) -> list:
-    """Original-input ranges the released 1.0.8 credential rules (61e7de3) hide."""
+    """Original-input ranges the released 1.0.8 credential rules hide."""
     return _hidden_ranges(value, lambda marked: _redact_1_0_8(marked, normalized))
 
 
@@ -1713,7 +1713,7 @@ def _proxy_1_0_8(value, secrets):
     """The released 1.0.8 proxy rules: the current proxy without CISCO_TYPED_SECRET (since 1.0.18 with the
     secret-class community, ENC, shadow and label rules shared with the current proxy).
 
-    Since 1.0.8 (61e7de3) the proxy changed only by that rule (verification) and by the
+    Since 1.0.8 the proxy changed only by that rule (verification) and by the
     span operations, which give the same results. The 1.0.8 floor chain uses this, so a
     new proxy rule cannot weaken its own reference (verification).
     """

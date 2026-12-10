@@ -46,7 +46,7 @@ class FortiOSFullConfiguration(TestCase):
                                  'set allowaccess ping https ssh', 'set status up',
                                  'set interface wan1', 'set remote-gw 198.51.100.4'):
                     self.assertIn(expected, visible)
-                # W6: only the secret fields of the policy are masked; an unlisted field is published.
+                # Only the secret fields of the policy are masked; an unlisted field is published.
                 self.assertNotIn('PRIVATE-PASSWORD', visible)
                 self.assertNotIn('PRIVATE-PSK', visible)
                 self.assertIn('set unknown PRIVATE-UNKNOWN', visible)
@@ -64,7 +64,7 @@ class FortiOSFullConfiguration(TestCase):
         for expected in ('set FIPS-CC-errors enable', 'set block_ack-flood enable',
                          'set 204-response enable', 'config user tacacs+'):
             self.assertIn(expected, visible)
-        # W6: an unlisted field is published unless its exact name is a secret name (never a part of a name); since
+        # An unlisted field is published unless its exact name is a secret name (never a part of a name); since
         # 1.0.19 also unless its last word names a credential (class credential-attribute: admin + Password).
         self.assertIn('set adminPassword <REDACTED:credential#1>', visible)
         self.assertNotIn('PRIVATE-MIXEDCASE', visible)
@@ -275,7 +275,7 @@ class FortiOSFullConfiguration(TestCase):
                      ' config redistribute "BGP"\n  set status enable\n end\n',
                      ' config redistribute "connected"\n  set route-map-evpn enable\n end\n'):
             with self.subTest(near=near):
-                # W6: a near-miss context is no secret: published as printed.
+                # A near-miss context is no secret: published as printed.
                 visible, hidden, count = render('config router bgp\n' + near + 'end\n')
                 self.assertNotIn('<UNVERIFIED:', visible)
                 self.assertEqual(count, 0)
@@ -430,7 +430,7 @@ class FortiOSFullConfiguration(TestCase):
                      ' set zz enable\n end\n end\n next\nend\n',
                      'config firewall profile-protocol-options\n edit default\n config http\n set http-0 allow\n end\nnext\nend\n'):
             with self.subTest(near=near):
-                # W6: a near-miss context is no secret: published as printed.
+                # A near-miss context is no secret: published as printed.
                 visible, hidden, count = render(near, firmware)
                 self.assertNotIn('<UNVERIFIED:', visible)
                 self.assertEqual(count, 0)

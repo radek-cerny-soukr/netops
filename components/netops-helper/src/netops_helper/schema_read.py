@@ -40,7 +40,7 @@ def _secret_attributes(policy, path):
 
 def _listed_attributes(policy, path):
     """Attribute names that the policy lists at this path as published, free-format or header fields: a secret name
-    there is no secret (configuration.FullConfigPolicy.secret, review sanit-w6)."""
+    there is no secret (configuration.FullConfigPolicy.secret)."""
     listed = policy.public_fields | policy.unverified_fields | policy.inline_header_fields
     return {field for context, field in listed if " ".join(context) == path}
 

@@ -70,7 +70,7 @@ def vault_for(monkeypatch, device, entries):
 
 def keyed_enrollment(runtime, name="lab"):
     """The enrollment as admin enroll leaves it with the production access: the administrator fingerprint binds the
-    tags of the administrator table (AF2), which a read without the tag key does not have."""
+    tags of the administrator table, which a read without the tag key does not have."""
     from netops_admin import admin_accounts, enrollment
     device = runtime.config.devices[name]
     with access.operation(runtime.access_factory(device)) as held:
@@ -174,7 +174,7 @@ def test_the_af34_tables_are_registered_with_the_expected_measurements(lab):
     assert not runtime.lab.device.applied_blocks
 
 
-# ------------------------------------------------------------------------------------------- AF3 create
+# ---- Create objects with vault-backed values ----
 
 def test_a_gateway_is_created_with_the_vault_secret_resolved_only_in_the_transport(lab, tmp_path):
     runtime = lab()
@@ -201,7 +201,7 @@ def test_a_gateway_is_created_with_the_vault_secret_resolved_only_in_the_transpo
 
 
 def test_a_wrapped_echo_of_a_128_character_secret_is_hidden_from_every_answer_and_error(lab, tmp_path):
-    """L-AF3-2: the terminal wraps the echo of the line with the value; every answer is cleaned before it is kept, and the
+    """The terminal wraps the echo of the line with the value; every answer is cleaned before it is kept, and the
     error of a refused line names no part of the value."""
     runtime = lab()
     assert len(WRAPPED) == 128
@@ -261,7 +261,7 @@ def test_a_vault_change_between_preview_and_apply_is_plan_changed(lab, tmp_path)
 
 
 def test_a_resolved_line_that_fails_the_profile_is_never_sent(lab, tmp_path, monkeypatch):
-    """L-AF3-3: the transport checks every resolved line before the first one is sent (here a value that bypassed the
+    """The transport checks every resolved line before the first one is sent (here a value that bypassed the
     check of the vault read): secret_ref_unusable, nothing sent."""
     real = fortios_secrets.SecretBundle.load.__func__
 
@@ -445,7 +445,7 @@ def test_on_8_0_2_every_operation_of_the_gateway_is_refused_before_any_write(lab
     assert not runtime.lab.device.applied_blocks
 
 
-# ------------------------------------------------------------------------------------------- L-AF3-1 and L-AF4-2
+# ---- Restore an omitted secret or a removed object ----
 
 def test_an_update_of_comments_and_its_undo_never_carry_the_secret_and_renew_the_identity(lab, tmp_path):
     runtime = lab()
@@ -495,7 +495,7 @@ def test_a_secret_written_again_outside_netops_is_secret_object_changed(lab):
     assert runtime.store.operation(record["change_id"])["result"] == "confirmed"  # the record stays
 
 
-# ------------------------------------------------------------------------------------------- L-AF4-1 references
+# ---- Object references ----
 
 @pytest.mark.parametrize("reference", ["zone", "phase2"])
 def test_a_gateway_or_its_interface_named_elsewhere_is_in_use(lab, reference):
@@ -530,7 +530,7 @@ def test_a_reference_that_appears_after_the_preview_stops_the_delete(lab, monkey
     assert GATEWAY in runtime.lab.device.tables[PHASE1].objects and len(runtime.lab.device.applied_blocks) == 1
 
 
-# ------------------------------------------------------------------------------------------- AF4 secret-remove
+# ---- Remove objects with vault-backed secrets ----
 
 def test_the_undo_removes_the_gateway_and_its_interface_then_is_done(lab, tmp_path):
     runtime = lab()

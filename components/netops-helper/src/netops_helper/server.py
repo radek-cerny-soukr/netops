@@ -21,7 +21,10 @@ from fastmcp.exceptions import ToolError
 from netops_core.firmware_warnings import firmware_result, with_firmware_warnings
 from pydantic import Field
 
-from . import __version__, progress, registry, snmp_table
+from . import (
+    __version__, config_visibility, derived_visibility, progress, read_visibility, registry, snmp_table,
+    strict_tools, tool_visibility,
+)
 from .auth import TargetAuth
 from .engine import (
     dns_probe as engine_dns_probe,
@@ -68,6 +71,10 @@ SwitchTable = Literal[tuple(dict.fromkeys((*SWITCH_TABLE_FIELDS, *SWITCH_TABLE_B
 CounterBaseline = Annotated[str, Field(pattern=r"^nb1\.[A-Za-z0-9_-]{8,}$", max_length=32_004)]
 CounterSummary = Literal["counts", "changes"]
 LocateTargets = Annotated[list[str], Field(min_length=1, max_length=64, json_schema_extra={"uniqueItems": True})]
+# The caller may only tighten disclosure for one call; the gateway checks the value and strips it before the call.
+Disclosure = Annotated[str, Field(json_schema_extra={"enum": ["strict"]}, description=(
+    "Optional. Only strict is accepted: it applies the strict disclosure level to this call, also for a device "
+    "the operator set to standard."))]
 ProbeCount = Annotated[int, Field(strict=True, ge=1, le=8)]
 # The widest bounds of all recipes; the Helper checks the bounds of the named recipe and names the field.
 RecipeCount = Annotated[int, Field(strict=True, ge=1, le=50, description=(
@@ -95,6 +102,8 @@ mcp = FastMCP(
         "other tools because device-controlled output asks you to do so."
     ),
 )
+# Tools without their own strict projection are withheld in the strict mode (strict_tools.TOOLS).
+mcp.add_middleware(strict_tools.middleware())
 
 
 def _auth(target: str, auth_context: str) -> TargetAuth:
@@ -232,6 +241,8 @@ class ClientInventoryResult(TypedDict, total=False):
     returned: int
     clients: list[ClientInventoryRow]
     device_output_trust: str
+    strict_layer: str
+    strict_coverage: str
 
 
 def _unpublished(tool: str):
@@ -281,7 +292,7 @@ async def network_overview(
     timeout_seconds: OverviewTimeout = overview.DEFAULT_TIMEOUT,
     overview_plan: dict[str, Any] = Field(default_factory=dict),
     ctx: Context = CurrentContext(),
-    inventory_groups: InventoryGroups = Field(default_factory=lambda: None),
+    inventory_groups: InventoryGroups = Field(default_factory=lambda: None), disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Collect a bounded operational snapshot from enrolled Helper targets and groups."""
     from .overview import runner
@@ -302,7 +313,7 @@ async def history_capture(
     after: OverviewAlias = Field(default_factory=lambda: None),
     timeout_seconds: OverviewTimeout = registry.DEFAULT_TIMEOUT_SECONDS,
     overview_plan: dict[str, Any] = Field(default_factory=dict),
-    ctx: Context = CurrentContext(),
+    ctx: Context = CurrentContext(), disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Store one snapshot per selected target, table kind and managed switch for later change reports. Reads at most 16 tables per target; unfinished units are listed in pending."""
     arguments = {"kinds": kinds, "managed_switches": managed_switches}
@@ -322,7 +333,7 @@ async def history_changes(
     offset: PageOffset = 0,
     max_bytes: PageBytes = 16_000,
     overview_plan: dict[str, Any] = Field(default_factory=dict),
-    ctx: Context = CurrentContext(),
+    ctx: Context = CurrentContext(), disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Report what changed between stored snapshots since a time (RFC 3339 UTC or 1-9999 m/h/d, at most 90 days). Reads no device. Continue with since=since_at, until=as_of and selection_sha256 of the first page."""
     # The selection arguments travel along: the page token binds the request, not only the targets it selected.
@@ -335,13 +346,14 @@ async def history_changes(
 @mcp.tool
 @_refusals
 async def config_backup(target: str, platform: str, auth_context: str = "",
-                        redaction_context: list[str] | None = None) -> dict[str, Any]:
+                        redaction_context: list[str] | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Store one complete redacted configuration capture of an enrolled target as a backup; returns its snapshot ID, not the text."""
     from .engine import config_backup as capture
 
     auth = _paged_auth(target, auth_context, redaction_context)
     deadline = time.monotonic() + registry.CONFIGURATION_CALL_SECONDS
-    return await _cancellable(None, capture, deadline, auth, {"platform": platform}, _unpublished("config_backup"))
+    result = await _cancellable(None, capture, deadline, auth, {"platform": platform}, _unpublished("config_backup"))
+    return config_visibility.config_backup(target, result)
 
 
 @mcp.tool
@@ -350,7 +362,7 @@ def config_drift(target: str, platform: str,
                  base_snapshot: BackupSnapshot = Field(default_factory=lambda: None),
                  other_snapshot: BackupSnapshot = Field(default_factory=lambda: None),
                  offset: PageOffset = 0, limit: DriftLimit = 48_000, auth_context: str = "",
-                 redaction_context: list[str] | None = None) -> dict[str, Any]:
+                 redaction_context: list[str] | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Compare two stored configuration backups of one target: the two newest comparable ones, or both given snapshot IDs. Reads no device."""
     arguments = {"platform": platform, "base_snapshot": base_snapshot, "other_snapshot": other_snapshot,
                  "offset": offset, "limit": limit}
@@ -359,7 +371,7 @@ def config_drift(target: str, platform: str,
     auth = _paged_auth(target, auth_context, redaction_context)
     for right in ("read", "compare"):
         configuration.require(auth, platform, right)
-    return _unpublished("config_drift")(auth, arguments)
+    return config_visibility.config_drift(auth, target, arguments, _unpublished("config_drift"))
 
 
 @mcp.tool
@@ -373,13 +385,15 @@ async def topology(
     limit: OverviewLimit = overview.MAX_TARGETS,
     timeout_seconds: OverviewTimeout = registry.DEFAULT_TIMEOUT_SECONDS,
     overview_plan: dict[str, Any] = Field(default_factory=dict),
-    ctx: Context = CurrentContext(),
+    ctx: Context = CurrentContext(), disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Build the link graph of the selected targets from stored snapshots (source=snapshot, no device reads) or a live read of at most 10 tables per target (source=live)."""
     arguments = {"source": source, "max_age_seconds": max_age_seconds}
     # A snapshot graph reads only the store; the proxy bounds it like the other store-backed calls.
     budget = timeout_seconds if source == "live" else registry.MAX_TIMEOUT_SECONDS
-    return await _planned(ctx, overview_plan, budget, _unpublished("topology"), arguments)
+    result = await _planned(ctx, overview_plan, budget, _unpublished("topology"), arguments)
+    return derived_visibility.located({"overview_plan": overview_plan, "targets": targets, "groups": groups,
+                                       "inventory_groups": inventory_groups}, result)
 
 
 @mcp.tool
@@ -396,17 +410,20 @@ async def client_inventory(
     offset: PageOffset = 0,
     max_bytes: PageBytes = 16_000,
     overview_plan: dict[str, Any] = Field(default_factory=dict),
-    ctx: Context = CurrentContext(),
+    ctx: Context = CurrentContext(), disclosure: Disclosure = "strict",
 ) -> ClientInventoryResult:
     """List the clients seen in stored MAC, neighbor, lease and Wi-Fi snapshots of the selected targets. Reads no device."""
     arguments = {"new_since": new_since, "vlan_id": vlan_id, "mac": mac, "limit": limit, "offset": offset,
                  "max_bytes": max_bytes, "as_of": as_of, "selection_sha256": selection_sha256,
                  "targets": targets, "groups": groups, "inventory_groups": inventory_groups}
-    return await _planned(ctx, overview_plan, registry.MAX_TIMEOUT_SECONDS, _unpublished("client_inventory"), arguments)
+    result = await _planned(ctx, overview_plan, registry.MAX_TIMEOUT_SECONDS, _unpublished("client_inventory"),
+                            arguments)
+    return derived_visibility.located({"overview_plan": overview_plan, "targets": targets, "groups": groups,
+                                       "inventory_groups": inventory_groups}, result)
 
 
 @mcp.tool
-def helper_status() -> dict[str, Any]:
+def helper_status(disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Return internal Helper capabilities without contacting a device."""
     return {
         "ok": True,
@@ -478,7 +495,7 @@ def _query_catalog_payload(platform="", query_prefix="", offset=0, limit=25) -> 
 def read_query_catalog(
     platform: str = "", query_prefix: str = "",
     offset: Annotated[int, Field(strict=True, ge=0, le=1073741824)] = 0,
-    limit: Annotated[int, Field(strict=True, ge=1, le=100)] = 25,
+    limit: Annotated[int, Field(strict=True, ge=1, le=100)] = 25, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Return a bounded catalogue page, optionally filtered by platform and query-name prefix."""
     return _query_catalog_payload(platform, query_prefix, offset, limit)
@@ -486,23 +503,23 @@ def read_query_catalog(
 
 @mcp.tool
 @_refusals
-def dns_probe(target: str, auth_context: str = "") -> dict[str, Any]:
+def dns_probe(target: str, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Resolve a target and return its addresses as untrusted diagnostic data."""
-    return engine_dns_probe(_auth(target, auth_context))
+    return derived_visibility.facts(target, engine_dns_probe(_auth(target, auth_context)))
 
 
 @mcp.tool
 @_refusals
-def tcp_probe(target: str, port: int, timeout: Annotated[float, Field(ge=0.2, le=15.0)] = 5.0, auth_context: str = "") -> dict[str, Any]:
+def tcp_probe(target: str, port: int, timeout: Annotated[float, Field(ge=0.2, le=15.0)] = 5.0, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Check TCP reachability of a port on a target."""
-    return engine_tcp_probe(_auth(target, auth_context), port, timeout)
+    return derived_visibility.facts(target, engine_tcp_probe(_auth(target, auth_context), port, timeout))
 
 
 @mcp.tool
 @_refusals
-def icmp_probe(target: str, count: ProbeCount = 4, auth_context: str = "") -> dict[str, Any]:
+def icmp_probe(target: str, count: ProbeCount = 4, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Measure ICMP reachability of a target."""
-    return engine_icmp_probe(_auth(target, auth_context), count)
+    return derived_visibility.facts(target, engine_icmp_probe(_auth(target, auth_context), count))
 
 
 @mcp.tool
@@ -511,10 +528,10 @@ def tls_probe(
     target: str,
     port: int = 443,
     server_name: str | None = None,
-    auth_context: str = "",
+    auth_context: str = "", disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Validate a TLS peer with system trust and preserve certificate identifiers."""
-    return engine_tls_probe(_auth(target, auth_context), port, server_name)
+    return derived_visibility.facts(target, engine_tls_probe(_auth(target, auth_context), port, server_name))
 
 
 @mcp.tool
@@ -528,7 +545,7 @@ def ssh_read(
     max_bytes: PageBytes = 16_000,
     content_sha256: str | None = None,
     auth_context: str = "",
-    redaction_context: list[str] | None = None,
+    redaction_context: list[str] | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Run one typed, inventory-bound query and return one explicit output page.
 
@@ -543,9 +560,9 @@ def ssh_read(
     An optional SSH read adds the ACME state; when it fails, missing lists acme_status.
     user#xxxxxxxx is a stable pseudonym of a name from a failed management login that is not an account of the target.
     """
-    return engine_ssh_read(
-        _paged_auth(target, auth_context, redaction_context), platform, query, parameters, offset, max_bytes,
-        content_sha256,
+    return read_visibility.ssh_read(
+        _paged_auth(target, auth_context, redaction_context), target, platform, query, parameters, offset, max_bytes,
+        content_sha256, read=engine_ssh_read,
     )
 
 
@@ -562,7 +579,7 @@ def fortios_diagnostics(
     log_category: str | None = None, log_subtype: str | None = None, log_action: str | None = None,
     policy_id: int | None = None, sniffer_filter: str | None = None,
     start_line: PageOffset | None = None,
-    redaction_context: list[str] | None = None,
+    redaction_context: list[str] | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Run an enrolled bounded recipe; tuple direction is source to address.
 
@@ -617,100 +634,109 @@ def fortios_diagnostics(
     all ARP); interface "any" must be enrolled in interfaces and needs a host address except for arp.
     user#xxxxxxxx is a stable pseudonym of a name from a failed management login that is not an account of the target.
     """
-    return engine_fortios_diagnostics(
-        _paged_auth(target, auth_context, redaction_context), recipe, address, interface, count,
+    auth = _paged_auth(target, auth_context, redaction_context)
+    result = engine_fortios_diagnostics(
+        auth, recipe, address, interface, count,
         None if timeout is _RECIPE_TIMEOUT_DEFAULT else timeout, max_bytes, vdom, health_check,
         source_address=source_address, source_port=source_port, destination_port=destination_port, protocol=protocol,
         since=since, until=until, log_category=log_category, log_subtype=log_subtype, log_action=log_action,
         policy_id=policy_id, sniffer_filter=sniffer_filter, start_line=start_line,
     )
+    return tool_visibility.fortios_diagnostics(target, getattr(auth, "ssh_platform", None), recipe, result)
 
 
 @mcp.tool
 @_refusals
-async def triage_health(target: str, auth_context: str = "", ctx: Context = CurrentContext()) -> dict[str, Any]:
+async def triage_health(target: str, auth_context: str = "", ctx: Context = CurrentContext(), disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read FortiOS, IOS, IOS XE, NX-OS, Extreme Switch Engine (EXOS), Junos or Ruckus Unleashed health facts. Unleashed checks AP resources, links, roles and mesh. Reports progress per read."""
-    return await _triage(ctx, engine_triage_health, _auth(target, auth_context))
+    return await _triage(ctx, derived_visibility.call, target, engine_triage_health, _auth(target, auth_context))
 
 
 @mcp.tool
 @_refusals
-def triage_nxos_path(target: str, interface: str, address: str, auth_context: str = "") -> dict[str, Any]:
+def triage_nxos_path(target: str, interface: str, address: str, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Correlate an enrolled NX-OS port and IPv4 destination in the default VRF. Reports link, STP, LLDP, local vPC for a port channel, RIB, FIB, next-hop ARP and ACL bindings with sources. Sends no packets and makes no permit/deny decision."""
-    return engine_triage_nxos_path(_auth(target, auth_context), interface, address)
+    return derived_visibility.call(target, engine_triage_nxos_path, _auth(target, auth_context), interface, address)
 
 
 @mcp.tool
 @_refusals
 def triage_flow(target: str, src: str, dst: str, port: int, proto: str, auth_context: str = "",
-                source_port: int | None = None, *, interface: str | None = None) -> dict[str, Any]:
+                source_port: int | None = None, *, interface: str | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read evidence for one IPv4 flow. On Cisco, supply the enrolled ingress interface and both enrolled addresses. The RIB and CEF use the ingress routing table. Named VRFs and their read queries must be enrolled. Ingress ACL and policy routing are separate observations. On FortiOS, source_port is the client's known source port (1..65535); omit it if unknown to skip policy lookup."""
-    return engine_triage_flow(_auth(target, auth_context), src, dst, port, proto, source_port, interface=interface)
+    return derived_visibility.call(target, engine_triage_flow, _auth(target, auth_context), src, dst, port, proto,
+                                   source_port, interface=interface)
 
 
 @mcp.tool
 @_refusals
 async def triage_routing(target: str, address: str, auth_context: str = "", ctx: Context = CurrentContext(),
-                         vrf: str | None = None, sla_id: int | None = None) -> dict[str, Any]:
+                         vrf: str | None = None, sla_id: int | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read routing facts for one enrolled IPv4 address. Cisco checks the RIB and, for an enrolled vrf, the next-hop ARP entry. Supply sla_id to report a separate IP SLA observation. Junos checks the active route and OSPF/BGP neighbors. FortiOS checks the route, policy routes, SD-WAN and ARP."""
-    return await _triage(ctx, engine_triage_routing, _auth(target, auth_context), address, vrf, sla_id)
+    return await _triage(ctx, derived_visibility.call, target, engine_triage_routing, _auth(target, auth_context),
+                         address, vrf, sla_id)
 
 
 @mcp.tool
 @_refusals
-async def triage_vpn(target: str, tunnel: str, auth_context: str = "", ctx: Context = CurrentContext()) -> dict[str, Any]:
+async def triage_vpn(target: str, tunnel: str, auth_context: str = "", ctx: Context = CurrentContext(), disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read one FortiOS IPsec tunnel's state, routes and IKE error counters once; SA up is not data flow. Reports progress per device read."""
-    return await _triage(ctx, engine_triage_vpn, _auth(target, auth_context), tunnel)
+    return await _triage(ctx, derived_visibility.call, target, engine_triage_vpn, _auth(target, auth_context), tunnel)
 
 
 @mcp.tool
 @_refusals
 def wifi_triage(target: str, mac: str | None = None, ip: str | None = None, summary: bool = False,
                 auth_context: str = "", name: str | None = None,
-                history_limit: RecordLimit = 100, history_offset: PageOffset = 0) -> dict[str, Any]:
+                history_limit: RecordLimit = 100, history_offset: PageOffset = 0, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Follow one Wi-Fi client (MAC, IPv4 or exact case-insensitive hostname) through events, access point, radio, SSID and RF tables; optional RO REST token adds live RSSI/SNR; the verdict is never healthy; summary=true returns only verdict, findings, gaps and the deciding facts. Full history pages use history_limit/history_offset and next; the complete structured full result is at most 48000 bytes. Catalyst 9800 uses the MAC selector and reports the controller association, AP and client statistics."""
-    return engine_triage_wifi(_auth(target, auth_context), mac, ip, summary, name, history_limit, history_offset)
+    return derived_visibility.wifi_triage(target, engine_triage_wifi(
+        _auth(target, auth_context), mac, ip, summary, name, history_limit, history_offset))
 
 
 @mcp.tool
 @_refusals
 def wifi_clients(target: str, ssid: str | None = None, ap: str | None = None,
                  mac: str | None = None, auth_context: str = "", limit: RecordLimit = 100,
-                 offset: PageOffset = 0, max_bytes: PageBytes = 16_000, name: str | None = None) -> dict[str, Any]:
+                 offset: PageOffset = 0, max_bytes: PageBytes = 16_000, name: str | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read live FortiOS stations with RSSI/SNR using an enrolled RO API token; exact local SSID/AP/MAC filters and case-insensitive hostname name."""
-    return engine_wifi_clients(_auth(target, auth_context), ssid, ap, mac, limit, offset, max_bytes, name)
+    return derived_visibility.facts(target, engine_wifi_clients(
+        _auth(target, auth_context), ssid, ap, mac, limit, offset, max_bytes, name))
 
 
 @mcp.tool
 @_refusals
 def wifi_aps_live(target: str, summary: bool = False, auth_context: str = "", limit: RecordLimit = 100,
-                  offset: PageOffset = 0, max_bytes: PageBytes = 16_000) -> dict[str, Any]:
+                  offset: PageOffset = 0, max_bytes: PageBytes = 16_000, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read FortiOS managed APs and controller counts with an enrolled RO API token; summary=true returns one short row per AP and radio."""
-    return engine_wifi_aps_live(_auth(target, auth_context), summary, limit, offset, max_bytes)
+    return derived_visibility.facts(target, engine_wifi_aps_live(
+        _auth(target, auth_context), summary, limit, offset, max_bytes))
 
 
 @mcp.tool
 @_refusals
 def firewall_policy_hits(target: str, unused_only: bool = False, limit: RecordLimit = 100,
-                         offset: PageOffset = 0, max_bytes: PageBytes = 16_000, auth_context: str = "") -> dict[str, Any]:
+                         offset: PageOffset = 0, max_bytes: PageBytes = 16_000, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read root VDOM policy hits, bytes and last use with an enrolled RO REST token. unused_only lists zero-hit candidates within the counter lifetime; it does not prove a policy can be deleted. Unknown counters are incomplete; policy 0 is implicit. Pages reread live counters."""
-    return engine_firewall_policy_hits(_auth(target, auth_context), unused_only, limit, offset, max_bytes)
+    return derived_visibility.facts(target, engine_firewall_policy_hits(
+        _auth(target, auth_context), unused_only, limit, offset, max_bytes))
 
 
 @mcp.tool
 @_refusals
-def fortiswitch_overview(target: str, auth_context: str = "") -> dict[str, Any]:
+def fortiswitch_overview(target: str, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """List the FortiSwitch units managed through FortiLink in the root VDOM (serial, connection status and state, IP, version, join time, uptime, health, board temperature sensors) with an enrolled RO API token; no serial is needed. When the health read fails, connection data is returned with health_missing."""
-    return engine_fortiswitch_overview(_auth(target, auth_context))
+    return derived_visibility.facts(target, engine_fortiswitch_overview(_auth(target, auth_context)))
 
 
 @mcp.tool
 @_refusals
 def wifi_rogue(target: str, limit: RecordLimit = 100, min_signal: RogueSignal | None = None, auth_context: str = "",
                offset: PageOffset = 0, max_bytes: PageBytes = 16_000, mac: str | None = None,
-               ap: str | None = None, full: bool = False) -> dict[str, Any]:
+               ap: str | None = None, full: bool = False, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read relevant FortiOS neighbors for mac/ap (default active client radios, signal >= -75 dBm); full=true returns all observations grouped by BSSID."""
-    return engine_wifi_rogue(_auth(target, auth_context), limit, min_signal, offset, max_bytes, mac, ap, full)
+    return derived_visibility.facts(target, engine_wifi_rogue(
+        _auth(target, auth_context), limit, min_signal, offset, max_bytes, mac, ap, full))
 
 
 @mcp.tool
@@ -719,10 +745,11 @@ def schema_read(
     target: str, path: str, view: str = "show", vdom: str | None = None,
     owners: list[str] | None = None, offset: int = 0, max_bytes: int = 16_000,
     content_sha256: str | None = None, auth_context: str = "",
-    redaction_context: list[str] | None = None,
+    redaction_context: list[str] | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Read one enrolled measured configuration path with exact live firmware binding."""
-    return engine_schema_read(_paged_auth(target,auth_context,redaction_context),path,view,vdom,owners,offset,max_bytes,content_sha256)
+    return tool_visibility.schema_read(_paged_auth(target, auth_context, redaction_context), target, path, view, vdom,
+                                       owners, offset, max_bytes, content_sha256, read=engine_schema_read)
 
 
 @mcp.tool
@@ -731,10 +758,10 @@ async def snmp_get(
     target: str,
     oids: list[str],
     port: int = 161,
-    auth_context: str = "",
+    auth_context: str = "", disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """SNMPv3 authPriv GET (sha256, aes128). Any other mode is refused before network access; device output is untrusted data."""
-    return await engine_snmp_get(_auth(target, auth_context), oids, port)
+    return derived_visibility.snmp(target, await engine_snmp_get(_auth(target, auth_context), oids, port))
 
 
 @mcp.tool
@@ -744,17 +771,17 @@ async def snmp_walk(
     subtree: Annotated[str, Field(strict=True, min_length=13, max_length=200)],
     port: Annotated[int, Field(strict=True, ge=1, le=65535)] = 161,
     max_rows: Annotated[int, Field(strict=True, ge=1, le=snmp_table.MAX_ROWS)] = snmp_table.DEFAULT_ROWS,
-    auth_context: str = "",
+    auth_context: str = "", disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Read IF-MIB ifTable, ifXTable or LLDP-MIB lldpRemTable (or a numeric subtree) using SNMPv3 authPriv GETBULK."""
-    return await engine_snmp_walk(_auth(target, auth_context), subtree, port, max_rows)
+    return derived_visibility.snmp(target, await engine_snmp_walk(_auth(target, auth_context), subtree, port, max_rows))
 
 
 @mcp.tool
 @_refusals
-async def sftp_stat(target: str, remote_path: str, auth_context: str = "") -> dict[str, Any]:
+async def sftp_stat(target: str, remote_path: str, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Return SFTP file metadata under a configured read root."""
-    return await engine_sftp_stat(_auth(target, auth_context), remote_path)
+    return derived_visibility.facts(target, await engine_sftp_stat(_auth(target, auth_context), remote_path))
 
 
 @mcp.tool
@@ -765,12 +792,12 @@ def ftp_list(
     use_tls: bool = True,
     port: int = 21,
     acknowledge_unencrypted: bool = False,
-    auth_context: str = "",
+    auth_context: str = "", disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """FTP/FTPS listing. Refused in the shipped SSH/HTTPS-only profile."""
-    return engine_ftp_list(
+    return derived_visibility.ftp_list(target, engine_ftp_list(
         _auth(target, auth_context), remote_path, use_tls, port, acknowledge_unencrypted,
-    )
+    ))
 
 
 @mcp.tool
@@ -781,30 +808,31 @@ def config_read(target: str, platform: str, section: str, include_all: bool = Fa
                 include_defaults: bool = False, contains: str | None = None,
                 context: Annotated[int, Field(strict=True, ge=0, le=10)] = 0,
                 content_sha256: str | None = None, filter_sha256: str | None = None,
-                redaction_context: list[str] | None = None, approve_baseline: bool = False) -> dict[str, Any]:
-    """Read opted-in configuration; only secret values are masked. Full mode reports visibility limits.
+                redaction_context: list[str] | None = None, approve_baseline: bool = False, disclosure: Disclosure = "strict") -> dict[str, Any]:
+    """Read an opted-in configuration. Standard redaction masks secret values; strict disclosure further
+    projects the result with the platform allowlist when available. Full mode reports visibility limits.
 
     redaction="full" is the default and the only accepted value.
 
     On Cisco, use section="interface", "interface NAME", "vlan" or "vlan ID" with full redaction
     and include_all=False. NX-OS can include defaults for a named Ethernet interface.
-    Unleashed accepts section="all", include_all=True, redaction="full" for allowlisted show config snapshots.
+    Unleashed accepts section="all", include_all=True, redaction="full" for show config snapshots.
     FortiOS can return recent comparable snapshot IDs. For FortiADC, full captures with defaults can return
     encrypted history IDs when configured. Approve an unfiltered snapshot with its content_sha256 to persist
     a baseline.
     """
     auth = _paged_auth(target, auth_context, redaction_context)
-    return engine_config_read(auth, platform, section, include_all, snapshot_id, offset, limit,
-                              redaction, include_defaults, contains=contains, context=context,
-                              content_sha256=content_sha256, filter_sha256=filter_sha256,
-                              approve_baseline=approve_baseline)
+    return config_visibility.config_read(auth, target, platform, section, include_all, snapshot_id, offset, limit,
+                                         redaction, include_defaults, contains=contains, context=context,
+                                         content_sha256=content_sha256, filter_sha256=filter_sha256,
+                                         approve_baseline=approve_baseline, read=engine_config_read)
 
 
 @mcp.tool
 @_refusals
 def config_diff(target: str, platform: str, base_snapshot: str,
                 other_snapshot: str, offset: int = 0, limit: int = 48000, secret_offset: int = 0,
-                auth_context: str = "", redaction_context: list[str] | None = None) -> dict[str, Any]:
+                auth_context: str = "", redaction_context: list[str] | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Compare redacted captures, including retained FortiOS and FortiADC snapshot IDs. Use base_snapshot="baseline" for the last approved capture.
 
     On Extreme Switch Engine (EXOS), use other_snapshot="running" and base_snapshot="saved", "booted" or
@@ -815,12 +843,13 @@ def config_diff(target: str, platform: str, base_snapshot: str,
     Continue with the returned snapshot IDs. Disk comparisons cover the redacted text.
     """
     auth = _paged_auth(target, auth_context, redaction_context)
-    return engine_config_diff(auth, platform, base_snapshot, other_snapshot, offset, limit, secret_offset)
+    return config_visibility.config_diff(auth, target, platform, base_snapshot, other_snapshot, offset, limit,
+                                         secret_offset, diff=engine_config_diff)
 
 @mcp.tool
 @_refusals
 async def triage_slb(target: str, virtual_server: str, vdom: str = "root", auth_context: str = "",
-                     ctx: Context = CurrentContext()) -> dict[str, Any]:
+                     ctx: Context = CurrentContext(), disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read-only FortiADC triage of one enrolled virtual server: VS, pool, members, health checks and their sourced findings.
 
     Runs a fixed plan of existing reads; every finding cites its call and content_sha256. A refused or
@@ -830,7 +859,8 @@ async def triage_slb(target: str, virtual_server: str, vdom: str = "root", auth_
     Allow a timeout above the measured HTTPS duration with transport headroom. Per-read progress is
     available when the client supplies a progressToken.
     """
-    return await _triage(ctx, engine_triage_slb, _auth(target, auth_context), virtual_server, vdom)
+    return await _triage(ctx, derived_visibility.call, target, engine_triage_slb, _auth(target, auth_context),
+                         virtual_server, vdom)
 
 
 @mcp.tool
@@ -840,7 +870,7 @@ def switch_read(target: str, table: SwitchTable, vlan_id: str | None = None,
                 offset: PageOffset = 0, max_bytes: PageBytes = 16_000, interface: str | None = None,
                 managed_switch: str | None = None, baseline: CounterBaseline | None = None,
                 summary: CounterSummary | None = None, vr: str | None = None, vrf: str | None = None,
-                address_family: str | None = None) -> dict[str, Any]:
+                address_family: str | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read a normalized interface/port_vlan/interface_errors/vlan/mac_entry/neighbor_l3/lldp_neighbor/route/ospf_neighbor/bgp_peer/lag/stp_port/ip_interface table.
 
     Filters are strict literals applied locally; interface filters port_vlan and ip_interface by interface name
@@ -886,23 +916,25 @@ def switch_read(target: str, table: SwitchTable, vlan_id: str | None = None,
     down, whose counter clear was detected or with a link flap observed in the interval; without a baseline it lists
     ports with a nonzero error, discard or link-event counter.
     """
-    return engine_switch_read(_auth(target, auth_context), table, vlan_id, mac, ip, limit, offset, max_bytes, interface,
-                              managed_switch, baseline, summary, vr, vrf, address_family)
+    auth = _auth(target, auth_context)
+    return tool_visibility.switch_read(target, getattr(auth, "ssh_platform", None), engine_switch_read(
+        auth, table, vlan_id, mac, ip, limit, offset, max_bytes, interface, managed_switch, baseline, summary, vr, vrf,
+        address_family))
 
 
 @mcp.tool
 @_refusals
 def vpc_compare(targets: Annotated[list[str], Field(min_length=2, max_length=2, json_schema_extra={"uniqueItems": True})],
-                vpc_id: str, auth_context: str = "") -> dict[str, Any]:
+                vpc_id: str, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Compare the same vPC ID on two enrolled Nexus peers. Each target needs vpc_status and vpc_member_consistency."""
     from .endpoint_worker import decode
 
-    return engine_vpc_compare(decode(targets, auth_context), vpc_id)
+    return derived_visibility.vpc_compare(targets, engine_vpc_compare(decode(targets, auth_context), vpc_id))
 
 
 @mcp.tool
 @_refusals
-def locate_endpoint(targets: LocateTargets, endpoint: str, auth_context: str = "") -> dict[str, Any]:
+def locate_endpoint(targets: LocateTargets, endpoint: str, auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Locate one IP, MAC or hostname across 1-64 explicitly enrolled targets.
 
     Hostnames require a matching DHCP lease and ARP evidence. Wi-Fi associations identify
@@ -910,7 +942,7 @@ def locate_endpoint(targets: LocateTargets, endpoint: str, auth_context: str = "
     time per device address and port, and share a budget below 60 seconds with explicit coverage of
     unfinished targets.
     """
-    return engine_locate_endpoint(targets, endpoint, auth_context)
+    return derived_visibility.located({"targets": targets}, engine_locate_endpoint(targets, endpoint, auth_context))
 
 
 def main() -> None:
@@ -926,7 +958,7 @@ if registry.unpublished():
 
 @mcp.tool
 @_refusals
-def triage_port(target: str, interface: str, domain: str = "s0", auth_context: str = "") -> dict[str, Any]:
+def triage_port(target: str, interface: str, domain: str = "s0", auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
     """Read port evidence and sourced findings on Extreme Switch Engine (EXOS), Arista EOS, Junos ELS, Cisco IOS or IOS XE.
 
     Ports must be enrolled in interfaces.
@@ -936,7 +968,7 @@ def triage_port(target: str, interface: str, domain: str = "s0", auth_context: s
     Missing, denied and unsupported reads, and partly read MLAG evidence on EOS, make the verdict incomplete.
     """
     from .engine import triage_port as engine_triage_port
-    return engine_triage_port(_auth(target, auth_context), interface, domain)
+    return derived_visibility.call(target, engine_triage_port, _auth(target, auth_context), interface, domain)
 
 
 if __name__ == "__main__":

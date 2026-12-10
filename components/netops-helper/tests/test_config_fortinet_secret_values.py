@@ -495,8 +495,8 @@ def test_a_saved_record_of_version_1_stays_readable_and_is_refused_for_compariso
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Free formats keep the configuration context of their lines (review sanit-w6, 1) and the SNMP community of every
-# community table (review sanit-w6, non-blocking)
+# Free-format values retain the configuration context of their lines. SNMP communities are masked in every
+# community table.
 # ---------------------------------------------------------------------------------------------------------------
 
 FREE_SECRETS = {
@@ -561,16 +561,16 @@ def test_a_name_outside_an_snmp_community_and_a_key_outside_a_secret_table_stay_
     assert "<REDACTED" not in public
 
 
-# W13 doplnění: the userinfo of a URL ends at the RFC 3986 authority (netops_core.secret_classes.URL_USERINFO, §83).
+# The userinfo of a URL ends at the RFC 3986 authority (netops_core.secret_classes.URL_USERINFO).
 # The host, port and a query with "@" are network facts; only the token or the password is hidden.
 URL_AUTHORITY_CASES = [
     ("https://hooks.example.test?to=ops@example.org", "https://hooks.example.test?to=ops@example.org", ()),
     ("https://hooks.example.test:8443?to=ops@example.org", "https://hooks.example.test:8443?to=ops@example.org", ()),
     ("https://T0KEN@hooks.example.test?to=ops@example.org", "@hooks.example.test?to=ops@example.org", ("T0KEN",)),
     ("https://user:pa?ss#1@host/notify", "@host/notify", ("user:pa", "pa?ss#1", "pa?ss", "ss#1")),
-    # w13-dopl-r2 (1): the whole userinfo is masked, as in Admin and Auditor: a key with an empty password
+    # The whole userinfo is masked, as in Admin and Auditor: a key with an empty password
     # (curl -u KEY:) and a token in the place of the user stay hidden
-    ("https://sk_live_W13CANARY:@api.example.test/v1", "@api.example.test/v1", ("sk_live_W13CANARY",)),
+    ("https://sk_live_UserinfoCanary:@api.example.test/v1", "@api.example.test/v1", ("sk_live_UserinfoCanary",)),
     ("https://ghp_W13TOKEN:x-oauth-basic@github.com/org/repo", "@github.com/org/repo",
      ("ghp_W13TOKEN", "x-oauth-basic")),
     # the public text of FortiOS Admin passes these rules again: its placeholder is not masked a second time
@@ -595,7 +595,7 @@ def test_url_userinfo_ends_at_the_rfc_3986_authority(url, kept, hidden):
 
 
 def test_url_userinfo_canaries_with_an_empty_password_or_a_token_as_user_stay_hidden():
-    """w13-dopl-r2 (1): the userinfo canaries through the whole capture, in a URL field, a description, an HTTP body
+    """The userinfo canaries through the whole capture, in a URL field, a description, an HTTP body
     and a script; the host and the path stay."""
     key, token = "sk_live_W13R2UserinfoCanaryQv", "ghp_W13R2UserinfoTokenCanaryQv"
     first, second = "https://%s:@api.example.test/v1" % key, "https://%s:x-oauth-basic@github.com/org/repo" % token
@@ -610,7 +610,7 @@ def test_url_userinfo_canaries_with_an_empty_password_or_a_token_as_user_stay_hi
     assert "x-oauth-basic" not in public
 
 
-# W13 doplnění: a credential header after a prefix of its line is masked; the prefix and the header name stay.
+# A credential header after a prefix of its line is masked; the prefix and the header name stay.
 @pytest.mark.parametrize(("line", "public"), [
     ("Warning: Proxy-Authorization: Basic dzEzLXByZWZpeA==", "Warning: Proxy-Authorization: Basic <REDACTED:credential#1>"),
     ("Warning: Authorization: Bearer w13-prefixed-token", "Warning: Authorization: Bearer <REDACTED:credential#1>"),
@@ -624,7 +624,7 @@ def test_a_credential_header_after_a_prefix_is_masked(line, public):
         "#1>", "#2>")
 
 
-# w13-dopl-r2 (2): the value of a credential header on the next line (a multi-line description, a diagnostic, an
+# The value of a credential header on the next line (a multi-line description, a diagnostic, an
 # obs-fold) is masked; the prefix, the header name, the scheme and the next header stay.
 HEADER_CONTINUATIONS = [
     ("Warning: Proxy-Authorization:\n Basic dzEzLWNhbmFyeQ==", "Warning: Proxy-Authorization:\n Basic <REDACTED:credential#"),
@@ -668,17 +668,17 @@ def test_a_header_without_a_value_masks_nothing_else():
     ("Warning: Authorization: Bearer <redacted-secret>", "Warning: Authorization: Bearer <redacted-secret>"),
 ])
 def test_a_credential_header_name_after_any_non_token_character_is_masked(line, public):
-    """w13-dopl-r2 (3): the header name follows no token character; a quoted or bracketed value ends at its quote or
+    """The header name follows no token character; a quoted or bracketed value ends at its quote or
     bracket, so the next item of the list stays."""
     assert configuration.StreamRedactor((), "all")._mask_text(line)[0] == public
 
 
 @pytest.mark.parametrize("prefix", ["Warning: ", "hdr=", ""])
 def test_a_credential_header_after_a_prefix_is_masked_through_the_capture(prefix):
-    """w13-dopl-r2 (3): the header after a prefix end to end: a free-format field (http-body), an automation-action
+    """The header after a prefix end to end: a free-format field (http-body), an automation-action
     header list (headers) and a multi-line description of a capture; the prefix and the header name stay."""
     value = prefix + "Proxy-Authorization: Basic dzEzcjItY2FwdHVyZQ=="
-    block = ('config system automation-action\n    edit "w13r2-prefix"\n        set action-type webhook\n'
+    block = ('config system automation-action\n    edit "prefixed-header"\n        set action-type webhook\n'
              '        set http-body "%s"\n        set headers "%s" "X-Site: branch-7"\n'
              '        set description "first line\n%s"\n    next\nend\n' % (value, value, value))
     public, _, _ = _capture(block)
@@ -819,7 +819,7 @@ def _rewrite_saved(path, record, legacy):
 @pytest.mark.parametrize("redaction", [None, "full"])
 def test_a_saved_minimal_record_of_1_0_17_stays_readable_and_is_refused_for_comparison(
         fortios_spec, env, tmp_path, monkeypatch, redaction):
-    # Review sanit-w6, 2: a record of the 1.0.17 minimal profile pages as stored (redaction-versions.md, rules 1, 3).
+    # A record of the 1.0.17 minimal profile pages as stored (redaction-versions.md, rules 1, 3).
     history = tmp_path / "history"
     monkeypatch.setenv("NETOPS_CONFIG_HISTORY_DIR", str(history))
     env["spec"]["command"] = "show"
@@ -883,7 +883,7 @@ def test_minimal_redaction_is_refused_on_fortios_by_proxy_and_engine_and_full_is
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
 def test_approving_a_new_baseline_over_a_version_1_baseline_rebases_the_comparison(
         fortios_spec, env, tmp_path, monkeypatch):
-    # Review sanit-w6, non-blocking: the approval itself is never refused with redaction_version_changed.
+    # The approval itself is never refused with redaction_version_changed.
     baselines = tmp_path / "baselines"
     monkeypatch.setenv("NETOPS_CONFIG_BASELINE_DIR", str(baselines))
     env["spec"]["command"] = "show"
@@ -917,7 +917,7 @@ def test_approving_a_new_baseline_over_a_version_1_baseline_rebases_the_comparis
 
 
 def test_profile_redaction_version_names_every_adapter_and_survives_a_missing_one(monkeypatch):
-    # Review sanit-w6, non-blocking: Fabric Engine is listed; an adapter that cannot be imported names no version.
+    # Fabric Engine is listed; an adapter that cannot be imported names no version.
     from netops_helper import config_fabric_engine_adapter
     assert configuration.profile_redaction_version("fabric_engine", "any") == \
         config_fabric_engine_adapter.REDACTION_VERSION == SECRET_CLASS_REDACTION_VERSION
@@ -943,7 +943,7 @@ def test_profile_redaction_version_propagates_an_adapter_import_failure(monkeypa
 
 
 def test_the_refusal_of_another_redaction_version_advises_the_rebase():
-    # Merge sanit-r3 + W6: the Cisco text of an earlier version must not replace the advice of the refusal.
+    # the Cisco text of an earlier version must not replace the advice of the refusal.
     assert str(configuration.RedactionVersionChanged()) == configuration.REDACTION_VERSION_CHANGED
     assert "approve a new baseline" in configuration.REDACTION_VERSION_CHANGED
     assert "(config_snapshot_redaction_changed)" in configuration.EARLIER_REDACTION_VERSION

@@ -1,4 +1,4 @@
-"""Response redaction hides every secret-class value that 1.0.6 (0b2ea90) hid.
+"""Response redaction hides every secret-class value that 1.0.6 hid.
 
 Since 1.0.18 (docs/security/secret-classes.md) the frozen 1.0.6 chains are references for the secret classes only: a
 canary that they hid must stay hidden when it lies in the value of a secret class

@@ -1534,7 +1534,7 @@ def shown_vlan_ports(text: str) -> dict:
     return result
 
 
-# ---- 1.0.12 switch ip routing: static routes (X12), VLAN IP addresses and forwarding (X13), VRRP (X39) ----
+# ---- 1.0.12 switch ip routing: static routes, VLAN IP addresses and forwarding, VRRP ----
 # Measured on EXOS-VM 33.6.1.14 (GNS3 ExtremeXOS VM 33.6.1.14, licence Core, verification, private measurement record):
 # * "configure iproute add|delete <net>/<len>|default <gateway> [vr <vr>]"; show configuration prints IPv4 as
 #   "configure iproute add A M GW", IPv6 as "... P/L GW", the default route as "... default GW" and omits

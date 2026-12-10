@@ -906,7 +906,7 @@ IPV6_ONLY = {"ip6-trusthost1": "2001:db8:1::/64"}
 
 
 @pytest.mark.parametrize(("initial", "changes"), [
-    # review AF6 finding 1: only IPv4 and fewer slots while IPv6 stays unrestricted (captured FG-60F state)
+    # Only IPv4 and fewer slots while IPv6 stays unrestricted (captured FG-60F state)
     (None, {"trusted": ["192.0.2.12/31", "192.0.2.10/32"]}),
     (None, {"trusted": ["192.0.2.12/31"]}),
     # only IPv6, more slots, while IPv4 stays unrestricted
@@ -944,7 +944,7 @@ def test_a_family_that_becomes_unrestricted_is_refused(tmp_path, initial, change
 
 
 def test_reset_of_a_family_after_apply_is_refused_and_undo_restores_defaults(tmp_path):
-    # review AF6 finding 3: an empty list is a weakening, only the exact undo returns to the default slots
+    # An empty list is a weakening, only the exact undo returns to the default slots
     lab, runtime = setup(tmp_path)
     record = apply(runtime)
     assert record["result"] == "confirmed"
@@ -1000,7 +1000,7 @@ def test_audit_evidence_matches_the_auditor_and_tolerance_is_narrow():
 
 
 def test_acceptance_switch_forces_only_the_new_check_login_after_the_write(tmp_path):
-    # review AF6 finding 2 (design 6.2): the live inversion scenario needs a forced failure of the new login
+    # The live inversion scenario needs a forced failure of the new login
     lab, runtime = setup(tmp_path)
     runtime.simulate_trust_check_login_failure = True
     record = apply(runtime)
@@ -1029,7 +1029,7 @@ def test_acceptance_switch_is_off_by_default_and_unreachable_from_cli_and_mcp(tm
             assert "simulate_trust_check_login_failure" not in entry.read_text(encoding="utf-8"), entry.name
 
 
-# review AF6 finding 4: the real DeviceAccess methods over a fake SSH transport (only session and vault are faked)
+# The real DeviceAccess methods over a fake SSH transport (only session and vault are faked)
 STATUS = "Version: FortiGate-60F v7.6.8,build3744,260420 (GA.F)\nSystem time: 2026-11-25 12:00:00\n"
 
 
@@ -1176,7 +1176,7 @@ def test_fresh_query_refuses_a_failed_read(monkeypatch):
     ("fortios_login_times", trust.SOURCE),
 ])
 def test_check_before_the_write_keeps_the_refusal_code(tmp_path, monkeypatch, flag, code):
-    # review AF6 finding 5: the repeated path check right before the write names its own code, not plan_changed
+    # The repeated path check right before the write names its own code, not plan_changed
     lab, runtime = setup(tmp_path)
     req = change()
     preview = execute.preview(runtime, "lab", req)
@@ -1215,7 +1215,7 @@ def test_check_before_the_write_keeps_the_refusal_code(tmp_path, monkeypatch, fl
 
 
 def test_mcp_unblock_of_an_unknown_trusthost_operation_is_operator_only(tmp_path, monkeypatch):
-    # review AF6 finding 6: a clear unblock_operator_only before any device read instead of unblock_state_unverified
+    # A clear unblock_operator_only before any device read instead of unblock_state_unverified
     lab, runtime = setup(tmp_path)
     step = execute._step
 

@@ -380,7 +380,7 @@ def test_save_preview_preserves_live_service_and_vlan_changes(tmp_path, device):
      "create macsec connectivity-association test pre-shared-key ckn name cak "),
 ])
 def test_save_preview_masks_only_the_secret_value(tmp_path, line, visible):
-    # 4220 nlmac V13 (§83): the line stays, only the value of the secret is masked (before: "[redacted: KIND]")
+    # The line stays and only the secret value is masked (before: "[redacted: KIND]")
     transport = ServiceExos("exosvm", "ntp-server")
     transport.diff = f"-{line}\n"
     runtime = make_runtime(tmp_path, transport)

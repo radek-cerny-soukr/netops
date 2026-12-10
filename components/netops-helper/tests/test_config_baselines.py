@@ -113,6 +113,14 @@ def test_corrupt_missing_and_other_target_baseline_refused(env, durable_director
                         base_snapshot='baseline', other_snapshot=first['snapshot_id']))
         assert rejected['isError']
     path.write_text(original)
+    sidecar, = durable_directory.glob('*.disclosure')
+    assert sidecar.stat().st_mode & 0o777 == 0o600
+    approval = json.loads(sidecar.read_bytes())
+    for fields in ({'baseline_sha256': '0' * 64}, {'approved_view': {'disclosure': 'strict', 'strict_layer': None}}):
+        sidecar.write_text(json.dumps({**approval, **fields}))
+        assert _call(env, 'config_diff', dict(target='router-b', platform=env['platform'],
+                     base_snapshot='baseline', other_snapshot=first['snapshot_id']))['isError']
+    sidecar.write_text(json.dumps(approval))
     path.chmod(0o644)
     rejected = _call(env, 'config_diff', dict(target='router-b', platform=env['platform'],
                     base_snapshot='baseline', other_snapshot=first['snapshot_id']))

@@ -35,6 +35,14 @@ def _json(path: Path, label: str):
     return loads(_read(path), label)
 
 
+def _read_plan(path: Path, label: str):
+    """Read an exported plan without the response metadata that is outside its digest."""
+    plan = _json(path, label)
+    if isinstance(plan, dict) and plan.get("strict_layer") is None:
+        plan.pop("strict_layer", None)
+    return plan
+
+
 def _policy(path):
     if path is None:
         return {}
@@ -60,7 +68,7 @@ def _ports(value):
 
 
 def _emit(document) -> None:
-    document = public_output.public_record(document)
+    document = public_output.response(document)
     sys.stdout.write(json.dumps(document, indent=2, sort_keys=True, ensure_ascii=True) + "\n")
 
 
@@ -815,7 +823,7 @@ def _main(argv=None, *, require_export=True) -> int:
                                              _policy(args.policy))
                 _emit(document)
                 return 0
-            result = schema_plan.verify(library, _json(args.plan, "schema plan"), text, args.expect)
+            result = schema_plan.verify(library, _read_plan(args.plan, "schema plan"), text, args.expect)
             _emit(result)
             return 0 if result["result"] == "match" else EXIT_MISMATCH
         if args.command == "plan":
@@ -827,7 +835,7 @@ def _main(argv=None, *, require_export=True) -> int:
             return 0
         # a file has no live session and no secret tags; a FortiOS plan is compared over the
         # public text only (secrets: not-compared) and a FortiOS plan of 1.0.13 is refused (fortios_legacy_plan_offline)
-        result = verify(_json(args.plan, "plan"), _read(args.snapshot), expect=args.expect, offline=True)
+        result = verify(_read_plan(args.plan, "plan"), _read(args.snapshot), expect=args.expect, offline=True)
         _emit(result)
         return 0 if result["result"] == "match" else EXIT_MISMATCH
     except Rejected as exc:

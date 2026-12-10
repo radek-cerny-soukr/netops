@@ -1,0 +1,123 @@
+
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+!
+no aaa root
+!
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+!
+hostname host01
+!
+<UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+aaa authorization exec default local
+<UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Ethernet1
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Ethernet2
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Ethernet3
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Ethernet4
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Ethernet5
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Ethernet6
+!
+interface Ethernet7
+!
+interface Ethernet8
+!
+interface Ethernet9
+!
+interface Ethernet10
+!
+interface Ethernet11
+!
+interface Ethernet12
+!
+interface Ethernet13
+!
+interface Ethernet14
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Ethernet15
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Loopback0
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Management0
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Vlan10
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+interface Vlan20
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+ipv6 access-list EOS-CONFIG-VERIFY
+   10 permit ipv6 2001:db8:1::0/32 any
+!
+ip access-list EOS-CONFIG-VERIFY
+   10 permit tcp 192.0.2.0/24 any eq https
+   20 deny ip any any log
+!
+ip routing
+!
+ip prefix-list EOS-CONFIG-VERIFY seq 10 permit 198.51.100.0/24 le 32
+!
+ip route 0.0.0.0/0 203.0.113.1
+!
+router ospf 29
+   router-id 203.0.113.254
+   passive-interface Loopback0
+   network 203.0.113.253/24 area 0.0.0.0
+   network 203.0.113.254/32 area 0.0.0.0
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+end

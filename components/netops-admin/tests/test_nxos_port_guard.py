@@ -81,7 +81,7 @@ def new_reads(commands):
 
 @pytest.mark.parametrize("idle,macs", [(True, 0), (False, 1)], ids=["link-down", "one-mac"])
 def test_port_without_neighbor_with_out_of_band_management_runs_in_enforce(tmp_path, monkeypatch, idle, macs):
-    """S5: the SSH peer is routed through mgmt0, so after the route lookup there is no ARP or MAC read."""
+    """The SSH peer is routed through mgmt0, so after the route lookup there is no ARP or MAC read."""
     device, answers = lone_port(idle=idle, macs=macs)
     warn, warn_commands, enforce, enforce_commands = run_both(tmp_path, monkeypatch, device, answers)
     assert warn["result"] == "ready", warn
@@ -128,7 +128,7 @@ def test_root_port_elsewhere_is_allowed(tmp_path, monkeypatch):
     (STP, "% Invalid command at '^' marker.\n", port_guard.NEIGHBOR_UNREADABLE),
 ], ids=["route-denied", "route-not-found", "gateway-empty", "stp-invalid"])
 def test_failed_reading_is_refused_in_enforce_only(tmp_path, monkeypatch, command, reply, code):
-    """S7: a refused right, an answer without a route, an empty answer or an invalid command refuses with the step
+    """A refused right, an answer without a route, an empty answer or an invalid command refuses with the step
     named; warn does not read and stays ready."""
     device, answers = lone_port()
     answers[command] = reply
@@ -342,7 +342,7 @@ def svi_replies(peer, route, port="Eth1/1"):
 
 @pytest.mark.parametrize("key,result", [("Ethernet1/1", port_guard.THIS_PORT), (KEY, port_guard.ELSEWHERE)])
 def test_peer_in_the_svi_subnet_is_followed_to_its_port(key, result):
-    """S4: the peer is attached on Vlan10 (show ip route: an adjacency route), its MAC address is learned on
+    """The peer is attached on Vlan10 (show ip route: an adjacency route), its MAC address is learned on
     Eth1/1."""
     replies = svi_replies("192.0.2.3", path("show-ip-route__attached-am-svi.txt"))
     replies[exec_nxos.QUERY_ARP % ("192.0.2.3", "default")] = arp_reply("192.0.2.3")
@@ -358,7 +358,7 @@ def test_peer_in_the_svi_subnet_is_followed_to_its_port(key, result):
 @pytest.mark.parametrize("learned,result", [("Eth1/1", port_guard.THIS_PORT), ("Po12", port_guard.ELSEWHERE),
                                             ("Eth1/2", port_guard.ELSEWHERE)])
 def test_gateway_of_a_routed_peer_is_followed_to_its_port(learned, result):
-    """S2: the peer is behind an OSPF route through the gateway 192.0.2.1 on Vlan10."""
+    """The peer is behind an OSPF route through the gateway 192.0.2.1 on Vlan10."""
     replies = svi_replies("203.0.113.1", path("show-ip-route__ospf-svi.txt"))
     replies[exec_nxos.QUERY_ARP % ("192.0.2.1", "default")] = arp_reply("192.0.2.1")
     replies[exec_nxos.QUERY_FDB % ("0000.5e00.5304", "10")] = fdb_reply("0000.5e00.5304", learned)

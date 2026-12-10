@@ -525,8 +525,13 @@ def support_errors(readme, verified, version, notes_exist=False):
     evidence_version = version
     if not lines and re.fullmatch(r"1\.0\.[1-9][0-9]*", version):
         previous = "1.0." + str(int(version.rsplit(".", 1)[1]) - 1)
-        reference = f"NetOps {version} carries forward the device verification of NetOps {previous}."
-        if any(line.startswith(reference + " ") or line == reference for line in evidence_doc.splitlines()):
+        legacy_reference = f"NetOps {version} carries forward the device verification of NetOps {previous}."
+        historical_reference = (
+            f"The NetOps {previous} device verification results apply to that release and to the documented "
+            f"firmware builds and operations. Live device verification of NetOps {version} is unconfirmed."
+        )
+        if any(line == historical_reference or line == legacy_reference or line.startswith(legacy_reference + " ")
+               for line in evidence_doc.splitlines()):
             evidence_version = previous
             lines = [line for line in LIVE_LINE.finditer(evidence_doc) if line.group(1) == evidence_version]
     errors = [] if lines else [evidence_path + " has no live verification of NetOps " + version]
@@ -582,7 +587,7 @@ def workflow_branch_errors(texts, version):
     return errors
 
 class SourceTreeError(Exception):
-    """The root is neither a usable git checkout nor an export (I08); the message says which and why."""
+    """The root is neither a usable git checkout nor an export; the message says which and why."""
 
 def source_files(root):
     """(relative paths, mode) - the tracked files of a git checkout ("git"), or every file under an export ("export").

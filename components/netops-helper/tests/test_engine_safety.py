@@ -1323,7 +1323,7 @@ def test_ssh_output_is_canonical_before_paging_and_hashing() -> None:
            "set psksecret ENC synthetic-enc-value\n[REDACTED] <REDACTED>\n"
            + "ž" * 900 + "\n")
     cleaned = engine._redact_output(raw, auth())
-    # W1: the product keeps the label and hides the value (the Helper keeps the WTP capability line itself).
+    # The product keeps the label and hides the value (the Helper keeps the WTP capability line itself).
     assert re.search(r"(?m)^128-length passwd +: ?\[REDACTED\]$", cleaned) and "synthetic-" not in cleaned
     assert "[REDACTED] <REDACTED>" in cleaned and "ž" * 900 in cleaned
     # Later redaction layers (proxy, worker) leave the canonical text and its pages as they are.

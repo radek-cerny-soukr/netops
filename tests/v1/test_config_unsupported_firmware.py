@@ -1,7 +1,7 @@
-"""FortiOS and FortiADC configuration reads on a version outside the tested ones (STARTUP-2, decision of 2026-11-17).
+"""FortiOS and FortiADC configuration reads on a version outside the tested ones.
 
 Since 1.0.12 an untested version or build is not refused: the read returns the data with firmware_support
-"untested" (no warnings[] item since 1.0.14, decision §54) and the field policy of the nearest tested version (policy_firmware). The
+"untested" (no warnings[] item since 1.0.14) and the field policy of the nearest tested version (policy_firmware). The
 redaction stays fail-closed: a field outside that policy is hidden. Only an unreadable identity or another product
 is still refused before any configuration command.
 """
@@ -112,7 +112,7 @@ class UntestedFirmwareConfiguration(TestCase):
                 c._SNAPSHOTS.clear()
                 result = self.read('fortios', status, raw)
                 page = result['untrusted_device_output']
-                # W6: a field the nearest policy does not list is published; secret fields stay masked.
+                # A field the nearest policy does not list is published; secret fields stay masked.
                 self.assertIn('set fixture-new-field fixture-private-new-value', page)
                 self.assertNotIn('fixture-password', json.dumps(result) + repr(c._SNAPSHOTS))
                 self.assertEqual(result['unverified_count'], 0)

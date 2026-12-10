@@ -1,9 +1,8 @@
 """Security modes of a NetOps instance: the single source of truth in Core.
 
-Release 1.0.19 has one axis, ``admin_gate``: ``enforce`` (the default) lets Admin refuse changes on
-firmware that NetOps has not verified, ``warn`` keeps the 1.0.18 behaviour (a warning, nothing is
-blocked). The operator file ``security-modes.json`` keeps one key per axis at the top level and in
-``devices.<name>``; a further axis is a new entry of ``AXES``, not a new file format.
+``admin_gate`` selects ``enforce`` (the default) or ``warn`` for changes on unverified firmware.
+``disclosure`` selects ``strict`` (the default) or ``standard`` for MCP responses. The operator file
+``security-modes.json`` keeps one key per axis at the top level and in ``devices.<name>``.
 
 The file lies in the private gateway directory with the owner and mode of the other private files
 (0600). A missing file means the default of every axis. An unreadable or invalid file also means the
@@ -36,10 +35,10 @@ CONFIG_NAME = "security-modes.json"
 AUDIT_NAME = "security-modes.audit.jsonl"
 EVENT = "security_mode_changed"
 # Values of each axis, strictest first; the first value is the default.
-AXES = {"admin_gate": ("enforce", "warn")}
+AXES = {"admin_gate": ("enforce", "warn"), "disclosure": ("strict", "standard")}
 # Client request headers that can only make an axis stricter (lower case, as ASGI delivers them).
-HEADERS = {"admin_gate": "x-netops-admin-gate"}
-HEADER_NAMES = {"admin_gate": "X-NetOps-Admin-Gate"}
+HEADER_NAMES = {"admin_gate": "X-NetOps-Admin-Gate", "disclosure": "X-NetOps-Disclosure"}
+HEADERS = {axis: name.lower() for axis, name in HEADER_NAMES.items()}
 SOURCES = ("default", "config", "device", "header")
 ACCEPT_KEY = "admin_gate_accept"
 DOCUMENT_KEYS = frozenset({"schema", "devices", ACCEPT_KEY, *AXES})
@@ -56,6 +55,16 @@ KEY_TEXT = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 
 class ConfigError(ValueError):
     """The security modes file or its audit cannot be used; the message holds no file values."""
+
+
+class RequestError(ConfigError):
+    """A refused client request to change a mode, with the name of its header or parameter."""
+
+    def __init__(self, axis, field):
+        self.field = field
+        super().__init__(field + " accepts only " + AXES[axis][0] + "; relaxing it is operator-only: "
+                         "docker compose exec netops netops mode set --" + axis.replace("_", "-") + " ... "
+                         '--reason "..."')
 
 
 @dataclass(frozen=True)
@@ -274,9 +283,7 @@ def requested(headers):
             continue
         strictest = AXES[axis][0]
         if any(value.strip() != strictest.encode() for value in values):
-            raise ConfigError(HEADER_NAMES[axis] + " accepts only " + strictest + "; relaxing it is operator-only: "
-                              "docker compose exec netops netops mode set --" + axis.replace("_", "-") + " ... "
-                              "--reason \"...\"")
+            raise RequestError(axis, HEADER_NAMES[axis])
         result[axis] = strictest
     return result
 

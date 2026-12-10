@@ -14,7 +14,7 @@ TOOL = ROOT / "release" / "commit_authors.py"
 # Identities of the public history from the 1.0.13 release commit to main 208c8b13 and pull request #17.
 MAINTAINER = ("Radek Černý", "325383355+radek-cerny-soukr@users.noreply.github.com")
 AUTOMATION = ("radek-hermes", "311136425+radek-hermes@users.noreply.github.com")
-AUTOMATION_OLD = ("radek-hermes", "radek-hermes@users.noreply.github.com")  # commit 85a0fb3 after v1.0.13
+AUTOMATION_OLD = ("radek-hermes", "radek-hermes@users.noreply.github.com")  # historical automation identity after v1.0.13
 GITHUB = ("GitHub", "noreply@github.com")
 
 
@@ -90,7 +90,7 @@ class History(unittest.TestCase):
         self.assertEqual(rc, 2, out)
 
     def test_candidate_tag_does_not_shorten_the_default_range(self):
-        # Review O4 finding 6: a temporary tag v1.0.14-rc1 on main moved the default base past 85a0fb3.
+        # An RC tag on main moved the default base past the historical automation commit.
         self.git(None, None, "tag", "v1.0.14-rc1", "main")
         self.git(None, None, "tag", "v1.0.14rc2", "main")
         self.git(None, None, "tag", "vnext", "main")

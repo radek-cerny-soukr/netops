@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from fake_linux import FIXTURES, Killed, FakeLinux, copy_tree, write_vault
-from netops_admin import access, enrollment, exec_linux, execute, linux_admin, linux_netplan, readiness
+from netops_admin import access, enrollment, exec_linux, execute, gate, linux_admin, linux_netplan, readiness
 from netops_admin.config import ADMIN_PLATFORMS, DEFAULT_LIMITS, PLATFORM_NAMES as CONFIG_NAMES, Config, Device
 from netops_admin.errors import BudgetExhausted, Rejected
 from netops_admin.profiles import PLATFORM_NAMES, load_profiles
@@ -609,6 +609,8 @@ def test_removing_the_last_ntp_server_needs_endpoint_impact(runtime, fake):
 def test_doctor_reports_the_linux_host(runtime):
     report = readiness.doctor(runtime, DEVICE)
     assert report["platform"] == "linux" and report["firmware"] == "24.04.5"
+    assert (report["disclosure"], report["strict_coverage"]) == ("strict", "none")
+    assert report["strict_coverage_remediation"] == f'netops mode set --device {DEVICE} --disclosure standard --reason "No strict allowlist for this device"'
     checks = {item["check"]: item["status"] for item in report["checks"]}
     assert {name: checks[name] for name in ("credentials", "write account and host key", "check account",
                                             "enrollment", "leftover safeguards")} == dict.fromkeys(
@@ -616,6 +618,14 @@ def test_doctor_reports_the_linux_host(runtime):
         readiness.OK), report["checks"]
     assert report["operations"]["ip-address"] == "create delete"
     assert report["firmware_support"]["vlan"]["status"] == "untested"
+
+
+def test_doctor_reports_the_linux_standard_exception(runtime):
+    with gate.use(gate.Input(document={"devices": {DEVICE: {"disclosure": "standard"}}})):
+        report = readiness.doctor(runtime, DEVICE)
+    assert (report["disclosure"], report["disclosure_source"], report["strict_coverage"]) == (
+        "standard", "device", "none")
+    assert "strict_coverage_remediation" not in report
 
 
 def test_linux_results_carry_no_connection_firmware_warning(tmp_path, fake):

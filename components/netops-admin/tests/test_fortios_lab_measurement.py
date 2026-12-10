@@ -799,7 +799,7 @@ def test_cli_restores_lab_state_and_records_disabling(tmp_path, monkeypatch, cap
     monkeypatch.setattr(config, "load_config", lambda path: runtime.config)
     args = ["restore-lab-measurement-state", "--config", "unused"]
     assert cli.main(args) == 0
-    assert json.loads(capsys.readouterr().out) == {"result": "confirmed", "active": []}
+    assert json.loads(capsys.readouterr().out) == {"result": "confirmed", "active": [], "strict_layer": None}
     assert json.loads(checkpoint.read_text()) == {"active": []}
     assert runtime.audit.path.read_bytes().startswith(audit_prefix)
     assert [event["action"] for event in audit_lines(tmp_path)] == [

@@ -17,6 +17,7 @@ from netops_core.firmware_warnings import firmware_result
 from . import management
 from . import checks_fortiadc
 from . import collect
+from .disclosure import requested_mode
 from . import inventory
 from . import jsontext
 from . import l1_exos
@@ -33,7 +34,7 @@ from .inputs import InputError, read_regular
 from .state import STATE_GONE, STATE_NEW, STATE_OPEN_KNOWN, STATE_SUPPRESSED, classify
 from .state import STATE_NOT_EVALUATED, coverage, evaluation_complete, is_not_applicable, last_evaluated, stored_statuses
 from .state import AGE_FRESH, AGE_STALE, age_state, suppressions_for_device
-from .store import Store, StoreError
+from .store import DEFAULT_DISCLOSURE, Store, StoreError
 from .suppressions import MOMENT_FORMAT, SuppressionError, load_for_tenant
 
 PLATFORMS = platforms.PLATFORMS
@@ -934,7 +935,8 @@ def _completeness(tenant, record, section, snapshot):
     )
 
 
-def _recorded(args, record, snapshot, rules_version, findings, events, rule_status, seen, *, authorize=None) -> tuple:
+def _recorded(args, record, snapshot, rules_version, findings, events, rule_status, seen, *,
+              authorize=None, disclosure_at_capture=DEFAULT_DISCLOSURE) -> tuple:
     path = _store_path(args.store, False)
     if authorize is not None:
         authorize()
@@ -950,6 +952,7 @@ def _recorded(args, record, snapshot, rules_version, findings, events, rule_stat
                     admit=_policy_scope(rules_version),
                     observe=_history(store, args.tenant, record.name, seen),
                     events=events,
+                    disclosure_at_capture=disclosure_at_capture,
                     **({"before_commit": authorize} if authorize is not None else {}),
                 ),
             )
@@ -1003,13 +1006,14 @@ def _command_collect(args) -> int:
 _INSTANCE_COLLECTION = object()
 
 
-def collection_report(args, *, delegated_catalog=_INSTANCE_COLLECTION, authorize=None) -> tuple:
+def collection_report(args, *, delegated_catalog=_INSTANCE_COLLECTION, authorize=None, security_modes=None) -> tuple:
+    disclosure = requested_mode(security_modes)
     with firmware_result() as finish:
-        report, accepted, run_id = _collection_report(args, delegated_catalog, authorize)
+        report, accepted, run_id = _collection_report(args, delegated_catalog, authorize, disclosure)
         return finish(report), accepted, run_id
 
 
-def _collection_report(args, delegated_catalog, authorize):
+def _collection_report(args, delegated_catalog, authorize, disclosure_at_capture):
     delegated = delegated_catalog is not _INSTANCE_COLLECTION
     _checked_options(args)
     _checked_budget(args.max_response_bytes)
@@ -1066,7 +1070,8 @@ def _collection_report(args, delegated_catalog, authorize):
         previous, baseline, accepted = (), frozenset(), None
         if args.store:
             previous, baseline, accepted = _recorded(
-                args, record, snapshot, rules_version, findings, events, rule_status, seen, authorize=authorize
+                args, record, snapshot, rules_version, findings, events, rule_status, seen,
+                authorize=authorize, disclosure_at_capture=disclosure_at_capture,
             )
     except Failure as error:
         if "run_id" in seen:
@@ -1081,12 +1086,14 @@ def _collection_report(args, delegated_catalog, authorize):
     return report, accepted, seen.get("run_id")
 
 
-def collect_for_delegate(inventory_path, vault_path, store_path, tenant, catalog, device, *, authorize=None):
+def collect_for_delegate(inventory_path, vault_path, store_path, tenant, catalog, device, *,
+                         authorize=None, security_modes=None):
     args = _parser().parse_args([
         "collect", "--inventory", str(inventory_path), "--vault", str(vault_path),
         "--store", str(store_path), "--tenant", tenant, "--device=" + device,
     ])
-    report, _, run_id = collection_report(args, delegated_catalog=catalog, authorize=authorize)
+    report, _, run_id = collection_report(args, delegated_catalog=catalog, authorize=authorize,
+                                          security_modes=security_modes)
     # A complete capture can commit with rule coverage gaps from restricted access.
     if run_id is None or _exit_code(report) not in (EXIT_OK, EXIT_INCOMPLETE):
         raise Failure("delegated collection could not confirm a committed run")

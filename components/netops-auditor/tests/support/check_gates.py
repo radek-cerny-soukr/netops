@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "netops_auditor"
 CORE_PACKAGE = "netops_core"
 MCP_MODULE = "mcp_server.py"
-MCP_DEPENDENCY = "fastmcp"
+MCP_DEPENDENCIES = frozenset({"fastmcp", "pydantic"})
 
 GATE_ORDER = (
     "fixtures_per_rule",
@@ -87,7 +87,7 @@ LEGACY_TAXONOMY_IDS = frozenset({
 LEGACY_IDENTITIES = {
     "fortios": "efd14d5a79cc4364bd40505ccf31fbb4bc304ee01feed3b2d7917b11889a6059",
     "exos": "a07bd1e22504171a139e49973d8a672b52602a9b85c82a92af87e92fe9953e99",
-    # int-a9-r4 (§54): fortiadc.scope.untested-version removed, 8 rules
+    # fortiadc.scope.untested-version removed, 8 rules
     "fortiadc": "bb9c6069dd5c44186e40d04e2dc09e8a7fc241cd0d1112a4156dd25070d6a25f",
 }
 FINAL_COUNTS = {"fortios": 43, "exos": 27, "cisco-ios": 22, "cisco-nxos": 19,
@@ -491,7 +491,7 @@ def gate_core_stdlib(root: Path) -> list:
         return ["package directory holds no module: src/%s" % PACKAGE]
     for path in modules:
         relative = _relative(root, path)
-        extra = {MCP_DEPENDENCY} if path.name == MCP_MODULE else set()
+        extra = MCP_DEPENDENCIES if path.name == MCP_MODULE else ()
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, SyntaxError) as error:

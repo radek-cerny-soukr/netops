@@ -1,4 +1,4 @@
-"""AF5 review regressions through the real executor and simulated SSH transport."""
+"""FortiOS NTP regressions through the real executor and simulated SSH transport."""
 from __future__ import annotations
 
 import pytest

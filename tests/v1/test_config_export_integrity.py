@@ -16,7 +16,7 @@ from unittest.mock import patch
 from netops import worker
 from netops.files import write_private
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, configuration, engine, proxy, server
+from netops_helper import audit as helper_audit, disclosure, configuration, engine, proxy, server
 
 from test_config_fortiadc import STATUS
 
@@ -24,6 +24,9 @@ from test_config_fortiadc import STATUS
 class ConfigurationExportBase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # The bridge is called without the gateway input: these tests check the standard view.
+        self.enterContext(patch.object(disclosure, "DEFAULT", disclosure.Input(
+            {"schema": "netops-security-modes-1", "disclosure": "standard"})))
         helper = self.state / "helper"
         helper.mkdir(mode=0o700)
         section = {"account_role": "read-only", "ssh_platform": "fortiadc",

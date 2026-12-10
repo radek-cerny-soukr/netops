@@ -87,7 +87,7 @@ def test_iosxe_stackwise_virtual_link_is_refused(tmp_path, monkeypatch, action):
     assert_refused(device, runtime, request, plan_hash, "port_protected")
 
 
-# ---- B1: the mutation boundary through the production DeviceAccess ----
+# ---- the mutation boundary through the production DeviceAccess ----
 
 def _session(platform, key, action):
     """Commands of the off step and the prompts of a session that answers every line."""
@@ -185,7 +185,7 @@ def test_real_device_access_sends_the_whole_off_step_once():
             assert shell.sent == commands
 
 
-# ---- B2: the Junos recovery instruction restores the port ----
+# ---- the Junos recovery instruction restores the port ----
 
 @pytest.mark.parametrize("action", ACTIONS)
 def test_junos_recovery_instruction_names_the_on_step_that_restores_the_port(tmp_path, monkeypatch, action):
@@ -224,7 +224,7 @@ def test_junos_recovery_instruction_names_the_on_step_that_restores_the_port(tmp
     assert runtime.store.blocked(wanted["device"]) is None
 
 
-# ---- C1: live evidence through the preview path ----
+# ---- live evidence through the preview path ----
 
 @pytest.mark.parametrize("platform", ("eos", "ios", "iosxe", "exos", "junos"))
 def test_preview_and_doctor_show_no_qualification_for_any_model(tmp_path, monkeypatch, platform):
@@ -332,7 +332,7 @@ def test_exos_bounce_is_ready_for_every_build_and_model(tmp_path, monkeypatch, v
     assert doctor["operations"]["port-bounce"] == "port-bounce (one-shot, without a safeguard)"
 
 
-# ---- F1: the whole one-shot action is bounded by its planned phase limits ----
+# ---- the whole one-shot action is bounded by its planned phase limits ----
 
 @pytest.mark.parametrize("action", ACTIONS)
 @pytest.mark.parametrize("platform", ("eos", "ios", "iosxe", "exos", "junos"))

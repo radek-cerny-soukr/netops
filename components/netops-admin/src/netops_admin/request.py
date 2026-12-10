@@ -29,7 +29,7 @@ ATTRIBUTE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 TEXT_VALUE = re.compile(r'^[\x20-\x21\x23-\x5b\x5d-\x7e]*$')
 QUOTED_TEXT_VALUE = re.compile(r'^[\x20-\x7e]*$')
 QUOTED_TEXT_PLATFORMS = ("fortios",)
-# eos switchport admin (EP19): EOS stores a port description literally with any printable character, diacritics included
+# eos switchport admin: EOS stores a port description literally with any printable character, diacritics included
 # (measured on cEOS 4.36.1F); '?' opens the CLI help and is refused like control characters and outer spaces
 UNICODE_TEXT = {("eos", "description")}
 MAC_ADDRESS = r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}"

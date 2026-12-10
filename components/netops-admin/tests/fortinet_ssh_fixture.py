@@ -323,14 +323,14 @@ def main(directory):
         echo = line.replace("\x16", "")
         wrap = directory / "echo-wrap"
         if wrap.exists():
-            # AF3 (L-AF3-2): the terminal wraps a long echoed line after WIDTH columns with a space, a backspace and a
+            # Terminal line wrapping: the terminal wraps a long echoed line after WIDTH columns with a space, a backspace and a
             # line end (the form of the FG-60F terminal record, fixtures/fortios_7_6_8_firewall_cleanup/PROVENANCE.md)
             width = int(wrap.read_text())
             echo = " \x08\r\n".join(echo[index:index + width] for index in range(0, len(echo), width))
         noise = directory / "echo-noise"
         step, _, noisy = noise.read_text().partition("|") if noise.exists() else ("", "", "")
         if step and noisy in line:
-            # AF34-r2 N2 (L-AF3-2): a terminal that redraws the echo of a long line puts ANSI sequences, a carriage
+            # Terminal line redraw: a terminal that redraws the echo of a long line puts ANSI sequences, a carriage
             # return without a line end and a backspace overstrike into it, every STEP characters (file echo-noise:
             # "STEP|TEXT", only the lines that hold TEXT)
             step, marks = int(step), ("\x1b[K", "x\x08", "\r", "\x1b[0m")
@@ -340,7 +340,7 @@ def main(directory):
         if cut.exists():
             text, _, mode = cut.read_text().partition("|")
             if text in line:
-                # AF34-r2 B2: the session ends (eof), or the device falls silent (stall), in the middle of the echo of
+                # The session ends (eof), or the device falls silent (stall), in the middle of the echo of
                 # this line, or right after its whole echo (eof-after-echo); the device never gets the line
                 sys.stdout.write(echo + "\r\n" if mode == "eof-after-echo" else echo[:len(echo) // 2])
                 sys.stdout.flush()

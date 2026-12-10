@@ -13,7 +13,7 @@ from unittest.mock import patch
 from netops import worker
 from netops.files import write_private
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, engine, proxy, server
+from netops_helper import audit as helper_audit, disclosure, engine, proxy, server
 from netops_helper.proxy import TRIAGE_SLB_REQUIRED_QUERIES
 
 EGRESS = {"tcp_ports": [22], "udp_ports": [], "tcp_port_ranges": [], "udp_port_ranges": [],
@@ -41,6 +41,9 @@ CALLS = (
 class UnreachableTriage(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # The bridge is called without the gateway input: these tests check the standard view.
+        self.enterContext(patch.object(disclosure, "DEFAULT", disclosure.Input(
+            {"schema": "netops-security-modes-1", "disclosure": "standard"})))
         helper = self.state / "helper"
         helper.mkdir(mode=0o700)
         devices = [

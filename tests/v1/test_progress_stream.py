@@ -1,4 +1,4 @@
-"""Progress of the long Helper triage tools through the real HTTPS gateway (U4).
+"""Progress of the long Helper triage tools through the real HTTPS gateway.
 
 A real uvicorn TLS server runs the real AuditBoundary around the real FastMCP Streamable HTTP application;
 only the worker socket (`rpc`) is replaced by a fake that reports progress like the Helper worker does.
@@ -35,10 +35,13 @@ CALL = {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
                    "_meta": {"progressToken": "tok-1"}}}
 HEADERS = {"Authorization": "Bearer " + TOKEN, "Accept": "application/json, text/event-stream",
            "Content-Type": "application/json"}
-# The gateway adds the security modes to every tools/call answer (1.0.19); no modes file: the default.
-MODES = {"admin_gate": "enforce", "admin_gate_source": "default"}
-DELIVERED = {"ok": True, "security_modes": MODES}
-RESULT = {"content": [{"type": "text", "text": json.dumps({"ok": True})}], "structuredContent": {"ok": True},
+# The gateway adds the default security modes to every tools/call answer when there is no modes file.
+MODES = {"admin_gate": "enforce", "admin_gate_source": "default", "disclosure": "strict",
+         "disclosure_source": "default"}
+NO_PROJECTION = {"strict_layer": None, "strict_coverage": "none", "disclosure_summary": None}
+PROJECTED = {"ok": True, "strict_layer": "strict-allowlist-1:123456789abc", "strict_coverage": "facts"}
+DELIVERED = {**NO_PROJECTION, **PROJECTED, "security_modes": MODES}
+RESULT = {"content": [{"type": "text", "text": json.dumps(PROJECTED)}], "structuredContent": PROJECTED,
           "isError": False}
 
 
@@ -79,6 +82,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         self.cert_path, key_path = certificate(self.directory.name)
         self.calls = []
         self.script = []          # what the fake worker does: progress reports, then the outcome
+        self.worker_result = RESULT
         server = FastMCP("NetOps")
         for name in ("triage_slb", "triage_health", "tcp_probe"):
             server.add_tool(RemoteTool(name=name, parameters=SCHEMA, role="helper"))
@@ -102,7 +106,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.01)
                 elif isinstance(step, Exception):
                     raise step
-            return {"result": RESULT}
+            return {"result": self.worker_result}
 
         patcher = patch.object(gateway, "rpc", fake_rpc)
         patcher.start()
@@ -154,6 +158,7 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
                 response = await self.post(message)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["error"]["code"], -32602)
+                self.assertIsInstance(response.json()["error"]["data"], str)
                 self.assertEqual(self.calls, [])
                 self.assertNotIn("progress", [r["direction"] for r in self.audit_records()])
 
@@ -166,7 +171,8 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["result"]["structuredContent"], DELIVERED)
         role, sent, on_progress = self.calls[0]
         self.assertEqual(sent, {"action": "call", "name": "triage_slb",
-                                "arguments": {"target": "fortiadc-a", "virtual_server": "VS"}})
+                                "arguments": {"target": "fortiadc-a", "virtual_server": "VS"},
+                                "security_modes": {"document": None, "error": None, "header": {}}})
         self.assertIsNone(on_progress)
         self.assertNotIn("progress", [record["direction"] for record in self.audit_records()])
 
@@ -185,7 +191,8 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         response = await self.post(message)
         self.assertTrue(response.headers["content-type"].startswith("application/json"))
         self.assertEqual(self.calls[0][1], {"action": "call", "name": "tcp_probe",
-                                            "arguments": {"target": "fortiadc-a", "virtual_server": "VS"}})
+                                            "arguments": {"target": "fortiadc-a", "virtual_server": "VS"},
+                                            "security_modes": {"document": None, "error": None, "header": {}}})
 
     async def test_a_call_refused_before_any_read_is_an_ordinary_json_response(self):
         self.script = [RuntimeError("refused")]
@@ -213,7 +220,8 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         with patch.object(gateway, "validate_buffered_response", side_effect=ValueError("broken")):
             response = await self.post(CALL)
         last = sse_messages(response.text)[-1]
-        self.assertEqual((last["id"], last["error"]["message"], last["error"]["data"]), (7, "operation_failed", {"automatic_retry": False, "security_modes": MODES}))
+        self.assertEqual((last["id"], last["error"]["message"], last["error"]["data"]),
+                         (7, "operation_failed", {"automatic_retry": False, **NO_PROJECTION, "security_modes": MODES}))
         records = self.audit_records()
         self.assertEqual([r["direction"] for r in records], ["request", "progress", "progress", "interrupted", "response", "connection_end"])
         self.assertEqual(records[-2]["payload"], last)
@@ -221,8 +229,23 @@ class ProgressThroughTheGateway(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(records[-2]["response_headers"], {name.decode(): [value.decode()] for name, value in gateway.STREAM_HEADERS})
         self.assertEqual(records[-1]["payload"], {"delivery": "committed-before-send"})
 
+    async def test_unprojected_read_is_withheld_after_progress(self):
+        self.script = self.reports(1)
+        payload = {"ok": True, "untrusted_device_output": "synthetic unprojected output"}
+        self.worker_result = {"content": [{"type": "text", "text": json.dumps(payload)}],
+                              "structuredContent": payload}
+        response = await self.post(CALL)
+        self.assertEqual(response.status_code, 200)
+        progress, last = sse_messages(response.text)
+        self.assertEqual(progress["method"], "notifications/progress")
+        self.assertTrue(last["result"]["isError"])
+        self.assertIn("disclosure_not_applied", json.dumps(last))
+        self.assertNotIn(payload["untrusted_device_output"], response.text)
+        audited = [r["payload"] for r in self.audit_records() if r["direction"] == "response"]
+        self.assertEqual(audited, [last])
+
     async def test_the_audit_records_the_stream_event_that_is_really_delivered(self):
-        # O9: an inner answer the stream cannot carry (here: a wrong id) is replaced by -32603; the audit records the replacement.
+        # An inner answer the stream cannot carry (here: a wrong id) is replaced by -32603; the audit records the replacement.
         self.script = self.reports(1)
         inner = self.boundary.app
 

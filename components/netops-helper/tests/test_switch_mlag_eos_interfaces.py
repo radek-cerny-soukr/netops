@@ -214,7 +214,7 @@ def test_next_command_echo_ends_the_table():
     assert _summarize(text) == {"state": "measured", "members": [DOC_MEMBER], "missing_fields": []}
 
 
-# 122-N1, DERIVED: an id cell, cell separators and a description starting with "#" are a table row, never an echo.
+# DERIVED: an id cell, cell separators and a description starting with "#" are a table row, never an echo.
 HASH_ROW = _row("6", "#HOST3", "active-full", "Po6", "Po6", "up/up")
 HASH_MEMBER = {"id": 6, "description": "#HOST3", "state": "active-full", "local_port": "Po6", "remote_port": "Po6",
                "local_status": "up", "remote_status": "up", "missing_fields": []}

@@ -21,6 +21,12 @@ class Slot:
 
 LITERAL = "literal"
 
+# Visibility classes of a read query in the strict disclosure mode: facts are shown as in the standard mode,
+# config through the allowlist grammar of the platform, log through the log grammar of the platform (record headers
+# and the messages of listed events) and opaque not at all.
+# A query without a class is hidden whole in strict.
+VISIBILITY_CLASSES = ("facts", "config", "log", "opaque")
+
 
 @dataclass(frozen=True, slots=True)
 class Query:
@@ -39,6 +45,8 @@ class Query:
     group: str | None = None
     # Filter parameters are applied by the Helper to the redacted output.
     filter_slots: frozenset[str] = field(default_factory=frozenset, kw_only=True)
+    # One of VISIBILITY_CLASSES; every catalogue query names its class explicitly.
+    visibility: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "slots", MappingProxyType(dict(self.slots)))

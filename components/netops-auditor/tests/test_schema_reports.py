@@ -3,13 +3,13 @@ import json
 import pytest
 from netops_auditor import schema_reports
 
-def fixture(tmp_path):
- report={"tenant":"tenant-a","device":"device-a","platform":"fortios","snapshot_sha256":"a"*64,"schema_sha256":"b"*64,
+def fixture(tmp_path, tenant="tenant-a"):
+ report={"tenant":tenant,"device":"device-a","platform":"fortios","snapshot_sha256":"a"*64,"schema_sha256":"b"*64,
  "target_schema_sha256":None,"identity":["FortiGate-VM64-KVM","7.6.7","3704"],"identity_assurance":"operator-declared",
  "findings":[{"rule":"fortios.schema.reference","evidence":{"value":"data"}}],
  "reference_coverage":{"fields":{"firewall addrgrp::member":{"status":"not-evaluated","checked_values":0}}},"upgrade_coverage":None}
  path=tmp_path/"report.json";path.write_text(json.dumps(report))
- manifest=tmp_path/"manifest.json";manifest.write_text(json.dumps({"format":1,"tenant":"tenant-a","reports":{"device-a":{"file":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()}}}))
+ manifest=tmp_path/"manifest.json";manifest.write_text(json.dumps({"format":1,"tenant":tenant,"reports":{"device-a":{"file":path.name,"sha256":hashlib.sha256(path.read_bytes()).hexdigest()}}}))
  return manifest,path,report
 
 def test_report_preserves_assurance_coverage_and_bytes(tmp_path):

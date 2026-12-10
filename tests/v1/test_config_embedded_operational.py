@@ -47,7 +47,7 @@ class EmbeddedOperationalCLI(TestCase):
         for script in scripts:
             for chunk in CHUNKS:
                 with self.subTest(script=script, chunk=chunk):
-                    # W6: the script is published; the positional password (and the value after a secret
+                    # The script is published; the positional password (and the value after a secret
                     # name) is masked in place, the rest of the command stays.
                     output, summary = self.render(script, chunk)
                     self.assertNotIn('fixture-unknown-pass', output)

@@ -1,0 +1,9 @@
+{
+ "complete": false,
+ "framing_issues": [],
+ "origin": "running",
+ "parsed_records": 104,
+ "redacted_records": 66,
+ "scope": "module",
+ "unparsed_lines": 5
+}

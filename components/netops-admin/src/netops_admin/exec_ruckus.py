@@ -147,7 +147,7 @@ def _typed(text: str) -> str:
     if ruckus.PASSPHRASE_TOKEN in text and _passphrases(text) == (ruckus.PASSPHRASE_TOKEN,):
         return text.replace(ruckus.PASSPHRASE_TOKEN, _generated(), 1)
     if text.strip() == "rw-community %s" % management.GENERATED_COMMUNITY:
-        # E23 R26: the read-write community is replaced by a value nobody knows; it is never stored or shown
+        # the read-write community is replaced by a value nobody knows; it is never stored or shown
         return text.replace(management.GENERATED_COMMUNITY, _generated(), 1)
     return text
 
@@ -264,7 +264,7 @@ def relay_listing(access) -> str:
 
 
 def with_dhcp(access, text: str) -> str:
-    """wireless dhcp R23: the snapshot of a DHCP relay plan holds the relay listing too. The relay section sits before
+    """the snapshot of a DHCP relay plan holds the relay listing too. The relay section sits before
     the group section, which stays last."""
     listing = relay_listing(access)
     head, marker, groups = text.partition(ruckus.GROUPS_HEADER)
@@ -283,7 +283,7 @@ def _management_section(query, table: str, key=None) -> str:
 
 
 def with_management(access, text: str, table: str = management.AAA_TABLE) -> str:
-    """E23 R25/R26: the snapshot of a management plan holds the redacted SNMP and administrator sections of show config
+    """the snapshot of a management plan holds the redacted SNMP and administrator sections of show config
     and the redacted AAA listing. The section sits before the group section, which stays last."""
     section = _management_section(access.query, table, getattr(access, "secret_tag_key", None))
     head, marker, groups = text.partition(ruckus.GROUPS_HEADER)
@@ -334,7 +334,7 @@ def _require_selected(device, key):
 
 def request_prechecks(device, request) -> None:
     """Admin writes only the WLANs the device entry selects (wlans); every other WLAN is refused before the device is
-    contacted. E23: an operation the Unleashed CLI reference does not document is refused first, with its reason."""
+    contacted. An operation the Unleashed CLI reference does not document is refused first, with its reason."""
     if request.table == radio.RADIO_RESET:
         radio.refuse_radio_reset()
     if request.table == "admin-account":
@@ -560,7 +560,7 @@ def bind_user_password(access, plan, snapshot_text):
 
 
 def _observe_management(access, plan, after=False):
-    """E23 R25/R26: the object as the check account reads it. After a write the write account first logs in again in a
+    """the object as the check account reads it. After a write the write account first logs in again in a
     new session (a change that cut the access of Admin is returned), and a community the plan wrote from the vault is
     compared in memory with the check account's readback."""
     if after:

@@ -1,4 +1,4 @@
-"""W4: Junos dialect rules of secret values (secret_syntax.junos) and the Junos config_read/config_diff/config_backup
+"""Junos dialect rules of secret values (secret_syntax.junos) and the Junos config_read/config_diff/config_backup
 paths that use them.
 
 The dialect cases are synthetic one-line statements; the chain tests run the REAL vJunos-switch capture
@@ -301,7 +301,7 @@ def test_junos_review_forms(line, expected):
     assert count == result.count(M)
 
 
-# Keywords that the W4 review found missing from _COMPOUND (review sanit-integ-r2): they are _DIRECT keywords, so the
+# Keywords absent from _COMPOUND: they are _DIRECT keywords, so the
 # value is masked without the $9$ form too, in a set line, a logged command and the hierarchical configuration.
 DIRECT_KEYWORDS = (
     (('snmp', 'v3', 'usm', 'local-engine', 'user u1', 'authentication-sha'), 'authentication-password'),
@@ -506,7 +506,7 @@ def test_an_enc_word_reaches_the_client(env, stores):
 
 
 def test_the_docstring_table_names_every_direct_and_compound_keyword():
-    # Review sanit-r3, non-blocking: the table of the module docstring and the keyword sets agree.
+    # The table of the module docstring and the keyword sets agree.
     table = [row for row in junos.__doc__.splitlines() if row.startswith("| ") and not row.startswith("| syntax")]
     spans = re.findall(r"``(.+?)``", "\n".join(table))
     documented = {word for span in spans for word in re.findall(r"[a-z][a-z-]*", span)}

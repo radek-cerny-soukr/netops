@@ -38,7 +38,7 @@ def test_overview_is_the_new_public_tool():
     schema = asyncio.run(check())["inputSchema"]
     assert schema["additionalProperties"] is False
     assert not schema.get("required")
-    assert set(schema["properties"]) == model.ARGUMENTS
+    assert set(schema["properties"]) == model.ARGUMENTS | {"disclosure"}
     assert schema["properties"]["targets"]["uniqueItems"]
     assert schema["properties"]["groups"]["uniqueItems"]
     names = schema["properties"]["inventory_groups"]
@@ -575,6 +575,8 @@ def test_invalid_adapter_output_stays_in_its_own_row(setup, monkeypatch, damage)
 
 STDIO_SERVER = r'''
 import sys, time
+from unittest.mock import patch
+
 from netops_core import ssh
 from netops_helper import engine, server
 
@@ -590,9 +592,12 @@ def transport(host, port, login, credential, pin, command, *, timeout_seconds, *
     raise TimeoutError()
 
 sys.modules["netops_helper.overview.linux"] = overview_fake_linux
-engine.core_hostkey.scan = lambda *args, **kwargs: "test-pinned-key"
 engine.core_ssh.run_command = transport
-server.main()
+from netops_helper import disclosure
+# The server process has no gateway input: the page is checked in the standard view.
+disclosure.DEFAULT = disclosure.Input({"schema": "netops-security-modes-1", "disclosure": "standard"})
+with patch.object(engine.core_hostkey, "scan", return_value="test-pinned-key"):
+    server.main()
 '''
 
 

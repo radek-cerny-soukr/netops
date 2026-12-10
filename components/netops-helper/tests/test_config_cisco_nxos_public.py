@@ -1,8 +1,8 @@
-"""verification: the public config_read path for the Cisco NX-OS profile (STARTUP: other identities read with a warning).
+"""Public config_read for the Cisco NX-OS profile, including reads on untested identities.
 
 ``cisco_nxos`` / ``cisco Nexus9000 C9300v Chassis`` with ``NXOS: version 9.3(12)`` is the tested identity
 (``config_cisco_nxos_adapter``), the same pattern as the cisco_xe path (verification), the arista_eos path
-(tasks 143/153) and the accepted ``cisco_ios`` path (verification).  The capture goes through the
+and the accepted ``cisco_ios`` path.  The capture goes through the
 indentation-based ``config_indented.NxosStreamRedactor`` (verification).
 The positive reads run through the real root ``netops.worker.HelperBridge.call`` -> ``Proxy.request`` ->
 FastMCP ``server.config_read`` (``_paged_auth``) -> ``TargetAuth.decode`` -> ``engine.config_read`` ->
@@ -395,7 +395,7 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert first['include_defaults'] is False
     assert first['redaction_profile'] == adapter.PROFILE
     assert first['firmware'] == {'model': 'Nexus9000 C9300v', 'version': '9.3(12)'}
-    # The tested identity (STARTUP): the reply is as before, without firmware_support or warnings.
+    # The tested identity: the reply is as before, without firmware_support or warnings.
     assert 'firmware_support' not in first and 'warnings' not in first
     assert first['capture_complete'] is True and first['configuration_complete'] is False
     assert first['identity_scope_verified'] is False and first['config_scope'] == 'device-account-visible'
@@ -689,7 +689,7 @@ def test_config_status_and_connection_warning_follow_their_own_evidence(env, ver
     first = _page(_call(env, 'config_read', _b(limit=200)))
     assert wire.commands() == ['show version', 'show running-config']
     assert first['firmware'] == firmware
-    message = None  # §54 (int-a9-r4): no qualifying sentence for an untested identity
+    message = None  # No qualifying sentence for an untested identity
     assert first['firmware_support'] == {
         'status': 'untested', 'platform': 'Cisco NX-OS', 'device_version': firmware['version'],
         'model': firmware['model'], 'tested_versions': ['Nexus9000 C9300v 9.3(12)'], 'message': message}

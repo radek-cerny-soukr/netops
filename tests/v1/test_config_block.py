@@ -9,8 +9,22 @@ import runpy
 import unittest
 
 from netops_core.hostkey import fingerprint_of
-from netops_helper import engine
+from netops_helper import disclosure, engine
 from netops_helper.auth import TargetAuth, EgressPolicy
+
+
+# The Helper is called without the gateway input: these tests check the standard view (disclosure=standard).
+_STANDARD_DISCLOSURE = mock.patch.object(disclosure, "DEFAULT", disclosure.Input(
+    {"schema": "netops-security-modes-1", "disclosure": "standard"}))
+
+
+def setUpModule():
+    _STANDARD_DISCLOSURE.start()
+
+
+def tearDownModule():
+    _STANDARD_DISCLOSURE.stop()
+
 
 A = 'CANARY-old-42'
 B = 'CANARY-new-43'
@@ -74,7 +88,7 @@ class ConfigurationBlock(TestCase):
         rendered += repr(configuration._SNAPSHOTS)
         for value in (A, B, auth.secret):
             self.assertNotIn(value, rendered, 'H1_SECRET_LEAK')
-        # W6: the default read is the full profile: names and unlisted fields are published, and it keeps no
+        # The default read is the full profile: names and unlisted fields are published, and it keeps no
         # secret fingerprints (secrets_changed stays empty).
         for value in ('edit port1', 'set x-unlisted-attr shortK4'):
             self.assertIn(value, first['untrusted_device_output'])
@@ -245,7 +259,7 @@ class ConfigurationBlock(TestCase):
 
     def test_multi_vdom_and_unknown_status_stop_before_show(self):
         auth = enrolled()
-        # W6: minimal is an alias of full; full reads an unverified VDOM scope and says so.
+        # Minimal is an alias of full; full reads an unverified VDOM scope and says so.
         for status in (STATUS.replace('disable', 'enable'), STATUS.replace('disable', 'unknown'),
                        STATUS.replace('Virtual domain configuration: disable\n', ''),
                        STATUS + 'Virtual domain configuration: disable\n'):
@@ -325,7 +339,7 @@ class ConfigurationBlock(TestCase):
             a = engine.config_read(auth, 'fortios', 'system interface')
             b = engine.config_read(auth, 'fortios', 'system interface')
         d = engine.config_diff(auth, 'fortios', a['snapshot_id'], b['snapshot_id'])
-        # W6: the multi-line description is published; the password line inside it is masked as a secret value.
+        # The multi-line description is published; the password line inside it is masked as a secret value.
         self.assertEqual(d['secrets_changed'], [])
         rendered = json.dumps([a,b,d]) + repr(configuration._SNAPSHOTS)
         for secret in ('CANARY-continuation',):
@@ -387,7 +401,7 @@ class ConfigurationBlock(TestCase):
 
 
     def test_keyed_insert_reorder_and_secret_change_block(self):
-        # W6: the default (full) profile publishes object names and masks only the secret values; it keeps no
+        # The default (full) profile publishes object names and masks only the secret values; it keeps no
         # secret fingerprints, so a change of a secret value alone is not reported (secrets_changed stays empty).
         from netops_helper import configuration
         auth = enrolled()
@@ -419,7 +433,7 @@ class ConfigurationBlock(TestCase):
                     self.assertNotIn(private, rendered)
 
     def test_duplicate_secret_lines_are_each_masked(self):
-        # W6: the full profile keeps no record identity of hidden values, so a repeated field is no ambiguity;
+        # The full profile keeps no record identity of hidden values, so a repeated field is no ambiguity;
         # each value is masked in place.
         from netops_helper import configuration
         configuration._SNAPSHOTS.clear()
@@ -510,7 +524,7 @@ class StreamingConfigurationBlock(TestCase):
         raw = ('#config-version=synthetic\r\nconfig system interface\r\n'
                ' edit "private-é"\r\n set description "CANARY-first\r\n'
                'set password CANARY-continuation\r\nlast"\r\n set status up\r\n next\r\nend\r\n')
-        # W6: the default (full) profile keeps the header and the object name; only the password value inside
+        # The default (full) profile keeps the header and the object name; only the password value inside
         # the multi-line description is a secret.
         expected = ('#config-version=synthetic\nconfig system interface\nedit "private-\\u00e9"\n'
                     '    set description "CANARY-first\\nset password ')
@@ -585,7 +599,7 @@ class ConfigurationCapacityPolicyBlock(TestCase):
                 engine,'read_from_device',side_effect=reading(fixture_many(A),fixture_many(B))) as wire:
             left=engine.config_read(auth,'fortios','system interface')
             right=engine.config_read(auth,'fortios','system interface')
-            # W6: the default (full) profile keeps no secret fingerprints: 600 changed secret values alone give an
+            # The default (full) profile keeps no secret fingerprints: 600 changed secret values alone give an
             # empty, identical diff and no secrets_changed pages.
             page=engine.config_diff(auth,'fortios',left['snapshot_id'],right['snapshot_id'])
             self.assertEqual(page['untrusted_device_output'],'')

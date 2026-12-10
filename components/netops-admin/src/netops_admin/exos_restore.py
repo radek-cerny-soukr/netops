@@ -1,4 +1,4 @@
-"""ExtremeXOS restore of an approved saved configuration: verification, comparison, boot choice, restart (X36).
+"""ExtremeXOS restore of an approved saved configuration: verification, comparison, boot choice, restart.
 
 ExtremeXOS boots the configuration file that ``show switch`` names as ``Config Selected``; ``use configuration
 <name>`` changes only that choice (``Config Booted`` and the running configuration stay as they are until a

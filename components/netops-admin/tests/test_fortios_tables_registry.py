@@ -124,7 +124,7 @@ def registered(monkeypatch):
         for name, module in (("fortios_tab_services", fortios_tab_services), ("fortios_tab_policy", fortios_tab_policy),
                              ("fortios_tab_ipv6", fortios_tab_ipv6)):
             monkeypatch.setattr(module, "TABLES", (tables or hooks())[name])
-        # the AF3/AF4 modules (1.0.14), the SD-WAN tables and the URL filter entries (1.0.16) stay out of the test
+        # the vault-backed secret modules (1.0.14), the SD-WAN tables and the URL filter entries (1.0.16) stay out of the test
         # registry
         for module in (fortios_tab_vpn, fortios_tab_wifi, fortios_tab_users, fortios_tab_snmp, fortios_path_profiles,
                        fortios_tab_webfilter):
@@ -883,8 +883,8 @@ CANARY_DIGESTS = {
     (fortios.DHCP_TABLE, "1:1"): "fba8b86e3e6d9dcfe9551a5c358e7ee8ac0778d9d2d3c2ac0faf0b51999eac7e",
     ("firewall policy", "1"): "b00d58d4eadcf010bf727ca8d02c3ba7e5208aa7eb11fe753bf5ecb10c59fb7e",
 }
-# W13 (commit de093c30 "Zachovej popisy FortiOS a maskuj hodnoty tajemství uvnitř textu", §83: only the value of a
-# secret is masked) changed the canary fixture itself: three free-text comments now hold the secret as key=value.
+# The switch to masking only secret values also changed the canary fixture.
+# Three free-text comments now hold the secret as key=value.
 # The raw text differs, so its digests differ; the 1.0.13 text (CANARY_1013_EDITS undone) keeps CANARY_DIGESTS.
 CANARY_1013_EDITS = (('"original password CANARY-SECRET-03"', '"original password=CANARY-SECRET-03"'),
                      ('"shared secret CANARY-SECRET-18"', '"shared secret=CANARY-SECRET-18"'),
@@ -907,7 +907,7 @@ def _canary_1013(text):
 
 
 @pytest.mark.parametrize("with_registry", [False, True])
-@pytest.mark.parametrize("form", ["1.0.13", "w13"])
+@pytest.mark.parametrize("form", ["1.0.13", "current"])
 def test_the_hashes_of_a_configuration_with_secrets_are_unchanged(request, with_registry, form):
     """The registry does not change the digest of the rest (the digests over the raw 1.0.13 text stay those of
     1.0.13); since A plan hashes the public text from the input boundary."""
@@ -919,15 +919,15 @@ def test_the_hashes_of_a_configuration_with_secrets_are_unchanged(request, with_
     raw = (header + (_canary_1013(text) if form == "1.0.13" else text)).encode()
     assert b"ENC CANARY-SECRET" in raw and b'set name "CANARY-SECRET-05"' in raw
     assert hashlib.sha256(raw).hexdigest() == digests["snapshot_sha256"]
-    if form == "w13":
-        # The plan reads the public text. The 1.0.13 comments without key=value are free text that W13 keeps
-        # (de093c30), so only the current fixture is checked for a hidden canary.
+    if form == "current":
+        # The plan reads the public text. Redaction version 2 preserves the 1.0.13 comments without key=value
+        # so only the current fixture is checked for a hidden canary.
         plan = engine.build_plan("fortios", raw, parse_request(request_bytes(key="canary-new")))
         public = fortios_redact.public_text(raw.decode())
         assert b"CANARY-SECRET" not in public.encode()
         assert plan["snapshot_sha256"] == hashlib.sha256(public.encode()).hexdigest() != digests["snapshot_sha256"]
         assert plan["rest_sha256"] == fortios.Snapshot(str(public)).rest_digest("firewall address", "canary-new")
-        # redacted-v2 since W13 (commit 27cbfc53); a plan of the redacted-v1 form ends with redaction_version_changed
+        # redacted-v2 since 1.0.18; a plan of the redacted-v1 form ends with redaction_version_changed
         assert plan["snapshot_input"] == fortios_redact.SNAPSHOT_INPUT == "redacted-v2" and plan["secret_digest"] is None
     snapshot = fortios.Snapshot(raw.decode())
     for (table, key), digest in ((item, value) for item, value in digests.items() if isinstance(item, tuple)):

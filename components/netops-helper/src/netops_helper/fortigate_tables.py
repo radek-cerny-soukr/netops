@@ -58,7 +58,7 @@ def policy_hits(rows):
 
 QUERIES = {'interface': 'physical_interfaces', 'vlan': 'interface_vlan_ids',
            'lldp_neighbor': 'lldp_summary', 'mac_entry': None, 'ip_interface_v6': 'ipv6_interface_addresses',
-           # firewall routing (1.0.12, FP-07): FortiGate-local routing, aggregate and counter tables.
+           # firewall routing (1.0.12): FortiGate-local routing, aggregate and counter tables.
            'ospf_neighbor': 'ospf_neighbors', 'bgp_peer': 'bgp_summary', 'lag': 'lacp_detail',
            'interface_errors': 'interface_details', 'stp_port': 'local_stp_ports',
            'port_vlan': 'local_switch_vlans'}

@@ -14,7 +14,7 @@ from netops_admin import (
     fortiadc, fortiadc_plan, fortios,
     ios, ios_save, junos, junos_aaa, junos_clear, junos_g140, junos_maintenance, membership, nxos, ruckus,
 )
-from netops_admin import eos_clear, exec_fortios, fortios_ap, fortios_lease, fortios_redact, fortios_scoped_actions, fortios_secrets, fortios_tab_admin, fortios_tab_snmp, fortios_tab_wifi, fortios_tables, nxos_clear, oneshot
+from netops_admin import eos_clear, exec_fortios, fortios_ap, fortios_lease, fortios_redact, fortios_scoped_actions, fortios_secrets, fortios_tab_admin, fortios_tab_snmp, fortios_tab_wifi, fortios_tables, gate, nxos_clear, oneshot
 from netops_admin.config import PIN
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
 from netops_admin.errors import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable, redaction_changed
@@ -199,7 +199,7 @@ def observed_state(plan, attributes):
         return full_state(profile, attributes, opaque="policy_order" in plan)
     state, unknown = normalize(profile, attributes)
     if plan["platform"] == "fortios" and fortios.rename_plan(plan):
-        # the rename keeps the identity of the address: both accounts compare its uuid (FOS-P08)
+        # the rename keeps the identity of the address: both accounts compare its uuid
         state["uuid"] = fortios.object_uuid(attributes.get("uuid"))
     if tracks_policy_uuid(plan):
         value = attributes.get("uuid")
@@ -432,12 +432,16 @@ PLAN_DIGEST_SINCE = (1, 0, 10)
 EXOS_SAVE_MODE = "exos_save_mode"
 EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
 
+# the scope of the rest digest of a FortiSwitch one-shot action (fortios.ONESHOT_REST_SCOPE, since 1.0.20), bound in
+# plan_sha256; a plan without it (1.0.19 and earlier) hashes the whole configuration outside the port
+REST_SCOPE = "rest_scope"
+FORTIOS_ONESHOT_TABLES = (fortios.SWITCH_BOUNCE, fortios.SWITCH_POE_CYCLE)
+
 # the security modes of a gated plan (gate.plan_field), bound in plan_sha256
 SECURITY_MODES = "security_modes"
-SECURITY_MODES_KEYS = frozenset({"admin_gate", "gate_basis"})
 
 
-# For firmware outside the tested versions, the digest binds the firmware_support status (no message, §54).
+# For firmware outside the tested versions, the digest binds the firmware_support status (without a message).
 # Plans for tested firmware retain the digest format used in 1.0.10 and 1.0.11.
 def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     if "batch_steps" in plan:
@@ -450,7 +454,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
                if "snapshot_input" in plan else {}),
             "steps": [(step["table"], step["op"], step["key"], step["plan_sha256"], step["rest_sha256"])
                       for step in plan["batch_steps"]],
-            # the admin_gate mode and the basis of the gate decision (gate.plan_field); plans before 1.0.19 have none
+            # Effective security modes and the gate basis, when present in the stored plan.
             **({SECURITY_MODES: plan[SECURITY_MODES]} if SECURITY_MODES in plan else {}),
         })
     bound = {"device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
@@ -491,7 +495,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     if plan.get("ruckus_rest_bound"):
         bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
     if "ruckus_community_tag" in plan:
-        # E23 R26: the HMAC tag of the SNMPv2 communities (redacted in the snapshot) binds them to the approved preview
+        # the HMAC tag of the SNMPv2 communities (redacted in the snapshot) binds them to the approved preview
         bound["ruckus_community_tag"] = plan["ruckus_community_tag"]
     if plan.get("ios_batch_step"):
         bound.update(table=plan["table"], key=plan["key"], ios_batch_step=True, rest_sha256=plan["rest_sha256"])
@@ -579,6 +583,8 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
         bound[EXOS_AAA_REST] = plan[EXOS_AAA_REST]
     if "oneshot" in plan:
         bound.update(oneshot=plan["oneshot"], table=plan["table"], key=plan["key"], op=plan["op"])
+    if REST_SCOPE in plan:
+        bound[REST_SCOPE] = plan[REST_SCOPE]
     if "acl_attachment_links" in plan:
         bound["acl_attachment_links"] = plan["acl_attachment_links"]
     if "exos_acl_file_sha256" in plan:
@@ -644,8 +650,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     if status != tested.TESTED:
         bound["firmware_support"] = status
     if SECURITY_MODES in plan:
-        # the admin_gate mode and the basis of the gate decision (gate.plan_field): a change of the mode between
-        # the preview and the apply changes the plan_sha256 (plan_changed); plans before 1.0.19 have none
+        # A change in the effective modes between preview and apply changes the digest.
         bound[SECURITY_MODES] = plan[SECURITY_MODES]
     return _digest(bound)
 
@@ -1001,7 +1006,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     vlan_change = exos.vlan_change(profile, op, changes) if platform == "exos" else None
     reasons = []
     _check_value_requirements(profile, changes)
-    # FOS-P08: a firewall address rename (update of the name alone); the plan key is the current name
+    # A firewall address rename (update of the name alone); the plan key is the current name
     address_rename = platform == "fortios" and not action and fortios.rename_request(profile, op, changes)
 
     if address_rename:
@@ -1687,6 +1692,9 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
     elif registered is not None:
         # the safeguard of this plan and of its opposite operation must render on 8.0.1+
         fortios.registered_rest_check(profile, op, key, commands, inverse)
+    # a FortiSwitch one-shot action binds only the sections it decides on (fortios.ONESHOT_SECTIONS, 1.0.20): a
+    # quarantine entry an automation stitch writes between the preview and the apply changes nothing it decides on
+    fortios_oneshot = platform == "fortios" and bool(action) and profile.table in FORTIOS_ONESHOT_TABLES
     document = {
         "format": PLAN_FORMAT,
         "safeguard_id": None,
@@ -1706,6 +1714,7 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         "rest_sha256": (_g43_rest(snapshot, key, before, after, "before") if vlan_change is not None
                         else snapshot.rest_digest(profile.table, key, **(
                             {"omit_empty_policy": True} if policy else {"switch_port_g18": True} if switch_port_g18
+                            else {"oneshot_scope": True} if fortios_oneshot
                             else _fortios_rest_scope(profile, before, after) if registered is not None
                             else {"renamed": True} if address_rename
                             else _lag_scope(profile, before, after, before)),
@@ -1732,6 +1741,8 @@ def build_plan(platform: str, snapshot_raw: bytes, request, firmware: str | None
         document["vdom"] = vdom
     if action:
         document["oneshot"] = action_plan
+    if fortios_oneshot:
+        document[REST_SCOPE] = fortios.ONESHOT_REST_SCOPE
     if snmp_notify is not None:
         document[cisco_snmp_vacm.OPERATIONAL_NOTIFY] = snmp_notify
     if platform == "ruckus" and profile.table == ruckus.management.SNMP_TABLE:
@@ -2563,7 +2574,7 @@ def legacy_fortios(plan) -> bool:
 
 
 def _predicted_subnet_change(plan) -> bool:
-    """The prediction of a FortiOS address update changes the subnet (FOS-P08 endpoint_impact)."""
+    """The prediction of a FortiOS address update covers subnet changes requiring ``endpoint_impact``."""
     predicted = plan.get("predicted")
     if not isinstance(predicted, dict):
         return False
@@ -2589,7 +2600,7 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
                             junos_maintenance.WINDOW, "wireless_impact", "vdom", "api_checksum", "api_return_checksum",
                             eos_snmp_user.VAULT,
                             "ruckus_smart_roam_bound", "ruckus_user_login", "ruckus_user_password_tag",
-                            EXOS_SAVE_MODE, SECURITY_MODES, *SECRET_PLAN_FIELDS} != PLAN_FIELDS
+                            EXOS_SAVE_MODE, SECURITY_MODES, REST_SCOPE, *SECRET_PLAN_FIELDS} != PLAN_FIELDS
             or plan.get(EXOS_SAVE_MODE, EXOS_SAVE_MODES[0]) not in EXOS_SAVE_MODES
             or plan.get("format") != PLAN_FORMAT):
         raise Rejected(["plan is not a %s document" % PLAN_FORMAT])
@@ -2598,9 +2609,7 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
         raise Rejected(["plan has no prediction"])
     if not _typed(plan) or ("firmware_support" in plan and not tested.valid(plan["firmware_support"])):
         raise Rejected(["plan holds a value of the wrong type"])
-    if SECURITY_MODES in plan and (not isinstance(plan[SECURITY_MODES], dict)
-                                   or set(plan[SECURITY_MODES]) != SECURITY_MODES_KEYS
-                                   or not all(isinstance(value, str) for value in plan[SECURITY_MODES].values())):
+    if SECURITY_MODES in plan and not gate.valid_plan_field(plan[SECURITY_MODES]):
         raise Rejected(["plan holds invalid security modes"])
     if cisco_snmp_vacm.OPERATIONAL_NOTIFY in plan and (
             (plan["platform"], plan["table"]) != ("iosxe", cisco_snmp_vacm.GROUP)
@@ -2731,7 +2740,7 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
     fortios_impact = plan["platform"] == "fortios" and plan["table"] in (
         fortios.DHCP_TABLE, fortios.PHASE2_TABLE, fortios.GROUP_TABLE, fortios.IPSEC_TUNNEL, fortios_lease.TABLE,
         *fortios.NAT_TABLES, *fortios.SWITCH_PORT_TABLES, fortios_ap.CLIENT, *fortios_tables.impact_tables(), *RUNTIME_TABLES["fortios"]) or (
-        # FOS-P08: the subnet change of an address that policies use (build_plan accepts the impact only for a subnet
+        # The subnet change of an address that policies use (build_plan accepts the impact only for a subnet
         # change of a referenced address; the plan shows the subnet change in its prediction)
         plan["platform"] == "fortios" and plan["table"] == fortios.ADDRESS_TABLE and plan["op"] == "update"
         and _predicted_subnet_change(plan))
@@ -2992,6 +3001,9 @@ def _read_plan(plan, *, allow_legacy_poe_reset=False) -> dict:
                 or action_plan != expected_action
                 or plan["commands"] != action_plan["steps"][0]["commands"]):
             raise Rejected(["plan holds an invalid one-shot port action"])
+    if REST_SCOPE in plan and (plan[REST_SCOPE] != fortios.ONESHOT_REST_SCOPE or plan["platform"] != "fortios"
+                               or "oneshot" not in plan or plan["table"] not in FORTIOS_ONESHOT_TABLES):
+        raise Rejected(["plan holds an invalid rest scope"])
     if "cycle_state" in plan:
         state = plan["cycle_state"]
         switch_cycle = plan["platform"] == "fortios" and plan["table"] in fortios.SWITCH_PORT_TABLES
@@ -3455,6 +3467,8 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
         rest_options.update(_ruckus_rest_options(plan))
     if plan.get("state_schema") == fortios.SWITCH_PORT_STATE_SCHEMA:
         rest_options["switch_port_g18"] = True
+    if plan.get(REST_SCOPE) == fortios.ONESHOT_REST_SCOPE:
+        rest_options["oneshot_scope"] = True
     rest_options.update(_lag_scope(profile, plan["predicted"]["before"], plan["predicted"]["after"], wanted))
     edge_markers = _exos_edge_markers(plan["platform"], profile.table, snapshot, plan["key"],
                                       plan["predicted"]["before"], plan["predicted"]["after"], expect)
@@ -3637,7 +3651,7 @@ def _g43_verify(plan, snapshot, profile, entries, expect, snapshot_raw, kind) ->
 
 
 def _rename_verify(plan, snapshot, profile, entries, expect, snapshot_raw) -> dict:
-    """verify of a firewall address rename (FOS-P08): the address is looked up by its name on the expected side, the
+    """verify of a firewall address rename: the address is looked up by its name on the expected side, the
     name of the other side must be absent, the uuid must be the one the plan recorded, and the rest compares every
     reference the rename carries over through a placeholder for the name (fortios.Snapshot.rest_digest renamed)."""
     wanted = plan["predicted"][expect]

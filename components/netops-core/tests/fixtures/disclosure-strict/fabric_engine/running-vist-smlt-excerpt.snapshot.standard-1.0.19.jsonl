@@ -1,0 +1,14 @@
+{"kind": "unparsed", "line": 1, "path": [], "text": "router isis"}
+{"kind": "unparsed", "line": 2, "path": [], "text": "spbm 1 smlt-virtual-bmac 00:00:5e:00:53:11"}
+{"kind": "unparsed", "line": 3, "path": [], "text": "spbm 1 smlt-peer-system-id 02ff.0000.0020"}
+{"kind": "unparsed", "line": 4, "path": [], "text": "exit"}
+{"kind": "unparsed", "line": 5, "path": [], "text": "mlt 63 enable"}
+{"kind": "unparsed", "line": 6, "path": [], "text": "vlan create 3993 name \"Example\" type port-mstprstp 0"}
+{"kind": "unparsed", "line": 7, "path": [], "text": "vlan i-sid 3993 399333"}
+{"kind": "unparsed", "line": 8, "path": [], "text": "interface Vlan 3993"}
+{"kind": "unparsed", "line": 9, "path": [], "text": "ip address 198.51.100.1 255.255.255.0 1"}
+{"kind": "unparsed", "line": 10, "path": [], "text": "exit"}
+{"kind": "unparsed", "line": 11, "path": [], "text": "virtual-ist  peer-ip 198.51.100.2 vlan 3993"}
+{"kind": "unparsed", "line": 12, "path": [], "text": "interface mlt 63"}
+{"kind": "unparsed", "line": 13, "path": [], "text": "smlt"}
+{"kind": "unparsed", "line": 14, "path": [], "text": "exit"}

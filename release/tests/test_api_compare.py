@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import os
@@ -39,6 +40,22 @@ def declared(old, new):
 
 class ReleasedApi(unittest.TestCase):
     """Source snapshots of the release tags against the reviewed declarations of the same upgrades."""
+
+    def test_disclosure_success_response_contract_covers_published_tools(self):
+        path = ROOT / "release/acceptance/api-changes-1.0.19-1.0.20.json"
+        _, problems, info = load_api_changes(path, {"FROM_VERSION": "1.0.19", "TO_VERSION": "1.0.20"})
+        self.assertEqual(problems, [])
+        declared = info["successful_responses"]
+        tree = Tree(ROOT)
+        tools = {name for name, tool in api_compare.snapshot(tree)["api"].items()
+                 if tool["source"] in {"helper", "helper-proxy", "auditor", "admin"}}
+        auditor = ast.parse(tree.text(dict(api_compare.SERVERS)["auditor"]))
+        tools.add(ast.literal_eval(api_compare._assignments(auditor)["DELEGATED_TOOL_NAME"].value))
+        self.assertEqual(set(declared["tools"]), tools - {"ftp_list"})
+        gateway = ast.parse(tree.text(api_compare.GATEWAY))
+        projection = ast.literal_eval(api_compare._assignments(gateway)["PROJECTION_DEFAULTS"].value)
+        self.assertEqual(set(declared["added_keys"]), {"/" + key for key in projection} | {
+            "/security_modes/disclosure", "/security_modes/disclosure_source"})
 
     def test_fabric_engine_response_reasons_are_in_the_admin_contract(self):
         declaration = ROOT / "release" / "acceptance" / "api-changes-1.0.15-1.0.16.json"
@@ -111,7 +128,8 @@ class ReleasedApi(unittest.TestCase):
     def test_registered_tool_descriptions_match_latest_declarations(self):
         tree = Tree(ROOT)
         expected = {}
-        for old, new in (("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19")):
+        for old, new in (("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19"),
+                         ("1.0.19", "1.0.20")):
             path = ROOT / "release" / "acceptance" / f"api-changes-{old}-{new}.json"
             self.assertTrue(path.is_file(), path)
             entries, problems, _ = load_api_changes(path, {"FROM_VERSION": old, "TO_VERSION": new})
@@ -128,6 +146,22 @@ class ReleasedApi(unittest.TestCase):
             with self.subTest(tool=name):
                 self.assertIn(name, tools)
                 self.assertEqual(tools[name]["description"], sha256)
+
+    def test_1020_declares_the_strict_disclosure_parameter_of_every_helper_and_auditor_tool(self):
+        path = ROOT / "release" / "acceptance" / "api-changes-1.0.19-1.0.20.json"
+        entries, problems, _ = load_api_changes(path, {"FROM_VERSION": "1.0.19", "TO_VERSION": "1.0.20"})
+        self.assertEqual(problems, [])
+        tools = {}
+        for role, source in api_compare.SERVERS[:2]:
+            tools.update(api_compare.server_tools(role, (ROOT / source).read_text(encoding="utf-8")))
+        taking = {name for name, item in tools.items() if "disclosure" in item["parameters"]}
+        self.assertEqual(taking, set(tools))
+        # one declared schema for all of them: the parameter is declared with the same annotation everywhere
+        self.assertEqual(len({item["parameters"]["disclosure"] for item in tools.values()}), 1)
+        disclosure = [item for item in entries if "/inputSchema/properties/disclosure" in item.get("added_keys", {})]
+        self.assertEqual({item["tool"] for item in disclosure}, taking)
+        self.assertEqual({item["kind"] for item in disclosure}, {"definition"})
+        self.assertEqual(len({item["added_keys"]["/inputSchema/properties/disclosure"]["sha256"] for item in disclosure}), 1)
 
     def test_1016_source_registrations_are_compared_only_as_source(self):
         tree = Tree(ROOT)
@@ -216,7 +250,8 @@ class SourceTree(unittest.TestCase):
     def test_docstring_description_and_new_parameter(self):
         self.edit(api_compare.SERVERS[0][1], '"""Return internal Helper capabilities without contacting a device."""',
                   '"""Return internal Helper capabilities and limits without contacting a device."""')
-        self.edit(api_compare.SERVERS[0][1], "def helper_status() ->", "def helper_status(verbose: bool = False) ->")
+        self.edit(api_compare.SERVERS[0][1], 'def helper_status(disclosure: Disclosure = "strict") ->',
+                  'def helper_status(disclosure: Disclosure = "strict", verbose: bool = False) ->')
         self.assertEqual(self.changes(), {"helper_status": ("definition", ["description", "parameters(+verbose)"])})
 
     def test_decorator_description_and_added_tool(self):
@@ -360,7 +395,8 @@ class SourceTree(unittest.TestCase):
                          [{"object": "reason:pager", "kind": "removed", "parts": []}])
 
     def test_cli_lists_documentation_and_enforces_the_declaration(self):
-        self.edit(api_compare.SERVERS[0][1], "def helper_status() ->", "def helper_status(verbose: bool = False) ->")
+        self.edit(api_compare.SERVERS[0][1], 'def helper_status(disclosure: Disclosure = "strict") ->',
+                  'def helper_status(disclosure: Disclosure = "strict", verbose: bool = False) ->')
         output = self.repo / "result.json"
         args = [sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13", "--output", str(output)]
         proc = subprocess.run(args, capture_output=True, text=True, timeout=120)

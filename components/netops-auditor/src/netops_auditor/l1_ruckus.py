@@ -19,6 +19,16 @@ SOURCES = {
     CONFIG: ("management", "admin", "snmp", "ntp", "syslog"),
     MGMT_ACL: ("acl",),
 }
+# CLI headings associated with the typed sections. Some sections merge evidence from two commands or agents.
+_EVIDENCE_HEADINGS = {
+    "identity": "Identity", "admin": "Administrator Name/Password", "snmp": "SNMP Agent",
+    "ntp": "NTP", "syslog": "Log", "acl": "Management ACL", "wlan": "WLAN Service",
+    "management": "Management",
+}
+_RULE_HEADINGS = {
+    "ruckus.mgmt.telnet-enabled": "Telnet Server",
+    "ruckus.snmp.v3-authpriv-unavailable": "SNMPV3 Agent",
+}
 VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){4}")
 MODEL = re.compile(r"(?:[rthmcep][0-9]{3,4}[a-z]{0,2}(?:-jp)?|[0-9]{4})", re.I)
 WLAN_ID = re.compile(r" {4}([1-9][0-9]{0,4}):[ \t]*")
@@ -203,6 +213,10 @@ def parse(text):
             or document["sections"].keys() & document["gaps"].keys()):
         raise ParseError("invalid Ruckus audit snapshot")
     return Snapshot(document["sections"], document["gaps"], document["format"])
+
+
+def evidence_heading(section, rule_id):
+    return _RULE_HEADINGS.get(rule_id, _EVIDENCE_HEADINGS.get(section))
 
 
 def _blocks(lines, header):

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from netops import worker
 from netops.files import write_private
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, engine, proxy, server
+from netops_helper import audit as helper_audit, disclosure, engine, proxy, server
 
 SERIAL = 'S000SSSS00000001'
 # Version line and the VDOM lines of the same no-VDOM 80F 8.0.2 status capture
@@ -85,6 +85,9 @@ LLDP = '''Managed Switch : S000SSSS00000001 0
 class ManagedSwitchBridge(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # The bridge is called without the gateway input: these tests check the standard view.
+        self.enterContext(patch.object(disclosure, "DEFAULT", disclosure.Input(
+            {"schema": "netops-security-modes-1", "disclosure": "standard"})))
         helper = self.state / 'helper'
         helper.mkdir(mode=0o700)
         self.device = {'name': 'fw-a', 'platform': 'fortios', 'address': '192.0.2.10', 'port': 22,

@@ -13,7 +13,7 @@ this module compares the device against that list in one way and returns the sam
 - unknown: the version of the device could not be read; the caller keeps its technical refusal, since without a
   version it cannot plan reliably.
 
-No function adds a warning or a qualifying message for an untested status (decision of 2026-11-28, §54): message
+No function adds a warning or a qualifying message for an untested status: message
 is None for a tested and an untested version, and only an unknown version keeps the technical message that the
 version could not be read. Connection results separately report firmware warnings using VERIFIED_FIRMWARE.
 Operation qualification is described in the documentation. Plans stored by an earlier

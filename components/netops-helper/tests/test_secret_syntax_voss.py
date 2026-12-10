@@ -25,7 +25,7 @@ VALUE = "Kv0ssValueQ1"
     ("cli password rwa read-only", "cli password rwa read-only"),
     ("cli password access-level ro default-lockout-time 60", "cli password access-level ro default-lockout-time 60"),
     ("cli password sample encrypted {v}", "cli password sample encrypted " + M),
-    # an account named `encrypted` is a name, its access level stays (review sanit-integ-r2, non-blocking)
+    # an account named `encrypted` is a name, its access level stays
     ("cli password encrypted read-only", "cli password encrypted read-only"),
     ("cli password encrypted encrypted {v}", "cli password encrypted encrypted " + M),
     ("2026-12-05T10:00:00Z CP1 CLI INFO User ran: cli password alice layer3",

@@ -31,9 +31,9 @@ EXPECTED = {
     "access_point": ("show ap mac {ap_mac}", {"ap_mac": ("literal", "wifi_mac_literal")}, False),
     "access_point_by_name": ("show ap devname {wtp_id}", {"wtp_id": ("wtp_ids", "fortios_wtp_id")}, False),
     "wlan": ("show wlan name {wlan}", {"wlan": ("wlan_names", "ruckus_wlan_name")}, False),
-    # WIRELESS-PATH (R02): the CLI ping itself is bounded (three echo requests, ~12 s without answer, measured on 200.15).
+    # WIRELESS-PATH: the CLI ping itself is bounded (three echo requests, ~12 s without answer, measured on 200.15).
     "ping": ("ping {address}", {"address": ("addresses", "ipv4_address")}, False),
-    # WIRELESS-NETWORK-SERVICES (R10-R13): lists of configured objects; (RP08) the one configuration display, passed through the section
+    # WIRELESS-NETWORK-SERVICES (R10-R13): lists of configured objects; the one configuration display, passed through the section
     # allowlist and the secret redaction of the engine (tests/test_wireless_network_services_ruckus.py).
     "l2_acls": ("show l2acl all", {}, True),
     "mgmt_acls": ("show mgmt-acl all", {}, False),

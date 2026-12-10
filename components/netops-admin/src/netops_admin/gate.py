@@ -32,6 +32,8 @@ from netops_admin.errors import Rejected
 
 AXIS = "admin_gate"
 ENFORCE, WARN = security_modes.AXES[AXIS]
+DISCLOSURE = "disclosure"
+PLAN_KEYS = {AXIS, "gate_basis"}
 CODE = "firmware_not_verified"
 GATED = "gated"
 NOT_GATED = "not-gated"
@@ -226,14 +228,11 @@ def bound(function):
 
 
 def modes(device=None, value=None) -> dict:
-    """Effective admin_gate of a device with its source (default, config, device, header or request)."""
+    """Effective security modes of a device with their sources."""
     value = value or current()
-    result = security_modes.resolve(value.config(), device, value.header)
-    effective = {AXIS: result[AXIS], AXIS + "_source": result[AXIS + "_source"]}
+    effective = security_modes.resolve(value.config(), device, value.header)
     if value.request == ENFORCE and effective[AXIS] != ENFORCE:
-        effective = {AXIS: ENFORCE, AXIS + "_source": REQUEST_SOURCE}
-    if result.get("config_error"):
-        effective["config_error"] = result["config_error"]
+        effective.update({AXIS: ENFORCE, AXIS + "_source": REQUEST_SOURCE})
     return effective
 
 
@@ -307,7 +306,17 @@ def evaluate(op_kind, firmware_support, *, platform, device) -> dict:
 
 def plan_field(decision) -> dict:
     """security_modes of the canonical plan input (plan_sha256)."""
-    return {AXIS: decision["modes"][AXIS], "gate_basis": decision["gate_basis"]}
+    effective = decision["modes"]
+    return {AXIS: effective[AXIS], "gate_basis": decision["gate_basis"], DISCLOSURE: effective[DISCLOSURE]}
+
+
+def valid_plan_field(value) -> bool:
+    """Validate a stored plan's modes, including plans written before disclosure was bound."""
+    return (isinstance(value, dict)
+            and all(isinstance(item, str) for item in value.values())
+            and (value.keys() == PLAN_KEYS
+                 or (value.keys() == PLAN_KEYS | {DISCLOSURE}
+                     and value[DISCLOSURE] in security_modes.AXES[DISCLOSURE])))
 
 
 def refusal(decision, op_kind=None) -> Rejected:

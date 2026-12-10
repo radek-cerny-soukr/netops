@@ -1,4 +1,4 @@
-"""WIRELESS-PATH: Ruckus Unleashed Wi-Fi triage (RP02), AP/LAN/VLAN relations (RP09), bounded ping (R02) and the AP's
+"""WIRELESS-PATH: Ruckus Unleashed Wi-Fi triage, AP/LAN/VLAN relations, bounded ping and the AP's
 switch port through locate_endpoint, on real output of R610 on Ruckus Unleashed 200.15.6.212.27 and of home
 EXOS 33.7.1.6.
 
@@ -45,8 +45,6 @@ def body(path):
 
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch):
-    # legacy rsa-sha1 pins the host key by a real `ssh` probe the scripted PTY does not answer: no network in tests
-    monkeypatch.setattr(engine.core_hostkey, "scan", lambda *args, **kwargs: "test-pinned-key")
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     engine._WTP_SEEN.clear()
     engine._SSH_PAGE_CACHE.clear()
@@ -151,7 +149,7 @@ def test_ethinfo_ports_and_ap_management_fields_rp09():
         ("eth0", "10/100/1000 PoE Port1", "None", "Up"), ("eth1", "10/100/1000 Port2", "None", "Down")]
 
 
-# --- R02: the bounded ping through the engine ----------------------------------------------------------------------
+# --- the bounded ping through the engine ----------------------------------------------------------------------
 
 def test_ping_renders_only_an_enrolled_ipv4_and_returns_the_parsed_totals(wire, monkeypatch):
     sent = []
@@ -167,7 +165,7 @@ def test_ping_renders_only_an_enrolled_ipv4_and_returns_the_parsed_totals(wire, 
     assert sent == ["ping 198.51.100.1", "show sysinfo"]
 
 
-# --- RP02 / RP09: wifi_triage on Ruckus ----------------------------------------------------------------------------
+# --- Wi-Fi triage on Ruckus ----------------------------------------------------------------------------
 
 def test_triage_by_mac_follows_client_ap_wlan_rf_and_relations(wire, monkeypatch):
     sent = []
@@ -271,7 +269,7 @@ def test_untested_build_still_runs(wire, monkeypatch):
     assert result["firmware_support"]["status"] != "tested" and 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
 
 
-# --- RP02: client -> AP -> switch port (two-switch replay) --------------------------------------------------------
+# --- Client -> AP -> switch port (two-switch replay) --------------------------------------------------------
 
 EXOS = {"show version": "version", "show switch": "switch", "show fdb": "fdb", "show lldp neighbors detailed":
         "lldp_neighbors_detailed", "show ports no-refresh": "ports_no-refresh", "show vlan detail": "vlan_detail",

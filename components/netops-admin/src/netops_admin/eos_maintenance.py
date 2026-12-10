@@ -38,7 +38,7 @@ def refusal(message, code):
 
 
 def qualify(show_version: str) -> dict:
-    """EP16: the model class and the support report of the switch for the Admin profiles."""
+    """The model class and the support report of the switch for the Admin profiles."""
     models = MODEL.findall(show_version or "")
     images = IMAGE_LINE.findall(show_version or "")
     if len(models) != 1 or len(images) != 1:
@@ -212,7 +212,7 @@ def _targets(addresses):
 
 def restore_preflight(backup_text: str, metadata: dict, running_text: str, accounts, *, unsaved: bool,
                       management_addresses) -> dict:
-    """E42: refuse a restore that would cut Admin off or that targets another switch; plan the session-based replace.
+    """Refuse a restore that would cut Admin off or that targets another switch; plan the session-based replace.
 
     backup_text is the unsealed configuration (backup_eos), metadata its archive header, running_text the current
     show running-config of the write account, accounts the expected account list of the device configuration,
@@ -283,7 +283,7 @@ def _flash(dir_text):
 
 def boot_plan(image: str, expected_sha512: str, *, boot_config: str, dir_flash: str, verify: str,
               unsaved: bool) -> dict:
-    """E43: plan the boot image change and the planned reload after every precondition is shown."""
+    """Plan the boot image change and the planned reload after every precondition is shown."""
     if not SWI.fullmatch(image or ""):
         raise refusal("the image must be an EOS .swi file name on flash", "eos_maintenance_image_invalid")
     if not re.fullmatch(r"[0-9a-f]{128}", expected_sha512 or ""):

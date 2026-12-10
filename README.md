@@ -2,9 +2,9 @@
 
 NetOps is a self-hosted MCP server for network administrators and operators who diagnose, audit and change enrolled devices. One Docker image includes Helper, Auditor, Admin and the shared Core engine. MCP clients use Streamable HTTP exclusively over HTTPS, with TLS verification and a bearer token.
 
-This README describes NetOps 1.0.19, including installation and upgrade from 1.0.18. [Release notes](release/notes-1.0.19.md)
+This README describes NetOps 1.0.20, including installation and upgrade from 1.0.19. [Release notes](release/notes-1.0.20.md)
 
-NetOps 1.0.19 adds Admin security modes and management-path checks for port actions, pseudonymizes unknown login names in Helper log reads and extends credential masking. [Changelog](CHANGELOG.md)
+NetOps 1.0.20 defaults to strict disclosure for Helper and Auditor reads. For Admin port bounce and PoE cycle, FortiSwitch plan hashes bind only the configuration relevant to the action, and Switch Engine allows the actions on ordinary ports of an MLAG switch when the port checks pass. [Changelog](CHANGELOG.md)
 
 ## What NetOps does
 
@@ -20,15 +20,15 @@ NetOps 1.0.19 adds Admin security modes and management-path checks for port acti
 
 Use 64-bit Linux with Docker Engine and Compose, 2 vCPU, 2 GiB RAM and 2 GiB of free disk. Allow extra disk space for backups and audit data. Enable Docker SELinux support on Fedora. [Resource and network requirements](docs/quickstart-1.0.md#resource-limits)
 
-The host qualification and MCP client results below apply to 1.0.18. Host qualification, MCP client acceptance and image scan results for 1.0.19 are unconfirmed.
+The host qualification and MCP client results below apply to 1.0.19. Host qualification, MCP client acceptance, image scan results and live device qualification for 1.0.20 are unconfirmed.
 
 ## Supported platforms
 
-**Host qualification for NetOps 1.0.18.** Debian 13 (amd64, arm64) · Fedora 44 Server (amd64).
+**Host qualification for NetOps 1.0.19.** Debian 13 (amd64, arm64) · Fedora 44 Server (amd64).
 
 <a name="tested-mcp-clients"></a>
 
-**Tested MCP clients.** Codex CLI 0.174.0 and Claude Code 2.1.337.
+**Tested MCP clients.** Codex CLI 0.175.0 and Claude Code 2.1.337.
 
 | Platform | Helper | Auditor | Admin | Tested firmware |
 |---|---|---|---|---|
@@ -63,7 +63,7 @@ Historical evidence on FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0
 
 ## Quick start
 
-Once 1.0.19 is published, download its [compose.yaml](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.19/compose.yaml) and companion assets. Verify them and configure `.env` in your installation directory. [Step-by-step quickstart](docs/quickstart-1.0.md) · [Offline installation and pre-publication kits](docs/quickstart-1.0.md#5-download-and-verify-the-release)
+Once 1.0.20 is published, download its [compose.yaml](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.20/compose.yaml) and companion assets. Verify them and configure `.env` in your installation directory. [Step-by-step quickstart](docs/quickstart-1.0.md) · [Offline installation and pre-publication kits](docs/quickstart-1.0.md#5-download-and-verify-the-release)
 
 ```sh
 docker compose pull --quiet &&
@@ -76,15 +76,15 @@ Export the instance CA and bearer token, connect your MCP client and enroll devi
 
 ### Releases and upgrades
 
-Restore a backup of a 1.0.18 instance into a clean 1.0.19 installation. Before the backup, finish open Admin operations with `admin recover`. The first start converts the restored state and records the upgrade in the audit. [Upgrade procedure](docs/quickstart-1.0.md#upgrade-from-the-previous-release)
+Restore a backup of a 1.0.19 instance into a clean 1.0.20 installation. Before the backup, finish open Admin operations with `admin recover`. The first start converts the restored state and records the upgrade in the audit. [Upgrade procedure](docs/quickstart-1.0.md#upgrade-from-the-previous-release)
 
-NetOps 1.0.19 accepts Admin enrollments issued by 1.0.18 for devices whose enrollment inputs still match. Use the MCP tool `admin_doctor` on a running instance or the CLI command `admin doctor` while the instance is stopped to check device readiness. [Admin configuration](docs/admin-configuration.md#enroll-the-device-and-verify-readiness)
+NetOps 1.0.20 accepts Admin enrollments issued by 1.0.19 when the enrollment inputs, device firmware and accounts stay the same. The default disclosure mode is `strict`. Use the MCP tool `admin_doctor` on a running instance or the CLI command `admin doctor` while the instance is stopped to check device readiness. [Upgrade notes](release/notes-1.0.20.md#upgrade) · [Admin configuration](docs/admin-configuration.md#enroll-the-device-and-verify-readiness)
 
 ## Verification and release
 
-Use cosign to verify the netops-1.0.19-SHA256SUMS file with `netops-1.0.19-SHA256SUMS.sigstore.json`. Check the downloaded files against the verified list and retain the signed image digest. [Verification steps](docs/quickstart-1.0.md#5-download-and-verify-the-release)
+Use cosign to verify the netops-1.0.20-SHA256SUMS file with `netops-1.0.20-SHA256SUMS.sigstore.json`. Check the downloaded files against the verified list and retain the signed image digest. [Verification steps](docs/quickstart-1.0.md#5-download-and-verify-the-release)
 
-**Acceptance of 1.0.19:** The results are unconfirmed. Once the release is published, verify any published installation and MCP client acceptance reports against the signed `netops-1.0.19-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
+**Acceptance of 1.0.20:** The results are unconfirmed. Once the release is published, verify any published installation and MCP client acceptance reports against the signed `netops-1.0.20-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
 
 ## Documentation
 

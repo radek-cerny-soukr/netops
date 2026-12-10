@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 
+import pytest
 from fake_exos import FakeExos
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime, request
 from test_execute_exos import make_runtime as make_exos_runtime
 
-from netops_admin import execute, readiness
+from netops import operator
+from netops_admin import execute, gate, readiness
+from netops_core import security_modes
 from approved_apply import approved_apply
 
 
@@ -87,6 +91,8 @@ def test_doctor_reports_every_check_without_touching_the_device(tmp_path):
     runtime = make_runtime(tmp_path, device)
     report = readiness.doctor(runtime, "lab")
     assert report["firmware"] == "8.0.0 build0167"
+    assert (report["disclosure"], report["strict_coverage"]) == ("strict", "allowlist")
+    assert "strict_coverage_remediation" not in report
     found = statuses(report)
     for name in ("credentials", "write account and host key", "firmware", "administrator accounts",
                  "check account", "leftover safeguards", "device prechecks", "audit policy", "enrollment",
@@ -100,6 +106,28 @@ def test_doctor_reports_every_check_without_touching_the_device(tmp_path):
     assert report["operations"]["system dhcp server/reserved-address"] == "create update delete"
     assert device.applied_blocks == []
     assert journal_is_empty(runtime, tmp_path)
+
+
+@pytest.mark.parametrize(("permissions", "error"), [
+    (0o600, "the file is not valid JSON"),
+    (0o644, "must have mode 0600"),
+])
+def test_doctor_uses_strict_when_security_modes_cannot_be_loaded(tmp_path, monkeypatch, permissions, error):
+    gateway = tmp_path / "gateway"
+    gateway.mkdir(mode=0o700)
+    path = gateway / security_modes.CONFIG_NAME
+    path.write_text("{", encoding="utf-8")
+    path.chmod(permissions)
+    monkeypatch.setattr(operator, "STATE", tmp_path)
+    monkeypatch.setitem(operator.UIDS, "gateway", os.geteuid())
+    monkeypatch.setenv(gate.ENVIRONMENT, operator.admin_security_modes())
+    device = FakeFortiOS()
+    with gate.use(gate.environment_input()):
+        report = readiness.doctor(make_runtime(tmp_path, device), "lab")
+    assert (report["disclosure"], report["disclosure_source"]) == ("strict", "default")
+    assert error in report["config_error"]
+    assert statuses(report)["firmware"] == readiness.OK
+    assert device.applied_blocks == []
 
 
 def test_doctor_names_what_refuses(tmp_path):

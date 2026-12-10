@@ -1,0 +1,7 @@
+! Command: show running-config
+hostname frame-eos
+interface Ethernet1
+   description uplink
+   opaque command
+end
+ 

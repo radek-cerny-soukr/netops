@@ -1,9 +1,9 @@
-"""Ruckus Unleashed management access (R25) and monitoring (R26) of the Ruckus adapter.
+"""Ruckus Unleashed management access and monitoring of the Ruckus adapter.
 
 Only what the Unleashed 200.15 CLI reference documents with an exact syntax, a reversible form and a listing Admin
 can read back is written; everything else is refused with its reason before the device is contacted.
 
-``aaa-server`` (R25, key = the AAA server name, update only): the address and port of an existing RADIUS
+``aaa-server`` (key = the AAA server name, update only): the address and port of an existing RADIUS
 (authentication or accounting) server, ``aaa <name>``, ``ip-addr <IP>``, ``port <PORT>``, saved by ``end``. The
 reference documents neither ``no aaa`` nor the readback of a new entry in the ``loaded`` form, so Admin neither creates
 nor deletes a server, and the shared secret is not changed (the inverse could not restore the previous secret).
@@ -12,7 +12,7 @@ section ``Administrator Name/Password``, ``Mode= Authenticate using the <name> n
 write of this module the write account logs in again in a new session before the change is confirmed (otherwise the
 change is returned).
 
-``snmpv2-agent`` (R26, key ``agent``): the SNMPv2 agent of ``config-sys-snmpv2`` (``system``, ``snmpv2``,
+``snmpv2-agent`` (key ``agent``): the SNMPv2 agent of ``config-sys-snmpv2`` (``system``, ``snmpv2``,
 ``contact``/``location``/``ro-community``/``rw-community``, ``end``; ``no snmpv2`` in ``config-sys`` disables it).
 Enabling the agent needs a new read-only community from the vault (``ro-community-ref`` = ``SNMP_COMMUNITY_<NAME>``,
 resolved only in the transport and verified in memory against the check account's readback) and replaces the

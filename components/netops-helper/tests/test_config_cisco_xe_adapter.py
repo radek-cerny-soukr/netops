@@ -67,7 +67,7 @@ def test_crlf_and_prompt_lines():
     (', RELEASE SOFTWARE (fc3)', '', TESTED_RECORD[:2] + (None,) + TESTED_RECORD[3:]),          # header without build
 ], ids=['release', 'release-a', 'build', 'image-family', 'train', 'no-build'])
 def test_derived_foreign_wellformed_is_untested(old, new, record):
-    """STARTUP: another release, build, image family or train is read; firmware_support says untested."""
+    """Another release, build, image family or train is read; firmware_support says untested."""
     assert old in IOLXE
     identity = IOLXE.replace(old, new)
     if old == '[IOSXE]':

@@ -1,4 +1,4 @@
-"""AF2 integration regressions through the Admin read and planning entry points."""
+"""FortiOS secret redaction and state regressions through the Admin read and planning entry points."""
 import hashlib
 import json
 import sys

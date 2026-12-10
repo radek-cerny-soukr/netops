@@ -1,0 +1,3 @@
+config user quarantine
+    set firewall-groups "QuarantinedDevices"
+end

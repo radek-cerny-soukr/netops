@@ -1,4 +1,4 @@
-"""JUNOS-DHCP (J29, J30): Junos DHCP pools, host reservations and relay groups through Admin and the Junos transport."""
+"""JUNOS-DHCP: Junos DHCP pools, host reservations and relay groups through Admin and the Junos transport."""
 
 from __future__ import annotations
 

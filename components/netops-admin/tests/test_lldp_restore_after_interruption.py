@@ -160,7 +160,7 @@ def test_unblock_after_an_interruption_needs_a_fresh_entry(tmp_path, monkeypatch
     assert runtime.store.operation(record["change_id"])["result"] == "unknown"
 
 
-# ---- admin recover of an action interrupted after its confirmed wait (N2) ------------------------------------------
+# ---- admin recover of an action interrupted after its confirmed wait ------------------------------------------
 
 def _interrupt_confirmed(monkeypatch):
     """The live run stops right before it journals the confirmed result (after on_observed and the postcheck)."""

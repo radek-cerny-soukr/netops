@@ -3253,7 +3253,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                            reason_codes=["exos_audit_findings"] if device.platform == "exos" else None)
     except Rejected as exc:
         if raw_text is not None:
-            # a message of the gate over the raw text names no value the boundary hides (O5/N34)
+            # a message of the gate over the raw text names no value the boundary hides
             forbidden = getattr(access, "fortios_redaction_values", ())
             exc.reasons = [fortios_redact.scrub(reason, raw_text, forbidden=forbidden) for reason in exc.reasons]
         raise
@@ -5171,7 +5171,7 @@ def _profile_undo(record, plan, reason, *, endpoint_impact=None):
         raise Rejected(["the original plan does not record whether default VLAN membership was explicit"])
     vlan_kind = engine.exos.plan_kind(before, after) if plan["platform"] == "exos" else None
     if vlan_kind == "rename" or fortios.rename_plan(plan):
-        # the undo of a rename renames the VLAN (or the firewall address, FOS-P08) back, so it is addressed by the new
+        # the undo of a rename renames the VLAN (or the firewall address) back, so it is addressed by the new
         # name
         key = after["name"]
     if plan["op"] == "create" and vlan_kind == "ports":

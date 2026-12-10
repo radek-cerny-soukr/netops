@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import config, execute, readiness, zoneflex_admin, zoneflex_compensation as compensation
+from netops_admin import config, execute, gate, readiness, zoneflex_admin, zoneflex_compensation as compensation
 from netops_admin import zoneflex_execution
 from netops_admin.access import DeviceAccess
 from netops_admin.errors import DeviceBusy, Rejected
@@ -732,6 +732,22 @@ def test_doctor_reports_identity_account_and_enrollment(zoneflex):
     assert ap.writes() == []
 
 
+@pytest.mark.parametrize(("override", "header", "disclosure", "source"), [
+    ({}, {}, "strict", "default"),
+    ({"disclosure": "standard"}, {}, "standard", "device"),
+    ({"disclosure": "standard"}, {"disclosure": "strict"}, "strict", "header"),
+])
+def test_doctor_reports_zoneflex_disclosure(zoneflex, override, header, disclosure, source):
+    runtime, ap, _clock, _build = zoneflex
+    with gate.use(gate.Input(document={"devices": {"ap": override}}, header=header)):
+        report = readiness.doctor(runtime, "ap")
+    assert (report["disclosure"], report["disclosure_source"], report["strict_coverage"]) == (
+        disclosure, source, "none")
+    assert report.get("strict_coverage_remediation") == (
+        'netops mode set --device ap --disclosure standard --reason "No strict allowlist for this device"' if disclosure == "strict" else None)
+    assert ap.writes() == []
+
+
 def test_doctor_reports_a_dropped_zoneflex_identity_read(zoneflex):
     runtime, ap, _clock = enrolled(zoneflex)
     ap.fault("get version", 1, "drop_before")
@@ -1058,7 +1074,7 @@ def test_an_ambiguous_read_is_refused_before_any_write(zoneflex):
     assert ap.commands(start) == ["get version", "get device-name", "exit"] and ap.writes() == []
 
 
-# -- r4: result texts follow the reason code; an incident blocks every inventory name of the AP ----------------------
+# -- result texts follow the reason code; an incident blocks every inventory name of the AP ----------------------
 def test_an_unverified_return_reports_the_value_admin_wrote(zoneflex):
     runtime, ap, _clock = enrolled(zoneflex)
     preview = approved(runtime, ap)

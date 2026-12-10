@@ -22,7 +22,7 @@ class ReleaseVersion(unittest.TestCase):
     def test_signing_gate_requires_the_current_predecessor(self):
         tool = (ROOT / 'release/sign/netops-release-sign.ps1').read_text()
         self.assertIn('$MinimumVersion = [version]"1.0.13"', tool)
-        self.assertIn('$UpgradeFromVersion = "1.0.18"', tool)
+        self.assertIn('$UpgradeFromVersion = "1.0.19"', tool)
         image = re.search(r'(?m)^FROM_IMAGE=(.+)$', (ROOT / 'release/acceptance/release.env').read_text())[1]
         self.assertIn(f'$UpgradeFromImage = "{image}"', tool)
 
@@ -162,18 +162,18 @@ class ReleaseVersion(unittest.TestCase):
 
     def test_upgrade_environment_pins_published_predecessor(self):
         env = (ROOT / 'release/acceptance/release.env').read_text()
-        self.assertIn('# Input of upgrade-check.sh for the upgrade 1.0.18 -> 1.0.19.', env)
-        self.assertIn('TO_IMAGE=netops-candidate:1.0.19', env)
-        self.assertIn('FROM_IMAGE=ghcr.io/radek-cerny-soukr/netops@sha256:7fed78916aa8c8c0d2a7df4d542fe339ec477b2c5949412d00f9d094e67f94c8', env)
+        self.assertIn('# Input of upgrade-check.sh for the upgrade 1.0.19 -> 1.0.20.', env)
+        self.assertIn('TO_IMAGE=netops-candidate:1.0.20', env)
+        self.assertIn('FROM_IMAGE=ghcr.io/radek-cerny-soukr/netops@sha256:d353eeda4c3f931db71092f98dd11a852ecebf660eb3e006a03680f02e55fcba', env)
 
     def test_upgrade_declaration_is_valid_for_configured_release(self):
         here = ROOT / 'release/acceptance'
         spec = importlib.util.spec_from_file_location('release_verify_version', here / 'verify_state.py')
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
-        path = here / 'api-changes-1.0.18-1.0.19.json'
-        self.assertTrue(path.is_file(), f'{path.name} is missing: capture and declare the 1.0.18 -> 1.0.19 MCP API changes')
-        _, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.18', 'TO_VERSION': '1.0.19'})
+        path = here / 'api-changes-1.0.19-1.0.20.json'
+        self.assertTrue(path.is_file(), f'{path.name} is missing: capture and declare the 1.0.19 -> 1.0.20 MCP API changes')
+        _, problems, info = verify.load_api_changes(path, {'FROM_VERSION': '1.0.19', 'TO_VERSION': '1.0.20'})
         self.assertEqual(problems, [])
         self.assertEqual(info['file'], path.name)
 

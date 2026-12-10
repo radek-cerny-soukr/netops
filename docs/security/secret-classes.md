@@ -2,6 +2,8 @@
 
 Redaction in NetOps 1.0.19 preserves network facts in the output of each read and masks credential values. Individual reads may select or format the data they return. The paths and their canaries are listed under [coverage and known gaps](#coverage-and-known-gaps).
 
+This page describes the standard redaction. NetOps writes new records with it and returns it in the disclosure mode `standard`. In the default mode `strict` (since 1.0.20) the answers to the MCP client are projected further with the 1.0.17 allowlists as the basis; see [Disclosure modes](disclosure-modes.md).
+
 ## Behavior
 
 - NetOps does not hide network information, protocol data or any other fact that decides whether there is a network problem: addresses (IPv4, IPv6, MAC), host names, interfaces, VLANs and I-SIDs, routes, BGP communities, route targets and extended communities, VRF, policy, address-object, route-map and key-chain names, counters, states and error messages.

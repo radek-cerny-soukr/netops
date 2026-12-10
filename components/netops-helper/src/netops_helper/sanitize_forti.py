@@ -64,7 +64,7 @@ def redact_operational_credentials(text: str) -> str:
                             _OPERATIONAL_SETTING, _OPERATIONAL_FIELD)
 
 
-# ipsec status (FP-09): FortiOS IPsec detail reads print live key material even to a read-only account (measured on a
+# ipsec status: FortiOS IPsec detail reads print live key material even to a read-only account (measured on a
 # FortiGate-60F 7.6.8 build3744): `diagnose vpn ike gateway list` the IKE SA keys (`SK_ei: <hex>-<hex>-<hex>-<hex>`),
 # `diagnose vpn tunnel list` the ESP keys (`esp=aes key=32 <hex>`, `ah=sha256 key=32 <hex>`) and
 # `get vpn ipsec tunnel details` (`enc:  aes-cb  <hex>`, `auth: sha256  <hex>`). The value after the label is

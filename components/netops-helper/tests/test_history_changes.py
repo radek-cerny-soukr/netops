@@ -1,4 +1,4 @@
-"""history_changes (H2, I23): window bounds, changes, gaps, trend and paging over stored snapshots.
+"""history_changes: window bounds, changes, gaps, trend and paging over stored snapshots.
 
 Snapshots are stored by real history_capture calls (bridge, proxy, server, engine, store) over real captured
 EXOS-VM output; derived variants of that output (history_support.rx_errors, fdb_with_learned_mac) change one
@@ -7,14 +7,23 @@ counter or one MAC between captures. The report itself reads no device.
 
 import pytest
 
+import gzip
 import json
 
-from netops_helper import proxy
+from netops_core import security_modes
+from netops_core.disclosure_strict.markers import OPAQUE_LINE
+from netops_core.disclosure_strict.projection import Provenance
+from netops_core.disclosure_strict.subset import assert_subset
+import netops_helper
+from netops_helper import disclosure, proxy
 from netops_helper.history import capture as capture_module, changes, kinds, store
-from history_support import (EXOS_ANSWERS, SERIAL, error, exos, fdb_with_learned_mac, fortigate, history,  # noqa: F401
+from history_support import (EXOS_ANSWERS, FIXTURES, SERIAL, error, exos, fdb_with_learned_mac, fortigate,
+                             history,  # noqa: F401
                              rx_errors, structured)
 
 QUARTER = 900
+STANDARD = disclosure.Input({"schema": security_modes.SCHEMA, "disclosure": "standard"})
+STRICT = disclosure.Input({"schema": security_modes.SCHEMA, "disclosure": "strict"})
 
 
 def capture(history, kinds, **extra):
@@ -27,6 +36,84 @@ def report(history, **arguments):
 
 def at(history, seconds_ago):
     return store.utc_text(history.clock.now - seconds_ago)
+
+
+def test_strict_history_keeps_facts_and_binds_the_page_to_the_view(history):
+    history.configure(exos("exos-a", 10))
+    capture(history, ["mac", "counters"])
+    history.clock.advance(QUARTER)
+    history.answers["show fdb"] = fdb_with_learned_mac()
+    history.answers["show ports rxerrors no-refresh"] = rx_errors(5)
+    capture(history, ["mac", "counters"])
+    history.clock.advance(60)
+    arguments = {"since": "10m", "kinds": ["mac", "counters"], "limit": 1}
+    with disclosure.use(STRICT):
+        strict = structured(report(history, **arguments))
+    with disclosure.use(STANDARD):
+        standard = structured(report(history, **arguments))
+    assert strict.pop("strict_layer").startswith("strict-allowlist-1:")
+    token = strict.pop("selection_sha256")
+    assert token != standard.pop("selection_sha256")
+    assert strict == standard
+    assert strict["trend"] and strict["next_offset"] == 1
+    continuation = {**arguments, "since": strict["since_at"], "until": strict["as_of"],
+                    "selection_sha256": token, "offset": strict["next_offset"]}
+    with disclosure.use(STRICT):
+        assert structured(report(history, **continuation))["returned"] == 1
+    with disclosure.use(STANDARD):
+        assert structured(report(history, **continuation))["reason"] == "page_selection_changed"
+
+
+@pytest.mark.parametrize("writer_version", ["1.0.18", "1.0.19"])
+def test_strict_history_masks_both_sides_of_legacy_opaque_rows(history, monkeypatch, writer_version):
+    target = "gateway"
+    history.configure(fortigate(target, 10, serials=(), enabled=("system_status", "user_devices")))
+    command = "diagnose user device list"
+    original = (FIXTURES / "clients/fortigate60f-user-devices.txt").read_text()
+    history.fortinet[command] = original
+    selector = {"targets": [target], "kinds": ["user_devices"]}
+    with monkeypatch.context() as legacy:
+        legacy.setattr(netops_helper, "__version__", writer_version)
+        with disclosure.use(STANDARD):
+            receipt = structured(history.call("history_capture", selector))
+        assert receipt["devices"][0]["units"][0]["row_count"] == 3
+        history.clock.advance(QUARTER)
+        # Derived from the capture: a hostname changes, and an entry is replaced by another MAC.
+        history.fortinet[command] = original.replace("host 'fixture-2'", "host 'fixture-new'").replace(
+            "00:00:5e:00:53:03", "00:00:5e:00:53:04")
+        with disclosure.use(STRICT):
+            receipt = structured(history.call("history_capture", selector))
+        assert receipt["strict_layer"].startswith("strict-allowlist-1:")
+        assert receipt["devices"][0]["units"][0]["row_count"] == 3
+        assert "fixture-new" not in json.dumps(receipt)
+    assert json.loads((history.store / "store.json").read_text())["product_version"] == writer_version
+    files = {path: path.read_bytes() for path in history.store.rglob("*.json.gz")}
+    records = [json.loads(gzip.decompress(data)) for data in files.values()]
+    assert any(row["hostname"] == "fixture-new" for record in records for row in record["rows"])
+    history.clock.advance(60)
+    reads = len(history.calls)
+    arguments = {**selector, "since": "10m"}
+    with disclosure.use(STANDARD):
+        standard = structured(history.call("history_changes", arguments))
+    with disclosure.use(STRICT):
+        strict = structured(history.call("history_changes", arguments))
+    assert strict["strict_layer"].startswith("strict-allowlist-1:")
+    assert strict["coverage"] == standard["coverage"]
+    assert strict["summary"] == standard["summary"]
+    assert strict["total"] == standard["total"] == 3
+    assert {row["change"] for row in standard["changes"]} == {"added", "removed", "changed"}
+    for ordinary, masked in zip(standard["changes"], strict["changes"], strict=True):
+        assert {k: v for k, v in ordinary.items() if k not in {"key", "before", "after"}} == {
+            k: v for k, v in masked.items() if k not in {"key", "before", "after"}}
+        assert isinstance(ordinary["key"], dict)
+        for field in ("key", "before", "after"):
+            expected = OPAQUE_LINE if ordinary[field] is not None else "null"
+            actual = masked[field] if isinstance(masked[field], str) else json.dumps(masked[field])
+            assert actual == expected
+            provenance = Provenance("marker" if expected == OPAQUE_LINE else "same", (0, 1), "history")
+            assert_subset(json.dumps(ordinary[field]), actual, (provenance,), platform="fortios")
+    assert len(history.calls) == reads
+    assert {path: path.read_bytes() for path in files} == files
 
 
 def test_no_baseline_then_unchanged_with_coverage(history):
@@ -253,7 +340,7 @@ def test_default_report_skips_explicit_kinds_never_captured(history):
 
 
 def test_a_changed_intermediate_sample_refuses_the_next_page(history):
-    """N10: the token covers every snapshot used, also between the bounds."""
+    """The token covers every snapshot used, also between the bounds."""
     history.configure(exos("exos-a", 10))
     start = history.clock.now
     history.answers["show fdb"] = (0, "")
@@ -299,7 +386,7 @@ def test_a_removed_fortilink_switch_withholds_its_snapshots(history):
 
 
 def test_fortios_output_scope_must_still_be_enrolled():
-    """N6: a multi-VDOM output scope is admitted only for a VDOM enrolled now; no-VDOM output stays admitted."""
+    """A multi-VDOM output scope is admitted only for a VDOM enrolled now; no-VDOM output stays admitted."""
     from types import SimpleNamespace
     current = changes._data_scope(SimpleNamespace(read_inventory={"diagnostic_vdoms": ("blue",)}))
     blue = {"vdom_mode": "multiple", "vdom": "blue", "data_scope": "vdom"}

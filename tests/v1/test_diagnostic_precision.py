@@ -173,6 +173,10 @@ class DiagnosticPrecision(unittest.TestCase):
                 self.assertEqual(rows[0]["direction"], "operator")
                 self.assertEqual(rows[0]["payload"], {"action": "operator-preflight", "role": "auditor", "workflow": kind})
                 self.assertNotIn(CANARY, json.dumps(rows))
-                inputs = list((state / "auditor/inputs").iterdir())
-                self.assertEqual(len(inputs), 1)
-                self.assertEqual(inputs[0].read_bytes(), data)
+                inputs = {path.name: path.read_bytes() for path in (state / "auditor/inputs").iterdir()}
+                if kind == "import-snapshot":
+                    metadata = inputs.pop(CANARY + ".conf.disclosure.json")
+                    self.assertEqual(json.loads(metadata), {"disclosure_at_capture": "standard"})
+                    self.assertEqual(inputs, {CANARY + ".conf": data})
+                else:
+                    self.assertEqual(inputs, {CANARY + ".policy.json": data})

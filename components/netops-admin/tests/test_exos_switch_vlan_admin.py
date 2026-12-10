@@ -218,7 +218,7 @@ def test_power_off_refuses_a_delivering_management_path_port(monkeypatch, tmp_pa
     if path == "management-vlan":
         audit_policy(runtime, device, management_vlans=["default"])
     if table == "poe-cycle" and path == "ssh-client":
-        # int-a9-r4 (legatus-20 finding 4): without consent the one-shot refusal names endpoint_impact first
+        # without consent the one-shot refusal names endpoint_impact first
         result = call("admin_preview", args(table, {"admin-state": "disabled"}))
         assert result["result"] == "rejected" and result["reason_codes"] == ["endpoint_impact_required"], result
     impact = {"endpoint_impact": "10"} if table == "poe-cycle" else {}

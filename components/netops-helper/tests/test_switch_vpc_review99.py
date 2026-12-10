@@ -1,4 +1,4 @@
-"""Review finding N1: a member row missing its Consistency value must not be filled from the Reason words.
+"""A member row missing its Consistency value must not be filled from the Reason words.
 
 DERIVED from the DOC example of tests/test_switch_vpc.py (Cisco TechNote 218333): only the member row is replaced
 by ``20 Po20 down* Consistency Check Not Performed -`` - the supported multi-word Reason and ``-`` Active vlans
@@ -20,7 +20,7 @@ def _missing_consistency_text():
 
 
 def _assert_members_missing_rest_kept(summary):
-    # 99-N1: the row must not be taken as consistency="Consistency", reason="Check Not Performed".
+    # The row must not be taken as consistency="Consistency", reason="Check Not Performed".
     assert summary["state"] == "partial", summary
     assert summary["missing_fields"] == ["members"], summary
     assert summary["members"] == [], summary

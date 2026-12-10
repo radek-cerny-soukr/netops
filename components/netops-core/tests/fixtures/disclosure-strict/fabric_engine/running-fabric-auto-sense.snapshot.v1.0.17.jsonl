@@ -1,0 +1,6 @@
+{"arguments": [], "command": "spbm", "kind": "command", "line": 3, "path": []}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 5, "path": [{"key": "isis", "kind": "router"}]}
+{"arguments": ["[redacted]"], "command": "vlan members", "kind": "command", "line": 9, "path": [{"key": "1", "kind": "vlan"}]}
+{"arguments": ["[redacted]"], "command": "vlan i-sid", "kind": "command", "line": 10, "path": [{"key": "4048", "kind": "vlan"}]}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 14, "path": [{"key": "isis", "kind": "router"}]}
+{"arguments": ["[redacted]"], "command": "router isis", "kind": "command", "line": 16, "path": []}

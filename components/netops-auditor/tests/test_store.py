@@ -18,7 +18,8 @@ SNAPSHOT = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 SOURCE = "snapshots/fw-a.example.invalid/2026-09-12.conf"
 RULES_VERSION = "catalog-2026-09-01"
 
-RUN_SCHEMA = ("id", "tenant", "device", "started_at", "snapshot_sha256", "snapshot_source", "rules_version")
+RUN_SCHEMA = ("id", "tenant", "device", "started_at", "snapshot_sha256", "snapshot_source", "rules_version",
+              "disclosure_at_capture")
 
 FINDING_SCHEMA = (
     "id",
@@ -118,6 +119,7 @@ def test_run_metadata_is_read_back():
         "snapshot_sha256": SNAPSHOT,
         "snapshot_source": SOURCE,
         "rules_version": RULES_VERSION,
+        "disclosure_at_capture": "standard",
     }
 
 
@@ -1212,11 +1214,11 @@ def test_readonly_missing_object_offers_writable_repair(tmp_path):
     assert path.read_bytes() == before
 
 
-# Frozen SCHEMA from store.py in v1.0.6 (0b2ea90e) and v1.0.7 (d803ddea).
+# Frozen schema shared by v1.0.6, v1.0.7 and 1.0.19.
 LEGACY_SCHEMA = ('CREATE TABLE IF NOT EXISTS runs (\n        id INTEGER PRIMARY KEY,\n        tenant TEXT NOT NULL,\n        device TEXT NOT NULL,\n        started_at TEXT NOT NULL,\n        snapshot_sha256 TEXT NOT NULL,\n        snapshot_source TEXT NOT NULL,\n        rules_version TEXT NOT NULL\n    )', 'CREATE TABLE IF NOT EXISTS findings (\n        id INTEGER PRIMARY KEY,\n        run_id INTEGER NOT NULL REFERENCES runs(id),\n        fingerprint TEXT NOT NULL,\n        rule_id TEXT NOT NULL,\n        rule_version INTEGER NOT NULL,\n        device TEXT NOT NULL,\n        object_key TEXT NOT NULL,\n        severity TEXT NOT NULL,\n        "class" TEXT NOT NULL,\n        section TEXT NOT NULL,\n        line INTEGER NOT NULL,\n        evidence TEXT NOT NULL\n    )', 'CREATE INDEX IF NOT EXISTS findings_run_id ON findings(run_id)', 'CREATE INDEX IF NOT EXISTS findings_fingerprint ON findings(fingerprint)', 'CREATE TABLE IF NOT EXISTS baseline (\n        id INTEGER PRIMARY KEY,\n        tenant TEXT NOT NULL,\n        device TEXT NOT NULL,\n        fingerprint TEXT NOT NULL,\n        rule_id TEXT NOT NULL,\n        object_key TEXT NOT NULL,\n        accepted_at TEXT NOT NULL,\n        accepted_by TEXT NOT NULL,\n        note TEXT NOT NULL,\n        run_id INTEGER NOT NULL REFERENCES runs(id)\n    )', 'CREATE UNIQUE INDEX IF NOT EXISTS baseline_tenant_device_fingerprint ON baseline(tenant, device, fingerprint)', 'CREATE INDEX IF NOT EXISTS baseline_tenant_device ON baseline(tenant, device)', 'CREATE TABLE IF NOT EXISTS channel_events (\n        id INTEGER PRIMARY KEY,\n        tenant TEXT NOT NULL,\n        device TEXT NOT NULL,\n        run_id INTEGER REFERENCES runs(id),\n        channel TEXT NOT NULL,\n        request TEXT NOT NULL,\n        response_sha256 TEXT NOT NULL,\n        response_bytes INTEGER NOT NULL,\n        started_at TEXT NOT NULL,\n        finished_at TEXT NOT NULL,\n        outcome TEXT NOT NULL\n    )', 'CREATE INDEX IF NOT EXISTS channel_events_tenant_device ON channel_events(tenant, device)', 'CREATE INDEX IF NOT EXISTS channel_events_run_id ON channel_events(run_id)', 'CREATE TABLE IF NOT EXISTS rule_status (\n        run_id INTEGER NOT NULL REFERENCES runs(id),\n        rule_id TEXT NOT NULL,\n        status TEXT NOT NULL,\n        reason TEXT NOT NULL,\n        required INTEGER NOT NULL,\n        PRIMARY KEY (run_id, rule_id)\n    )')
 
 
-def test_nonempty_v106_v107_store_is_compatible(tmp_path):
+def test_nonempty_legacy_store_is_readable_and_extensible(tmp_path):
     from netops_auditor.mcp_server import ReadOnlyStore
 
     path = tmp_path / "legacy.db"
@@ -1229,12 +1231,26 @@ def test_nonempty_v106_v107_store_is_compatible(tmp_path):
         con.execute(INSERT_FINDING, (1, fingerprint_of("L1-001", 1, TENANT, DEVICE, "firewall policy/1"),
                     "L1-001", 1, DEVICE, "firewall policy/1", "high", "fakt", "firewall policy", 12, "[]"))
     with sqlite3.connect(path) as con:
-        before = tuple(con.iterdump())
-    with Store(path) as store:
-        assert store.last_run(TENANT, DEVICE)["id"] == 1
-        assert len(store.findings_for_run(TENANT, 1)) == 1
+        before = con.execute("SELECT * FROM runs").fetchone()
     with ReadOnlyStore(path) as store:
-        assert store.last_run(TENANT, DEVICE)["id"] == 1
-        assert len(store.findings_for_run(TENANT, 1)) == 1
+        legacy = store.last_run(TENANT, DEVICE)
+        assert tuple(legacy.values()) == (*before, "standard")
+        assert store.run_for_device(TENANT, DEVICE, 1) == legacy
+        assert store.runs_for_device(TENANT, DEVICE) == (legacy,)
+        findings = store.findings_for_run(TENANT, 1)
+        assert len(findings) == 1
     with sqlite3.connect(path) as con:
-        assert tuple(con.iterdump()) == before
+        assert con.execute("SELECT * FROM runs").fetchone() == before
+    with Store(path) as store:
+        assert store.last_run(TENANT, DEVICE) == legacy
+        assert store.findings_for_run(TENANT, 1) == findings
+        new_id = store.record_run(TENANT, DEVICE, SNAPSHOT, SOURCE, RULES_VERSION, (),
+                                  disclosure_at_capture="strict")
+    with ReadOnlyStore(path) as store:
+        assert store.run_for_device(TENANT, DEVICE, 1) == legacy
+        assert store.last_run(TENANT, DEVICE)["disclosure_at_capture"] == "strict"
+    with sqlite3.connect(path) as con:
+        assert con.execute("SELECT disclosure_at_capture FROM runs ORDER BY id").fetchall() == [
+            ("standard",), ("strict",),
+        ]
+    assert new_id == 2

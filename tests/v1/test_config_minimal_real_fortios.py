@@ -45,7 +45,7 @@ class MinimalRealFortiOS(TestCase):
                 output = ''.join(parts)
                 self.assertEqual(len(output.encode()), first['total_bytes'])
                 self.assertEqual(hashlib.sha256(output.encode()).hexdigest(), first['content_sha256'])
-                # W6: the default read (minimal is an alias of full) publishes every value that is no secret.
+                # The default read (minimal is an alias of full) publishes every value that is no secret.
                 self.assertEqual(first['redaction'], 'full')
                 self.assertIn('config system replacemsg admin pre_admin-disclaimer-text', output)
                 self.assertRegex(output, r'set append_padding fixture-value-[0-9]+\n')
@@ -119,7 +119,7 @@ class MinimalConfigurationClientError(IsolatedAsyncioTestCase):
             request=lambda payload: payload, response=lambda payload: payload)
         with mock.patch.object(engine, 'read_from_device', side_effect=wire('CANARY-private-error\n')), mock.patch.object(engine, 'record'):
             result = await bridge.call(mcp, 'config_read', {})
-        # W6: the default read is the full profile; its refusal names the failing line and is not one of the fixed
+        # The default read is the full profile; its refusal names the failing line and is not one of the fixed
         # categories of the worker, so it is a generic tool error. Nothing of the device text is shown.
         self.assertTrue(result['isError'])
         self.assertNotIn('CANARY', json.dumps(result))
@@ -148,7 +148,7 @@ class MinimalConfigurationClientError(IsolatedAsyncioTestCase):
                     result = await bridge.call(mcp, 'config_read', {})
                 self.assertTrue(result['isError'])
                 error = json.loads(result['content'][0]['text'])
-                # W6: minimal is an alias of full, whose refusal category is device-refused.
+                # Minimal is an alias of full, whose refusal category is device-refused.
                 expected = 'device-refused' if category == 'read-refused' else category
                 self.assertEqual(error['code'], -32602)
                 self.assertEqual(error['data']['category'], expected)

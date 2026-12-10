@@ -8,6 +8,7 @@ import pytest
 from netops_core import security_modes as modes
 
 UID = os.geteuid()
+DEFAULT_DISCLOSURE = {"disclosure": "strict", "disclosure_source": "default"}
 
 
 def write(directory, document, mode=0o600):
@@ -58,8 +59,37 @@ def test_resolve_matrix(tmp_path, document, target, header, expected):
     config = modes.load(tmp_path, UID)
     assert config.error is None
     result = modes.resolve(config, target, header)
-    assert result == {"admin_gate": expected[0], "admin_gate_source": expected[1]}
+    assert result == {"admin_gate": expected[0], "admin_gate_source": expected[1],
+                      "disclosure": "strict", "disclosure_source": "default"}
     assert modes.Store(tmp_path, UID).resolve(target, header) == result
+
+
+@pytest.mark.parametrize(("global_value", "device_value", "header_value", "expected"), [
+    (None, None, None, ("strict", "default")),
+    ("standard", None, None, ("standard", "config")),
+    ("strict", "standard", None, ("standard", "device")),
+    ("standard", "strict", None, ("strict", "device")),
+    (None, "standard", None, ("standard", "device")),
+    ("standard", None, "strict", ("strict", "header")),
+    ("strict", "standard", "strict", ("strict", "header")),
+    ("standard", "strict", "strict", ("strict", "device")),
+    (None, None, "strict", ("strict", "default")),
+])
+def test_disclosure_resolution(tmp_path, global_value, device_value, header_value, expected):
+    document = doc(admin_gate="warn")
+    if global_value is not None:
+        document["disclosure"] = global_value
+    if device_value is not None:
+        document["devices"] = {"fw": {"disclosure": device_value, "reason": "lab firewall"}}
+    path = write(tmp_path, document)
+    original = path.read_bytes()
+    headers = [(b"x-netops-disclosure", header_value.encode())] if header_value is not None else []
+    store = modes.Store(tmp_path, UID)
+    result = store.resolve("fw", modes.requested(headers))
+    assert result == {"admin_gate": "warn", "admin_gate_source": "config",
+                      "disclosure": expected[0], "disclosure_source": expected[1]}
+    assert path.read_bytes() == original
+    assert store.current().document == document
 
 
 @pytest.mark.parametrize(("raw", "problem"), [
@@ -69,7 +99,12 @@ def test_resolve_matrix(tmp_path, document, target, header, expected):
     (json.dumps({"admin_gate": "warn"}).encode(), "schema"),
     (json.dumps(doc(admin_gate="off")).encode(), "enforce, warn"),
     (json.dumps(doc(admin_gate="strict")).encode(), "enforce, warn"),
-    (json.dumps(doc(disclosure="standard")).encode(), "unknown keys: disclosure"),
+    (json.dumps(doc(admin_gate="warn", disclosure="standard", extra=True)).encode(), "unknown keys: extra"),
+    (json.dumps(doc(admin_gate="warn", disclosure="off")).encode(), "disclosure must be one of strict, standard"),
+    (json.dumps(doc(disclosure="standard", devices={"fw": {"disclosure": None, "reason": "x"}})).encode(),
+     "devices entry.disclosure must be one of strict, standard"),
+    (json.dumps(doc(disclosure="standard", devices={"fw": {"disclosure": "standard", "extra": True,
+                                                           "reason": "x"}})).encode(), "has unknown keys: extra"),
     (json.dumps(doc(devices={"fw": {"admin_gate": "warn"}})).encode(), "needs a reason"),
     (json.dumps(doc(devices={"fw": {"reason": "x"}})).encode(), "must set admin_gate"),
     (json.dumps(doc(devices={"fw": {"admin_gate": "warn", "reason": " "}})).encode(), "reason"),
@@ -83,14 +118,14 @@ def test_resolve_matrix(tmp_path, document, target, header, expected):
     (json.dumps(doc(admin_gate_accept=[{"platform": "FortiOS", "firmware": "7.6.9", "reason": "x",
                                          "accepted": "2026-12-08", "all_devices": True}])).encode(), "platform"),
 ])
-def test_invalid_file_means_enforce_with_config_error(tmp_path, raw, problem):
+def test_invalid_file_means_strict_defaults_with_config_error(tmp_path, raw, problem):
     write(tmp_path, raw)
     config = modes.load(tmp_path, UID)
     assert config.document is None and config.present
     assert problem in config.error
     result = modes.resolve(config, "fw")
-    assert (result["admin_gate"], result["admin_gate_source"]) == ("enforce", "default")
-    assert problem in result["config_error"]
+    assert result == {"admin_gate": "enforce", "admin_gate_source": "default",
+                      "disclosure": "strict", "disclosure_source": "default", "config_error": config.error}
     assert modes.accepted(config, "fortios", "7.6.9 build3800", "fw") is None
 
 
@@ -128,6 +163,15 @@ def test_header_accepts_only_enforce():
         assert "operator-only" in str(caught.value) and "netops mode set" in str(caught.value)
 
 
+def test_disclosure_header_accepts_only_strict():
+    assert modes.requested([(b"X-NetOps-Disclosure", b" strict "), (b"x-netops-admin-gate", b"enforce")]) == {
+        "admin_gate": "enforce", "disclosure": "strict"}
+    for values in ([b"standard"], [b"strict", b"standard"], [b"STRICT"], [b""]):
+        with pytest.raises(modes.RequestError, match="accepts only strict") as caught:
+            modes.requested([(b"x-netops-disclosure", value) for value in values])
+        assert caught.value.field == "X-NetOps-Disclosure" and "netops mode set" in str(caught.value)
+
+
 def test_accepted_matches_the_exact_build_and_scope(tmp_path):
     entries = [{"platform": "fortios", "firmware": "7.6.9 build3800", "devices": ["fw-a", "fw-b"],
                 "reason": "change 1", "accepted": "2026-12-08"},
@@ -150,13 +194,13 @@ def test_accepted_matches_the_exact_build_and_scope(tmp_path):
 
 def test_manual_edit_is_recorded_once_with_its_difference(tmp_path):
     store = modes.Store(tmp_path, UID)
-    assert store.resolve() == {"admin_gate": "enforce", "admin_gate_source": "default"}
+    assert store.resolve() == {**DEFAULT_DISCLOSURE, "admin_gate": "enforce", "admin_gate_source": "default"}
     assert audit(tmp_path) == []
     write(tmp_path, doc(admin_gate="warn", devices={"fw": {"admin_gate": "enforce", "reason": "keep"}}))
     first = modes.load(tmp_path, UID)
     # the next request sees the change without a restart
-    assert store.resolve() == {"admin_gate": "warn", "admin_gate_source": "config"}
-    assert store.resolve("fw") == {"admin_gate": "enforce", "admin_gate_source": "device"}
+    assert store.resolve() == {**DEFAULT_DISCLOSURE, "admin_gate": "warn", "admin_gate_source": "config"}
+    assert store.resolve("fw") == {**DEFAULT_DISCLOSURE, "admin_gate": "enforce", "admin_gate_source": "device"}
     records = audit(tmp_path)
     assert len(records) == 1
     record = records[0]
@@ -179,7 +223,7 @@ def test_manual_edit_is_recorded_once_with_its_difference(tmp_path):
     assert invalid["source"] == "file" and invalid["config_after"] is None and "config_error" in invalid
     assert invalid["config_sha256_before"] == first.sha256
     os.unlink(tmp_path / modes.CONFIG_NAME)
-    assert store.resolve() == {"admin_gate": "enforce", "admin_gate_source": "default"}
+    assert store.resolve() == {**DEFAULT_DISCLOSURE, "admin_gate": "enforce", "admin_gate_source": "default"}
     removed = audit(tmp_path)[-1]
     assert removed["config_sha256_after"] is None and removed["config_after"] is None
 
@@ -197,12 +241,12 @@ def test_edit_while_stopped_is_recorded_by_the_next_reader(tmp_path):
 def test_return_to_earlier_content_without_request_between_is_recorded(tmp_path):
     store = modes.Store(tmp_path, UID)
     original = write(tmp_path, doc(admin_gate="warn")).read_bytes()
-    assert store.resolve() == {"admin_gate": "warn", "admin_gate_source": "config"}
+    assert store.resolve() == {**DEFAULT_DISCLOSURE, "admin_gate": "warn", "admin_gate_source": "config"}
     modes.change(tmp_path, UID, lambda d: {**d, "admin_gate": "enforce"}, command="set", reason="tighten",
                  actor="uid=0")
     # no request between the CLI change and the manual return to the original bytes
     write(tmp_path, original)
-    assert store.resolve() == {"admin_gate": "warn", "admin_gate_source": "config"}
+    assert store.resolve() == {**DEFAULT_DISCLOSURE, "admin_gate": "warn", "admin_gate_source": "config"}
     records = audit(tmp_path)
     assert [record["source"] for record in records] == ["file", "cli", "file"]
     assert records[2]["changes"] == [{"scope": "global", "axis": "admin_gate", "from": "enforce", "to": "warn"}]
@@ -216,12 +260,14 @@ def test_return_to_earlier_content_without_request_between_is_recorded(tmp_path)
 def test_relaxation_does_not_apply_without_its_record(tmp_path):
     store = modes.Store(tmp_path, UID)
     (tmp_path / modes.AUDIT_NAME).mkdir()  # the audit cannot be written
-    write(tmp_path, doc(admin_gate="warn"))
+    write(tmp_path, doc(admin_gate="warn", disclosure="standard"))
     result = store.resolve()
     assert result["admin_gate"] == "enforce" and result["admin_gate_source"] == "default"
+    assert (result["disclosure"], result["disclosure_source"]) == ("strict", "default")
     assert modes.AUDIT_NAME in result["config_error"]
     (tmp_path / modes.AUDIT_NAME).rmdir()
-    assert store.resolve() == {"admin_gate": "warn", "admin_gate_source": "config"}
+    assert store.resolve() == {"admin_gate": "warn", "admin_gate_source": "config",
+                               "disclosure": "standard", "disclosure_source": "config"}
     assert len(audit(tmp_path)) == 1
 
 
@@ -236,7 +282,7 @@ def test_cli_change_is_recorded_as_cli_only(tmp_path):
         "changes": [{"scope": "global", "axis": "admin_gate", "from": None, "to": "warn"}],
         "config_sha256_before": None, "config_sha256_after": modes.load(tmp_path, UID).sha256,
         "config_after": {"schema": modes.SCHEMA, "admin_gate": "warn"}}
-    assert store.resolve() == {"admin_gate": "warn", "admin_gate_source": "config"}
+    assert store.resolve() == {**DEFAULT_DISCLOSURE, "admin_gate": "warn", "admin_gate_source": "config"}
     assert audit(tmp_path) == [record]
     assert modes.change(tmp_path, UID, lambda d: {**d, "admin_gate": "warn"}, command="set", reason="again",
                         actor="uid=0") is None

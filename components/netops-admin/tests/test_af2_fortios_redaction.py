@@ -93,7 +93,7 @@ def test_another_key_gives_other_tags_and_no_key_gives_no_digest():
 
 
 def test_measured_volatile_values_and_the_own_safeguard_stay_out_of_the_secret_digest():
-    # FG-60F 7.6.8 build3744: the VAP sae-password differs between two show of one configuration; AF2-r4 (L4): only a
+    # FG-60F 7.6.8 build3744: the VAP sae-password differs between two show of one configuration; only a
     # read of that firmware (its header) leaves it out
     base = fortios_redact.public_text(HEADER + canary_text(), KEY)
     volatile = fortios_redact.public_text(HEADER + canary_text().replace("CANARY-SECRET-12", "CANARY-SECRET-77"), KEY)
@@ -588,7 +588,7 @@ def test_the_cli_compares_a_file_offline_and_refuses_a_1_0_13_plan(tmp_path, cap
     assert json.loads(output)["reason_codes"] == ["redaction_version_changed"] and leaks(output) == []
 
 
-# --- schema plans (N2, N3, N15) --------------------------------------------------------------------------------------
+# --- schema plans --------------------------------------------------------------------------------------
 
 def test_a_schema_plan_is_built_over_the_public_text_and_a_1_0_13_schema_plan_is_refused_offline():
     from netops_admin import schema_plan

@@ -1,4 +1,4 @@
-"""ADC-STATISTICS transport tests with anonymized ADC fortiadc-kvm 7.6.7 build0676 captures."""
+"""FortiADC statistics transport tests with anonymized ADC fortiadc-kvm 7.6.7 build0676 captures."""
 from dataclasses import replace
 from pathlib import Path
 

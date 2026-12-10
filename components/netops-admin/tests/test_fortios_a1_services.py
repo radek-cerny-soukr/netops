@@ -273,7 +273,7 @@ def test_the_last_range_of_a_disabled_server_is_deleted_and_restored(a1, runtime
 
 
 def test_the_first_range_of_an_enabled_server_and_its_undo(a1, runtime_for, tmp_path):
-    """N21: an enabled server without an address range takes its first range with endpoint_impact; the undo of that
+    """An enabled server without an address range takes its first range with endpoint_impact; the undo of that
     create deletes the range it created and returns the server without ranges it was before (outside an undo, the
     last range of an enabled server is still never deleted)."""
     device = lab()
@@ -315,7 +315,7 @@ LEASES = (LAB / "lease-list-two-servers.txt").read_text()
 
 
 def test_the_range_preview_counts_the_current_leases_of_the_range(a1, runtime_for, tmp_path):
-    """N21: the preview of a change of a DHCP address range reads `execute dhcp lease-list` (the check account, the
+    """The preview of a change of a DHCP address range reads `execute dhcp lease-list` (the check account, the
     real FG-60F capture) and counts the leases the server of the range gave inside it and those the changed range no
     longer holds; a lease of another server is not counted. The count is not bound into the plan: another lease list
     gives the same plan_sha256, and the apply neither reads the list nor depends on it."""
@@ -352,7 +352,7 @@ def test_the_range_preview_counts_the_current_leases_of_the_range(a1, runtime_fo
 
 
 def test_the_range_preview_without_a_readable_lease_list_says_the_count_is_unknown(a1, runtime_for, tmp_path):
-    """N21: an unreadable lease list (an error answer) leaves the count unknown and does not refuse the preview."""
+    """An unreadable lease list (an error answer) leaves the count unknown and does not refuse the preview."""
     device = lab()
     device.lease_list = "Unknown action 0\n"
     runtime = runtime_for(tmp_path, device)
@@ -370,7 +370,7 @@ def test_the_range_preview_without_a_readable_lease_list_says_the_count_is_unkno
 
 
 def test_the_range_lease_count_of_a_create_and_a_delete(a1):
-    """N21: the count over the real capture for a create (addresses of the new range the server has leased) and a
+    """The count over the real capture for a create (addresses of the new range the server has leased) and a
     delete (every lease of the range leaves it)."""
     from netops_admin import fortios_lease
     create = {"key": "7:2", "op": "create", "predicted": {"before": None, "after": {"start-ip": "192.0.2.100",
@@ -514,7 +514,7 @@ def test_dns_secondary_change_and_undo(a1, runtime_for, tmp_path):
 
 
 def test_dns_domain_set_and_undo(a1, runtime_for, tmp_path):
-    """N21: the search domain of system dns is a plain attribute on FortiOS 7.6.8 (measured: set domain, shown quoted,
+    """The search domain of system dns is a plain attribute on FortiOS 7.6.8 (measured: set domain, shown quoted,
     unset removes it; config domain is Unknown action). It changes no DNS server, so it needs no endpoint_impact; the
     undo unsets it."""
     runtime = runtime_for(tmp_path, lab())
@@ -580,7 +580,7 @@ def test_dns_primary_added_beside_a_secondary_alone_is_undone_to_the_default(a1,
 
 
 def test_the_undo_to_the_default_is_an_explicit_set_in_preview_audit_and_journal(a1, runtime_for, tmp_path):
-    """N20: the internal null of the undo of a value added over an omitted default is written as an explicit set of
+    """The internal null of the undo of a value added over an omitted default is written as an explicit set of
     the measured default; the preview, the audit and the journal say so instead of a removal."""
     device = captured(lab(), "dns-cleartext.txt")
     del device.tables[DNS].attrs["primary"]
@@ -599,7 +599,7 @@ def test_the_undo_to_the_default_is_an_explicit_set_in_preview_audit_and_journal
 
 
 def test_a_null_of_an_attribute_without_unset_is_refused_before_the_journal_and_counted(a1, runtime_for, tmp_path):
-    """N20: outside an undo a null is an unset; system dns has no unset of its servers, so the request is refused
+    """Outside an undo a null is an unset; system dns has no unset of its servers, so the request is refused
     by name with the explicit default to set, before any operation record, and the refusal is counted."""
     runtime = runtime_for(tmp_path, lab())
     records, refusals = len(runtime.store.records()), runtime.store.rejections_since(0)
@@ -645,7 +645,7 @@ def syslog_enabled():
 
 
 def test_syslog_enabled_from_its_defaults_and_undone_to_the_missing_section(a1, runtime_for, tmp_path):
-    """N21: measured on the lab FortiGate-60F 7.6.8: show log syslogd setting prints the empty section, the whole show
+    """Measured on the lab FortiGate-60F 7.6.8: show log syslogd setting prints the empty section, the whole show
     (the snapshot of Admin) omits it while every attribute is at its default. The snapshot reads the missing section as
     the empty one: syslog is enabled from its defaults, the prediction and the readback match, and the undo returns the
     defaults, after which the whole show omits the section again. The undo returns exactly the approved state before

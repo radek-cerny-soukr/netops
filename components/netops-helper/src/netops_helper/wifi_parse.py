@@ -978,7 +978,7 @@ def parse_ruckus_access_points(text: str, *, allow_empty: bool = False, keep_unp
                 elif key == "WLAN Services enabled":
                     radio["wlan_enabled"] = _r_bool(value)
             elif section == ("Network Setting",):
-                # wireless path (RP09): management values as the AP prints them; no management VLAN is printed here.
+                # wireless path: management values as the AP prints them; no management VLAN is printed here.
                 field = {"IP Address": "ip", "Gateway": "gateway", "Netmask": "netmask",
                          "Device IP Settings": "ip_mode", "Protocol mode": "protocol_mode"}.get(key)
                 if field:
@@ -1006,7 +1006,7 @@ def _ruckus_ap_inventory(text: str, *, keep_unparsed: bool = False) -> dict[str,
 
 
 def parse_ruckus_ethinfo(text: str, *, keep_unparsed: bool = False) -> dict[str, Any]:
-    """`show ethinfo` (wireless path, RP09): the Ethernet ports of the device the CLI runs on (the master AP).
+    """`show ethinfo`: the Ethernet ports of the device the CLI runs on (the master AP).
 
     One record per `Port N:` with interface, MAC, physical link and speed as printed. The output names no VLAN,
     tagging or LLDP neighbour, so none is stated.

@@ -142,7 +142,7 @@ def test_the_taxonomy_covers_the_classes_of_the_dialects():
     ("eos", "      key 1234abcd 7 0A1B2C3D4E fallback", "      key 1234abcd 7 " + R + " fallback"),
     ("eos", "      key 1234 0 cakvalue", "      key 1234 0 " + R),
     ("nxos", "      key 01 7 0A1B2C3D4E", "      key 01 7 " + R),
-    # A CKN in capital letters is an identifier too (review sanit-integ-r2: the rules are re.I).
+    # A CKN in capital letters is an identifier too.
     ("eos", "      key 1234ABCD 7 0A1B2C3D4E", "      key 1234ABCD 7 " + R),
     ("eos", "      key ABCDEF0123456789 0 CakValue1 fallback", "      key ABCDEF0123456789 0 " + R + " fallback"),
     ("eos", "      KEY 0A1B 7 CakValue2", "      KEY 0A1B 7 " + R),

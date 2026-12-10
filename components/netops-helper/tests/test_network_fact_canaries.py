@@ -32,7 +32,7 @@ def assert_kept(result, *facts):
     assert not missing, (missing, rendered)
 
 
-# ---- W1: the response chain (Helper, proxy, product) ------------------------------------------------------------
+# ---- the response chain (Helper, proxy, product) ------------------------------------------------------------
 
 def test_bgp_community_of_a_fortios_route():
     # a BGP community is not an SNMP community
@@ -76,7 +76,7 @@ def test_vrf_heading_of_a_fabric_engine_configuration():
     assert response(text) == text
 
 
-# ---- W5: Fabric Engine reads and configuration projection --------------------------------------------------------
+# ---- Fabric Engine reads and configuration projection --------------------------------------------------------
 
 def _fabric(query, output):
     from netops_helper import fabric_engine_reads
@@ -110,7 +110,7 @@ def test_vrf_and_isid_of_fabric_engine_configuration():
     assert_kept(projected, "blue-vrf", "1000020")
 
 
-# ---- W6: FortiOS configuration read (the default profile; minimal is an alias of full) ---------------------------
+# ---- FortiOS configuration read (the default profile; minimal is an alias of full) ---------------------------
 
 def _fortios_capture(block: str) -> str:
     base = (REPOSITORY / "tests/v1/fixtures/fortios_clean.conf").read_text()
@@ -135,7 +135,7 @@ def test_hostname_and_address_of_the_fortios_configuration():
     assert_kept(_fortios_capture(""), "fw-example", "wan1", "192.0.2.1")
 
 
-# ---- W7: Ruckus Unleashed --------------------------------------------------------------------------------------
+# ---- Ruckus Unleashed --------------------------------------------------------------------------------------
 
 def test_vlan_pool_section_of_ruckus_config():
     output = ("show config\nWLAN Service:\n  SSID= users\nVLAN Pooling:\n  Name= pool-users\n"
@@ -149,7 +149,7 @@ def test_key_index_of_a_ruckus_wlan():
     assert sanitize.redact_ruckus_secrets(output) == output
 
 
-# ---- W8: Fortinet operational reads ------------------------------------------------------------------------------
+# ---- Fortinet operational reads ------------------------------------------------------------------------------
 
 def test_ipv6_peer_of_a_fortios_ipsec_gateway():
     text = "  remote-gw: 2001:0db8:0000:0000:0000:0000:0000:0001\n"
@@ -172,7 +172,7 @@ def test_imsi_and_mac_of_a_fortiextender_modem():
                 "001010123456789", "8901260000000000001", "+12025550122", "00:00:5e:00:53:01")
 
 
-# ---- W9: ExtremeXOS logs -----------------------------------------------------------------------------------------
+# ---- ExtremeXOS logs -----------------------------------------------------------------------------------------
 
 def _exos_log(body: str) -> str:
     return sanitize.redact_exos_log_commands("12/05/2026 10:00:00.00 " + body + "\n")
@@ -212,7 +212,7 @@ def test_user_name_of_an_exos_authfail(tmp_path, monkeypatch):
     assert_kept(unknown, "Login failed due to invalid username/password for user user#", "through ssh (192.0.2.9)")
 
 
-# ---- W10: Cisco and Arista logs ----------------------------------------------------------------------------------
+# ---- Cisco and Arista logs ----------------------------------------------------------------------------------
 
 def test_logged_key_generation_of_ios():
     line = "*Dec  5 10:00:00: %PARSER-5-CFGLOG_LOGGEDCMD: User:admin  logged command:crypto key generate rsa modulus 2048\n"
@@ -227,7 +227,7 @@ def test_logged_snmpv3_user_of_ios():
     assert "Kcauthkey" not in result and "Kcprivkey" not in result
 
 
-# ---- W11: management and state projections -----------------------------------------------------------------------
+# ---- management and state projections -----------------------------------------------------------------------
 
 def test_snmp_receiver_of_exos():
     from netops_helper.exos_services import redact_credentials
@@ -249,7 +249,7 @@ def test_dhcp_options_of_eos():
     assert_kept(sanitize.eos_management_status("dhcp_server", output), "192.0.2.1", "192.0.2.53")
 
 
-# ---- W2 (returned), W3, W4: configuration captures of the CLI platforms ------------------------------------------
+# ---- configuration captures of the CLI platforms ------------------------------------------
 
 def _capture(platform: str, text: str) -> str:
     from test_secret_class_canaries import config_capture

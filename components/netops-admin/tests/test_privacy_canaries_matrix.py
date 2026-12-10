@@ -320,7 +320,7 @@ def test_exos_radius_server_stays_in_the_kept_text():
     assert "192.0.2.50" in public and "Kaexosradius01Zw" not in public
 
 
-# ---- W5: Fabric Engine save diff and backup preview -----------------------------------------------------------
+# ---- Fabric Engine save diff and backup preview -----------------------------------------------------------
 
 def test_fabric_engine_network_facts_stay_in_the_save_diff_and_the_backup_preview():
     public = _voss("ip vrf blue-vrf vrfid 2\nip route 198.51.100.0 255.255.255.0 192.0.2.1 weight 10\n"

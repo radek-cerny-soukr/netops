@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 
 from .engine import EVALUATED, NOT_EVALUATED, check, section_missing
-from .l1_linux import CONTENT, FAMILY_DEBIAN
+from .l1_linux import CONTENT, FAMILY_DEBIAN, sshd_settings
 
 STATE_REASONS = {"denied": "access-denied", "command-missing": "command-unavailable",
                  "file-missing": "file-missing", "other": "unproven"}
@@ -95,14 +95,6 @@ def _intent(name):
 
 # --- SSH daemon -----------------------------------------------------------------------------------
 
-def _sshd(tree):
-    values = {}
-    for line in tree.source("sshd").lines:
-        key, _, value = line.strip().partition(" ")
-        values.setdefault(key.lower(), []).append(value.strip())
-    return values
-
-
 def _last(values, key):
     found = values.get(key)
     return found[-1].lower() if found else None
@@ -117,7 +109,7 @@ def ssh_root_login(tree, context):
     gap = _gap(tree, "sshd")
     if gap:
         return Result(gap)
-    value = _last(_sshd(tree), "permitrootlogin")
+    value = _last(sshd_settings(tree.source("sshd")), "permitrootlogin")
     if value == "yes":
         return Result(hits=(_hit(tree, "sshd", "permitrootlogin", state="yes"),))
     if value in ("prohibit-password", "without-password", "forced-commands-only"):
@@ -142,7 +134,7 @@ def ssh_password_auth(tree, context):
     gap = _gap(tree, "sshd")
     if gap:
         return Result(gap)
-    values = _sshd(tree)
+    values = sshd_settings(tree.source("sshd"))
     password = _last(values, "passwordauthentication")
     interactive = _last(values, "kbdinteractiveauthentication") or _last(values, "challengeresponseauthentication")
     pam = _last(values, "usepam")
@@ -168,7 +160,7 @@ def ssh_weak_crypto(tree, context):
     gap = _gap(tree, "sshd")
     if gap:
         return Result(gap)
-    values = _sshd(tree)
+    values = sshd_settings(tree.source("sshd"))
     hits = []
     for key, weak in WEAK.items():
         listed = _last(values, key)
@@ -186,7 +178,7 @@ def ssh_client_alive(tree, context):
     gap = _gap(tree, "sshd")
     if gap:
         return Result(gap)
-    values = _sshd(tree)
+    values = sshd_settings(tree.source("sshd"))
     interval = _number(_last(values, "clientaliveinterval"))
     count = _number(_last(values, "clientalivecountmax"))
     if interval is None or count is None:
@@ -203,7 +195,7 @@ def ssh_max_auth_tries(tree, context):
     gap = _gap(tree, "sshd")
     if gap:
         return Result(gap)
-    tries = _number(_last(_sshd(tree), "maxauthtries"))
+    tries = _number(_last(sshd_settings(tree.source("sshd")), "maxauthtries"))
     if tries is None:
         return Result("unproven: sshd maxauthtries")
     if tries > MAX_AUTH_TRIES:
@@ -592,7 +584,7 @@ def ssh_listen_scope(tree, context):
     gap = _gap(tree, "sshd")
     if gap:
         return Result(gap)
-    values = _sshd(tree)
+    values = sshd_settings(tree.source("sshd"))
     families = _listen(values)
     ports = [_number(port) for port in values.get("port", ())]
     if not values.get("listenaddress") or not ports or None in ports:

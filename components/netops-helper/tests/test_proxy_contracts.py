@@ -2126,7 +2126,7 @@ def test_proxy_keeps_labels_of_partial_zoneflex_wlan_security_read():
 
 
 def test_proxy_keeps_legacy_zoneflex_snmp_readable():
-    # W1-r2 (cc848663) limits generic community masking to explicit SNMP syntax.
+    # The generic rule limits community masking to explicit SNMP syntax.
     # The proxy preserves the existing v1 mask on the ZoneFlex fields.
     text = _ZONEFLEX_V2_SNMP.replace("<REDACTED>", "[REDACTED]")
     result = {"ok": True, "platform": "ruckus_zoneflex", "query": "snmp", "redaction_version": 1,

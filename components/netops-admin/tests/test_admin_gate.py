@@ -26,8 +26,9 @@ from fake_fortios import FakeFortiOS  # noqa: E402
 from test_eos import make_runtime as eos_runtime, request as eos_request  # noqa: E402
 from test_execute import make_runtime, request  # noqa: E402
 
-from netops_admin import changeset, cli, enrollment, execute, gate, mcp_server, readiness  # noqa: E402
+from netops_admin import changeset, cli, engine, enrollment, execute, gate, mcp_server, readiness  # noqa: E402
 from netops_admin.errors import Rejected  # noqa: E402
+from netops_admin.request import parse_request  # noqa: E402
 from netops_core import security_modes  # noqa: E402
 
 PORT = "Ethernet12"
@@ -35,9 +36,11 @@ UNTESTED = ("8.0.0", "0168")
 # sha256 over the {file name: sha256} map of the Admin profiles that enrollment.binding hashes, computed from
 # `git archive 953dee64` (the released 1.0.18): the profiles, an input of the enrollment binding, are unchanged.
 GOLDEN_PROFILES_1018 = "0adb871cd9308cd03cf95a9c691310f9c83dc641c1aa010e659e5590883497af"
+# enrollment.binding from the 1.0.19 tree (4de65eb8), using the FortiOS runtime below.
+GOLDEN_ENROLLMENT_1019 = "150c47ae99d8408c0509b68525419d7adf048c27e674a85268c06ecf11de3139"
 
 
-def modes(admin_gate=None, devices=None, accept=None, header=None):
+def modes(admin_gate=None, devices=None, accept=None, header=None, disclosure=None):
     document = {"schema": security_modes.SCHEMA}
     if admin_gate is not None:
         document["admin_gate"] = admin_gate
@@ -45,6 +48,8 @@ def modes(admin_gate=None, devices=None, accept=None, header=None):
         document["devices"] = devices
     if accept:
         document[security_modes.ACCEPT_KEY] = accept
+    if disclosure is not None:
+        document["disclosure"] = disclosure
     return gate.parse({"document": document, "error": None, "header": header or {}})
 
 
@@ -190,13 +195,18 @@ def test_gate_decisions():
 
 
 def test_mode_resolution_device_header_parameter_and_unusable_input():
-    value = modes("warn", devices={"core": {"admin_gate": "enforce", "reason": "production"}})
-    assert gate.modes("lab", value) == {"admin_gate": "warn", "admin_gate_source": "config"}
-    assert gate.modes("core", value) == {"admin_gate": "enforce", "admin_gate_source": "device"}
+    value = modes("warn", devices={"core": {"admin_gate": "enforce", "disclosure": "strict", "reason": "production"}},
+                  disclosure="standard")
+    default_disclosure = {"disclosure": "strict", "disclosure_source": "default"}
+    assert gate.modes("lab", value) == {"admin_gate": "warn", "admin_gate_source": "config",
+                                       "disclosure": "standard", "disclosure_source": "config"}
+    assert gate.modes("core", value) == {"admin_gate": "enforce", "admin_gate_source": "device",
+                                        "disclosure": "strict", "disclosure_source": "device"}
     header = modes("warn", header={"admin_gate": "enforce"})
-    assert gate.modes("lab", header) == {"admin_gate": "enforce", "admin_gate_source": "header"}
-    with gate.use(WARN), gate.requested("enforce"):
-        assert gate.modes("lab") == {"admin_gate": "enforce", "admin_gate_source": "request"}
+    assert gate.modes("lab", header) == {"admin_gate": "enforce", "admin_gate_source": "header", **default_disclosure}
+    with gate.use(value), gate.requested("enforce"):
+        assert gate.modes("lab") == {"admin_gate": "enforce", "admin_gate_source": "request",
+                                     "disclosure": "standard", "disclosure_source": "config"}
     with pytest.raises(gate.InvalidParameter, match="netops mode set"):
         gate.check_parameter("warn")
     # a missing or malformed input never relaxes: the default (enforce) with config_error
@@ -204,6 +214,7 @@ def test_mode_resolution_device_header_parameter_and_unusable_input():
                    "text", {"document": {"schema": security_modes.SCHEMA, "admin_gate": "off"}}):
         effective = gate.modes("lab", gate.parse(broken))
         assert effective["admin_gate"] == "enforce" and effective["config_error"], broken
+        assert effective["disclosure"] == "strict"
 
 
 # --- EOS poe: untested with an empty tested_versions ------------------------------------------------------------
@@ -231,7 +242,7 @@ def test_eos_poe_field_is_refused_in_enforce_and_passes_in_warn(tmp_path):
         record = execute.apply(runtime, "lab-ceos", change, expected_plan_sha256=ready["plan_sha256"])
     assert record["result"] == "confirmed", record
     assert runtime.store.operation(record["change_id"])["plan"]["security_modes"] == {
-        "admin_gate": "warn", "gate_basis": "not-applied"}
+        "admin_gate": "warn", "gate_basis": "not-applied", "disclosure": "strict"}
 
 
 def test_apply_in_enforce_refuses_before_the_first_write_and_a_mode_change_is_plan_changed(tmp_path):
@@ -255,7 +266,7 @@ def test_apply_in_enforce_refuses_before_the_first_write_and_a_mode_change_is_pl
         assert preview["result"] == "ready" and preview["plan_sha256"] != approved
         record = execute.apply(runtime, "lab-ceos", change, expected_plan_sha256=preview["plan_sha256"])
     assert record["result"] == "confirmed"
-    assert record["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "operator-accepted"}
+    assert record["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "operator-accepted", "disclosure": "strict"}
 
 
 # --- FortiOS addrgrp: tested build against an untested build ----------------------------------------------------
@@ -270,7 +281,7 @@ def test_fortios_addrgrp_on_the_tested_build_passes_and_an_untested_build_is_ref
         assert ready["firmware_support"]["device_version"] == "7.6.8 build3744"
         record = execute.apply(runtime, "lab", addrgrp("gate-addrgrp-1"), expected_plan_sha256=ready["plan_sha256"])
     assert record["result"] == "confirmed"
-    assert record["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "tested"}
+    assert record["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "tested", "disclosure": "strict"}
 
     class UntestedGroup(FortiOS767):
         firmware = UNTESTED
@@ -457,6 +468,60 @@ def test_mcp_worker_input_and_the_parameter_only_make_it_stricter(served):
     assert confirmed["result"] == "confirmed" and "gate-mcp" in device.addresses
 
 
+@pytest.mark.parametrize("use_header", [False, True])
+def test_target_disclosure_changes_the_mcp_approval(served, use_header):
+    device, runtime = served
+    worker = {"document": {"schema": security_modes.SCHEMA, "admin_gate": "warn", "disclosure": "strict",
+                           "devices": {"lab": {"disclosure": "standard", "reason": "operator review"}}}}
+    preview = call("admin_preview", mcp_change(), worker)
+    assert preview["result"] == "ready" and preview["strict_layer"] is None
+    arguments = mcp_change(expected_plan_sha256=preview["plan_sha256"])
+    changed_modes = (dict(worker, header={"disclosure": "strict"}) if use_header else
+                     {"document": {"schema": security_modes.SCHEMA, "admin_gate": "warn", "disclosure": "strict"}})
+    changed = call("admin_apply", arguments, changed_modes)
+    assert changed["result"] == "rejected" and changed["reason_codes"] == ["plan_changed"]
+    assert changed["strict_layer"] is None and "gate-mcp" not in device.addresses
+
+    # Approval binds the effective value even if its source changes from the device to the global setting.
+    unchanged = {"document": {"schema": security_modes.SCHEMA, "admin_gate": "warn", "disclosure": "standard"}}
+    confirmed = call("admin_apply", arguments, unchanged)
+    assert confirmed["result"] == "confirmed" and confirmed["strict_layer"] is None
+    assert "gate-mcp" in device.addresses
+    status = call("admin_status", {"change_id": confirmed["change_id"]}, unchanged)
+    assert status["strict_layer"] is None
+    plan = runtime.store.operation(confirmed["change_id"])["plan"]
+    assert plan["plan_sha256"] == preview["plan_sha256"] and plan["security_modes"]["disclosure"] == "standard"
+
+
+def test_1019_plan_and_journal_are_readable_but_its_preview_needs_renewal(served):
+    device, runtime = served
+    worker = {"document": {"schema": security_modes.SCHEMA, "admin_gate": "warn"}}
+    change = parse_request(json.dumps(mcp_change()).encode())
+    plans = []
+    with gate.use(gate.parse(worker)):
+        execute._preview(runtime, "lab", change, plan_out=plans)
+    legacy, = plans
+    del legacy["security_modes"]["disclosure"]
+    legacy["plan_sha256"] = engine.plan_digest(legacy)
+    # Preview digest for this request and fake device from the 1.0.19 tree (4de65eb8).
+    assert legacy["plan_sha256"] == "ad14484f909a7fa6cd7b44e8f815fbbf2297adb6b195d71266a921f0a4c45138"
+    assert engine._read_plan(legacy) is legacy
+    refused = call("admin_apply", mcp_change(expected_plan_sha256=legacy["plan_sha256"]), worker)
+    assert refused["reason_codes"] == ["plan_changed"] and "gate-mcp" not in device.addresses
+
+    preview = call("admin_preview", mcp_change(), worker)
+    applied = call("admin_apply", mcp_change(expected_plan_sha256=preview["plan_sha256"]), worker)
+    assert applied["result"] == "confirmed"
+    record = runtime.store.operation(applied["change_id"])
+    del record["plan"]["security_modes"]["disclosure"]
+    record["plan"]["plan_sha256"] = legacy["plan_sha256"]
+    runtime.store.save(record)
+    status = call("admin_status", {"change_id": applied["change_id"]}, worker)
+    assert status["result"] == "confirmed" and status["strict_layer"] is None
+    stored = runtime.store.operation(applied["change_id"])
+    assert engine._read_plan(stored["plan"])["plan_sha256"] == legacy["plan_sha256"]
+
+
 @pytest.mark.parametrize("value", ["warn", "standard", "", 1])
 def test_mcp_parameter_that_relaxes_is_invalid_params(served, value):
     device, runtime = served
@@ -499,19 +564,19 @@ def _map_digest(mapping):
     return hashlib.sha256(json.dumps(mapping, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def test_golden_binding_digest_of_the_profiles_is_the_one_of_1018(tmp_path):
+def test_golden_profile_digest_is_the_one_of_1018():
     profiles = resources.files("netops_admin") / "profiles"
     current = _profile_map((entry.name, entry.read_bytes()) for entry in profiles.iterdir())
     assert _map_digest(current) == GOLDEN_PROFILES_1018
-    # the binding of a device does not depend on the security modes (the gate is code and Core configuration)
+
+
+@pytest.mark.parametrize("value", [ENFORCE, modes("warn", disclosure="standard"), accept("8.0.0 build0167", ["lab"])])
+def test_golden_enrollment_binding_is_the_one_of_1019(tmp_path, value):
     device = FakeFortiOS()
     runtime = make_runtime(tmp_path, device)
     target = runtime.config.devices["lab"]
-    with gate.use(ENFORCE):
-        enforce = enrollment.binding(target, ("a",), "8.0.0 build0167", runtime.config)
-    with gate.use(accept("8.0.0 build0167", ["lab"])):
-        accepted = enrollment.binding(target, ("a",), "8.0.0 build0167", runtime.config)
-    assert enforce == accepted
+    with gate.use(value):
+        assert enrollment.binding(target, ("a",), "8.0.0 build0167", runtime.config) == GOLDEN_ENROLLMENT_1019
 
 
 # --- operator restores: no gate only for a backup of the same device and the same build --------------------------
@@ -587,7 +652,7 @@ def test_junos_restore_of_another_build_is_gated(junos_lab, capsys):
     assert "--platform junos" in refused["reason_details"][0]["remedy"]
     with gate.use(WARN):
         approved = _junos_restore(capsys, junos_config, artifact)
-    assert approved["plan"]["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied"}
+    assert approved["plan"]["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied", "disclosure": "strict"}
     sessions = device.sessions
     with gate.use(ENFORCE):
         rejected = _junos_restore(capsys, junos_config, artifact, approved["plan_sha256"], rc=cli.EXIT_REJECTED)
@@ -596,7 +661,7 @@ def test_junos_restore_of_another_build_is_gated(junos_lab, capsys):
     # an all_devices acceptance of the running build (the Junos target has no device entry) passes it
     with gate.use(accept("26.2R1.8", platform="junos")):
         preview = _junos_restore(capsys, junos_config, artifact)
-        assert preview["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "operator-accepted"}
+        assert preview["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "operator-accepted", "disclosure": "strict"}
         assert _junos_restore(capsys, junos_config, artifact, approved["plan_sha256"],
                               rc=cli.EXIT_REJECTED)["reason_codes"] == ["plan_changed"]
         applied = _junos_restore(capsys, junos_config, artifact, preview["plan_sha256"])
@@ -664,7 +729,7 @@ def test_exos_restore_of_a_file_admin_did_not_save_is_gated(exos_bench):
     with gate.use(WARN):
         approved = exos_restore.run(runtime, device, "base-release.cfg")
     assert approved["result"] == "ready"
-    assert approved["plan"]["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied"}
+    assert approved["plan"]["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied", "disclosure": "strict"}
     with gate.use(ENFORCE), pytest.raises(Rejected) as caught:
         exos_restore.run(runtime, device, "base-release.cfg", confirm=approved["plan_sha256"])
     assert caught.value.reason_codes == ["firmware_not_verified"]
@@ -755,14 +820,14 @@ def test_exos_maintenance_runs_the_gate_in_preview_and_before_the_write(exos_ben
     with gate.use(WARN):
         approved = exos_maintenance.run(runtime, device, "download", **options)
     assert approved["result"] == "ready"
-    assert approved["plan"]["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied"}
+    assert approved["plan"]["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied", "disclosure": "strict"}
     with gate.use(ENFORCE), pytest.raises(Rejected) as caught:
         exos_maintenance.run(runtime, device, "download", confirm=approved["plan_sha256"], **options)
     assert caught.value.reason_codes == ["firmware_not_verified"] and switch.slots == slots
     switch.download_installs = ("33.7.1.6", "patch1-11", "summitX-33.7.1.6-patch1-11.xos", "33.7.1.6-patch1-11")
     with gate.use(accept("33.7.1.6-patch1-12", ["sw"], platform="exos")):
         accepted = exos_maintenance.run(runtime, device, "download", **options)
-        assert accepted["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "operator-accepted"}
+        assert accepted["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "operator-accepted", "disclosure": "strict"}
         with pytest.raises(Rejected) as changed:
             exos_maintenance.run(runtime, device, "download", confirm=approved["plan_sha256"], **options)
         assert changed.value.reason_codes == ["plan_changed"] and switch.slots == slots
@@ -829,7 +894,7 @@ def test_certificate_import_runs_the_gate_in_preview_and_before_the_upload(tmp_p
     with gate.use(WARN):
         approved = importer.import_certificate(runtime, device, "gate-test", cert_path, key_path)
     assert approved["result"] == "ready"
-    assert approved["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied"}
+    assert approved["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied", "disclosure": "strict"}
     with gate.use(ENFORCE), pytest.raises(Rejected) as caught:
         importer.import_certificate(runtime, device, "gate-test", cert_path, key_path, approved["plan_sha256"])
     assert caught.value.reason_codes == ["firmware_not_verified"]
@@ -848,14 +913,14 @@ def test_ruckus_maintenance_runs_the_gate_before_the_restore_is_typed(tmp_path):
     assert refused["commands"] == ["debug", "restore policy 192.0.2.9 approved.bak"]
     with gate.use(WARN):
         approved = preflight(target, tmp_path)
-    assert approved["plan"]["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied"}
+    assert approved["plan"]["security_modes"] == {"admin_gate": "warn", "gate_basis": "not-applied", "disclosure": "strict"}
     with gate.use(ENFORCE), pytest.raises(Rejected) as caught:
         preflight(target, tmp_path, execute=True, confirm=approved["plan_sha256"])
     assert caught.value.reason_codes == ["firmware_not_verified"]
     assert target.sent == [] and target.restored == []
     with gate.use(accept(FIRMWARE, ["ap"], platform="ruckus")):
         accepted = preflight(target, tmp_path)
-        assert accepted["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "operator-accepted"}
+        assert accepted["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "operator-accepted", "disclosure": "strict"}
         with pytest.raises(Rejected) as changed:
             preflight(target, tmp_path, execute=True, confirm=approved["plan_sha256"])
         assert changed.value.reason_codes == ["ruckus_maintenance_plan_changed"]
@@ -911,7 +976,7 @@ def test_fabric_engine_pair_runs_the_gate_and_binds_the_mode(tmp_path, monkeypat
     with gate.use(ENFORCE):
         preview = mcp_server.admin_fabric_engine_pair_preview(**body)
     assert preview["result"] == "ready", preview
-    assert preview["plan"]["security_modes"] == [{"admin_gate": "enforce", "gate_basis": "tested"}] * 2
+    assert preview["plan"]["security_modes"] == [{"admin_gate": "enforce", "gate_basis": "tested", "disclosure": "strict"}] * 2
     # the mode changes between preview and apply (enforce -> warn): plan_changed, nothing written
     with gate.use(WARN):
         changed = mcp_server.admin_fabric_engine_pair_apply(**body, expected_plan_sha256=preview["plan_sha256"])
@@ -945,8 +1010,8 @@ def test_fabric_engine_pair_gate_refuses_an_unverified_peer_and_never_the_undo()
         assert pair.gate_peers(peers, undo=True, preview=False) is None
     with gate.use(accept("FEGNS9.9.9.9.0.GA", ["right"], platform="fabric_engine")):
         assert pair.gate_peers(peers, undo=False, preview=True) == [
-            {"admin_gate": "enforce", "gate_basis": "tested"},
-            {"admin_gate": "enforce", "gate_basis": "operator-accepted"}]
+            {"admin_gate": "enforce", "gate_basis": "tested", "disclosure": "strict"},
+            {"admin_gate": "enforce", "gate_basis": "operator-accepted", "disclosure": "strict"}]
 
 
 # --- doctor: operations with a firmware support of their own ---------------------------------------------------

@@ -2,7 +2,7 @@
 
 FortiOS frames and answers come from the multi-VDOM context-197 capture (its
 README records the live source). FortiADC pool/erase bytes come from the Admin
-7.6.7 build0676 fixture; the refusal comes from Helper's ADC-STATISTICS capture. The HA
+7.6.7 build0676 fixture; the refusal comes from the Helper's FortiADC statistics capture. The HA
 prefix on the ADC replay is derived from the FortiADC CLI Reference examples
 linked in vendor-cli-references/fortinet-fortiadc.md. Transport timing, the
 false prompt, interruption, and the large repeated answer are test additions.

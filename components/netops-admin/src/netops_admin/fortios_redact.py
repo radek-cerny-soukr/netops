@@ -170,7 +170,7 @@ def _remember_hidden(hidden, values, *, credential_pair=False):
     """Add hidden values and their words to ``hidden``. ``credential_pair``: the values are URL userinfo or credential
     header values, hidden whole, whose part after ":" (the password of user:password) a message can quote alone; any
     other value (a known credential such as admin:fortigate, a secret attribute) is not split there, so a message keeps
-    a word such as "fortigate" (review sanit-w13-r3, N7)."""
+    a word such as "fortigate"."""
     for value in values:
         hidden.add(value)
         if credential_pair:
@@ -207,7 +207,7 @@ def mask_text(value: str, *, cli=False, diagnostic=False, masker=None, hidden=No
     """Mask secret-class syntax in readable text using Helper's value rules.
 
     ``headers`` (a dict) carries the credential header of a diagnostic line whose value continues on the next
-    diagnostic line (an obs-fold, review w13-dopl, 2): ``headers["continues"]`` before and after the call."""
+    diagnostic line (an obsolete line fold): ``headers["continues"]`` before and after the call."""
     if masker is None:
         masker = configuration.StreamRedactor((), "all", policy=_field_policy())
     parts = configuration._CLI_LINE_END.split(value)
@@ -838,7 +838,7 @@ def _hidden_values(raw: str, forbidden) -> set:
 
 def scrub(message: str, raw: str, *, forbidden=()) -> str:
     """A message of a check over the raw text (audit gate, own safeguard) without any value ``redact`` hides in that
-    text; core redaction then runs over the result (O5/N34). An unreadable raw text withholds the whole message."""
+    text; core redaction then runs over the result. An unreadable raw text withholds the whole message."""
     from netops.redaction import redact as core_redact
 
     try:

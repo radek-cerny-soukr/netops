@@ -35,6 +35,27 @@ SWITCH_CYCLE_FIELDS = SWITCH_BASE_FIELDS | {"poe-status"}
 SWITCH_VLAN_FIELDS = FORTIOS_PORT_VLAN_LISTS | {"vlan", "allowed-vlans-all"}
 SWITCH_PORT_FIELDS = SWITCH_BASE_FIELDS | SWITCH_VLAN_FIELDS | {"poe-status"}
 SWITCH_PORT_STATE_SCHEMA = "fortios-managed-port/2"
+# The rest digest of a FortiSwitch one-shot action (port bounce, PoE cycle) since NetOps 1.0.20 (plan field
+# rest_scope): only the top-level sections the action and its port check decide on. The managed switch (the port, the
+# other ports and their LAG, the FortiLink peer) and the switch-controller settings of FortiLink, LLDP and spanning
+# tree; the interfaces and zones (FortiLink and its VLANs, management access and addresses, hardware and software
+# switches); the management path (every router section, SD-WAN, the HA management interface and the IPsec tunnels);
+# the administrator and the profile of the write account. Firewall addresses and groups, user quarantine and
+# switch-controller quarantine (an automation stitch or IoC quarantine changes them every few minutes), policies and
+# automation stay outside. The port check itself reads the live state again before the write.
+ONESHOT_REST_SCOPE = "fortios-oneshot/1"
+ONESHOT_SECTIONS = frozenset((
+    MANAGED_SWITCH, "switch-controller fortilink-settings", "switch-controller global",
+    "switch-controller lldp-profile", "switch-controller lldp-settings", "switch-controller stp-settings",
+    "switch-controller stp-instance", "system interface", "system zone", "system virtual-switch",
+    "system switch-interface", "system sdwan", "system ha", "vpn ipsec phase1-interface", "system admin",
+    "system accprofile"))
+ONESHOT_SECTION_PREFIXES = ("router ",)
+
+
+def oneshot_section(name: str) -> bool:
+    """Whether a top-level section is part of the rest digest of a FortiSwitch one-shot action (ONESHOT_SECTIONS)."""
+    return name in ONESHOT_SECTIONS or name.startswith(ONESHOT_SECTION_PREFIXES)
 SWITCH_OPTIONS = {"status": ("up", "down"), "poe-status": ("enable", "disable"),
                   "allowed-vlans-all": ("enable", "disable")}
 MULTI_VDOM_SECTIONS = ("vdom", "global")
@@ -454,11 +475,11 @@ class Snapshot:
     def rest_digest(self, table: str, key: str, safeguard_id=None, *,
                     include_empty_group=False, omit_empty_policy=False, switch_port_g18=False,
                     ignore_uuid=frozenset(), batch=False, singleton_names=frozenset(), tag_key=None,
-                    renamed=False, community_scope=False) -> str:
-        """The digest of the configuration outside the planned object. renamed (FOS-P08): key is the name of a renamed firewall address on one side of the plan; the references
+                    renamed=False, community_scope=False, oneshot_scope=False) -> str:
+        """The digest of the configuration outside the planned object. For a rename, the key is the name of a renamed firewall address on one side of the plan; the references
         a rename carries over (RENAME_REFERENCES) hold a placeholder for that name, so the rest before the rename under
         the old name equals the rest after it under the new name only when every reference moved and nothing else
-        changed."""
+        changed. oneshot_scope (ONESHOT_REST_SCOPE): only the top-level sections of ONESHOT_SECTIONS count."""
         moved = {table: names for table, names in RENAME_REFERENCES} if renamed else {}
         own_names = safeguard_names(safeguard_id) if safeguard_id else {}
         target = (table, key)
@@ -528,6 +549,8 @@ class Snapshot:
                 attrs[name] = [values, attr.unset]
             children = {}
             for name, section in sorted(node.sub.items()):
+                if oneshot_scope and not node.path and not oneshot_section(name):
+                    continue
                 body = canonical(section)
                 if section.path == (GROUP_TABLE,) and not any(body.values()) and not include_empty_group:
                     continue
@@ -1396,12 +1419,12 @@ def policy_only_references(snapshot, key: str) -> bool:
 
 
 def referenced_subnet_change(snapshot, profile, op, key, before, after) -> bool:
-    """A subnet change of an address that policies or address groups use (FOS-P08)."""
+    """A subnet change of an address that policies or address groups use."""
     return (profile.table == ADDRESS_TABLE and op == "update" and before is not None and after is not None
             and before.get("subnet") != after.get("subnet") and bool(snapshot.references(ADDRESS_TABLE, key)))
 
 
-# FOS-P08 rename: an update of a firewall address whose only change is the attribute "name". Measured on FortiGate-60F
+# A rename is an update of a firewall address whose only change is the attribute "name". Measured on FortiGate-60F
 # 7.6.8 build3744 (2026-12-02): "rename "a" to "b"" in config firewall address moves the member of an address group and
 # the srcaddr/dstaddr of a firewall policy to the new name in one step, keeps the uuid of the address, and the reverse
 # rename returns the configuration exactly; a name an address group holds fails with -163 (node_check_object fail), the
@@ -1413,7 +1436,7 @@ RENAME_REFERENCES = ((GROUP_TABLE, ("member",)), ("firewall policy", ADDRESS_POL
 
 
 def rename_request(profile, op, changes) -> bool:
-    """A request that renames a firewall address (FOS-P08); a name next to other changes or on create/delete is
+    """A request that renames a firewall address; a name next to other changes or on create/delete is
     refused."""
     if profile.platform != "fortios" or profile.table != ADDRESS_TABLE or RENAME not in (changes or {}):
         return False

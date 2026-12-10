@@ -1,4 +1,4 @@
-"""ExtremeXOS maintenance: boot state, image slots, the choice of the boot image and a restart (X37).
+"""ExtremeXOS maintenance: boot state, image slots, the choice of the boot image and a restart.
 
 Measured on X440-G2-12p-10G4 with ExtremeXOS 33.7.1.6-patch1-11 (restart measured, download and use image not, see
 docs/admin-configuration.md#extremexos-maintenance):

@@ -1,0 +1,24 @@
+{
+  "source": "tag v1.0.17, components/netops-helper/src/netops_helper",
+  "markers": {
+    "cisco-ios": [["<UNVERIFIED:cisco-ios-opaque-line>", "config_cisco_ios.py:58"]],
+    "cisco-nxos": [["<UNVERIFIED:cisco-nxos-opaque-line>", "config_indented.py:62"]],
+    "arista-eos": [["<UNVERIFIED:arista-eos-opaque-line>", "config_indented.py:63"]],
+    "exos": [["<UNVERIFIED:exos-opaque-line>", "config_exos.py:32"]],
+    "juniper-junos": [["<UNVERIFIED:juniper-junos-opaque-line>", "config_junos_adapter.py:56"]],
+    "forti": [
+      ["<UNVERIFIED:unclassified-field>", "configuration.py:489"],
+      ["<UNVERIFIED:unsupported-format>", "configuration.py:489"],
+      ["edit <UNVERIFIED:unclassified-field>", "configuration.py:841"]
+    ],
+    "ruckus-unleashed": [["[section withheld]", "sanitize.py:1020"]],
+    "fabric-engine": [["[redacted]", "config_fabric_engine_adapter.py:54"]]
+  },
+  "ruckus_unnamed_section": ["setting", "sanitize.py:1039"],
+  "indented_marker_prefix": {
+    "cisco-ios": ["config_cisco_ios.py:388", [" ", "\t"]],
+    "cisco-nxos": ["config_indented.py:498", [" "]],
+    "arista-eos": ["config_indented.py:498", [" "]]
+  },
+  "junos_diff_marker": ["<sign> <UNVERIFIED:juniper-junos-opaque-line>", "config_junos_adapter.py:365"]
+}

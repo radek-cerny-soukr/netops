@@ -200,7 +200,7 @@ def test_a_refused_line_ends_in_change_failed_and_the_object_returns(runtime_for
 # ------------------------------------------------------------------------------------------- refusals before a write
 
 def test_an_unset_is_previewed_and_audited_as_a_removal(runtime_for, tmp_path):
-    """N20: a null of an attribute with unset is an unset; the preview names it, the audit says removed and the undo
+    """A null of an attribute with unset is an unset; the preview names it, the audit says removed and the undo
     sets the earlier value again."""
     runtime = wired(runtime_for, tmp_path)
     key, changes = CREATE[GROUP]
@@ -518,7 +518,7 @@ def with_policy(device, **extra):
 
 
 def test_inspection_mode_is_updated_and_undone(runtime_for, tmp_path):
-    """I35: the probe of the lab FortiGate-60F 7.6.8 (fixture) set proxy and flow on a policy that was never saved;
+    """The probe of the lab FortiGate-60F 7.6.8 (fixture) set proxy and flow on a policy that was never saved;
     Admin updates inspection-mode of a policy and its undo returns flow by unset (show omits the default)."""
     probe = (FIXTURES / "probe-policy-inspection-mode.txt").read_text()
     assert "inspection-mode     : proxy" in probe and "inspection-mode     : flow" in probe

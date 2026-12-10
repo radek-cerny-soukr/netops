@@ -1,0 +1,22 @@
+{"kind": "comment", "line": 5, "path": [], "text": "#"}
+{"kind": "comment", "line": 7, "path": [], "text": "# BOOT CONFIGURATION"}
+{"arguments": ["flags", "hsecure"], "command": "no boot config", "kind": "command", "line": 8, "path": []}
+{"arguments": ["flags", "enhancedsecure-mode"], "command": "no boot config", "kind": "command", "line": 9, "path": []}
+{"arguments": ["flags", "sshd"], "command": "boot config", "kind": "command", "line": 10, "path": []}
+{"arguments": ["flags", "telnetd"], "command": "no boot config", "kind": "command", "line": 11, "path": []}
+{"kind": "comment", "line": 12, "path": [], "text": "# CLI CONFIGURATION"}
+{"arguments": ["timeout", "900"], "command": "cli", "kind": "command", "line": 13, "path": []}
+{"kind": "comment", "line": 14, "path": [], "text": "# SYSTEM CONFIGURATION"}
+{"arguments": ["enable"], "command": "syslog", "kind": "command", "line": 15, "path": []}
+{"arguments": ["max-hosts", "5"], "command": "syslog", "kind": "command", "line": 16, "path": []}
+{"kind": "comment", "line": 17, "path": [], "text": "# WEB CONFIGURATION"}
+{"arguments": ["enable"], "command": "no web-server", "kind": "command", "line": 18, "path": []}
+{"arguments": ["secure-only"], "command": "web-server", "kind": "command", "line": 19, "path": []}
+{"kind": "comment", "line": 20, "path": [], "text": "# NTP CONFIGURATION"}
+{"arguments": [], "command": "no ntp", "kind": "command", "line": 21, "path": []}
+{"arguments": ["interval", "8"], "command": "ntp", "kind": "command", "line": 22, "path": []}
+{"kind": "comment", "line": 23, "path": [], "text": "# IP CONFIGURATION"}
+{"arguments": [], "command": "ip routing", "kind": "command", "line": 24, "path": []}
+{"kind": "comment", "line": 25, "path": [], "text": "# ISIS CONFIGURATION"}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 26, "path": [{"key": "isis", "kind": "router"}]}
+{"kind": "comment", "line": 28, "path": [], "text": "# I-SID CONFIGURATION"}

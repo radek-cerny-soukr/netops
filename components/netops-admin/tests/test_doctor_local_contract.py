@@ -67,7 +67,7 @@ class DoctorIntegrationTest(unittest.TestCase):
         sentinel = object()
         for arguments, expected in (({}, False), ({'local': False}, False), ({'local': True}, True)):
             with patch.object(mcp_server, 'configured_runtime', return_value=sentinel), patch.object(readiness, 'doctor', return_value={'ready': False}) as doctor:
-                self.assertEqual(mcp_server.admin_doctor('lab', **arguments), {'ready': False})
+                self.assertEqual(mcp_server.admin_doctor('lab', **arguments), {'ready': False, 'strict_layer': None})
                 doctor.assert_called_once_with(sentinel, 'lab', local=expected, allow_lab=False)
 
     def test_checks_carry_reason_codes_from_the_real_journal(self):

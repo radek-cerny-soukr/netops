@@ -1,4 +1,4 @@
-"""The vault secrets of an ExtremeXOS write (1.0.16, X32/X33/X40): ``ExosSecrets``.
+"""The vault secrets of an ExtremeXOS write (1.0.16): ``ExosSecrets``.
 
 The FortiOS ``secret-ref`` path (``fortios_secrets``) generalized to the ExtremeXOS CLI. A request never holds a secret:
 a profile attribute of type ``secret-ref`` (``password-ref``, ``shared-secret-ref``, ``auth-password-ref`` ...) names a

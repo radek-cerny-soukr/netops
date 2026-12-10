@@ -222,7 +222,7 @@ def test_shipped_profiles_load():
     cisco |= {("nxos", "management-role"), ("nxos", "management-aaa")}
     cisco.add(("iosxe", "snmp-view"))
     base |= cisco
-    # E23: the Ruckus Unleashed WLAN tuning, SNMPv2 agent and AAA server profiles (documentation only, not measured)
+    # The Ruckus Unleashed WLAN tuning, SNMPv2 agent and AAA server profiles (documentation only, not measured)
     ruckus_e23 = {("ruckus", "wlan-tuning"), ("ruckus", "snmpv2-agent"), ("ruckus", "aaa-server")}
     base |= ruckus_e23
     eos_management = {("eos", table) for table in (
@@ -287,7 +287,7 @@ def test_shipped_profiles_load():
     assert loaded[("exos", "port-bounce")].action == "port-bounce"
     assert set(loaded[("exos", "ports")].attributes) == {"display-string", "description-string", "admin-state"}
     assert loaded[("eos", "interface")].versions == ("4.36.1F",) and loaded[("eos", "interface")].exact_versions
-    # Eos port maintenance (E06/E23): speed, MTU and PoE of an EOS port; bounce and PoE cycle have their own tables
+    # Eos port maintenance: speed, MTU and PoE of an EOS port; bounce and PoE cycle have their own tables
     assert set(loaded[("eos", "interface")].attributes) == {"description", "admin-state", "speed", "mtu", "poe"}
     assert loaded[("eos", "port-bounce")].action == "port-bounce"
     assert loaded[("eos", "inline-power")].action == "poe-cycle"
@@ -321,7 +321,7 @@ def shipped():
 
 
 def test_measured_configuration_profiles_describe_the_return_without_qualification():
-    # §54 (1.0.14): the live record is measured_evidence (and docs/verified-support.md); rollback_evidence, which the
+    # The live record is measured_evidence (and docs/verified-support.md); rollback_evidence, which the
     # preview returns, describes the return mechanism only.
     live = re.compile(r"\b(?:measured on|measured directly on devices|verified live|live write and return)\b")
     restored = re.compile(r"\b(?:undo|restore\w*|revert\w*|return\w*|rollback|inverse|safeguard)\b")
@@ -382,7 +382,7 @@ def test_shipped_evidence_lists_only_the_measured_kind_of_operation():
         "FortiGate-60F", "7.6.8 build3744", "2026-11-28", ("apply", "undo"))
     address = loaded[("fortios", "firewall address")].measured_evidence
     # 7.6.8: enrollment probe ended reverted; 8.0.2: only the webhook return was measured; 7.6.8 2026-12-02: apply and
-    # undo of the subnet change of an address policies use (FOS-P08, 1.0.16), rollback not exercised
+    # undo of the subnet change of an address policies use (1.0.16), rollback not exercised
     later = [(record.version, record.operations) for record in address if record.version.startswith(("7.6.8", "8.0.2"))]
     assert later == [("7.6.8 build3744", ("rollback",)), ("8.0.2 build0251", ("rollback",)),
                      ("7.6.8 build3744", ("apply", "undo"))]

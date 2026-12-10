@@ -1,4 +1,4 @@
-"""Ruckus Unleashed restore of an approved backup (R28) and firmware upgrade (R29): preflight, plan, opt-in execution.
+"""Ruckus Unleashed restore of an approved backup and firmware upgrade: preflight, plan, opt-in execution.
 
 Both operations change the whole Unleashed network at once and have no inverse Admin could write, so they are not
 profile changes: ``admin ruckus-maintenance`` reads the device, checks the preconditions and returns a plan bound by
@@ -11,7 +11,7 @@ current configuration must exist
 (a regular, non-empty local file whose SHA-256 the plan records; Unleashed 200.15 documents no CLI backup command, the
 backup is taken in the web interface).
 
-Restore (R28): the Unleashed 200.15 CLI reference documents ``restore [all | failover | policy] <IP-ADDR> <FILE-NAME>`` in
+Restore: the Unleashed 200.15 CLI reference documents ``restore [all | failover | policy] <IP-ADDR> <FILE-NAME>`` in
 the ``debug`` context (the device downloads the backup file from that host and answers ``** Checking if memory is
 sufficient**``, ``** Downloading backup file **``, ``** Verifying the backup file **`` or ``Invalid backup file``). The
 preflight also needs the local copy of the served backup file (its SHA-256 is in the plan). The execution types the two
@@ -25,7 +25,7 @@ restore. Every execution is written to the Admin audit (``administrative`` event
 ``ruckus-restore <result>`` with the ``plan_sha256`` and an own change ID) before the device is contacted and after the
 outcome is known.
 
-Upgrade (R29): the plan names the checked local image, binds the approved AP inventory and gives the Local Upgrade
+Upgrade: the plan names the checked local image, binds the approved AP inventory and gives the Local Upgrade
 steps in the web interface. Verify checks the controller version and the return of every AP in the plan.
 
 Controller and AP inventory reads were verified on Unleashed 200.15.6.212 build 27. Restore execution and upgrade

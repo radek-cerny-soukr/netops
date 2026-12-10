@@ -102,6 +102,10 @@ class PreviousReleaseUpgrade(unittest.TestCase):
                     os.close(descriptor)
 
     def test_previous_release_changes_only_product_metadata_under_exclusive_lock(self):
+        previous, current = "1.0.19", "1.0.20"
+        settings = dict(self.settings, product_version=previous)
+        self.store(settings)
+        write_private(self.root / "helper/pseudonym.key", b"k" * 32, os.geteuid())
         before = self.snapshot()
         original_replace = os.replace
         observed = []
@@ -119,9 +123,9 @@ class PreviousReleaseUpgrade(unittest.TestCase):
                 observed.append(json.loads(Path(source).read_bytes()))
             return original_replace(source, target)
 
-        with patch.object(files.os, "replace", side_effect=replacing):
+        with patch.object(state, "__version__", current), patch.object(files.os, "replace", side_effect=replacing):
             self.start()
-        expected = dict(self.settings, product_version="1.0.13")
+        expected = dict(settings, product_version=current)
         self.assertEqual(json.loads(self.path.read_bytes()), expected)
         self.assertEqual(observed, [expected])
         after = self.snapshot()
@@ -130,9 +134,9 @@ class PreviousReleaseUpgrade(unittest.TestCase):
             if name != "gateway/config.json":
                 self.assertEqual(after[name], value, name)
         self.assertEqual(set(after) - set(before), {"gateway/instance.lock", "gateway/upgrade-pending.json"})
-        self.assertEqual(json.loads(after["gateway/upgrade-pending.json"][0]), {"from": "1.0.12", "to": "1.0.13"})
+        self.assertEqual(json.loads(after["gateway/upgrade-pending.json"][0]), {"from": previous, "to": current})
         self.assertEqual(self.gateway_start.call_args.args[0], expected)
-        self.assertEqual(self.gateway_start.call_args.kwargs, {"upgraded_from": "1.0.12"})
+        self.assertEqual(self.gateway_start.call_args.kwargs, {"upgraded_from": previous})
 
     def test_strict_reader_never_implicitly_converts_previous_state(self):
         before = self.snapshot()
@@ -142,7 +146,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_start_upgrades_each_supported_state_predecessor(self):
-        for previous, version in (("1.0.13", "1.0.14"), ("1.0.14", "1.0.15"), ("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19")):
+        for previous, version in (("1.0.13", "1.0.14"), ("1.0.14", "1.0.15"), ("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19"), ("1.0.19", "1.0.20")):
             with self.subTest(previous=previous, version=version):
                 settings = dict(self.settings, product_version=previous)
                 self.store(settings)
@@ -170,6 +174,7 @@ class PreviousReleaseUpgrade(unittest.TestCase):
             ("1.0.17", {"version": 1, "product_version": "1.0.15"}),
             ("1.0.18", {"version": 1, "product_version": "1.0.16"}),
             ("1.0.19", {"version": 1, "product_version": "1.0.17"}),
+            ("1.0.20", {"version": 1, "product_version": "1.0.18"}),
             ("1.0.13", {"version": 1, "product_version": "1.0.11"}),
             ("1.0.13", {"version": 1, "product_version": "1.0.4"}),
         ]

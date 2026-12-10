@@ -87,7 +87,7 @@ class ConfigurationExportPages(ConfigurationExportBase):
                 joined, pages = await self.pages("config_read", dict(arguments, limit=limit), live(export))
                 self.assertEqual(joined, reference)
         metadata = {name: value for name, value in pages[0].items() if name not in PAGE_FIELDS}
-        # W6: no field is hidden as unverified any more; the visibility of the administrator account is complete.
+        # No field is hidden as unverified any more; the visibility of the administrator account is complete.
         self.assertEqual(metadata["visibility_limitations"], [])
         self.assertEqual(metadata["unverified_count"], 0)
         self.assertGreaterEqual(metadata["credential_redactions"], 5)

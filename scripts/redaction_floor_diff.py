@@ -24,6 +24,17 @@ never the hidden text.
 credential-hits lists every value of class credential-attribute (the last redaction step, 1.0.19) over the same
 fixtures: platform, file and line, attribute name; the golden audit that tests/test_credential_attribute_hits.py
 compares, so that every new hit is reviewed before it is accepted.
+
+  python3 scripts/redaction_floor_diff.py --check strict-subset [--component C] [--platform P] [--report FILE]
+
+--check strict-subset reads every output fixture of Helper, Auditor and Core the way the standard read delivers it
+(the configuration read of the platform for a configuration capture, the response chain for any other output, the
+read projection for a stored configuration record of 1.0.17, 1.0.18 or 1.0.19), projects it to strict
+(netops_core.disclosure_strict) and checks strict ⊆ standard through the provenance, the idempotence and, for a
+stored 1.0.17 text, S(x) == x except where the plan allows a change (a line holding a placeholder of the standard,
+the FortiOS activation-code).  It prints the counts, the refusals by reason and the share of hidden lines per
+platform and exits 1 on a violation; the report holds paths, counts and reasons only.
+components/netops-core/tests/test_disclosure_strict_fixtures.py runs it per platform.
 """
 from __future__ import annotations
 
@@ -608,8 +619,539 @@ def hits(args):
     return 0
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# --check strict-subset: the strict disclosure view of every output fixture is a subset of its standard text
+# ---------------------------------------------------------------------------------------------------------------
+
+STRICT_SCHEMA = "netops-strict-subset/1"
+# The components whose output the strict layer projects (Admin returns no allowlisted view).
+STRICT_FIXTURES = {
+    "helper": ("components/netops-helper/tests/fixtures",),
+    "auditor": ("components/netops-auditor/tests/fixtures",),
+    "core": ("components/netops-core/tests/fixtures", "tests/v1/fixtures"),
+}
+STRICT_SKIPPED_SUFFIXES = SKIPPED_SUFFIXES | {".sh"}
+# Fixture platform (platform_of) -> strict platform; refined by _strict_platform.
+STRICT_PLATFORMS = {
+    "ios": "cisco_ios", "nxos": "cisco_nxos", "eos": "arista_eos", "exos": "exos", "junos": "juniper_junos",
+    "fortios": "fortios", "fortiadc": "fortiadc", "ruckus": "ruckus_unleashed", "voss": "fabric_engine",
+    "linux": "linux", "other": "other",
+}
+_XE_PATH = re.compile(r"(?<![a-z0-9])(?:xe|iosxe|iolxe|iol-xe|cisco_xe|ios_xe|c9800|c9300|cat9k|csr)(?![a-z0-9])")
+_ELS_PATH = re.compile(r"(?<![a-z0-9])(?:els|vjunosswitch|ex2300|ex4300|junos_els)(?![a-z0-9])")
+_DISCLOSURE = "components/netops-core/tests/fixtures/disclosure-strict/"
+# Configuration captures, recognised by the frame the device prints around them.
+_IOS_CONFIG = re.compile(r"(?m)^(?:Building configuration\.\.\.|Current configuration ?: ?\d+ bytes|"
+                         r"Using \d+ out of \d+ bytes)")
+_NXOS_CONFIG = re.compile(r"(?m)^!Command: show (?:running|startup)-config")
+_EOS_CONFIG = re.compile(r"(?m)^! Command: show (?:running|startup)-config")
+_EXOS_CONFIG = re.compile(r"(?m)^# Module \S+ configuration\.")
+_JUNOS_SET = re.compile(r"(?m)^set (?:version|system|interfaces|protocols|vlans|security|snmp|routing-options) ")
+_JUNOS_DIFF = re.compile(r"(?m)^\[edit(?: [^\]\n]*)?\]\r?$")
+_JUNOS_DIFF_LINE = re.compile(r"(?m)^[+-] ")
+_FORTI_VERSION = re.compile(r"(?m)^#config-version=([A-Z0-9]+?)-(\d+\.\d+\.\d+)-FW-build(\d+)")
+_FORTI_CONFIG = re.compile(r"(?m)^config [a-z]")
+_FORTI_SET = re.compile(r"(?m)^[ \t]+set [a-z0-9]")
+_FORTI_END = re.compile(r"(?m)^end[ \t]*\r?$")
+_RUCKUS_HEADING = re.compile(r"(?m)^[A-Z][A-Za-z0-9 ()/_-]*:[ \t]*\r?$")
+_FABRIC_CONFIG = re.compile(r"(?m)^config terminal\r?$")
+_FORTI_MODELS = {"FGT": "FortiGate-", "FWF": "FortiWiFi-", "FAD": "FortiADC-"}
+# Test key of the FortiADC archives of 1.0.18 (fortiadc_values_1_0_18/PROVENANCE.md).
+_ADC_TEST_KEY = b"1" * 32
+
+
+def strict_fixtures(component):
+    found = []
+    for base in STRICT_FIXTURES[component]:
+        for path in sorted((ROOT / base).rglob("*")):
+            if not path.is_file() or path.is_symlink() or "__pycache__" in path.parts:
+                continue
+            if path.suffix.lower() in STRICT_SKIPPED_SUFFIXES or path.stem.upper() in SKIPPED_NAMES \
+                    or path.name.endswith("SHA256SUMS"):
+                continue
+            found.append(path)
+    return found
+
+
+def _strict_platform(relative, platform):
+    lower = relative.lower()
+    if platform == "ios" and _XE_PATH.search(lower):
+        return "cisco_xe"
+    if platform == "junos" and _ELS_PATH.search(lower):
+        return "juniper_junos_els"
+    if platform == "ruckus" and "zoneflex" in lower:
+        return "ruckus_zoneflex"
+    if platform == "fortios" and "fortiswitch" in lower:
+        return "fortiswitch"  # audited through its FortiGate; no configuration read of its own
+    return STRICT_PLATFORMS.get(platform, "other")
+
+
+def _forti_firmware(platform, text):
+    found = _FORTI_VERSION.search(text)
+    if found:
+        model, version, build = found.groups()
+        for prefix, product in _FORTI_MODELS.items():
+            if model.startswith(prefix):
+                name = model[len(prefix):]
+                if platform == "fortiadc":
+                    return ("FortiADC-" + (name or "VM"), version, build.zfill(4))
+                return (product + name, version, build.zfill(4))
+    # No #config-version line: the capture is read with the policy of the newest tested build.
+    if platform == "fortiadc":
+        from netops_helper import config_fortiadc
+        return config_fortiadc.SUPPORTED
+    from netops_helper import config_fortios
+    version = max(config_fortios._BUILDS, key=config_fortios._version)
+    return ("FortiGate-VM64", version, config_fortios._BUILDS[version])
+
+
+def _stream(redactor, text, *, normalizer=None):
+    try:
+        if normalizer is not None:
+            normalizer.feed(text.encode("utf-8"))
+            normalizer.finish()
+        else:
+            redactor.feed(text.encode("utf-8"))
+        content, _, _ = redactor.finish()
+    finally:
+        redactor.close()
+    return content.page(0, content.total)[0]
+
+
+def config_kind(platform, relative, text):
+    """(kind, standard function) of a configuration capture of the platform, or None for any other output."""
+    from netops_helper import sanitize
+    stem = Path(relative).stem.lower()
+    if platform in ("cisco_ios", "cisco_xe") and _IOS_CONFIG.search(text):
+        from netops_helper import config_cisco_ios
+        return "config", lambda value: _stream(config_cisco_ios.StreamRedactor((), "all"), value)
+    if platform == "cisco_nxos" and _NXOS_CONFIG.search(text):
+        from netops_helper import config_indented
+        return "config", lambda value: _stream(config_indented.NxosStreamRedactor((), "all"), value)
+    if platform == "arista_eos" and _EOS_CONFIG.search(text):
+        from netops_helper import config_indented
+        return "config", lambda value: _stream(config_indented.EosStreamRedactor((), "all"), value)
+    if platform == "exos" and _EXOS_CONFIG.search(text):
+        from netops_helper import config_exos
+        return "config", lambda value: _stream(config_exos.StreamRedactor((), "all"), value)
+    if platform in ("juniper_junos", "juniper_junos_els"):
+        if _JUNOS_DIFF.search(text) and _JUNOS_DIFF_LINE.search(text):
+            from netops_helper.config_junos_adapter import compare_lines
+            return "diff", lambda value: "".join(line + "\n" for line in compare_lines(value)[0])
+        if _JUNOS_SET.search(text):
+            from netops_helper.config_junos_adapter import JunosSetRedactor
+            return "config", lambda value: _stream(JunosSetRedactor((), "all"), value)
+    if platform in ("fortios", "fortiadc") and (_FORTI_VERSION.search(text) or (
+            _FORTI_CONFIG.search(text) and _FORTI_SET.search(text) and _FORTI_END.search(text))):
+        from netops_helper import configuration
+        if platform == "fortios":
+            return "config", lambda value: _stream(configuration.StreamRedactor((), "all"), value)
+        from netops_helper import config_fortiadc
+
+        def adc(value):
+            policy = config_fortiadc.policy_for(config_fortiadc.SUPPORTED)
+            capture = configuration.StreamRedactor((), "all", policy=policy)
+            return _stream(capture, value, normalizer=config_fortiadc.Normalizer(capture.feed, capture.maximum))
+        return "config", adc
+    if platform == "ruckus_unleashed" and "config" in stem and _RUCKUS_HEADING.search(text):
+        # ssh_read config_settings (class config): the secret label rule, then the 1.0.19 section allowlist.
+        return "config_settings", lambda value: sanitize.ruckus_config_allowlist(
+            sanitize.redact_ruckus_secrets(value, ()), ())
+    if platform == "fabric_engine":
+        from netops_helper.query_catalog.fabric_engine import SNAPSHOT_QUERIES
+        query = next((name for name in sorted(SNAPSHOT_QUERIES, key=len, reverse=True) if stem.endswith(name)), None)
+        if query or _FABRIC_CONFIG.search(text):
+            from netops_helper import fabric_engine_reads
+            query = query or "snapshot"
+            return query, lambda value: fabric_engine_reads.project(query, value, "ok")[0]
+    return None
+
+
+def _read_standard(platform, text):
+    """The standard text of an ssh_read output: the response chain (engine._redact_output)."""
+    from netops_helper import sanitize
+    return sanitize.redact_response(text, ())
+
+
+def _record_cases(relative, platform, record):
+    """The cases of a stored configuration record (Helper config-history / config-baselines)."""
+    from netops_helper import configuration
+    text, firmware = record["text"], tuple(record["firmware"])
+    origin = record.get("origin") or "read"
+    meta = {"firmware": firmware, "origin": origin}
+    kind = "backup" if origin == "backup" else "config"
+    if "redaction_version" not in record:
+        # Redaction version 1 (1.0.17): paged as stored; the stored text already is the 1.0.17 strict view.
+        return [dict(source="record-v1", platform=platform, kind=kind, meta=meta, standard=text, stored_v1=True)]
+    try:
+        if platform == "fortios":
+            from netops_helper import config_fortios
+            policy = config_fortios.policy_for(firmware, backup=origin == "backup")
+            released = record["profile"] == config_fortios.released_identifier(firmware, backup=origin == "backup")
+        else:
+            from netops_helper import config_fortiadc
+            policy = config_fortiadc.policy_for(firmware)
+            released = record["profile"] == config_fortiadc.released_identifier(firmware)
+        if released:
+            standard = configuration.project_released(text, platform,
+                                                      empty_public_fields=policy.empty_public_fields)[0]
+            source = "record-1.0.18"
+        else:
+            standard = configuration.project_released(text, platform, released=False)[0]
+            source = "record-1.0.19"
+    except ValueError as error:
+        return [dict(source="record", platform=platform, kind=kind, meta=meta, standard=None,
+                     standard_refused="record-" + type(error).__name__)]
+    return [dict(source=source, platform=platform, kind=kind, meta=meta, standard=standard)]
+
+
+def _stored_record(path, data):
+    """The JSON record of a stored configuration (a FortiADC archive is decrypted with the test key)."""
+    if path.suffix == ".aesgcm":
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from netops_helper import configuration
+        magic = configuration._ADC_ARCHIVE_MAGIC
+        if not data.startswith(magic):
+            return None
+        start = len(magic)
+        data = AESGCM(_ADC_TEST_KEY).decrypt(data[start:start + 12], data[start + 12:], magic)
+    try:
+        record = json.loads(data)
+    except ValueError:
+        return None
+    if isinstance(record, dict) and {"snapshot_id", "text", "firmware", "profile"} <= set(record) \
+            and isinstance(record["text"], str):
+        return record
+    return None
+
+
+def _disclosure_cases(relative, text):
+    """The frozen texts of the strict port fixtures: 1.0.19 standard texts and released 1.0.17 outputs."""
+    rest = relative[len(_DISCLOSURE):]
+    parts = rest.split("/")
+    directory, name = parts[0], parts[-1]
+    if len(parts) == 1 or "captures" in parts or name.endswith(".json") or name.endswith(".conf"):
+        return None  # raw captures are checked as captures; manifests are no output
+    platforms = {"arista_eos": "arista_eos", "cisco_ios": "cisco_ios", "cisco_nxos": "cisco_nxos",
+                 "cisco_xe": "cisco_xe", "exos": "exos", "fabric_engine": "fabric_engine",
+                 "ruckus_unleashed": "ruckus_unleashed", "junos": "juniper_junos_els", "forti": None}
+    if directory not in platforms:
+        return None
+    platform, kind, meta = platforms[directory], "config", {}
+    released = "1.0.17" in rest or "v1017" in name or name.endswith(".strict")
+    if directory == "junos":
+        return None  # raw captures of the Junos port check
+    if directory == "fabric_engine":
+        kind = "snapshot_vlan" if ".snapshot_vlan." in name else "snapshot"
+    if directory == "ruckus_unleashed" and released:
+        if name == "read-gates.out":
+            return []  # the verdicts of the released reads, no output
+        gates = (ROOT / _DISCLOSURE / "ruckus_unleashed" / "v1.0.17" / "read-gates.out").read_text(encoding="utf-8")
+        verdict = re.search(r"(?m)^" + re.escape(name[:-len(".out")]) + r" config_read=(\S+)", gates)
+        if verdict is None or verdict.group(1) != "ok":
+            # The released read refused this capture: the text was never returned or stored, so it is no record.
+            return [dict(source="v1-refused-read", platform=platform, kind=kind, meta=meta, standard=text)]
+    if directory == "forti":
+        manifest = "manifest-1.0.17.json" if released else "manifest-standard.json"
+        entries = json.loads((ROOT / _DISCLOSURE / "forti" / manifest).read_text(encoding="utf-8"))["outputs"]
+        entry = next((item for item in entries if item.get("file") == name), None)
+        if entry is None:
+            return None
+        platform, kind, meta = entry["platform"], entry["kind"], {"firmware": tuple(entry["firmware"])}
+    return [dict(source="record-v1" if released else "record-1.0.19", platform=platform, kind=kind, meta=meta,
+                 standard=text, stored_v1=released)]
+
+
+def strict_cases(relative):
+    """Every strict projection case of one fixture file: dicts with source, platform, kind, meta and the standard
+    text (None with standard_refused when the standard read withholds the output)."""
+    path = ROOT / relative
+    data = path.read_bytes()
+    fixture_platform = platform_of(relative)
+    platform = _strict_platform(relative, fixture_platform)
+    if path.suffix in (".json", ".aesgcm"):
+        record = _stored_record(path, data) if platform in ("fortios", "fortiadc") else None
+        if record is not None:
+            return _record_cases(relative, platform, record)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return []
+    if relative.startswith(_DISCLOSURE):
+        cases = _disclosure_cases(relative, text)
+        if cases is not None:
+            return cases
+    if path.suffix == ".json" and text.lstrip()[:1] == "{":
+        # A replay of several reads ({name: {"query": ..., "text": ...}}): one case per read.
+        try:
+            document = json.loads(text)
+        except ValueError:
+            document = None
+        if isinstance(document, dict) and document and all(
+                isinstance(item, dict) and isinstance(item.get("query"), str) and isinstance(item.get("text"), str)
+                for item in document.values()):
+            cases = []
+            for item in document.values():
+                cases += _output_cases(relative + "#" + item["query"], platform, item["text"])
+            return cases
+    return _output_cases(relative, platform, text)
+
+
+def _output_cases(label, platform, text):
+    if not text.strip():
+        return []
+    stem_source = label.replace("#", "/") if "#" in label else label
+    found = config_kind(platform, stem_source, text) if platform != "other" else None
+    if found is not None:
+        kind, standard_of = found
+        source = "capture"
+        meta = {"firmware": _forti_firmware(platform, text)} if platform in ("fortios", "fortiadc") else {}
+    else:
+        kind, standard_of, source, meta = "opaque", lambda value: _read_standard(platform, value), "read", {}
+    try:
+        standard = standard_of(text)
+        refused = None if isinstance(standard, str) else "no-text"
+    except Exception as error:  # the standard read withholds the output (a refusal, an unsupported format)
+        standard, refused = None, type(error).__name__
+    if refused is None:
+        return [dict(source=source, platform=platform, kind=kind, meta=meta, standard=standard, label=label)]
+    cases = [dict(source=source, platform=platform, kind=kind, meta=meta, standard=None, label=label,
+                  standard_refused=refused)]
+    if source == "capture":
+        # A capture the configuration read refuses (a fragment, an Auditor rule input) can still arrive as the
+        # output of an ssh_read query: check it as such.
+        cases += _output_cases_as_read(label, platform, text)
+    return cases
+
+
+def _output_cases_as_read(label, platform, text):
+    try:
+        standard = _read_standard(platform, text)
+    except Exception as error:
+        return [dict(source="read", platform=platform, kind="opaque", meta={}, standard=None, label=label + "#read",
+                     standard_refused=type(error).__name__)]
+    return [dict(source="read", platform=platform, kind="opaque", meta={}, standard=standard, label=label + "#read")]
+
+
+def check_case(case):
+    """Project one standard text to strict and check strict ⊆ standard, the idempotence and, for a stored version 1
+    record, S(x) == x.  Returns the case result without any text."""
+    from netops_core.disclosure_strict import default_layer, project, subset_violations
+    from netops_core.disclosure_strict.projection import RECORD_VERBS
+    standard, platform, kind, meta = case["standard"], case["platform"], case["kind"], case["meta"]
+    grammar = default_layer().grammars.get(platform)
+    verbs = (grammar.tables.get(RECORD_VERBS) or ()) if grammar is not None else ()
+    result = {key: case.get(key) for key in ("label", "source", "platform", "kind", "standard_refused")}
+    result["meta"] = {key: list(value) if isinstance(value, tuple) else value for key, value in meta.items()}
+    if standard is None:
+        return result
+    once = project(platform, kind, standard, meta)
+    problems = subset_violations(standard, once.text, once, platform=platform, verbs=verbs,
+                                 unparsed_lines=once.unparsed_lines)
+    twice = project(platform, kind, once.text, meta)
+    if twice.text != once.text:
+        problems.append("not idempotent: S(S(x)) != S(x)")
+    else:
+        problems += ["second pass: " + item for item in subset_violations(
+            once.text, twice.text, twice, platform=platform, verbs=verbs, unparsed_lines=twice.unparsed_lines)]
+    if case.get("stored_v1") and once.text != standard:
+        changed, explained = v1_changes(platform, standard, once)
+        if changed:
+            result["v1_changed_lines"] = changed[:20]
+        if explained:
+            result["v1_explained"] = explained
+    kinds = {}
+    for item in once.provenance:
+        kinds[item.kind] = kinds.get(item.kind, 0) + item.source[1] - item.source[0]
+    lines = sum(kinds.values()) + once.unparsed_lines
+    result.update(lines=lines, hidden=kinds.get("marker", 0) + kinds.get("withheld", 0),
+                  partial=kinds.get("values", 0) + kinds.get("record", 0), dropped=once.unparsed_lines,
+                  coverage=once.coverage, refused=once.refused, strict_layer=once.strict_layer,
+                  violations=problems[:20])
+    return result
+
+
+# Lines of a stored 1.0.17 text that strict may change (the exceptions of the plan): a line that holds a placeholder
+# of the standard redaction among other text is hidden whole; the FortiOS activation-code is a secret field now.
+_FORTI_DEVIATION = re.compile(r"^[ \t]*set activation-code ")
+
+
+def v1_changes(platform, standard, projection):
+    """(unexplained changed source lines, counts of explained changes) of S(x) != x for a stored 1.0.17 text."""
+    from netops_core.disclosure_strict import markers
+    from netops_core.disclosure_strict.projection import split_lines
+    sources = split_lines(standard)
+    outputs = split_lines(projection.text)
+    changed, explained = [], {}
+    for item, (body, _) in zip(projection.provenance, outputs):
+        start, end = item.source
+        if item.kind == "same" or (end - start == 1 and body == sources[start][0]):
+            continue
+        source = sources[start][0]
+        if end - start == 1 and markers.contains_placeholder(source):
+            reason = "placeholder-line"
+        elif end - start == 1 and platform in ("fortios", "fortiadc") and _FORTI_DEVIATION.match(source):
+            reason = "forti-activation-code"
+        else:
+            changed.extend(range(start + 1, end + 1))
+            continue
+        explained[reason] = explained.get(reason, 0) + 1
+    changed.extend(start + 1 for item in projection.dropped for start in range(*item.source))
+    return sorted(changed), explained
+
+
+def strict_file(job):
+    relative, component = job
+    started = time.monotonic()
+    results = []
+    try:
+        cases = strict_cases(relative)
+    except Exception as error:  # a fixture the check cannot read is reported, never skipped silently
+        return [{"label": relative, "component": component, "error": type(error).__name__ + ": " + str(error)[:200]}]
+    for case in cases:
+        case.setdefault("label", relative)
+        try:
+            result = check_case(case)
+        except Exception as error:
+            result = {"label": case["label"], "platform": case["platform"], "kind": case["kind"],
+                      "error": type(error).__name__ + ": " + str(error)[:200]}
+        result["component"] = component
+        results.append(result)
+    if not cases:
+        results.append({"label": relative, "component": component, "source": "none"})
+    for result in results:
+        result["seconds"] = round(time.monotonic() - started, 3)
+    return results
+
+
+def strict_platform_of(relative):
+    """The strict platform a fixture path names (other: none)."""
+    return _strict_platform(relative, platform_of(relative))
+
+
+def strict_jobs(components=None, platforms=None):
+    """(relative path, component) of every fixture; ``platforms`` filters by fixture platform (platform_of) or strict
+    platform (strict_platform_of)."""
+    jobs = []
+    for component in components or sorted(STRICT_FIXTURES):
+        for path in strict_fixtures(component):
+            relative = str(path.relative_to(ROOT))
+            if platforms and not {platform_of(relative), strict_platform_of(relative)} & set(platforms):
+                continue
+            jobs.append((relative, component))
+    return jobs
+
+
+def strict_run(jobs, processes=1):
+    if processes > 1 and len(jobs) > 1:
+        with Pool(processes) as pool:
+            parts = pool.map(strict_file, jobs, chunksize=8)
+    else:
+        parts = [strict_file(job) for job in jobs]
+    return [result for part in parts for result in part]
+
+
+def strict_summary(results):
+    """Counts of the check: cases by source and kind, refusals by reason, violations and the share of hidden lines
+    per platform (the visibility report; not a pass/fail criterion)."""
+    summary = {"files": len({item["label"].split("#")[0] for item in results}), "cases": 0, "by_source": {},
+               "by_kind": {}, "standard_refused": {}, "strict_refused": {}, "coverage": {}, "errors": [],
+               "violations": [], "v1_changed": [], "v1_explained": {},
+               "visibility": {}}
+
+    def bump(table, key, amount=1):
+        table[key] = table.get(key, 0) + amount
+
+    for item in results:
+        if item.get("source") == "none":
+            bump(summary["by_source"], "no-output")
+            continue
+        if "error" in item:
+            summary["errors"].append([item["label"], item["error"]])
+            continue
+        summary["cases"] += 1
+        bump(summary["by_source"], item["source"])
+        bump(summary["by_kind"], item["platform"] + ":" + item["kind"])
+        if item.get("standard_refused"):
+            bump(summary["standard_refused"], item["source"] + ":" + item["standard_refused"])
+            continue
+        bump(summary["coverage"], item["coverage"])
+        if item.get("refused"):
+            bump(summary["strict_refused"], item["platform"] + ":" + item["kind"] + ":" + item["refused"])
+        if item["violations"]:
+            summary["violations"].append([item["label"], item["platform"], item["kind"], item["violations"][:5]])
+        if item.get("v1_changed_lines"):
+            summary["v1_changed"].append([item["label"], item["platform"], item["v1_changed_lines"][:10]])
+        group = "opaque" if item["kind"] == "opaque" else "config"
+        row = summary["visibility"].setdefault(item["platform"], {}).setdefault(
+            group, {"cases": 0, "lines": 0, "hidden": 0, "partial": 0, "dropped": 0})
+        row["cases"] += 1
+        for key in ("lines", "hidden", "partial", "dropped"):
+            row[key] += item[key]
+        for reason, count in (item.get("v1_explained") or {}).items():
+            bump(summary["v1_explained"], reason, count)
+    for rows in summary["visibility"].values():
+        for row in rows.values():
+            row["hidden_share"] = round((row["hidden"] + row["dropped"]) / row["lines"], 4) if row["lines"] else 0.0
+    return summary
+
+
+def catalog_classes():
+    """ssh_read queries per profile (READ_QUERIES) by visibility class; a query without the attribute counts as
+    opaque (the classification comes with the catalogue)."""
+    from netops_helper.query_catalog import READ_QUERIES
+    classes = {}
+    for profile, queries in READ_QUERIES.items():
+        row = classes.setdefault(profile, {})
+        for query in queries.values():
+            name = getattr(query, "visibility", None) or "opaque (unset)"
+            row[name] = row.get(name, 0) + 1
+    return classes
+
+
+def strict_check(args):
+    started = time.monotonic()
+    jobs = strict_jobs(args.component, args.platform)
+    results = strict_run(jobs, max(1, args.jobs))
+    summary = strict_summary(results)
+    summary["seconds"] = round(time.monotonic() - started, 1)
+    summary["catalog"] = catalog_classes()
+    from netops_core.disclosure_strict import strict_layer
+    document = {"schema": STRICT_SCHEMA, "tool": "scripts/redaction_floor_diff.py --check strict-subset",
+                "strict_layer": strict_layer(), "summary": summary, "cases": results}
+    if args.report:
+        args.report.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    shown = {key: summary[key] for key in ("files", "cases", "by_source", "standard_refused", "strict_refused",
+                                           "coverage", "v1_explained", "seconds")}
+    print(json.dumps(shown, sort_keys=True), flush=True)
+    for platform, rows in sorted(summary["visibility"].items()):
+        for group, row in sorted(rows.items()):
+            print("visibility %-18s %-6s cases=%-5d lines=%-7d hidden=%-7d partial=%-6d dropped=%-5d "
+                  "share=%.1f%%" % (
+                platform, group, row["cases"], row["lines"], row["hidden"], row["partial"], row["dropped"],
+                100 * row["hidden_share"]), flush=True)
+    for label, error in summary["errors"]:
+        print("ERROR", label, error, flush=True)
+    for label, platform, kind, problems in summary["violations"]:
+        print("VIOLATION", label, platform, kind, "; ".join(problems), flush=True)
+    for label, platform, lines in summary["v1_changed"]:
+        print("V1-CHANGED", label, platform, "lines", lines, flush=True)
+    return 1 if summary["violations"] or summary["errors"] else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--check", choices=("strict-subset",),
+                        help="instead of a command: project every output fixture to strict and check the subset")
+    parser.add_argument("--component", action="append", choices=sorted(STRICT_FIXTURES),
+                        help="with --check: only these components (repeatable)")
+    parser.add_argument("--platform", action="append",
+                        help="with --check: only these platforms, fixture or strict names (repeatable)")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    parser.add_argument("--report", type=Path, help="with --check: write the JSON report here")
+    if "--check" in sys.argv[1:]:
+        args = parser.parse_args()
+        return strict_check(args)
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("credential-hits")
     command.add_argument("--output", type=Path, required=True)

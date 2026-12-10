@@ -147,7 +147,7 @@ def _diagnostic_vdom_allowed(tree: ast.AST) -> bool:
     enter = functions.get("enter_vdom")
     marker = enter is not None and any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                                        and n.func.id == "context_index" for n in ast.walk(enter))
-    # STARTUP (2026-11-17): the tested identities are not a gate any more (firmware_support reports them), so the
+    # The tested identities are not a gate any more (firmware_support reports them), so the
     # status read is followed directly by the VDOM guards.
     return (len(unscoped) == len(vdom_foreign) == len(reported) == len(unknown) == len(foreign) == len(status) == 1
             and len(contexts) == len(entered) == 1 and marker
@@ -551,7 +551,7 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         ("src/netops_helper/config_junos_adapter.py", "show configuration"): 3,
         ("src/netops_helper/config_fortiadc.py", "show full-configuration"): 2,
         ("src/netops_helper/config_fortios.py", "show full-configuration"): 1,
-        # WIRELESS-NETWORK-SERVICES (RP08): the one Unleashed `show config` template and its exact read-policy admission; the engine
+        # WIRELESS-NETWORK-SERVICES: the one Unleashed `show config` template and its exact read-policy admission; the engine
         # passes only the allowlisted sections with secrets redacted (tests/test_wireless_network_services_ruckus.py).
         ("src/netops_helper/query_catalog/ruckus.py", "show configuration"): 1,
         ("src/netops_helper/read_policy.py", "show configuration"): 1,

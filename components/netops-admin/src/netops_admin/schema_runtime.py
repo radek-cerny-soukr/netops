@@ -7,7 +7,7 @@ import json
 import re
 
 from netops_core import fortios as core_fortios, schema
-from netops_admin import __version__, exec_fortios, fortios, fortios_redact, schema_plan, schema_policy, prediction
+from netops_admin import __version__, exec_fortios, fortios, fortios_redact, gate, schema_plan, schema_policy, prediction
 from netops_admin.errors import Rejected, StateUnreadable, redaction_changed
 from netops_auditor import schema_checks, scoped_fortios, checks_fortios
 from netops_auditor.engine import EVALUATED
@@ -97,9 +97,8 @@ def read_plan(plan):
     # A live plan binds its snapshot input format and secret digest. Legacy plans with neither field
     # can be read, but live verification refuses them. A partial pair is reported as unreadable state.
     marks={"snapshot_input","secret_digest"}
-    # a gated plan of 1.0.19 binds the admin_gate mode and its basis (gate.plan_field), covered by the digest below
     keys=set(plan)-{"security_modes"} if isinstance(plan,dict) else set()
-    if isinstance(plan,dict) and "security_modes" in plan and (not isinstance(plan["security_modes"],dict) or set(plan["security_modes"])!={"admin_gate","gate_basis"} or not all(isinstance(v,str) for v in plan["security_modes"].values())):
+    if isinstance(plan,dict) and "security_modes" in plan and not gate.valid_plan_field(plan["security_modes"]):
         raise Rejected(["schema live transaction security modes are invalid"])
     marked=isinstance(plan,dict) and keys==fields|marks
     if isinstance(plan,dict) and plan.get("format")==FORMAT and fields<keys<fields|marks:

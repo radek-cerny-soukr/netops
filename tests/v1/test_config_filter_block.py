@@ -3,8 +3,21 @@ import asyncio
 import hashlib
 import json
 
-from netops_helper import engine, configuration, proxy
+from netops_helper import disclosure, engine, configuration, proxy
 from test_config_block import enrolled, reading, fixture, A
+
+
+# The Helper is called without the gateway input: these tests check the standard view (disclosure=standard).
+_STANDARD_DISCLOSURE = mock.patch.object(disclosure, "DEFAULT", disclosure.Input(
+    {"schema": "netops-security-modes-1", "disclosure": "standard"}))
+
+
+def setUpModule():
+    _STANDARD_DISCLOSURE.start()
+
+
+def tearDownModule():
+    _STANDARD_DISCLOSURE.stop()
 
 
 class ConfigurationFilterBlock(TestCase):

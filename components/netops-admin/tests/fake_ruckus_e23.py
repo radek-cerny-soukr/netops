@@ -1,4 +1,4 @@
-"""E23 (R25, R26, R28, R30): the simulated Unleashed controller of fake_ruckus extended by an interpreter of the Unleashed 200.15 CLI
+"""The simulated Unleashed controller of fake_ruckus extended by an interpreter of the Unleashed 200.15 CLI
 lines the E23 modules type: the WLAN tuning lines of config-wlan, config-sys with config-sys-snmpv2, config-aaa, the
 debug restore, and the reads show aaa all and show ap all.
 

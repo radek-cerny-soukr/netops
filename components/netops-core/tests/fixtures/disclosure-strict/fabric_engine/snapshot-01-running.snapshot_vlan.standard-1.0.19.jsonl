@@ -1,0 +1,667 @@
+{"kind": "comment", "line": 5, "path": [], "text": "#"}
+{"kind": "comment", "line": 6, "path": [], "text": "# Wed Jan 01 00:00:00 2020 UTC"}
+{"kind": "comment", "line": 7, "path": [], "text": "# box type             : 5520-24T-FabricEngine"}
+{"kind": "comment", "line": 8, "path": [], "text": "# software version     : 9.3.1.0"}
+{"kind": "comment", "line": 9, "path": [], "text": "# cli mode             : ECLI"}
+{"kind": "comment", "line": 10, "path": [], "text": "#"}
+{"kind": "comment", "line": 12, "path": [], "text": "#Card Info :"}
+{"kind": "comment", "line": 14, "path": [], "text": "#  Slot 1 :"}
+{"kind": "comment", "line": 15, "path": [], "text": "#\tCardType          : 5520-24T-FabricEngine"}
+{"kind": "comment", "line": 16, "path": [], "text": "#\tCardDescription   : 5520-24T-FabricEngine"}
+{"kind": "comment", "line": 17, "path": [], "text": "#\tCardSerial#       : [REDACTED]"}
+{"kind": "comment", "line": 18, "path": [], "text": "#\tCardPart#         : [REDACTED]"}
+{"kind": "comment", "line": 19, "path": [], "text": "#\tCardAssemblyDate  :"}
+{"kind": "comment", "line": 20, "path": [], "text": "#\tCardHWRevision    : [REDACTED]"}
+{"kind": "comment", "line": 21, "path": [], "text": "#\tCardHWConfig      :"}
+{"kind": "comment", "line": 22, "path": [], "text": "#\tAdminStatus       : up"}
+{"kind": "comment", "line": 23, "path": [], "text": "#\tOperStatus        : up"}
+{"kind": "comment", "line": 26, "path": [], "text": "#"}
+{"kind": "comment", "line": 27, "path": [], "text": "#!end"}
+{"kind": "comment", "line": 28, "path": [], "text": "#"}
+{"kind": "comment", "line": 31, "path": [], "text": "#"}
+{"kind": "comment", "line": 32, "path": [], "text": "# BOOT CONFIGURATION"}
+{"kind": "comment", "line": 33, "path": [], "text": "#"}
+{"arguments": ["flags", "advanced-feature-bandwidth-reservation", "vim"], "command": "boot config", "kind": "command", "line": 35, "path": []}
+{"arguments": ["flags", "sshd"], "command": "boot config", "kind": "command", "line": 36, "path": []}
+{"kind": "comment", "line": 37, "path": [], "text": "#boot config sio console baud 115200 1"}
+{"kind": "comment", "line": 38, "path": [], "text": "# end boot flags"}
+{"kind": "comment", "line": 40, "path": [], "text": "#"}
+{"kind": "comment", "line": 41, "path": [], "text": "# SPBM CONFIGURATION"}
+{"kind": "comment", "line": 42, "path": [], "text": "#"}
+{"arguments": [], "command": "spbm", "kind": "command", "line": 44, "path": []}
+{"arguments": ["ethertype", "0x8100"], "command": "spbm", "kind": "command", "line": 45, "path": []}
+{"kind": "comment", "line": 47, "path": [], "text": "#"}
+{"kind": "comment", "line": 48, "path": [], "text": "# CLI CONFIGURATION"}
+{"kind": "comment", "line": 50, "path": [], "text": "#"}
+{"arguments": ["\"example-switch-1\""], "command": "prompt", "kind": "command", "line": 52, "path": []}
+{"arguments": ["hash", "sha2"], "command": "password", "kind": "command", "line": 53, "path": []}
+{"kind": "comment", "line": 55, "path": [], "text": "#"}
+{"kind": "comment", "line": 56, "path": [], "text": "# SYSTEM CONFIGURATION"}
+{"kind": "comment", "line": 57, "path": [], "text": "#"}
+{"kind": "comment", "line": 60, "path": [], "text": "#"}
+{"kind": "comment", "line": 61, "path": [], "text": "# LOG CONFIGURATION"}
+{"kind": "comment", "line": 62, "path": [], "text": "#"}
+{"kind": "comment", "line": 65, "path": [], "text": "#"}
+{"kind": "comment", "line": 66, "path": [], "text": "# LINK-FLAP-DETECT CONFIGURATION"}
+{"kind": "comment", "line": 67, "path": [], "text": "#"}
+{"kind": "comment", "line": 70, "path": [], "text": "#"}
+{"kind": "comment", "line": 71, "path": [], "text": "# IEEE VLAN AGING CONFIGURATION"}
+{"kind": "comment", "line": 72, "path": [], "text": "#"}
+{"kind": "comment", "line": 76, "path": [], "text": "#"}
+{"kind": "comment", "line": 77, "path": [], "text": "# ACCESS-POLICY CONFIGURATION"}
+{"kind": "comment", "line": 78, "path": [], "text": "#"}
+{"kind": "comment", "line": 80, "path": [], "text": "#"}
+{"kind": "comment", "line": 81, "path": [], "text": "# SSH CONFIGURATION"}
+{"kind": "comment", "line": 82, "path": [], "text": "#"}
+{"arguments": [], "command": "ssh", "kind": "command", "line": 84, "path": []}
+{"kind": "comment", "line": 86, "path": [], "text": "#"}
+{"kind": "comment", "line": 87, "path": [], "text": "# MCAST SOFTWARE FORWARDING CONFIGURATION"}
+{"kind": "comment", "line": 88, "path": [], "text": "#"}
+{"kind": "comment", "line": 91, "path": [], "text": "#"}
+{"kind": "comment", "line": 92, "path": [], "text": "# SNMP V3 GLOBAL CONFIGURATION"}
+{"kind": "comment", "line": 93, "path": [], "text": "#"}
+{"kind": "comment", "line": 96, "path": [], "text": "#"}
+{"kind": "comment", "line": 98, "path": [], "text": "# SNMP V3 GROUP MEMBERSHIP CONFIGURATION"}
+{"kind": "comment", "line": 99, "path": [], "text": "#"}
+{"kind": "comment", "line": 102, "path": [], "text": "#"}
+{"kind": "comment", "line": 103, "path": [], "text": "# SNMP V3 NOTIFY FILTER CONFIGURATION"}
+{"kind": "comment", "line": 104, "path": [], "text": "#"}
+{"kind": "comment", "line": 107, "path": [], "text": "#"}
+{"kind": "comment", "line": 108, "path": [], "text": "# SNMP V3 MIB VIEW CONFIGURATION"}
+{"kind": "comment", "line": 109, "path": [], "text": "#"}
+{"kind": "comment", "line": 112, "path": [], "text": "#"}
+{"kind": "comment", "line": 113, "path": [], "text": "# SNMP V3 GROUP CONFIGURATION"}
+{"kind": "comment", "line": 114, "path": [], "text": "#"}
+{"kind": "comment", "line": 117, "path": [], "text": "#"}
+{"kind": "comment", "line": 118, "path": [], "text": "# SNMP V3 TARGET ADDRESS CONFIGURATION"}
+{"kind": "comment", "line": 119, "path": [], "text": "#"}
+{"kind": "comment", "line": 123, "path": [], "text": "#"}
+{"kind": "comment", "line": 124, "path": [], "text": "# DDI CONFIGURATION"}
+{"kind": "comment", "line": 125, "path": [], "text": "#"}
+{"kind": "comment", "line": 128, "path": [], "text": "#"}
+{"kind": "comment", "line": 129, "path": [], "text": "# SLOT CONFIGURATION"}
+{"kind": "comment", "line": 130, "path": [], "text": "#"}
+{"kind": "comment", "line": 133, "path": [], "text": "#"}
+{"kind": "comment", "line": 134, "path": [], "text": "# MAC AGING CONFIGURATION"}
+{"kind": "comment", "line": 135, "path": [], "text": "#"}
+{"kind": "comment", "line": 138, "path": [], "text": "#"}
+{"kind": "comment", "line": 139, "path": [], "text": "# SMTP CONFIGURATION"}
+{"kind": "comment", "line": 140, "path": [], "text": "#"}
+{"kind": "comment", "line": 143, "path": [], "text": "#"}
+{"kind": "comment", "line": 144, "path": [], "text": "# WEB CONFIGURATION"}
+{"kind": "comment", "line": 146, "path": [], "text": "#"}
+{"kind": "comment", "line": 150, "path": [], "text": "#"}
+{"kind": "comment", "line": 151, "path": [], "text": "# GLOBAL FDB FILTER CONFIGURATION"}
+{"kind": "comment", "line": 152, "path": [], "text": "#"}
+{"kind": "comment", "line": 157, "path": [], "text": "#"}
+{"kind": "comment", "line": 158, "path": [], "text": "# QOS CONFIGURATION - PHASE I"}
+{"kind": "comment", "line": 159, "path": [], "text": "#"}
+{"kind": "comment", "line": 162, "path": [], "text": "#"}
+{"kind": "comment", "line": 163, "path": [], "text": "# LACP CONFIGURATION"}
+{"kind": "comment", "line": 164, "path": [], "text": "#"}
+{"kind": "comment", "line": 167, "path": [], "text": "#"}
+{"kind": "comment", "line": 168, "path": [], "text": "# VRF CONFIGURATION"}
+{"kind": "comment", "line": 170, "path": [], "text": "#"}
+{"kind": "comment", "line": 173, "path": [], "text": "#"}
+{"kind": "comment", "line": 174, "path": [], "text": "# MAINTENANCE-DOMAIN CONFIGURATION"}
+{"kind": "comment", "line": 175, "path": [], "text": "#"}
+{"kind": "comment", "line": 178, "path": [], "text": "#"}
+{"kind": "comment", "line": 179, "path": [], "text": "# MAINTENANCE-ASSOCIATION CONFIGURATION"}
+{"kind": "comment", "line": 180, "path": [], "text": "#"}
+{"kind": "comment", "line": 183, "path": [], "text": "#"}
+{"kind": "comment", "line": 184, "path": [], "text": "# MAINTENANCE-ENDPOINT CONFIGURATION"}
+{"kind": "comment", "line": 185, "path": [], "text": "#"}
+{"kind": "comment", "line": 188, "path": [], "text": "#"}
+{"kind": "comment", "line": 189, "path": [], "text": "# PORT CHANNELIZE CONFIGURATION"}
+{"kind": "comment", "line": 190, "path": [], "text": "#"}
+{"kind": "comment", "line": 194, "path": [], "text": "#"}
+{"kind": "comment", "line": 195, "path": [], "text": "# PORT CONFIGURATION - PHASE I"}
+{"kind": "comment", "line": 196, "path": [], "text": "#"}
+{"kind": "comment", "line": 199, "path": [], "text": "#"}
+{"kind": "comment", "line": 200, "path": [], "text": "# ISIS SPBM CONFIGURATION"}
+{"kind": "comment", "line": 201, "path": [], "text": "#"}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 203, "path": [{"key": "isis", "kind": "router"}]}
+{"kind": "comment", "line": 206, "path": [], "text": "#"}
+{"kind": "comment", "line": 207, "path": [], "text": "# ISIS SPBM IPVPN CONFIGURATION"}
+{"kind": "comment", "line": 208, "path": [], "text": "#"}
+{"kind": "comment", "line": 210, "path": [], "text": "#"}
+{"kind": "comment", "line": 211, "path": [], "text": "# SPB-PIM-GW CONFIGURATION"}
+{"kind": "comment", "line": 212, "path": [], "text": "#"}
+{"kind": "comment", "line": 215, "path": [], "text": "#"}
+{"kind": "comment", "line": 216, "path": [], "text": "# GLOBAL AUTO-SENSE CONFIGURATION - PHASE I"}
+{"kind": "comment", "line": 218, "path": [], "text": "#"}
+{"arguments": ["auto-mlt", "enable"], "command": "auto-sense", "kind": "command", "line": 220, "path": []}
+{"kind": "comment", "line": 222, "path": [], "text": "#"}
+{"kind": "comment", "line": 223, "path": [], "text": "# MLT CONFIGURATION"}
+{"kind": "comment", "line": 224, "path": [], "text": "#"}
+{"kind": "comment", "line": 227, "path": [], "text": "#"}
+{"kind": "comment", "line": 228, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 229, "path": [], "text": "#"}
+{"kind": "comment", "line": 232, "path": [], "text": "#"}
+{"kind": "comment", "line": 233, "path": [], "text": "# IP PREFIX LIST CONFIGURATION - VRF"}
+{"kind": "comment", "line": 234, "path": [], "text": "#"}
+{"kind": "comment", "line": 237, "path": [], "text": "#"}
+{"kind": "comment", "line": 238, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 239, "path": [], "text": "#"}
+{"kind": "comment", "line": 243, "path": [], "text": "#"}
+{"kind": "comment", "line": 244, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 245, "path": [], "text": "#"}
+{"kind": "comment", "line": 248, "path": [], "text": "#"}
+{"kind": "comment", "line": 249, "path": [], "text": "# RMON CONFIGURATION"}
+{"kind": "comment", "line": 250, "path": [], "text": "#"}
+{"kind": "comment", "line": 253, "path": [], "text": "#"}
+{"kind": "comment", "line": 254, "path": [], "text": "# VLAN CONFIGURATION"}
+{"kind": "comment", "line": 255, "path": [], "text": "#"}
+{"arguments": ["remove", "1", "1/1-1/26", "portmember"], "command": "vlan members", "kind": "command", "line": 257, "path": [{"key": "1", "kind": "vlan"}]}
+{"arguments": ["101", "name", "\"example-vlan\"", "type", "pvlan-mstprstp", "0", "secondary", "4049"], "command": "vlan create", "kind": "command", "line": 258, "path": [{"key": "101", "kind": "vlan"}]}
+{"arguments": ["101", "10100"], "command": "vlan i-sid", "kind": "command", "line": 259, "path": [{"key": "101", "kind": "vlan"}]}
+{"kind": "comment", "line": 261, "path": [], "text": "#"}
+{"kind": "comment", "line": 262, "path": [], "text": "# MSTP CONFIGURATION"}
+{"kind": "comment", "line": 263, "path": [], "text": "#"}
+{"kind": "comment", "line": 267, "path": [], "text": "#"}
+{"kind": "comment", "line": 268, "path": [], "text": "# DVR CONFIGURATION"}
+{"kind": "comment", "line": 269, "path": [], "text": "#"}
+{"kind": "comment", "line": 272, "path": [], "text": "#"}
+{"kind": "comment", "line": 273, "path": [], "text": "# NLS CONFIGURATION"}
+{"kind": "comment", "line": 274, "path": [], "text": "#"}
+{"arguments": [], "command": "mgmt oob", "kind": "context", "line": 276, "path": [{"key": "oob", "kind": "management"}]}
+{"arguments": ["192.0.2.11/24"], "command": "ip address", "kind": "command", "line": 277, "path": [{"key": "oob", "kind": "management"}]}
+{"arguments": ["0.0.0.0/0", "next-hop", "192.0.2.12", "weight", "300"], "command": "ip route", "kind": "command", "line": 278, "path": [{"key": "oob", "kind": "management"}]}
+{"arguments": [], "command": "enable", "kind": "command", "line": 279, "path": [{"key": "oob", "kind": "management"}]}
+{"arguments": ["101"], "command": "mgmt vlan", "kind": "context", "line": 281, "path": [{"key": "101", "kind": "management"}]}
+{"arguments": ["0"], "command": "mac-offset", "kind": "command", "line": 282, "path": [{"key": "101", "kind": "management"}]}
+{"arguments": [], "command": "enable", "kind": "command", "line": 283, "path": [{"key": "101", "kind": "management"}]}
+{"kind": "comment", "line": 286, "path": [], "text": "#"}
+{"kind": "comment", "line": 287, "path": [], "text": "# SERVICE PROBE CONFIGURATION"}
+{"kind": "comment", "line": 288, "path": [], "text": "#"}
+{"kind": "comment", "line": 292, "path": [], "text": "#"}
+{"kind": "comment", "line": 293, "path": [], "text": "# FHS CONFIGURATION"}
+{"kind": "comment", "line": 294, "path": [], "text": "#"}
+{"kind": "comment", "line": 297, "path": [], "text": "#"}
+{"kind": "comment", "line": 298, "path": [], "text": "# MAC ACL CONFIGURATION"}
+{"kind": "comment", "line": 299, "path": [], "text": "#"}
+{"kind": "comment", "line": 302, "path": [], "text": "#"}
+{"kind": "comment", "line": 303, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 304, "path": [], "text": "#"}
+{"kind": "comment", "line": 307, "path": [], "text": "#"}
+{"kind": "comment", "line": 308, "path": [], "text": "# RA-GUARD CONFIGURATION"}
+{"kind": "comment", "line": 309, "path": [], "text": "#"}
+{"kind": "comment", "line": 312, "path": [], "text": "#"}
+{"kind": "comment", "line": 314, "path": [], "text": "# DHCP-GUARD CONFIGURATION"}
+{"kind": "comment", "line": 315, "path": [], "text": "#"}
+{"kind": "comment", "line": 318, "path": [], "text": "#"}
+{"kind": "comment", "line": 319, "path": [], "text": "# FHS SNOOPING CONFIGURATION"}
+{"kind": "comment", "line": 320, "path": [], "text": "#"}
+{"kind": "comment", "line": 323, "path": [], "text": "#"}
+{"kind": "comment", "line": 324, "path": [], "text": "# SFLOW CONFIGURATION"}
+{"kind": "comment", "line": 325, "path": [], "text": "#"}
+{"kind": "comment", "line": 328, "path": [], "text": "#"}
+{"kind": "comment", "line": 329, "path": [], "text": "# DHCP SNOOPING CONFIGURATION"}
+{"kind": "comment", "line": 330, "path": [], "text": "#"}
+{"kind": "comment", "line": 333, "path": [], "text": "#"}
+{"kind": "comment", "line": 334, "path": [], "text": "# VIRTUAL IST CONFIGURATION"}
+{"kind": "comment", "line": 335, "path": [], "text": "#"}
+{"kind": "comment", "line": 339, "path": [], "text": "#"}
+{"kind": "comment", "line": 340, "path": [], "text": "# MLT INTERFACE CONFIGURATION"}
+{"kind": "comment", "line": 341, "path": [], "text": "#"}
+{"kind": "comment", "line": 344, "path": [], "text": "#"}
+{"kind": "comment", "line": 345, "path": [], "text": "# PORT CONFIGURATION - PHASE II"}
+{"kind": "comment", "line": 346, "path": [], "text": "#"}
+{"arguments": ["1/1"], "command": "interface gigabitethernet", "kind": "context", "line": 348, "path": [{"key": "1/1", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 349, "path": [{"key": "1/1", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 350, "path": [{"key": "1/1", "kind": "gigabitethernet"}]}
+{"arguments": ["1/2"], "command": "interface gigabitethernet", "kind": "context", "line": 352, "path": [{"key": "1/2", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 353, "path": [{"key": "1/2", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 354, "path": [{"key": "1/2", "kind": "gigabitethernet"}]}
+{"arguments": ["1/3"], "command": "interface gigabitethernet", "kind": "context", "line": 356, "path": [{"key": "1/3", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 357, "path": [{"key": "1/3", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 358, "path": [{"key": "1/3", "kind": "gigabitethernet"}]}
+{"arguments": ["1/4"], "command": "interface gigabitethernet", "kind": "context", "line": 360, "path": [{"key": "1/4", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 362, "path": [{"key": "1/4", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 363, "path": [{"key": "1/4", "kind": "gigabitethernet"}]}
+{"arguments": ["1/5"], "command": "interface gigabitethernet", "kind": "context", "line": 365, "path": [{"key": "1/5", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 366, "path": [{"key": "1/5", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 367, "path": [{"key": "1/5", "kind": "gigabitethernet"}]}
+{"arguments": ["1/6"], "command": "interface gigabitethernet", "kind": "context", "line": 369, "path": [{"key": "1/6", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 370, "path": [{"key": "1/6", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 371, "path": [{"key": "1/6", "kind": "gigabitethernet"}]}
+{"arguments": ["1/7"], "command": "interface gigabitethernet", "kind": "context", "line": 373, "path": [{"key": "1/7", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 374, "path": [{"key": "1/7", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 375, "path": [{"key": "1/7", "kind": "gigabitethernet"}]}
+{"arguments": ["1/8"], "command": "interface gigabitethernet", "kind": "context", "line": 377, "path": [{"key": "1/8", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 378, "path": [{"key": "1/8", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 379, "path": [{"key": "1/8", "kind": "gigabitethernet"}]}
+{"arguments": ["1/9"], "command": "interface gigabitethernet", "kind": "context", "line": 381, "path": [{"key": "1/9", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 382, "path": [{"key": "1/9", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 383, "path": [{"key": "1/9", "kind": "gigabitethernet"}]}
+{"arguments": ["1/10"], "command": "interface gigabitethernet", "kind": "context", "line": 386, "path": [{"key": "1/10", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 387, "path": [{"key": "1/10", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 388, "path": [{"key": "1/10", "kind": "gigabitethernet"}]}
+{"arguments": ["1/11"], "command": "interface gigabitethernet", "kind": "context", "line": 390, "path": [{"key": "1/11", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 391, "path": [{"key": "1/11", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 392, "path": [{"key": "1/11", "kind": "gigabitethernet"}]}
+{"arguments": ["1/12"], "command": "interface gigabitethernet", "kind": "context", "line": 394, "path": [{"key": "1/12", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 395, "path": [{"key": "1/12", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 396, "path": [{"key": "1/12", "kind": "gigabitethernet"}]}
+{"arguments": ["1/13"], "command": "interface gigabitethernet", "kind": "context", "line": 398, "path": [{"key": "1/13", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 399, "path": [{"key": "1/13", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 400, "path": [{"key": "1/13", "kind": "gigabitethernet"}]}
+{"arguments": ["1/14"], "command": "interface gigabitethernet", "kind": "context", "line": 402, "path": [{"key": "1/14", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 403, "path": [{"key": "1/14", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 404, "path": [{"key": "1/14", "kind": "gigabitethernet"}]}
+{"arguments": ["1/15"], "command": "interface gigabitethernet", "kind": "context", "line": 406, "path": [{"key": "1/15", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 407, "path": [{"key": "1/15", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 408, "path": [{"key": "1/15", "kind": "gigabitethernet"}]}
+{"arguments": ["1/16"], "command": "interface gigabitethernet", "kind": "context", "line": 411, "path": [{"key": "1/16", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 412, "path": [{"key": "1/16", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 413, "path": [{"key": "1/16", "kind": "gigabitethernet"}]}
+{"arguments": ["1/17"], "command": "interface gigabitethernet", "kind": "context", "line": 415, "path": [{"key": "1/17", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 416, "path": [{"key": "1/17", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 417, "path": [{"key": "1/17", "kind": "gigabitethernet"}]}
+{"arguments": ["1/18"], "command": "interface gigabitethernet", "kind": "context", "line": 419, "path": [{"key": "1/18", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 420, "path": [{"key": "1/18", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 421, "path": [{"key": "1/18", "kind": "gigabitethernet"}]}
+{"arguments": ["1/19"], "command": "interface gigabitethernet", "kind": "context", "line": 423, "path": [{"key": "1/19", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 424, "path": [{"key": "1/19", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 425, "path": [{"key": "1/19", "kind": "gigabitethernet"}]}
+{"arguments": ["1/20"], "command": "interface gigabitethernet", "kind": "context", "line": 427, "path": [{"key": "1/20", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 428, "path": [{"key": "1/20", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 429, "path": [{"key": "1/20", "kind": "gigabitethernet"}]}
+{"arguments": ["1/21"], "command": "interface gigabitethernet", "kind": "context", "line": 431, "path": [{"key": "1/21", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 432, "path": [{"key": "1/21", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 434, "path": [{"key": "1/21", "kind": "gigabitethernet"}]}
+{"arguments": ["1/22"], "command": "interface gigabitethernet", "kind": "context", "line": 436, "path": [{"key": "1/22", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 437, "path": [{"key": "1/22", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 438, "path": [{"key": "1/22", "kind": "gigabitethernet"}]}
+{"arguments": ["1/23"], "command": "interface gigabitethernet", "kind": "context", "line": 440, "path": [{"key": "1/23", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 441, "path": [{"key": "1/23", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 442, "path": [{"key": "1/23", "kind": "gigabitethernet"}]}
+{"arguments": ["1/24"], "command": "interface gigabitethernet", "kind": "context", "line": 444, "path": [{"key": "1/24", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 445, "path": [{"key": "1/24", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 446, "path": [{"key": "1/24", "kind": "gigabitethernet"}]}
+{"arguments": ["1/25"], "command": "interface gigabitethernet", "kind": "context", "line": 448, "path": [{"key": "1/25", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 449, "path": [{"key": "1/25", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 450, "path": [{"key": "1/25", "kind": "gigabitethernet"}]}
+{"arguments": ["1/26"], "command": "interface gigabitethernet", "kind": "context", "line": 452, "path": [{"key": "1/26", "kind": "gigabitethernet"}]}
+{"arguments": ["enable"], "command": "auto-sense", "kind": "command", "line": 453, "path": [{"key": "1/26", "kind": "gigabitethernet"}]}
+{"arguments": [], "command": "no shutdown", "kind": "command", "line": 454, "path": [{"key": "1/26", "kind": "gigabitethernet"}]}
+{"kind": "comment", "line": 458, "path": [], "text": "#"}
+{"kind": "comment", "line": 459, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 460, "path": [], "text": "#"}
+{"kind": "comment", "line": 463, "path": [], "text": "#"}
+{"kind": "comment", "line": 464, "path": [], "text": "# IP CONFIGURATION"}
+{"kind": "comment", "line": 465, "path": [], "text": "#"}
+{"kind": "comment", "line": 468, "path": [], "text": "#"}
+{"kind": "comment", "line": 469, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 470, "path": [], "text": "#"}
+{"kind": "comment", "line": 473, "path": [], "text": "#"}
+{"kind": "comment", "line": 474, "path": [], "text": "# IP AS LIST CONFIGURATION - VRF"}
+{"kind": "comment", "line": 475, "path": [], "text": "#"}
+{"kind": "comment", "line": 478, "path": [], "text": "#"}
+{"kind": "comment", "line": 479, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 480, "path": [], "text": "#"}
+{"kind": "comment", "line": 484, "path": [], "text": "#"}
+{"kind": "comment", "line": 485, "path": [], "text": "# IP COMMUNITY LIST CONFIGURATION - VRF"}
+{"kind": "comment", "line": 486, "path": [], "text": "#"}
+{"kind": "comment", "line": 489, "path": [], "text": "#"}
+{"kind": "comment", "line": 490, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 491, "path": [], "text": "#"}
+{"kind": "comment", "line": 494, "path": [], "text": "#"}
+{"kind": "comment", "line": 495, "path": [], "text": "# IP EXTENDED COMMUNITY LIST CONFIGURATION - VRF"}
+{"kind": "comment", "line": 496, "path": [], "text": "#"}
+{"kind": "comment", "line": 499, "path": [], "text": "#"}
+{"kind": "comment", "line": 500, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 501, "path": [], "text": "#"}
+{"kind": "comment", "line": 504, "path": [], "text": "#"}
+{"kind": "comment", "line": 506, "path": [], "text": "# IP ROUTE MAP CONFIGURATION - VRF"}
+{"kind": "comment", "line": 507, "path": [], "text": "#"}
+{"kind": "comment", "line": 510, "path": [], "text": "#"}
+{"kind": "comment", "line": 511, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 512, "path": [], "text": "#"}
+{"kind": "comment", "line": 515, "path": [], "text": "#"}
+{"kind": "comment", "line": 516, "path": [], "text": "# IP CONFIGURATION -  VRF"}
+{"kind": "comment", "line": 517, "path": [], "text": "#"}
+{"kind": "comment", "line": 520, "path": [], "text": "#"}
+{"kind": "comment", "line": 521, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 522, "path": [], "text": "#"}
+{"kind": "comment", "line": 525, "path": [], "text": "#"}
+{"kind": "comment", "line": 526, "path": [], "text": "# BFD CONFIGURATION -  VRF"}
+{"kind": "comment", "line": 527, "path": [], "text": "#"}
+{"kind": "comment", "line": 531, "path": [], "text": "#"}
+{"kind": "comment", "line": 532, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 533, "path": [], "text": "#"}
+{"kind": "comment", "line": 536, "path": [], "text": "#"}
+{"kind": "comment", "line": 537, "path": [], "text": "# CIRCUITLESS IP INTERFACE CONFIGURATION - VRF"}
+{"kind": "comment", "line": 538, "path": [], "text": "#"}
+{"kind": "comment", "line": 541, "path": [], "text": "#"}
+{"kind": "comment", "line": 542, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 543, "path": [], "text": "#"}
+{"kind": "comment", "line": 546, "path": [], "text": "#"}
+{"kind": "comment", "line": 547, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 548, "path": [], "text": "#"}
+{"kind": "comment", "line": 554, "path": [], "text": "#"}
+{"kind": "comment", "line": 555, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 556, "path": [], "text": "#"}
+{"kind": "comment", "line": 559, "path": [], "text": "#"}
+{"kind": "comment", "line": 560, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 561, "path": [], "text": "#"}
+{"kind": "comment", "line": 564, "path": [], "text": "#"}
+{"kind": "comment", "line": 565, "path": [], "text": "# VRRP CONFIGURATION - VRF"}
+{"kind": "comment", "line": 566, "path": [], "text": "#"}
+{"kind": "comment", "line": 569, "path": [], "text": "#"}
+{"kind": "comment", "line": 570, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 571, "path": [], "text": "#"}
+{"kind": "comment", "line": 574, "path": [], "text": "#"}
+{"kind": "comment", "line": 575, "path": [], "text": "# UDP FORWARDING CONFIGURATION - VRF"}
+{"kind": "comment", "line": 576, "path": [], "text": "#"}
+{"kind": "comment", "line": 580, "path": [], "text": "#"}
+{"kind": "comment", "line": 581, "path": [], "text": "# UDP FORWARDING VLAN CONFIGURATION"}
+{"kind": "comment", "line": 582, "path": [], "text": "#"}
+{"kind": "comment", "line": 585, "path": [], "text": "#"}
+{"kind": "comment", "line": 586, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 587, "path": [], "text": "#"}
+{"kind": "comment", "line": 590, "path": [], "text": "#"}
+{"kind": "comment", "line": 591, "path": [], "text": "# DHCP CONFIGURATION - VRF"}
+{"kind": "comment", "line": 592, "path": [], "text": "#"}
+{"kind": "comment", "line": 595, "path": [], "text": "#"}
+{"kind": "comment", "line": 596, "path": [], "text": "# DHCP SERVER CONFIGURATION"}
+{"kind": "comment", "line": 597, "path": [], "text": "#"}
+{"kind": "comment", "line": 600, "path": [], "text": "#"}
+{"kind": "comment", "line": 602, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 603, "path": [], "text": "#"}
+{"kind": "comment", "line": 606, "path": [], "text": "#"}
+{"kind": "comment", "line": 607, "path": [], "text": "# RIP CONFIGURATION - VRF"}
+{"kind": "comment", "line": 608, "path": [], "text": "#"}
+{"kind": "comment", "line": 611, "path": [], "text": "#"}
+{"kind": "comment", "line": 612, "path": [], "text": "# RIP VLAN CONFIGURATION"}
+{"kind": "comment", "line": 613, "path": [], "text": "#"}
+{"kind": "comment", "line": 616, "path": [], "text": "#"}
+{"kind": "comment", "line": 617, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 618, "path": [], "text": "#"}
+{"kind": "comment", "line": 621, "path": [], "text": "#"}
+{"kind": "comment", "line": 622, "path": [], "text": "# IGMP CONFIGURATION - VRF"}
+{"kind": "comment", "line": 623, "path": [], "text": "#"}
+{"kind": "comment", "line": 627, "path": [], "text": "#"}
+{"kind": "comment", "line": 628, "path": [], "text": "# MROUTE CONFIGURATION"}
+{"kind": "comment", "line": 629, "path": [], "text": "#"}
+{"kind": "comment", "line": 632, "path": [], "text": "#"}
+{"kind": "comment", "line": 633, "path": [], "text": "# MCAST RESOURCE USAGE CONFIGURATION"}
+{"kind": "comment", "line": 634, "path": [], "text": "#"}
+{"kind": "comment", "line": 637, "path": [], "text": "#"}
+{"kind": "comment", "line": 638, "path": [], "text": "# MCAST RESOURCE USAGE CONFIGURATION"}
+{"kind": "comment", "line": 639, "path": [], "text": "#"}
+{"kind": "comment", "line": 642, "path": [], "text": "#"}
+{"kind": "comment", "line": 643, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 644, "path": [], "text": "#"}
+{"kind": "comment", "line": 647, "path": [], "text": "#"}
+{"kind": "comment", "line": 648, "path": [], "text": "# TIMED PRUNE CONFIGURATION - VRF"}
+{"kind": "comment", "line": 650, "path": [], "text": "#"}
+{"kind": "comment", "line": 653, "path": [], "text": "#"}
+{"kind": "comment", "line": 654, "path": [], "text": "# IPFIX CONFIGURATION"}
+{"kind": "comment", "line": 655, "path": [], "text": "#"}
+{"kind": "comment", "line": 658, "path": [], "text": "#"}
+{"kind": "comment", "line": 659, "path": [], "text": "# RSMLT CONFIGURATION"}
+{"kind": "comment", "line": 660, "path": [], "text": "#"}
+{"kind": "comment", "line": 663, "path": [], "text": "#"}
+{"kind": "comment", "line": 664, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 665, "path": [], "text": "#"}
+{"kind": "comment", "line": 668, "path": [], "text": "#"}
+{"kind": "comment", "line": 669, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 670, "path": [], "text": "#"}
+{"kind": "comment", "line": 674, "path": [], "text": "#"}
+{"kind": "comment", "line": 675, "path": [], "text": "# MROUTE6 CONFIGURATION"}
+{"kind": "comment", "line": 676, "path": [], "text": "#"}
+{"kind": "comment", "line": 679, "path": [], "text": "#"}
+{"kind": "comment", "line": 680, "path": [], "text": "# ISIS CONFIGURATION"}
+{"kind": "comment", "line": 681, "path": [], "text": "#"}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 683, "path": [{"key": "isis", "kind": "router"}]}
+{"arguments": ["l1"], "command": "is-type", "kind": "command", "line": 684, "path": [{"key": "isis", "kind": "router"}]}
+{"arguments": ["enable"], "command": "router isis", "kind": "command", "line": 686, "path": []}
+{"kind": "comment", "line": 688, "path": [], "text": "#"}
+{"kind": "comment", "line": 689, "path": [], "text": "# LOGICAL ISIS CONFIGURATION"}
+{"kind": "comment", "line": 690, "path": [], "text": "#"}
+{"kind": "comment", "line": 693, "path": [], "text": "#"}
+{"kind": "comment", "line": 694, "path": [], "text": "# VLAN NODAL MEP/MIP CONFIGURATION"}
+{"kind": "comment", "line": 695, "path": [], "text": "#"}
+{"kind": "comment", "line": 699, "path": [], "text": "#"}
+{"kind": "comment", "line": 700, "path": [], "text": "# QOS CONFIGURATION - PHASE II"}
+{"kind": "comment", "line": 701, "path": [], "text": "#"}
+{"arguments": ["queue-profile", "1", "member", "add", "1/1-1/26"], "command": "qos", "kind": "command", "line": 703, "path": []}
+{"kind": "comment", "line": 705, "path": [], "text": "#"}
+{"kind": "comment", "line": 706, "path": [], "text": "# CFM CONFIGURATION - PHASE II"}
+{"kind": "comment", "line": 707, "path": [], "text": "#"}
+{"arguments": ["spbm", "enable"], "command": "cfm", "kind": "command", "line": 709, "path": []}
+{"kind": "comment", "line": 711, "path": [], "text": "#"}
+{"kind": "comment", "line": 712, "path": [], "text": "# DIAG CONFIGURATION"}
+{"kind": "comment", "line": 713, "path": [], "text": "#"}
+{"kind": "comment", "line": 716, "path": [], "text": "#"}
+{"kind": "comment", "line": 717, "path": [], "text": "# NTP CONFIGURATION"}
+{"kind": "comment", "line": 718, "path": [], "text": "#"}
+{"arguments": [], "command": "no ntp", "kind": "command", "line": 720, "path": []}
+{"kind": "comment", "line": 723, "path": [], "text": "#"}
+{"kind": "comment", "line": 724, "path": [], "text": "# ES CONFIGURATION"}
+{"kind": "comment", "line": 725, "path": [], "text": "#"}
+{"kind": "comment", "line": 728, "path": [], "text": "#"}
+{"kind": "comment", "line": 729, "path": [], "text": "#  [REDACTED]"}
+{"kind": "comment", "line": 730, "path": [], "text": "#"}
+{"arguments": [], "command": "router ospf", "kind": "context", "line": 732, "path": [{"key": "ospf", "kind": "router"}]}
+{"kind": "comment", "line": 735, "path": [], "text": "#"}
+{"kind": "comment", "line": 736, "path": [], "text": "#  OSPF CONFIGURATION - VRF"}
+{"kind": "comment", "line": 737, "path": [], "text": "#"}
+{"kind": "comment", "line": 740, "path": [], "text": "#"}
+{"kind": "comment", "line": 741, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 742, "path": [], "text": "#"}
+{"kind": "comment", "line": 746, "path": [], "text": "#"}
+{"kind": "comment", "line": 747, "path": [], "text": "# OSPF ACCEPT CONFIGURATION - VRF"}
+{"kind": "comment", "line": 748, "path": [], "text": "#"}
+{"kind": "comment", "line": 751, "path": [], "text": "#"}
+{"kind": "comment", "line": 752, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 753, "path": [], "text": "#"}
+{"kind": "comment", "line": 756, "path": [], "text": "#"}
+{"kind": "comment", "line": 757, "path": [], "text": "# BGP CONFIGURATION - VRF"}
+{"kind": "comment", "line": 758, "path": [], "text": "#"}
+{"kind": "comment", "line": 761, "path": [], "text": "#"}
+{"kind": "comment", "line": 762, "path": [], "text": "# ISIS SPBM IPVPNV6 CONFIGURATION"}
+{"kind": "comment", "line": 763, "path": [], "text": "#"}
+{"kind": "comment", "line": 765, "path": [], "text": "#"}
+{"kind": "comment", "line": 766, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 767, "path": [], "text": "#"}
+{"kind": "comment", "line": 771, "path": [], "text": "#"}
+{"kind": "comment", "line": 772, "path": [], "text": "# IP ISID LIST CONFIGURATION - VRF"}
+{"kind": "comment", "line": 773, "path": [], "text": "#"}
+{"kind": "comment", "line": 776, "path": [], "text": "#"}
+{"kind": "comment", "line": 777, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 778, "path": [], "text": "#"}
+{"kind": "comment", "line": 781, "path": [], "text": "#"}
+{"kind": "comment", "line": 782, "path": [], "text": "# ISIS ACCEPT CONFIGURATION - VRF"}
+{"kind": "comment", "line": 783, "path": [], "text": "#"}
+{"kind": "comment", "line": 786, "path": [], "text": "#"}
+{"kind": "comment", "line": 787, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 788, "path": [], "text": "#"}
+{"kind": "comment", "line": 791, "path": [], "text": "#"}
+{"kind": "comment", "line": 792, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 794, "path": [], "text": "#"}
+{"kind": "comment", "line": 797, "path": [], "text": "#"}
+{"kind": "comment", "line": 798, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 799, "path": [], "text": "#"}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 801, "path": [{"key": "isis", "kind": "router"}]}
+{"kind": "comment", "line": 804, "path": [], "text": "#"}
+{"kind": "comment", "line": 805, "path": [], "text": "# IP REDISTRIBUTION CONFIGURATION - VRF"}
+{"kind": "comment", "line": 806, "path": [], "text": "#"}
+{"kind": "comment", "line": 809, "path": [], "text": "#"}
+{"kind": "comment", "line": 810, "path": [], "text": "# OSPF VLAN CONFIGURATION"}
+{"kind": "comment", "line": 811, "path": [], "text": "#"}
+{"kind": "comment", "line": 814, "path": [], "text": "#"}
+{"kind": "comment", "line": 815, "path": [], "text": "# OSPF PORT CONFIGURATION"}
+{"kind": "comment", "line": 816, "path": [], "text": "#"}
+{"kind": "comment", "line": 820, "path": [], "text": "#"}
+{"kind": "comment", "line": 821, "path": [], "text": "# OSPF LOOPBACK CONFIGURATION"}
+{"kind": "comment", "line": 822, "path": [], "text": "#"}
+{"kind": "comment", "line": 825, "path": [], "text": "#"}
+{"kind": "comment", "line": 826, "path": [], "text": "# RIP PORT CONFIGURATION"}
+{"kind": "comment", "line": 827, "path": [], "text": "#"}
+{"kind": "comment", "line": 830, "path": [], "text": "#"}
+{"kind": "comment", "line": 831, "path": [], "text": "# IPVPN CONFIGURATION"}
+{"kind": "comment", "line": 832, "path": [], "text": "#"}
+{"kind": "comment", "line": 834, "path": [], "text": "#"}
+{"kind": "comment", "line": 835, "path": [], "text": "# SLPP CONFIGURATION"}
+{"kind": "comment", "line": 836, "path": [], "text": "#"}
+{"kind": "comment", "line": 839, "path": [], "text": "#"}
+{"kind": "comment", "line": 840, "path": [], "text": "# RATE LIMIT CONFIGURATION"}
+{"kind": "comment", "line": 842, "path": [], "text": "#"}
+{"kind": "comment", "line": 845, "path": [], "text": "#"}
+{"kind": "comment", "line": 846, "path": [], "text": "# FILTER CONFIGURATION"}
+{"kind": "comment", "line": 847, "path": [], "text": "#"}
+{"kind": "comment", "line": 850, "path": [], "text": "#"}
+{"kind": "comment", "line": 851, "path": [], "text": "# APPLICATION TELEMETRY CONFIGURATION"}
+{"kind": "comment", "line": 852, "path": [], "text": "#"}
+{"kind": "comment", "line": 855, "path": [], "text": "#"}
+{"kind": "comment", "line": 856, "path": [], "text": "# IPV6 TUNNEL CONFIGURATION"}
+{"kind": "comment", "line": 857, "path": [], "text": "#"}
+{"kind": "comment", "line": 860, "path": [], "text": "#"}
+{"kind": "comment", "line": 861, "path": [], "text": "#  [REDACTED]"}
+{"kind": "comment", "line": 862, "path": [], "text": "#"}
+{"kind": "comment", "line": 866, "path": [], "text": "#"}
+{"kind": "comment", "line": 867, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 868, "path": [], "text": "#"}
+{"arguments": [], "command": "router rip", "kind": "context", "line": 870, "path": [{"key": "rip", "kind": "router"}]}
+{"kind": "comment", "line": 872, "path": [], "text": "#"}
+{"kind": "comment", "line": 873, "path": [], "text": "# IPV6 MGMT INTERFACE CONFIGURATION"}
+{"kind": "comment", "line": 874, "path": [], "text": "#"}
+{"kind": "comment", "line": 877, "path": [], "text": "#"}
+{"kind": "comment", "line": 878, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 879, "path": [], "text": "#"}
+{"kind": "comment", "line": 881, "path": [], "text": "#"}
+{"kind": "comment", "line": 882, "path": [], "text": "# IPV6 MGMT INTERFACE CONFIGURATION"}
+{"kind": "comment", "line": 883, "path": [], "text": "#"}
+{"kind": "comment", "line": 886, "path": [], "text": "#"}
+{"kind": "comment", "line": 887, "path": [], "text": "# CIRCUITLESS IPV6 OSPF CONFIGURATION"}
+{"kind": "comment", "line": 888, "path": [], "text": "#"}
+{"kind": "comment", "line": 892, "path": [], "text": "#"}
+{"kind": "comment", "line": 893, "path": [], "text": "# IPV6 OSPF VLAN CONFIGURATION"}
+{"kind": "comment", "line": 894, "path": [], "text": "#"}
+{"kind": "comment", "line": 897, "path": [], "text": "#"}
+{"kind": "comment", "line": 898, "path": [], "text": "# IPV6 OSPF PORT CONFIGURATION"}
+{"kind": "comment", "line": 899, "path": [], "text": "#"}
+{"kind": "comment", "line": 902, "path": [], "text": "#"}
+{"kind": "comment", "line": 903, "path": [], "text": "# IPV6 RIP VLAN CONFIGURATION"}
+{"kind": "comment", "line": 904, "path": [], "text": "#"}
+{"kind": "comment", "line": 907, "path": [], "text": "#"}
+{"kind": "comment", "line": 908, "path": [], "text": "# IPV6 RIP PORT CONFIGURATION"}
+{"kind": "comment", "line": 909, "path": [], "text": "#"}
+{"kind": "comment", "line": 912, "path": [], "text": "#"}
+{"kind": "comment", "line": 914, "path": [], "text": "# IPV6 VRRP VLAN CONFIGURATION"}
+{"kind": "comment", "line": 915, "path": [], "text": "#"}
+{"kind": "comment", "line": 918, "path": [], "text": "#"}
+{"kind": "comment", "line": 919, "path": [], "text": "# IPV6 VRRP PORT CONFIGURATION"}
+{"kind": "comment", "line": 920, "path": [], "text": "#"}
+{"kind": "comment", "line": 923, "path": [], "text": "#"}
+{"kind": "comment", "line": 924, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 925, "path": [], "text": "#"}
+{"kind": "comment", "line": 928, "path": [], "text": "#"}
+{"kind": "comment", "line": 929, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 930, "path": [], "text": "#"}
+{"kind": "comment", "line": 933, "path": [], "text": "#"}
+{"kind": "comment", "line": 934, "path": [], "text": "# IPV6 NEIGHBOR CONFIGURATION - VRF"}
+{"kind": "comment", "line": 935, "path": [], "text": "#"}
+{"kind": "comment", "line": 939, "path": [], "text": "#"}
+{"kind": "comment", "line": 940, "path": [], "text": "# IPV6 STATIC ROUTE BFD CONFIGURATION - VRF"}
+{"kind": "comment", "line": 941, "path": [], "text": "#"}
+{"kind": "comment", "line": 944, "path": [], "text": "#"}
+{"kind": "comment", "line": 945, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 946, "path": [], "text": "#"}
+{"kind": "comment", "line": 950, "path": [], "text": "#"}
+{"kind": "comment", "line": 951, "path": [], "text": "# IPV6 DHCP CONFIGURATION - VRF"}
+{"kind": "comment", "line": 952, "path": [], "text": "#"}
+{"kind": "comment", "line": 955, "path": [], "text": "#"}
+{"kind": "comment", "line": 956, "path": [], "text": "# I-SID NAME CONFIGURATION"}
+{"kind": "comment", "line": 957, "path": [], "text": "#"}
+{"arguments": ["10100", "\"example service\""], "command": "i-sid name", "kind": "command", "line": 959, "path": [{"key": "10100", "kind": "i-sid"}]}
+{"kind": "comment", "line": 962, "path": [], "text": "#"}
+{"kind": "comment", "line": 963, "path": [], "text": "# I-SID CONFIGURATION"}
+{"kind": "comment", "line": 964, "path": [], "text": "#"}
+{"kind": "comment", "line": 967, "path": [], "text": "#"}
+{"kind": "comment", "line": 968, "path": [], "text": "# DHCP SNOOPING BINDING CONFIGURATION"}
+{"kind": "comment", "line": 969, "path": [], "text": "#"}
+{"kind": "comment", "line": 972, "path": [], "text": "#"}
+{"kind": "comment", "line": 973, "path": [], "text": "# GLOBAL AUTO-SENSE CONFIGURATION - PHASE II"}
+{"kind": "comment", "line": 974, "path": [], "text": "#"}
+{"arguments": ["onboarding", "i-sid", "10100"], "command": "auto-sense", "kind": "command", "line": 976, "path": []}
+{"kind": "comment", "line": 978, "path": [], "text": "#"}
+{"kind": "comment", "line": 979, "path": [], "text": "# VNID CONFIGURATION"}
+{"kind": "comment", "line": 980, "path": [], "text": "#"}
+{"kind": "comment", "line": 986, "path": [], "text": "#"}
+{"kind": "comment", "line": 987, "path": [], "text": "# RADIUS CONFIGURATION"}
+{"kind": "comment", "line": 988, "path": [], "text": "#"}
+{"kind": "comment", "line": 991, "path": [], "text": "#"}
+{"kind": "comment", "line": 992, "path": [], "text": "# TACACS CONFIGURATION"}
+{"kind": "comment", "line": 993, "path": [], "text": "#"}
+{"kind": "comment", "line": 996, "path": [], "text": "#"}
+{"kind": "comment", "line": 997, "path": [], "text": "# LLDP  CONFIGURATION"}
+{"kind": "comment", "line": 998, "path": [], "text": "#"}
+{"kind": "comment", "line": 1001, "path": [], "text": "#"}
+{"kind": "comment", "line": 1002, "path": [], "text": "# EAP  CONFIGURATION"}
+{"kind": "comment", "line": 1003, "path": [], "text": "#"}
+{"kind": "comment", "line": 1006, "path": [], "text": "#"}
+{"kind": "comment", "line": 1007, "path": [], "text": "# MACSEC CONFIGURATION"}
+{"kind": "comment", "line": 1008, "path": [], "text": "#"}
+{"kind": "comment", "line": 1011, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 1014, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 1018, "path": [], "text": "#"}
+{"kind": "comment", "line": 1019, "path": [], "text": "# FABRIC ATTACH CONFIGURATION"}
+{"kind": "comment", "line": 1020, "path": [], "text": "#"}
+{"kind": "comment", "line": 1023, "path": [], "text": "#"}
+{"kind": "comment", "line": 1024, "path": [], "text": "# ENDPOINT TRACKING CONFIGURATION"}
+{"kind": "comment", "line": 1025, "path": [], "text": "#"}
+{"kind": "comment", "line": 1028, "path": [], "text": "#"}
+{"kind": "comment", "line": 1029, "path": [], "text": "# SPB-PIM-GW CONFIGURATION"}
+{"kind": "comment", "line": 1030, "path": [], "text": "#"}
+{"kind": "comment", "line": 1034, "path": [], "text": "#"}
+{"kind": "comment", "line": 1035, "path": [], "text": "#  APPLICATION CONFIGURATION"}
+{"kind": "comment", "line": 1036, "path": [], "text": "#"}
+{"kind": "comment", "line": 1043, "path": [], "text": "#"}
+{"kind": "comment", "line": 1044, "path": [], "text": "# IPSEC CONFIGURATION"}
+{"kind": "comment", "line": 1045, "path": [], "text": "#"}
+{"kind": "comment", "line": 1048, "path": [], "text": "#"}
+{"kind": "comment", "line": 1049, "path": [], "text": "# IPSEC POLICY TABLE CONFIGURATION"}
+{"kind": "comment", "line": 1050, "path": [], "text": "#"}
+{"kind": "comment", "line": 1053, "path": [], "text": "#"}
+{"kind": "comment", "line": 1054, "path": [], "text": "# IPSEC SA TABLE CONFIGURATION"}
+{"kind": "comment", "line": 1055, "path": [], "text": "#"}
+{"kind": "comment", "line": 1059, "path": [], "text": "#"}
+{"kind": "comment", "line": 1060, "path": [], "text": "# IPSEC SA POLICY LINK TABLE CONFIGURATION"}
+{"kind": "comment", "line": 1061, "path": [], "text": "#"}
+{"kind": "comment", "line": 1064, "path": [], "text": "#"}
+{"kind": "comment", "line": 1065, "path": [], "text": "# IPV6 OSPFV3 IPSEC CONFIGURATION"}
+{"kind": "comment", "line": 1066, "path": [], "text": "#"}
+{"kind": "comment", "line": 1069, "path": [], "text": "#"}
+{"kind": "comment", "line": 1070, "path": [], "text": "# IPV6 IPSEC INTERFACE CONFIGURATION"}
+{"kind": "comment", "line": 1071, "path": [], "text": "#"}
+{"kind": "comment", "line": 1074, "path": [], "text": "#"}
+{"kind": "comment", "line": 1075, "path": [], "text": "# IP IPSEC INTERFACE CONFIGURATION"}
+{"kind": "comment", "line": 1076, "path": [], "text": "#"}
+{"kind": "comment", "line": 1084, "path": [], "text": "#"}
+{"kind": "comment", "line": 1085, "path": [], "text": "# IKE CONFIGURATION"}
+{"kind": "comment", "line": 1086, "path": [], "text": "#"}
+{"kind": "comment", "line": 1091, "path": [], "text": "#"}
+{"kind": "comment", "line": 1092, "path": [], "text": "#  [REDACTED]"}
+{"kind": "comment", "line": 1093, "path": [], "text": "#"}
+{"kind": "comment", "line": 1096, "path": [], "text": "#"}
+{"kind": "comment", "line": 1097, "path": [], "text": "# ISIS MULTI-AREA CONFIGURATION"}
+{"kind": "comment", "line": 1098, "path": [], "text": "#"}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 1100, "path": [{"key": "isis", "kind": "router"}]}
+{"kind": "comment", "line": 1106, "path": [], "text": "#"}
+{"kind": "comment", "line": 1107, "path": [], "text": "# NODE ALIAS CONFIGURATION"}
+{"kind": "comment", "line": 1108, "path": [], "text": "#"}
+{"kind": "comment", "line": 1116, "path": [], "text": "#"}
+{"kind": "comment", "line": 1117, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 1119, "path": [], "text": "#"}
+{"kind": "comment", "line": 1120, "path": [], "text": "#"}
+{"kind": "comment", "line": 1123, "path": [], "text": "#"}
+{"kind": "comment", "line": 1124, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 1128, "path": [], "text": "#"}
+{"kind": "comment", "line": 1130, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 1131, "path": [], "text": "#"}
+{"kind": "comment", "line": 1136, "path": [], "text": "#"}
+{"kind": "comment", "line": 1137, "path": [], "text": "# [REDACTED]"}
+{"kind": "comment", "line": 1138, "path": [], "text": "#"}

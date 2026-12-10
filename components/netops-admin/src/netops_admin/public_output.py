@@ -51,3 +51,11 @@ def public_record(document):
     """The one output projection of a document of Admin: the undo envelope stays in the private journal
     (junos_aaa.public_document) and every string goes through public_text."""
     return project(junos_aaa.public_document(document))
+
+
+def response(document):
+    """Project an Admin response and report that no disclosure allowlist was applied."""
+    document = public_record(document)
+    if isinstance(document, dict):
+        document["strict_layer"] = None
+    return document

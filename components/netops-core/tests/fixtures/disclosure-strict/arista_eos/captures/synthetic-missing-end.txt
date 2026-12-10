@@ -1,0 +1,2 @@
+! Command: show running-config
+hostname truncated-eos

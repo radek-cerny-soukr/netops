@@ -189,7 +189,7 @@ def test_eos_release_1_0_15_requires_fresh_enrollment(tmp_path, monkeypatch, cap
         assert case.path.read_bytes() == before
         assert runtime.store.enrollment(name) == case.certificate
         assert case.command("unblock", "--reason", "Verified EOS accounts, AAA settings and roles") == (
-            0, {"device": name, "unblocked": True})
+            0, {"device": name, "unblocked": True, "strict_layer": None})
         assert runtime.store.baseline_document(name) is None
         refused_write(case)
     assert runtime.store.enrollment(name) == case.certificate
@@ -274,7 +274,7 @@ def test_eos_recovery_refuses_a_baseline_changed_during_the_self_test(tmp_path, 
     assert record["result"] == "reverted" and "enrollment" not in record
 
     assert case.command("unblock", "--reason", "Verified EOS accounts, AAA settings and roles") == (
-        0, {"device": name, "unblocked": True})
+        0, {"device": name, "unblocked": True, "strict_layer": None})
     assert runtime.store.baseline_document(name) is None
     code, record = case.command("enroll")
     assert (code, record.get("enrollment")) == (0, "valid"), record
@@ -784,7 +784,7 @@ def test_enrollment_self_test_changes_the_description_and_is_reverted(tmp_path):
 
 @pytest.mark.parametrize("inventory", [False, True], ids=["plain", "account-inventory"])
 def test_enrollment_without_the_1_0_16_marker_writes_the_baseline_as_before(tmp_path, inventory):
-    # The same assertions pass against 1.0.17 before the EOS recovery (59828844).
+    # The same assertions pass against 1.0.17 before the EOS recovery.
     from netops_admin import enrollment
     from netops_admin.state import write_atomic
 

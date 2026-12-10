@@ -55,7 +55,7 @@ class HelperRedactionContract(unittest.TestCase):
         auth=types.SimpleNamespace(alias="synthetic",secrets=(),output_secrets=(),redaction_secrets=(),read_inventory={})
         pem="-----BEGIN PRIVATE KEY-----\n"+"x"*2_000_001+"\n-----END PRIVATE KEY-----"
         # Identity plus the VDOM lines of a real no-VDOM status (helper fixtures real/fortios/fg60f_7.6.8_ipv6_20261114/
-        # 01-version.txt lines 29-32); without them the read is refused as vdom_unverified (168e2a5) before the cap.
+        # 01-version.txt lines 29-32); without them the read is refused as vdom_unverified before the cap.
         status=("Version: FortiGate-VM64-KVM v7.6.7,build3704,release\nCurrent virtual domain: root\n"
                 "Max number of virtual domains: 10\nVirtual domains status: 1 in NAT mode, 0 in TP mode\n"
                 "Virtual domain configuration: disable\n")

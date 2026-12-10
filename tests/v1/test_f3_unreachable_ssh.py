@@ -1,4 +1,4 @@
-"""F3: an unreachable SSH target must not be reported as a host key problem.
+"""An unreachable SSH target must not be reported as a host key problem.
 
 Run inside the product image with `--network none`, so 192.0.2.1 (TEST-NET-1)
 has no route. Every other peer is a socket this test opens on 127.0.0.1.

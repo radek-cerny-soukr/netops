@@ -45,7 +45,7 @@ def fdb(mac, vlan="10"):
     return "show mac address-table address %s vlan %s | json" % (mac, vlan)
 
 
-# peer behind the gateway 198.51.100.1 (OSPF route via Vlan10), the gateway learned on the port (S2)
+# peer behind the gateway 198.51.100.1 (OSPF route via Vlan10), the gateway learned on the port
 GATEWAY = {
     route("192.0.2.201"): mgmt("show-ip-route-vrf-default-192.0.2.201-json__ospf-via-vlan10.json"),
     arp("198.51.100.1"): mgmt("show-ip-arp-vrf-default-198.51.100.1-json.json"),
@@ -86,7 +86,7 @@ def enforce_preview(tmp_path, monkeypatch, device, impact=PORT):
 
 
 def test_access_port_with_oob_management_is_allowed_after_the_route_lookup(tmp_path, monkeypatch):
-    """S5: the SSH session reaches the switch through Management0 (the lab): ready; after the route lookup no ARP or
+    """The SSH session reaches the switch through Management0 (the lab): ready; after the route lookup no ARP or
     FDB read."""
     device = device_with()
     runtime, warn, result, commands = enforce_preview(tmp_path, monkeypatch, device)
@@ -163,7 +163,7 @@ FAILURES = {
 @pytest.mark.parametrize("failure", sorted(FAILURES))
 @pytest.mark.parametrize("impact", [None, PORT])
 def test_failed_management_path_reading_is_refused(tmp_path, monkeypatch, failure, impact):
-    """S7: a command error, an unrecognised or empty answer refuses as unreadable, also before the consent."""
+    """A command error, an unrecognised or empty answer refuses as unreadable, also before the consent."""
     device = device_with("198.51.100.2", FAILURES[failure])
     runtime, warn, result, _ = enforce_preview(tmp_path, monkeypatch, device, impact)
     assert warn["result"] == ("ready" if impact else "rejected")

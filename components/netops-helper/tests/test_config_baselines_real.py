@@ -78,27 +78,38 @@ print(json.dumps(result))
     assert set(record) == {'version', 'target', 'snapshot_id', 'approved_at', 'section', 'firmware',
                            'profile', 'include_defaults', 'metadata', 'redacted_count', 'content_sha256', 'text',
                            'redaction_version'}
+    assert record['version'] == 1 and record['content_sha256'] == approved['baseline_sha256']
     assert record['redaction_version'] == 2 and 'set vlanid 4091' in record['text'] and auth.secret not in disk
 
 
 def test_failed_approval_keeps_previous_baseline(wire, baseline_state, monkeypatch):
+    import netops.files
+
     auth = _auth()
     first = _read(wire, auth, CONFIG)
     engine.config_read(auth, 'fortios', SECTION, snapshot_id=first['snapshot_id'],
                        content_sha256=first['content_sha256'], approve_baseline=True)
     path = next(baseline_state.glob('*.json'))
     previous = path.read_bytes()
+    sidecar, = baseline_state.glob('*.disclosure')
+    previous_approval = sidecar.read_bytes()
     second = _read(wire, auth, _after(CONFIG, VOICE, '                set status down\n'))
-    import netops.files
-    def refuse(*args, **kwargs):
-        raise OSError('simulated full disk')
+    write = netops.files.write_private
+
+    def refuse(path, *args, **kwargs):
+        if str(path).endswith('.json'):
+            raise OSError('simulated full disk')
+        return write(path, *args, **kwargs)
+
     monkeypatch.setattr(netops.files, 'write_private', refuse)
     with pytest.raises(engine.ConfigurationRefusal) as refused:
         engine.config_read(auth, 'fortios', SECTION, snapshot_id=second['snapshot_id'],
                            content_sha256=second['content_sha256'], approve_baseline=True)
     assert refused.value.code == 'config_baseline_unavailable'
     assert path.read_bytes() == previous
-    assert engine.config_diff(auth, 'fortios', 'baseline', second['snapshot_id'])['identical'] is False
+    assert sidecar.read_bytes() == previous_approval
+    result = engine.config_diff(auth, 'fortios', 'baseline', second['snapshot_id'])
+    assert result['identical'] is False and result['baseline_snapshot'] == first['snapshot_id']
 
 
 # Captured using the configuration account, with no device writes.
@@ -132,11 +143,13 @@ from pathlib import Path
 from types import SimpleNamespace
 import pytest
 sys.path.insert(0, str(Path.cwd() / 'tests'))
-from netops_helper import configuration
+from netops_helper import configuration, disclosure
 from test_config_diff_ios_family import env as make_env
 from test_config_baselines_real import _real_ios
 from test_config_baselines import read, diff
 assert not configuration._SNAPSHOTS
+# The new process has no gateway input: the restart is checked in the standard view.
+disclosure.DEFAULT = disclosure.Input({'schema': 'netops-security-modes-1', 'disclosure': 'standard'})
 with pytest.MonkeyPatch.context() as patch:
     fixture = make_env.__wrapped__(SimpleNamespace(param='cisco_ios'), Path(sys.argv[1]), patch)
     env = next(fixture)

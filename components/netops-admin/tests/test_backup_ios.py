@@ -162,7 +162,7 @@ def test_ios_preview_scheduled_capture_retention_status_and_unseal(wire, operato
         without_secrets.delenv('NETOPS_BACKUP_PASSWORD')
         rc, plan = run(args)
         assert rc == 0 and plan['result'] == 'ready'
-        assert run(status)[1] == {'result': 'missing', 'last_backup': None}
+        assert run(status)[1] == {'result': 'missing', 'last_backup': None, 'strict_layer': None}
     assert events == [] and not list(directory.iterdir())
     command = [*args, '--confirm', plan['plan_sha256']]
     rc, first = run(command)
@@ -179,7 +179,7 @@ def test_ios_preview_scheduled_capture_retention_status_and_unseal(wire, operato
     assert rc == 0 and latest['artifact'] == encrypted.name and latest['last_backup'].endswith('Z')
     restored = directory / 'restore.cfg'
     unseal = ['backup-unseal', '--platform', 'ios', '--input', str(encrypted), '--output', str(restored)]
-    assert run(unseal) == (0, {'result': 'confirmed', 'bytes': len(expected)})
+    assert run(unseal) == (0, {'result': 'confirmed', 'bytes': len(expected), 'strict_layer': None})
     assert restored.read_bytes() == expected and stat.S_IMODE(restored.stat().st_mode) == 0o600
     assert run(unseal)[0] != 0  # Existing restore files are preserved.
     assert restored.read_bytes() == expected

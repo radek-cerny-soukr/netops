@@ -35,7 +35,12 @@ _ACTIVE_TARGET = None
 _TARGET_BUDGET = _BYTE_BUDGET
 _CAPTURE_LOCK = threading.Lock()
 _HISTORY_STAGED_BYTES = ContextVar('configuration_history_staged_bytes', default=0)
+# The texts a comparison diffs: None for the stored texts, or view(platform, identity, snapshot) -> Content.
+_COMPARISON_VIEW = ContextVar('configuration_comparison_view', default=None)
 _DIFFS = OrderedDict()
+# Strict views (disclosure mode strict) of stored snapshots, by snapshot ID; held in the same budget.
+_STRICT_VIEWS = OrderedDict()
+_STRICT_VIEW_ENTRIES = 16
 _TTL = 86400
 PROFILE = 'fortios-minimal-4'
 SECTIONS = frozenset(('system interface', 'firewall policy', 'firewall address',
@@ -235,7 +240,7 @@ def credential_headers(line):
 
 def header_value_continues(name, value):
     """Whether the value of a credential header is on the following lines: the line ends after the name or after an
-    authentication scheme alone (a multi-line FortiOS description, a diagnostic, an obs-fold, review w13-dopl, 2)."""
+    authentication scheme alone (a multi-line FortiOS description, a diagnostic, an obsolete line fold)."""
     return not value or (name.lower() in _HTTP_SCHEME_HEADERS and value.lower() in _AUTHORIZATION_SCHEMES)
 
 
@@ -295,7 +300,7 @@ _PEM_BLOCK = re.compile(r'(-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)---
 _HASH_TOKEN = re.compile(r'(?<![^\s"\'=:,(\[{])\$(?:1|2[aby]?|5|6|8|9|apr1|y)\$[^\s"\',;)\]}]+')
 _HEADER_LINE = re.compile(r'([ \t]*)(' + _HTTP_TOKEN + r')([ \t]*:[ \t]*)([^\r\n]*?)([ \t]*)')
 # A header name at the start of its line or after a prefix (a diagnostic "Warning: Proxy-Authorization: Basic ..."):
-# the name follows no character of a name (a blank, "=", ">", "|", a bracket or a quote, review w13-dopl). A name is
+# the name follows no character of a name (a blank, "=", ">", "|", a bracket or a quote). A name is
 # an HTTP token without "'" and "|": no header name holds them, and in a text they quote a header or separate one.
 _HEADER_NAME_CHARS = "[!#$%&*+.^_`~0-9A-Za-z-]"
 _HEADER_NAME_AT = re.compile(r"(?<!" + _HEADER_NAME_CHARS + ")(" + _HEADER_NAME_CHARS + r"+)([ \t]*:[ \t]*)")
@@ -348,8 +353,7 @@ def _cli_secret_positions(words, secret_names):
 
 _ENC_VALUE = re.compile(r'(?<![\w-])(ENC[ \t]+)("[^"\r\n]*"|[^\s"]+)')
 _MARKER_TEXT = re.compile(r'<REDACTED:credential#[1-9][0-9]*>')
-# A placeholder of a published text: Helper's own or the one of FortiOS Admin (fortios_redact.SECRET), which passes
-# its public text through these rules again (review w13-dopl, idempotence).
+# Preserve markers already published by Helper or FortiOS Admin (fortios_redact.SECRET) when masking the text again.
 _PUBLISHED_MARKER = re.compile(_MARKER_TEXT.pattern + '|<redacted-secret>')
 
 
@@ -695,6 +699,9 @@ def _prune():
     for pair in list(_DIFFS):
         if any(key not in _SNAPSHOTS for key in pair):
             del _DIFFS[pair]
+    for key in list(_STRICT_VIEWS):
+        if now - _STRICT_VIEWS[key].created > _TTL:
+            del _STRICT_VIEWS[key]
 
 class ConfigurationBudgetError(ValueError):
     pass
@@ -703,18 +710,37 @@ class ConfigurationBudgetError(ValueError):
 def _budget(staged=0):
     staged += _HISTORY_STAGED_BYTES.get()
     with _LOCK:
-        retained = sum(s.memory_bytes for s in _SNAPSHOTS.values())
-        retained += sum(t.memory_bytes + c.memory_bytes for t,c,i in _DIFFS.values())
-        if retained + staged > min(_BYTE_BUDGET, _ACTIVE_BUDGET):
+        # Strict views are derived from the stored standard text and are computed again when needed: they yield
+        # their memory (least recently used first) before an operation is refused.
+        while not _within_budget(staged):
+            pass
+
+
+def _within_budget(staged):
+    """True within both budgets; otherwise drop the least recently used strict view that counts against the
+    exhausted budget and return False, or refuse when none is left. Called with _LOCK held."""
+    retained = sum(s.memory_bytes for s in _SNAPSHOTS.values())
+    retained += sum(t.memory_bytes + c.memory_bytes for t,c,i in _DIFFS.values())
+    views = sum(v.memory_bytes for v in _STRICT_VIEWS.values())
+    if retained + views + staged > min(_BYTE_BUDGET, _ACTIVE_BUDGET):
+        if not _STRICT_VIEWS:
             raise ConfigurationBudgetError('configuration memory budget exhausted; output withheld')
-        if _ACTIVE_TARGET is not None:
-            target_retained = sum(s.memory_bytes for s in _SNAPSHOTS.values()
-                                  if s.scope[:3] == _ACTIVE_TARGET[:3])
-            target_retained += sum(t.memory_bytes + c.memory_bytes for pair, (t,c,i) in _DIFFS.items()
-                                   if pair[0] in _SNAPSHOTS and
-                                   _SNAPSHOTS[pair[0]].scope[:3] == _ACTIVE_TARGET[:3])
-            if target_retained + staged > _TARGET_BUDGET:
+        _STRICT_VIEWS.popitem(last=False)
+        return False
+    if _ACTIVE_TARGET is not None:
+        target_retained = sum(s.memory_bytes for s in _SNAPSHOTS.values()
+                              if s.scope[:3] == _ACTIVE_TARGET[:3])
+        target_retained += sum(t.memory_bytes + c.memory_bytes for pair, (t,c,i) in _DIFFS.items()
+                               if pair[0] in _SNAPSHOTS and
+                               _SNAPSHOTS[pair[0]].scope[:3] == _ACTIVE_TARGET[:3])
+        target_views = [identity for identity, v in _STRICT_VIEWS.items() if v.scope[:3] == _ACTIVE_TARGET[:3]]
+        target_retained += sum(_STRICT_VIEWS[identity].memory_bytes for identity in target_views)
+        if target_retained + staged > _TARGET_BUDGET:
+            if not target_views:
                 raise ConfigurationBudgetError('configuration memory budget exhausted for target; output withheld')
+            del _STRICT_VIEWS[target_views[0]]
+            return False
+    return True
 
 def _available_memory():
     values = []
@@ -748,6 +774,9 @@ def capture(limits=None, *, target=None):
                 for identity in list(_SNAPSHOTS):
                     if _SNAPSHOTS[identity].scope[:3] == target[:3] and _SNAPSHOTS[identity].scope != target:
                         del _SNAPSHOTS[identity]
+                for identity in list(_STRICT_VIEWS):
+                    if _STRICT_VIEWS[identity].scope[:3] == target[:3] and _STRICT_VIEWS[identity].scope != target:
+                        del _STRICT_VIEWS[identity]
             _prune()
         available = _available_memory()
         if available < 64*1024*1024:
@@ -755,6 +784,7 @@ def capture(limits=None, *, target=None):
         with _LOCK:
             retained = sum(s.memory_bytes for s in _SNAPSHOTS.values())
             retained += sum(t.memory_bytes+c.memory_bytes for t,c,i in _DIFFS.values())
+            retained += sum(v.memory_bytes for v in _STRICT_VIEWS.values())
         _ACTIVE_BUDGET = min(_BYTE_BUDGET, retained + available - 64*1024*1024)
         _ACTIVE_TARGET, _TARGET_BUDGET = target, limits.memory_bytes
         _budget()
@@ -796,6 +826,8 @@ class Snapshot:
     started_at: str | None = None
     # docs/security/redaction-versions.md: a record without the field is version 1.
     redaction_version: int = 1
+    # Disclosure at capture for retained records. Only backups can supply it in a disclosure file.
+    disclosure_at_capture: str | None = None
 
     @property
     def memory_bytes(self):
@@ -1131,7 +1163,7 @@ class StreamRedactor:
         of a secret field on a ``set`` line of an embedded script or command list.  The lines of such a text keep
         their configuration context (``config`` opens one, ``end`` closes it; ``edit``/``next`` do not change it).
         Global and VDOM wrappers balance an ``end`` without adding to the policy path, so ``set name`` in an SNMP community block and a secret field of the policy in its own table (``set key``
-        of TACACS+, NTP or RADIUS) are masked too (review sanit-w6, 1).  Returns (text, masked).
+        of TACACS+, NTP or RADIUS) are masked too.  Returns (text, masked).
         """
         changed = [False]
         contexts = []
@@ -1223,9 +1255,9 @@ class StreamRedactor:
         rendered, masked = [], False
         for word in values:
             # A multi-line value can carry command lines (a pasted script): their secret values are masked too.
-            # ENC values of such lines too, as in a free-format value (review sanit-w6, 1).
+            # ENC values of such lines too, as in a free-format value.
             # Its lines are text, not a selector: a credential header among them is masked, also when its value
-            # continues on the next line (review w13-dopl, 2).
+            # continues on the next line.
             multi_line = '\n' in word
             text, changed = self._mask_text(word, cli=multi_line, headers='header' in field or multi_line,
                                             enc=multi_line)
@@ -1893,6 +1925,17 @@ def _comparable_identity(snapshot, platform):
     return identity
 
 
+@contextmanager
+def comparison_view(view):
+    """Within the block, comparisons diff ``view(platform, identity, snapshot)`` (the strict views) instead of the
+    stored texts; such a diff compares no hidden records (no changed records, no record order) and is not cached."""
+    token = _COMPARISON_VIEW.set(view)
+    try:
+        yield
+    finally:
+        _COMPARISON_VIEW.reset(token)
+
+
 def compare(auth, base, other, *, platform='fortios', with_metadata=False, admit=None, disk_only=False):
     approved = None
     if base == 'baseline':
@@ -1947,8 +1990,11 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
     if with_metadata:
         # Both records have this version (checked above); config_diff and config_drift name it.
         metadata['redaction_version'] = left.redaction_version
-    compare_hidden = approved is None and not (left.historical or right.historical)
-    if compare_hidden and (base,other) in _DIFFS:
+    view = _COMPARISON_VIEW.get()
+    # A comparison of views compares only what the views show: the hidden records stay out of it.
+    compare_hidden = approved is None and not (left.historical or right.historical) and view is None
+    cached = compare_hidden
+    if cached and (base,other) in _DIFFS:
         value = _DIFFS[base,other]
         return (*value, metadata) if with_metadata else value
     if approved is not None:
@@ -1964,12 +2010,14 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
     for key, value in right_hidden.records():
         if left_hidden.get(key) is None:
             changed.add(key)
+    left_text, right_text = ((left.text, right.text) if view is None else
+                             (view(platform, base, left), view(platform, other, right)))
     out = ContentBuilder(512*1024*1024, serialized_markers=left.profile == PROFILE)
-    equal = left.text == right.text
+    equal = left_text == right_text
     order_changed = left_hidden.order.digest() != right_hidden.order.digest()
     if not equal and platform in LINE_DIFF_PLATFORMS:
         try:
-            _line_diff(left.text, right.text, out, changed,
+            _line_diff(left_text, right_text, out, changed,
                        normalize_credentials=platform in ('fortios', 'fortiadc') and left.profile != PROFILE)
         except ConfigurationBudgetError:
             # The line tables, trace or output of the new diff path exceed the memory budget (verification):
@@ -1981,7 +2029,7 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
             raise
     elif not equal:
         wrote = False
-        for before,after in zip_longest(left.text.lines(), right.text.lines()):
+        for before,after in zip_longest(left_text.lines(), right_text.lines()):
             if before == after:
                 continue
             if not wrote:
@@ -1998,7 +2046,7 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
              equal and not len(changed) and not order_changed)
     _budget(value[0].memory_bytes + changed.memory_bytes)
     with _LOCK:
-        if compare_hidden:
+        if cached:
             _DIFFS[base,other] = value
     return (*value, metadata) if with_metadata else value
 
@@ -2127,8 +2175,10 @@ def filter_arguments(contains=None, context=0, content_sha256=None, filter_sha25
             raise ValueError('invalid configuration filter fingerprint')
 
 
-def filter_digest(snapshot_id, contains, context):
-    value = json.dumps([snapshot_id, contains, context], separators=(',', ':')).encode()
+def filter_digest(snapshot_id, contains, context, view=None):
+    """The filter fingerprint; a filter of the strict view (``view`` ``strict``) has its own."""
+    value = json.dumps([snapshot_id, contains, context] + ([view] if view is not None else []),
+                       separators=(',', ':')).encode()
     return hmac.digest(_KEY, value, 'sha256').hex()
 
 
@@ -2192,7 +2242,82 @@ def filtered_snapshot(lookup, identity, contains, context, offset, secrets=()):
 def discard_snapshot(identity):
     with _LOCK:
         _SNAPSHOTS.pop(identity, None)
+        _STRICT_VIEWS.pop(identity, None)
         _prune()
+
+
+@dataclass(frozen=True)
+class StrictView:
+    """The strict view of one stored snapshot: the projection of its standard text (``source_sha256``) by the
+    strict layer ``layer``, with the strict response fields of the projection and its last filtered view."""
+    scope: tuple
+    created: float
+    source_sha256: str
+    layer: str
+    text: Content
+    fields: tuple
+    filtered: tuple | None = None
+
+    @property
+    def memory_bytes(self):
+        return (self.text.memory_bytes + sys.getsizeof(self) + 1024 +
+                (self.filtered[1].memory_bytes if self.filtered is not None else 0))
+
+
+def strict_content(text):
+    """The stored form of a strict view text."""
+    builder = ContentBuilder(len(text.encode('ascii')) + 1, serialized_markers=False)
+    try:
+        builder.add(text)
+        return builder.finish()
+    finally:
+        builder.close()
+
+
+def get_strict_view(auth, identity, platform, source_sha256, layer):
+    """The stored strict view of a snapshot of this target, while it is the view of that standard text."""
+    with _LOCK:
+        _prune()
+        view = _STRICT_VIEWS.get(identity)
+        if (view is None or view.scope != scope(auth, platform) or view.layer != layer or
+                not hmac.compare_digest(view.source_sha256, source_sha256)):
+            return None
+        _STRICT_VIEWS.move_to_end(identity)
+        return view
+
+
+def put_strict_view(auth, identity, platform, source_sha256, layer, projected_text: str, fields):
+    """Redact and store the projected text in the snapshot budget and return its strict view."""
+    _budget(8 * len(projected_text))
+    text = response_content(strict_content(projected_text), auth.redaction_secrets)
+    view = StrictView(scope(auth, platform), time.monotonic(), source_sha256, layer, text,
+                      tuple(sorted(fields.items())))
+    with _LOCK:
+        _STRICT_VIEWS.pop(identity, None)
+        _prune()
+        while len(_STRICT_VIEWS) >= _STRICT_VIEW_ENTRIES:
+            _STRICT_VIEWS.popitem(last=False)
+        _budget(view.memory_bytes)
+        _STRICT_VIEWS[identity] = view
+    return view
+
+
+def filtered_strict_view(identity, view, contains, context, offset, secrets=()):
+    """(text, total lines, matched lines) of the strict view filtered like ``filtered_snapshot``."""
+    if contains is None:
+        return view.text, 0, None
+    fingerprint = filter_digest(identity, contains, context, 'strict')
+    if view.filtered is not None and view.filtered[0] == fingerprint:
+        return view.filtered[1:]
+    if offset:
+        raise ValueError('configuration filtered view expired; restart at offset 0')
+    text, total, matched = filtered_content(view.text, contains, context, False, secrets)
+    with _LOCK:
+        if _STRICT_VIEWS.get(identity) is view:
+            _budget(text.memory_bytes)
+            if _STRICT_VIEWS.get(identity) is view:
+                _STRICT_VIEWS[identity] = replace(view, filtered=(fingerprint, text, total, matched))
+    return text, total, matched
 
 
 class ConfigurationBaselineError(ValueError):
@@ -2251,6 +2376,14 @@ _UTC_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 _UTC_PATTERN = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
 # Set by config_backup before the first device contact; retained with the backup record.
 _BACKUP_STARTED = ContextVar('netops_backup_started_at', default=None)
+_DISCLOSURE_MODES = ('strict', 'standard')
+_STRICT_LAYER = re.compile(r'strict-allowlist-1:[0-9a-f]{12}')
+# Disclosure files hold metadata outside the records, which keep the 1.0.19 format. A record without one uses standard.
+_DISCLOSURE_SUFFIX = '.disclosure'
+_DISCLOSURE_NAME = re.compile(r'(cfg_[0-9a-f]{32})' + re.escape(_DISCLOSURE_SUFFIX))
+_DISCLOSURE_KEYS = frozenset(('disclosure_at_capture', 'strict_layer_at_capture'))
+_BASELINE_APPROVAL_KEYS = frozenset(('approved_view', 'baseline_sha256'))
+_DISCLOSURE_BYTES = 4096
 
 
 def utc_now():
@@ -2292,32 +2425,110 @@ def _saved_snapshot_limit(auth):
     return min(BASELINE_FILE_BYTES, 2 * auth.configuration_limits.all_bytes + 65536)
 
 
-def approve_baseline(auth, identity, section, expected_sha256, *, platform='fortios'):
+@contextmanager
+def _locked_baseline_directory(*, shared=False):
+    directory = _baseline_directory()
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _baseline_disclosure_stem(target, raw):
+    return f'{target}-{hashlib.sha256(raw).hexdigest()}'
+
+
+def _legacy_fortios_baseline_profile(profile, firmware, *, backup):
+    from . import config_fortios
+
+    # Redaction version 1 used separate profiles. The 1.0.19 baseline reader accepts the read profile.
+    for identify in (config_fortios.legacy_identifier, config_fortios.predecessor_identifier):
+        if profile == identify(firmware, backup=not backup):
+            return identify(firmware, backup=backup)
+    raise ValueError()
+
+
+def _publish_baseline(target, data, approval):
+    from netops.files import read_private, write_private
+
+    stem = _baseline_disclosure_stem(target, data)
+    disclosure_name = stem + _DISCLOSURE_SUFFIX
+    name = target + '.json'
+    with _locked_baseline_directory() as fd:
+        names = os.listdir(fd)
+        unchanged = False
+        if disclosure_name in names:
+            # A second approval in the same second can have the same record bytes. In that case the
+            # disclosure file itself is the publication point.
+            try:
+                unchanged = read_private(name, BASELINE_FILE_BYTES, owner=os.getuid(), dir_fd=fd) == data
+            except FileNotFoundError:
+                pass
+        _write_disclosure(stem, approval, fd, replace=True)
+        if not unchanged:
+            write_private(name, data, owner=os.getuid(), replace=True, dir_fd=fd)
+        # A previous approval remains intact until its replacement has been published.
+        for old in names:
+            if old != disclosure_name and old.startswith(target + '-') and old.endswith(_DISCLOSURE_SUFFIX):
+                try:
+                    os.unlink(old, dir_fd=fd)
+                except OSError:
+                    pass
+
+
+def approve_baseline(auth, identity, section, expected_sha256, *, platform='fortios', strict_view=None):
     """Explicit approval of an existing completed, unfiltered capture; no device writes.
 
     Latest approval replaces only this target/section/defaults baseline. The redacted text survives
     cache eviction, TTL and process restart. Hidden records deliberately never go to disk.
     """
-    from netops.files import write_private
     require(auth, platform, 'read')
     require(auth, platform, 'compare')
     with _LOCK:
         snapshot = _scoped_snapshot(auth, identity, section, platform)
         if 'section_matches' in dict(snapshot.metadata):
             raise ConfigurationBaselineError('configuration projections cannot be approved as baselines')
-        if type(expected_sha256) is not str or not hmac.compare_digest(snapshot.text.sha256, expected_sha256):
+        if strict_view is None:
+            approved_view = dict(disclosure='standard', strict_layer=None)
+            digest = snapshot.text.sha256
+        else:
+            if strict_view.scope != snapshot.scope or strict_view.source_sha256 != snapshot.text.sha256:
+                raise ConfigurationBaselineError('configuration content changed; restart at offset 0')
+            approved_view = dict(disclosure='strict', strict_layer=strict_view.layer)
+            digest = strict_view.text.sha256
+        if type(expected_sha256) is not str or not hmac.compare_digest(digest, expected_sha256):
             raise ConfigurationBaselineError('configuration baseline content fingerprint mismatch')
         _baseline_safe(snapshot, auth)
         target = _baseline_target(auth, platform, section, snapshot.include_defaults)
         approved = utc_now()
-        data = _encode_saved_snapshot(snapshot, target, identity, approved)
+        approval = dict(approved_view=approved_view, baseline_sha256=digest)
+        saved = snapshot
+        if platform == 'fortios' and snapshot.origin == 'backup' and snapshot.redaction_version == 1:
+            profile = _legacy_fortios_baseline_profile(snapshot.profile, snapshot.firmware, backup=False)
+            saved = replace(snapshot, profile=profile)
+        data = _encode_saved_snapshot(saved, target, identity, approved)
         try:
-            path = _baseline_directory() / (target + '.json')
-            write_private(path, data, owner=os.getuid(), replace=True)
+            _publish_baseline(target, data, dict(origin=snapshot.origin, **approval))
         except (OSError, RuntimeError) as exc:
             raise ConfigurationBaselineError('configuration baseline could not be saved') from None
         return dict(baseline_approved=True, baseline_snapshot=identity, baseline_approved_at=approved,
-                    baseline_sha256=snapshot.text.sha256, hidden_lines_compared=False)
+                    hidden_lines_compared=False, **approval)
+
+
+def _check_baseline_approval(approval, content_sha256):
+    view = approval['approved_view']
+    digest = approval['baseline_sha256']
+    if (type(view) is not dict or set(view) != {'disclosure', 'strict_layer'} or
+            type(digest) is not str or re.fullmatch('[0-9a-f]{64}', digest) is None):
+        raise ValueError()
+    mode, layer = view['disclosure'], view['strict_layer']
+    if mode == 'standard' and layer is None and digest == content_sha256:
+        return
+    if mode == 'strict' and type(layer) is str and _STRICT_LAYER.fullmatch(layer) is not None:
+        return
+    raise ValueError()
 
 
 def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, dir_fd=None, history=False):
@@ -2346,15 +2557,18 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
     version = record.get('version') if type(record) is dict else None
     origin = 'read'
     extra_keys = set()
-    if history and type(version) is int and version == 2:
+    if type(version) is int and version == 2:
         extra_keys = {'origin'}
+        if not history:
+            # Older baseline writers included the approval in the record itself.
+            extra_keys.update(_BASELINE_APPROVAL_KEYS)
         origin = record.get('origin')
         if origin not in ('read', 'backup'):
             raise ValueError()
         if 'started_at' in record:
             # Backups written before the start time was kept stay readable without it.
             started = record['started_at']
-            if (origin != 'backup' or type(started) is not str or _UTC_PATTERN.fullmatch(started) is None
+            if (not history or origin != 'backup' or type(started) is not str or _UTC_PATTERN.fullmatch(started) is None
                     or type(record.get('approved_at')) is not str or started > record['approved_at']):
                 raise ValueError()
             time.strptime(started, _UTC_FORMAT)
@@ -2381,6 +2595,21 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
             type(record['redacted_count']) is not int or record['redacted_count'] < 0 or
             type(record['text']) is not str):
         raise ValueError()
+    if not history:
+        if version == 2:
+            _check_baseline_approval(record, record['content_sha256'])
+        else:
+            approval = _read_disclosure(path, _baseline_disclosure_stem(target, raw),
+                                        _BASELINE_APPROVAL_KEYS | {'origin'}, dir_fd)
+            if approval is None:
+                record.update(approved_view=dict(disclosure='standard', strict_layer=None),
+                              baseline_sha256=record['content_sha256'])
+            else:
+                origin = approval['origin']
+                if origin not in ('read', 'backup'):
+                    raise ValueError()
+                _check_baseline_approval(approval, record['content_sha256'])
+                record.update((field, approval[field]) for field in _BASELINE_APPROVAL_KEYS)
     _snapshot_profile(record['profile'], platform)
     if history:
         time.strptime(record['approved_at'], '%Y-%m-%dT%H:%M:%SZ')
@@ -2410,7 +2639,7 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
         # An older full policy may have saved credentials in otherwise valid records. Only the current policy, the
         # 1.0.17 policy of the same firmware (version 1, config_fortios.legacy_identifier) and its listed
         # predecessor (config_fortios.predecessor_identifier, the LLDP TLV fields) are read.  A version 1 record is
-        # paged as stored and compared only with version 1 records.
+        # paged as stored in standard mode and compared only with version 1 records.
         firmware, backup = tuple(record['firmware']), origin == 'backup'
         if redaction_version == SECRET_CLASS_REDACTION_VERSION:
             policy = config_fortios.policy_for(firmware, backup=backup)
@@ -2423,8 +2652,10 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
                 profile, released = current, policy.empty_public_fields
         else:
             current = config_fortios.legacy_identifier(firmware, backup=backup)
-            if record['profile'] != current:
-                if record['profile'] != config_fortios.predecessor_identifier(firmware, backup=backup):
+            if not history and version == 1 and backup:
+                profile = _legacy_fortios_baseline_profile(profile, firmware, backup=True)
+            if profile != current:
+                if profile != config_fortios.predecessor_identifier(firmware, backup=backup):
                     raise ValueError()
                 predecessor = current
     if key is not None:
@@ -2494,7 +2725,9 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
                       redacted_count, record['section'], tuple(record['firmware']),
                       profile, record['include_defaults'], metadata, historical=True,
                       origin=origin, captured_at=record['approved_at'], started_at=record.get('started_at'),
-                      redaction_version=redaction_version)
+                      redaction_version=redaction_version,
+                      disclosure_at_capture=_read_capture_disclosure(path, record['snapshot_id'], dir_fd)
+                      if history and origin == 'backup' else 'standard' if history else None)
     _baseline_safe(loaded, auth)
     return record, loaded
 
@@ -2515,8 +2748,9 @@ def load_baseline(auth, other, *, platform='fortios'):
         current = _scoped_snapshot(auth, other, current.section, platform)
         target = _baseline_target(auth, platform, current.section, current.include_defaults)
         try:
-            path = _baseline_directory() / (target + '.json')
-            record, loaded = _decode_saved_snapshot(path, target, auth, platform)
+            with _locked_baseline_directory(shared=True) as fd:
+                path = Path(target + '.json')
+                record, loaded = _decode_saved_snapshot(path, target, auth, platform, dir_fd=fd)
             if (loaded.section, loaded.include_defaults) != (current.section, current.include_defaults):
                 raise ValueError()
         except FileNotFoundError:
@@ -2630,6 +2864,7 @@ def retain_history(auth, identity, section, *, platform='fortios', origin='read'
             # so that the Admin correlation reports time_ambiguous instead of a narrowed window.
             started = None
         data = _encode_saved_snapshot(snapshot, directory.name, identity, captured, origin=origin, started=started)
+        disclosure = _capture_disclosure(auth) if origin == 'backup' else None
         if len(data) > _saved_snapshot_limit(auth):
             raise store.StoreError('history_capacity', 'configuration history record limit exceeded')
         if key is not None:
@@ -2645,7 +2880,8 @@ def retain_history(auth, identity, section, *, platform='fortios', origin='read'
               store.pin_root(directory.parent, create=True),
               store.open_directory(directory, root=directory.parent, create=True) as fd):
             fcntl.flock(fd, fcntl.LOCK_EX)
-            return _publish_history(auth, platform, directory, fd, identity, snapshot, captured, data, key, root, origin)
+            return _publish_history(auth, platform, directory, fd, identity, snapshot, captured, data, key, root, origin,
+                                    disclosure)
     except _RetentionBlocked as blocked:
         return {**failure, 'history_reason': 'history_retention_blocked',
                 'history_unavailable_count': blocked.unavailable_count,
@@ -2656,6 +2892,58 @@ def retain_history(auth, identity, section, *, platform='fortios', origin='read'
         return {**failure, 'error_code' if origin == 'backup' else 'history_reason': exc.reason}
     except (OSError, ValueError, RuntimeError, KeyError):
         return failure
+
+
+def _capture_disclosure(auth):
+    """The metadata of a backup captured in strict mode; None in standard mode."""
+    from netops_core import disclosure_strict
+    from . import disclosure
+
+    mode, layer = disclosure.mode(auth.alias), disclosure_strict.strict_layer()
+    if mode == 'standard':
+        return None
+    if mode not in _DISCLOSURE_MODES or _STRICT_LAYER.fullmatch(layer) is None:
+        raise ValueError('invalid capture disclosure')
+    return {'disclosure_at_capture': mode, 'strict_layer_at_capture': layer}
+
+
+def _disclosure_path(path, stem, dir_fd):
+    name = stem + _DISCLOSURE_SUFFIX
+    return name if dir_fd is not None else Path(path).parent / name
+
+
+def _write_disclosure(stem, record, dir_fd, *, replace=False):
+    from netops.files import write_private
+
+    data = json.dumps(record, ensure_ascii=True, separators=(',', ':')).encode('ascii')
+    owner = os.getuid() if replace else None
+    write_private(stem + _DISCLOSURE_SUFFIX, data, owner=owner, replace=replace, dir_fd=dir_fd)
+
+
+def _read_disclosure(path, stem, keys, dir_fd):
+    from netops.files import read_private
+    from .history.store import _strict_json
+
+    try:
+        raw = read_private(_disclosure_path(path, stem, dir_fd), _DISCLOSURE_BYTES,
+                           owner=os.getuid(), dir_fd=dir_fd)
+    except FileNotFoundError:
+        return None
+    record = _strict_json(raw)
+    if type(record) is not dict or record.keys() != keys:
+        raise ValueError()
+    return record
+
+
+def _read_capture_disclosure(path, identity, dir_fd):
+    record = _read_disclosure(path, identity, _DISCLOSURE_KEYS, dir_fd)
+    if record is None:
+        return 'standard'
+    if (record['disclosure_at_capture'] not in _DISCLOSURE_MODES or
+            type(record['strict_layer_at_capture']) is not str or
+            _STRICT_LAYER.fullmatch(record['strict_layer_at_capture']) is None):
+        raise ValueError()
+    return record['disclosure_at_capture']
 
 
 def retain_backup(auth, identity, section, *, platform):
@@ -2678,7 +2966,8 @@ def _shared_capacity():
         yield root
 
 
-def _publish_history(auth, platform, directory, fd, identity, snapshot, captured, data, key, root, origin):
+def _publish_history(auth, platform, directory, fd, identity, snapshot, captured, data, key, root, origin,
+                     disclosure=None):
     from netops.files import write_private
     from .history import store
 
@@ -2759,11 +3048,16 @@ def _publish_history(auth, platform, directory, fd, identity, snapshot, captured
     from .engine import _active_read_budget
     if (budget := _active_read_budget()) is not None:
         budget.remaining()
-    write_private(f'{identity}-{shape}{suffix}', data, dir_fd=fd)
+    record_name = f'{identity}-{shape}{suffix}'
+    if disclosure is not None:
+        # Before the record: a published backup of the strict mode always names its mode.
+        _write_disclosure(identity, disclosure, fd)
+    write_private(record_name, data, dir_fd=fd)
     try:
         retention_ok = store._delete(pruned, directory.parent, root) == len(pruned)
     except OSError:
         retention_ok = False
+    _remove_orphan_disclosures(fd, pattern)
     recent = [{'snapshot_id': identity, 'captured_at': captured}]
     removed = {file.path for file in pruned}
     recent.extend({'snapshot_id': previous, 'captured_at': approved}
@@ -2785,6 +3079,20 @@ def _publish_history(auth, platform, directory, fd, identity, snapshot, captured
             if previous is not None:
                 result['identical_to'] = previous
     return result
+
+
+def _remove_orphan_disclosures(fd, pattern):
+    """Remove the disclosure files of records that are gone (pruned here, by the shared budget or by 1.0.19)."""
+    # The backup is published already; a file left here is removed by the next backup of the target.
+    try:
+        names = os.listdir(fd)
+        present = {match[1] for name in names if (match := pattern.fullmatch(name)) is not None}
+        for name in names:
+            match = _DISCLOSURE_NAME.fullmatch(name)
+            if match is not None and match[1] not in present:
+                os.unlink(name, dir_fd=fd)
+    except OSError:
+        pass
 
 
 def _verify_history_file(auth, platform, directory, path, match, *, staged=0, key=None, dir_fd=None,

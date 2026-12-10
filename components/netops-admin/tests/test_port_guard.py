@@ -495,7 +495,7 @@ def test_access_point_runs_in_enforce_with_the_same_reads(tmp_path, monkeypatch,
             enforce = preview_port3(tmp_path / "enforce", device, action)
     assert enforce["result"] == "ready", enforce
     assert enforce["port_impact"] == warn["port_impact"]
-    # S8: no new command in the transport log
+    # No new command in the transport log
     assert commands == warn_commands
     checks = [check for check in enforce["prechecks"] if check.startswith("port check (admin_gate enforce)")]
     assert checks and "access point" in checks[0]
@@ -571,7 +571,7 @@ def lab_management_path(switch):
 
 
 def test_fortios_reads_the_enabled_capabilities_of_its_neighbor_in_enforce(tmp_path):
-    """FortiOS reads the detail of the FortiSwitch neighbor (T6): the FortiAP of the real 80F capture (supported BRWS,
+    """FortiOS reads the detail of the FortiSwitch neighbor: the FortiAP of the real 80F capture (supported BRWS,
     enabled BW) is an access point; the consent stays required, a detail without the neighbor is unreadable."""
     from test_fortios_oneshot import Switch, runtime_for
 

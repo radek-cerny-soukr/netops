@@ -1,0 +1,6 @@
+!Command: show running-config
+
+hostname tabbed
+interface Ethernet1/1
+	description tab indented
+  description visible in standard

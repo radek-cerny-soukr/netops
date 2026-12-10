@@ -5,9 +5,23 @@ import os
 import threading
 from unittest import TestCase, mock
 
-from netops_helper import engine
+from netops_helper import disclosure, engine
 from netops_helper.auth import TargetAuth, EgressPolicy
 from test_config_block import HOST_KEY, HOST_KEY_PIN
+
+
+# The Helper is called without the gateway input: these tests check the standard view (disclosure=standard).
+_STANDARD_DISCLOSURE = mock.patch.object(disclosure, "DEFAULT", disclosure.Input(
+    {"schema": "netops-security-modes-1", "disclosure": "standard"}))
+
+
+def setUpModule():
+    _STANDARD_DISCLOSURE.start()
+
+
+def tearDownModule():
+    _STANDARD_DISCLOSURE.stop()
+
 
 ADDRESS = "192.0.2.183"
 STATUS = ("Version: FortiGate-VM64-KVM v7.6.7,build3704,240101\n"

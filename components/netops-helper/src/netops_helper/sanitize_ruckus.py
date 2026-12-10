@@ -7,7 +7,7 @@ from typing import Iterable
 
 from netops_core.ruckus_redaction import SECRET_LINE as RUCKUS_SECRET_LINE, SECRET_STATE as _RUCKUS_SECRET_STATE
 
-from .sanitize import ANSI_CONTROL, _MARKER, _MARKERS_ONLY, redact_device_log, redact_log_secrets, strip_terminal_controls
+from .sanitize import ANSI_CONTROL, DYNAMIC_PSK_STATE, _MARKER, _MARKERS_ONLY, redact_device_log, redact_log_secrets, strip_terminal_controls
 
 
 _MIN_SECRET_BYTES = 3
@@ -132,7 +132,22 @@ def ruckus_config_allowlist(value: str, secrets: Iterable[str] = ()) -> str:
         safe = _RUCKUS_CONFIG_FIELD.sub(redact_field, safe)
     # Free text can also carry inline credentials, such as a token in a URL query. Use the same
     # value-aware rules as device logs so an empty field never consumes the next line.
-    return redact_device_log(safe, secrets)
+    logged = redact_device_log(safe, secrets)
+    return _keep_dynamic_psk_state(safe, logged)
+
+
+def _keep_dynamic_psk_state(before: str, after: str) -> str:
+    """Restore the public `Dynamic PSK = Enabled|Disabled` lines that the device log rules masked.
+
+    The restore applies only when both texts have the same lines, so a rule that joined or split lines
+    keeps its masking."""
+    if after == before:
+        return after
+    old, new = before.split("\n"), after.split("\n")
+    if len(old) != len(new):
+        return after
+    return "\n".join(line.rstrip("\r") if DYNAMIC_PSK_STATE.fullmatch(line) else masked
+                     for line, masked in zip(old, new))
 
 
 _RUCKUS_C1_CONTROL = re.compile(r"[\x80-\x9f]")

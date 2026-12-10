@@ -206,9 +206,9 @@ def test_findings_limit_is_enforced(monkeypatch):
         audit('config firewall addrgrp\n edit "g"\n set member "a" "b"\n next\nend\n')
 
 
-def invoke(tmp_path,capsys,extra=(),text=None):
+def invoke(tmp_path,capsys,extra=(),text=None,*,data=None):
     from netops_auditor import cli
-    schema=tmp_path/"library.json";schema.write_text(json.dumps(document()))
+    schema=tmp_path/"library.json";schema.write_text(json.dumps(data if data is not None else document()))
     snapshot=tmp_path/"snapshot.conf"
     snapshot.write_text(text or 'config firewall addrgrp\n edit "g"\n set member "missing"\n next\nend\n')
     args=["schema-check","--library",str(schema),"--hardware","FortiGate-VM64-KVM",

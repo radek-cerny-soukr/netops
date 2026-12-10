@@ -1,0 +1,12 @@
+config firewall addrgrp
+    edit "QuarantinedDevices"
+        set type default
+        set category default
+        set member "qtn.mac_00:00:00:00:00:00"
+        set comment ''
+        set uuid 76465dec-f420-51f1-16a5-00005e005304
+        set exclude disable
+        set color 0
+        set fabric-object disable
+    next
+end

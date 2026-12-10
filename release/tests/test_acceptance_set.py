@@ -471,7 +471,7 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
         for row in ("claude-code-e2e", "codex-cli-e2e"):
             self.client(row, lambda report: report.update(date="2026-11-23"))
         self.set.use_local_engine_rows()
-        set_candidate_version(self.set, "1.0.20")
+        set_candidate_version(self.set, "1.0.21")
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
         self.assertEqual(failures(out), [
             "FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version",

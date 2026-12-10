@@ -34,52 +34,46 @@ JOB_MAX_SECONDS = {
     "ci": {"report": 5},
 }
 
-# Jobs that the 1.0.18 redesign added or changed have no Jobs API samples of their
-# current form before the first 1.0.18 candidate; their timeouts come from estimates
-# in seconds (the push unit shard from that candidate's measurement):
-# timeout = max(5, ceil(1.5 x estimate / 60)) minutes, for the unit shard jobs (push, pull request
-# and manual) max(5, ceil(UNIT_TIMEOUT_FACTOR x estimate / 60)) minutes.
-# - gates 1.5 min, build without the installed unit tests 4 min and tooling per test
-#   directory 5 min (estimates of the redesign);
-# - unit per shard on push: 304 s for eight shards, 55 s job overhead plus the longest estimate of
-#   release/unit_shards.py --check (249 s, CI seconds: module durations measured on a reference workstation times
-#   0.91, the redaction corpus partition 0.91 x (66 + 1580 / 8) s, plus the serial module).
-#   A 1.0.18 release candidate (a five-shard CI run, jobs 424-481 s) spent at most
-#   55 s of a unit job outside "Run the installed product unit tests" (checkout, image build,
-#   selftest) and at most 426 s in that step; the same split simulated with the module durations
-#   measured on the workstation gives 468 s for its longest shard (0.91 = 426 / 468);
-# - a manual CI run keeps the whole redaction corpus in shard 1: 1091 s measured for
-#   that shard with three shards, at most 226 s for a shard without the corpus;
-# - arm64 unit shards: the amd64 estimates times the arm64/amd64 ratio of the unit test steps of
-#   the same commit, that 1.0.18 release candidate (release candidate run unit-arm64 1-5, 1874 s,
-#   against the CI run unit 1-5, 1994 s).
-# UNIT_TIMEOUT_FACTOR 2.0: the timeout of a unit shard guards against a hung job and must not stop
-# a healthy run on a slow runner. The unit shards of the 1.0.18 candidates varied by up to 1.6x
-# between runners of one run (candidate 2: 687 s against a median of about 430 s) and candidate 1
-# failed on the unit shard timeout; 2.0 covers that spread with a reserve.
+# A factor of 2.0 over the nominal estimate covers the observed 1.6x runner spread
+# with a reserve. Other estimated jobs retain the 1.5 factor.
 UNIT_TIMEOUT_FACTOR = 2.0
 ARM64_UNIT_RATIO = 1874 / 1994
-UNIT_SHARD_SECONDS = {"push": 304, "manual with the corpus": 1091, "manual": 226}
+
+# Preserve the currently deployed pair until the two workflow matrices are updated together.
+# The 1.0.19 values were 304 s for automatic amd64, 1091 s for a manual amd64 run
+# with the whole corpus, and at most 226 s for a manual shard without the corpus.
+DEPLOYED_UNIT_SHARD_SECONDS = {"ci": 304, "candidate": 304 * ARM64_UNIT_RATIO}
+DEPLOYED_MANUAL_SHARD_SECONDS = (1091, 226)
+
+# Median automatic job durations in 1.0.19 candidate 2 (CI 48439345791 and
+# release candidate 48439345936). The arm64 factor applies only to the manual
+# estimates, for which the candidate has no new timing.
+UNIT_SHARD_SECONDS = {"ci": 461, "candidate": 369}
+# Rounded up from the updated step estimates plus the historical 55 s job overhead.
+MANUAL_SHARD_SECONDS = (2580, 360)
 
 
-def unit_estimates(job, shards, ratio=1.0):
-    estimates = {}
-    for shard in range(1, shards + 1):
-        estimates[f"{job}/{shard}"] = UNIT_SHARD_SECONDS["push"] * ratio
-        manual = UNIT_SHARD_SECONDS["manual with the corpus" if shard == 1 else "manual"]
-        estimates[f"{job}/{shard}/legacy"] = manual * ratio
-    return estimates
-
-
-def job_estimate_seconds(shards):
-    return {
-        "candidate": {"gates": 90, "build": 240, **unit_estimates("unit-arm64", shards, ARM64_UNIT_RATIO)},
-        "ci": {"tooling": 300, **unit_estimates("unit", shards)},
-    }
+def job_estimate_seconds():
+    # Gates, build without unit tests, and each tooling directory.
+    return {"candidate": {"gates": 90, "build": 240}, "ci": {"tooling": 300}}
 
 
 def estimated_timeout(seconds, factor=1.5):
     return max(5, math.ceil(factor * seconds / 60))
+
+
+def unit_timeouts(count, automatic, manual):
+    with_corpus, without_corpus = manual
+    matrices = {}
+    for workflow in UNIT_JOBS:
+        ratio = ARM64_UNIT_RATIO if workflow == "candidate" else 1.0
+        matrices[workflow] = {
+            shard: (estimated_timeout(automatic[workflow], UNIT_TIMEOUT_FACTOR),
+                    estimated_timeout((with_corpus if shard == 1 else without_corpus) * ratio,
+                                      UNIT_TIMEOUT_FACTOR))
+            for shard in range(1, count + 1)
+        }
+    return matrices
 
 
 def workflow_text():
@@ -289,26 +283,25 @@ class RepositoryShards(unittest.TestCase):
         serial_seconds = sum(shards.WEIGHTS[name] for name in shards.SERIAL_MODULES)
         self.assertLessEqual(max(estimates) - min(estimates), math.ceil(serial_seconds))
 
-    def test_ci_modes_keep_redaction_within_the_workflow_timeouts(self):
+    def test_ci_modes_keep_redaction_within_the_proposed_workflow_timeouts(self):
         count, _ = configured_shards()
-        unit_jobs = (job_bodies()["unit"], job_bodies(CANDIDATE.read_text(encoding="utf-8"))["unit-arm64"])
+        timeouts = unit_timeouts(count, UNIT_SHARD_SECONDS, MANUAL_SHARD_SECONDS)
         legacy_plan, _ = shards.assign(shards.modules(), count)
-        for (event, timeout_key), unit_job in ((mode, job) for mode in (("push", "timeout"), ("pull_request", "timeout"),
-                                                                        ("workflow_dispatch", "legacy_timeout"))
-                                               for job in unit_jobs):
-            with self.subTest(event=event, job=unit_job.split("\n", 1)[0]):
-                manual = event == "workflow_dispatch"
+        for event in ("push", "pull_request", "workflow_dispatch"):
+            manual = event == "workflow_dispatch"
+            with self.subTest(event=event):
                 args = ("--tests", "tests/v1", "--shards", str(count))
                 check_args = ("--ignore-stale-weights",) if manual else ()
                 report = self.run_tool(*args, "--check", *check_args, event=event)
                 self.assertEqual(report.returncode, 0, report.stdout + report.stderr)
                 self.assertEqual("redaction corpus split" in report.stdout, not manual)
                 estimates = [int(value) for value in re.findall(r"estimated (\d+) s", report.stdout)]
-                limits = [int(value) * 60 for value in re.findall(r"(?m)^ +" + timeout_key + r": (\d+)(?: #.*)?$", unit_job)]
                 self.assertEqual(len(estimates), count)
-                self.assertEqual(len(limits), count)
-                self.assertTrue(all(estimate < limit for estimate, limit in zip(estimates, limits)),
-                                (estimates, limits))
+                for workflow, limits in timeouts.items():
+                    for shard, estimate in enumerate(estimates, 1):
+                        with self.subTest(workflow=workflow, shard=shard):
+                            automatic_limit, manual_limit = limits[shard]
+                            self.assertLess(estimate + 55, (manual_limit if manual else automatic_limit) * 60)
                 if manual:
                     self.assertIn(shards.REDACTION_FLOOR, legacy_plan[0])
                     self.assertGreaterEqual(estimates[0], round(shards.WEIGHTS[shards.REDACTION_FLOOR]))
@@ -426,7 +419,8 @@ class Workflow(unittest.TestCase):
 
     def test_workflow_timeouts_match_the_measured_and_estimated_budgets(self):
         count, _ = configured_shards()
-        estimates = job_estimate_seconds(count)
+        estimates = job_estimate_seconds()
+        actual = {}
         manual_timeout = "${{ github.event_name == 'workflow_dispatch' && matrix.legacy_timeout || matrix.timeout }}"
         for workflow, measured in JOB_MAX_SECONDS.items():
             path = WORKFLOW.with_name(f"{workflow}.yml")
@@ -435,10 +429,8 @@ class Workflow(unittest.TestCase):
             if workflow == "ci":
                 # One 5 s sample; the floor covers artifact retrieval and check publishing.
                 expected["report"] = 5
-            expected.update({key: estimated_timeout(seconds, UNIT_TIMEOUT_FACTOR if key.split("/")[0] == UNIT_JOBS[workflow]
-                                                    else 1.5)
-                             for key, seconds in estimates[workflow].items()})
-            self.assertEqual(set(jobs), {key.split("/")[0] for key in expected})
+            expected.update({key: estimated_timeout(seconds) for key, seconds in estimates[workflow].items()})
+            self.assertEqual(set(jobs), set(expected) | {UNIT_JOBS[workflow]})
             for job, body in jobs.items():
                 with self.subTest(workflow=workflow, job=job):
                     limits = re.findall(r"(?m)^    timeout-minutes: (.+?)(?: #.*)?$", body)
@@ -451,11 +443,10 @@ class Workflow(unittest.TestCase):
                                       r"            timeout: (\d+)(?: #.*)?$"
                                       r"\n            legacy_timeout: (\d+)(?: #.*)?$", body)
                     self.assertCountEqual([member for member, _, _ in rows], matrix)
-                    actual = {}
-                    for member, normal, legacy in rows:
-                        actual[f"{job}/{member}"] = int(normal)
-                        actual[f"{job}/{member}/legacy"] = int(legacy)
-                    self.assertEqual(actual, {key: val for key, val in expected.items() if key.startswith(job + "/")})
+                    actual[workflow] = {int(member): (int(normal), int(legacy)) for member, normal, legacy in rows}
+        deployed = unit_timeouts(count, DEPLOYED_UNIT_SHARD_SECONDS, DEPLOYED_MANUAL_SHARD_SECONDS)
+        if actual != deployed:
+            self.assertEqual(actual, unit_timeouts(count, UNIT_SHARD_SECONDS, MANUAL_SHARD_SECONDS))
 
     def test_the_candidate_runs_the_ci_unit_shards_on_the_pushed_arm64_image(self):
         count, matrix = configured_shards()

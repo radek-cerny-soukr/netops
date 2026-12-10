@@ -300,11 +300,11 @@ def _tool_errors(function):
     @functools.wraps(function)
     def guarded(*args, **keywords):
         try:
-            return public_output.public_record(function(*args, **keywords))
+            return public_output.response(function(*args, **keywords))
         except ConfigurationError:
             raise ToolError(CONFIGURATION_UNAVAILABLE) from None
         except Rejected as error:
-            return public_output.public_record(rejected(error))
+            return public_output.response(rejected(error))
 
     return with_firmware_warnings(guarded)
 
@@ -1188,8 +1188,10 @@ def _run_submission(runtime, descriptor, receipt, handler, arguments, result_fil
     if receipt["tool"] in APPLY_SUBMISSION_TOOLS:
         runtime.submitted_request_id = receipt["request_id"]
     try:
-        response = _submission_response(handler, arguments, result_filter)
-        runtime.store.save_submission(dict(receipt, response=public_output.public_record(response)))
+        response = public_output.public_record(_submission_response(handler, arguments, result_filter))
+        if isinstance(response, dict):
+            response.pop("strict_layer", None)
+        runtime.store.save_submission(dict(receipt, response=response))
     except Exception as error:
         # Keep the durable receipt and existing journal available for investigation.
         sys.stderr.write("netops-admin could not save the submission response (%s)\n" % type(error).__name__)
@@ -1295,11 +1297,11 @@ async def admin_submit(request_id: str, tool: str, arguments: SubmitArguments) -
             raise Rejected(["arguments must match the requested tool's input schema"],
                            reason_codes=["submission_input_invalid"]) from None
         # A replay gives a stored answer, which Admin 1.0.18 saved without the output projection.
-        return public_output.public_record(_accept_submission(handler, arguments, request_id, encoded))
+        return public_output.response(_accept_submission(handler, arguments, request_id, encoded))
     except ConfigurationError:
         raise ToolError(CONFIGURATION_UNAVAILABLE) from None
     except Rejected as error:
-        return rejected(error)
+        return public_output.response(rejected(error))
 
 
 def main() -> int:

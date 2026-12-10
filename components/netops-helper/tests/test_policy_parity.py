@@ -718,7 +718,7 @@ class PolicyParityTests(unittest.TestCase):
                 "cisco_ios", "interface_errors",
                 "Gi1/0/1", "GigabitEthernet1/0/1",
             ),
-            # r3: module/slot/port names including zeros (IOSvL2 Gi0/0, ISR Gi0/0/0, 2960-X uplink Gi1/1/1).
+            # Module/slot/port names including zeros (IOSvL2 Gi0/0, ISR Gi0/0/0, 2960-X uplink Gi1/1/1).
             ("cisco_ios", "interface_details", "Gi0/0", "GigabitEthernet0/0"),
             ("cisco_ios", "interface_details", "Gi1/1", "GigabitEthernet1/1"),
             ("cisco_ios", "interface_errors", "Gi0/0/0", "GigabitEthernet0/0/0"),

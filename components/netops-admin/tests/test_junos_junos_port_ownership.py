@@ -1,5 +1,5 @@
-"""Junos port ownership (Junos ELS, vJunos-switch 26.2R1.7): NTP servers and the NTP source address (J31), remote syslog hosts
-with severity, port and facility-override (J32), name-servers, domain-name and host-name (J33).
+"""Junos port ownership (Junos ELS, vJunos-switch 26.2R1.7): NTP servers and the NTP source address, remote syslog hosts
+with severity, port and facility-override, name-servers, domain-name and host-name.
 
 Parsers run on anonymised outputs measured on the lab switch (fixtures/junos_26_2R1_7, files *__junos_port_ownership*,
 private measurement record); preview, apply, readback and undo run against FakeJunos, whose system statements follow the same

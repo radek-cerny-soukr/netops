@@ -254,7 +254,7 @@ def test_fresh_public_read_redacts_stores_and_pages_without_more_ssh(env):
     assert first['redaction_profile'] == adapter.PROFILE
     assert re.fullmatch(r'extreme_exos-full-1:[0-9a-f]{64}', adapter.PROFILE)
     assert first['include_defaults'] is False
-    # The tested identity (STARTUP): the reply is as before, without firmware_support or warnings.
+    # The tested identity: the reply is as before, without firmware_support or warnings.
     assert 'firmware_support' not in first and 'warnings' not in first
 
     # Paging by whole lines over the stored Content; continuations never touch SSH.
@@ -503,7 +503,7 @@ X435 = FIXTURES / 'x435-8p-4s_33.7.1.6'
      ('X435-8P-4S', '33.7.1.6', 'patch1-11')),
 ], ids=['other-model', 'other-version', 'other-patch', 'real-x435'])
 def test_untested_consistent_firmware_reads_without_a_warning(env, wire, firmware):
-    """STARTUP: another model, image or patch is read with the same redaction and an untested warning."""
+    """Another model, image or patch uses the same redaction without a firmware_untested warning."""
     auth = _auth(env)
     wire = _wire(env, wire())
     first = _read(auth, limit=200)
@@ -654,7 +654,7 @@ def test_cached_snapshot_refuses_other_target_credential_profile_and_platform(en
     configuration._SNAPSHOTS[identity] = replace(stored, profile='extreme_exos-full-1:' + '0' * 64)
     with pytest.raises(ValueError, match='policy mismatch'):
         _read(auth, snapshot_id=identity)
-    # STARTUP: a stored untested identity pages with its warning; a record of another shape is refused.
+    # Pages from a stored untested identity report firmware support without a firmware_untested warning.
     configuration._SNAPSHOTS[identity] = replace(stored, firmware=('X440G2-24p-10G4', '33.7.1.6', 'patch1-11'))
     page = _read(auth, snapshot_id=identity)
     assert page['firmware_support']['status'] == 'untested' and page['firmware_support']['model'] == 'X440G2-24p-10G4'

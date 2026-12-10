@@ -1,5 +1,5 @@
-"""Junos vlan admin (Junos ELS, vJunos-switch 26.2R1.7): VLAN create/rename/description/delete (J08, J20), access/trunk
-with tagged and native VLAN (J07), voice VLAN (J50), VLAN statements inherited from groups and interface-ranges
+"""Junos vlan admin (Junos ELS, vJunos-switch 26.2R1.7): VLAN create/rename/description/delete, access/trunk
+with tagged and native VLAN, voice VLAN, VLAN statements inherited from groups and interface-ranges
 (JP12) and a long UTF-8 port description (JP17).
 
 Parsers and the inheritance evaluation run on anonymised outputs measured on the lab switch (fixtures/junos_26_2R1_7,
@@ -183,7 +183,7 @@ def test_inheritance_the_adapter_does_not_evaluate_is_refused(extra, fragment):
     assert fragment in " ".join(caught.reasons)
 
 
-# ---- trunk, native and voice VLAN (J07, J50) ----
+# ---- trunk, native and voice VLAN ----
 
 TRUNK = {"mode": "trunk", "trunk-vlans": ["D10", "D20"], "native-vlan": 10, "access-vlan": None}
 
@@ -243,7 +243,7 @@ def test_voice_vlan_on_an_access_port_needs_lldp_med():
     assert "voice VLAN on a trunk" in caught.reasons[0]
 
 
-# ---- VLAN table (J08, J20) ----
+# ---- VLAN table ----
 
 def vlan_request(op, key, changes=None):
     return dict(table="vlan", op=op, key=key, changes=changes or {})

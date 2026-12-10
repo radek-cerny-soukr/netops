@@ -246,7 +246,7 @@ def test_existing_debug_is_not_disabled():
 
 
 def test_untested_identity_runs_and_reports_firmware_support():
-    # STARTUP (2026-11-17): a build outside the tested identities is not refused; the run reports it as untested.
+    # A build outside the tested identities is not refused; the run reports it as untested.
     shell = Shell("ping")
     before = dict(shell.options)
     shell.status_line = shell.status_line.replace("build3704", "build9999")
@@ -259,7 +259,7 @@ def test_untested_identity_runs_and_reports_firmware_support():
     assert "FortiGate-VM64-KVM 7.6.7 build3704" in support[0]["tested_versions"]
     assert support[0]["message"] is None
 
-    # The tuple was tested on other identities only: it runs, and a FortiOS 7.x takes the 7.6.8 range form (T3).
+    # The tuple was tested on other identities only: it runs, and a FortiOS 7.x takes the 7.6.8 range form.
     tuple_shell = Shell("sessions")
     support = []
     d.run(tuple_shell, "sessions", IP, INTERFACE, 2, 1, source_address="192.0.2.184", source_port=49152,
@@ -550,7 +550,7 @@ def test_flow_runs_when_console_timestamp_is_not_enabled(timestamp):
     "Version: FortiGate-VM64-KVM v8.0.0,build0167,250101",
 ])
 def test_flow_with_untested_console_timestamp_runs_without_a_warning(adc_engine, monkeypatch, status_line):
-    # STARTUP: timestamped trace lines were tested on three identities; elsewhere flow runs, firmware_support is
+    # Timestamped trace lines were tested on three identities; elsewhere flow runs, firmware_support is
     # untested and its message is null.
     from netops_helper import engine
     use, _ = adc_engine
@@ -965,7 +965,7 @@ def test_inventory_refuses_recipes_the_platform_lacks(platform, recipes, accepte
             validate_query_inventory(platform, (), {"diagnostic_recipes": recipes})
 
 
-# FIREWALL-HEALTH (FP-04): FortiOS ping and traceroute take an enrolled DNS name too.
+# FortiOS health diagnostics: FortiOS ping and traceroute take an enrolled DNS name too.
 @pytest.mark.parametrize("platform,accepted", [("fortiadc", True), ("fortios", True), ("cisco_ios", False)])
 def test_inventory_refuses_dns_names_outside_fortiadc(platform, accepted):
     from netops_helper.read_policy import validate_query_inventory
@@ -1264,7 +1264,7 @@ def test_adc_log_session_failure_is_withheld_and_closed(adc_engine):
 
 
 def test_adc_untested_firmware_runs_without_a_warning(adc_engine):
-    # STARTUP (2026-11-17): another FortiADC build runs the recipe and reports firmware_support "untested".
+    # Another FortiADC build runs the recipe and reports firmware_support "untested".
     use, _ = adc_engine
     session = AdcSession(version="v7.6.8,build0700")
     result = use(session).fortios_diagnostics(AdcAuth(), "traceroute", IP, "", 3, 1, 16000)
@@ -1795,7 +1795,7 @@ def test_fortiadc_state_list_selects_enrolled_virtual_server_and_restores_empty_
     assert result["header_only"] and result["returned_records"] == 0 and result["virtual_server"] == ADC_VS
     assert shell.commands == adc_state_sequence(family)
     assert not any(command.endswith((" session clear", " persistence clear")) for command in shell.commands)
-    # ADC-STATISTICS r2 (ADC-C08): rows are parsed; the shape of the measured rows (16 words per session, 13 per persistence).
+    # The parser uses the measured row shapes (16 words per session, 13 per persistence).
     shaped = {"session": "192.0.2.1 %d 192.0.2.10 80 192.0.2.2 2 192.0.2.11 80 6 http ESTABLISHED 0 0 100 " + ADC_VS + " RS_A",
               "persistence": "192.0.2.1 %d 192.0.2.10 80 0.0.0.0 0 192.0.2.11 80 6 http 300 " + ADC_VS + " RS_A"}[family]
     rows = ADCStateShell(family, rows=(shaped % 1, shaped % 2))

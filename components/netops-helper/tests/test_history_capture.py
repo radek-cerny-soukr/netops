@@ -1,4 +1,4 @@
-"""history_capture (H2, I23) through the HTTPS bridge, the proxy, the server, the engine and the snapshot store.
+"""history_capture through the HTTPS bridge, the proxy, the server, the engine and the snapshot store.
 
 The SSH transport answers captured device output.
 """

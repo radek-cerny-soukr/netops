@@ -1,4 +1,4 @@
-"""Shared real proxy/engine/worker replay setup for A19/A20 regressions."""
+"""Shared real proxy/engine/worker replay setup for proxy regression tests."""
 import json
 from pathlib import Path
 

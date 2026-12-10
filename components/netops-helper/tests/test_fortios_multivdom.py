@@ -322,7 +322,7 @@ def test_a_vdom_the_device_does_not_have_is_refused_as_not_found_before_any_per_
 
 
 def test_a_missing_vdom_on_a_device_with_more_vdoms_stays_scope_required(device):
-    # Live check 197 S5: `nops197-xx` on the 60F with `root` and `fixture-vdom`; the status cannot prove it absent.
+    # On the live device, `nops197-xx` on the 60F with `root` and `fixture-vdom`; the status cannot prove it absent.
     replay = device("512-A-root-arp")
     result = engine.ssh_read(fortigate("arp_table", vdoms=(MISSING,)), "fortinet", "arp_table", None, 0, 16000)
     assert result["ok"] is False and result["error_code"] == "vdom_scope_required"

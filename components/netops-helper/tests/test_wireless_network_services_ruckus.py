@@ -43,18 +43,8 @@ def fixture(name):
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-def _offer_pinned_key(monkeypatch):
-    """Legacy rsa-sha1 Unleashed pins its host key by a real `ssh` probe, which the scripted PTY does not answer.
-
-    Without this the read dials the target (unreachable under `--network none`); a full run only passed because
-    test_network_overview replaces `core_hostkey.scan` for the whole process at import time.
-    """
-    monkeypatch.setattr(engine.core_hostkey, "scan", lambda *args, **kwargs: "test-pinned-key")
-
-
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch, wire):
-    _offer_pinned_key(monkeypatch)
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
     engine._WTP_SEEN.clear()
     engine._SSH_PAGE_CACHE.clear()
@@ -261,7 +251,7 @@ def test_ruckus_prefixed_secret_labels_mask_only_the_value(label):
         f"  {label}= <REDACTED>\n  Key Index= 1\n")
 
 
-# --- RP08: settings -----------------------------------------------------------------------------
+# --- Settings -----------------------------------------------------------------------------
 
 SECTIONS_KEPT = ("Identity", "NTP", "Log", "SNMP Agent", "AAA", "L2/MAC ACL", "Device IP Address",
                  "WLAN Service", "WLAN Group", "DHCP servers for DHCP relay agent", "AP", "Unleashed Network",
@@ -336,7 +326,7 @@ def engine_text(monkeypatch, captured):
     return read_all(target("config_settings"), "config_settings")[0]["untrusted_device_output"]
 
 
-# --- RP10: another Unleashed version is read with a warning, never refused ----------------------------------------
+# --- Reads of untested Unleashed firmware ----------------------------------------
 
 SYSINFO = Path(__file__).parent / "fixtures" / "ruckus_wireless_inventory" / "show_sysinfo.out"
 
@@ -372,8 +362,6 @@ def wlan_fixture():
 @pytest.fixture
 def public_ruckus(tmp_path, monkeypatch):
     import asyncio
-
-    _offer_pinned_key(monkeypatch)
 
     from netops import worker
     from netops_helper import server
@@ -536,7 +524,7 @@ def test_review_3_radius_preserves_primary_and_secondary(monkeypatch):
     assert accounting["lists"]["Primary RADIUS Accounting"]["Port"] == "1813"
     assert accounting["lists"]["Secondary RADIUS Accounting"] == {"Status": "Disabled"}
     assert radius["lists"]["Primary RADIUS"]["IP Address"] == "192.0.2.99"
-    # The Helper masks the value; the worker keeps the label `Shared Secret=` and writes its own marker (W1).
+    # The Helper masks the value; the worker keeps the label `Shared Secret=` and writes its own marker.
     assert {"<REDACTED>", "[REDACTED]"} & set(radius["lists"]["Primary RADIUS"].values())
     assert radius["lists"]["Secondary RADIUS"] == {"Status": "Disabled"}
     assert "FAKE-SECRET" not in repr(result)
@@ -738,6 +726,16 @@ def test_ruckus_classified_values_preserve_network_facts(community):
     assert ruckus_config_allowlist(f"  RO Community= {community}\n{public}") == (
         f"  RO Community= <REDACTED>\n{public}"
     )
+
+
+@pytest.mark.parametrize("state", ["Enabled", "Disabled", "enabled"])
+def test_ruckus_configuration_keeps_the_dynamic_psk_state(state):
+    from netops_helper.sanitize_ruckus import ruckus_config_allowlist
+
+    text = f"WLAN Service:\n  WLAN:\n      Dynamic PSK = {state}\n      Passphrase = <REDACTED>\n"
+    assert ruckus_config_allowlist(text) == text
+    leaked = ruckus_config_allowlist(f"      Dynamic PSK = {state}\n      Passphrase = xyzzy-secret-1\n")
+    assert f"Dynamic PSK = {state}\n" in leaked and "xyzzy-secret-1" not in leaked
 
 
 @pytest.mark.parametrize("community", ["xz", "123", "192.0.2.10", "2001:db8::10"])

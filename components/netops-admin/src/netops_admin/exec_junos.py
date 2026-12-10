@@ -444,7 +444,7 @@ def _g140_prechecks(access, device, plan, snapshot_text):
 
 
 def _poe_capability(access, plan, key) -> dict:
-    """junos port maintenance (J09, J10): the port has a PoE controller (show poe interface answers its block; vJunos answers only
+    """junos port maintenance: the port has a PoE controller (show poe interface answers its block; vJunos answers only
     a warning) and, for the cycle, the power is on before; a port with PoE disabled in the configuration cannot be
     cycled (the engine refuses it before)."""
     text = _read(access, "show poe interface %s" % key)

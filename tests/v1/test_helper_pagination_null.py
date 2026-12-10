@@ -13,8 +13,9 @@ from fastmcp import FastMCP
 from netops import __version__, gateway, worker
 from netops.audit import Audit
 from netops.files import write_private
+from netops_core import security_modes
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, engine, proxy, server
+from netops_helper import audit as helper_audit, disclosure, engine, proxy, server
 from test_config_block import HOST_KEY, HOST_KEY_PIN
 
 
@@ -28,6 +29,9 @@ def _read_reply(text, stdout_consumer=None):
 class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # The bridge is called without the gateway input: these tests check the standard view.
+        self.enterContext(patch.object(disclosure, "DEFAULT", disclosure.Input(
+            {"schema": "netops-security-modes-1", "disclosure": "standard"})))
         helper = self.state / "helper"
         helper.mkdir(mode=0o700)
         section = {"account_role": "read-only", "ssh_platform": "fortios",
@@ -68,7 +72,8 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
         async def rpc(role, request):
             self.assertEqual(role, "helper")
             self.assertEqual(request["action"], "call")
-            return {"result": await self.bridge.call(server.mcp, request["name"], request["arguments"])}
+            with disclosure.use(disclosure.parse(request.get("security_modes"))):
+                return {"result": await self.bridge.call(server.mcp, request["name"], request["arguments"])}
 
         self.rpc = self.enterContext(patch.object(gateway, "rpc", AsyncMock(side_effect=rpc)))
 
@@ -89,6 +94,12 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
 
     def remote(self, name):
         return gateway.RemoteTool(name=name, role="helper", parameters=self.descriptors[name]["inputSchema"])
+
+    def http_boundary(self, app, audit):
+        modes = {"schema": security_modes.SCHEMA, "disclosure": "standard"}
+        write_private(self.state / "gateway" / security_modes.CONFIG_NAME, json.dumps(modes).encode())
+        with patch.object(gateway, "STATE", self.state):
+            return gateway.AuditBoundary(app, audit)
 
     async def test_multiword_secrets_with_controls_through_engine_proxy_worker(self):
         status = "Version: FortiGate-VM64-KVM v8.0.0,build0167,release\r\n"
@@ -314,7 +325,7 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
         for name in ("ssh_read", "schema_read"):
             mcp.add_tool(self.remote(name))
         inner = mcp.http_app(path="/mcp", json_response=True, stateless_http=True)
-        boundary = gateway.AuditBoundary(inner, audit)
+        boundary = self.http_boundary(inner, audit)
         inputs = {}
         outcomes = {}
         with patch.object(gateway, "STATE", self.state):
@@ -373,6 +384,8 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.read.call_count, 9)
 
     async def test_unnamed_continuation_same_guard_and_named_continuation_cached(self):
+        self.enterContext(gateway.ADMIN_SECURITY_MODES.set({"document": {
+            "schema": security_modes.SCHEMA, "disclosure": "standard"}, "error": None, "header": {}}))
         with patch.object(engine, "_missing_continuation", wraps=engine._missing_continuation) as guard:
             for name in ("ssh_read", "schema_read"):
                 outputs = []
@@ -848,7 +861,7 @@ class HelperPaginationNull(unittest.IsolatedAsyncioTestCase):
         for name in ("ssh_read", "schema_read"):
             mcp.add_tool(self.remote(name))
         inner = mcp.http_app(path="/mcp", json_response=True, stateless_http=True)
-        boundary = gateway.AuditBoundary(inner, audit)
+        boundary = self.http_boundary(inner, audit)
         with patch.object(gateway, "STATE", self.state):
             async with inner.router.lifespan_context(inner):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=boundary),

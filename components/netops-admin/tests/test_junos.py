@@ -78,7 +78,7 @@ def test_snapshot_of_the_lab_configuration():
     entries = snapshot.entries("vlan-membership")
     assert entries["ge-0/0/2"].attributes == {"access-vlan": "default"}
     assert entries["ge-0/0/1"].attributes == {"access-vlan": "D20"}
-    # Junos vlan admin (J07): a trunk lists its mode and tagged VLANs instead of nothing
+    # Junos vlan admin: a trunk lists its mode and tagged VLANs instead of nothing
     assert entries["ge-0/0/0"].attributes == {"mode": "trunk", "trunk-vlans": "D10 D20"}
     assert entries["ge-0/0/0"].unsupported == []
     assert snapshot.entries("interface")["ge-0/0/2"].attributes == {}

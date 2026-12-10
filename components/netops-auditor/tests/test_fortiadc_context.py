@@ -26,7 +26,7 @@ NOHC = PREFIX + "lb.pool-no-health-check"
 SINGLE = PREFIX + "lb.pool-single-member"
 VERSION_GATE = PREFIX + "scope.unsupported-version"
 VDOM_GATE = PREFIX + "scope.vdom-unsupported"
-# Removed in 1.0.14 (§54): another FortiADC version or build is evaluated without a notice.
+# Removed in 1.0.14: another FortiADC version or build is evaluated without a notice.
 UNTESTED = PREFIX + "scope.untested-version"
 CONFIG_RULES = {TRUSTED, PLAIN, TLS, FACTORY, NOHC, SINGLE}
 ALL_RULES = CONFIG_RULES | {EXPIRY}
@@ -162,7 +162,7 @@ def test_contradictory_or_unknown_metadata_is_refused(bad):
     {"platform": "FortiADC-KVM", "version": "8.0.0", "build": "0100"},
 ])
 def test_another_fortiadc_identity_is_evaluated_without_a_notice(identity):
-    """STARTUP (U1, U2) and §54: no scope gate and no finding; the rules are evaluated as on the tested identity."""
+    """An untested identity runs the same rules as a tested identity and produces no additional finding."""
     findings, states = audit(GOOD, identity=identity)
     assert findings == ()
     _, tested = audit(GOOD)
@@ -474,7 +474,7 @@ def test_cli_accepts_the_metadata_document_written_by_the_helper(capsys, tmp_pat
 
 
 def test_cli_helper_metadata_of_another_build_reports_like_the_tested_build(capsys, tmp_path):
-    """STARTUP and §54: the same exit, findings and coverage as on the tested build, without a notice."""
+    """An untested build has the same exit status, findings and coverage as a tested build."""
     code, report, _ = cli_run(capsys, tmp_path, GOOD, helper_meta(build="0700"))
     assert code == cli.EXIT_OK
     assert report["findings"] == []
@@ -507,7 +507,7 @@ def test_cli_process_coverage(tmp_path, output, scenario):
     args = [sys.executable, '-B', '-m', 'netops_auditor.cli', 'run', '--platform', 'fortiadc',
             '--tenant', 't', '--device', 'd', '--config', str(config), '--snapshot-meta', str(metadata), '--' + output]
     result = subprocess.run(args, capture_output=True, text=True, env=os.environ.copy())
-    # STARTUP: an untested version (scenario 'version') is evaluated like the tested one, without a notice (§54).
+    # An untested version (scenario 'version') is evaluated like the tested one, without a notice.
     assert result.returncode == (0 if scenario in ('inherent', 'user', 'version') else 3), result.stderr
     report = json.loads(result.stdout)
     if output == 'sarif':

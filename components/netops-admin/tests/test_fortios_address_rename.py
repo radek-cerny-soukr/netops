@@ -1,4 +1,4 @@
-"""FOS-P08: the rename of a firewall address (update of the attribute name) through plan, apply, readback and undo.
+"""The rename of a firewall address (update of the attribute name) through plan, apply, readback and undo.
 
 The fake device renames like FortiGate-60F 7.6.8 build3744 as measured on 2026-12-02 (rename "a" to "b" in config
 firewall address moves the member of an address group and srcaddr/dstaddr of a policy to the new name in one step and

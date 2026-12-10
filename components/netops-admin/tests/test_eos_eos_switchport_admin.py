@@ -1,5 +1,5 @@
-"""Eos switchport admin on Arista EOS (cEOSLab 4.36.1F): VLAN lifecycle and rename (E05/E19), trunk mode, allowed and native
-VLAN (E04), voice (phone) VLAN with 802.1X/MAB (E46) and a long description with diacritics (EP19).
+"""Eos switchport admin on Arista EOS (cEOSLab 4.36.1F): VLAN lifecycle and rename, trunk mode, allowed and native
+VLAN, voice (phone) VLAN with 802.1X/MAB and a long description with diacritics.
 
 Every device answer comes from outputs measured on cEOS (fixtures/eos_eos_switchport_admin, private measurement record): the plan
 adapter reads the real interface and VLAN stanzas, the check-account parsers read the real switchport, dot1x and

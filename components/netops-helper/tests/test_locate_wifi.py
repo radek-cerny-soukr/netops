@@ -601,7 +601,7 @@ class TestProxyWifiLocate:
 
 
 class TestLocateWifiReview50:
-    """Review N1/N2 regressions. Same public path as TestProxyWifiLocate (reused by
+    """Wi-Fi location regressions through the same public path as TestProxyWifiLocate (reused by
     composition, not inheritance): real Proxy.request -> endpoint_worker.decode ->
     engine._locate_endpoint_run over the derived replay transports above. The changes
     below (an HTTP status on the third GET, AP identities in the managed_ap document)

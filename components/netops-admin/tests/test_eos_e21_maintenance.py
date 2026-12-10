@@ -1,5 +1,5 @@
-"""E21.4 (1.0.16): EOS model qualification (EP16), restore preflight of an approved backup (E42) and the boot image
-and reload plan (E43). Plans only: nothing is sent to a switch (no restore and no reload in the lab)."""
+"""EOS model qualification in 1.0.16, restore preflight of an approved backup and the boot image
+and reload plan. Plans only: nothing is sent to a switch (no restore and no reload in the lab)."""
 from __future__ import annotations
 
 from pathlib import Path

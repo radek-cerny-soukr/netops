@@ -1,0 +1,134 @@
+{
+ "helper": "/rel/components/netops-helper/src/netops_helper",
+ "outputs": [
+  {
+   "capture": "tests/v1/fixtures/fortiadc_7_6_7_full_export.conf",
+   "capture_sha256": "0084606ac0333a45eb49b1bec0814408c01093635815775c08a6e8a6abb82e75",
+   "file": "fortiadc-7.6.7-live.standard.txt",
+   "firmware": [
+    "FortiADC-KVM",
+    "7.6.7",
+    "0676"
+   ],
+   "kind": "config",
+   "known_secrets": 0,
+   "lines": 8041,
+   "name": "fortiadc-7.6.7-live",
+   "platform": "fortiadc",
+   "redacted_count": 6,
+   "sha256": "41028d2c46a7c7324cd1dae2c37ac9f90dc377102dd14e03d8552396ea9c1ee4"
+  },
+  {
+   "capture_sha256": "6a81ead57467c92e46242b6d446d495448397eefe916d82d43a007becc9c42f6",
+   "derived": "hidden_values",
+   "kind": "config",
+   "lines": 8041,
+   "name": "fortiadc-7.6.7-live-values",
+   "redacted_count": 6,
+   "sha256": "322aaf774554f942b11b1e506bb87bf7b4ccc474a7153aa588edf36982745c67"
+  },
+  {
+   "capture": "tests/v1/fixtures/fortios_60f_7_6_8_show.conf",
+   "capture_sha256": "fafa564729ba48fc24566b4f7360635e7390938ff68a8dfbd4f29c3ef36fba5a",
+   "file": "fortios-7.6.8-60f.standard.txt",
+   "firmware": [
+    "FortiGate-60F",
+    "7.6.8",
+    "3744"
+   ],
+   "kind": "config",
+   "known_secrets": 0,
+   "lines": 11612,
+   "name": "fortios-7.6.8-60f",
+   "platform": "fortios",
+   "redacted_count": 26,
+   "sha256": "5ab05df4e25c740cd92b2c23ff885e839aeb10316529b977274b348bea87e6b9"
+  },
+  {
+   "capture": "tests/v1/fixtures/fortios_clean.conf",
+   "capture_sha256": "c73289453a6f9d7ad445816ab474d0606d43a5f885edfb20f34131328d61b79a",
+   "file": "fortios-7.6.8-clean.standard.txt",
+   "firmware": [
+    "FortiGate-60F",
+    "7.6.8",
+    "3744"
+   ],
+   "kind": "config",
+   "known_secrets": 0,
+   "lines": 95,
+   "name": "fortios-7.6.8-clean",
+   "platform": "fortios",
+   "redacted_count": 0,
+   "sha256": "809b36a687f193b59ae54ccbe9f5a36e21a6e4444bb285087073ec88673b7bbd"
+  },
+  {
+   "capture": "components/netops-helper/tests/fixtures/real/fortinet/fortigate80f_8.0.2_build0251/captures_20261110/vlan_config.txt",
+   "capture_sha256": "2badc3fbe09d6228d715f7fd34e9eea9ac9aba7bc64d6eb982ec635fcddf8831",
+   "file": "fortios-8.0.2-80f-vlans.standard.txt",
+   "firmware": [
+    "FortiGate-80F",
+    "8.0.2",
+    "0251"
+   ],
+   "kind": "config",
+   "known_secrets": 0,
+   "lines": 26,
+   "name": "fortios-8.0.2-80f-vlans",
+   "platform": "fortios",
+   "redacted_count": 0,
+   "sha256": "7d9cd56260919c75443396498ebc0c694529853298294ef8eda92e7747340ed6"
+  },
+  {
+   "capture": "components/netops-helper/tests/fixtures/real/fortinet/fortigate80f_8.0.2_build0251/captures_20261110/managed_ports_config.txt",
+   "capture_sha256": "4036ba4cbe8c9bbcaee37f565be05d90999fd4e26727c0aacf3403f94b89e8c7",
+   "file": "fortios-8.0.2-80f-ports.standard.txt",
+   "firmware": [
+    "FortiGate-80F",
+    "8.0.2",
+    "0251"
+   ],
+   "kind": "config",
+   "known_secrets": 0,
+   "lines": 146,
+   "name": "fortios-8.0.2-80f-ports",
+   "platform": "fortios",
+   "redacted_count": 0,
+   "sha256": "addceb443ccf625e3f46fdaa95a95982f952f33231569761ad6509af353f6606"
+  },
+  {
+   "capture": "components/netops-helper/tests/fixtures/real/fortinet/fortigate80f_8.0.3_build0253/lldp_profile_full.txt",
+   "capture_sha256": "ad8682633c3ff51e3aa6382057bd620465caa3b09ecb14b938514611d837f92f",
+   "file": "fortios-8.0.3-80f-lldp.standard.txt",
+   "firmware": [
+    "FortiGate-80F",
+    "8.0.3",
+    "0253"
+   ],
+   "kind": "config",
+   "known_secrets": 0,
+   "lines": 118,
+   "name": "fortios-8.0.3-80f-lldp",
+   "platform": "fortios",
+   "redacted_count": 0,
+   "sha256": "92e318634c3615b883c6fd8e2eab41e3665378a68cb6d8d97671eb19a27ef906"
+  },
+  {
+   "capture": "components/netops-core/tests/fixtures/disclosure-strict/forti/synthetic-7.6.8.conf",
+   "capture_sha256": "8bd1867af65b182ead152d54410f22656ece53303e120d3d5b31742a0269cc0c",
+   "file": "fortios-7.6.8-synthetic.standard.txt",
+   "firmware": [
+    "FortiGate-60F",
+    "7.6.8",
+    "3744"
+   ],
+   "kind": "config",
+   "known_secrets": 1,
+   "lines": 114,
+   "name": "fortios-7.6.8-synthetic",
+   "platform": "fortios",
+   "redacted_count": 9,
+   "sha256": "ab9fda44da755814893582e99eb1789e27a771341cc7008eff4faaa7c319c5c3"
+  }
+ ],
+ "release": "standard"
+}

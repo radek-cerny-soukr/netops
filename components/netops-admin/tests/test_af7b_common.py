@@ -32,7 +32,7 @@ def test_recover_blocks_unrestored_port_and_requires_readback(tmp_path, monkeypa
 
 
 def test_no_model_based_qualification_code_remains():
-    """§54: the model of the device no longer selects a qualification; the helpers that read it are gone."""
+    """The model of the device no longer selects a qualification; the helpers that read it are gone."""
     import inspect
     from netops_admin import exec_exos, exec_fortios, exec_ios, exec_junos, exec_nxos
 

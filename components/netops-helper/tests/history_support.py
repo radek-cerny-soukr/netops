@@ -1,4 +1,4 @@
-"""Shared setup of the history tests (H2): the real HTTPS bridge, proxy, server, engine and snapshot store.
+"""Shared setup of the history tests: the real HTTPS bridge, proxy, server, engine and snapshot store.
 
 Only the SSH transport is substituted. It answers real captured output:
 

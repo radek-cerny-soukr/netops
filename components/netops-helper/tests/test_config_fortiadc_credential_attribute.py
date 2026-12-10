@@ -9,7 +9,7 @@ installed unchanged and read through the read projection (configuration.project_
 docs/security/redaction-versions.md) as the record of the current capture: no redaction_profile_changed, an identical
 comparison with a new capture, and the value reaches no answer.
 
-The public fields of the FortiADC policy named like a credential (credential_name) are reviewed one by one (§83): their
+The public fields of the FortiADC policy named like a credential (credential_name) are reviewed one by one: their
 values are a column name or a setting, which the class leaves visible.
 """
 import json

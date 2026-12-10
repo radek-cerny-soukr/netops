@@ -1,7 +1,6 @@
-"""AF2-r3: the findings of Legatus (gpt-6.2-sol) on AF2-r2, each reproduced over the real code path first.
+"""FortiOS secret handling through the production code paths.
 
-A test of a confirmed finding fails on the AF2-r2 code (30a16262) and passes after its fix. A test of a rejected finding
-shows the boundary of the behaviour the finding describes, so it passes on both.
+The tests cover regressions and establish the limits of existing behavior.
 """
 from __future__ import annotations
 
@@ -27,7 +26,7 @@ def test_device_messages_keep_network_details_and_mask_credentials():
     assert answer.query("show system admin x") == expected + "\nCommand fail. Return code -3\n"
 
 
-# --- L3: rule 7 over the target comes before every other refusal of a profile plan ---------------------------------
+# --- rule 7 over the target comes before every other refusal of a profile plan ---------------------------------
 
 def _with_target(text):
     entry = ('    edit "l3-host"\n        set subnet 192.0.2.50 255.255.255.255\n'
@@ -51,10 +50,10 @@ def test_l3_a_secret_of_the_target_is_refused_before_any_other_refusal_of_the_pl
     assert "CANARY_42" not in str(caught.value)
 
 
-# --- L4: only the measured encrypted form is volatile (AF2-r4: confirmed, narrowed to the measured firmware) ---------
+# --- only the measured encrypted form is volatile on the measured firmware ---------
 
 def test_l4_only_the_measured_encrypted_form_is_volatile_and_every_other_change_binds():
-    # AF2-r4: the exception holds only for a read of the measured firmware (FG-60F 7.6.8 build3744, its header);
+    # The exception holds only for a read of the measured firmware (FG-60F 7.6.8 build3744, its header);
     # test_af2_r4.test_r4_4 shows another firmware, no header and vpn certificate local binding
     template = (HEADER + 'config wireless-controller vap\n    edit "v"\n        set sae-password %s\n'
                 '        set passphrase %s\n    next\nend\n')
@@ -73,7 +72,7 @@ def test_l4_only_the_measured_encrypted_form_is_volatile_and_every_other_change_
             != fortios_redact.public_text(other % "CANARY-SECRET-307", KEY).secret_digest)
 
 
-# --- L5: a state of 1.0.13 has no key binding to lose (rejected) ---------------------------------------------------
+# --- a state of 1.0.13 has no key binding to lose (rejected) ---------------------------------------------------
 
 def test_l5_a_1_0_13_state_founds_its_key_once_and_its_plans_bind_no_key(tmp_path, monkeypatch):
     store = Store(tmp_path)
@@ -89,7 +88,7 @@ def test_l5_a_1_0_13_state_founds_its_key_once_and_its_plans_bind_no_key(tmp_pat
     assert "secret_digest" not in plan and engine.legacy_fortios(plan)
 
 
-# --- N1: a composed schema snapshot checks every whole answer -------------------------------------------------------
+# --- a composed schema snapshot checks every whole answer -------------------------------------------------------
 
 CLEAN = 'config system global\n    set hostname "fixture"\nend\n'
 TRAILING = CLEAN + 'password ENC CANARY_42\n'
@@ -125,7 +124,7 @@ def test_n1_text_after_the_last_end_refuses_the_schema_observation(monkeypatch):
         _n1_access(monkeypatch, TRAILING)._observe(OBSERVED)
 
 
-# --- N2: one secret attribute twice in one object is ambiguous ------------------------------------------------------
+# --- one secret attribute twice in one object is ambiguous ------------------------------------------------------
 
 @pytest.mark.parametrize("lines", [
     "        set passwd ENC CANARY-SECRET-308\n        set passwd ENC CANARY-SECRET-309\n",
@@ -139,7 +138,7 @@ def test_n2_two_values_of_one_secret_attribute_in_one_object_are_refused(lines):
     assert caught.value.reason_codes == ["snapshot_secret_unredacted"] and leaks(str(caught.value)) == []
 
 
-# --- N3: the audit messages over the raw text (rejected: no path of a secret found) ---------------------------------
+# --- the audit messages over the raw text (rejected: no path of a secret found) ---------------------------------
 
 def test_n3_a_gate_message_over_the_raw_device_text_names_no_hidden_value():
     raw = RedactingFortiOS().raw_snapshot()
@@ -151,7 +150,7 @@ def test_n3_a_gate_message_over_the_raw_device_text_names_no_hidden_value():
     assert leaks(fortios_redact.public_text(raw, KEY)) == []
 
 
-# --- N4: a failing lock of the key is a controlled refusal ----------------------------------------------------------
+# --- a failing lock of the key is a controlled refusal ----------------------------------------------------------
 
 def test_n4_a_failing_lock_of_the_secret_tag_key_is_state_unreadable(tmp_path, monkeypatch):
     from netops_admin import state

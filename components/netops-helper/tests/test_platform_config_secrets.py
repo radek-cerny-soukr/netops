@@ -326,7 +326,7 @@ def test_existing_exos_community_path(name: str) -> None:
     assert cleaned.endswith("\nshow vlan")
 
 
-# Review finding N1: two account edits in one JSON string token around an original
+# Two account edits in one JSON string token around an original
 # EXOS SNMP community span must not widen that span over harmless configuration.
 REVIEW59_OUTPUT = (
     "configure account alice encrypted FAKEFIRSTNOTREAL\n"

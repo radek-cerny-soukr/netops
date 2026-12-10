@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """`username ... secret|password` redaction stays a superset of the secret-class values 1.0.8 hid (verification).
 
-Commit f0f5f46 narrowed CISCO_USER_SECRET to space/tab separators on one line, so a
-value after NBSP/Unicode whitespace or a wrapped `username X\\nsecret 9 VALUE` leaked
-(a private review table). Every value below is synthetic. The tests call the real public
+Single-line space and tab matching can miss values after Unicode whitespace or in a
+wrapped `username X\\nsecret 9 VALUE` command. Every value below is synthetic. The tests call the real public
 ``sanitize.redact`` and ``sanitize.redact_response`` without mocking any layer.
 """
 
@@ -23,7 +22,7 @@ from support.secret_floor import helper_floor, independent_json_lines, secret_fl
 
 CANARY = "synthetic-canary"
 FUNCTIONS = {"redact": redact, "redact_response": lambda text: redact_response(text, ())}
-# The released 1.0.8 expression (61e7de3), copied independently of the product module.
+# The released 1.0.8 expression, copied independently of the product module.
 RULE_1_0_8 = re.compile(r"(?im)^([^\S\n]*username\s+\S+\s+(?:password|secret)(?:\s+\d+)?\s+)\S+")
 
 _SPEC = importlib.util.spec_from_file_location(

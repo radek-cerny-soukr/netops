@@ -48,6 +48,22 @@ def test_live_plan_roundtrip_uses_same_verifier_and_prediction(tmp_path):
     assert schema_runtime.read_plan(plan) is plan
     assert plan["budget_changes"]==1
 
+
+def test_schema_live_plans_read_current_and_1019_modes(tmp_path):
+    _, device = setup(tmp_path)
+    plan = schema_runtime.build(device, request([op()]), TEXT)
+    plan["security_modes"] = {"admin_gate": "warn", "gate_basis": "not-applied"}
+    plan["plan_sha256"] = schema_runtime.digest(plan)
+    legacy = copy.deepcopy(plan)
+    plan["security_modes"]["disclosure"] = "strict"
+    plan["plan_sha256"] = schema_runtime.digest(plan)
+    assert plan["plan_sha256"] != legacy["plan_sha256"]
+    assert schema_runtime.read_plan(legacy) is legacy
+    assert schema_runtime.read_plan(plan) is plan
+    plan["security_modes"]["disclosure"] = "standard"
+    with pytest.raises(Rejected, match="digest is invalid"):
+        schema_runtime.read_plan(plan)
+
 def test_only_current_safeguard_is_excluded_from_comparison(tmp_path):
     _,device=setup(tmp_path)
     plan=schema_runtime.build(device,request([op()]),TEXT)

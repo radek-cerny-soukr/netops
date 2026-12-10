@@ -1,5 +1,5 @@
 """FIREWALL-HEALTH (1.0.12): ping and traceroute to IPv6 and DNS name targets, from an explicit source, and the plain
-recipes measured on the lab FortiGate-60F 7.6.8 build 3744 (FP-03, FP-04, FOS-P05).
+recipes measured on the lab FortiGate-60F 7.6.8 build 3744.
 
 The fixture holds the bytes a read-only account received from the lab 60F for exactly the commands these recipes
 send (verification, anonymised; see its "source"). The fake session answers each sent command with the recorded bytes,
@@ -83,7 +83,7 @@ def _restored(session, prefix):
     return commands[:half], commands[half:]
 
 
-# --- FP-03: the plain recipes on the 60F are tested now -------------------------------------------------------
+# --- the plain recipes on the 60F are tested now -------------------------------------------------------
 
 def test_plain_ping_on_the_60f_is_tested_and_restores_its_options() -> None:
     session, shell = _shell()
@@ -132,7 +132,7 @@ def test_sessions_without_a_tuple_on_the_60f_are_tested_and_clear_the_filter() -
     assert support[0]["status"] == "tested"
 
 
-# --- FOS-P05: an explicit source address -----------------------------------------------------------------------
+# --- an explicit source address -----------------------------------------------------------------------
 
 def test_ping_from_the_wan_address_sets_and_restores_the_source() -> None:
     session, shell = _shell()
@@ -167,7 +167,7 @@ def test_a_source_that_is_not_an_address_of_the_fortigate_is_refused_before_any_
     assert not any("-options" in command for command in session.sent)
 
 
-# --- FP-04: DNS name and IPv6 targets ------------------------------------------------------------------------------
+# --- DNS name and IPv6 targets ------------------------------------------------------------------------------
 
 def test_ping_and_traceroute_to_a_dns_name_resolve_on_the_device() -> None:
     session, shell = _shell()
@@ -375,7 +375,7 @@ def test_the_engine_names_a_foreign_source_as_the_reason(wire, audit_log, monkey
     assert not any("-options" in command for command in session.sent)
 
 
-# --- FP-03: the client answer of sessions without a tuple keeps the addresses of local ICMP sessions --------
+# --- the client answer of sessions without a tuple keeps the addresses of local ICMP sessions --------
 
 SESSIONS_PROJECTED_60F = (
     "session proto=1 proto_state=00 duration=40 expire=20 policy_id=0 dev=18->5/5->18 org=168/2/1 reply=168/2/1\n"

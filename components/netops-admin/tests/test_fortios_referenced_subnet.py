@@ -1,4 +1,4 @@
-"""FOS-P08: the subnet of a firewall address that firewall policies and address groups use, through apply and undo.
+"""The subnet of a firewall address that firewall policies and address groups use, through apply and undo.
 
 The fake device answers like FortiOS 7.6.8 (cli-script safeguard); the subnet of an address that anything else
 references (a local-in policy here) stays fixed, and from 8.0.1 the change is refused before any write.

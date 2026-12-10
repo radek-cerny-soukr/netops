@@ -1,4 +1,4 @@
-"""ExtremeXOS accounts, RADIUS/TACACS+ servers, SNMPv3 (X32/X33), MAC network login and voice VLAN (X40) and the
+"""ExtremeXOS accounts, RADIUS/TACACS+ servers, SNMPv3, MAC network login and voice VLAN and the
 vault secret transport of ExtremeXOS (exos_secrets), 1.0.16.
 
 The check account answers come from the lab X440-G2-12p-10G4 with 33.7.1.6-patch1-11 (fixtures/exos_aaa,
@@ -1399,8 +1399,8 @@ def test_a_netlogin_radius_change_is_no_management_login_change():
     assert not aaa.management_login("account", "svc-backup")
 
 
-# the device fields the enrollment binding of the version before managed_accounts hashed for write_config (generated
-# with the source of the version before the field, commit cfef76b^, in the engine image)
+# Device fields hashed by the write_config enrollment binding before managed_accounts was added.
+# The reference values came from the engine image of that version.
 FROZEN_BINDING_FIELDS = {
     "accounts": ["admin", "netops-rw", "netops-ro"], "address": "192.0.2.1", "audit_policy": None,
     "check_address": None, "check_credential": "ro", "confirm_margin_seconds": 45, "credential": "rw",

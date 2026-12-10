@@ -149,7 +149,10 @@ def with_firmware_warnings(function):
     return wrapped
 
 
-def _platform(profile):
+def catalog_platform(profile):
+    """The Core inventory platform for an inventory or Admin profile name, when known."""
+    if not isinstance(profile, str):
+        return None
     try:
         return platforms.normalize(_PROFILE_NAMES.get(profile, profile))
     except platforms.PlatformError:
@@ -159,7 +162,7 @@ def _platform(profile):
 def observe(target, platform, version=None, model=None):
     """Record the result of reading firmware identity."""
     if target and (observations := _OBSERVATIONS.get()) is not None:
-        result = tested.device_firmware(_platform(platform), version, model)
+        result = tested.device_firmware(catalog_platform(platform), version, model)
         if result is not None:
             observations.record(target, result)
 
@@ -197,7 +200,7 @@ def observe_cli(target, profile, command, status, output):
     """Use a response from the existing transport. Only identity commands supply a version."""
     if _OBSERVATIONS.get() is None or not target or status == 255:
         return
-    platform = _platform(profile)
+    platform = catalog_platform(profile)
     if platform in _MODEL_COMMANDS and command in _MODEL_COMMANDS[platform]:
         if status in (0, None):
             if isinstance(output, bytes):

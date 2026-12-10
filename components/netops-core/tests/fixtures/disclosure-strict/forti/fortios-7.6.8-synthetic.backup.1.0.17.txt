@@ -1,0 +1,114 @@
+#config-version=FGT60F-7.6.8-FW-build3744-strict-e6:opmode=0:vdom=0
+config system global
+    set hostname strict-e6-fw
+    set alias <REDACTED:credential#1>
+    set admintimeout 30
+    set strict-e6-unlisted-field <UNVERIFIED:unclassified-field>
+end
+config system snmp sysinfo
+    set status enable
+    set description <REDACTED:credential#2>
+    set contact-info <REDACTED:credential#3>
+    set location <REDACTED:credential#4>
+end
+config system snmp community
+edit 1
+    set name <REDACTED:credential#5>
+    set status enable
+next
+end
+config system admin
+edit e6-operator
+    set accprofile prof_admin
+    set password <REDACTED:credential#6>
+    set comments <REDACTED:credential#7>
+next
+end
+config user fortitoken
+edit FTKMOB0000000001
+    set activation-code StrictE6ActivationSyntheticQv
+    set status active
+next
+edit FTKMOB0000000002
+    set activation-code ""
+next
+end
+config switch-controller lldp-profile
+edit e6-profile
+    set med-tlvs inventory-management network-policy
+    set 802.1-tlvs <UNVERIFIED:unclassified-field>
+    set 802.3-tlvs <UNVERIFIED:unclassified-field>
+    set auto-isl disable
+next
+end
+config system automation-action
+edit e6-webhook
+    set description <REDACTED:credential#8>
+    set action-type webhook
+    set uri "https://hooks.example.net/notify?channel=ops"
+    set http-body <UNVERIFIED:unsupported-format>
+config http-headers
+edit 1
+    set key X-Site
+    set value branch-7
+next
+edit 2
+    set key Authorization
+    set value "Bearer <REDACTED:credential#9>"
+next
+edit 3
+    set value <UNVERIFIED:unsupported-format>
+next
+end
+next
+edit e6-script-public
+    set action-type cli-script
+    set script "config system global\n    set admintimeout 30\nend\n"
+next
+edit e6-script-secret
+    set action-type cli-script
+    set script "config system admin\nedit e6-script-admin\n    set password <REDACTED:credential#10>\nnext\nend\n"
+next
+edit e6-script-unlisted
+    set action-type cli-script
+    set script <UNVERIFIED:unsupported-format>
+next
+edit e6-script-empty
+    set action-type cli-script
+    set script ""
+next
+end
+config system auto-script
+edit e6-auto
+    set script "get system status\n"
+    set interval 3600
+next
+edit e6-auto-free
+    set script <UNVERIFIED:unsupported-format>
+    set interval 3600
+next
+end
+config switch-controller custom-command
+edit e6-command
+    set command <UNVERIFIED:unsupported-format>
+next
+end
+config rule iotd e6-iotd
+    set vendor strict-e6-vendor
+end
+config firewall address
+edit <REDACTED:credential#11>
+    set subnet 192.0.2.77 255.255.255.255
+    set comment <REDACTED:credential#12>
+next
+edit e6-server
+    set subnet 192.0.2.78 255.255.255.255
+    set comment <REDACTED:credential#13>
+next
+end
+config llm server
+edit <UNVERIFIED:unclassified-field>
+    set server-address <UNVERIFIED:unclassified-field>
+    set api-key <UNVERIFIED:unclassified-field>
+next
+end

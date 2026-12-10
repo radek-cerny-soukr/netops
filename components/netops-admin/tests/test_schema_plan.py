@@ -185,6 +185,7 @@ def test_offline_cli_requires_exact_pins_and_reports_verification(tmp_path,capsy
        "--snapshot",str(snapshot),"--operations",str(operations)]
  assert main(args)==0
  plan=json.loads(capsys.readouterr().out);assert plan["execution_ready"] is False
+ assert plan["strict_layer"] is None
  plan_file=tmp_path/"plan.json";plan_file.write_text(json.dumps(plan))
  assert main(["schema-verify","--library",str(schema_file),"--schema-sha256",actual,
               "--snapshot",str(snapshot),"--plan",str(plan_file),"--expect","before"])==0

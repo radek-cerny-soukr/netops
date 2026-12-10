@@ -44,7 +44,7 @@ def test_every_literal_kind_of_the_catalogue_is_named_in_the_exceptions():
     assert "literal.junos_log_time" in catalogue and "literal.junos_log_severity" in catalogue
     assert "start-inclusive, end-exclusive" in catalogue
     kinds -= {"junos_log_time", "junos_log_severity"}
-    # ADC-STATISTICS keeps the prose guide frozen for the text phase; the new literal kind
+    # The FortiADC statistics prose guide is frozen. The new literal kind
     # is documented by the generated catalogue, alongside its numeric-ID description.
     if "fortiadc_member_id" in kinds:
         assert "None.fortiadc_member_id" in catalogue

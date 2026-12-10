@@ -1,7 +1,6 @@
-"""AF2-r2: the regression tests of the review of AF2 (ref/RESULT-AF2-rv.md), one group per finding.
+"""FortiOS secret redaction and snapshot regression tests.
 
-The review ran 20 synthetic checks (18 found an unmet contract, 2 were positive controls). Each check that makes sense
-as a lasting test is here; the comment of a test names its finding and check. A canary is CANARY-SECRET-<n>; no canary
+The synthetic checks use canaries of the form CANARY-SECRET-<n>. No canary
 may reach a public text, a plan, a verdict, an error or the state.
 """
 from __future__ import annotations
@@ -271,7 +270,7 @@ def test_only_the_exact_objects_of_the_running_safeguard_stay_out_of_the_digest(
 
 def test_a_volatile_attribute_is_left_out_only_in_its_encrypted_form():
     # check 15: a plain value of an attribute of the volatile list kept the digest
-    # AF2-r4 (L4): the measured firmware (the header of the read) is part of the exception
+    # the measured firmware (the header of the read) is part of the exception
     template = HEADER + 'config wireless-controller vap\n    edit "v"\n        set sae-password %s\n    next\nend\n'
     enc = [fortios_redact.public_text(template % ("ENC CANARY-SECRET-%d" % n), KEY) for n in (229, 230)]
     plain = [fortios_redact.public_text(template % ('"CANARY-SECRET-%d"' % n), KEY) for n in (231, 232)]

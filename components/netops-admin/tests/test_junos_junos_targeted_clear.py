@@ -1,5 +1,5 @@
-"""Junos targeted clear (Junos ELS, vJunos-switch 26.2R1.7): targeted clear of port counters (J34), one learned MAC (J35), one
-ARP or IPv6 neighbor entry (J36) and a BGP route refresh of one peer (J37).
+"""Junos targeted clear (Junos ELS, vJunos-switch 26.2R1.7): targeted clear of port counters, one learned MAC, one
+ARP or IPv6 neighbor entry and a BGP route refresh of one peer.
 
 Parsers run on anonymised outputs measured on vjunos-switch (fixtures/junos_junos_targeted_clear, PROVENANCE.md names the DERIVED ones:
 the IPv6 neighbor row and the BGP neighbor, which the lab cannot produce); preview, apply and readback run through
@@ -215,7 +215,7 @@ def test_scope_beyond_one_object_is_refused_before_the_device_is_read(tmp_path, 
     assert device.clears == [] and device.check_queries == [] and runtime.store.records() == []
 
 
-# ---- J34: counters ----
+# ---- counters ----
 
 def test_counters_preview_apply_readback_without_undo(tmp_path):
     device = device_for("port-counters", PORT, NEVER, CLEARED)
@@ -285,7 +285,7 @@ def test_a_missing_port_is_refused_with_its_own_code(tmp_path):
     assert preview["result"] == "rejected" and "port_missing" in preview["reason_codes"] and device.clears == []
 
 
-# ---- J35: one learned MAC ----
+# ---- one learned MAC ----
 
 def test_fdb_entry_cleared_and_other_entries_are_not_touched(tmp_path):
     device = device_for("fdb", MAC, FDB_ENTRY, fx("fdb-miss.txt"))
@@ -332,7 +332,7 @@ def test_fdb_in_a_protected_vlan_or_on_a_protected_port_is_refused(tmp_path):
         assert device.clears == []
 
 
-# ---- J36: ARP and IPv6 neighbor ----
+# ---- ARP and IPv6 neighbor ----
 
 def test_arp_entry_deleted(tmp_path):
     device = device_for("arp", IP, ARP_HIT, fx("arp-miss.txt"))
@@ -387,7 +387,7 @@ def test_nd_entry_that_stays_in_the_same_state_is_not_success(tmp_path):
     assert execute.apply(runtime, NAME, change, expected_plan_sha256=preview["plan_sha256"])["result"] == "unknown"
 
 
-# ---- J37: BGP refresh ----
+# ---- BGP refresh ----
 
 def _bgp(updates=3, refreshes=0, flaps=0, state="Established"):
     return (BGP.replace("Updates 3       Refreshes 0", "Updates %d       Refreshes %d" % (updates, refreshes))

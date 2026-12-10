@@ -196,7 +196,7 @@ def test_parsers_read_the_real_fortios_769_and_fortiswitch_749_answers():
         exec_fortios.lldp_detail("Unknown action 0\n", serial, "port2")
 
 
-# --- S10/S5: the session runs over a WAN interface ----------------------------------------------------------------
+# --- the session runs over a WAN interface ----------------------------------------------------------------
 
 @pytest.mark.parametrize("peer", ["203.0.113.36", "203.0.113.240"])
 def test_s10_wan_session_allows_the_empty_access_port_after_one_route_read(tmp_path, peer):
@@ -239,7 +239,7 @@ def test_consent_is_still_asked_for_on_an_allowed_active_port(tmp_path):
     refused(enforce, "endpoint_impact_required")
 
 
-# --- S2/S4/S1: the session crosses the FortiLink ------------------------------------------------------------------
+# --- the session crosses the FortiLink ------------------------------------------------------------------
 
 @pytest.mark.parametrize("impact", [False, True])
 def test_s4_session_peer_learned_on_the_port_is_refused_with_and_without_consent(tmp_path, impact):
@@ -322,7 +322,7 @@ def test_management_path_moving_onto_the_port_after_the_preview_is_refused_befor
     assert switch.applied_blocks == []
 
 
-# --- S7: a failed read refuses ------------------------------------------------------------------------------------
+# --- a failed read refuses ------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("case", ["route", "arp", "fdb", "sessions", "fortilink"])
 @pytest.mark.parametrize("impact", [False, True])

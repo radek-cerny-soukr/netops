@@ -1,0 +1,12 @@
+!Command: show running-config
+<UNVERIFIED:cisco-nxos-opaque-line>
+
+hostname crlf-nx
+feature lldp
+vlan 10
+  name CRLF
+
+interface Ethernet1/5
+  description crlf port
+  switchport access vlan 10
+<UNVERIFIED:cisco-nxos-opaque-line>

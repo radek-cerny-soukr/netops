@@ -1,4 +1,4 @@
-"""Eos port ownership (EP14): ordered EOS profile batches under one commit timer.
+"""Eos port ownership: ordered EOS profile batches under one commit timer.
 
 The EOS adapter of the batch of NXOS-INTERFACE-OWNERSHIP is exercised through the Admin engine with FakeEos, which builds every answer
 from outputs measured on cEOSLab 4.36.1F (fixtures/eos_4_36_1F, eos_eos_switchport_admin, eos_eos_port_maintenance and the lab outputs of

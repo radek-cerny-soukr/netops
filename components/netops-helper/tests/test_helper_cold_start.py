@@ -89,7 +89,7 @@ async def first_call(name):
     from netops import worker
     from netops_core.audit import Recorder
     from netops_core.ssh import Result
-    from netops_helper import audit, engine, proxy, server
+    from netops_helper import audit, disclosure, engine, proxy, server
     from netops_helper.history import store
 
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -115,6 +115,9 @@ async def first_call(name):
         # Exercise successful backup independently of the size of the test container's tmpfs.
         stack.enter_context(patch.object(store, "_filesystem", return_value=(2**32, 2**31)))
         stack.enter_context(patch.object(worker, "STATE", directory))
+        # The child has no gateway input: the first call is checked in the standard view.
+        stack.enter_context(patch.object(disclosure, "DEFAULT", disclosure.Input(
+            {"schema": "netops-security-modes-1", "disclosure": disclosure.STANDARD})))
         stack.enter_context(patch.object(proxy, "INVENTORY", state / "inventory.json"))
         stack.enter_context(patch.object(audit, "_RECORDER", Recorder(directory / "audit.jsonl", "helper")))
         stack.enter_context(patch.object(engine, "_lane_directory", return_value=directory / "ssh-lanes"))

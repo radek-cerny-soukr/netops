@@ -7,6 +7,7 @@ from netops_admin.config import lab_device_enabled, summary as configuration_sum
 from netops_admin.errors import Rejected, StateUnreadable, shown
 from netops_admin.profiles import firmware_support, load_profiles
 from netops_core import tested
+from netops_core.disclosure_strict.reporting import disclosure_report
 
 OK = "ok"
 MISSING = "missing"
@@ -249,6 +250,9 @@ def doctor(runtime, device_name: str, *, local=False, oneshot=False, allow_lab=F
                               None if firmware is None else gate_operations(
                                   device.platform, firmware,
                                   observed_model(device.name) if device.platform == "exos" else None)))
+    modes_input = gate.current()
+    result.update(disclosure_report(modes_input.config(), device.name, device.platform, firmware,
+                                    header=modes_input.header))
     result["configuration"] = configuration_summary(runtime.config)
     return result
 

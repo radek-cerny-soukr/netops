@@ -1,4 +1,4 @@
-"""Review regressions: capture state limits `measured` (N1); unreadable/absent metric headers (N2).
+"""Review regressions: capture state limits `measured`; unreadable/absent metric headers.
 
 D = real RO capture sample_a-port13.txt, T = real RO capture sample_a-temperature.txt (home64, EXOS 33.7.1.6).
 Every input below is a DERIVED mutation of D/T (or D/T with a fake SSH rc/pager tail), not a new measurement.
@@ -35,7 +35,7 @@ def _assert_d_values_kept(optics, keys=base.KEYS):
         assert tuple(optics["readings"][key]["thresholds"].values()) == base.THRESHOLDS[key]
 
 
-# --- N1: the real capture state (normalization.output_status) gates `measured` ---
+# --- the real capture state (normalization.output_status) gates `measured` ---
 def test_n1_healthy_literal_is_existing_output_status_ok():
     from netops_helper import normalization
     assert normalization.output_status(_d(), rc=0, profile="extreme_exos", command=D_COMMAND) == "ok"
@@ -85,7 +85,7 @@ def test_n1_healthy_capture_stays_measured(tmp_path, monkeypatch):
     _assert_d_values_kept(answer["optics"])
 
 
-# --- N2: a metric header starts its block even when its value is unreadable or absent ---
+# --- a metric header starts its block even when its value is unreadable or absent ---
 def _without_voltage_line(text, drop_blank_before=False):
     lines = text.splitlines(True)
     index = next(i for i, line in enumerate(lines) if "Voltage AUX-1/Vcc" in line)

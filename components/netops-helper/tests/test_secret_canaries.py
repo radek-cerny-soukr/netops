@@ -370,8 +370,10 @@ def unavailable_ping(address, count=1, interval=1, timeout=1, privileged=False):
 engine.ping = unavailable_ping
 engine.TLS_PINS_PATH = Path(fixture["missing"])
 
-from netops_helper import server
+from netops_helper import disclosure, server
 
+# The canaries are checked in the standard view, which shows the most device text.
+disclosure.DEFAULT = disclosure.Input({"schema": "netops-security-modes-1", "disclosure": "standard"})
 server.main()
 '''
 

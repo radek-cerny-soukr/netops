@@ -158,7 +158,7 @@ VARIANTS = {
     "enable-level-set-passwd": "enable password level 3 synthetic-hash set\npasswd synthetic-canary",
     "bare-level-encrypted": "secret level 15 5 synthetic-hash encrypted\npassword synthetic-canary",
     "algorithm-type-colon": "enable algorithm-type sha256 secret $8$synthetic-hash password\n: synthetic-canary",
-    # W1: `community` alone is a BGP word; the SNMP form takes the value.
+    # `community` alone is a BGP word; the SNMP form takes the value.
     "bare-scrypt-community": "secret scrypt $9$synthetic-hash snmp-server community synthetic-canary",
     "bare-type-word-json-key": 'secret type10 $6$synthetic-hash "password": "synthetic-canary"',
 }

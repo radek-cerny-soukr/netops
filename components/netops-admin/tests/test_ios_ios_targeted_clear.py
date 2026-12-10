@@ -107,7 +107,7 @@ def test_preview_confirmed_apply_readback_and_no_undo(tmp_path, node, table, key
     assert preview["inverse_commands"] == 0
     assert preview["safeguard_seconds"] is None
     assert preview["firmware_support"]["status"] == ("untested" if table == "neighbor-discovery" else "tested")
-    # §54: no qualifying message, also for the clear without a measured version (neighbor-discovery).
+    # No qualifying message, also for the clear without a measured version (neighbor-discovery).
     assert preview["firmware_support"]["message"] is None
     assert device.clears == [] and runtime.store.records() == []
     with pytest.raises(Rejected) as refused:

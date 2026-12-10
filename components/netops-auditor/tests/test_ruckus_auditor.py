@@ -204,8 +204,9 @@ def test_replay_commits_and_mcp_reads_only_the_projected_snapshot(tmp_path, monk
     def authorize():
         calls.append("authorize")
 
+    standard = {"disclosure": "standard"}
     scope = mcp_server.Delegation(inputs[2], frozenset({"ap-a"}), lambda name: cli.collect_for_delegate(
-        *inputs, "example", "ruckus", name, authorize=authorize,
+        *inputs, "example", "ruckus", name, authorize=authorize, security_modes=standard,
     ))
     monkeypatch.setattr(mcp_server, "_CONFIGURATION", None)
     mcp_server.configure({
@@ -217,7 +218,7 @@ def test_replay_commits_and_mcp_reads_only_the_projected_snapshot(tmp_path, monk
         async with Client(mcp_server.delegated_mcp, mode="legacy") as client:
             return client.initialize_result.instructions
 
-    with mcp_server.delegation_scope(scope):
+    with mcp_server.delegation_scope(scope), mcp_server.disclosure_scope(standard):
         denied = asyncio.run(mcp_server.audit_collect("other"))
         receipt = asyncio.run(mcp_server.audit_collect("ap-a"))
         status = mcp_server.audit_status(device="ap-a", platform="ruckus")
@@ -225,6 +226,13 @@ def test_replay_commits_and_mcp_reads_only_the_projected_snapshot(tmp_path, monk
         catalog = mcp_server.list_rules(platform="ruckus")
         comparison = mcp_server.compare("ap-a", run_id, receipt["run_id"])
         instructions = asyncio.run(initialize_delegated_mcp())
+    with mcp_server.delegation_scope(scope):
+        strict = mcp_server.list_findings(device="ap-a")
+    assert strict["counts"] == listing["counts"]
+    assert {row["rule_id"]: row["evidence"]["code"] for row in strict["findings"]} == {
+        "ruckus.l2.weak-wlan-encryption": "[section withheld] WLAN Service",
+        "ruckus.snmp.legacy-read-write": "legacy-read-write",
+    }
     assert denied == {"ok": False, "reason": mcp_server.COLLECTION_DENIED}
     assert receipt["run_id"] == 2 and receipt["coverage"] == report["coverage"]
     assert receipt["evaluation_complete"]
@@ -238,6 +246,7 @@ def test_replay_commits_and_mcp_reads_only_the_projected_snapshot(tmp_path, monk
     assert receipt["coverage"]["score"] == report["coverage"]["score"]
     with ReadOnlyStore(inputs[2]) as store:
         assert store.last_run("example", "ap-a")["snapshot_sha256"] == snapshot.sha256
+        assert store.last_run("example", "ap-a")["disclosure_at_capture"] == "standard"
         wlan_event = next(row for row in store.channel_events_for_run("example", run_id)
                           if row["request"].endswith(l1_ruckus.WLANS))
     wlan_projection = l1_ruckus.Snapshot({key: data[key] for key in ("wlan", "wlan_ssids")}, {}).text().encode()

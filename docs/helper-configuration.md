@@ -216,6 +216,16 @@ See [Optional Helper fields](#optional-helper-fields). The `admin-bounded` accou
 
 Device roles are exactly `perimeter`, `internal` and `lab`; earlier Czech spellings are refused. A failed/refused Helper operation has MCP `isError: true` and preserves its structured error result. A `switch_read` protocol that is not configured is a valid `not_applicable` answer (`ok: true`, `isError: false`); triage still reports required missing protocol evidence as incomplete. The error flag never authorizes a retry or a wider device scope.
 
+## Disclosure mode of Helper reads
+
+Since 1.0.20 every Helper read follows the security mode `disclosure` of its target, `strict` by default. In `strict`, `config_read` (including retained reads and backups), `config_diff` of stored snapshots and `config_drift` use the platform's 1.0.17 allowlist as the basis, with per-platform `<UNVERIFIED:…>` markers. For an `ssh_read` query of the visibility class `facts`, `strict` keeps the standard text of the page and filters `normalized` to values present in that page; other classes are projected. New captures, backups, baselines and history are stored with the standard redaction described below in both modes, and the strict view is computed when the answer is built, with its own pages and `content_sha256`. Set `disclosure` to `standard` for the instance or one target to get the standard-redacted answers without the projection, at the disclosure level of 1.0.19:
+
+```sh
+docker compose exec netops netops mode set --device NAME --disclosure standard --reason "Full configuration text for this target"
+```
+
+The coverage of each platform and read, the markers and the fields `strict_layer` and `strict_coverage` are described in [Disclosure modes](security/disclosure-modes.md); setting the mode in [Security modes](security/security-modes.md#disclosure).
+
 ## Optional configuration captures
 
 For a supported target with an enrolled SSH account and pinned host key (FortiOS
@@ -300,7 +310,9 @@ firmware and its support status. `capture_busy` supplies a
 and `history_capacity`. A saved archive with limited visibility returns
 `status: incomplete`, `history_retained: true` and no `identical_to`.
 FortiOS backups and ordinary reads use the same field policy; aliases, comments,
-descriptions, contact information and locations are published in both.
+descriptions, contact information and locations are published in both in `standard`.
+In `strict` a backup hides them with `<UNVERIFIED:unclassified-field>`, as 1.0.17 did
+([Disclosure modes](security/disclosure-modes.md#fortios-and-fortiadc)).
 
 Use a host timer to run `netops capture --kind config` daily with the instance
 endpoint, CA, token file and target selection. Configuration history uses
@@ -318,6 +330,12 @@ ordinary reads. Version 2 records identify a backup or ordinary read explicitly.
 
 Each saved record names its `redaction_version`; a record without the field
 was written before 1.0.18 and is version 1 (docs/security/redaction-versions.md).
+A backup captured in the `strict` disclosure mode also has a
+`<snapshot_id>.disclosure` file (the `snapshot_id` already starts with
+`cfg_`) with `disclosure_at_capture` and `strict_layer_at_capture`; the record itself is the same as in `standard`
+and keeps the 1.0.19 format. This does not make an upgraded state volume readable by 1.0.19
+(see [Return to 1.0.19](security/security-modes.md#return-to-1019)). A backup without the file was captured in
+`standard`.
 Records of FortiOS and FortiADC written by 1.0.17 (backups, ordinary reads and
 approved baselines, including FortiOS records of the field policy before the LLDP
 TLV fields, and FortiOS reads of the former `minimal` profile `fortios-minimal-4`)
@@ -335,7 +353,7 @@ original full capture options to page the redacted text. `config_diff`
 also accepts retained snapshot IDs. Disk reads check the currently enrolled
 target, permissions and redaction secrets.
 
-`config_drift` selects the newest backup and the newest earlier compatible
+In `standard`, `config_drift` selects the newest backup and the newest earlier compatible
 backup. A specific comparison takes both snapshot IDs. Repeat both IDs
 with `next_offset` when paging. If there is no pair, the response includes
 `no_comparable_pair` and up to three recent backups with reasons.
@@ -347,7 +365,7 @@ unreadable archive and it still counts toward the target limits. Typical
 causes are a redaction profile changed by an upgrade, another FortiADC
 archive key or a damaged file. To recover, stop the backup timer, check the
 cause, restore the original FortiADC key if it was replaced, otherwise
-remove the listed `cfg_<snapshot ID>-*` file from the target directory
+remove the listed `<snapshot_id>-*` file from the target directory
 under `helper/config-history/` and start the timer again.
 An automatic comparison that skips an unreadable archive returns
 `status: incomplete` with `reason: unreadable_backup_in_selection`.
@@ -358,6 +376,27 @@ Archives do not keep hidden (secret) lines, so `config_drift` always
 returns `hidden_lines_compared: false` with an empty `secrets_changed`.
 Equal redacted text, including `identical: true`, does not mean that
 passwords, keys or other hidden values are unchanged.
+
+In the `strict` disclosure mode `config_diff` and `config_drift` compare
+the strict views of both sides (the views `config_read` returns for them),
+also for backups, baselines and records written by 1.0.19 and earlier. The
+diff compares the projected text, including the positions and counts of the
+markers, so adding or removing a hidden line can add or remove a marker line.
+A hidden value change that leaves the projection identical is absent from the
+diff: the views are equal and `identical` is `true` when nothing visible
+changed. `hidden_lines_compared: false` concerns the hidden (secret) records:
+they are not compared in this mode, so the answer has no `secrets_changed`, `secret_offset`,
+`next_secret_offset` or `secrets_changed_count`. A Junos comparison read from
+the device (`rollback:<n>`, `candidate`) is projected with the Junos comparison
+rules. A successful comparison projection keeps the `+` or `-` sign of a
+hidden line, and its `added_lines`, `removed_lines`, `hidden_added_lines`,
+`hidden_removed_lines` and `unparsed_lines` count the projected lines (a
+hidden line is a marker line). When the Junos rules refuse the comparison,
+the answer can return unsigned markers without counts, with
+`comparison_complete: false`; an answer without a projected text has no
+counts. The answer names `strict_layer` and
+`strict_coverage` (and `strict_refused` when a side was refused by its
+platform rules); `base_capture` and `other_capture` omit `unverified_fields`.
 Admin correlation is evaluated on the first page. Each backup records
 `started_at`, taken before the device is contacted, and its storage time
 `captured_at`. The comparison window runs from the base backup's
@@ -511,7 +550,7 @@ FortiOS (line comparison since 1.0.10) and FortiADC (positional comparison)
 retain their earlier metadata comparability rules, except that a FortiOS
 full-profile pair may differ in `credential_redactions`.
 
-**Approved baselines and live comparisons.** With `read` and `compare`, `config_read(..., snapshot_id=<id>, content_sha256=<hash>, approve_baseline=true)` approves an existing completed, unfiltered capture (offset 0, no `contains`/`filter_sha256`) as the target's baseline; no device is contacted. The redacted text, never hidden lines, is stored privately in `config-baselines` beside the Helper audit log and survives cache eviction and restart; the latest approval replaces the baseline of the same target, section and defaults option. `config_diff(..., base_snapshot="baseline", other_snapshot=<id>)` compares a fresh capture with it. Ruckus Unleashed keeps in-memory comparison only. For `cisco_ios`, `cisco_xe`, `cisco_nxos` and `arista_eos`, `base_snapshot="startup"` with `other_snapshot="running"` captures both configurations live (first page only; continue with the returned snapshot IDs). On Switch Engine, `other_snapshot="running"` with `base_snapshot` `saved`, `booted` or `saved:<name>` reads the switch's change counts and unsaved-change indicator. The comparison is read as `show configuration difference <file> context 256 | count` and counts only with its last line `Total lines: N` matching the lines before it (`Total lines: 0` = no change); an empty or uncounted answer, which X440-G2 with Switch Engine 33.7.1.6-patch1-11 gives without the filter whenever the comparison is longer than about 8 KB, is `difference_unverified` (`comparison_complete: false`), never no change. Before 1.0.18 such an answer was reported as `content_changed: false`. Exception: a changed line that only moved within module `exsshd` (an identical `create sshd2 user-key <name> <key>` or `configure sshd2 user-key <name> add user <user>` line removed in one place and added in another) is not counted as a change, because Switch Engine prints the user keys in another order after a reboot (X435-8P-4S with 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines). The switch's `| count` then reports lines while `config_diff` reports `content_changed: false`; a changed key, key name or bound user is a change. The exception holds only when the comparison shows the module header, which the `context 256` read does for the keys near the top of the configuration. Admin and Auditor use the same rule. Junos compares the shared candidate with running in either order (`candidate`/`running`), or a rollback selector `rollback:<1-49>` with `running`.
+**Approved baselines and live comparisons.** With `read` and `compare`, `config_read(..., snapshot_id=<id>, content_sha256=<hash>, approve_baseline=true)` approves an existing completed, unfiltered capture (offset 0, no `contains`/`filter_sha256`) as the target's baseline using the `content_sha256` from the view delivered in the effective mode. The approval records that hash, mode and strict layer in a `.disclosure` file beside the record, which keeps the 1.0.19 format. No device is contacted. The redacted text, never hidden lines, is stored privately in `config-baselines` beside the Helper audit log and survives cache eviction and restart; the latest approval replaces the baseline of the same target, section and defaults option. `config_diff(..., base_snapshot="baseline", other_snapshot=<id>)` compares a fresh capture with it. Ruckus Unleashed keeps in-memory comparison only. For `cisco_ios`, `cisco_xe`, `cisco_nxos` and `arista_eos`, `base_snapshot="startup"` with `other_snapshot="running"` captures both configurations live (first page only; continue with the returned snapshot IDs). On Switch Engine, `other_snapshot="running"` with `base_snapshot` `saved`, `booted` or `saved:<name>` reads the switch's change counts and unsaved-change indicator. The comparison is read as `show configuration difference <file> context 256 | count` and counts only with its last line `Total lines: N` matching the lines before it (`Total lines: 0` = no change); an empty or uncounted answer, which X440-G2 with Switch Engine 33.7.1.6-patch1-11 gives without the filter whenever the comparison is longer than about 8 KB, is `difference_unverified` (`comparison_complete: false`), never no change. Before 1.0.18 such an answer was reported as `content_changed: false`. Exception: a changed line that only moved within module `exsshd` (an identical `create sshd2 user-key <name> <key>` or `configure sshd2 user-key <name> add user <user>` line removed in one place and added in another) is not counted as a change, because Switch Engine prints the user keys in another order after a reboot (X435-8P-4S with 33.7.1.6-patch1-11 answered `Total lines: 18` with the same set of lines). The switch's `| count` then reports lines while `config_diff` reports `content_changed: false`; a changed key, key name or bound user is a change. The exception holds only when the comparison shows the module header, which the `context 256` read does for the keys near the top of the configuration. Admin and Auditor use the same rule. Junos compares the shared candidate with running in either order (`candidate`/`running`), or a rollback selector `rollback:<1-49>` with `running`.
 
 ## Privileged Cisco and Junos reads
 

@@ -112,7 +112,7 @@ class Device:
     isolated_diagnostic_ports: tuple[str, ...] = ()
     junos_managed_login_users: tuple = ()
     fortiadc_maintenance: dict | None = None
-    # ExtremeXOS: the local accounts the account table of Admin may create, rotate and delete (X32); they stay out of
+    # ExtremeXOS: the local accounts the account table of Admin may create, rotate and delete; they stay out of
     # the account fingerprint of the enrollment and never overlap accounts
     managed_accounts: tuple = ()
     junos_reboot_return_seconds: int = junos_maintenance.RETURN_SECONDS

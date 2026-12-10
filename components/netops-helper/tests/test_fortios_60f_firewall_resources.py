@@ -1,5 +1,5 @@
 """FIREWALL-RESOURCES (1.0.12): log category filters, session filters by client, port and policy, and host/port/ARP sniffer filters,
-measured on the lab FortiGate-60F 7.6.8 build 3744 (FP-01, FP-05, FP-06).
+measured on the lab FortiGate-60F 7.6.8 build 3744.
 
 The fixture holds the bytes a read-only account received from the lab 60F for exactly the commands these recipes
 send (verification, anonymised; see its "source"); each member is one SSH session. The fake session answers each sent
@@ -77,7 +77,7 @@ def _fresh():
     return fresh, reconnect
 
 
-# --- FP-01: logs of a category, subtype, client and action ----------------------------------------------------------
+# --- logs of a category, subtype, client and action ----------------------------------------------------------
 
 def test_event_system_logs_set_a_session_filter_and_a_new_session_verifies_it() -> None:
     session, shell = _shell("logs_system")
@@ -148,7 +148,7 @@ def test_a_filter_the_device_does_not_show_is_refused_before_the_display() -> No
     assert "execute log display" not in session.sent and fresh.sent[-1] == "execute log filter dump"
 
 
-# --- FP-05: the sessions of a client, by destination port and policy -------------------------------------------------
+# --- the sessions of a client, by destination port and policy -------------------------------------------------
 
 def test_sessions_of_a_client_to_a_port_through_a_policy() -> None:
     session, shell = _shell("sessions_client")
@@ -184,7 +184,7 @@ def test_a_session_filter_the_device_does_not_show_is_refused_and_cleared() -> N
     assert "diagnose sys session list" not in session.sent and "diagnose sys session filter clear" in session.sent
 
 
-# --- FP-06: host, port and ARP sniffer filters ----------------------------------------------------------------------
+# --- host, port and ARP sniffer filters ----------------------------------------------------------------------
 
 @pytest.mark.parametrize("member, address, interface, kwargs, first", [
     ("sniffer_host", PUBLIC, INTERFACE, {"sniffer_filter": "host"}, "wan1 -- 203.0.113.100.52004 -> " + PUBLIC + ".443: syn"),
@@ -544,7 +544,7 @@ def test_finding_3_a_window_inside_a_partial_search_still_answers_its_records(wi
 
 
 def test_finding_4_event_logs_of_the_sdwan_subtype(wire, audit_log, monkeypatch) -> None:
-    # Review finding 4 (FP-01): the sdwan subtype; measured on the lab 60F (no SD-WAN events: 0 found,
+    # Review finding 4: the sdwan subtype; measured on the lab 60F (no SD-WAN events: 0 found,
     # the whole log searched).
     session, fresh = _logs_engine(monkeypatch, "logs_sdwan")
     result = engine.fortios_diagnostics(_engine_target(diagnostic_recipes=("logs",)), "logs", "", INTERFACE, 3, 10,
@@ -557,7 +557,7 @@ def test_finding_4_event_logs_of_the_sdwan_subtype(wire, audit_log, monkeypatch)
 
 
 def test_finding_4_traffic_logs_of_one_policy_are_filtered_on_the_device(wire, audit_log, monkeypatch) -> None:
-    # Review finding 4 (FP-01): `execute log filter field policyid <n>` before the display (measured).
+    # Review finding 4: `execute log filter field policyid <n>` before the display (measured).
     session, fresh = _logs_engine(monkeypatch, "logs_policy")
     result = engine.fortios_diagnostics(_engine_target(diagnostic_recipes=("logs",)), "logs", "", INTERFACE, 3, 10,
                                         16000, log_category="traffic", policy_id=5)

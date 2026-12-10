@@ -1,7 +1,6 @@
-"""AF2-r4: the findings of the review of AF2-r3 (ref/LEGATUS-AF2-r3-rv.md), each reproduced over the real code path.
+"""FortiOS secret redaction and verified firmware checks through the production code paths.
 
-A test of a confirmed finding fails on AF2-r3 (1a4405ca) and passes after its fix. A test of a finding that does not
-reproduce shows the boundary the finding names, so it passes on both.
+The tests also cover the limits of the redaction and identity rules.
 """
 from __future__ import annotations
 
@@ -41,7 +40,7 @@ def _refused(text):
 # --- 1: the rest of a config line is a table name, with and without the prompt ---------------------------------------
 
 @pytest.mark.parametrize("text", [
-    # the counterexample of the review (AF2-r3b prompt) and the same line without the prompt (AF2-r2)
+    # The same line with and without a shell prompt.
     "lab # config system global ENC CANARY_42\nend\n",
     "config system global ENC CANARY_42\nend\n",
     # the path of the block carries the name into marks and tags
@@ -239,7 +238,7 @@ def test_r4_4_only_the_measured_vap_ciphertext_stays_out_of_the_secret_digest():
     base = _digest(HEADER + CERTIFICATE % ("CANARY-SECRET-413", "CANARY-SECRET-414"))
     assert _digest(HEADER + CERTIFICATE % ("CANARY-SECRET-415", "CANARY-SECRET-414")) != base
     assert _digest(HEADER + CERTIFICATE % ("CANARY-SECRET-413", "CANARY-SECRET-416")) != base
-    # a composed schema read has no header; its firmware is the verified identity of the session (AF2-r5: with the
+    # a composed schema read has no header; its firmware is the verified identity of the session (with the
     # model of its Version record, test_af2_r5.test_r5_4)
     measured = fortios_redact.firmware_identity("FortiGate-60F", "7.6.8", "3744")
     other = fortios_redact.firmware_identity("FortiGate-60F", "8.0.2", "0251")

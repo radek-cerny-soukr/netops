@@ -3,8 +3,8 @@
 Same shape as ``config_cisco_ios_adapter``.  The tested combination is IOL-XE ``Version 17.18.2``,
 ``RELEASE SOFTWARE (fc3)``, image family ``X86_64BI_LINUX-ADVENTERPRISEK9-M``
 (``tests/fixtures/real/cisco_xe/iolxe_17.18.2/version.txt``).  Another model, release, train or image
-family (e.g. a Catalyst 9300) is read too and reported as ``firmware_support`` ``untested``
-(startup, decision of 2026-11-17).  The model is read from the separate hardware line of ``show version``
+family (e.g. a Catalyst 9300) is read too and reported as ``firmware_support`` ``untested``.
+The model is read from the separate hardware line of ``show version``
 only (for the tested IOL also checked against the header), never from file names, serial numbers or host
 names; when no single hardware line is recognized the model is unknown (``None``).  The header may be
 repeated verbatim; two different headers are never admitted.  The running configuration goes through the

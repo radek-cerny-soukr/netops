@@ -281,7 +281,7 @@ def test_routing_peer_and_layer_two_tables_are_bound_where_the_catalogue_prints_
     expected_exos = {'lag': 'lag_summary', 'stp_port': 'stp_ports',
                      'ospf_neighbor': 'ospf_neighbors', 'bgp_peer': 'bgp_summary'}
     assert t.request('extreme_exos', table)[0] == expected_exos[table]
-    # FIREWALL-ROUTING (FP-07): the FortiGate itself reads its routing peers and one enrolled aggregate.
+    # FIREWALL-ROUTING: the FortiGate itself reads its routing peers and one enrolled aggregate.
     if table == 'lag':
         with pytest.raises(ValueError):
             t.request('fortinet', table)

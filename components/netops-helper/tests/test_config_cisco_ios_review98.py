@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Review regressions for the standalone Cisco IOS consumer ``config_cisco_ios`` (verification).
 
-98-N1: an indented ``banner``/``macro name`` header must not be hidden as an ordinary sub-line so
+An indented ``banner``/``macro name`` header must not be hidden as an ordinary sub-line so
 that an exact ``!`` inside its body lets the following body lines be released as allowed syntax.
 Refusing such a header is the accepted safe outcome; it does not rely on ``forbidden`` values.
 
-98-N2/N3 (redaction version 2): a crypto or key stanza is no longer an opaque record.  Its lines are ordinary
+With redaction version 2, a crypto or key stanza is no longer an opaque record.  Its lines are ordinary
 configuration lines: each is returned with only its secret values masked, an unindented ``end`` is the global
 end, and only the physical line limit applies to them (``logical_record_bytes`` bounds banners and macros).
 
@@ -94,7 +94,7 @@ def small(**values):
 
 
 # ---------------------------------------------------------------------------------------------
-# 98-N1  indented banner / macro header
+# indented banner / macro header
 # ---------------------------------------------------------------------------------------------
 
 N1_BANNER = (b"hostname R1\n!\nunknown-mode\n banner motd ^C\n!\nhostname FAKE_BANNER_BODY\n^C\n"
@@ -128,7 +128,7 @@ def test_n1_real_global_banner_and_macro_still_end_at_their_real_delimiter():
 
 
 # ---------------------------------------------------------------------------------------------
-# 98-N2  crypto and key stanzas are ordinary lines
+# crypto and key stanzas are ordinary lines
 # ---------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("header", [b"crypto pki certificate chain TP", b"key chain KC"],
@@ -155,7 +155,7 @@ def test_n2_key_chain_and_crypto_stanza_lines_mask_only_their_values():
 
 
 # ---------------------------------------------------------------------------------------------
-# 98-N3  only the physical line limit applies to crypto and key lines
+# only the physical line limit applies to crypto and key lines
 # ---------------------------------------------------------------------------------------------
 
 LIMITS = dict(physical_line_bytes=64, logical_record_bytes=128)

@@ -1,4 +1,4 @@
-"""Ruckus Unleashed WLAN operating profile (R30) and the single-radio action (RUC-06) of the Ruckus adapter.
+"""Ruckus Unleashed WLAN operating profile and the single-radio action of the Ruckus adapter.
 
 Table ``wlan-tuning`` is keyed by the WLAN name and changes the client steering and the multicast and rate settings
 of one WLAN that the Unleashed 200.15 CLI reference documents with an exact config-wlan syntax and a ``no`` form

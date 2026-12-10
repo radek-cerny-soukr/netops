@@ -75,6 +75,7 @@ LOCALE = "env LC_ALL=C "
 SOURCE_NAMES = frozenset(SOURCES)
 
 CONTENT = "content"
+RAW_FILE_EVIDENCE = "content"
 FAMILY_DEBIAN = "debian"
 FAMILY_RHEL = "rhel"
 FAMILY_UNKNOWN = "unknown"
@@ -136,6 +137,15 @@ class Snapshot:
 def remote_command(name):
     """The command line the collector sends for a source: the fixed command in the C locale."""
     return LOCALE + SOURCES[name][0]
+
+
+def sshd_settings(source):
+    """Parse effective sshd settings; callers select and validate the pairs their rules understand."""
+    values = {}
+    for line in source.lines:
+        key, _, value = line.strip().partition(" ")
+        values.setdefault(key.lower(), []).append(value.strip())
+    return values
 
 
 def classify_stderr(rc, stderr):

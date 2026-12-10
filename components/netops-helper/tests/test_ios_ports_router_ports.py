@@ -135,7 +135,7 @@ def test_one_port_stp_detail_runs_on_the_switch(monkeypatch, port, fixture, inst
     assert {row['port'] for row in result['records']} == {port}
 
 
-# r4: a portfast edge (access) port prints `The port is in the portfast edge mode` in its one-port detail
+# A portfast edge (access) port prints `The port is in the portfast edge mode` in its one-port detail
 # (real IOSvL2 capture of Gi0/0, r3 live round); the whole `show spanning-tree detail` does not print it.
 def _assert_gi00_edge(normalized):
     assert normalized['status'] == 'ok' and normalized['coverage']['complete'] and not normalized['unparsed'], normalized
@@ -204,7 +204,7 @@ def test_stp_port_guard_lines_are_known_through_ssh_read(monkeypatch, line):
     _assert_gi00_variant(result['normalized'], 'edge', False)
 
 
-# r5: the PortFast and BPDU filter lines of the Cisco IOS 15.4SY one-port detail examples
+# The PortFast and BPDU filter lines of the Cisco IOS 15.4SY one-port detail examples
 # (fixtures/docs/cisco_ios/router-ports/stp_interface_detail_*.out, verbatim). Each documented line is taken from its file.
 def _doc_line(fixture, start):
     [line] = [line.strip() for line in doc(fixture).splitlines() if line.strip().startswith(start)]
@@ -730,7 +730,7 @@ def test_public_poe_and_dom_tables_accept_ios_ports(tmp_path, monkeypatch):
     assert result['records'][0]['power_w'] is None
 
 
-# r4: the portfast edge port Gi0/0 through the public proxy, both tools, real capture.
+# The portfast edge port Gi0/0 through the public proxy, both tools, real capture.
 @pytest.mark.parametrize('enrolled', ['GigabitEthernet0/0', 'Gi0/0'])
 def test_public_portfast_edge_port_detail(tmp_path, monkeypatch, enrolled):
     command = 'show spanning-tree interface GigabitEthernet0/0 detail'
@@ -818,7 +818,7 @@ def test_public_enrolled_interface_errors_authorizes_whole_switch_fallback(tmp_p
     assert (row['rx_errors'], row['crc'], row['tx_errors']) == (0, 0, 0)
 
 
-# r5: with a mixed set of enabled queries the worker uses for an enrolled port exactly
+# With a mixed set of enabled queries the worker uses for an enrolled port exactly
 # the per-port queries the proxy authorized; it never adds a whole-switch read the proxy did not check.
 @pytest.mark.parametrize('interface', ['Gi0/1', 'GigabitEthernet0/1'])
 def test_public_one_port_errors_without_details_query_never_reads_the_whole_switch(tmp_path, monkeypatch, interface):
@@ -881,7 +881,7 @@ SHORT_ENROLLED = [
     # DERIVED: the Gi0/0 root-port block of the real whole detail, as the per-port command prints it.
     ('stp_port_counters', 'Gi0/0', 'show spanning-tree interface GigabitEthernet0/0 detail',
      '\n Port 1 (GigabitEthernet0/0) of VLAN0099' + _STP_GI00),
-    # r4: the real one-port capture of the portfast edge port Gi0/0.
+    # The real one-port capture of the portfast edge port Gi0/0.
     ('stp_port_counters', 'Gi0/0', 'show spanning-tree interface GigabitEthernet0/0 detail', real('stp_interface_detail_gi00')),
     ('poe_port', 'Gi0/0/0', 'show power inline GigabitEthernet0/0/0 detail', doc('power_inline_detail')),
     ('optics_port', 'Gi1/1/1', 'show interfaces GigabitEthernet1/1/1 transceiver detail', doc('interface_transceiver')),

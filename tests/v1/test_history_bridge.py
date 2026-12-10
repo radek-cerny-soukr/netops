@@ -84,7 +84,8 @@ class HistoryBridgeContract(unittest.TestCase):
         for name, (required, optional) in CONTRACT.items():
             schema = tools[name]["inputSchema"]
             self.assertIs(schema["additionalProperties"], False, name)
-            self.assertEqual(set(schema["properties"]), required | optional, name)
+            # disclosure is published by every tool; the gateway checks it and never passes it on
+            self.assertEqual(set(schema["properties"]) - {"disclosure"}, required | optional, name)
             self.assertEqual(set(schema.get("required", ())), required, name)
         changes = tools["history_changes"]["inputSchema"]["properties"]
         self.assertEqual(changes["selection_sha256"]["pattern"], registry.SHA256_PATTERN)

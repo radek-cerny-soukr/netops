@@ -1,0 +1,12 @@
+!Command: show running-config
+!Time: Sat Nov 14 18:01:27 2026
+
+hostname crlf-nx
+feature lldp
+vlan 10
+  name CRLF
+
+interface Ethernet1/5
+  description crlf port
+  switchport access vlan 10
+  storm-control broadcast level 1.00

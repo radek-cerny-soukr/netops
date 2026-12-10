@@ -14,6 +14,7 @@ from netops import __version__, gateway
 from netops.audit import Audit
 from netops.files import write_private
 from netops.ipc import RoleUnavailable
+from netops_core.disclosure_strict import strict_layer
 from netops_helper.proxy import Proxy
 
 
@@ -139,7 +140,8 @@ class ArgumentGuidance(unittest.IsolatedAsyncioTestCase):
         base = {"target": "fixture-device", "port": 443}
         for arguments in (base, *({**base, "timeout": value} for value in (0.2, 5.0, 15.0, 10, 10.0))):
             rpc = AsyncMock(return_value={"result": {
-                "content": [{"type": "text", "text": "synthetic TCP response"}], "isError": False}})
+                "content": [{"type": "text", "text": "synthetic TCP response"}], "isError": False,
+                "structuredContent": {"ok": True, "strict_layer": strict_layer()}}})
             with self.subTest(arguments=arguments), patch.object(gateway, "rpc", rpc):
                 result = await remote.run(arguments)
                 self.assertFalse(result.is_error)

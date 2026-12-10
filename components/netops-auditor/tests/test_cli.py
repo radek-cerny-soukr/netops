@@ -298,6 +298,7 @@ def test_store_records_the_run_and_its_findings(tmp_path, capsys):
         assert recorded["snapshot_sha256"] == report["snapshot_sha256"]
         assert recorded["snapshot_source"] == str(path)
         assert recorded["rules_version"] == report["rules_version"]
+        assert recorded["disclosure_at_capture"] == "standard"
         stored = store.findings_for_run(TENANT, recorded["id"])
     assert [item["fingerprint"] for item in stored] == [item["fingerprint"] for item in report["findings"]]
     assert [item["rule_id"] for item in stored] == [item["rule_id"] for item in report["findings"]]

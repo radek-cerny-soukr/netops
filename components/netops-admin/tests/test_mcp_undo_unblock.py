@@ -1,4 +1,4 @@
-"""Execution access (FP-29, X-02): MCP admin_undo and admin_unblock bound to the approval of their previews.
+"""Execution access: MCP admin_undo and admin_unblock bound to the approval of their previews.
 
 The device is FakeFortiOSNet: the real anonymised interface and route tables of the lab FortiGate-60F 7.6.8 build3744
 (fixtures/fortios_7_6_8_net, verification) with the generic automation safeguard of FakeFortiOS. The test object is a
@@ -145,7 +145,7 @@ def test_an_undo_without_its_hash_is_refused_by_the_schema(served):
     assert len(device.applied_blocks) == blocks and KEY in device.net[IF]
 
 
-# --- FP-29: undo over MCP -----------------------------------------------------------------------------------------
+# --- undo over MCP -----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("outcome", ("removed", "not_removed"))
 def test_secret_remove_undo_keeps_its_kind_in_the_mcp_response(served, monkeypatch, outcome):
@@ -276,7 +276,9 @@ def test_unknown_then_unblock_after_reading_the_after_state(served, tmp_path):
     assert SECRET not in json.dumps([ahead, lifted]) and SECRET not in (tmp_path / "audit" / "audit.jsonl").read_text()
     status = call("admin_status", {"change_id": change})
     assert status["result"] == "unknown" and status["steps"][-1] == "unblocked_observed_after"
-    assert call("admin_unblock_preview", {"device": "lab"}) == {"result": "not-blocked", "device": "lab"}
+    assert call("admin_unblock_preview", {"device": "lab"}) == {
+        "result": "not-blocked", "device": "lab", "strict_layer": None,
+    }
 
     # the return of the change is a new approved change, not a confirmation of the unknown one
     remove = vlan(op="delete", request_id="req-execution-access-0004")
@@ -385,7 +387,9 @@ def test_changed_administrator_accounts_stay_the_operator_command(served):
 
 def test_unblock_input_checks_and_the_server_lock(served):
     device, rt = served
-    assert call("admin_unblock_preview", {"device": "lab"}) == {"result": "not-blocked", "device": "lab"}
+    assert call("admin_unblock_preview", {"device": "lab"}) == {
+        "result": "not-blocked", "device": "lab", "strict_layer": None,
+    }
     assert call("admin_unblock_preview", {"device": "other"})["result"] == "rejected"
     unknown_after_confirmation(device)
     digest = call("admin_unblock_preview", {"device": "lab"})["unblock_sha256"]

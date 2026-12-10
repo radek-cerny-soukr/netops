@@ -1,4 +1,4 @@
-"""A19: late conflicting ARP MACs and FortiOS elapsed-time limits."""
+"""Late conflicting ARP MACs and FortiOS elapsed-time limits."""
 import json
 import pytest
 

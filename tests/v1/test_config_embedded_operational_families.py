@@ -64,7 +64,7 @@ class EmbeddedOperationalLiveFamilies(TestCase):
                     self.assertEqual(summary['unsupported_format_count'], 0)
 
     def test_nearest_invalid_arity_and_unknown_words_are_published_as_printed(self):
-        # W6: a script command outside the recognized forms is no secret; the script is returned as printed.
+        # A script command outside the recognized forms is no secret; the script is returned as printed.
         for script in UNSUPPORTED:
             for firmware in FIRMWARES:
                 for chunk in CHUNKS:

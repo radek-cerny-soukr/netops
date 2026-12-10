@@ -54,7 +54,7 @@ BEFORE = ("config firewall address\n"
           "end\n") % (HOOK_TOKEN, ROUTING_KEY, ACTIVATION_CODE)
 # the change of the plan: an address object (request_bytes: firewall address create new-host)
 REQUEST = {}
-# N2: the same values on a multi-VDOM device, in the form of a scoped backup (fortios_write_scope.project): the webhook
+# The same values on a multi-VDOM device, in the form of a scoped backup (fortios_write_scope.project): the webhook
 # inside config global, the address and the activation code inside config vdom / edit root.
 VDOM = "root"
 VDOM_HEADER = "#config-version=FGT60F-7.6.8-FW-build3744-260929:opmode=1:vdom=1:user=netops-test-rw\n"
@@ -84,7 +84,7 @@ VDOM_BEFORE = ("config global\n"
                "end\n"
                "next\n"
                "end\n") % (HOOK_TOKEN, ACTIVATION_CODE)
-# N5: the object of the plan holds a webhook URL with its token in its comment; the plan replaces the comment, so its
+# The object of the plan holds a webhook URL with its token in its comment; the plan replaces the comment, so its
 # undo restores that URL.
 COMMENT_TOKEN = "Pr0bAdmC0mm3ntT0k9Xq2Lw7"
 COMMENT_URL = "https://discord.com/api/webhooks/1187364520918273646/" + COMMENT_TOKEN
@@ -155,7 +155,7 @@ def test_recover_and_undo_compare_the_device_with_a_plan_of_1_0_18():
 
 
 def test_a_vdom_plan_of_1_0_18():
-    """N2: the activation code inside config vdom / edit root / config user fortitoken and the webhook inside
+    """The activation code inside config vdom / edit root / config user fortitoken and the webhook inside
     config global are masked like those of a device without VDOMs; recover, the undo and its comparison accept the
     plan of 1.0.18."""
     plan = plan_1018("plan-vdom.json")
@@ -199,7 +199,7 @@ def test_a_vdom_plan_of_1_0_18():
 
 
 def test_the_undo_of_a_plan_of_1_0_18_whose_object_holds_a_webhook_token():
-    """N5: Admin 1.0.18 published the webhook URL in the comment of the object it changed, so its plan records that
+    """Admin 1.0.18 published the webhook URL in the comment of the object it changed, so its plan records that
     URL as the state before the change, and the undo restores it. Recover compares the device with the plan; the undo
     preview of 1.0.19 refuses to plan a value that it masks (fortios_redacted_in_plan) and names only the attribute."""
     plan = plan_1018("plan-comment.json")

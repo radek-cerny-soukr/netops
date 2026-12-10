@@ -1,7 +1,7 @@
-"""ExtremeXOS MAC-based network login against RADIUS and the LLDP-MED voice VLAN of a port (X40).
+"""ExtremeXOS MAC-based network login against RADIUS and the LLDP-MED voice VLAN of a port.
 
-Measured on X440-G2-12p-10G4 with 33.7.1.6-patch1-11 (2026-12-02, lab; RADIUS FreeRADIUS 3.2.7 in a container,
-client the powered HP 1820 on port 11):
+Measured on X440-G2-12p-10G4 with 33.7.1.6-patch1-11 and FreeRADIUS 3.2.7 (see the ``exos_aaa`` capture set in
+tests/fixtures):
 
 - ``enable netlogin mac`` needs a netlogin VLAN (``Error: No NetLogin VLAN is configured.``); ``configure netlogin
   vlan V`` and ``enable netlogin mac`` are saved in module netLogin, and enabling MAC login adds the line

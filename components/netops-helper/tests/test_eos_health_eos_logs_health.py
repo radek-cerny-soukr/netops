@@ -1,4 +1,4 @@
-"""EOS-HEALTH (1.0.12, EP09/EP10): EOS log window reads and health/routing summaries.
+"""EOS-HEALTH (1.0.12): EOS log window reads and health/routing summaries.
 
 Replays anonymized cEOS 4.36.1F output (fixtures/real/arista_eos/eos_health_ceos_4.36.1F) through engine.ssh_read with a
 fake transport. Cut or malformed variants are derived from those real texts inside the tests.

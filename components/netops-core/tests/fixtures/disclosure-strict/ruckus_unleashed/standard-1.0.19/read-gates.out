@@ -1,0 +1,15 @@
+ansi config_read=ok config_settings=allowlist
+empty config_read=incomplete_output config_settings=allowlist
+indented-after-echo config_read=ok config_settings=allowlist
+indented-first config_read=ok config_settings=allowlist
+labels config_read=ok config_settings=allowlist
+lookalike config_read=ok config_settings=allowlist
+no-echo config_read=ok config_settings=allowlist
+noise config_read=incomplete_output config_settings=allowlist
+odd-headings config_read=incomplete_output config_settings=allowlist
+other-command config_read=ok config_settings=allowlist
+pager config_read=incomplete_output config_settings=allowlist
+real-auditor config_read=ok config_settings=allowlist
+real-helper config_read=ok config_settings=allowlist
+refused config_read=incomplete_output config_settings=allowlist
+unrecognized config_read=device_cli_error config_settings=empty

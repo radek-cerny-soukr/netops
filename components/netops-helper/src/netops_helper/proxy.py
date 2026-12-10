@@ -2730,7 +2730,7 @@ def _lookup_enrolled(value: object, version: int, inventory: Any) -> bool:
 
 
 def _probe_target_kind(value: object) -> object:
-    """A FortiOS ping/traceroute target (firewall health FP-04): 6 for a canonical unicast IPv6 address, "name" for a DNS name in
+    """A FortiOS ping/traceroute target: 6 for a canonical unicast IPv6 address, "name" for a DNS name in
     the diagnostic_names syntax, 4 for a unicast IPv4 address; None otherwise."""
     if isinstance(value, str) and ":" in value:
         try:
@@ -3823,7 +3823,7 @@ class Proxy:
                 raise argument_error('recipe', 'Use a diagnostic recipe listed in the tool schema')
             adc = normalized["interface"] == ""
             verify = normalized["recipe"] == "health_check_verify"
-            # firewall resources (FP-01, FP-05, FP-06): FortiOS log category, session and sniffer filters, as the Helper checks them.
+            # firewall resources: FortiOS log category, session and sniffer filters, as the Helper checks them.
             from netops_helper import fortios_diagnostics as fortios_recipes
             diagnostic_filters = {name: normalized.get(name) for name in
                    ("log_category", "log_subtype", "log_action", "policy_id", "sniffer_filter")}
@@ -3882,7 +3882,7 @@ class Proxy:
             tuple_values = tuple(normalized.get(name) for name in tuple_names)
             if (normalized["recipe"] in ("ping","traceroute") and tuple_values[0] is not None
                     and all(value is None for value in tuple_values[1:])):
-                # FOS-P05: ping/traceroute from an explicit IPv4 source address of the FortiGate.
+                # Ping/traceroute from an explicit IPv4 source address of the FortiGate.
                 if (_probe_target_kind(normalized["address"]) == 6
                         or _probe_target_kind(tuple_values[0]) != 4 or "/" in tuple_values[0]):
                     raise argument_error('source_address', 'source_address of ping or traceroute is one IPv4 address literal and needs an IPv4 or DNS name target')
@@ -5647,7 +5647,7 @@ class Proxy:
             # Existing private proxy -> server handoff; never accepted from a client.
             # Separate from auth_context to avoid recursively growing session envelopes.
             # EXOS config_read stores and hashes its text with the same session secrets that the
-            # final reply redacts (84-N1); its page metadata stays the configuration kind.
+            # final reply redacts; its page metadata stays the configuration kind.
             # Cisco IOS config_read takes the same private handoff (verification), Cisco IOS XE too (verification),
             # Arista EOS too (verification), Cisco NX-OS too (verification); config_diff of these platforms too (verification),
             # whose engine applies the config_read snapshot guard to both snapshots. FortiOS and FortiADC

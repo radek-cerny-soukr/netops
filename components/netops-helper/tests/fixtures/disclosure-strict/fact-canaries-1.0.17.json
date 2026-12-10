@@ -1,0 +1,108 @@
+{
+ "cases": {
+  "eos-interface": {
+   "answer_sha256": "47dcac7ab32e308911e61dfc4eaa619a7f4fc2e149f5f59f2e713791d9c18b48",
+   "hidden": [],
+   "platform": "eos",
+   "shown": [
+    "Ethernet1",
+    "uplink-core-3",
+    "vlan 20"
+   ]
+  },
+  "exos-ospf-vlan": {
+   "answer_sha256": "ab37d1330de1f9ca6fd8d969c7e936f979d179409b114c0c753d7079eed450de",
+   "hidden": [
+    "v-uplink"
+   ],
+   "platform": "exos",
+   "shown": []
+  },
+  "fabric-engine-vrf-and-isid": {
+   "answer_sha256": "638eae2d82e5531e1e2a7316e7dc91e07952be6c2226dcb7b544467db74f17dd",
+   "hidden": [
+    "blue-vrf",
+    "1000020"
+   ],
+   "platform": "voss",
+   "shown": []
+  },
+  "fortios-hostname-and-address": {
+   "answer_sha256": "809b36a687f193b59ae54ccbe9f5a36e21a6e4444bb285087073ec88673b7bbd",
+   "hidden": [],
+   "platform": "fortios",
+   "shown": [
+    "fw-example",
+    "wan1",
+    "192.0.2.1"
+   ]
+  },
+  "fortios-policy-name": {
+   "answer_sha256": "a34591dce0a77acad3479102acf6496cc3ded6b9c2651650db6b582d41003f37",
+   "hidden": [],
+   "platform": "fortios",
+   "shown": [
+    "allow-lan-wan",
+    "lan-users"
+   ]
+  },
+  "ios-interface": {
+   "answer_sha256": "a815bb637f6edca184cc19b0fcbe2c2eb399a2720139200a8b7920b61b44e17f",
+   "hidden": [],
+   "platform": "ios",
+   "shown": [
+    "GigabitEthernet0/1",
+    "uplink-core-1",
+    "192.0.2.17"
+   ]
+  },
+  "ios-static-route-and-ntp": {
+   "answer_sha256": "ed417badd911092d9be12fdee6f0355d330c7cef789dfd8c09ba1172e1a8468b",
+   "hidden": [
+    "192.0.2.254",
+    "192.0.2.123"
+   ],
+   "platform": "ios",
+   "shown": []
+  },
+  "junos-security-policy": {
+   "answer_sha256": "f30ad698f2971f3e528761b40ede2f37ef19a00853dc7fdb4f6617d2f01481c3",
+   "hidden": [
+    "allow-web"
+   ],
+   "platform": "junos",
+   "shown": []
+  },
+  "nxos-interface": {
+   "answer_sha256": "7867da35338e7410dc78d871a8b8c3c632005871b6956bdb211904b1fd9fd66f",
+   "hidden": [],
+   "platform": "nxos",
+   "shown": [
+    "Ethernet1/1",
+    "uplink-core-2",
+    "vlan 20"
+   ]
+  },
+  "nxos-logging-host": {
+   "answer_sha256": "6968de645c798f6c3f04e1147d25366eb1b3f33a65f3ad96f9d380862ce14c4e",
+   "hidden": [
+    "192.0.2.55"
+   ],
+   "platform": "nxos",
+   "shown": []
+  },
+  "ruckus-vlan-pool": {
+   "answer_sha256": "c0f812b6fb8e5bd99b2184f20a446ad6cfd9554aea7c7193c69f72d9deae253f",
+   "hidden": [
+    "pool-users",
+    "20,30",
+    "192.0.2.10"
+   ],
+   "platform": "ruckus",
+   "shown": []
+  }
+ },
+ "helper": "<v1.0.17>/components/netops-helper/src/netops_helper",
+ "inputs": "components/netops-helper/tests/fact_canaries_config.py",
+ "release": "1.0.17"
+}

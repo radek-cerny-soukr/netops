@@ -121,7 +121,7 @@ def test_enrollment_passes_on_the_default_http_listener_and_reports_it(tmp_path,
 
 
 def test_enrollment_rewrites_a_non_eos_baseline_as_before(tmp_path):
-    # Only EOS reads the 1.0.16 marker; the same assertions pass against 1.0.17 before the EOS recovery (59828844).
+    # Only EOS reads the 1.0.16 marker; the same assertions pass against 1.0.17 before the EOS recovery.
     runtime, target = ready(tmp_path, thttpd())
     device = runtime.config.devices["sw"]
     accounts = admin_accounts.observe(runtime, execute._adapter(device.platform), target, device, target.snapshot())

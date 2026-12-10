@@ -1,4 +1,4 @@
-"""ADC-STATISTICS r2 (ADC-C04, ADC-C08, ADC-C13) with anonymized FortiADC-KVM 7.6.7 build0676 captures (fortiadc-kvm, 2026-11-17).
+"""FortiADC statistics and content routing with anonymized FortiADC-KVM 7.6.7 build0676 captures (fortiadc-kvm, 2026-11-17).
 
 The captures are REAL terminal reads (see the fixture PROVENANCE.md). A capture holds the echoed command, the device
 answer and the next prompt; `body()` removes the echo and the prompt lines, which is what the PTY transport returns.
@@ -37,7 +37,7 @@ def exec_stream(name):
     return "FortiADC-KVM # " + body(name) + "\nFortiADC-KVM # "
 
 
-# --- ADC-C08: session/persistence list with a client filter -------------------------------------------------
+# --- session/persistence list with a client filter -------------------------------------------------
 
 def test_real_rows_parse_into_columns():
     session = adc.parse_rows("session", body("session-list-http.out").splitlines()[1:])
@@ -241,7 +241,7 @@ def test_proxy_normalizes_and_authorizes_the_client_filter():
         proxy.Proxy._authorize_tool("fortios_diagnostics", dict(args, source_address="203.0.113.101"), None, section)
 
 
-# --- ADC-C04: triage_slb follows content routing ------------------------------------------------------------
+# --- triage_slb follows content routing ------------------------------------------------------------
 
 def test_real_content_routing_entries_parse():
     first = rules.content_routing_config(raw("cr1-full.out").split("\n", 1)[1], "NETOPS_TEST_CR1")
@@ -439,7 +439,7 @@ def test_content_routing_list_beyond_the_limit_is_truncated(cr_wire):
     assert result["verdict"] == "incomplete"
 
 
-# --- ADC-C13: what the read profile may do -------------------------------------------------------------------
+# --- what the read profile may do -------------------------------------------------------------------
 
 @pytest.mark.parametrize("name,command", [
     ("ro-vs-overview-refused.out", "diagnose server-load-balance vs_stat vdom root"),

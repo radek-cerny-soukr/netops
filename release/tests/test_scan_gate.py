@@ -266,7 +266,7 @@ class DailyScan(unittest.TestCase):
         for name in ("scan_gate.py", "assessment_check.py", "vulnerability-assessments.json",
                      "historical-vulnerability-assessments.json"):
             shutil.copyfile(release / name, self.directory / name)
-        # Frozen 17-entry assessment list from released 1.0.7, commit d803dde.
+        # Frozen 17-entry assessment list from the 1.0.7 release.
         self.asset = self.directory / "netops-1.0.7-vulnerability-assessments.json"
         shutil.copyfile(release / "tests/fixtures/assessments-1.0.7.json", self.asset)
         self.repository = self.directory / "vulnerability-assessments.json"

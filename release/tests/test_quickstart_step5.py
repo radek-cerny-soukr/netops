@@ -12,16 +12,16 @@ QUICKSTART = (ROOT / 'docs/quickstart-1.0.md').read_text()
 TEXT = QUICKSTART.split('## 5. ', 1)[1].split('## 6. ', 1)[0]
 HANDED = TEXT.split('**Files handed to you.**', 1)[1].split('**Installation subset', 1)[0]
 BLOCKS = re.findall(r'```sh\n(.*?)\n```', HANDED, re.S)
-KIT_TEXT = (ROOT / 'release/TESTING-KIT.md').read_text().replace('<VERSION>', '1.0.19')
+KIT_TEXT = (ROOT / 'release/TESTING-KIT.md').read_text().replace('<VERSION>', '1.0.20')
 KIT_STEP = KIT_TEXT.split('## Step 5 of the quickstart with the kit', 1)[1].split('\n## ', 1)[0]
 KIT_BLOCKS = re.findall(r'```sh\n(.*?)\n```', KIT_STEP, re.S)
-COMMON = ['compose.yaml', 'env.example', 'netops-1.0.19-manifest.json', 'netops-1.0.19-SHA256SUMS']
-RELEASE = COMMON + ['netops-1.0.19-SHA256SUMS.sigstore.json']
-KIT = COMMON + ['TESTING-KIT.md', 'netops-1.0.19-SHA256SUMS.test-sigstore.json', 'netops-test-signing.pub']
+COMMON = ['compose.yaml', 'env.example', 'netops-1.0.20-manifest.json', 'netops-1.0.20-SHA256SUMS']
+RELEASE = COMMON + ['netops-1.0.20-SHA256SUMS.sigstore.json']
+KIT = COMMON + ['TESTING-KIT.md', 'netops-1.0.20-SHA256SUMS.test-sigstore.json', 'netops-test-signing.pub']
 
 
 class HandedFilesTest(unittest.TestCase):
-    def run_branch(self, branch, files, existing=False, missing=None, source_dir='netops-files', source=True, legacy_kit=False):
+    def run_branch(self, branch, files, existing=False, missing=None, source_dir='netops-files', source=True):
         """Run the release path of the quickstart (branch 1) or the kit path of TESTING-KIT.md (branch 2)."""
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -41,14 +41,14 @@ class HandedFilesTest(unittest.TestCase):
             (commands / 'cosign').write_text('''#!/bin/sh
 case "$*" in
   *--certificate-identity*--bundle*) exit 9 ;;
-  *--bundle*--certificate-identity*) test -f netops-1.0.19-SHA256SUMS.sigstore.json ;;
-  *--key*--bundle*) test -f netops-test-signing.pub && test -f netops-1.0.19-SHA256SUMS.test-sigstore.json ;;
+  *--bundle*--certificate-identity*) test -f netops-1.0.20-SHA256SUMS.sigstore.json ;;
+  *--key*--bundle*) test -f netops-test-signing.pub && test -f netops-1.0.20-SHA256SUMS.test-sigstore.json ;;
   *) exit 9 ;;
 esac
 ''')
             sums = directory / COMMON[-1]
             if sums.is_file():
-                checked = COMMON[:-1] + (['TESTING-KIT.md'] if branch == 2 and not legacy_kit else [])
+                checked = COMMON[:-1] + (['TESTING-KIT.md'] if branch == 2 else [])
                 sums.write_text(''.join(f'{hashlib.sha256(name.encode()).hexdigest()}  {name}\n' for name in checked))
             for f in commands.iterdir():
                 f.chmod(0o755)
@@ -88,18 +88,6 @@ esac
                 self.assertEqual(result.stdout.count(': OK'), 3 if branch == 1 else 4)
                 if branch == 2:
                     self.assertIn('TESTING-KIT.md: OK', result.stdout)
-
-    def test_original_kit_checks_its_three_listed_installation_files(self):
-        # The original 1.0.15 kit lists no checksum of TESTING-KIT.md; verification 1 names that exception.
-        verification = KIT_STEP.split('**1. Test signature (must pass).**', 1)[1].split('**2. Release signature', 1)[0]
-        self.assertIn('The original 1.0.15 kit predates the checksum for `TESTING-KIT.md`.', verification)
-        self.assertIn('require `OK` for `compose.yaml`, `env.example` and `netops-1.0.15-manifest.json`', verification)
-        self.assertIn('For the original 1.0.15 kit, see the exception in verification 1 there.',
-                      HANDED.split('**Pre-publication test kits.**', 1)[1])
-        result, copied, _ = self.run_branch(2, KIT, legacy_kit=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(copied, set(KIT))
-        self.assertEqual(result.stdout.splitlines(), [f'{name}: OK' for name in COMMON[:-1]])
 
     def test_existing_instance_is_untouched(self):
         for branch, files in ((1, RELEASE), (2, KIT)):

@@ -1,4 +1,4 @@
-"""Separate triage budget and progress reports of the triage tools (U4)."""
+"""Separate triage budget and progress reports of the triage tools."""
 
 from __future__ import annotations
 
@@ -213,7 +213,7 @@ def test_the_tool_schemas_do_not_show_the_context_parameter():
     for name in ("triage_health", "triage_routing", "triage_vpn", "triage_slb"):
         assert "ctx" not in schemas[name]["properties"], name
         assert "ctx" not in schemas[name].get("required", [])
-    assert set(schemas["triage_slb"]["properties"]) == {"target", "virtual_server", "vdom", "auth_context"}
+    assert set(schemas["triage_slb"]["properties"]) == {"target", "virtual_server", "vdom", "auth_context", "disclosure"}
 
 
 def test_a_worker_transport_receives_ordered_reports_and_is_unbound_afterwards(real_server):

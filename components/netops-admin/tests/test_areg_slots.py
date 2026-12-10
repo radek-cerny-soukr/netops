@@ -1,4 +1,4 @@
-"""A-REG (Admin 1.0.14 registration, task Admin registration): the slots that M0, AF1-AF7 and U1b implement.
+"""Admin 1.0.14 registry slots and profile validation.
 
 The slots are tested through the FortiOS table registry and profile loader, the operator command line
 (netops_admin.cli.main) and the reason code catalogue with its documentation. See test_areg_mcp.py for MCP.
@@ -208,7 +208,7 @@ def test_the_registry_and_the_profiles_agree_on_the_secret_attributes(monkeypatc
         monkeypatch.setattr(fortios_tables, "_registry", fortios_tables.build({"fortios_tab_policy": tables}))
 
     users = profiles.parse_profile(secret_profile())
-    # AF3/AF4 ship secret-ref profiles with their tables; the rule is checked here on the profiles without them
+    # The test checks the rule on profiles without registered secret references.
     shipped = {identity: profile for identity, profile in profiles.load_profiles().items()
                if not any(item.type == "secret-ref" for item in profile.attributes.values())}
     loaded = dict(shipped)
@@ -224,7 +224,7 @@ def test_the_registry_and_the_profiles_agree_on_the_secret_attributes(monkeypatc
     install(**{SNMP: TableHooks(SNMP, changeset_step=False, secret_attrs=("auth-pwd",))})
     with pytest.raises(RegistryError, match="without a profile"):
         fortios_tables.check_secret_profiles(shipped)
-    # the loader applies the check to the shipped profiles: a secret-ref exactly where a table registers one (AF3/AF4)
+    # the loader applies the check to the shipped profiles: a secret-ref exactly where a table registers one
     fortios_tables.reset()
     secret_tables = {profile.table for profile in profiles.load_profiles().values()
                      if profile.platform in ("fortios", "exos")

@@ -242,14 +242,14 @@ def test_b_alone_passes_the_whole_bridge(env):
     assert env['wire'].commands('switch-b') == ['show version', 'show switch', 'show configuration']
 
 
-# --------------------------------------------------------------------------------- 84-N1 repro
+# ---- Paging a snapshot captured with the previous rules ----
 
 def test_session_secret_of_a_is_redacted_before_b_is_stored_and_hashed(env):
     _register_a(env)
     proxy = env['bridge'].proxy
     assert A_SECRET in proxy.session_secrets
     first = _call(env, 'config_read', _b(limit=60))
-    data = _page(first)                      # 84-N1: page_changed_by_redaction before the fix
+    data = _page(first)                      # Page_changed_by_redaction before the fix
     _assert_clean(first, A_SECRET)
     safe = expected(A_SECRET)
     assert any(line in safe for line in ('enable ports 1\n', 'disable ports 12\n'))

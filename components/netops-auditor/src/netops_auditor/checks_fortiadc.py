@@ -11,8 +11,8 @@ from . import jsontext
 from .engine import EVALUATED, NOT_EVALUATED, check
 from .inputs import InputError, read_regular
 
-# The identity (platform, version, build) the catalog was tested on.  startup (decision of 2026-11-17): another
-# FortiADC version or build is no scope gate and the rules are evaluated.  Since 1.0.14 (§54) no rule reports an
+# The identity (platform, version, build) the catalog was tested on.  Another
+# FortiADC version or build is no scope gate and the rules are evaluated.  Since 1.0.14 no rule reports an
 # untested identity; docs/compatibility-boundaries.md describes the tested scope.
 TESTED = ("FortiADC-KVM", "7.6.7", "0676")
 TESTED_NAME = "FortiADC"
@@ -228,7 +228,7 @@ def _version_reason(context):
 
     No metadata: snapshot-context-missing.  A platform that is not a FortiADC: identity-mismatch (another
     product, not another version).  Another FortiADC model, version or build is usable: the rules run and
-    no finding reports the identity (§54).
+    no finding reports the identity.
     """
     if context is None:
         return REASON_NO_CONTEXT

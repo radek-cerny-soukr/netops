@@ -75,7 +75,7 @@ class SiblingHeaders(TestCase):
                 credential = pair(name_field, value_field, 'Authorization', 'Bearer PAIR-RESET-PRIVATE', True)
                 raw = config(path, [first, missing, credential]) + config(path, [missing])
                 output, hidden, count, summary = render(raw, selected(platform, firmware), 1)
-                # W6: a value without its header name may be a credential and is masked (not unverified).
+                # A value without its header name may be a credential and is masked (not unverified).
                 self.assertIn('first public', output)
                 self.assertNotIn('PAIR-', output)
                 self.assertEqual(summary['unsupported_format_count'], 0)
@@ -105,7 +105,7 @@ class SiblingHeaders(TestCase):
                 with self.subTest(firmware=firmware, body=body):
                     output, hidden, count, summary = render(config(path, [body.format(n=name_field, v=value_field)]),
                                                             selected(platform, firmware), 1)
-                    # W6: the name of the value is not known for certain, so the value may be a credential.
+                    # The name of the value is not known for certain, so the value may be a credential.
                     self.assertNotIn('PAIR-', output)
                     self.assertNotIn('UNVERIFIED', output)
                     self.assertGreaterEqual(summary['credential_redactions'], 1)
@@ -140,7 +140,7 @@ class SiblingHeaders(TestCase):
             unknown = (path[0], 'unverified-headers')
             output, hidden, count, summary = render(
                 config(unknown, [pair(name_field, value_field, 'Authorization', 'PAIR-UNKNOWN-CONTEXT-PRIVATE')]), policy, 1)
-            # W6: an undeclared header table is published; the value of a credential header name is masked.
+            # An undeclared header table is published; the value of a credential header name is masked.
             self.assertNotIn('PAIR-', output)
             self.assertIn('set ' + name_field + ' Authorization', output)
             self.assertEqual(summary['credential_redactions'], 1)

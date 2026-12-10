@@ -3,10 +3,10 @@
 
 The property is checked on the public output of the whole chain (Helper credential
 rules, proxy, product, SNMP mask, terminal-control cleaning): every character that
-the complete released 1.0.8 chain (61e7de3) or the complete main chain (14c6a5a)
+the complete released 1.0.8 chain or the complete main chain
 hides in the value of a secret class (``support.secret_floor``, docs/security/secret-classes.md)
 is also hidden now. A network fact, a label word or
-a BGP community that the released chains hid may reach the client since W1. Both
+a BGP community that the released chains hid may reach the client under the current rules. Both
 references are frozen copies (``release_1_0_8_chain.py``, ``release_14c6a5a_chain.py``),
 not imports of the product's credential rules. Every value is synthetic.
 """
@@ -200,7 +200,7 @@ _ACCOUNT_KEY = 'username a secret "set password x"'
 
 
 def _account_key_document(result, original=None):
-    """The document of an account-key input after the chain: only values are masked (W1), never withheld. The value of
+    """The document of an account-key input after the chain: only values are masked, never withheld. The value of
     the key that held a secret is masked when the product saw the secret in the key, else it stays (no secret)."""
     document = json.loads(result)
     assert isinstance(document, dict) and len(document) == 2, result
@@ -215,7 +215,7 @@ def _account_key_document(result, original=None):
 @pytest.mark.parametrize("value", [314159, -314159, 3.14159, True, None, [314159], {"value": 314159}])
 def test_json_account_key_masks_only_its_own_value(value):
     # Review finding 1: the current account rule consumes `set password` in the key before the product sees it.
-    # The product of 1.0.17 withheld the whole document; since W1 only the values are masked: the value of the
+    # The product of 1.0.17 withheld the whole document; under the current rules only the values are masked: the value of the
     # key that held a secret and the value of auth_pwd. No secret value (`x`) remains.
     text = json.dumps({_ACCOUNT_KEY: value, 'auth_pwd': 0}, separators=(",", ":"))
     if value == 314159:

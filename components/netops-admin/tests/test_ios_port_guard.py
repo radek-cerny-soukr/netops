@@ -196,7 +196,7 @@ class _Snapshot:
 
 
 def test_out_of_band_session_reads_only_the_route_in_its_vrf():
-    """S5: the session reaches the device on its management port in Mgmt-vrf; the route lookup in the VRF names
+    """The session reaches the device on its management port in Mgmt-vrf; the route lookup in the VRF names
     that port, so no ARP or FDB read follows (route answer derived from the captured connected route)."""
     tcp = real("iosxe", "show tcp brief")
     answers = {
@@ -238,7 +238,7 @@ def test_without_ip_routing_the_subnet_of_the_session_interface_must_be_known():
 @pytest.mark.parametrize("platform", NODES)
 @pytest.mark.parametrize("action", ACTIONS)
 def test_free_access_port_runs_in_enforce_after_reading_the_management_path(tmp_path, monkeypatch, platform, action):
-    """S1/S6: the management path leaves through the uplink, the port is an access port without a neighbor and
+    """The management path leaves through the uplink, the port is an access port without a neighbor and
     without a learned MAC address and is not a root port: the action is ready in enforce; warn keeps 1.0.18."""
     device, runtime, port, _, peer = setup(platform, tmp_path, monkeypatch)
     with recorded(monkeypatch, device) as commands:
@@ -260,7 +260,7 @@ def test_free_access_port_runs_in_enforce_after_reading_the_management_path(tmp_
 @pytest.mark.parametrize("platform", NODES)
 @pytest.mark.parametrize("action", ACTIONS)
 def test_port_that_carries_the_management_path_is_refused(tmp_path, monkeypatch, platform, action):
-    """S2/S3/S4: the next hop of the session is learned on the port of the action (the captured FDB row moved to the
+    """The next hop of the session is learned on the port of the action (the captured FDB row moved to the
     port; the lab keeps its management VLAN, which the existing check refuses first, off every other port)."""
     device, runtime, port, answers, _ = setup(platform, tmp_path, monkeypatch)
     command = "show mac address-table address %s vlan 99" % GATEWAY_MAC
@@ -278,7 +278,7 @@ def test_port_that_carries_the_management_path_is_refused(tmp_path, monkeypatch,
 @pytest.mark.parametrize("platform", NODES)
 @pytest.mark.parametrize("failure", ["route-refused", "arp-missing", "fdb-empty", "vrf-missing"])
 def test_failed_management_path_reading_is_refused(tmp_path, monkeypatch, platform, failure):
-    """S7: a refused command, a missing ARP entry, an empty FDB answer (real captures of each answer) refuse with
+    """A refused command, a missing ARP entry, an empty FDB answer (real captures of each answer) refuse with
     port_management_path_unreadable and name the step."""
     device, runtime, port, answers, peer = setup(platform, tmp_path, monkeypatch)
     if failure == "route-refused":

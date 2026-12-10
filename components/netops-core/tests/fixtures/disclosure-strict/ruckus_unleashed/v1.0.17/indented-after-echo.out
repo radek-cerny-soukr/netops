@@ -1,0 +1,185 @@
+show config
+  Orphan= line-after-the-echo
+Protocol Mode= IPv4-Only
+Device IP Address:
+  Mode= Manual
+  IP Address= 192.0.2.5
+  Netmask= 255.255.255.0
+  Gateway Address= 192.0.2.1
+  Primary DNS= 192.0.2.1
+  Secondary DNS=
+
+Country Code:
+  Code= Czech Republic
+
+[section withheld] Internet Check
+[section withheld] setting
+[section withheld] Internet Check
+[section withheld] setting
+[section withheld] Internet Check
+[section withheld] setting
+Identity:
+  Name= host01
+
+[section withheld] Session Statistics
+[section withheld] ARC Data Transmission
+NTP:
+  Status= Enabled
+  Address= tik.cesnet.cz
+  Timezone= GMT+1
+  DST= true
+
+Log:
+  Status= Enabled
+  Address= 192.0.2.34
+  Type= all
+  Facility= keep
+  Priority= warning
+  AP Facility= keep
+  AP Priority= warning
+  event log level= 2
+
+Bonjour Service:
+  Status= Enabled
+
+Telnet Server:
+  Status= Disabled
+
+FTP Server:
+  Status= Disabled
+  Anonynous Status= Disabled
+
+[section withheld] Unleashed Multi-Site Manager
+[section withheld] login warning
+[section withheld] LWAPP
+[section withheld] EAPoL Key no Retry
+[section withheld] Unleashed Network
+AAA:
+  ID:
+    1:
+      Name= Local Database
+      Type= Local
+
+    2:
+      Name= Guest Accounts
+      Type= Guest
+
+
+DHCP servers for DHCP relay agent:
+
+[section withheld] Administrator Name/Password
+Management ACL:
+
+[section withheld] AP
+[section withheld] Smart Redundancy
+IPv4 Management Interface:
+  Status= Disabled
+  IP Address=
+  Netmask=
+  VLAN= 1
+
+L2/MAC ACL:
+  ID:
+    1:
+      Name= System
+      Description= System
+      Restriction= Deny only the stations listed below
+      Stations:
+
+    2:
+      Name= blacklist
+      Description=
+      Restriction= Deny only the stations listed below
+      Stations:
+        MAC Address= 00:00:5e:00:53:02
+        MAC Address= 00:00:5e:00:53:03
+        MAC Address= 00:00:5e:00:53:04
+        MAC Address= 00:00:5E:00:53:02
+        MAC Address= 00:00:5E:00:53:05
+        MAC Address= 00:00:5E:00:53:06
+        MAC Address= 00:00:5e:00:53:07
+        MAC Address= 00:00:5e:00:53:08
+        MAC Address= 00:00:5e:00:53:09
+        MAC Address= 00:00:5e:00:53:0a
+        MAC Address= 00:00:5E:00:53:0B
+        MAC Address= 00:00:5E:00:53:0C
+        MAC Address= 00:00:5E:00:53:0D
+        MAC Address= 00:00:5E:00:53:0E
+
+    3:
+      Name= allow
+      Description=
+      Restriction= Allow only the stations listed below
+      Stations:
+        MAC Address= 00:00:5e:00:53:0f
+        MAC Address= 00:00:5e:00:53:10
+        MAC Address= 00:00:5e:00:53:11
+        MAC Address= 00:00:5e:00:53:12
+        MAC Address= 00:00:5e:00:53:13
+        MAC Address= 00:00:5e:00:53:14
+        MAC Address= 00:00:5e:00:53:15
+        MAC Address= 00:00:5e:00:53:16
+        MAC Address= 00:00:5e:00:53:17
+        MAC Address= 00:00:5e:00:53:18
+        MAC Address= 00:00:5e:00:53:19
+        MAC Address= 00:00:5E:00:53:1A
+        MAC Address= 00:00:5E:00:53:1B
+        MAC Address= 00:00:5E:00:53:1C
+        MAC Address= 00:00:5E:00:53:1D
+        MAC Address= 00:00:5E:00:53:1E
+        MAC Address= 00:00:5E:00:53:1F
+        MAC Address= 00:00:5e:00:53:20
+        MAC Address= 00:00:5e:00:53:21
+        MAC Address= 00:00:5E:00:53:22
+        MAC Address= 00:00:5e:00:53:23
+        MAC Address= 00:00:5e:00:53:24
+        MAC Address= 00:00:5e:00:53:25
+        MAC Address= 00:00:5e:00:53:26
+        MAC Address= 00:00:5e:00:53:23
+        MAC Address= 00:00:5e:00:53:27
+        MAC Address= 00:00:5E:00:53:28
+        MAC Address= 00:00:5e:00:53:29
+        MAC Address= 00:00:5e:00:53:2a
+        MAC Address= 00:00:5E:00:53:2B
+        MAC Address= 00:00:5e:00:53:2c
+        MAC Address= 00:00:5E:00:53:0B
+        MAC Address= 00:00:5e:00:53:2d
+        MAC Address= 00:00:5e:00:53:2e
+        MAC Address= 00:00:5e:00:53:2f
+        MAC Address= 00:00:5e:00:53:30
+
+
+
+SNMP Agent:
+  Status= Disabled
+  Contact=
+  Location=
+  RO Community= <REDACTED>
+  RW Community= <REDACTED>
+
+SNMP Trap:
+  Format= Version2
+  Status= Disabled
+
+SNMPV3 Agent:
+  Status= Disabled
+  Ro:
+    User= snmpuser
+    Authentication Type= MD5
+    Authentication Pass Phrase= <REDACTED>
+    Privacy Type= DES
+    Privacy Phrase= <REDACTED>
+  Rw:
+    User= snmpuser
+    Authentication Type= MD5
+    Authentication Pass Phrase= <REDACTED>
+    Privacy Type= DES
+    Privacy Phrase= <REDACTED>
+
+SNMP Trap:
+  Format= Version3
+  Status= Disabled
+
+[section withheld] WLAN Service
+[section withheld] WLAN Group
+[section withheld] Venue

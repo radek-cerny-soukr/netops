@@ -1,4 +1,4 @@
-"""CIDR prefixes in lookups and in the sessions/flow filters (U1).
+"""CIDR prefixes in lookups and in the sessions/flow filters.
 
 A prefix is accepted only where nothing connects to it (route and policy lookups, the sessions and
 flow filters) and only inside an enrolled `lookup_prefixes` entry; egress is not widened.
@@ -367,8 +367,8 @@ UNTESTED_PREFIX_IDENTITIES = sorted(diag.IDENTITIES - diag.PREFIX_RANGE_IDENTITI
 @pytest.mark.parametrize("recipe", ["sessions", "flow"])
 @pytest.mark.parametrize("identity", UNTESTED_PREFIX_IDENTITIES)
 def test_untested_prefix_runs_with_the_range_and_reports_untested(recipe, identity):
-    # STARTUP (2026-11-17): a prefix on an identity where filter ranges were not tested is not refused (T3 is a
-    # syntax variant, not a gate); the range is sent and the run reports firmware_support "untested".
+    # The range syntax is accepted for an untested identity. The range is sent and the run
+    # reports firmware_support "untested".
     shell = GrammarShell(recipe)
     shell.status_line = "Version: %s v%s,build%s,240101" % identity
     support = []

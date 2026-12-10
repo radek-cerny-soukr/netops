@@ -1133,7 +1133,7 @@ PLAN_SHAPES = {
     **dict.fromkeys(("firmware_support/message", "predicted/before"), ("null",)),
     **dict.fromkeys(("reason_characters", "user_request_characters"), ("huge",)),
     "firmware_support": ("missing",),
-    # AF2 (1.0.14): a simulated FortiOS device has no secret tag key, so its plans hold secret_digest null already
+    # A simulated FortiOS device has no secret tag key, so its plans hold secret_digest null already
     "secret_digest": ("null",),
 }
 

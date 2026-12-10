@@ -53,7 +53,7 @@ def lab(request, monkeypatch, tmp_path, capsys):
 
 def test_preview_retention_authenticated_status_and_local_restore(lab):
     invoke, args, options, path, calls, replies = lab
-    assert invoke(['backup-xe-status', *options]) == (4, {'result': 'missing', 'last_backup': None})
+    assert invoke(['backup-xe-status', *options]) == (4, {'result': 'missing', 'last_backup': None, 'strict_layer': None})
     rc, plan = invoke(args)
     assert rc == 0 and plan['result'] == 'ready'
     assert calls == [] and list(path.iterdir()) == []

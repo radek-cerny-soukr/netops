@@ -293,7 +293,7 @@ def firmware_support(ident, tested, function):
 
 
 def firmware_fields(support):
-    """firmware_support only; outside the tested versions no warning is added (decision of 2026-11-28, §54)."""
+    """firmware_support only; outside the tested versions no warning is added."""
     return {"firmware_support": support}
 
 

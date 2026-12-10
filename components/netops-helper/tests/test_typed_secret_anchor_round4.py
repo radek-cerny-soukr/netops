@@ -241,7 +241,7 @@ def test_proxy_hides_the_continuation_before_the_value():
     assert "CNRY0227111Q" in old or "CNRY0227111Q" not in output, output
     assert sanitize_text("secret sha512 $6$s$syntheticset\npasswd x") == (
         "secret <REDACTED> <REDACTED>\npasswd <REDACTED>")
-    # W1: the label `token` keeps its place and only its value is masked; `community` is a secret only in SNMP
+    # The label `token` keeps its place and only its value is masked; `community` is a secret only in SNMP
     # syntax, so the text after the value stays.
     assert sanitize_text("secret sha512 $6$s$synthetictoken\n= x") == "secret <REDACTED> <REDACTED>\n= <REDACTED>"
     assert sanitize_text("secret sha512 $6$s$community x") == "secret <REDACTED> <REDACTED> x"

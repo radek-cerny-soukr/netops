@@ -40,3 +40,27 @@ is written out in the test.
 | `test_s8_endpoint_on_the_management_path_is_refused_with_and_without_consent`, `test_s8_access_point_with_the_session_through_another_port_is_allowed` | `session_from`: the captured session row with the ingress `_default` and the test peer; `learn`: one ARP row of the peer on `_default` and one MAC table row on port2 (on the access point) or port3 (another port) in the captured layouts |
 | `test_s8_access_point_with_a_failed_management_path_read_is_refused` | the route read answered with `command parse error before 'details'` / `Command fail. Return code -61`; or no ARP row of the peer |
 | `test_port_guard.py` `lab_management_path` | the captured FortiLink interface blocks inserted into the configuration of the fake FortiGate and the captured WAN route answer for every route read (unchanged answers, combined); `show vpn ipsec phase1-interface` answered with an empty section, as `LabSwitch.phase1_section` of `test_fortios_port_guard.py` (a synthetic answer that models a FortiGate without an IPsec tunnel) |
+
+## Quarantine sections (rest scope of one-shot actions, NetOps 1.0.20, `test_fortios_oneshot_rest_scope.py`)
+
+Real output of the same FortiGate-60F 7.6.9 build3752, read on 2026-12-09 in SSH sessions of a `super_admin` lab
+account around a temporary quarantine entry (one locally administered test MAC address added under
+`config user quarantine` / `config targets` and deleted again). Anonymized with `tests/support/anonymize_fixture.py`
+of netops-helper: the test MAC address (`00:00:5e:00:53:01`), the last twelve hexadecimal digits of the object UUIDs
+(read as MAC addresses) and the two free-text descriptions of the entry (`port-desc-01`, `port-desc-02`). The dummy
+address `00:00:00:00:00:00` and every name FortiOS gave (`QuarantinedDevices`, `qtn.mac_*`, the comments) are unchanged.
+
+| File | Command and state |
+|---|---|
+| `fg60f__show-user-quarantine-empty.txt` | `show user quarantine` before the entry (the baseline: an empty section) |
+| `fg60f__show-user-quarantine-target.txt` | `show user quarantine` with the entry (FortiOS set `firewall-groups "QuarantinedDevices"` by itself) |
+| `fg60f__show-firewall-address-grep-qtn.txt` | `show firewall address \| grep -A 6 qtn` with the entry: the address of the MAC and the dummy address FortiOS created |
+| `fg60f__show-firewall-addrgrp-grep-qtn.txt` | `show firewall addrgrp \| grep -A 3 -i qtn` with the entry (the member line of `QuarantinedDevices`) |
+| `fg60f__show-user-quarantine-after-delete.txt` | `show user quarantine` after `delete` of the target (the group setting stays) |
+| `fg60f__show-full-configuration-addrgrp-quarantineddevices.txt` | `show full-configuration firewall addrgrp QuarantinedDevices` after the delete (only the dummy member) |
+
+The test composes the three states of the 60F (baseline, entry, after the delete) from these answers: the
+`user quarantine` section, the `qtn.mac_*` stanzas inserted into the address section of the simulated configuration
+and the group, whose member line in the entry state is the captured member line of `fg60f__show-firewall-addrgrp-grep-qtn.txt`.
+The deleted state keeps the dummy address and the group: FortiOS 7.6.9 refused `delete` of both
+(`Can not delete a static table entry`, `The entry is used by other 1 entries`).

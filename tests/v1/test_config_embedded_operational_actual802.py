@@ -42,7 +42,7 @@ class EmbeddedOperationalActual802(TestCase):
                     self.assertEqual(summary['unsupported_format_count'], 0)
 
     def test_nearest_invalid_forms_are_published_as_printed(self):
-        # W6: a script command outside the recognized forms is no secret; the script is returned as printed.
+        # A script command outside the recognized forms is no secret; the script is returned as printed.
         for script in UNSUPPORTED:
             for firmware in FIRMWARES:
                 with self.subTest(script=script, firmware=firmware):

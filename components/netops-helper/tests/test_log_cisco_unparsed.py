@@ -1,10 +1,9 @@
-"""W10 (1.0.18): Cisco IOS XE, NX-OS and Arista EOS logs stay whole; only credential values are masked.
+"""Since 1.0.18, Cisco IOS XE, NX-OS and Arista EOS logs stay whole; only credential values are masked.
 
 The reads go through the MCP server, the production proxy and `engine.ssh_read` with a fake SSH transport that
-answers from real captures (IOL XE 17.18.2, Nexus 9300v 9.3.12, cEOS 4.36.1F). Contract K1: lines that are not in
-the returned text are listed, already redacted, in the coverage field `unparsed_lines_text`.
+answers from real captures (IOL XE 17.18.2, Nexus 9300v 9.3.12, cEOS 4.36.1F). The coverage field `unparsed_lines_text` lists omitted lines after redaction.
 All credential values below are synthetic. Values in the coverage fields use `key 7 X` and `api-key=X`; the Proxy and
-the worker return the field as the Helper wrote it also for `password=X` (contract K1, `test_log_unparsed_k1.py`).
+the worker return the field as the Helper wrote it also for `password=X` (see `test_log_unparsed_k1.py`).
 """
 
 import asyncio

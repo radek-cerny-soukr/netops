@@ -196,6 +196,7 @@ def test_submit_survives_client_disconnect_and_replays_while_running_and_finishe
             result = await client.call_tool("admin_submit", submission)
             assert result.structured_content == {
                 "tool": "admin_apply", "request_id": request_id, "status": "running", "result": "accepted",
+                "strict_layer": None,
             }
 
     try:
@@ -692,6 +693,7 @@ def test_worker_filters_submitted_response_before_saving_and_gateway_returns_it(
                     "request_id": request_id, "tool": "admin_doctor", "arguments": {"device": "lab"},
                 })
                 assert accepted.structured_content["result"] == "accepted"
+                assert accepted.structured_content["strict_layer"] is None
                 store = mcp_server.configured_runtime().store
                 while True:
                     receipt = store.submission(request_id)
@@ -702,6 +704,7 @@ def test_worker_filters_submitted_response_before_saving_and_gateway_returns_it(
                 assert canary not in (store.submissions / (request_id + ".json")).read_text()
                 result = await tools["admin_status"].run({"request_id": request_id})
                 assert result.structured_content["response"] == receipt["response"]
+                assert result.structured_content["strict_layer"] is None
                 assert canary not in json.dumps(result.model_dump())
         finally:
             task.cancel()

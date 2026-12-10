@@ -90,7 +90,7 @@ def test_untested_800_build_runs_group_and_dhcp_without_a_warning(tmp_path, tabl
 @pytest.mark.parametrize(("release", "build"), [("8.0.1", "0245"), ("8.0.2", "0251"), ("8.0.3", "0300")])
 @pytest.mark.parametrize(("table", "op", "key", "changes"), DHCP)
 def test_dhcp_on_webhook_builds_is_planned_with_a_rest_inverse(tmp_path, release, build, table, op, key, changes):
-    # Dhcp dns (FP-24): from 8.0.1 the webhook safeguard returns a DHCP reservation through the REST API
+    # Dhcp dns: from 8.0.1 the webhook safeguard returns a DHCP reservation through the REST API
     # system.dhcp/server/<id>/reserved-address/<id> (until 1.0.11 these builds refused it, safeguard_no_rest_inverse)
     device = firmware_class(WebhookWithDhcp, release, build)()
     runtime = make_runtime(tmp_path, device)
@@ -136,7 +136,7 @@ UNLISTED_800 = [(table, firmware) for firmware in ("8.0.0 build0168", "8.0.1 bui
 
 @pytest.mark.parametrize(("table", "firmware"), UNLISTED_800)
 def test_every_unlisted_800_build_is_untested_without_a_message(table, firmware):
-    # §54 (int-a9-r4): the 8.0 safeguard is described in the documentation, not in firmware_support
+    # The 8.0 safeguard is described in the documentation, not in firmware_support
     profile = profiles.find_profile("fortios", table, firmware)
     support = profiles.firmware_support(profile, firmware)
     assert support["status"] == "untested" and support["message"] is None
@@ -150,7 +150,7 @@ def test_an_untested_7x_build_has_no_message_either(firmware):
 
 
 def test_76_family_is_untested_not_inherited():
-    # one rule for all versions (STARTUP §2.1): only listed builds are tested, there is no family inheritance
+    # one rule for all versions: only listed builds are tested, there is no family inheritance
     profile = profiles.find_profile("fortios", "firewall address", "7.6.9 build4000")
     assert profile.table == "firewall address"
     assert profiles.firmware_support(profile, "7.6.9 build4000")["status"] == "untested"

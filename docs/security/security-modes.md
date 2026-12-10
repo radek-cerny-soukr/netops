@@ -1,6 +1,6 @@
 # Security modes
 
-NetOps 1.0.19 has one security mode, `admin_gate`. The instance default is `enforce`. A device exception takes precedence over the instance setting. An MCP request can tighten either setting for that request.
+NetOps has two security modes. `admin_gate` (since 1.0.19) decides whether Admin changes on unverified firmware are refused; the instance default is `enforce`. `disclosure` (since 1.0.20) decides how much device text Helper and Auditor return to the MCP client; the instance default is `strict`. A device exception takes precedence over the instance setting. An MCP request can tighten either setting for that request.
 
 ## Firmware and port checks
 
@@ -21,7 +21,7 @@ docker compose exec netops netops mode set --device NAME --admin-gate warn --rea
 docker compose exec netops netops mode set --device NAME --clear --reason "Restore the instance setting"
 ```
 
-Use `--admin-gate enforce` to set the instance or device back to enforcement. Clearing a device exception restores inheritance from the instance setting. `mode show` reports effective modes, exceptions, accepted builds, configuration warnings and `config_sha256`.
+Use `--admin-gate enforce` to set the instance or device back to enforcement. Clearing a device exception with `--clear` removes all its settings and restores inheritance from the instance setting. `mode show` reports effective modes, exceptions, accepted builds, the disclosure and strict coverage of each inventory device, configuration warnings and `config_sha256`.
 
 To accept firmware, supply its exact build string as reported by Admin and its Admin platform identifier. Repeat `--device` for several devices or explicitly use `--all-devices` for the whole platform. When the firmware changes, the acceptance stops applying because the reported build no longer matches.
 
@@ -34,8 +34,40 @@ With `--revoke`, `--device` removes the named devices from matching device-speci
 
 NetOps keeps the mode settings in the private `security-modes.json` state file. Changes go to the append-only `security-modes.audit.jsonl`, including manual file changes detected on a subsequent read. Use the CLI to record the operator's reason. The instance backup and restore retain both files.
 
+## Disclosure
+
+`strict` projects the answers with the 1.0.17 allowlists as the basis: configuration reads, `ssh_read` queries that are not verified state tables, other reads that quote device text, and Auditor evidence carry per-platform markers instead of unverified lines and values. It limits what goes to the MCP client; it does not encrypt or change how data are stored. `standard` returns the current standard-redacted view without the strict projection: it keeps the wider disclosure level of 1.0.19 and includes the redaction corrections and response fields of this release. NetOps writes new records with the standard redaction in both modes, so the mode can usually be changed without a new capture. The exception is a Cisco `interface` or `vlan` section: when its strict view is missing (the section was captured in `standard`, also by 1.0.19) or has been released, a strict read fails with `configuration strict view expired; take a new capture at offset 0`; take a new capture. See [Disclosure modes](disclosure-modes.md).
+
+```sh
+docker compose exec netops netops mode set --disclosure standard --reason "Keep the 1.0.19 disclosure"
+docker compose exec netops netops mode set --device NAME --disclosure standard --reason "No strict allowlist for this device"
+docker compose exec netops netops mode set --device NAME --disclosure strict --reason "Keep this device strict"
+docker compose exec netops netops mode set --clear-axis disclosure --reason "Return to the default"
+docker compose exec netops netops mode set --device NAME --clear-axis disclosure --reason "Return to the instance setting"
+```
+
+`--clear-axis disclosure` removes only the `disclosure` setting of the instance or, with `--device`, of one device; the `admin_gate` setting of the same scope stays. A device entry without another setting is removed. Every `mode set` needs `--reason`.
+
 ## MCP requests and responses
 
 For MCP Streamable HTTP over HTTPS, send `X-NetOps-Admin-Gate: enforce` to tighten the mode for the request. The optional `admin_gate` argument also accepts `enforce` on `admin_preview`, `admin_apply`, `admin_schema_preview` and `admin_schema_apply`, and in the `arguments` of `admin_submit` for those tools. Other header or argument values return JSON-RPC `-32602`.
 
-Every MCP `tools/call` response reports `security_modes` with `admin_gate` and `admin_gate_source`. The source can be `default`, `config`, `device`, `header` or `request`. An unusable mode file also reports `config_error` and falls back to enforcement. Look for the field in structured results and their JSON text, in a separate JSON text block for text-only results, or in `error.data` for JSON-RPC errors. See the [MCP API change declaration](../../release/acceptance/api-changes-1.0.18-1.0.19.json).
+Send `X-NetOps-Disclosure: strict`, or the optional argument `disclosure: "strict"` of the Helper and Auditor read tools, to read in `strict` also from a device that the operator set to `standard`. Only `strict` is accepted; `standard` or another value returns JSON-RPC `-32602` with a pointer to `netops mode set`, because only the operator can relax the mode.
+
+Every MCP `tools/call` response reports `security_modes` with `admin_gate`, `admin_gate_source`, `disclosure` and `disclosure_source`. The `admin_gate` source can be `default`, `config`, `device`, `header` or `request`; the `disclosure` source can be `default`, `config`, `device`, `header` or `request`. `request` identifies a tightening by the `disclosure` argument when the disclosure header was absent. An unusable mode file also reports `config_error` and falls back to the strictest values, `enforce` and `strict`. Look for the field in structured results and their JSON text, in a separate JSON text block for text-only results, or in `error.data` for JSON-RPC errors. Projected Helper and Auditor answers also carry `strict_layer` and `strict_coverage`, described in [Disclosure modes](disclosure-modes.md#response-fields). See the MCP API change declarations for [1.0.19](../../release/acceptance/api-changes-1.0.18-1.0.19.json) and [1.0.20](../../release/acceptance/api-changes-1.0.19-1.0.20.json).
+
+## Return to 1.0.19
+
+NetOps 1.0.19 refuses state that 1.0.20 has started on, so an upgraded state volume cannot be downgraded. For a rollback, restart the preserved 1.0.19 project with its original state volume, as described in the quickstart [Rollback](../quickstart-1.0.md#rollback).
+
+NetOps 1.0.19 does not know the `disclosure` key. It refuses a `security-modes.json` that holds it, at the instance level or in a device entry, and then ignores the whole file: `admin_gate: warn`, device exceptions and accepted builds are lost and Admin runs in `enforce` with `config_error`. `mode show` warns about such a file. Clearing every `disclosure` setting (the instance value and each device override) makes the modes file readable by 1.0.19; it does not roll back an upgraded state volume. Clear an explicit instance value (`disclosure_source: config`) and each stored device override:
+
+```sh
+docker compose exec netops netops mode show
+docker compose exec netops netops mode set --clear-axis disclosure --reason "Return to the default"
+docker compose exec netops netops mode set --device NAME --clear-axis disclosure --reason "Return to the instance setting"
+```
+
+After clearing, `mode show` reports `disclosure: strict` with `disclosure_source: default`, no device `disclosure` keys and no warning about NetOps 1.0.19.
+
+A backup taken in `strict` leaves a small `<snapshot_id>.disclosure` file beside its record; the returned `snapshot_id` already starts with `cfg_`. The backup record itself keeps the 1.0.19 format.

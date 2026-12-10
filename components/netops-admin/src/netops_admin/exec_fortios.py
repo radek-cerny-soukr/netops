@@ -937,7 +937,7 @@ def observe(access, plan, *, before=False):
 
 
 def observe_rename(access, plan):
-    """The check account read of a renamed firewall address (FOS-P08): both names are read; the attributes of the one
+    """The check account read of a renamed firewall address: both names are read; the attributes of the one
     that exists come back with their name, none means absent, both is no state a rename can leave (refused)."""
     found = []
     for side in ("before", "after"):

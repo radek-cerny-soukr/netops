@@ -57,15 +57,18 @@ TESTS = ROOT / "tests" / "v1"
 # seconds (at least 1), times 0.91, the CI/workstation ratio of a 1.0.18 release candidate: its longest
 # unit test step took 426 s (a five-shard CI run) and the same split simulated with the module
 # durations measured on the workstation gives 468 s for its longest shard.
-# The redaction corpus generates the whole corpus in every partition: one partition of P takes
-# 66 + 1580 / P s on one pinned workstation core (measured for P = 5, 8, 10 and 13 on 2026-12-08),
-# i.e. REDACTION_FLOOR_FIXED + REDACTION_FLOOR_SPLIT / P CI seconds; the whole corpus (manual runs)
-# is one partition. The split only depends on the ratios; the estimates of --check are CI seconds
-# without the job overhead (checkout, image build, selftest, upload; at most 55 s).
+# On 2026-12-10, the first redaction partition took 592.658 s with eight parts and 447.024 s
+# with twelve on a pinned Ryzen 7 9800X3D core (installed image, Python 3.15.2). Every partition
+# generates the whole corpus. Fit a fixed cost plus a cost divided by the partition count, then
+# scale to 406 s at eight parts (the 461 s amd64 job median minus the historical 55 s overhead).
+# The full corpus in a manual run is one partition, extrapolated by the same model. Apply the
+# same scale to the measured redaction window boundaries (414.034 s) and candidate scan (65.530 s).
+# The --check estimates cover the test step. Checkout, image preparation, selftest and upload
+# take additional job time.
 # A module without a weight gets DEFAULT_WEIGHT; --check refuses weights of modules that no longer exist.
 REDACTION_FLOOR = "test_redaction_1_0_6_floor"
-REDACTION_FLOOR_FIXED = 60.1
-REDACTION_FLOOR_SPLIT = 1437.8
+REDACTION_FLOOR_FIXED = 107.0
+REDACTION_FLOOR_SPLIT = 2394.0
 WEIGHTS = {
     "test_abandoned_large": 7.3,
     "test_admin_running_enrollment": 2.7,
@@ -162,7 +165,7 @@ WEIGHTS = {
     REDACTION_FLOOR: REDACTION_FLOOR_FIXED + REDACTION_FLOOR_SPLIT,
     "test_redaction_adversarial": 12.7,
     "test_redaction_candidate_contract": 0.9,
-    "test_redaction_candidate_scan": 20.0,
+    "test_redaction_candidate_scan": 45.0,
     "test_redaction_capability": 0.9,
     "test_redaction_fastpath_contract": 0.9,
     "test_redaction_json_accounts": 2.7,
@@ -170,7 +173,7 @@ WEIGHTS = {
     "test_redaction_secret_class_values": 0.9,
     "test_redaction_short_string_contract": 1.8,
     "test_redaction_spans_serialization": 0.9,
-    "test_redaction_window_boundaries": 212.9,
+    "test_redaction_window_boundaries": 284.0,
     "test_required_nul_rejection": 1.8,
     "test_response_send_deadline": 3.6,
     "test_response_snmp_context": 0.9,

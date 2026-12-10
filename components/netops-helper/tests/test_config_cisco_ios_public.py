@@ -318,7 +318,7 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert first['include_defaults'] is False
     assert first['redaction_profile'] == adapter.PROFILE
     assert first['firmware'] == {'model': 'IOSv', 'version': '15.9(3)M12', 'build': 'fc1'}
-    # The tested identity (STARTUP): the reply is as before, without firmware_support or warnings.
+    # The tested identity: the reply is as before, without firmware_support or warnings.
     assert 'firmware_support' not in first and 'warnings' not in first
     assert first['capture_complete'] is True and first['configuration_complete'] is False
     assert first['identity_scope_verified'] is False and first['config_scope'] == 'device-account-visible'
@@ -517,7 +517,7 @@ def test_connection_and_config_read_have_independent_firmware_evidence(env, vers
     first = _page(_call(env, 'config_read', _b(limit=200)))
     assert wire.commands() == ['show version', 'show running-config']
     assert first['firmware'] == firmware
-    message = None  # §54 (int-a9-r4): no qualifying sentence for an untested identity
+    message = None  # No qualifying sentence for an untested identity
     assert first['firmware_support'] == {
         'status': 'untested', 'platform': 'Cisco IOS', 'device_version': shown, 'model': 'IOSv',
         'tested_versions': ['IOSv 15.9(3)M12 fc1 (VIOS-ADVENTERPRISEK9-M)'], 'message': message}
@@ -672,7 +672,7 @@ def test_cached_snapshot_keeps_profile_and_platform_binding(env):
         configuration._SNAPSHOTS[identity] = replace(stored, profile=profile)
         with pytest.raises(ValueError, match='invalid configuration profile|capture options mismatch'):
             _read(auth, snapshot_id=identity)
-    # STARTUP: a stored untested record pages with its warning; a record of another shape is refused.
+    # A stored untested record pages with its warning; a record of another shape is refused.
     configuration._SNAPSHOTS[identity] = replace(stored, firmware=('IOSv', '15.9(3)M11', 'fc1', adapter.IMAGE_FAMILY))
     untested = _read(auth, snapshot_id=identity)
     assert untested['firmware_support']['status'] == 'untested' and 'firmware_untested' not in [w.get('code') for w in untested.get('warnings', ()) if isinstance(w, dict)]

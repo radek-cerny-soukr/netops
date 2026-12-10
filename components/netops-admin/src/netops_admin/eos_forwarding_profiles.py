@@ -1,10 +1,10 @@
-"""EOS forwarding profiles (E21.3): VRF instances and an explicit change of a trunk or LAG port.
+"""EOS forwarding profiles: VRF instances and explicit changes to trunk or LAG ports.
 
-vrf (E44): "vrf instance NAME" with an optional description (running-config block, Arista AVD template vrfs.j2). An L3
+vrf: "vrf instance NAME" with an optional description (running-config block, Arista AVD template vrfs.j2). An L3
 interface is put into the VRF by the existing l3-interface profile (attribute vrf) and IP routing of the VRF by the
 ip-routing profile (key = VRF name); a VRF that any line still names is not deleted.
 
-uplink-port (EP15): the admin state and the description of a trunk port, a port-channel member or a Port-Channel,
+uplink-port: the admin state and the description of a trunk port, a port-channel member or a Port-Channel,
 which the interface profile refuses as an uplink (port_uplink / port_lag_member). A trunk is a switched port in
 switchport mode trunk; any other mode (access, dot1q-tunnel, trunk phone) is refused (port_unsupported_interface). The change needs endpoint_impact
 naming the port, and a live check that the port does not carry the SSH management path (exec_eos): the VLANs of a

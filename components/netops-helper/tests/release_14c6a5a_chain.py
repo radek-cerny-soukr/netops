@@ -1,11 +1,10 @@
-"""Frozen copy of the main 14c6a5a response chain (netops_helper/sanitize.py), verification.
+"""Frozen copy of the main response chain in netops_helper/sanitize.py.
 
 Test reference only, independent of the product module: the credential expressions,
 replacement functions, ``_redact_credentials`` and the response flow
-(``_settle_response``, ``_snmp_response``, ``redact_response``) are copied unchanged
-(``ast.get_source_segment`` of ``git show 14c6a5a:.../sanitize.py``). The later layers
+(``_settle_response``, ``_snmp_response``, ``redact_response``) are copied unchanged from the comparison revision. The later layers
 (proxy ``_sanitize_object``, product ``netops.redaction.redact``, SNMP context marking
-and masking, terminal-control cleaning) are identical in 1.0.8 (61e7de3) and 14c6a5a
+and masking, terminal-control cleaning) are identical in 1.0.8 and the frozen main reference
 and are bound in ``bind_layers``; the proxy is the frozen 1.0.8 test fixture
 (verification), independent of current proxy rules. Its public ``sanitize_object`` and
 ``sanitize_text`` wrappers are disabled here: they delegate to the current response

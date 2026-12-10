@@ -181,7 +181,7 @@ def test_root_port_changed_before_the_write_refuses_without_a_write(tmp_path):
 
 @pytest.mark.parametrize("action", ["poe-cycle", "port-bounce"])
 def test_root_port_without_neighbor_is_refused(tmp_path, action):
-    """S9: the root port of the switch (the uplink without LLDP) is refused in enforce; warn reads no STP state."""
+    """The root port of the switch (the uplink without LLDP) is refused in enforce; warn reads no STP state."""
     warn, warn_commands, enforce, _ = both_modes(tmp_path, PortWithoutNeighbor(stpd=STPD_ROOT_3), action)
     assert warn["result"] == "ready", warn
     assert exos.QUERY_STPD not in warn_commands
@@ -222,7 +222,7 @@ def test_refused_port_action_reports_the_same_firmware_as_ready_preview(tmp_path
 
 @pytest.mark.parametrize("action", ["poe-cycle", "port-bounce"])
 def test_root_port_with_an_access_point_reads_no_stp_state(tmp_path, action):
-    """S8/S9: an identified access point passes on any port without a new command (no show stpd)."""
+    """An identified access point passes on any port without a new command (no show stpd)."""
     device = Port3Switch()
     device.check_query = lambda command, _original=device.check_query: (
         STPD_ROOT_3 if command == exos.QUERY_STPD else _original(command))
@@ -235,7 +235,7 @@ def test_root_port_with_an_access_point_reads_no_stp_state(tmp_path, action):
 @pytest.mark.parametrize("topology", ["", TAGGED_VLANS], ids=["untagged", "tagged"])
 @pytest.mark.parametrize("action", ["poe-cycle", "port-bounce"])
 def test_access_point_sends_the_same_commands_in_both_modes(tmp_path, topology, action):
-    """S8: an access point (untagged or on a trunk) adds no command in the transport log."""
+    """An access point (untagged or on a trunk) adds no command in the transport log."""
     warn, warn_commands, enforce, enforce_commands = both_modes(tmp_path, Port3Switch(topology=topology), action)
     assert warn["result"] == "ready" and enforce["result"] == "ready", enforce
     assert enforce_commands == warn_commands
@@ -268,7 +268,7 @@ def test_tagged_port_without_neighbor_is_an_uplink_also_before_the_consent(tmp_p
 
 @pytest.mark.parametrize("action", ["poe-cycle", "port-bounce"])
 def test_management_path_over_the_port_is_refused(tmp_path, action):
-    """S3/S4: the SSH client is in the VLAN of the port (direct route) and learned on it."""
+    """The SSH client is in the VLAN of the port (direct route) and learned on it."""
     warn, _, enforce, enforce_commands = both_modes(tmp_path, PortWithoutNeighbor().on_management_path(), action)
     refused(warn, "port_management_interface")
     refused(enforce, "port_management_path")
@@ -281,7 +281,7 @@ def test_management_path_over_the_port_is_refused(tmp_path, action):
 
 
 def test_management_path_over_the_gateway_on_the_port_is_refused(tmp_path, monkeypatch):
-    """S2: the SSH client is routed; the default gateway is learned on the port."""
+    """The SSH client is routed; the default gateway is learned on the port."""
     device = PortWithoutNeighbor()
     device.vlans.pop("DATA")
     remote = "198.51.100.7"
@@ -312,7 +312,7 @@ def test_forwarding_database_confirms_the_port_of_the_next_hop(tmp_path):
 
 
 def test_session_over_the_management_port_reads_no_arp(tmp_path):
-    """S5: the SSH client is reached over VR-Mgmt (the out-of-band port); no ARP read after the route lookup."""
+    """The SSH client is reached over VR-Mgmt (the out-of-band port); no ARP read after the route lookup."""
     device = PortWithoutNeighbor()
     device.vlans.pop("DATA")
     # the captured VR-Default table without its default route: one direct route
@@ -338,7 +338,7 @@ def test_session_over_the_management_port_reads_no_arp(tmp_path):
 ], ids=["invalid-input", "refused-right", "empty-arp", "timeout"])
 @pytest.mark.parametrize("neighbor", ["none", "access-point"])
 def test_failed_management_path_reading_is_unreadable(tmp_path, command, answer, step, neighbor):
-    """S7: a failed step refuses with port_management_path_unreadable in enforce (also an identified access point;
+    """A failed step refuses with port_management_path_unreadable in enforce (also an identified access point;
     the reason names the step) and with port_management_interface in warn."""
     if neighbor == "none":
         device = PortWithoutNeighbor()

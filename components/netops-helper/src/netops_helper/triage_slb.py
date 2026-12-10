@@ -18,7 +18,7 @@ MAX_REAL_SERVERS = 4
 # config_read each) and at most as many distinct schedule groups; further entries are missing as truncated.
 MAX_SCHEDULE_ENTRIES = 4
 # A virtual server with content-routing enable: at most this many content-routing entries are read (one config_read
-# each); further entries are missing as truncated (adc statistics ADC-C04).
+# each); further entries are missing as truncated.
 MAX_CONTENT_ROUTES = 4
 RATE_COST = 21
 # Worst cases of the three read plans; all must fit the reserved RATE_COST. With content routing the single

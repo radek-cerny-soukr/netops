@@ -1,4 +1,4 @@
-"""Port bounce and PoE cycle (E07) of one Arista EOS port.
+"""Port bounce and PoE cycle of one Arista EOS port.
 
 New requests use the shared one-shot journal. The timer-based runner below describes
 the historical operation whose records still need recovery.

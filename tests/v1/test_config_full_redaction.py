@@ -53,7 +53,7 @@ class FullConfigurationRedaction(TestCase):
         self.assertIn('set ip 192.0.2.1 255.255.255.0', visible)
         self.assertIn('set allowaccess ping https ssh', visible)
         self.assertIn('set status up', visible)
-        # W6: a field outside the policy is published unless its name is a secret name of the policy.
+        # A field outside the policy is published unless its name is a secret name of the policy.
         self.assertIn('set unknown PRIVATE-UNKNOWN', visible)
         self.assertEqual((len(hidden), count), (0, 0))
 
@@ -165,7 +165,7 @@ class FullConfigurationRedaction(TestCase):
                'config other\n config inner\n set value PRIVATE-OPAQUE\nend\nend\n'
                'config inner\n set value PRIVATE-WRONG-CONTEXT\nend\n')
         out, hidden, count = render(raw, selected)
-        # W6: no section is opaque any more and a field outside its mapped context is published.
+        # No section is opaque any more and a field outside its mapped context is published.
         self.assertIn('set value visible', text(out))
         self.assertIn('set value PRIVATE-OPAQUE', text(out))
         self.assertIn('set value PRIVATE-WRONG-CONTEXT', text(out))
@@ -193,7 +193,7 @@ class FullConfigurationRedaction(TestCase):
         self.assertIn('set local-cert PRIVATE-UNLISTED', text(out))
 
     def test_former_minimal_redaction_is_the_full_profile(self):
-        # W6: the default (formerly minimal) capture publishes object names and addresses; nothing is hidden.
+        # The default (formerly minimal) capture publishes object names and addresses; nothing is hidden.
         raw = 'config system interface\n edit "PRIVATE-OBJECT"\n set ip 192.0.2.1 255.255.255.0\n set status up\nnext\nend\n'
         out, hidden, count = c.redact(raw, (), 'all')
         self.assertIn('edit PRIVATE-OBJECT', text(out))

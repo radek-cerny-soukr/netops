@@ -1,4 +1,4 @@
-"""ExtremeXOS policy files and static ingress ACL bindings (X21)."""
+"""ExtremeXOS policy files and static ingress ACL bindings."""
 from __future__ import annotations
 
 import base64

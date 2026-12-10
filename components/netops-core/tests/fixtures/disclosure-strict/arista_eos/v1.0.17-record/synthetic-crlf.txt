@@ -1,0 +1,7 @@
+<UNVERIFIED:arista-eos-opaque-line>
+hostname frame-eos
+interface Ethernet1
+   description uplink
+<UNVERIFIED:arista-eos-opaque-line>
+end
+ 

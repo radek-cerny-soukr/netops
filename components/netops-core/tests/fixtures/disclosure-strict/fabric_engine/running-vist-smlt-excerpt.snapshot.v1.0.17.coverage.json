@@ -1,0 +1,26 @@
+{
+ "complete": false,
+ "framing_issues": [
+  "invalid_framing:1",
+  "invalid_framing:2",
+  "invalid_framing:3",
+  "invalid_framing:4",
+  "invalid_framing:5",
+  "invalid_framing:6",
+  "invalid_framing:7",
+  "invalid_framing:8",
+  "invalid_framing:9",
+  "invalid_framing:10",
+  "invalid_framing:11",
+  "invalid_framing:12",
+  "invalid_framing:13",
+  "invalid_framing:14",
+  "missing_config_header",
+  "missing_config_end"
+ ],
+ "origin": "running",
+ "parsed_records": 0,
+ "redacted_records": 0,
+ "scope": "full",
+ "unparsed_lines": 14
+}

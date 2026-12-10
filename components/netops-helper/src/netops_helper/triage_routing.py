@@ -967,7 +967,7 @@ def bgp_neighbors(text, start, end):
             "unreadable_lines": unreadable, "neighbors": page}
 
 
-# --- eos health (1.0.12, EP10): EOS routing summaries of single ssh_read queries (not steps of the FortiOS triage) ------
+# --- eos health (1.0.12): EOS routing summaries of single ssh_read queries (not steps of the FortiOS triage) ------
 # Measured on cEOS 4.36.1F (GNS3 netops-emulated environment, 2026-11-18). The raw redacted output stays in untrusted_device_output.
 def eos_ospf_neighbors(text):
     """Structure `show ip ospf neighbor` (cEOS 4.36.1F). FULL and 2WAY (DROTHER peers on a broadcast segment) are

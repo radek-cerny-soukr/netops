@@ -224,12 +224,14 @@ class HelperBridge:
 
     async def call(self, server, name, arguments, sink=None):
         from netops_helper.page_metadata import HISTORY_PAGED_TOOLS, page_metadata
+        from netops_helper.strict_tools import strict_result
         if name == "ftp_list":
             return {"content": [{"type": "text", "text": "unencrypted_protocol: FTP/FTPS is unavailable in the SSH/HTTPS-only default profile"}], "isError": True}
         request_id = uuid.uuid4().hex
         request = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
         self.proxy.emitted = None
         page = None
+        selection_targets = None
         encoded_request = json.dumps(request).encode()
         if name in OWNED_TOOLS:
             try:
@@ -243,6 +245,9 @@ class HelperBridge:
             response = self.proxy.emitted or {"error": {"message": "Request refused"}}
         else:
             params = json.loads(forwarded)["params"]
+            plan = params["arguments"].get("overview_plan")
+            if isinstance(plan, dict) and (rows := plan.get("rows")):
+                selection_targets = [row["target"] for row in rows]
             from netops_helper import progress
             reporting = progress.bind_transport(sink) if sink is not None else None
             from netops_core.firmware_warnings import firmware_result
@@ -288,6 +293,7 @@ class HelperBridge:
         result = response["result"]
         if name == "helper_status":
             payload = {"version": __version__, "transport": "HTTPS Streamable HTTP", **self.proxy._helper_status_payload()}
+            payload = strict_result(name, arguments, payload) or payload
             result = {"content": [{"type": "text", "text": json.dumps(payload)}], "structuredContent": payload, "isError": False}
         metadata = page_metadata(result.get("structuredContent"), name) if not result.get("isError") else None
         result = await _owned_thread(_redacted_result, result, (*self.proxy.session_secrets, *self.proxy.transport_secrets),
@@ -296,6 +302,9 @@ class HelperBridge:
             changed = _page_changes(result, page)
             if changed:
                 return _page_withheld_result(changed, "limit" if name in ("config_read", "config_diff", "config_drift") else "max_bytes")
+        if selection_targets:
+            # The gateway checks the effective mode of the targets actually selected by the proxy.
+            result["_selection_targets"] = selection_targets
         return result
 
 def _admin_configuration_refusal(module):
@@ -331,15 +340,17 @@ class _CollectionRevoked(Exception):
     pass
 
 
-async def _auditor_call(module, directory, name, arguments, raw_grant, grant_key, collection_locks):
+async def _auditor_call(module, directory, name, arguments, raw_grant, grant_key, collection_locks, *,
+                        security_modes=None):
     from .auditor_delegation import Grant, PROFILE_DIR, lookup, profile_paths
 
     grant = None if raw_grant is None else Grant(**raw_grant)
     if grant is None:
         if name == module.DELEGATED_TOOL_NAME:
             return _auditor_refusal(module.COLLECTION_DENIED)
-        output = await module.mcp.call_tool(name, arguments)
-        return await _worker_result(output, directory)
+        with module.disclosure_scope(security_modes):
+            output = await module.mcp.call_tool(name, arguments)
+            return await _auditor_result(output, directory, name)
     scoped_directory = directory / PROFILE_DIR / grant.profile
     from netops_auditor import inventory
     inventory_path, vault_path, store_path = profile_paths(scoped_directory)
@@ -370,7 +381,8 @@ async def _auditor_call(module, directory, name, arguments, raw_grant, grant_key
         try:
             from netops_auditor import cli
             return cli.collect_for_delegate(inventory_path, vault_path, store_path,
-                                            settings.tenant, settings.platform, device, authorize=authorize)
+                                            settings.tenant, settings.platform, device, authorize=authorize,
+                                            security_modes=security_modes)
         except _CollectionRevoked:
             return {"ok": False, "reason": module.COLLECTION_DENIED}
         except Exception as error:
@@ -384,7 +396,7 @@ async def _auditor_call(module, directory, name, arguments, raw_grant, grant_key
     refusal = scope.refusal(name, arguments)
     if refusal is not None:
         return _auditor_refusal(refusal)
-    with module.delegation_scope(scope):
+    with module.delegation_scope(scope), module.disclosure_scope(security_modes):
         server = module.delegated_mcp if collecting else module.mcp
         if collecting:
             try:
@@ -400,7 +412,27 @@ async def _auditor_call(module, directory, name, arguments, raw_grant, grant_key
                 return _auditor_refusal(reason)
         else:
             output = await server.call_tool(name, arguments)
-        return await _worker_result(output, scoped_directory)
+        return await _auditor_result(output, scoped_directory, name)
+
+
+async def _auditor_result(output, directory, name):
+    from netops_auditor import disclosure
+    structured = output.structured_content
+    if (name in disclosure.NO_DEVICE_TEXT_TOOLS and disclosure.mode() == disclosure.STRICT
+            and not output.is_error and isinstance(structured, dict)):
+        annotated = {**structured, "strict_layer": "no-device-text"}
+        for item in output.content:
+            if item.type != "text":
+                continue
+            try:
+                body = json.loads(item.text)
+            except ValueError:
+                continue
+            if body == structured:
+                item.text = json.dumps(annotated, separators=(",", ":"), ensure_ascii=False)
+                break
+        structured.update(annotated)
+    return await _worker_result(output, directory)
 
 
 async def _worker_result(output, directory):
@@ -487,16 +519,20 @@ async def run(role):
                             async def sink(done, total, text):
                                 writer.write(progress_line(done, total, text))
                                 await writer.drain()
-                        if name in CANCELLABLE_TOOLS:
-                            result = await _overview_ipc(reader, bridge, module.mcp, arguments, sink, name)
-                            if result is None:
-                                return
-                        else:
-                            result = await bridge.call(module.mcp, name, arguments, sink)
+                        # the disclosure input of this call (gateway security_modes); without it the default
+                        # (strict) mode applies
+                        from netops_helper import disclosure
+                        with disclosure.use(disclosure.parse(message.get("security_modes"))):
+                            if name in CANCELLABLE_TOOLS:
+                                result = await _overview_ipc(reader, bridge, module.mcp, arguments, sink, name)
+                            else:
+                                result = await bridge.call(module.mcp, name, arguments, sink)
+                        if result is None:
+                            return
                     elif role == "auditor":
                         result = await _auditor_call(module, directory, name, arguments,
                                                      message.get("auditor_grant"), message.get("auditor_grant_key"),
-                                                     collection_locks)
+                                                     collection_locks, security_modes=message.get("security_modes"))
                     else:
                         result = _admin_configuration_refusal(module) if role == "admin" else None
                         if result is None and role == "admin":

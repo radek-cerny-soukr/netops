@@ -1,4 +1,4 @@
-"""AF3/AF4 review regressions through Admin, the PTY client and the simulated FortiOS device."""
+"""FortiOS vault-backed operation regressions through Admin, the PTY client and the simulated FortiOS device."""
 from __future__ import annotations
 
 import errno

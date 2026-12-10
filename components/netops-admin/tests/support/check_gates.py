@@ -18,7 +18,7 @@ PACKAGE = "netops_admin"
 PLANNING_MODULES = frozenset((
     "__future__", "argparse", "dataclasses", "hashlib", "ipaddress", "json", "pathlib", "re", "sys",
 ))
-# netops_core.tested (STARTUP-1) is a pure comparison of the device version with the tested versions: no I/O
+# netops_core.tested is a pure comparison of the device version with the tested versions: no I/O
 PLANNING_FROM = {"netops_auditor": frozenset(("l1_fortios", "l1_exos")), "importlib": frozenset(("resources",)),
                  "netops_core": frozenset(("tested",))}
 EXECUTION_MODULES = PLANNING_MODULES | frozenset(("datetime", "fcntl", "os", "secrets", "stat", "time"))
@@ -137,7 +137,7 @@ FILE_RULES = {
     # for the return of every AP on the held access
     # and writes the start and the outcome of a restore to the Admin audit under its own change ID
     "ruckus_maintenance.py": (EXECUTION_MODULES, {"uuid": frozenset(("uuid4",))}),
-    # E23: the SNMPv2 communities are bound to a plan by their HMAC tag (key of the Admin state directory)
+    # The SNMPv2 communities are bound to a plan by their HMAC tag (key of the Admin state directory)
     "ruckus_management_profiles.py": (PLANNING_MODULES | {"hmac"}, {}),
     # Ruckus snapshots: the shared secret-line rules of Core and the versioned public snapshot form
     "ruckus.py": (PLANNING_MODULES, {
@@ -394,6 +394,10 @@ PATH_RULES = {
     }),
     # Profile evidence validates calendar dates without reading external state.
     "src/netops_admin/profiles.py": (PLANNING_MODULES | {"datetime"}, {}),
+    # Doctor derives disclosure coverage from the known identity and the packaged allowlist.
+    "src/netops_admin/readiness.py": (PLANNING_MODULES, {
+        "netops_core.disclosure_strict.reporting": frozenset(("disclosure_report",)),
+    }),
     # EXOS tags use HMAC. Restore and maintenance compare approved hashes; only maintenance checks console proof
     # against UTC. Restore shares the saved-file name validator with backup, without gaining SFTP access.
     # The ExtremeXOS text redactor masks secret values with the shared EXOS dialect rules (pure text rules).

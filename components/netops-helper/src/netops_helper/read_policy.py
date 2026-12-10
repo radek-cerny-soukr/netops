@@ -1304,7 +1304,7 @@ def _validate_query_command(platform: str, command: object) -> None:
         "traceroute {address} no-resolve routing-instance {instance} ttl 30 wait 1",
     }:
         return
-    # wireless path (R02): the Unleashed CLI ping is bounded by the device (three echo requests); one enrolled IPv4 slot.
+    # wireless path: the Unleashed CLI ping is bounded by the device (three echo requests); one enrolled IPv4 slot.
     if platform == "ruckus_unleashed" and inspected == "ping {address}":
         return
     # This fixed Ruckus configuration display redacts secret values before returning the configuration.

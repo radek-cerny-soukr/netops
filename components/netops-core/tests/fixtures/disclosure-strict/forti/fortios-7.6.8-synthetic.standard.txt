@@ -1,0 +1,114 @@
+#config-version=FGT60F-7.6.8-FW-build3744-strict-e6:opmode=0:vdom=0
+config system global
+    set hostname strict-e6-fw
+    set alias "lab label strict-e6"
+    set admintimeout 30
+    set strict-e6-unlisted-field enable
+end
+config system snmp sysinfo
+    set status enable
+    set description "lab firewall strict-e6"
+    set contact-info "network operations desk"
+    set location "rack 7 strict-e6"
+end
+config system snmp community
+edit 1
+    set name <REDACTED:credential#1>
+    set status enable
+next
+end
+config system admin
+edit e6-operator
+    set accprofile prof_admin
+    set password ENC <REDACTED:credential#2>
+    set comments "operator account"
+next
+end
+config user fortitoken
+edit FTKMOB0000000001
+    set activation-code <REDACTED:credential#3>
+    set status active
+next
+edit FTKMOB0000000002
+    set activation-code ""
+next
+end
+config switch-controller lldp-profile
+edit e6-profile
+    set med-tlvs inventory-management network-policy
+    set 802.1-tlvs port-vlan-id
+    set 802.3-tlvs max-frame-size power-negotiation
+    set auto-isl disable
+next
+end
+config system automation-action
+edit e6-webhook
+    set description "notify the operations desk"
+    set action-type webhook
+    set uri "https://hooks.example.net/notify?channel=ops"
+    set http-body "{\"status\": \"%%log.msg%%\"}"
+config http-headers
+edit 1
+    set key X-Site
+    set value branch-7
+next
+edit 2
+    set key Authorization
+    set value "Bearer <REDACTED:credential#4>"
+next
+edit 3
+    set value <REDACTED:credential#5>
+next
+end
+next
+edit e6-script-public
+    set action-type cli-script
+    set script "config system global\n    set admintimeout 30\nend\n"
+next
+edit e6-script-secret
+    set action-type cli-script
+    set script "config system admin\nedit e6-script-admin\n    set password ENC <REDACTED:credential#6>\nnext\nend\n"
+next
+edit e6-script-unlisted
+    set action-type cli-script
+    set script "config system global\n    set strict-e6-unlisted-field enable\nend\n"
+next
+edit e6-script-empty
+    set action-type cli-script
+    set script ""
+next
+end
+config system auto-script
+edit e6-auto
+    set script "get system status\n"
+    set interval 3600
+next
+edit e6-auto-free
+    set script "execute ping 192.0.2.1"
+    set interval 3600
+next
+end
+config switch-controller custom-command
+edit e6-command
+    set command "config switch vlan%0a edit 10%0a next%0aend%0a"
+next
+end
+config rule iotd e6-iotd
+    set vendor strict-e6-vendor
+end
+config firewall address
+edit <REDACTED:credential#7>
+    set subnet 192.0.2.77 255.255.255.255
+    set comment <REDACTED:credential#8>
+next
+edit e6-server
+    set subnet 192.0.2.78 255.255.255.255
+    set comment "file server"
+next
+end
+config llm server
+edit e6-assistant
+    set server-address 198.51.100.80
+    set api-key <REDACTED:credential#9>
+next
+end

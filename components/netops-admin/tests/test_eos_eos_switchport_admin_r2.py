@@ -4,10 +4,10 @@ Every case runs the real path (execute.preview/apply/undo, engine plan, exec_eos
 against FakeEos, whose answers come from outputs measured on cEOS (fixtures/eos_eos_switchport_admin, private measurement record and
 private measurement record). Nothing of the read under test is mocked.
 
-1. E04: the undo of removing a VLAN that does not exist (yet) from a trunk allowed list restores the list.
-2. E05/E46: a phone VLAN left on an access port (EOS keeps it after "switchport mode access") does not block an access
+1. The undo of removing a VLAN that does not exist (yet) from a trunk allowed list restores the list.
+2. A phone VLAN left on an access port (EOS keeps it after "switchport mode access") does not block an access
    VLAN change, and "voice-vlan: null" removes it (plan, apply, readback, undo).
-3. E05/E19: the explicit name VLANnnnn (the EOS default name, measured: no name line is stored) previews and applies
+3. The explicit name VLANnnnn (the EOS default name, measured: no name line is stored) previews and applies
    alike.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def measured_lines(text):
     return [line.strip() for line in text.splitlines()[1:] if line.strip()]
 
 
-# ---- finding 1 (E04): undo restores an allowed list with a VLAN that does not exist ----
+# ---- finding 1: undo restores an allowed list with a VLAN that does not exist ----
 
 TRUNK_SPARSE = ["switchport trunk native vlan 3990", "switchport trunk allowed vlan 3990-3992", "switchport mode trunk"]
 
@@ -78,7 +78,7 @@ def test_a_user_request_still_cannot_add_a_missing_vlan_to_the_allowed_list(tmp_
     assert device.applied_blocks == []
 
 
-# ---- finding 2 (E05/E46): phone VLAN left on an access port ----
+# ---- phone VLAN left on an access port ----
 
 def _real_check_answers_before_the_write(device):
     """The measured pair of the stale port: switchport (static access, VLAN 3990, no Phone VLAN line) and dot1x
@@ -136,7 +136,7 @@ def test_a_new_phone_vlan_outside_trunk_phone_mode_stays_refused(tmp_path):
     assert device.applied_blocks == []
 
 
-# ---- finding 3 (E05/E19): explicit default name VLANnnnn ----
+# ---- explicit default name VLANnnnn ----
 
 def test_rename_to_the_default_name_previews_and_applies_alike_and_undoes(tmp_path):
     device = prepared(vlans=(("3990", "eos-switchport-admin-data"), ("3991", "eos-switchport-admin-voice"), ("3992", "eos-switchport-admin-named")))

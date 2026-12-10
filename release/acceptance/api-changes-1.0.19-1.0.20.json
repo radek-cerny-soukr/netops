@@ -1,0 +1,712 @@
+{
+ "from": "1.0.19",
+ "to": "1.0.20",
+ "source_registrations": {
+  "helper": "The Helper gateway registry exposes strict disclosure on reads and publishes the projection metadata in the client_inventory output schema."
+ },
+ "successful_responses": {
+  "reason": "Successful MCP tool responses report the effective disclosure and its source under security_modes and the projection layer, coverage and summary at the top level. ftp_list is refused in the default profile.",
+  "added_keys": [
+   "/security_modes/disclosure",
+   "/security_modes/disclosure_source",
+   "/strict_layer",
+   "/strict_coverage",
+   "/disclosure_summary"
+  ],
+  "tools": [
+   "admin_apply",
+   "admin_changeset_apply",
+   "admin_changeset_preview",
+   "admin_changeset_undo",
+   "admin_changeset_undo_preview",
+   "admin_doctor",
+   "admin_fabric_engine_pair_apply",
+   "admin_fabric_engine_pair_preview",
+   "admin_fortios_maintenance",
+   "admin_poe_status",
+   "admin_preview",
+   "admin_schema_apply",
+   "admin_schema_preview",
+   "admin_status",
+   "admin_submit",
+   "admin_unblock",
+   "admin_unblock_preview",
+   "admin_undo",
+   "admin_undo_preview",
+   "audit_collect",
+   "audit_status",
+   "client_inventory",
+   "compare",
+   "config_backup",
+   "config_diff",
+   "config_drift",
+   "config_read",
+   "dns_probe",
+   "finding_detail",
+   "findings_summary",
+   "firewall_policy_hits",
+   "fortios_diagnostics",
+   "fortiswitch_overview",
+   "helper_status",
+   "history_capture",
+   "history_changes",
+   "icmp_probe",
+   "list_findings",
+   "list_rules",
+   "locate_endpoint",
+   "network_overview",
+   "read_query_catalog",
+   "rule_detail",
+   "schema_read",
+   "schema_report",
+   "sftp_stat",
+   "snmp_get",
+   "snmp_walk",
+   "ssh_read",
+   "switch_read",
+   "target_scope",
+   "tcp_probe",
+   "tls_probe",
+   "topology",
+   "triage_flow",
+   "triage_health",
+   "triage_nxos_path",
+   "triage_port",
+   "triage_routing",
+   "triage_slb",
+   "triage_vpn",
+   "vpc_compare",
+   "wifi_aps_live",
+   "wifi_clients",
+   "wifi_rogue",
+   "wifi_triage"
+  ]
+ },
+ "changes": [
+  {
+   "tool": "audit_status",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "audit_status",
+   "kind": "response",
+   "reason": "The gateway reports the effective disclosure and its source under security_modes and reports the projection layer, coverage and summary on the response. Registered strict reads with no layer marker are withheld with disclosure_not_applied.",
+   "added_keys": {
+    "/security_modes/disclosure": {
+     "sha256": "eff4de313d407ce043152fe4e47b90c07a40fd69e060faef88306b653c2df7ca",
+     "value": "strict"
+    },
+    "/security_modes/disclosure_source": {
+     "sha256": "1080a60800d9e5bddc69f51489c636a776bacaadb5368f46db4aa0947c67e3ba",
+     "value": "default"
+    },
+    "/strict_layer": {
+     "sha256": "d005771549a418f11518ec9dd9ca151c6234ec0f0bdc5b89841502f2aca5f48c",
+     "value": "no-device-text"
+    },
+    "/strict_coverage": {
+     "sha256": "30a0924a3360be687d1df9fcbbfdff62c01bc0fd14036ab9076cf7f451568666",
+     "value": "none"
+    },
+    "/disclosure_summary": {
+     "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+     "value": null
+    }
+   }
+  },
+  {
+   "tool": "client_inventory",
+   "kind": "definition",
+   "reason": "The optional disclosure parameter requests strict for this call. The output schema now advertises the strict projection layer and coverage.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    },
+    "/outputSchema/properties/strict_coverage": {
+     "sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96"
+    },
+    "/outputSchema/properties/strict_layer": {
+     "sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96"
+    }
+   }
+  },
+  {
+   "tool": "compare",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "config_backup",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "config_diff",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "config_drift",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "config_read",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message. The description says that standard redaction masks secret values and strict disclosure further projects the result with the platform allowlist.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   },
+   "changed_keys": {
+    "/description": {
+     "sha256": "a234c6cfee8087c13cfbbc998f406eef726dea52a23b8f419a1c695386f47cf7"
+    }
+   }
+  },
+  {
+   "tool": "dns_probe",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "finding_detail",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "findings_summary",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "firewall_policy_hits",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "fortios_diagnostics",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "fortiswitch_overview",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "ftp_list",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "helper_status",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "helper_status",
+   "kind": "response",
+   "reason": "The gateway reports the effective disclosure and its source under security_modes and reports the projection layer, coverage and summary on the response. Registered strict reads with no layer marker are withheld with disclosure_not_applied.",
+   "added_keys": {
+    "/security_modes/disclosure": {
+     "sha256": "eff4de313d407ce043152fe4e47b90c07a40fd69e060faef88306b653c2df7ca",
+     "value": "strict"
+    },
+    "/security_modes/disclosure_source": {
+     "sha256": "1080a60800d9e5bddc69f51489c636a776bacaadb5368f46db4aa0947c67e3ba",
+     "value": "default"
+    },
+    "/strict_layer": {
+     "sha256": "d005771549a418f11518ec9dd9ca151c6234ec0f0bdc5b89841502f2aca5f48c",
+     "value": "no-device-text"
+    },
+    "/strict_coverage": {
+     "sha256": "30a0924a3360be687d1df9fcbbfdff62c01bc0fd14036ab9076cf7f451568666",
+     "value": "none"
+    },
+    "/disclosure_summary": {
+     "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+     "value": null
+    }
+   }
+  },
+  {
+   "tool": "history_capture",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "history_changes",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "icmp_probe",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "list_findings",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "list_rules",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "locate_endpoint",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "network_overview",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "The gateway reports the effective disclosure and its source under security_modes and reports the projection layer, coverage and summary on the response. Registered strict reads with no layer marker are withheld with disclosure_not_applied. The Ruckus Unleashed config_settings description explains that strict disclosure hides a section with a secret value or control characters in its heading line by line. The catalogue digest changes with the description.",
+   "added_keys": {
+    "/security_modes/disclosure": {
+     "sha256": "eff4de313d407ce043152fe4e47b90c07a40fd69e060faef88306b653c2df7ca",
+     "value": "strict"
+    },
+    "/security_modes/disclosure_source": {
+     "sha256": "1080a60800d9e5bddc69f51489c636a776bacaadb5368f46db4aa0947c67e3ba",
+     "value": "default"
+    },
+    "/strict_layer": {
+     "sha256": "d005771549a418f11518ec9dd9ca151c6234ec0f0bdc5b89841502f2aca5f48c",
+     "value": "no-device-text"
+    },
+    "/strict_coverage": {
+     "sha256": "30a0924a3360be687d1df9fcbbfdff62c01bc0fd14036ab9076cf7f451568666",
+     "value": "none"
+    },
+    "/disclosure_summary": {
+     "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+     "value": null
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "4bb7b67fddc5f874d64f5f9f7a19637723efcc979f77e069aff9da8922a5ba91",
+     "value": "833d28d4f71254e81bf5e036743aa957276b4530c1a91e789179ab253e7624fd"
+    },
+    "/query_metadata/ruckus_unleashed/config_settings/description": {
+     "sha256": "6b08c91c1735aba227d578143b4fb55f7b022fcc3e900d3bdfbe633fbf9f0e04"
+    }
+   }
+  },
+  {
+   "tool": "rule_detail",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "schema_read",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "schema_report",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "sftp_stat",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "snmp_get",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "snmp_walk",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "ssh_read",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "ssh_read",
+   "kind": "response",
+   "reason": "The not-enrolled error keeps its diagnostic and reports the disclosure mode, source and projection metadata in its existing metadata text block. Tool errors are exempt from the strict layer check.",
+   "changed_keys": {
+    "/1/text": {
+     "sha256": "07bc7bfdbf78b6b4e4320885ac00fccb9897305e193b483faa9e735410b43f96"
+    }
+   }
+  },
+  {
+   "tool": "switch_read",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "tcp_probe",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "tls_probe",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "topology",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "triage_flow",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "triage_health",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "triage_nxos_path",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "triage_port",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "triage_routing",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "triage_slb",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "triage_vpn",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "vpc_compare",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "wifi_aps_live",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "wifi_clients",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "wifi_rogue",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "wifi_triage",
+   "kind": "definition",
+   "reason": "New optional parameter disclosure (only strict; the gateway checks it and does not pass it to the role): applies the strict disclosure level to this call, also for a device the operator set to standard. Any other value, null included, is -32602 with the operator command in the message.",
+   "added_keys": {
+    "/inputSchema/properties/disclosure": {
+     "sha256": "2a91b1bdd7882a20e74e56427e8f4dedba5a168f89d5936691ba8576624ff377"
+    }
+   }
+  },
+  {
+   "tool": "target_scope",
+   "kind": "response",
+   "reason": "The gateway reports the effective disclosure and its source under security_modes and reports the projection layer, coverage and summary on the response. Registered strict reads with no layer marker are withheld with disclosure_not_applied.",
+   "added_keys": {
+    "/security_modes/disclosure": {
+     "sha256": "eff4de313d407ce043152fe4e47b90c07a40fd69e060faef88306b653c2df7ca",
+     "value": "strict"
+    },
+    "/security_modes/disclosure_source": {
+     "sha256": "1080a60800d9e5bddc69f51489c636a776bacaadb5368f46db4aa0947c67e3ba",
+     "value": "default"
+    },
+    "/strict_layer": {
+     "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+     "value": null
+    },
+    "/strict_coverage": {
+     "sha256": "30a0924a3360be687d1df9fcbbfdff62c01bc0fd14036ab9076cf7f451568666",
+     "value": "none"
+    },
+    "/disclosure_summary": {
+     "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+     "value": null
+    }
+   }
+  },
+  {
+   "tool": "admin_status",
+   "kind": "response",
+   "reason": "The gateway reports the effective disclosure and its source under security_modes and reports the projection layer, coverage and summary on the response. Registered strict reads with no layer marker are withheld with disclosure_not_applied.",
+   "added_keys": {
+    "/security_modes/disclosure": {
+     "sha256": "eff4de313d407ce043152fe4e47b90c07a40fd69e060faef88306b653c2df7ca",
+     "value": "strict"
+    },
+    "/security_modes/disclosure_source": {
+     "sha256": "1080a60800d9e5bddc69f51489c636a776bacaadb5368f46db4aa0947c67e3ba",
+     "value": "default"
+    },
+    "/strict_layer": {
+     "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+     "value": null
+    },
+    "/strict_coverage": {
+     "sha256": "30a0924a3360be687d1df9fcbbfdff62c01bc0fd14036ab9076cf7f451568666",
+     "value": "none"
+    },
+    "/disclosure_summary": {
+     "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+     "value": null
+    }
+   }
+  }
+ ]
+}

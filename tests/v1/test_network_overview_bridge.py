@@ -19,7 +19,7 @@ from fastmcp import FastMCP
 
 from netops import gateway, ipc, worker
 from netops.audit import Audit
-from netops_core import ssh
+from netops_core import security_modes, ssh
 from netops_core.audit import Recorder
 from netops_helper import audit, engine, proxy, server
 from test_progress_stream import Boundary, HEADERS, certificate, sse_messages
@@ -32,7 +32,8 @@ class OverviewRegistration(unittest.TestCase):
         self.assertEqual(names.count("network_overview"), 1)
         schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "network_overview")
         self.assertIs(schema["additionalProperties"], False)
-        self.assertEqual(set(schema["properties"]), {"targets", "groups", "inventory_groups", "after", "limit", "timeout_seconds"})
+        self.assertEqual(set(schema["properties"]), {"targets", "groups", "inventory_groups", "after", "limit", "timeout_seconds",
+                                                      "disclosure"})
 
 
 def inventory(directory, count=2):
@@ -137,6 +138,12 @@ async def https_case(tmp_path, *, disconnect=False):
             mcp.add_tool(gateway.RemoteTool(name="network_overview", parameters=descriptor["inputSchema"], role="helper"))
             audit_store = Audit(tmp_path / "gateway-audit", {"mode": "local"})
             boundary = Boundary(mcp.http_app(path="/mcp", json_response=True, stateless_http=True), audit_store)
+            # The selected group uses per-device standard exceptions even though the instance is strict.
+            modes = {"schema": security_modes.SCHEMA, "devices": {
+                f"device-{index}": {"disclosure": "standard", "reason": "test fixture"}
+                for index in range(5 if disconnect else 2)}}
+            stack.enter_context(patch.object(boundary.security_modes, "current", return_value=security_modes.Config(
+                modes, None, None, True)))
             web = uvicorn.Server(uvicorn.Config(boundary, host="127.0.0.1", port=0, http="h11",
                                                ssl_certfile=str(cert), ssl_keyfile=str(key), log_level="critical"))
             serving = asyncio.create_task(web.serve())
@@ -148,7 +155,7 @@ async def https_case(tmp_path, *, disconnect=False):
                 await asyncio.sleep(0.01)
             url = f"https://localhost:{web.servers[0].sockets[0].getsockname()[1]}/mcp"
             payload = {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-                       "params": {"name": "network_overview", "arguments": {}}}
+                       "params": {"name": "network_overview", "arguments": {"groups": ["switch"]}}}
             if not disconnect:
                 payload["params"]["_meta"] = {"progressToken": "overview-test"}
             async with httpx.AsyncClient(verify=ssl.create_default_context(cafile=str(cert)), timeout=10) as client:
@@ -175,6 +182,10 @@ async def https_case(tmp_path, *, disconnect=False):
                     result = messages[-1]["result"]
                     assert not result["isError"]
                     structured = result["structuredContent"]
+                    mode = structured["security_modes"]
+                    assert (mode["disclosure"], mode["disclosure_source"]) == ("standard", "device")
+                    assert structured["strict_layer"] is None
+                    assert "_selection_targets" not in result
                     assert structured["status"] == "partial"
                     assert [row["reachability"] for row in structured["devices"]] == ["reachable", "unreachable"], structured
                     assert structured["devices"][0]["status"] == "complete"

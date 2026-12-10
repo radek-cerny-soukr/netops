@@ -13,7 +13,7 @@ ADC_STATUS = "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)\n"
 FORTIOS_STATUS = "Version: FortiGate-VM64-KVM v7.6.7,build3704,release\n"
 FORTIOS_IDENTITY = ("FortiGate-VM64-KVM", "7.6.7", "3704")
 # A real no-VDOM FortiOS status also names its VDOM mode (fixtures/real/fortios/fg60f_7.6.8_ipv6_20261114/
-# 01-version.txt lines 29-32); without it a per-VDOM query is refused as vdom_unverified (168e2a5), so the wire
+# 01-version.txt lines 29-32); without it a per-VDOM query is refused as vdom_unverified, so the wire
 # tests that expect the requested query to be sent use the identity plus these lines.
 FORTIOS_NO_VDOM_STATUS = (FORTIOS_STATUS + "Current virtual domain: root\nMax number of virtual domains: 10\n"
                           "Virtual domains status: 1 in NAT mode, 0 in TP mode\nVirtual domain configuration: disable\n")

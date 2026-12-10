@@ -525,6 +525,18 @@ def test_doctor_reads_identity_rights_and_enrollment(tmp_path):
     assert device.applied_blocks == []
 
 
+def test_doctor_reports_shared_fortiadc_allowlist_for_another_model_and_build(tmp_path):
+    device = FakeADC()
+    device.status_text = measured("get_system_status.txt").replace(
+        "FortiADC-KVM v7.6.7,build0676", "FortiADC-200F v7.6.8,build0700")
+    report = readiness.doctor(make_runtime(tmp_path, device, certified=False), "adc")
+    assert report["firmware"] == "7.6.8 build0700"
+    assert report["firmware_support"][TABLE]["status"] == "untested"
+    assert (report["disclosure"], report["strict_coverage"]) == ("strict", "allowlist")
+    assert "strict_coverage_remediation" not in report
+    assert device.applied_blocks == []
+
+
 def test_mcp_preview_and_apply_accept_fortiadc(tmp_path, monkeypatch):
     pytest.importorskip("fastmcp")
     from test_mcp_server import call
@@ -545,4 +557,6 @@ def test_mcp_preview_and_apply_accept_fortiadc(tmp_path, monkeypatch):
     assert undo["result"] == "ready" and undo["undo_of"] == answer["change_id"]
     doctor = call("admin_doctor", {"device": "adc"})
     assert doctor["platform"] == "fortiadc"
+    assert (doctor["disclosure"], doctor["strict_coverage"]) == ("strict", "allowlist")
+    assert "strict_coverage_remediation" not in doctor
     assert "FortiADC" in mcp_server.INSTRUCTIONS

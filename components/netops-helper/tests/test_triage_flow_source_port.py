@@ -318,9 +318,11 @@ def test_server_tool_takes_an_optional_source_port_and_keeps_the_old_order():
     function = getattr(server.triage_flow, "fn", server.triage_flow)
     parameters = list(inspect.signature(function).parameters.values())
     assert [p.name for p in parameters][:6] == ["target", "src", "dst", "port", "proto", "auth_context"]
-    source_port, interface = parameters[6:]
+    source_port, interface, disclosure = parameters[6:]
     assert source_port.name == "source_port" and source_port.default is None
     assert source_port.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert interface.name == "interface" and interface.default is None
     assert interface.kind is inspect.Parameter.KEYWORD_ONLY
+    assert disclosure.name == "disclosure" and disclosure.default == "strict"
+    assert disclosure.kind is inspect.Parameter.KEYWORD_ONLY
     assert all(p.default is inspect.Parameter.empty for p in parameters[:5])

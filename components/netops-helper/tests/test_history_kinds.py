@@ -1,4 +1,4 @@
-"""Snapshot kinds (H2, I23): the plan follows the real switch_read dispatcher of each profile, one step per unit."""
+"""Snapshot kinds: the plan follows the real switch_read dispatcher of each profile, one step per unit."""
 
 import pytest
 

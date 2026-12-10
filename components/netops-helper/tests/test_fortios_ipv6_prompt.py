@@ -1,4 +1,4 @@
-"""Finding 86-N1: a FortiOS IPv6 lookup holding only the CLI prompt is not a recognized no-route.
+"""A FortiOS IPv6 lookup holding only the CLI prompt is not a recognized no-route.
 
 Direct normalization (tables.parse with the default state that Tables derives from the raw text, or an
 explicit "ok") must report an IPv6 lookup whose body is empty once the known prompt framing is removed as

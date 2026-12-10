@@ -14,7 +14,7 @@ def test_listed_version_is_tested_without_a_message():
 def test_any_other_version_is_untested_exact_string_comparison(version):
     result = tested.support("FortiOS", version, ["7.6.8 build3744", "8.0.2 build0251"], function="triage_health")
     assert result["status"] == "untested" and result["device_version"] == version
-    # §54 (int-a9-r4): no qualifying sentence for an untested version
+    # No qualifying sentence for an untested version
     assert result["message"] is None
     assert not tested.is_tested(result) and tested.valid(result)
 
@@ -52,7 +52,7 @@ def test_valid_rejects_damaged_structures(damage):
 
 
 def test_untested_support_without_a_message_and_a_stored_message_are_valid():
-    """§54 (int-a9-r4): a new untested structure has no message; a plan stored by 1.0.13 keeps its message."""
+    """A new untested structure has no message; a plan stored by 1.0.13 keeps its message."""
     result = tested.support("FortiOS", "7.6.9 build1", ["7.6.8 build3744"])
     assert result["message"] is None and tested.valid(result)
     assert tested.valid(dict(result, message="FortiOS 7.6.9 build1 is not among the versions ..."))

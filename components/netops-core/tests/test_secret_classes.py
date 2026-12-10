@@ -103,7 +103,7 @@ def _other_tokens():
 @pytest.mark.parametrize("class_id,platform,line,section,start,token", list(_other_tokens()),
                          ids=lambda item: item if isinstance(item, str) else str(item))
 def test_no_token_of_a_taxonomy_form_but_the_value_is_a_secret(class_id, platform, line, section, start, token):
-    # Review sanit-integ-r2, blocking 1: SPIs, algorithms, key sizes, types and keywords of a form stay visible; only
+    # SPIs, algorithms, key sizes, types and keywords of a form stay visible; only
     # the placeholder position is a secret (classify with the whole line, as the redaction analysis calls it).
     verdict = classify(line[:start], token, line=line, section=section)
     assert verdict.verdict != "secret", (class_id, platform, line, token, verdict)
@@ -124,7 +124,7 @@ def test_no_token_of_a_taxonomy_form_but_the_value_is_a_secret(class_id, platfor
     (" set session-key inbound esp 256 cipher K1 authenticator K2", "authenticator", None),
     (" set session-key inbound esp 256 cipher K1 authenticator K2", "256", None),
     (" set session-key outbound ah 257 K", "257", None),
-    # IS-IS of EOS and the IKEv2 pre-share key (review sanit-integ-r2, non-blocking): the type before the key
+    # IS-IS of EOS and the IKEv2 pre-share key: the type before the key
     ("   isis authentication key 7 K level-2", "7", "encrypted-flag"),
     ("   isis authentication key 0 K level-2", "level-2", None),
     ("   isis authentication key-id 2 algorithm sha-256 key 0 K level-1", "sha-256", None),
@@ -275,7 +275,7 @@ def test_a_prefix_without_the_indentation_of_the_line_is_found_inside_it():
 def test_every_positional_type_rule_name_exists():
     names = {rule for _, rule, _ in secret_classes._CLASS_RULES}
     assert secret_classes._POSITIONAL_TYPE_RULE_NAMES <= names
-    # Against a literal list (review sanit-r3, non-blocking): a rule added to or dropped from the positional rules
+    # Against a literal list: a rule added to or dropped from the positional rules
     # changes this test; every rule of a listed name is positional.
     assert secret_classes._POSITIONAL_TYPE_RULE_NAMES == {
         "authentication-key", "aaa-key", "key-string", "neighbor-password", "ntp-key", "fhrp-text", "cisco-typed",
@@ -287,7 +287,7 @@ def test_every_positional_type_rule_name_exists():
 
 @pytest.mark.parametrize("before", ["router isis CORE\n", "router isis CORE\n   is-type level-2\n"])
 def test_isis_authentication_key_under_router_isis_with_a_multi_line_prefix(before):
-    # Review sanit-integ-r2, non-blocking: the prefix of a whole text is normalised to one line.
+    # The prefix of a whole text is normalised to one line.
     line = "   authentication key 0 K"
     key = classify(before + "   authentication key 0 ", "K", line=line, section="router isis CORE")
     assert (key.verdict, key.name, key.rule) == ("secret", "protocol-key", "isis-authentication-key")
@@ -315,7 +315,7 @@ def test_flags_armor_and_keywords_around_a_value_are_not_secrets(line, token, na
 
 
 @pytest.mark.parametrize("line,token,expected", [
-    # Review sanit-r3, 1: only a word of the closed list of schemes is skipped; a continued line keeps the token secret.
+    # Only a word of the closed list of schemes is skipped; a continued line keeps the token secret.
     ("Authorization: PVEAPIToken=root@pam!netops=5f1e2d3c-0a1b-4c5d-8e9f-0123456789ab Accept: application/json",
      "PVEAPIToken=root@pam!netops=5f1e2d3c-0a1b-4c5d-8e9f-0123456789ab", ("secret", "http-credential")),
     ("Authorization: dXNlcjpwYXNzd29yZA Host: 192.0.2.10", "dXNlcjpwYXNzd29yZA", ("secret", "http-credential")),
@@ -334,7 +334,7 @@ def test_only_a_listed_authorization_scheme_is_skipped_on_a_continued_line(line,
 
 
 @pytest.mark.parametrize("prefix,value,expected", [
-    # Review sanit-r3, non-blocking: without ``line=`` the key size after aes-cbc and a lone type 0|7 after the
+    # Without ``line=`` the key size after aes-cbc and a lone type 0|7 after the
     # algorithm are not keys; the key after them stays a secret.
     (" ipv6 ospf encryption ipsec spi 1001 esp aes-cbc ", "128", None),
     (" ipv6 ospf encryption ipsec spi 1001 esp aes-cbc 256 ", "7", ("not-secret", "encrypted-flag")),
@@ -356,7 +356,7 @@ def test_manual_sa_key_sizes_and_types_without_the_line(prefix, value, expected)
 @pytest.mark.parametrize("line,cak_type", [("   key 1234ABCD 7 K", "7"), ("   key 1234abcd 0 K", "0"),
                                            ("   key 0A1B 8a K", "8a")])
 def test_eos_macsec_key_types_match_the_dialect(line, cak_type):
-    # Review sanit-r3, non-blocking: the classifier knows the types 0|7|8a that the EOS dialect masks.
+    # The classifier knows the types 0|7|8a that the EOS dialect masks.
     section = "mac security"
     key = classify(line[:line.rindex(" K") + 1], "K", line=line, section=section)
     assert (key.verdict, key.name, key.rule) == ("secret", "protocol-key", "macsec-key"), key
@@ -366,7 +366,7 @@ def test_eos_macsec_key_types_match_the_dialect(line, cak_type):
     assert classify(line[:line.index(ckn)], ckn, line=line, section=section).verdict != "secret"
 
 
-# W13 doplnění: one URL userinfo rule (RFC 3986 authority) for Helper, Admin and Auditor collection errors (§83)
+# One URL userinfo rule (RFC 3986 authority) for Helper, Admin and Auditor collection errors
 @pytest.mark.parametrize(("text", "userinfo"), [
     ("https://hooks.example.test?to=ops@example.org", None),
     ("https://hooks.example.test:8443?to=ops@example.org", None),
@@ -385,7 +385,7 @@ def test_url_userinfo_ends_at_the_rfc_3986_authority(text, userinfo):
         assert text[match.end():] == text.split(userinfo + "@", 1)[1]
 
 
-# w13-dopl-r2 (1): Helper, Admin and Auditor mask the whole userinfo through one function
+# Helper, Admin and Auditor mask the whole userinfo through one function
 @pytest.mark.parametrize(("text", "masked"), [
     ("https://sk_live_KEY:@api.example.test/v1", "https://<m>@api.example.test/v1"),
     ("https://ghp_TOKEN:x-oauth-basic@github.com/org/repo", "https://<m>@github.com/org/repo"),

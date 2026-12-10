@@ -372,7 +372,8 @@ def test_list_findings_returns_what_query_returns(configured):
             store, TENANT, DEVICE, suppressions=(), now=datetime.now(timezone.utc),
             suppressions_configured=False,
         )
-    assert mcp_server.list_findings(DEVICE) == expected
+    with mcp_server.disclosure_scope({"disclosure": "standard"}):
+        assert mcp_server.list_findings(DEVICE) == expected
     assert set(expected) == set(query.LISTING_KEYS) | {"suppressions_configured"}
     assert expected["suppressions_configured"] is False
 
@@ -480,7 +481,8 @@ def test_finding_detail_passes_the_fingerprint_and_returns_what_query_returns(co
             store, TENANT, DEVICE, entry["fingerprint"], suppressions=(),
             now=datetime.now(timezone.utc),
         )
-    detail = mcp_server.finding_detail(DEVICE, entry["fingerprint"])
+    with mcp_server.disclosure_scope({"disclosure": "standard"}):
+        detail = mcp_server.finding_detail(DEVICE, entry["fingerprint"])
     assert detail == expected
     assert set(detail) == set(query.DETAIL_KEYS)
     assert detail["tenant"] == TENANT
@@ -502,7 +504,8 @@ def test_finding_detail_reports_the_suppression(suppressed):
 def test_compare_passes_both_runs_and_returns_what_query_returns(configured):
     with Store(configured.path) as store:
         expected = query.compare(store, TENANT, DEVICE, configured.first_run, configured.second_run)
-    result = mcp_server.compare(DEVICE, configured.first_run, configured.second_run)
+    with mcp_server.disclosure_scope({"disclosure": "standard"}):
+        result = mcp_server.compare(DEVICE, configured.first_run, configured.second_run)
     assert result == expected
     assert set(result) == set(query.COMPARE_KEYS)
     assert result["counts"] == {"added": 1, "removed": 1, "kept": 1}
@@ -736,7 +739,7 @@ def test_schema_report_binds_configured_tenant_and_explicit_page(configured, mon
     seen = []
     def read(*args):
         seen.append(args)
-        return {"untrusted_configuration_data": True}
+        return {"view": args[3], "untrusted_configuration_data": True}
     monkeypatch.setattr(schema_reports, "read", read)
     assert mcp_server.schema_report(DEVICE, "reference", 20, 10)["untrusted_configuration_data"]
     assert seen == [("/operator/manifest.json", TENANT, DEVICE, "reference", 20, 10)]

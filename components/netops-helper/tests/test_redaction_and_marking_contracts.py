@@ -222,7 +222,9 @@ def test_tls_probe_requires_tls12_and_preserves_a_stronger_minimum(monkeypatch, 
 SERVER_WITH_A_FAKE_DEVICE = r"""
 import json, sys
 import netops_helper.server as server
+from netops_helper import disclosure
 line = json.loads(sys.argv[1])
+disclosure.DEFAULT = disclosure.Input({"schema": "netops-security-modes-1", "disclosure": "standard"})
 server._paged_auth = lambda target, context, redaction_context: None
 server.engine_ssh_read = lambda auth, platform, query, parameters, offset, max_bytes, content_sha256=None: {
     "ok": True, "target": "sw-example", "platform": "linux", "query": "hostname",

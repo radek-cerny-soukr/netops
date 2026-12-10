@@ -1,4 +1,4 @@
-"""ADC-OBJECTS (ADC-C12, ADC-FIREWALL-ROUTING) with anonymized FortiADC-KVM 7.6.7 build0676 captures (fortiadc-kvm, 2026-11-17, verification).
+"""FortiADC interface and firewall routing objects with anonymized FortiADC-KVM 7.6.7 build0676 captures (fortiadc-kvm, 2026-11-17, verification).
 
 The captures are REAL terminal reads (see the fixture PROVENANCE.md): the echoed command, the device answer and the
 next prompt. Only the SSH boundary is faked; read policy, framing, refusal handling and the capture parser run as built.
@@ -42,7 +42,7 @@ def packet_lines(name):
     return [line.rstrip() for line in body(name).splitlines() if " -- " in line]
 
 
-# --- ADC-C12: every interface in one read ------------------------------------------------------------------------
+# --- every interface in one read ------------------------------------------------------------------------
 # The exec captures are the measured body, replayed on the held terminal.
 
 def _terminal_body(text):

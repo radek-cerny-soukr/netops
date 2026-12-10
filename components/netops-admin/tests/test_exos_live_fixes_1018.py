@@ -41,7 +41,7 @@ from netops_admin.profiles import firmware_support, load_profiles
 FIXTURES = Path(__file__).parent / "fixtures" / "exos_live_1018"
 
 
-# --- V10: X440-G2 writes configure ospfv3 vlan <vlan> priority 0 with IPv6 forwarding --------------------------------
+# --- X440-G2 writes configure ospfv3 vlan <vlan> priority 0 with IPv6 forwarding --------------------------------
 
 def measured_edge_lines() -> dict:
     """module -> line template of the OSPF Edge priority lines that the X440-G2 wrote by itself for the dual-stack
@@ -165,7 +165,7 @@ def test_ipv4_forwarding_change_that_moves_the_ospfv3_line_is_not_confirmed(tmp_
     assert device.snapshot() == baseline
 
 
-# --- V10: dual-stack VLAN without the OSPF Edge license, and with the untagged port of the live request ---------------
+# --- dual-stack VLAN without the OSPF Edge license, and with the untagged port of the live request ---------------
 
 # the live request X440-E vlan-l3-create (preview commands of the live test, VLAN name anonymised)
 LIVE_DUAL_STACK_COMMANDS = [
@@ -257,7 +257,7 @@ def test_the_live_dual_stack_request_with_its_untagged_port_is_created_and_retur
     assert device.native["8"] == "Default" and device.snapshot() == baseline
 
 
-# --- V12: create virtual-router by the measured help of the model -----------------------------------------------------
+# --- create virtual-router by the measured help of the model -----------------------------------------------------
 
 def measured_vr_help(model) -> dict:
     """The fixture of the read-only help session: System Type and the options listed by create virtual-router NAME ?
@@ -459,7 +459,7 @@ def test_the_measured_vr_line_of_5320_and_the_local_only_line_are_user_vrs_and_o
         assert set(exos_vlan_vr._user_vrs(snapshot)) == expected, vlan
 
 
-# --- V15: show netlogin port N of 5320 after disable netlogin ports N mac --------------------------------------------
+# --- show netlogin port N of 5320 after disable netlogin ports N mac --------------------------------------------
 
 def measured_5320_netlogin_port() -> dict:
     """show netlogin port 48 of the 5320 with network login on the port ('enabled') and right after disable netlogin
@@ -535,7 +535,7 @@ def test_netlogin_port_on_5320_is_created_and_returned(tmp_path, op):
     assert again["result"] == "ready", again
 
 
-# --- V18: the longest shared secret of a RADIUS or TACACS+ server ------------------------------------------------------
+# --- the longest shared secret of a RADIUS or TACACS+ server ------------------------------------------------------
 
 def measured_secret_lengths() -> list:
     """[(model, length, accepted, answer)] of fixture 4220-5320-33.7.1.6__shared-secret-length.txt."""
@@ -690,7 +690,7 @@ def test_the_undo_of_a_server_stays_refused_after_a_change_of_the_server_or_its_
         assert undo_preview["reason_codes"] == ["secret_object_delete_refused"], undo_preview
 
 
-# --- V13: an apply with the plan_sha256 of a save preview before redacted-v2 --------------------------------------------
+# --- an apply with the plan_sha256 of a save preview before redacted-v2 --------------------------------------------
 
 # the preview lines of 1.0.17 (whole line replaced by "[redacted: KIND]", no snapshot_input) for AAA_SAVE_DIFF
 EARLIER_AAA_SAVE_LINES = [
@@ -976,7 +976,7 @@ def test_the_vlan_answer_gives_the_primary_and_every_secondary_address():
     assert exec_exos.vlan_addresses(text, "VR-Default", "192.0.2.29") is None
 
 
-# --- V11: X435 has no MLAG and no vsm configuration module ------------------------------------------------------------
+# --- X435 has no MLAG and no vsm configuration module ------------------------------------------------------------
 
 GOLDEN_X435 = Path(__file__).parent / "golden" / "exos" / "33.7.1.6-patch1-11" / "X435-8P-4S"
 
@@ -1090,7 +1090,7 @@ def test_mlag_tables_on_a_platform_without_mlag_stay_refused(monkeypatch, tmp_pa
     assert not switch.applied_blocks
 
 
-# --- V16: port-link autonegotiation on an empty SFP slot of X435 cannot be returned ----------------------------------
+# --- port-link autonegotiation on an empty SFP slot of X435 cannot be returned ----------------------------------
 
 def x435_empty_slot_detail(port="10") -> str:
     """The real show ports 12 information detail of X435-8P-4S 33.7.1.6-patch1-11 (empty SFP slot, Type NONE, live
@@ -1629,7 +1629,7 @@ def measured_address_only() -> list:
 class AddressEdgeExos(DualStackEdgeExos):
     """X440-G2 33.7.1.6-patch1-11 with the OSPF Edge license as measured (measured_address_only): module ospf holds the
     priority line of every VLAN with an IPv4 address, with or without IPv4 forwarding; module ospfv3 that of each VLAN
-    with IPv6 forwarding (V10)."""
+    with IPv6 forwarding."""
 
     def __init__(self):
         super().__init__(rule6=lambda fwd: fwd)

@@ -47,7 +47,7 @@ WITHHELD = FLOOR.WITHHELD
 
 
 def _previous(text, secrets=()):
-    """``redact_response`` before verification (f902b32): three complete chains when the floor is partial.
+    """``redact_response`` before verification: three complete chains when the floor is partial.
 
     With the floor rules of verification: a proxy step that differs from the released
     proxy starts the floor as a Helper step does, and the 1.0.8 chain runs the released
@@ -214,7 +214,7 @@ def test_floor_reduction_keeps_every_string_character():
     floor = [(0, len(text) - 4)]
     assert S._json_value_floor(text, [(4, 6), (22, 23)], released) == []
     # A different shape, a changed number or literal, a released text that is no JSON or no released result: the
-    # floor keeps the contents of the original string tokens (W1: values masked, the document not withheld).
+    # floor keeps the contents of the original string tokens and masks just the values.
     for other in (json.dumps({"a": "x", "b": ["y"]}), json.dumps({"a": "x", "b": ["y", 6]}),
                   json.dumps({"a": "x", "b": ["y", "5"]}), json.dumps({"a": "x", "b": ["y", 5.0]}),
                   json.dumps({"a": "x", "b": "y"}), '{"a": "x", "b": ["y", 5]', '"[REDACTED]"', None):

@@ -205,7 +205,7 @@ def test_pair_profile_evidence_change_requires_reenrollment(admin, tmp_path, mon
     shutil.copytree(package / "profiles", profiles)
     profile_file = profiles / f"fabric-engine-{profile}.json"
     previous = json.loads(profile_file.read_text())
-    # §54: the text names the prerequisites of the paired return, no qualification status
+    # The text names the prerequisites of the paired return, no qualification status
     assert previous["rollback_evidence"].startswith("Requires ")
     assert ("both peers" in previous["rollback_evidence"]
             and ("isolated MLT on both peers and an established vIST" if profile == "smlt" else "isolated IST VLAN") in previous["rollback_evidence"])

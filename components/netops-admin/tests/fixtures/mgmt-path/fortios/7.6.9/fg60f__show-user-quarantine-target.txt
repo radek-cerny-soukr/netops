@@ -1,0 +1,13 @@
+config user quarantine
+    set firewall-groups "QuarantinedDevices"
+    config targets
+        edit "00:00:5e:00:53:01"
+            set description "port-desc-01"
+            config macs
+                edit 00:00:5e:00:53:01
+                    set description "port-desc-02"
+                next
+            end
+        next
+    end
+end

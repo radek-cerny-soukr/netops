@@ -358,7 +358,9 @@ def _retention(receipts: list[dict[str, Any]]) -> dict[str, Any]:
 
 def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadline: float) -> dict[str, Any]:
     """TOOLS['history_capture']."""
-    from .. import progress
+    from netops_core import disclosure_strict
+
+    from .. import progress, strict_tools
     from ..auth import TargetAuth
     from ..overview import model
     rows = plan["rows"]
@@ -418,6 +420,10 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
     if selection["remaining"] or selection.get("unverified") or pending or any(
             device["status"] != "complete" for device in devices):
         status = "partial"
-    return {"status": status, "started_at": plan["started_at"], "finished_at": model.utc_now(),
-            "device_output_trust": "untrusted", "selection": selection, "devices": devices, "pending": pending,
-            "retention": _retention(receipts)}
+    response = {"status": status, "started_at": plan["started_at"], "finished_at": model.utc_now(),
+                "device_output_trust": "untrusted", "selection": selection, "devices": devices, "pending": pending,
+                "retention": _retention(receipts)}
+    # The receipt never includes captured rows. Both modes store the standard rows.
+    if strict_tools.strict({**arguments, "overview_plan": plan}):
+        response["strict_layer"] = disclosure_strict.strict_layer()
+    return response

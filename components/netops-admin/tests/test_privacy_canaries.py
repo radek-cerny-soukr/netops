@@ -399,7 +399,7 @@ def test_fortios_webhook_masks_entire_url_userinfo(userinfo):
 
 
 @pytest.mark.parametrize(("uri", "public"), [
-    # RFC 3986: the authority ends at "?" or "#", so "@" in the query is not userinfo (§83)
+    # RFC 3986: the authority ends at "?" or "#", so "@" in the query is not userinfo
     ("https://hooks.example.test?to=ops@example.org", "https://hooks.example.test?to=ops@example.org"),
     ("https://hooks.example.test:8443?to=ops@example.org", "https://hooks.example.test:8443?to=ops@example.org"),
     ("https://hooks.example.test#to=ops@example.org", "https://hooks.example.test#to=ops@example.org"),
@@ -422,7 +422,7 @@ def test_fortios_url_userinfo_follows_the_rfc_authority(uri, public):
             assert hidden == set()
         else:
             assert any("userinfo-canary" in value for value in hidden)
-    # w13-dopl-r2 (N2): a structured URL field follows the same RFC 3986 rule: a URL without userinfo stays whole
+    # A structured URL field follows the same RFC 3986 rule: a URL without userinfo stays whole
     # (host and query with "@"), a real userinfo hides the whole secret value
     text = f'config system external-resource\n    edit feed\n        set resource "{uri}"\n    next\nend\n'
     result = fortios_redact.public_text(text)
@@ -457,7 +457,7 @@ def test_fortios_scrub_removes_userinfo_and_header_values_from_audit_messages():
 
 
 def test_fortios_scrub_splits_only_url_userinfo_and_header_values_at_the_colon():
-    """w13-dopl-r2 (N7): a known credential such as admin:fortigate is hidden whole and by its words, never by its part
+    """A known credential such as admin:fortigate is hidden whole and by its words, never by its part
     after ":", so an audit gate message keeps the word fortigate; the password of URL userinfo and of a credential
     header is still hidden alone."""
     from netops_admin import fortios_redact
@@ -481,13 +481,13 @@ def test_fortios_scrub_splits_only_url_userinfo_and_header_values_at_the_colon()
     ("Warning: Authorization: Bearer prefixed-auth-canary", "Warning: Authorization: Bearer <redacted-secret>"),
     ("Warning: Cookie: session=prefixed-cookie-canary", "Warning: Cookie: <redacted-secret>"),
     ("hook 7 failed (Authorization: prefixed-bare-canary)", "hook 7 failed (Authorization: <redacted-secret>)"),
-    # w13-dopl-r2 (3): a name after a character that is no token character
+    # A name after a character that is no token character
     ("hdr=Authorization: Bearer prefixed-eq-canary", "hdr=Authorization: Bearer <redacted-secret>"),
     ("<b>Authorization: Bearer prefixed-tag-canary", "<b>Authorization: Bearer <redacted-secret>"),
     ("probe|Cookie: session=prefixed-pipe-canary", "probe|Cookie: <redacted-secret>"),
 ])
 def test_fortios_diagnostic_masks_a_credential_header_after_a_prefix(line, public):
-    """W13 doplnění: a diagnostic line whose credential header follows a prefix (the header line rule reads the first
+    """A diagnostic line whose credential header follows a prefix (the header line rule reads the first
     name of the line, here Warning): the header value is masked, the prefix and the header name stay."""
     from netops_admin import fortios_redact
 
@@ -506,7 +506,7 @@ def test_fortios_diagnostic_masks_a_credential_header_after_a_prefix(line, publi
      "Proxy-Authorization: Basic\n <redacted-secret>\nX-Site: branch-7"),
 ])
 def test_fortios_credential_header_value_on_the_next_line_is_masked(value, public):
-    """w13-dopl-r2 (2): a credential header whose value is empty or a scheme alone continues on the next line of a
+    """A credential header whose value is empty or a scheme alone continues on the next line of a
     multi-line description; that line is masked in the public text and in scrubbed messages."""
     from netops_admin import fortios_redact
 
@@ -520,7 +520,7 @@ def test_fortios_credential_header_value_on_the_next_line_is_masked(value, publi
 
 
 def test_fortios_diagnostic_header_value_folded_on_the_next_line_is_masked():
-    """w13-dopl-r2 (2): a diagnostic header line without a value and its indented continuation lines (obs-fold);
+    """A diagnostic header line without a value and its indented continuation lines (obs-fold);
     the next line without indentation is a diagnostic of its own and stays."""
     from netops_admin import fortios_redact
 
@@ -545,7 +545,7 @@ def test_fortios_diagnostic_header_value_folded_on_the_next_line_is_masked():
      "'Authorization: Bearer <redacted-secret>' 'X-Site: branch-7'"),
 ])
 def test_fortios_header_value_ends_at_its_closing_quote(line, public):
-    """w13-dopl-r2 (3): in a raw line the value of a quoted credential header ends at its closing quote; the quote
+    """In a raw line the value of a quoted credential header ends at its closing quote; the quote
     and the next item of a header list stay."""
     from netops_admin import fortios_redact
 
@@ -556,7 +556,7 @@ def test_fortios_header_value_ends_at_its_closing_quote(line, public):
 
 
 def test_fortios_public_text_is_stable_when_redacted_again():
-    """w13-dopl-r2 (3): the public text passes the Helper value rules again unchanged (no second masking of
+    """The public text passes the Helper value rules again unchanged (no second masking of
     https://<redacted-secret>@host or of a masked header), so the text and the snapshot hash a plan binds stay."""
     import hashlib
 

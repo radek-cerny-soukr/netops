@@ -1,4 +1,4 @@
-"""Switch ip routing (X12, X13, X39): ExtremeXOS static routes, VLAN IP addresses with forwarding, and VRRP.
+"""Switch ip routing: ExtremeXOS static routes, VLAN IP addresses with forwarding, and VRRP.
 
 Fixtures in fixtures/exos_switch_ip_routing are real answers of EXOS-VM 33.6.1.14 (GNS3 exosvm, licence Core, verification, measurement M1 on the test VLAN switch-ip-multicast tag 3945), anonymised with
 tests/support/anonymize_fixture.py (see fixtures/exos_switch_ip_routing/PROVENANCE.md): exosvm__config-<state>.out are the
@@ -191,7 +191,7 @@ def test_session_clients_are_read_from_the_measured_list():
         exos.session_addresses(text.replace("192.0.2.36", "console"))
 
 
-# --- X13: VLAN IP address and forwarding --------------------------------------------------------------------------
+# --- VLAN IP address and forwarding --------------------------------------------------------------------------
 
 def test_ipv4_address_and_forwarding_on_an_existing_vlan():
     document = plan(config("vlan"), req("vlan", "update", "switch-ip-multicast", {"ipaddress": "198.51.100.1/24",
@@ -285,7 +285,7 @@ def test_ip_attributes_on_another_firmware_carry_no_untested_warning():
     assert plain["firmware_support"]["status"] == "tested"
 
 
-# --- X12: static routes -------------------------------------------------------------------------------------------
+# --- static routes -------------------------------------------------------------------------------------------
 
 ROUTE_LINE = "configure iproute add 203.0.113.0 255.255.255.0 198.51.100.254"
 ROUTE6_LINE = "configure iproute add 2001:db8:4545::/64 2001:db8:45::fe"
@@ -355,7 +355,7 @@ def test_a_route_with_two_gateways_is_outside_the_profile():
     refused(config("routes-two-gw"), req("iproute", "delete", "203.0.113.0/24"), "a second gateway")
 
 
-# --- X39: VRRP ------------------------------------------------------------------------------------------------------
+# --- VRRP ------------------------------------------------------------------------------------------------------
 
 def test_vrrp_create_update_delete_match_the_measured_states():
     created = plan(config("routes"), req("vrrp", "create", "switch-ip-multicast:45", {"virtual-ip": "198.51.100.254",
@@ -698,7 +698,7 @@ class G45Exos(FakeExos):
                 continue
             shown = destination
             if ipaddress.ip_network(destination).prefixlen == 0:
-                shown = "Default route" if six else "Default Route"      # measured (M2 / M1)
+                shown = "Default route" if six else "Default Route"      # measured
             for gateway in gateways:
                 if six:
                     rows.append(" s  %-44s 1    -G---S-um---- 0d:0h:0m:2s \n    %-45s switch-ip-multicast\n" % (shown, gateway))
@@ -1239,7 +1239,7 @@ DEFAULT6_LINE = "configure iproute add default 2001:db8:4545::fe"
 
 
 def test_the_ipv6_default_route_matches_the_measured_forms():
-    """finding 7: measured on EXOS-VM (M2): show configuration prints 'default <gw>', show iproute ipv6 a
+    """finding 7: measured on EXOS-VM: show configuration prints 'default <gw>', show iproute ipv6 a
     'Default route' row."""
     measured = exos.load(config("default6").decode(), FIRMWARE).entries("iproute")
     assert measured["::/0"].attributes == {"gateway": "2001:db8:4545::fe"} and measured["::/0"].unsupported == []

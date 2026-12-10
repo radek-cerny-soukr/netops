@@ -1,6 +1,6 @@
 """A-REG (Admin 1.0.14 registration, task Admin registration): the changeset slots of the Admin MCP server.
 
-Through the FastMCP client: without the changeset implementation (M0) the four tools and the changeset_id argument of
+Through the FastMCP client: without the changeset implementation the four tools and the changeset_id argument of
 admin_status are neither listed nor callable; with a stand-in of the documented M0 entry points the published tools
 keep the rules of the server (approved hash, mcp_undo, the operation lock, refusals with their codes).
 """
@@ -163,7 +163,7 @@ def test_the_published_tools_call_the_entry_points(published, monkeypatch):
 def test_the_published_tools_keep_the_server_rules(published, monkeypatch):
     runtime, run, server = published
     calls = len(run.calls)
-    # §33: the implementation consumes the ticket and rejects apply without an approved hash
+    # The implementation consumes the ticket and rejects apply without an approved hash
     missing = outcome(server, "admin_changeset_apply", DOCUMENT)
     assert missing["result"] == "rejected" and missing["reason_codes"] == ["changeset_plan_changed"]
     assert run.calls[-1] == ("apply", (DOCUMENT, None), {"ticket": True})

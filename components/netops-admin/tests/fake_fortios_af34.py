@@ -1,4 +1,4 @@
-"""A FortiOS simulator for the AF3/AF4 tables with a vault secret (vpn ipsec phase1-interface, wireless-controller vap,
+"""A FortiOS simulator for tables using vault-backed secrets (vpn ipsec phase1-interface, wireless-controller vap,
 user local, system snmp user) and the firewall user group.
 
 Built on fake_fortios_tables (FortiGate-60F 7.6.8 build3744: show omits defaults, edit is an upsert, a delete of an
@@ -49,7 +49,7 @@ def af34_tables():
                               "priv-proto": "aes"},
                     order=("status", "notify-hosts", "security-level", "auth-proto", "auth-pwd", "priv-proto",
                            "priv-pwd")),
-        # E15: the agent; the whole show prints an empty section while every attribute is at its default
+        # The agent; the whole show prints an empty section while every attribute is at its default
         # (fixtures/fortios_7_6_8_e15/PROVENANCE.md)
         SYSINFO: Table(kind="singleton", defaults={"status": "disable"},
                        quoted_names=("description", "contact-info", "location"),
@@ -136,7 +136,7 @@ class AF34Mixin:
 
 
 class FakeFortiOSAF34(AF34Mixin, FakeFortiOSTables):
-    """FortiGate-60F, FortiOS 7.6.8 build3744 (cli-script safeguard) with the AF3/AF4 tables."""
+    """FortiGate-60F, FortiOS 7.6.8 build3744 (cli-script safeguard) with the tables using vault-backed secrets."""
 
     def __init__(self):
         super().__init__(af34_tables())
@@ -156,7 +156,7 @@ class FakeFortiOSAF34(AF34Mixin, FakeFortiOSTables):
         return super().check_query(command) if shown is None else shown
 
     def query(self, command):
-        # AF34-r2 B3: the write account reads the target and its interface in the held session right before the write
+        # The write account reads the target and its interface in the held session right before the write
         shown = self._af34_check(command) or self.tables_show(command)
         if shown is None:
             return super().query(command)
@@ -166,7 +166,7 @@ class FakeFortiOSAF34(AF34Mixin, FakeFortiOSTables):
 
 
 class FakeFortiOSAF34Webhook(AF34Mixin, FakeFortiOSTablesWebhook):
-    """The FortiGate 80F HA pair, FortiOS 8.0.2 build0251 (webhook safeguard) with the AF3/AF4 tables."""
+    """The FortiGate 80F HA pair, FortiOS 8.0.2 build0251 (webhook safeguard) with the tables using vault-backed secrets."""
 
     def __init__(self):
         super().__init__(af34_tables())

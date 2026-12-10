@@ -118,7 +118,7 @@ def test_published_tools_have_strict_schemas_in_both_paths(setup, published):
         assert schema["additionalProperties"] is False, name
         assert not set(schema["properties"]) & proxy.PRIVATE_ARGUMENTS, name
         required, optional = proxy.TOOL_ARGUMENT_SCHEMAS[name]
-        assert set(schema["properties"]) == required | optional, name
+        assert set(schema["properties"]) - {"disclosure"} == required | optional, name
         assert set(schema.get("required", ())) == required, name
 
 

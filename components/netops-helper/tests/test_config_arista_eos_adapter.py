@@ -1,4 +1,4 @@
-"""Tasks 143/153: Arista EOS identity/profile adapter (single profile cEOSLab 4.36.1F).
+"""Arista EOS identity/profile adapter (single profile cEOSLab 4.36.1F).
 
 Identity: ``show version`` is the immutable REAL capture
 ``fixtures/real/arista_eos/ceos_4.36.1F/version.txt``; every other identity text is DERIVED by editing it
@@ -76,7 +76,7 @@ def test_crlf_and_prompt_lines():
     (IMAGE, IMAGE.replace('4.36.1F-', '4.36.1.1F-'), 'cEOSLab', '4.36.1.1F'),               # four-part release
 ], ids=['model-veos', 'model-hw', 'release', 'train', 'release-type', 'four-part'])
 def test_derived_foreign_wellformed_is_untested(old, new, model, release):
-    """STARTUP: another model or release is read; firmware_support says untested."""
+    """Another model or release is read; firmware_support says untested."""
     assert old in CEOS
     firmware, meta = ad.verify_identity(CEOS.replace(old, new))
     assert firmware[:2] == (model, release) and meta == ad.metadata() and ad.firmware_record(firmware)
@@ -141,7 +141,7 @@ def test_identity_ignores_image_file_internal_build_serial_and_hostname():
 
 
 def test_firmware_record_only_for_the_record_shape():
-    # STARTUP: any consistent record is a record (tested or not); the release must be the image's release.
+    # Any consistent record is accepted when the release matches the image's release.
     for firmware in (FIRMWARE, ('vEOS-lab', '4.36.1F', '4.36.1F'), ('cEOSLab', '4.35.1F', '4.35.1F')):
         assert ad.firmware_record(firmware), firmware
     for firmware in (ad.TESTED, ('cEOSLab', '4.36.1F', ''), ('cEOSLab', '4.36.1F', '4.35.1F'),

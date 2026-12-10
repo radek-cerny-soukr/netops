@@ -1,0 +1,33 @@
+# Module vlan configuration.
+configure vlan default delete ports all
+create vlan "host01"
+configure vlan host01   tag 304
+create vlan "host02"
+configure vlan host02  tag 4090
+create vlan "host03"
+configure vlan host03 tag 4091
+create vlan "D10"
+configure vlan D10 tag 10
+create vlan "D20"
+configure vlan D20 tag 20
+create vlan "host04"
+configure vlan host04    tag 3914
+enable sharing 5 grouping 5 lacp
+configure vlan host01   add ports 3 tagged
+configure vlan host01   add ports 5 untagged
+configure vlan host02  add ports 3 tagged
+configure vlan host03 add ports 4 untagged
+configure vlan D10 add ports 1 tagged
+configure vlan D10 add ports 2 untagged
+configure vlan D20 add ports 1,12 tagged
+configure vlan Default add ports 6-9,11 untagged
+configure vlan host04    add ports 10 untagged
+configure vlan host02  ipaddress 192.0.2.1  255.255.255.252
+configure vlan host03 ipaddress 198.51.100.1 255.255.255.252
+# Module fdb configuration.
+# Module vsm configuration.
+create mlag peer "host05"
+configure mlag peer "host05" ipaddress 192.0.2.2  vr VR-Default
+configure mlag peer "host05" alternate ipaddress 198.51.100.2 vr VR-Default
+configure mlag peer "host05" lacp-mac 00:00:5e:00:53:01
+enable mlag port 5 peer "host05" id 104

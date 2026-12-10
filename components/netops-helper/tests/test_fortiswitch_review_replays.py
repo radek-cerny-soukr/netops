@@ -1,4 +1,4 @@
-"""A20 B1: all-VLAN configuration through projection and engine."""
+"""All-VLAN configuration through projection and engine."""
 import json
 import pytest
 

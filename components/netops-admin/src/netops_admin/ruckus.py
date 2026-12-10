@@ -9,8 +9,8 @@ creates a WLAN only with WPA2 and a passphrase generated at the moment of the wr
 The rest digest covers every other WLAN as the device lists it, so a change outside the planned WLAN is seen.
 
 1.0.12 wireless dhcp adds to the table ``wlan`` the WPA2/WPA3 mode with the passphrase of a vault reference or an enterprise
-(802.1X) authentication server (R06), the L2/L3 ACL, the client isolation per AP (R22), the client limit and the
-per-client and per-WLAN rate limits (R24), and the table ``dhcp-relay`` for the DHCP relay server entries (R23).
+(802.1X) authentication server, the L2/L3 ACL, the client isolation per AP, the client limit and the
+per-client and per-WLAN rate limits, and the table ``dhcp-relay`` for the DHCP relay server entries.
 A passphrase is never part of a plan: the plan holds the name of the vault entry and the privileged transport
 resolves it when it types the line (exec_ruckus.resolve).
 """
@@ -81,7 +81,7 @@ NO_ACL = "No ACLS"
 G112_ATTRIBUTES = frozenset((*LIMIT_FIELDS, *ACL_FIELDS, *SECURITY_GROUP))
 RATE = re.compile(r"^([0-9]+)\.00Mbps$")
 WHOLE = re.compile(r"^[0-9]{1,4}$")
-# wireless dhcp R23: DHCP relay server entries (`show dhcp all`, `dhcp <name>`, `first`, `second`)
+# DHCP relay server entries (`show dhcp all`, `dhcp <name>`, `first`, `second`)
 RELAY_TABLE = "dhcp-relay"
 DHCP_HEADER = "\n#netops-ruckus-dhcp\n"
 DHCP_HEAD = "DHCP servers for DHCP relay agent:"
@@ -719,7 +719,7 @@ def _has_default_settings(entry: Entry, values: dict, mode: str) -> bool:
 
 
 def _security_prechecks(snapshot, key: str, before, after, changes: dict) -> list:
-    """wireless dhcp R06: the WPA2/WPA3 mode, the passphrase reference and the enterprise server of one WLAN."""
+    """the WPA2/WPA3 mode, the passphrase reference and the enterprise server of one WLAN."""
     named = [name for name in SECURITY_GROUP if name in changes]
     if not named:
         return []
@@ -783,7 +783,7 @@ def inverse_names(before: dict, changes: dict) -> set:
     if before.get("authentication") == "dot1x" and any(name in changes for name in SECURITY_GROUP):
         return {"authentication", "encryption", "auth-server"}
     if before.get("status") == "enabled" and changes.get("status") == "disabled" and before.get("contact"):
-        # E23 R26: the inverse of disabling the SNMPv2 agent enables it again by typing its earlier contact, which
+        # the inverse of disabling the SNMPv2 agent enables it again by typing its earlier contact, which
         # leaves both communities as they were
         return {"contact"}
     return set()
@@ -811,7 +811,7 @@ def undo_changes(plan: dict, before: dict, after: dict, changes: dict) -> dict:
     security, the whole security group (the passphrase cannot be restored: it is generated, see NEW_PASSPHRASE)."""
     if (plan["table"] == management.SNMP_TABLE and changes.get("status") == "enabled"
             and before.get("status") == "enabled" and before.get("contact")):
-        # E23 R26: the undo of disabling enables the agent again by writing its earlier contact
+        # the undo of disabling enables the agent again by writing its earlier contact
         changes["contact"] = before["contact"]
     if plan["table"] != TABLE or plan["op"] != "update":
         return changes

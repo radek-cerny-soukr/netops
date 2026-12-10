@@ -1,8 +1,7 @@
 """Contracts of the read-only FortiADC server load-balancing triage.
 
 The runtime texts below are the measured FortiADC 7.6.7 build 0676 outputs of
-slb_load (dc249947), slb_vs_stat VS_APP_HTTP (122247a3) and tls_handshake_stats
-(61754705); every other device text is synthetic and named as such.
+slb_load, slb_vs_stat VS_APP_HTTP and tls_handshake_stats. The remaining device text is synthetic.
 """
 
 from __future__ import annotations
@@ -942,7 +941,7 @@ def test_schedule_without_entries_and_content_routing_are_explicitly_missing(sch
     assert result["missing"] == [{"step": "schedule_pool", "reason": "empty",
                                   "detail": "schedule-list enable without schedule-pool-list"}]
     assert result["chain"]["schedule"] == [] and result["verdict"] == "incomplete"
-    # DERIVED: content-routing enabled in the real view without a content-routing-list (ADC-STATISTICS r2 ADC-C04: content
+    # DERIVED: content-routing enabled in the real view without a content-routing-list (content
     # routing is followed through its entries, tests/test_adc_content_routing_adc.py; an empty list is reported as missing).
     schedule_wire.views["load-balance virtual-server " + SVS] = vs.replace(
         "set content-routing disable", "set content-routing enable")

@@ -23,6 +23,7 @@ import pytest
 from netops_core.secret_classes import BY_ID
 from netops_auditor import cli, collect, engine, l1_linux, platforms
 from netops_auditor.management import PolicyError, validate_intent
+from netops_auditor.store import Store
 from netops import auditor_inputs
 from support import linux_fixtures as fx
 from test_channel_events_on_failure import (
@@ -277,6 +278,8 @@ def test_collect_records_findings_identity_and_coverage(tmp_path, monkeypatch, c
     # Linux has no verified firmware list, so a collection carries no firmware warning.
     assert "warnings" not in report and "firmware_support" not in report["collection"]
     assert _stored_runs(tmp_path / "audit.sqlite") == 1
+    with Store(tmp_path / "audit.sqlite") as store:
+        assert store.last_run(TENANT, DEVICE)["disclosure_at_capture"] == "strict"
 
 
 def test_refused_optional_read_leaves_only_its_rules_not_evaluated(tmp_path, monkeypatch, capsys):

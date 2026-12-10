@@ -1,4 +1,4 @@
-"""JUNOS-CONFIG (J43): encrypted Junos backup with rescue save, unseal, and restore with load override + commit confirmed.
+"""JUNOS-CONFIG: encrypted Junos backup with rescue save, unseal, and restore with load override + commit confirmed.
 
 The Admin CLI and ``backup_junos`` run unchanged; only the physical transport is replaced: ``ssh.run_command``
 (SSH exec) and ``session.Session`` (the interactive CLI) by ``FakeJunos``, which answers with the REAL

@@ -329,7 +329,7 @@ def test_nested_document_floor_keeps_only_nested_string_contents():
 
 
 def test_nested_key_document_masks_only_its_values():
-    # W1: the nested document is no longer withheld; the key that held a secret and auth_pwd lose their values.
+    # The nested document is no longer withheld; the key that held a secret and auth_pwd lose their values.
     inner = json.dumps({'username a secret "set password x"': 1, "auth_pwd": 0}, separators=(",", ":"))
     result = json.loads(json.loads(redact_response(json.dumps({"output": inner}), ()))["output"])
     values = list(result.values())

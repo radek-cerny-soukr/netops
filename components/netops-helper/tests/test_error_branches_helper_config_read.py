@@ -165,7 +165,7 @@ def test_full_identity_read_that_the_transport_loses_names_the_stage(wire) -> No
 
 
 def test_full_read_of_untested_firmware_returns_data_without_a_warning(wire) -> None:
-    # STARTUP (2026-11-17): an untested build is read with the nearest field policy and a warning, not refused.
+    # The read uses the nearest field policy for an untested build without a firmware_untested warning.
     status = STATUS.replace("v7.6.8,build3744", "v7.4.1,build2463")
     _device(wire, {"get system status": [0, status], "show": [0, CONFIG]})
     result = _full(_fortios())

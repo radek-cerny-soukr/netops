@@ -1,4 +1,4 @@
-"""Eos port maintenance: bounce, PoE and link parameters of an Arista EOS port (E06, E07, E08, E23).
+"""Eos port maintenance: bounce, PoE and link parameters of an Arista EOS port.
 
 Every case runs the real path (execute.preview/apply/undo or eos_cycle.preview/apply, engine plan, exec_eos prechecks,
 postcheck and check-account readback) against FakeEos, whose answers come from outputs measured on cEOS
@@ -67,7 +67,7 @@ def round_trip(tmp_path, device, changes, command, inverse, request_id):
     return preview
 
 
-# ---- E23: MTU and speed (measured on cEOS 4.36.1F) ----
+# ---- MTU and speed (measured on cEOS 4.36.1F) ----
 
 def test_snapshot_reads_the_measured_mtu_and_speed_lines():
     device = FakeEos()
@@ -145,7 +145,7 @@ def test_check_account_view_drops_speed_mtu_and_poe():
         "description": "x"}
 
 
-# ---- E06: PoE of a port ----
+# ---- PoE of a port ----
 
 def test_poe_change_on_a_switch_without_poe_is_refused_before_any_write(tmp_path):
     # measured on cEOS: show poe interface N answers "% Unavailable command (not supported on this hardware platform)"
@@ -204,7 +204,7 @@ def test_poe_answer_of_the_manual_and_unreadable_answers():
     assert not eos.poe_unavailable(1, eos_port_maintenance("show-poe-interface-Ethernet12__ro-invalid-exec-rc1.txt"))
 
 
-# ---- E08: port bounce ----
+# ---- port bounce ----
 
 def bounce(device_name="lab-ceos", **fields):
     return eos_cycle.request(eos_cycle.BOUNCE, device_name, fields.pop("key", PORT), "test bounce",
@@ -297,7 +297,7 @@ def test_bounce_table_is_changed_only_by_its_operation(tmp_path):
                                                         request_id="eos-port-maintenance-direct")) == ["action_only_table"]
 
 
-# ---- E07: PoE cycle ----
+# ---- PoE cycle ----
 
 def poe_cycle(**fields):
     return eos_cycle.request(eos_cycle.POE, "lab-ceos", PORT, "AP does not answer", "restart the AP on port 12",

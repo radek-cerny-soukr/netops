@@ -106,7 +106,7 @@ def test_update_adding_a_value_has_an_unset_inverse(fortios_snapshot):
 
 def test_update_of_referenced_object_allows_comment_and_subnet_under_the_policy_rules(fortios_snapshot):
     assert plan(fortios_snapshot, op="update", key="srv-web", changes={"comment": "front"})["commands"]
-    # FOS-P08: an address that only policies and address groups use changes its subnet under the policy rules
+    # An address that only policies and address groups use changes its subnet under the policy rules
     rejected(fortios_snapshot, "endpoint_impact naming the address is required",
              op="update", key="srv-web", changes={"subnet": "192.0.2.40/32"})
     assert plan(fortios_snapshot, op="update", key="srv-web", changes={"subnet": "192.0.2.40/32"},

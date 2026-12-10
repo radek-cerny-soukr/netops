@@ -1,4 +1,4 @@
-"""AF5 through the Admin executor and the FortiOS SSH fixture."""
+"""FortiOS NTP through the Admin executor and the FortiOS SSH fixture."""
 from __future__ import annotations
 
 import datetime
@@ -608,7 +608,7 @@ def test_the_time_zone_is_read_from_the_whole_global_block_through_the_redaction
 @pytest.mark.parametrize("utc", [dt.datetime(2026, 10, 25, 0, 10, tzinfo=dt.timezone.utc),
                                  dt.datetime(2026, 10, 25, 1, 10, tzinfo=dt.timezone.utc)])
 def test_no_fire_time_is_planned_in_the_repeated_hour_of_a_dst_change(utc):
-    """E14 r6 N6: autod_fired and autod_pending compare local times; a planned time in the repeated hour (Europe/Prague
+    """Autod_fired and autod_pending compare local times; a planned time in the repeated hour (Europe/Prague
     2026-10-25 02:00-03:00, both offsets) is refused by the schedule, so the local order equals the order in UTC."""
     zone = fortios_ntp.ZoneInfo("Europe/Prague")
     sample = fortios_ntp.Clock(utc, zone, utc, 0.0)
@@ -621,7 +621,7 @@ def test_no_fire_time_is_planned_in_the_repeated_hour_of_a_dst_change(utc):
 
 
 def test_a_paged_global_block_is_no_time_zone():
-    """E14 r6 N5: the session answers the pager of show full-configuration system global; a marker left in the answer
+    """The session answers the pager of show full-configuration system global; a marker left in the answer
     is a cut-off read and the clock is unreadable."""
     answers = {fortios_ntp.ZONE: ZONE_REPLY + "--More--"}
     with pytest.raises(Rejected) as caught:

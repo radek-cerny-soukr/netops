@@ -6,6 +6,8 @@ Use this guide to check which hosts, device models, firmware builds and operatio
 
 The Core `VERIFIED_FIRMWARE` registry for connection warnings follows the live firmware evidence in [support-evidence.json](../release/support-evidence.json).
 
+The NetOps 1.0.19 device verification results apply to that release and to the documented firmware builds and operations. Live device verification of NetOps 1.0.20 is unconfirmed.
+
 ## Roles by platform
 
 This summary also appears in the [README platform summary](../README.md#supported-platforms).
@@ -196,9 +198,12 @@ Generated from the evidence overview. Rows of earlier releases are historical ev
 
 | Status | Release | Date | Host OS | Architecture | Docker | Evidence | Scope and limits |
 |---|---|---|---|---|---|---|---|
-| previous release | 1.0.18 | 2026-12-08 (changelog date) | Debian 13 | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-blind-install-debian-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
-| previous release | 1.0.18 | 2026-12-08 (changelog date) | Debian 13 | arm64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-blind-install-debian-arm64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
-| previous release | 1.0.18 | 2026-12-08 (changelog date) | Fedora 44 Server | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-blind-install-fedora-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| previous release | 1.0.19 | 2026-12-10 (changelog date) | Debian 13 | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.19/acceptance-blind-install-debian-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| previous release | 1.0.19 | 2026-12-10 (changelog date) | Debian 13 | arm64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.19/acceptance-blind-install-debian-arm64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| previous release | 1.0.19 | 2026-12-10 (changelog date) | Fedora 44 Server | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.19/acceptance-blind-install-fedora-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| historical | 1.0.18 | 2026-12-08 (changelog date) | Debian 13 | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-blind-install-debian-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| historical | 1.0.18 | 2026-12-08 (changelog date) | Debian 13 | arm64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-blind-install-debian-arm64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
+| historical | 1.0.18 | 2026-12-08 (changelog date) | Fedora 44 Server | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-blind-install-fedora-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
 | historical | 1.0.17 | 2026-12-05 (changelog date) | Debian 13 | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-blind-install-debian-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
 | historical | 1.0.17 | 2026-12-05 (changelog date) | Debian 13 | arm64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-blind-install-debian-arm64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
 | historical | 1.0.17 | 2026-12-05 (changelog date) | Fedora 44 Server | amd64 | rootful | [Blind installation report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-blind-install-fedora-amd64.json) | Docker Engine 29.10.1, PASS 8/8. Test signature verified during installation. |
@@ -235,8 +240,10 @@ Generated from the evidence overview. Rows of earlier releases are historical ev
 
 | Status | Release | Date | Client | Version | Client host | Architecture | Evidence | Result |
 |---|---|---|---|---|---|---|---|---|
-| previous release | 1.0.18 | 2026-12-08 | Codex CLI | 0.174.0 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-codex-cli-e2e.json) | PASS 99/99 |
-| previous release | 1.0.18 | 2026-12-08 | Claude Code | 2.1.337 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-claude-code-e2e.json) | PASS 99/99 |
+| previous release | 1.0.19 | 2026-12-10 | Codex CLI | 0.175.0 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.19/acceptance-codex-cli-e2e.json) | PASS 99/99 |
+| previous release | 1.0.19 | 2026-12-10 | Claude Code | 2.1.337 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.19/acceptance-claude-code-e2e.json) | PASS 99/99 |
+| historical | 1.0.18 | 2026-12-08 | Codex CLI | 0.174.0 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-codex-cli-e2e.json) | PASS 99/99 |
+| historical | 1.0.18 | 2026-12-08 | Claude Code | 2.1.337 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.18/acceptance-claude-code-e2e.json) | PASS 99/99 |
 | historical | 1.0.17 | 2026-12-05 | Codex CLI | 0.174.0 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-codex-cli-e2e.json) | PASS 99/99 |
 | historical | 1.0.17 | 2026-12-05 | Claude Code | 2.1.337 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.17/acceptance-claude-code-e2e.json) | PASS 99/99 |
 | historical | 1.0.16 | 2026-12-03 | Codex CLI | 0.173.0 | Linux (Debian 13) | amd64 | [Client acceptance report](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.16/acceptance-codex-cli-e2e.json) | PASS 99/99 |

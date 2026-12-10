@@ -1,4 +1,4 @@
-"""Contract K1 (1.0.18): `unparsed_lines_text` reaches the client like the log text itself.
+"""Since 1.0.18, `unparsed_lines_text` reaches the client like the log text itself.
 
 The log parsers list device lines that are not in the returned text in the coverage field `unparsed_lines_text`
 (`log_history` of EXOS, IOS/IOS XE and NX-OS, `log_summary` of the EOS log windows), after `redact_device_log`.

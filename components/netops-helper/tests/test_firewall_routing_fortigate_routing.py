@@ -1,4 +1,4 @@
-"""FIREWALL-ROUTING (1.0.12): FortiGate-local normalized tables (FP-07), all interfaces with link state (FP-08), the whole IPv6
+"""FIREWALL-ROUTING (1.0.12): FortiGate-local normalized tables, all interfaces with link state, the whole IPv6
 routing table (FG-21), the routing information base with inactive routes (FG-22) and BGP neighbor detail (FG-23).
 
 Real read-only captures of 2026-11-18 (anonymised, see fixtures/real/fortinet/firewall_routing_20261118/README.md): lab
@@ -266,7 +266,7 @@ def test_an_unknown_bgp_line_makes_the_detail_incomplete(monkeypatch):
     assert (bgp["state"], bgp["unreadable_lines"], bgp["total_neighbors"]) == ("incomplete", 1, 1)
 
 
-# ---------------------------------------------------------------- FP-08: every interface with link state
+# ---------------------------------------------------------------- every interface with link state
 
 def _interface_reads(text, box):
     return {"diagnose netlink interface list": text,
@@ -316,7 +316,7 @@ def test_a_truncated_interface_block_makes_the_list_incomplete(monkeypatch):
     assert (listing["state"], listing["interfaces_without_state_line"]) == ("incomplete", 1)
 
 
-# ---------------------------------------------------------------- FP-07: FortiGate-local normalized tables
+# ---------------------------------------------------------------- FortiGate-local normalized tables
 
 def test_bgp_peer_table_of_the_fortigate_ha(monkeypatch):
     sent = _fake(monkeypatch, FORTIGATE_HA["bgp_summary"])

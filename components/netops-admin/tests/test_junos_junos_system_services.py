@@ -674,7 +674,7 @@ def test_measured_bgp_group_the_check_account_cannot_confirm_is_returned(tmp_pat
     assert target.snapshot() == baseline
 
 
-# r3: the lab's local AS is not published; the measured BGP answers carry the documentation AS (RFC 5398)
+# The lab's local AS is not published; the measured BGP answers carry the documentation AS (RFC 5398)
 LOCAL_AS = re.compile(r"(?:Local AS:|Local: unspecified AS) (\d+)$", re.MULTILINE)
 MEASURED_WITH_LOCAL_AS = ("show-bgp-group__as-one-peer.txt", "show-bgp-group__as-peer-as-override.txt",
                           "show-bgp-neighbor__as-first-peer.txt", "show-bgp-neighbor__as-second-peer.txt")

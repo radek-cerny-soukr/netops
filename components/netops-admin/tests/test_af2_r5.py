@@ -1,6 +1,6 @@
-"""AF2-r5: the findings of the review of AF2-r4 (ref/RESULT-r4-rv.md), each reproduced over the real code path.
+"""FortiOS configuration grammar and volatile ciphertext allowlists.
 
-A test of a confirmed finding fails on AF2-r4 (9df77203) and passes after its fix. The fixes are allowlists: a config
+The grammar and ciphertext exceptions use allowlists. A config
 line names a measured table, an edit line names one object, next and end
 stand alone, a set or unset line stands only inside a block, and a volatile ciphertext is left out of the digest only
 for the measured model, firmware, table and attribute.
@@ -253,7 +253,7 @@ def test_r5_4_another_model_with_the_measured_build_binds_the_vap_ciphertext():
     for model in ("FortiGate-80F", "FGT80F", "FortiWiFi-60F", "FortiGate-VM64-KVM", "FortiGate-60F-POE", ""):
         other = fortios_redact.firmware_identity(model, "7.6.8", "3744")
         assert other != measured and _digest(one, firmware=other) != _digest(two, firmware=other)
-    # a firmware without a model (the form of AF2-r4) is no measured identity either
+    # a firmware without a model is no measured identity either
     assert _digest(one, firmware="7.6.8 build3744") != _digest(two, firmware="7.6.8 build3744")
 
 

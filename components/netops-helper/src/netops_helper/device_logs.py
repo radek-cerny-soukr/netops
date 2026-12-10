@@ -36,7 +36,7 @@ def is_log_recipe(recipe):
     return isinstance(recipe, str) and (recipe == "logs" or recipe in RECIPES)
 
 
-# Contract K1: the coverage object whose `unparsed_lines_text` lists device log lines that are not in the returned
+# The coverage object whose `unparsed_lines_text` lists device log lines that are not in the returned
 # text. The log parsers build the list from the capture after `redact_device_log`, like the text itself.
 _UNPARSED_LINES_COVERAGE = {
     **{(platform, "log_history"): "log_history"
@@ -137,7 +137,7 @@ def strip_log_output(result, tool, secrets):
     coverage = _UNPARSED_LINES_COVERAGE.get((platform, query)) if tool == "ssh_read" else None
     if coverage is not None:
         # The log parser builds this list from the redacted capture and stores it with the page labels; it is
-        # device text like the output and gets the same treatment (contract K1).
+        # device text like the output and gets the same treatment.
         result, restore_unparsed = _strip_unparsed_lines(result, structured, secrets, coverage)
     text = redact_log_secrets(output, secrets)
     stripped, restore_output = strip_page_metadata(result, {"untrusted_device_output": text},

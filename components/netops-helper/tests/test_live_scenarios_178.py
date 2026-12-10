@@ -5,10 +5,9 @@
    ``-``/``+`` pair, nothing after them shifts.  FortiADC stays positional; FortiOS uses the same line diff
    since 1.0.10 (verification).
 2. cEOS ``show mlag interfaces`` answering ``No MLAG ports configured`` is the complete empty member table.
-3. N1: a device refusal of the IOS/IOS XE/EXOS read is the same ``device-refused`` answer as on EOS/NX-OS, and an
-   unverifiable identity is ``config_platform_not_supported``, not ``-32603 Role operation failed``.  Since STARTUP
-   (decision of 2026-11-17) an identity that is read but untested is no refusal: the configuration is read and
-   the reply carries ``firmware_support``. Since 1.0.17, a connection may also report ``firmware_untested`` (§72).
+3. A device refusal of the IOS/IOS XE/EXOS read is the same ``device-refused`` answer as on EOS/NX-OS, and an
+   unverifiable identity is ``config_platform_not_supported``, not ``-32603 Role operation failed``. An untested identity still allows the configuration to be read. The reply carries
+   ``firmware_support``. Since 1.0.17, a connection may also report ``firmware_untested``.
 
 End-to-end cases run through the real root ``netops.worker.HelperBridge.call`` -> ``Proxy.request`` -> FastMCP
 ``server.config_read``/``server.config_diff`` -> engine -> ``Proxy.response`` -> the worker (fixture ``env`` of
@@ -466,7 +465,7 @@ def test_unverifiable_identity_is_config_platform_not_supported(env):
 
 @pytest.mark.parametrize('env', ['cisco_xe', 'cisco_nxos', 'arista_eos'], indirect=True)
 def test_other_release_of_the_family_is_read_with_a_warning(env):
-    # DERIVED: the tested identity text with another release number (STARTUP: read, untested warning).
+    # DERIVED: the tested identity text with another release number (read and reported as untested).
     version = env['spec']['identity']['show version']
     release = {'cisco_xe': '17.18.2', 'cisco_nxos': '9.3(12)', 'arista_eos': '4.36.1F'}[env['platform']]
     assert release in version

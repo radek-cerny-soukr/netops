@@ -33,7 +33,7 @@ class EmbeddedCLIConfiguration(TestCase):
                     self.assertEqual(summary['unverified_count'], 0)
 
     def test_unrecognized_commands_do_not_escape_the_configuration_parser(self):
-        # W6: a script is published as printed; only secret values inside it are masked. Its lines never become
+        # A script is published as printed; only secret values inside it are masked. Its lines never become
         # configuration of the capture (they stay inside the quoted script value).
         for script, shown, hidden in (('execute reboot', 'set script "execute reboot"', None),
                                       ('set password fixture-private', 'set script "set password <REDACTED:credential#1>"',

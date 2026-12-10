@@ -327,7 +327,7 @@ def test_enabling_an_enabled_port_changes_nothing():
 
 
 def test_admin_state_on_untested_firmware_is_planned_without_a_warning():
-    # STARTUP-1 (A5): other firmware is not refused; the status stays internal in firmware_support
+    # STARTUP-1: other firmware is not refused; the status stays internal in firmware_support
     text = FakeExos().snapshot().encode()
     plan = engine.build_plan("exos", text, port_request(), firmware="33.7.2")
     assert plan["commands"] == ["disable ports 10"] and plan["inverse"] == ["enable ports 10"]

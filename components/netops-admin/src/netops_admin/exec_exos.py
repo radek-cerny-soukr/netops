@@ -794,6 +794,25 @@ def _port_membership(device, plan, snapshot_text):
     return snapshot, lag, members, names
 
 
+def _port_mlag_prechecks(access, snapshot, scope, members):
+    # A peer can use an untagged VLAN for its ISC or alternate path.
+    if not any(command.tokens[:2] in (("create", "mlag"), ("enable", "mlag"), ("configure", "mlag"))
+               for command in snapshot.commands):
+        return
+    try:
+        peers, bindings = _link_mlag_inventory(access, snapshot)
+        isc_vlans = set().union(*(peer[2] for peer in peers.values()))
+        if isc_vlans - ({name.casefold() for name in snapshot.vlans} | {"default", exos.MANAGEMENT_VLAN.casefold()}):
+            exos_g44.read_error("an operational MLAG peer VLAN is absent from the configuration")
+    except (AccessError, OSError, EOFError, Rejected):
+        raise Rejected(["the port cannot be ruled out as an MLAG port or peer path"],
+                       reason_codes=["port_uplink"]) from None
+    vlan_names = {name.casefold() for port in scope for names in members.get(port, {}).values() for name in names}
+    if scope.intersection(bindings) or vlan_names.intersection(isc_vlans):
+        raise Rejected(["the port belongs to an MLAG binding or carries an MLAG peer path"],
+                       reason_codes=["port_uplink"])
+
+
 def port_configuration(query, key):
     shown = exos.port_configuration(query(f"show ports {key} configuration no-refresh"), key, summary_query=query)
     if shown is None or shown["link_state"] not in exos.LINK_STATES.values():
@@ -845,13 +864,9 @@ def _port_prechecks(access, device, plan, snapshot_text) -> None:
     if action:
         if oneshot.port_protected("exos", key, (device.audit_policy or {}).get("protected_ports", ())):
             raise Rejected(["port %s is protected by audit policy" % key], reason_codes=["port_protected"])
+        _port_mlag_prechecks(access, snapshot, scope, members)
         if lag:
             raise Rejected(["port %s belongs to a link aggregation" % key], reason_codes=["port_lag_member"])
-        # A switch using MLAG can carry the peer path over an untagged VLAN.
-        if any(command.tokens[:2] in (("create", "mlag"), ("enable", "mlag"), ("configure", "mlag"))
-               for command in snapshot.commands):
-            raise Rejected(["the port cannot be ruled out as an MLAG port or peer path"],
-                           reason_codes=["port_uplink"])
         if shown["port_state"] != "enabled" or shown["link_state"] == "loopback":
             raise Rejected(["the port is not an enabled, ordinary data port"], reason_codes=["port_disabled"])
     try:
@@ -1338,11 +1353,16 @@ def _link_readback(access, command):
     return answer
 
 
-def _link_mlag_prechecks(access, snapshot, table, key, scope, vlan_names, deleting_created_peer):
+def _link_mlag_inventory(access, snapshot):
     peers = exos_g44.peers_readback(_link_readback(access, "show mlag peer"))
     bindings = exos_g44.bindings_readback(_link_readback(access, "show mlag ports"))
     if set(peers) != set(snapshot.entries(exos_g44.PEER)) or set(bindings) != set(snapshot.entries(exos_g44.BINDING)):
         exos_g44.read_error("the operational MLAG inventory differs from the configuration")
+    return peers, bindings
+
+
+def _link_mlag_prechecks(access, snapshot, table, key, scope, vlan_names, deleting_created_peer):
+    peers, bindings = _link_mlag_inventory(access, snapshot)
     if (scope if table != exos_g44.BINDING else scope - {key}).intersection(bindings):
         exos_g44.refuse("the change overlaps an operational MLAG binding")
     if table == exos_g44.PEER and key in peers:

@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 try:
     from fastmcp import FastMCP
@@ -23,12 +23,14 @@ except ModuleNotFoundError:
     raise SystemExit(2) from None
 
 from fastmcp.exceptions import ToolError
+from pydantic import Field
 
 from netops_core.firmware_warnings import with_firmware_warnings
 
 from . import __version__
+from . import disclosure as disclosure_policy
 from . import query
-from .engine import CatalogError, available_platforms, load_catalog
+from .engine import CatalogError, available_platforms, load_catalog, run_platform
 from .platforms import PLATFORMS
 from .findings import FingerprintError, checked_component
 from .store import BUSY_TIMEOUT_SECONDS, SCHEMA_VERSION, Store, schema_version
@@ -52,6 +54,11 @@ TOOL_NAMES = (
     "schema_report",
     "findings_summary",
 )
+
+# The caller may only tighten disclosure for one call; the gateway checks the value and strips it before the call.
+Disclosure = Annotated[str, Field(json_schema_extra={"enum": ["strict"]}, description=(
+    "Optional. Only strict is accepted: it applies the strict disclosure level to this call, also for a device "
+    "the operator set to standard."))]
 
 READ_ONLY_MODE = "mode=ro"
 
@@ -107,6 +114,10 @@ class Delegation:
         return None
 
 
+# The disclosure mode of the current call (the worker opens the scope with the security modes of the gateway).
+disclosure_scope = disclosure_policy.disclosure_scope
+
+
 @contextmanager
 def delegation_scope(scope):
     token = _DELEGATION.set(scope)
@@ -151,6 +162,7 @@ class ReadOnlyStore(Store):
             # busy timeout.
             self._connection.execute("BEGIN")
             version = schema_version(self._connection)
+            self._select_run_columns()
         except sqlite3.Error as error:
             self._connection.close()
             raise ConfigurationError(
@@ -230,6 +242,8 @@ def configure(values=None) -> Configuration:
         suppressions_path=_suppressions_path(environment, tenant),
     )
     ReadOnlyStore(current.store_path).close()
+    # Initialize the static allowlist before serving requests to keep its setup out of per-call memory.
+    disclosure_policy.strict_layer()
     _CONFIGURATION = current
     return current
 
@@ -312,8 +326,15 @@ async def audit_collect(device: str) -> dict[str, Any]:
 def _audit_collect(device):
     scope = _DELEGATION.get()
     if scope is None or scope.refusal(DELEGATED_TOOL_NAME, {"device": device}):
-        return {"ok": False, "reason": COLLECTION_DENIED}
-    return scope.collector(device)
+        return disclosure_policy.project_collection({"ok": False, "reason": COLLECTION_DENIED})
+    return disclosure_policy.project_collection(scope.collector(device))
+
+
+def _run_platform(store, current, device, run_id):
+    """The catalog platform of a stored run (its rules version), else the configured one."""
+    run = None if run_id is None else store.run_for_device(current.tenant, device, run_id)
+    platform = None if run is None else run_platform(run["rules_version"])
+    return platform or current.platform
 
 
 def _selected_rules(platform, current):
@@ -334,7 +355,7 @@ def _selected_rules(platform, current):
 def audit_status(
     device: str | None = None,
     stale_after_hours: float = query.DEFAULT_STALE_AFTER_HOURS,
-    platform: str | None = None,
+    platform: str | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     current = configuration()
     _selected_rules(platform, current)
@@ -352,7 +373,7 @@ def audit_status(
 
 @mcp.tool(description="List the rules of the configured catalog with class, severity and title.")
 @_tool_errors
-def list_rules(platform: str | None = None) -> tuple[dict[str, Any], ...]:
+def list_rules(platform: str | None = None, disclosure: Disclosure = "strict") -> tuple[dict[str, Any], ...]:
     return query.list_rules(_selected_rules(platform, configuration()))
 
 
@@ -363,7 +384,7 @@ def list_rules(platform: str | None = None) -> tuple[dict[str, Any], ...]:
     )
 )
 @_tool_errors
-def rule_detail(rule_id: str, platform: str | None = None) -> dict[str, Any]:
+def rule_detail(rule_id: str, platform: str | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
     return query.rule_detail(_selected_rules(platform, configuration()), rule_id)
 
 
@@ -379,11 +400,11 @@ def list_findings(
     severity: str | None = None,
     state: str | None = None,
     since: str | None = None,
-    group_by: str | None = None,
+    group_by: str | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     current = configuration()
     with open_store() as store:
-        return query.list_findings(
+        listing = query.list_findings(
             store,
             current.tenant,
             device,
@@ -395,6 +416,10 @@ def list_findings(
             group_by=group_by,
             suppressions_configured=suppressions_configured(),
         )
+        if disclosure_policy.mode() != disclosure_policy.STRICT:
+            return listing
+        # The verdicts above come from the stored standard evidence; only the returned evidence is projected.
+        return disclosure_policy.project_listing(_run_platform(store, current, device, listing["run_id"]), listing)
 
 
 @mcp.tool(
@@ -412,7 +437,7 @@ def findings_summary(
     state: str | None = None,
     rule_id: str | None = None,
     limit: int = query.SUMMARY_LIMIT_DEFAULT,
-    platform: str | None = None,
+    platform: str | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     current = configuration()
     rules = _selected_rules(platform, current)
@@ -439,10 +464,10 @@ def findings_summary(
     )
 )
 @_tool_errors
-def finding_detail(device: str, fingerprint: str) -> dict[str, Any] | None:
+def finding_detail(device: str, fingerprint: str, disclosure: Disclosure = "strict") -> dict[str, Any] | None:
     current = configuration()
     with open_store() as store:
-        return query.finding_detail(
+        detail = query.finding_detail(
             store,
             current.tenant,
             device,
@@ -450,26 +475,34 @@ def finding_detail(device: str, fingerprint: str) -> dict[str, Any] | None:
             suppressions=suppressions(),
             now=_now(),
         )
+        if disclosure_policy.mode() != disclosure_policy.STRICT or detail is None:
+            return detail
+        return disclosure_policy.project_detail(_run_platform(store, current, device, detail["run_id"]), detail)
 
 
 @mcp.tool(description="Compare the findings of two audit runs of a device.")
 @_tool_errors
-def compare(device: str, first_run_id: int, second_run_id: int) -> dict[str, Any]:
+def compare(device: str, first_run_id: int, second_run_id: int, disclosure: Disclosure = "strict") -> dict[str, Any]:
     current = configuration()
     with open_store() as store:
-        return query.compare(store, current.tenant, device, first_run_id, second_run_id)
+        if disclosure_policy.mode() != disclosure_policy.STRICT:
+            return query.compare(store, current.tenant, device, first_run_id, second_run_id)
+        coverages = []
+        result = query.compare(store, current.tenant, device, first_run_id, second_run_id,
+                               present=lambda finding, entry: disclosure_policy.compare_entry(finding, entry, coverages))
+        return disclosure_policy.annotate_entries(result, coverages)
 
 
 @mcp.tool(description="Read one operator-pinned finished schema audit report, including reference, upgrade and scoped catalog coverage.")
 @_tool_errors
-def schema_report(device: str, view: str = "findings", offset: int = 0, limit: int = 100) -> dict[str, Any]:
+def schema_report(device: str, view: str = "findings", offset: int = 0, limit: int = 100, disclosure: Disclosure = "strict") -> dict[str, Any]:
     from . import schema_reports
     current = configuration()
     manifest = os.environ.get("NETOPS_AUDITOR_SCHEMA_REPORTS")
     if not manifest:
         raise ToolError("no operator schema report manifest is configured")
     try:
-        return schema_reports.read(manifest, current.tenant, device, view, offset, limit)
+        return disclosure_policy.project_schema_report(schema_reports.read(manifest, current.tenant, device, view, offset, limit))
     except ValueError as error:
         raise ToolError(str(error)) from None
 

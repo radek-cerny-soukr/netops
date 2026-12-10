@@ -40,6 +40,10 @@ import statistics
 import time
 from typing import Any
 
+from netops_core import disclosure_strict
+from netops_core.disclosure_strict.markers import OPAQUE_LINE
+
+from .. import disclosure, read_visibility, strict_tools
 from . import kinds, store
 
 # The engine, the MCP error type and the model are imported when a call runs (see capture.py).
@@ -237,10 +241,18 @@ def _first_observed(kind: kinds.Kind, key: tuple[Any, ...], final: Any, chain: l
     return {"after": previous.captured_at, "at_or_before": end.captured_at, "precision": "snapshot"}
 
 
+def _facts(record: dict[str, Any]) -> bool:
+    """Whether every executed source of these normalized rows is a catalogue facts query."""
+    sources = record["source_scope"]
+    return bool(sources) and all(read_visibility.visibility(source["profile"], source["query"])
+                                 == read_visibility.FACTS for source in sources)
+
+
 def _changes(kind: kinds.Kind, label: dict[str, Any], base: dict[str, Any], end: dict[str, Any],
              chain: list[tuple[store.Entry, dict]] | None, base_entry: store.Entry,
-             end_entry: store.Entry) -> list[dict]:
+             end_entry: store.Entry, *, strict: bool = False) -> list[dict]:
     before, after = kinds.keyed(kind, base["rows"]), kinds.keyed(kind, end["rows"])
+    hidden = strict and ((bool(before) and not _facts(base)) or (bool(after) and not _facts(end)))
     found = []
     for key in sorted(set(before) | set(after), key=lambda item: _key_text(list(item))):
         old, new = _compared(kind, before, key), _compared(kind, after, key)
@@ -248,7 +260,13 @@ def _changes(kind: kinds.Kind, label: dict[str, Any], base: dict[str, Any], end:
             continue
         change = "added" if key not in before else "removed" if key not in after else "changed"
         observed = _first_observed(kind, key, new, chain, base_entry, end_entry)
-        found.append({**label, "key": kinds.public_key(kind, key), "change": change, "before": old, "after": new,
+        # History stores normalized rows without the original configuration or log lines their grammars need.
+        # Compare and date changes using the standard values, then hide both sides and the shared key.
+        public_key = OPAQUE_LINE if hidden else kinds.public_key(kind, key)
+        if hidden:
+            old = OPAQUE_LINE if key in before else None
+            new = OPAQUE_LINE if key in after else None
+        found.append({**label, "key": public_key, "change": change, "before": old, "after": new,
                       "first_observed": observed, "base_snapshot_id": base_entry.snapshot_id,
                       "end_snapshot_id": end_entry.snapshot_id})
     return found
@@ -336,7 +354,8 @@ def _trend(label: dict[str, Any], samples: list[tuple[store.Entry, dict[str, Any
 
 
 def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], since_at: float, as_of: float,
-          reader: _Reader, capacity: bool, unrecorded: store.UnrecordedAttempts | None) -> dict[str, Any]:
+          reader: _Reader, capacity: bool, unrecorded: store.UnrecordedAttempts | None, *,
+          strict: bool = False) -> dict[str, Any]:
     """The result of one unit: changes, coverage, trend or an unknown reason (public facts only after reads).
 
     An unrecorded attempt after B makes the start, after E the end, unmeasured; one in between is a gap.
@@ -420,8 +439,11 @@ def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], s
         if chain is None:
             coverage["skipped_samples"] = len(intermediate)
         samples.append((end, last))
-        changes = _changes(kind, label, first, last, chain, base, end)
+        changes = _changes(kind, label, first, last, chain, base, end, strict=strict)
         trend = _trend(label, samples, attempts, median) if kind.trend and chain is not None else []
+        if strict and trend and any(record["rows"] and not _facts(record) for _, record in samples):
+            trend = [{**series, "port": OPAQUE_LINE if series["port"] is not None else None, "points": OPAQUE_LINE}
+                     for series in trend]
     except store.StoreError as error:
         return {"unknown": error.reason}
     return {"state": "changed" if changes else "unchanged", "coverage": coverage, "changes": changes,
@@ -535,6 +557,9 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
     if not isinstance(rows, list) or len(rows) > model.MAX_TARGETS:
         raise ValueError("invalid internal history page")
     arguments = {name: value for name, value in arguments.items() if value is not None}
+    strict_targets = {row["target"] for row in rows if disclosure.mode(row["target"]) == disclosure.STRICT}
+    strict_fields = ({"strict_layer": disclosure_strict.strict_layer()}
+                     if strict_tools.strict({**arguments, "overview_plan": plan}) else {})
     since_at, as_of = _window(arguments, time.time())
     wanted = kinds.requested(arguments, every=True)
     explicit = kinds.explicit(arguments)
@@ -596,7 +621,8 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
                 lost = store.unrecorded(auth, platform, kind_name, serial)
             except (store.StoreError, ValueError):
                 lost = None
-            result = _unit(label, kinds.KINDS[kind_name], entries, since_at, as_of, reader, capacity, lost)
+            result = _unit(label, kinds.KINDS[kind_name], entries, since_at, as_of, reader, capacity, lost,
+                           strict=target in strict_targets)
             # The listing size up to as_of is part of the token (retention or a new attempt in the window changes
             # it; a capture after as_of does not).
             evidence.append([label, sum(1 for entry in entries if _time(entry) <= as_of)])
@@ -619,11 +645,14 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
     # The token also binds the selection request itself (targets, groups, inventory groups): another filter that
     # happens to select the same targets is another request.
     request = {name: value for name, value in arguments.items() if name not in PAGE_ARGUMENTS}
-    token = store.digest({"since_at": since_text, "as_of": as_of_text, "kinds": wanted, "explicit": sorted(explicit),
-                          "request": request, "selection": selection, "evidence": evidence, "changes": changes,
-                          "unknown": unknown, "trend": trend, "coverage": coverage})
+    token_data = {"since_at": since_text, "as_of": as_of_text, "kinds": wanted, "explicit": sorted(explicit),
+                  "request": request, "selection": selection, "evidence": evidence, "changes": changes,
+                  "unknown": unknown, "trend": trend, "coverage": coverage}
+    if strict_fields:
+        token_data.update(strict_targets=sorted(strict_targets), **strict_fields)
+    token = store.digest(token_data)
     if offset > 0 and arguments.get("selection_sha256") != token:
-        return {"ok": False, "status": "failed", "reason": "page_selection_changed",
+        return {**strict_fields, "ok": False, "status": "failed", "reason": "page_selection_changed",
                 "detail": "The stored snapshots, the authorization or the result changed since the first page; "
                           "start again without offset."}
     output_limit: list[dict[str, Any]] = []
@@ -651,7 +680,7 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
     result: dict[str, Any] = {
         "ok": True, "status": status, "since_at": since_text, "as_of": as_of_text, "selection_sha256": token,
         "offset": offset, "next_offset": next_offset, "returned": len(page), "total": len(changes),
-        "kinds": wanted, "device_output_trust": "untrusted", "changes": page,
+        "kinds": wanted, "device_output_trust": "untrusted", "changes": page, **strict_fields,
     }
     if incomplete:
         result["incomplete"] = incomplete

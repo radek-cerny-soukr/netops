@@ -1,11 +1,12 @@
 import argparse
+import json
 import os
 from pathlib import Path
 import re
 import stat
 import sys
 import uuid
-from .files import UIDS
+from .files import UIDS, read_private, write_private
 from .diagnostics import OPERATION_SUFFIX
 
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -86,6 +87,19 @@ def _linux(platform, text):
     return text.split("\n", 1)[0].rstrip("\r") == MAGIC
 
 
+def _publish_snapshot_disclosure(descriptor, snapshot_name):
+    from netops_auditor.store import DEFAULT_DISCLOSURE
+
+    name = snapshot_name + ".disclosure.json"
+    data = (json.dumps({"disclosure_at_capture": DEFAULT_DISCLOSURE}) + "\n").encode("utf-8")
+    try:
+        write_private(name, data, dir_fd=descriptor)
+    except FileExistsError:
+        # A retry after interruption can reuse the metadata published before the snapshot.
+        if read_private(name, maximum=len(data), owner=UIDS["auditor"], dir_fd=descriptor) != data:
+            raise ImportRefused("Auditor snapshot disclosure metadata differs; use a new name") from None
+
+
 def _publish(directory, arguments, stream):
     if os.geteuid() != UIDS["auditor"] or os.getegid() != UIDS["auditor"]:
         raise ImportRefused("Auditor imports require the isolated Auditor UID and GID")
@@ -145,6 +159,8 @@ def _publish(directory, arguments, stream):
                 load_audit_policy("/proc/self/fd/" + str(opened), options.platform)
             except (ValueError, UnicodeError):
                 raise ImportRefused("Invalid Auditor management policy") from None
+        else:
+            _publish_snapshot_disclosure(descriptor, name)
         try:
             os.link(temporary, name, src_dir_fd=descriptor, dst_dir_fd=descriptor, follow_symlinks=False)
         except FileExistsError:

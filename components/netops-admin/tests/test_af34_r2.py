@@ -1,4 +1,4 @@
-"""AF34-r2: the findings of the review of AF3/AF4 (ref/LEGATUS-af34.md), each reproduced on the real path first.
+"""FortiOS vault-backed writes through the production transport and executor.
 
 The path is the one of test_af34_secrets: execute (preview, apply, undo, recover) -> engine and secret_object -> the
 production access.DeviceAccess -> the OpenSSH test client (fortinet_ssh_fixture) -> the simulated device
@@ -61,10 +61,10 @@ def _plain_attributes(runtime, table, key, value):
                                   "<VAULT-SECRET:{entry}>"])
 def test_b1_a_placeholder_in_a_non_secret_attribute_is_refused_by_the_plan(lab, tmp_path, table, key, changes,
                                                                            attribute, entry, form):
-    """B1: a placeholder or a part of one in a non-secret attribute is refused by the plan before any session writes,
+    """A placeholder or a part of one in a non-secret attribute is refused by the plan before any session writes,
     in all five tables, every attribute by canonical_changes with secret_ref_unusable (before the fix by its pattern,
-    without a reason code). Since W13 this holds for the free text comments of a gateway too (the only attribute whose
-    pattern admits "<", ">" and ":"): redaction masks only the value of a secret class (§83), so the word "secret" of a
+    without a reason code). This also holds for the free-text comments of a gateway (the only attribute whose
+    pattern admits "<", ">" and ":"): redaction masks only the value of a secret class, so the word "secret" of a
     free text is no secret and no longer refuses the plan with fortios_redacted_in_plan; the vault check names the
     real reason, a placeholder outside a secret-ref attribute."""
     runtime = lab()
@@ -83,7 +83,7 @@ def test_b1_an_update_of_the_comments_with_a_placeholder_is_refused(lab, tmp_pat
     assert record["result"] == "confirmed", steps(record)
     preview = execute.preview(runtime, "lab", ask(PHASE1, GATEWAY, "update",
                                                   {"comments": "<vault-secret:VPN_PSK_AF34>"}))
-    # a placeholder is no secret value (§83): the vault check refuses it, not the redaction rule (since W13)
+    # a placeholder is no secret value: the vault check refuses it, not the redaction rule
     assert preview["result"] == "rejected" and preview["reason_codes"] == ["secret_ref_unusable"], preview
     assert any("attribute comments holds a vault placeholder" in reason for reason in preview["reasons"]), preview
     assert len(runtime.lab.device.applied_blocks) == 1 and _plain_attributes(runtime, PHASE1, GATEWAY, PSK) == []
@@ -171,7 +171,7 @@ def _exception_texts(exc) -> list:
     ("eof", True, "crash"), ("stall", False, "crash")])
 def test_b2_a_session_cut_while_the_line_with_the_value_is_echoed_shows_no_value(lab, tmp_path, monkeypatch, mode,
                                                                                 wrapped, after):
-    """B2: the session ends (EOF), or the device falls silent until the line timeout, in the middle of the echo of the
+    """The session ends (EOF), or the device falls silent until the line timeout, in the middle of the echo of the
     line that carries the vault value (or right after its whole echo); the device never gets the line. The canary is
     searched in the exception the access raised (str, repr, args, traceback with its chain), in the result, the
     journal, the audit and the answers the accesses kept; with "crash" the process dies right after the transport
@@ -222,7 +222,7 @@ def test_b2_a_session_cut_while_the_line_with_the_value_is_echoed_shows_no_value
         assert not any(WRAPPED[index:index + 16] in text for index in range(0, 128 - 16))
 
 
-# ------------------------------------------------------------------------------------------- N2: L-AF3-2
+# ---- Terminal echo normalization ----
 
 
 def _bundle(value=PSK):
@@ -239,7 +239,7 @@ def _bundle(value=PSK):
     "{a}\x1b[K \x08\r\n\x1b[0m{b}\r",     # all of them at once
 ])
 def test_n2_hide_normalizes_cr_ansi_and_backspace_before_it_looks_for_the_value(form):
-    """L-AF3-2 (_normalized): the comparison runs on a copy without CR, LF, ANSI sequences and backspaces; every line
+    """For comparison, the comparison runs on a copy without CR, LF, ANSI sequences and backspaces; every line
     that holds a part of a value found so becomes <redacted-secret> as a whole; other lines stay as they are."""
     bundle = _bundle()
     text = "\n".join(["before line", "        set psk " + form.format(a=PSK[:11], b=PSK[11:]), "after line"])
@@ -261,7 +261,7 @@ def test_n2_hide_names_the_attribute_and_enc_words_and_keeps_the_rest():
 
 @pytest.mark.parametrize("noise", [("7", False), ("5", True)])
 def test_n2_an_echo_with_ansi_cr_and_backspace_noise_is_hidden_on_the_real_path(lab, tmp_path, noise):
-    """L-AF3-2 on the real path: the terminal puts ANSI sequences, bare CRs and backspace overstrikes into the echo of
+    """With the production transport, the terminal puts ANSI sequences, bare CRs and backspace overstrikes into the echo of
     the line with the 128-character value (and wraps it, second case); every answer is cleaned before it is kept."""
     step, wrap = noise
     runtime = lab()
@@ -279,13 +279,13 @@ def test_n2_an_echo_with_ansi_cr_and_backspace_noise_is_hidden_on_the_real_path(
     no_canary(runtime, tmp_path, preview, record)
 
 
-# ------------------------------------------------------------------------------------------- N2: L-AF3-3
+# ---- Validate vault values before writing ----
 
 
 @pytest.mark.parametrize("value", ["<vault-secret:VPN_PSK_AF34>-CANARY-1", "<redacted-secret>-CANARY-2",
                                    "Af34-<Vault-Secret:CANARY-3", "Af34-CANARY-4-<redacted-x>"])
 def test_n2_a_vault_value_that_leaves_a_placeholder_or_a_redacted_text_is_never_sent(lab, tmp_path, value):
-    """L-AF3-3 without a patched SecretBundle.load: the vault of the test holds a value that passes the profile (the
+    """With the real vault loader, the vault of the test holds a value that passes the profile (the
     alphabet admits "<", ">" and ":") but leaves a placeholder (or a part of one) or a <redacted-*> text in the resolved
     line: secret_ref_unusable, nothing is sent, the value nowhere."""
     runtime = lab(entries=dict(VAULT, VPN_PSK_AF34=value))
@@ -388,7 +388,7 @@ def test_b3_an_object_replaced_after_the_last_full_read_is_not_deleted(lab, tmp_
     no_canary(runtime, tmp_path, ready, attempt)
 
 
-# ------------------------------------------------------------------------------------------- N2: L-AF4-1 references
+# ---- Object references ----
 
 _WTP_PROFILE = ['config wireless-controller wtp-profile', '    edit "af34-prof"', '        config radio-1',
                 '            set vap-all manual', '            set vaps "af34-vap"', '        end', '    next', 'end']
@@ -424,7 +424,7 @@ def _referenced(device, where):
     (PHASE1, GATEWAY, PHASE1_CHANGES, "vdom", "unspecified_refusal"),
 ])
 def test_n2_a_reference_anywhere_stops_the_removal(lab, table, key, changes, where, code):
-    """L-AF4-1: the name of the object (or of its interface) as a whole token in any attribute outside its own edit,
+    """The name of the object (or of its interface) as a whole token in any attribute outside its own edit,
     in any section, nested section or VDOM of the public snapshot: a user local in a group, named by an administrator
     (remote-group) or by a policy (users); an SNMP user named anywhere (FortiOS has no measured reference to it, the
     scan is generic); a VAP in a WTP profile or a WTP override. A gateway interface in a zone of another VDOM: the
@@ -443,7 +443,7 @@ def test_n2_a_reference_anywhere_stops_the_removal(lab, table, key, changes, whe
     assert len(runtime.lab.device.applied_blocks) == 1
 
 
-# ------------------------------------------------------------------------------------------- N2:
+# ---- Create, delete, and recreate an object ----
 
 
 @pytest.mark.parametrize(("changes", "code"), [
@@ -480,7 +480,7 @@ def test_n2_a_create_whose_name_is_already_used_is_refused(lab, case):
 
 
 def test_n4_a_second_create_of_the_same_key_gets_the_versions_of_its_updates(lab, monkeypatch):
-    """N4: create -> removed by hand outside NetOps -> a new create of the same key -> update. The version of the
+    """Create -> removed by hand outside NetOps -> a new create of the same key -> update. The version of the
     update belongs to the second create (the object on the device), never to the first one. The change ids rise
     (the journal lists records by change id), so before the fix the first create was found first and took it."""
     counter = itertools.count(1)

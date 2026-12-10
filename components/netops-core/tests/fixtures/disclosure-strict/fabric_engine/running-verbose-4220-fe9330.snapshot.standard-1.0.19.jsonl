@@ -1,0 +1,24 @@
+{"kind": "comment", "line": 5, "path": [], "text": "#"}
+{"kind": "comment", "line": 8, "path": [], "text": "#"}
+{"kind": "comment", "line": 9, "path": [], "text": "# BOOT CONFIGURATION"}
+{"kind": "comment", "line": 10, "path": [], "text": "#"}
+{"arguments": ["flags", "hsecure"], "command": "no boot config", "kind": "command", "line": 12, "path": []}
+{"arguments": ["flags", "enhancedsecure-mode"], "command": "no boot config", "kind": "command", "line": 13, "path": []}
+{"arguments": ["flags", "telnetd"], "command": "no boot config", "kind": "command", "line": 14, "path": []}
+{"kind": "comment", "line": 15, "path": [], "text": "#"}
+{"kind": "comment", "line": 16, "path": [], "text": "# CLI CONFIGURATION"}
+{"kind": "comment", "line": 17, "path": [], "text": "#"}
+{"arguments": ["timeout", "900"], "command": "cli", "kind": "command", "line": 19, "path": []}
+{"kind": "comment", "line": 20, "path": [], "text": "#"}
+{"kind": "comment", "line": 21, "path": [], "text": "# SYSTEM CONFIGURATION"}
+{"kind": "comment", "line": 22, "path": [], "text": "#"}
+{"arguments": ["enable"], "command": "syslog", "kind": "command", "line": 24, "path": []}
+{"kind": "comment", "line": 25, "path": [], "text": "#"}
+{"kind": "comment", "line": 26, "path": [], "text": "# WEB CONFIGURATION"}
+{"kind": "comment", "line": 27, "path": [], "text": "#"}
+{"arguments": ["enable"], "command": "no web-server", "kind": "command", "line": 29, "path": []}
+{"arguments": ["secure-only"], "command": "web-server", "kind": "command", "line": 30, "path": []}
+{"kind": "comment", "line": 31, "path": [], "text": "#"}
+{"kind": "comment", "line": 32, "path": [], "text": "# IP CONFIGURATION -  GlobalRouter"}
+{"kind": "comment", "line": 33, "path": [], "text": "#"}
+{"arguments": [], "command": "ip routing", "kind": "command", "line": 35, "path": []}

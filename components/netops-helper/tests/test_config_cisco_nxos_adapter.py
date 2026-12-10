@@ -64,7 +64,7 @@ def test_crlf_and_prompt_lines():
     (RELEASE, ' NXOS: version 7.0(3)I7(9)', ('Nexus9000 C9300v', '7.0(3)I7(9)')),             # old train
 ], ids=['model-c9500v', 'model-hw', 'release', 'train', 'old-train'])
 def test_derived_foreign_wellformed_is_untested(old, new, record):
-    """STARTUP: another model or release is read; firmware_support says untested."""
+    """Another model or release is read; firmware_support says untested."""
     assert old in NXOS
     firmware, meta = ad.verify_identity(NXOS.replace(old, new))
     assert firmware == record and meta == ad.metadata() and ad.firmware_record(firmware)

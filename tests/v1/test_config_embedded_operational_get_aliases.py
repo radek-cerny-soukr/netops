@@ -26,7 +26,7 @@ class EmbeddedOperationalGetAliases(TestCase):
                        'get sys stat extra\n', 'get system arpx\n', 'g system status\n'):
             for firmware in FIRMWARES:
                 with self.subTest(script=script, firmware=firmware):
-                    # W6: an unrecognized command is published as printed, not hidden as unsupported.
+                    # An unrecognized command is published as printed, not hidden as unsupported.
                     output, summary = self.render('get system status\n' + script, 7, firmware)
                     self.assertIn(json.dumps(script.strip())[1:-1], output)
                     self.assertNotIn('<UNVERIFIED', output)

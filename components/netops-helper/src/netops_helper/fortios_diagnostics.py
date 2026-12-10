@@ -35,10 +35,10 @@ TIMESTAMP_IDENTITIES = frozenset({
     ("FortiGate-60F", "7.6.8", "3744"),
     ("FortiGate-80F", "8.0.2", "0251"),
 })
-# firewall health (FP-03, FP-04, FOS-P05): measured on the lab FortiGate-60F 7.6.8 b3744 on 2026-11-17 (verification) with a
+# firewall health: measured on the lab FortiGate-60F 7.6.8 b3744 on 2026-11-17 (verification) with a
 # read-only account. Tested parts like the lists above, not gates: elsewhere they run with an untested warning.
 G09_IDENTITIES = frozenset({("FortiGate-60F", "7.6.8", "3744")})
-# Recipes measured without a tuple on identities outside IDENTITIES (FP-03). On the 60F 7.6.8 `execute log display`
+# Recipes measured without a tuple on identities outside IDENTITIES. On the 60F 7.6.8 `execute log display`
 # advances the session's log filter (start-line, an empty Filter line); a new session shows the filter as before,
 # so the logs recipe verifies it through its reconnect, as built.
 RECIPE_IDENTITIES = {"ping": G09_IDENTITIES, "traceroute": G09_IDENTITIES, "logs": G09_IDENTITIES,
@@ -48,11 +48,11 @@ PROBE_RECIPES = frozenset({"ping", "traceroute"})
 IPV6_TARGET_IDENTITIES = G09_IDENTITIES
 NAME_TARGET_IDENTITIES = G09_IDENTITIES
 SOURCE_IDENTITIES = G09_IDENTITIES
-# firewall resources (FP-01, FP-05, FP-06): measured on the lab FortiGate-60F 7.6.8 b3744 on 2026-11-17 (verification) with a read-only
+# firewall resources: measured on the lab FortiGate-60F 7.6.8 b3744 on 2026-11-17 (verification) with a read-only
 # account: a log category with subtype/srcip/action fields, a session filter by source, destination port or policy,
 # and sniffer filters by host, port and ARP, also on the interface any. Tested parts, not gates, as above.
 G10_IDENTITIES = frozenset({("FortiGate-60F", "7.6.8", "3744")})
-# FP-01: `execute log filter category <name>` and `execute log filter field <name> <value>`. Measured on the 60F: the
+# `execute log filter category <name>` and `execute log filter field <name> <value>`. Measured on the 60F: the
 # filter lives in the SSH session only (a parallel and a later session read the filter as before), a new category
 # drops the fields set before it, and view-lines takes 5-1000. verification: `field subtype sdwan` and `field policyid
 # <n>` (traffic) shown as `( subtype "sdwan" )` and `( policyid "5" )`, measured on the same 60F.
@@ -62,7 +62,7 @@ LOG_ACTIONS = {"traffic": ("deny",)}
 LOG_POLICY_CATEGORIES = ("traffic",)
 LOG_TERM = re.compile(r'\( ([a-z]+) "([^"\\]*)" \)')
 LOG_SEARCHED = re.compile(r"(?m)^(\d{1,3}(?:\.\d)?)% of logs has been searched\.[ \t\r]*$")
-# FP-06: sniffer filters besides `host <address> and icmp` and the TCP/UDP tuple; printed with verbosity 4 (the
+# Sniffer filters besides `host <address> and icmp` and the TCP/UDP tuple; printed with verbosity 4 (the
 # interface name in every line, needed on the interface any).
 SNIFFER_FILTERS = ("icmp", "host", "port", "arp")
 SNIFFER_ANY = "any"
@@ -221,7 +221,7 @@ def fortios_support(identity, tested, function):
 
 def session_partial(recipe, source_address=None, source_port=None, destination_port=None, protocol=None,
                     policy_id=None, any_source_port=False):
-    """FP-05: a sessions filter without the whole tuple: source address, destination port and/or policy, no protocol
+    """A sessions filter without the whole tuple: source address, destination port and/or policy, no protocol
     or source port (`diagnose sys session filter src|dport|policy`)."""
     return (recipe == "sessions" and source_port is None and protocol is None and not any_source_port
             and any(value is not None for value in (source_address, destination_port, policy_id)))
@@ -239,7 +239,7 @@ def filter_part(recipe, interface, *, log_category=None, partial=False, sniffer_
 
 
 def sniffer_selector(address, sniffer_filter, destination_port=None, protocol=None):
-    """FP-06: the sniffer expression of a host, port or ARP filter (measured on the 60F 7.6.8)."""
+    """The sniffer expression of a host, port or ARP filter (measured on the 60F 7.6.8)."""
     parts = ["arp"] if sniffer_filter == "arp" else []
     if address:
         parts.append("host " + address)
@@ -304,7 +304,7 @@ def _unicast_ipv4(address, message="a canonical unicast IPv4 address is required
 
 
 def probe_target(address):
-    """The kind of a ping or traceroute target (firewall health FP-04): 4 for a canonical unicast IPv4 address, 6 for a
+    """The kind of a ping or traceroute target: 4 for a canonical unicast IPv4 address, 6 for a
     canonical unicast IPv6 address (execute ping6 / tracert6), "name" for a lower-case DNS name that FortiOS resolves
     itself (execute ping / traceroute <name>, IPv4)."""
     from .read_policy import validate_inventory_item
@@ -326,7 +326,7 @@ def probe_target(address):
 
 
 def probe_source(shell, source_address):
-    """An explicit source of ping or traceroute must be an address of this FortiGate (FOS-P05): measured on the 60F
+    """An explicit source of ping or traceroute must be an address of this FortiGate: measured on the 60F
     7.6.8, a foreign IPv4 source is accepted by ping-options and the ping then only reports 100% packet loss."""
     listing = shell.command("diagnose ip address list")
     if not re.search(r"(?m)^IP=" + re.escape(source_address) + r"->", listing):
@@ -420,7 +420,7 @@ def validate(recipe, address, interface, count, timeout, max_bytes, vdom=None, *
     else:
         _unicast_ipv4(address)
     if interface == SNIFFER_ANY and recipe == "sniffer":
-        # FP-06: the interface any must be enrolled like an interface (authorize) and is scoped by an enrolled host
+        # The interface any must be enrolled like an interface (authorize) and is scoped by an enrolled host
         # too; only ARP (no IP payload, the measured `any "arp"`) may run there without a host.
         if open_address and sniffer_filter != "arp":
             raise ValueError("the sniffer on the interface any needs an enrolled host address, except for arp")
@@ -434,12 +434,12 @@ def validate(recipe, address, interface, count, timeout, max_bytes, vdom=None, *
         raise ValueError("only the sessions recipe can leave the source port open, with the rest of the tuple")
     if recipe in PROBE_RECIPES and source_address is not None and all(
             value is None for value in tuple_values[1:]) and not any_source_port:
-        # FOS-P05: ping and traceroute from an explicit IPv4 source address of this FortiGate (wan-watch).
+        # Ping and traceroute from an explicit IPv4 source address of this FortiGate (wan-watch).
         if target == 6:
             raise ValueError("an explicit source address applies to an IPv4 or DNS name target only")
         _unicast_ipv4(source_address, "a canonical unicast IPv4 source address is required")
     elif partial:
-        # FP-05: sessions of a source address (client), a destination port and/or a policy, any protocol.
+        # Sessions of a source address (client), a destination port and/or a policy, any protocol.
         if source_address is not None:
             if "/" in source_address:
                 _filter_network(source_address, recipe)
@@ -450,7 +450,7 @@ def validate(recipe, address, interface, count, timeout, max_bytes, vdom=None, *
         if address == "" and source_address is None:
             raise ValueError("a sessions filter needs an address or a source_address")
     elif recipe == "sniffer" and sniffer_filter not in (None, "icmp"):
-        # FP-06: host, port (optionally TCP or UDP) or ARP; no source address or source port.
+        # Host, port (optionally TCP or UDP) or ARP; no source address or source port.
         if source_address is not None or source_port is not None or any_source_port:
             raise ValueError("a host, port or ARP sniffer filter takes no source address or source port")
         if sniffer_filter == "port":
@@ -493,7 +493,7 @@ def authorize(auth, recipe, address, interface, vdom=None, *, source_address=Non
     if vdom is not None and vdom not in auth.read_inventory.get("diagnostic_vdoms",()):
         raise ValueError("diagnostic VDOM is not enrolled for this target")
     from .read_policy import enrolled_lookup
-    # The sniffer on the interface any (FP-06) spans every interface: like a named interface it runs only when the
+    # The sniffer on the interface any spans every interface: like a named interface it runs only when the
     # target enrolls it (`any` in interfaces), also for ARP without an address.
     grants = [("diagnostic_recipes", recipe), ("interfaces", interface)]
     for category, value in grants:
@@ -507,7 +507,7 @@ def authorize(auth, recipe, address, interface, vdom=None, *, source_address=Non
         if value is None or value == "":  # "" = no address filter (firewall resources, validate)
             continue
         if recipe in PROBE_RECIPES and probe_target(value) == "name":
-            # A DNS name target (FP-04) is enrolled like a FortiADC nslookup name.
+            # A DNS name target is enrolled like a FortiADC nslookup name.
             if value not in auth.read_inventory.get("diagnostic_names", ()):
                 raise ValueError("diagnostic scope is not enrolled for this target")
             continue
@@ -747,7 +747,7 @@ def _restore(shell, cleanup, display, baseline, recipe):
 
 
 def _log_filter_steps(address, count, log_category, log_subtype, log_action, policy_id=None):
-    """FP-01: the session-scoped log filter steps and the field terms the device must then show in `Filter:`."""
+    """The session-scoped log filter steps and the field terms the device must then show in `Filter:`."""
     terms = [(name, value) for name, value in (("subtype", log_subtype), ("srcip", address or None),
                                                 ("action", log_action),
                                                 ("policyid", None if policy_id is None else str(policy_id)))
@@ -770,7 +770,7 @@ def applied_log_filter(text, log_category, terms, view_lines):
 
 
 def applied_session_filter(text, expected):
-    """FP-05: the session filter after the steps shows each requested value (`a-a` or `a`, a prefix `first-last`)
+    """The session filter after the steps shows each requested value (`a-a` or `a`, a prefix `first-last`)
     and nothing else."""
     state = fields(text)
     state.pop("session filter", None)
@@ -870,7 +870,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
     # Multi-VDOM sessions: read inside the verified VDOM context and filter by its index (measured, verification).
     context = enter_vdom(shell, domain) if mode == "multiple" and recipe == "sessions" else None
     if recipe == "sniffer" and interface == SNIFFER_ANY:
-        # FP-06: the interface any has no owner to verify; it spans every interface, so only without VDOMs.
+        # The interface any has no owner to verify; it spans every interface, so only without VDOMs.
         if mode != "disable":
             raise ScopeRefused("the sniffer on the interface any is available only without VDOMs")
     else:
@@ -898,7 +898,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
     speedtest_previous = None
     try:
         if recipe == "traceroute" and ":" in address:
-            # FP-04: IPv6 traceroute is `execute tracert6` (FortiOS 7.6.8 has no traceroute6); it takes its
+            # IPv6 traceroute is `execute tracert6` (FortiOS 7.6.8 has no traceroute6); it takes its
             # probes and interface as arguments and leaves no option state behind (measured 2026-11-17).
             command = "execute tracert6 -q " + str(count) + " -i " + interface + " " + address
         elif recipe in ("ping", "traceroute"):
@@ -952,7 +952,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
                         "were restored and verified." +
                         (" Run " + recipe + " on the HA primary." if where != "this session" else "")
                     ) from None
-            # FP-04: ping6 also takes the interface as -I: measured on the 60F 7.6.8, a link-local target answers
+            # Ping6 also takes the interface as -I: measured on the 60F 7.6.8, a link-local target answers
             # only then ("connect: Invalid argument" with the interface option alone).
             command = ("execute ping6 -I " + interface + " " if six else "execute " + recipe + " ") + address
         elif recipe == SPEEDTEST:
@@ -992,7 +992,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
             log_filter(baseline)
             applied = baseline
             if log_category is not None:
-                # FP-01: the filter is session-scoped (measured); the reconnect below verifies it in a new session.
+                # The filter is session-scoped (measured); the reconnect below verifies it in a new session.
                 steps, terms = _log_filter_steps(address, count, log_category, log_subtype, log_action, policy_id)
                 for step in steps:
                     if shell.command(step).strip():
@@ -1017,7 +1017,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
             empty_filter(baseline, recipe)
             cleanup.append(display + " clear")
             if partial:
-                # FP-05: the client (src), the destination (dst), the destination port and the policy; any protocol.
+                # The client (src), the destination (dst), the destination port and the policy; any protocol.
                 expected = {}
                 for selector, label, value in (("src", "source ip", source_address), ("dst", "dest ip", address or None),
                                                ("dport", "dest port", destination_port),
@@ -1050,7 +1050,7 @@ def run(shell, recipe, address, interface, count, timeout, vdom=None, *, reconne
                     expected[label] = operand
                 if policy_id is not None:
                     # A policy with the whole tuple is a device filter too; the shown
-                    # filter must hold every value (measured on the 60F: `policy id: 5-5` beside the tuple), as FP-05.
+                    # filter must hold every value (measured on the 60F: `policy id: 5-5` beside the tuple).
                     applied_session_filter(_diagnose(shell, display, context), expected)
             else:
                 shell.command(display + (" dst " if recipe == "sessions" else " addr ") + filter_operand(address))

@@ -162,7 +162,7 @@ def vlan_answer(access, vlan: str) -> str:
 
 
 def _vlan_plan_prechecks(access, plan) -> list:
-    """eos switchport admin (E05/E19): the VLAN database of the switch agrees with the snapshot; a deleted VLAN carries no traffic."""
+    """eos switchport admin: the VLAN database of the switch agrees with the snapshot; a deleted VLAN carries no traffic."""
     key, op = plan["key"], plan["op"]
     exists = eos.vlan_exists(vlan_answer(access, key), key)
     if exists != (op != "create"):
@@ -753,7 +753,7 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, pending_v
 
 
 def poe_answer(access, key: str, *, check=False) -> dict:
-    """eos port maintenance (E06/E07): show poe interface N of the write account (Privileged EXEC in the Arista EOS manual); a switch
+    """eos port maintenance: show poe interface N of the write account (Privileged EXEC in the Arista EOS manual); a switch
     without PoE hardware answers "% Unavailable command (not supported on this hardware platform)" (measured)."""
     try:
         command = "show poe interface %s" % key
@@ -770,7 +770,7 @@ def poe_answer(access, key: str, *, check=False) -> dict:
 
 
 def _capability_prechecks(access, plan, before, after) -> None:
-    """eos port maintenance (E06/E07/E23): a new speed must be listed in show interfaces N hardware, a new MTU must not exceed the
+    """eos port maintenance: a new speed must be listed in show interfaces N hardware, a new MTU must not exceed the
     Ethernet MTU of the port, a PoE change needs a port with PoE whose state is readable; all before any write."""
     key = plan["key"]
     if plan["table"] == eos.POE_TABLE or after.get("poe") != before.get("poe"):
@@ -801,7 +801,7 @@ def _capability_prechecks(access, plan, before, after) -> None:
 
 
 def link_state(access, key: str) -> str:
-    """eos port maintenance (E08): the Status column of show interfaces N status of the check account."""
+    """eos port maintenance: the Status column of show interfaces N status of the check account."""
     return eos.link_state(access.check_query("show interfaces %s status" % key), key)
 
 
@@ -1005,7 +1005,7 @@ def observe(access, plan, *, before=False):
     return state
 
 
-# ---- 1.0.12 eos port ownership (EP14): ordered profile batches under one commit timer ----
+# ---- 1.0.12 eos port ownership: ordered profile batches under one commit timer ----
 # One configuration session holds one commit timer for the whole batch (install_safeguard). The steps are written one
 # by one and read back after each write; a failing step returns the written ones in reverse order, and the timer
 # returns the whole configuration when that is not proven. Routing and BGP profiles stage their change in the session

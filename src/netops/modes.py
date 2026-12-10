@@ -8,6 +8,8 @@ import os
 import sys
 
 from netops_core import security_modes as modes
+from netops_core.disclosure_strict.reporting import disclosure_report
+from netops_core.firmware_warnings import catalog_platform
 
 from .files import STATE, UIDS
 from .state import OperatorAccessError, read_state_settings, require_initialized
@@ -27,15 +29,22 @@ def directory():
 
 def add_parser(commands):
     mode = commands.add_parser("mode", help=HELP, description=HELP + ". Values of --admin-gate: enforce (default; "
-                               "Admin refuses changes on firmware NetOps has not verified) or warn (the 1.0.18 "
-                               "behaviour: a warning, nothing is blocked).")
+                               "Admin rejects covered operations on unknown or unaccepted unverified firmware) or "
+                               "warn (the 1.0.18 behaviour: Admin reports firmware support and leaves its other "
+                               "checks in force). Values of --disclosure: strict (default) or standard (1.0.19 "
+                               "disclosure).")
     actions = mode.add_subparsers(dest="mode_action", required=True, metavar="{show,set,accept-firmware}")
-    actions.add_parser("show", help="effective modes, device exceptions, accepted builds, warnings, config_sha256")
+    actions.add_parser("show", help="effective modes, strict coverage, device exceptions, accepted builds, warnings, config_sha256")
     change = actions.add_parser("set", help="set the instance-wide or a device mode, or clear a device exception")
-    change.add_argument("--admin-gate", choices=modes.AXES["admin_gate"], help="admin_gate value")
+    operation = change.add_mutually_exclusive_group(required=True)
+    operation.add_argument("--admin-gate", choices=modes.AXES["admin_gate"], help="admin_gate value")
+    operation.add_argument("--disclosure", choices=modes.AXES["disclosure"], help="disclosure value")
+    operation.add_argument("--clear-axis", choices=("disclosure",),
+                           help="remove the disclosure setting at the selected scope; NetOps 1.0.19 can read the "
+                                "modes file only after all disclosure settings are removed")
+    operation.add_argument("--clear", action="store_true", help="with --device: remove the device exception")
     change.add_argument("--device", help="device or target name (an exception for this device only)")
-    change.add_argument("--clear", action="store_true", help="with --device: remove the device exception")
-    change.add_argument("--reason", required=True, help="why the mode changes (recorded in the audit)")
+    change.add_argument("--reason", help="why the mode changes (required, recorded in the audit)")
     accept = actions.add_parser("accept-firmware", help="accept one exact firmware build for the Admin gate, "
                                 "or revoke an acceptance")
     accept.add_argument("--platform", required=True, help="Admin platform, for example fortios")
@@ -49,10 +58,10 @@ def add_parser(commands):
 
 def check_arguments(parser, args):
     if args.mode_action == "set":
-        if args.clear and (args.device is None or args.admin_gate is not None):
-            parser.error("mode set --clear needs --device and no --admin-gate")
-        if not args.clear and args.admin_gate is None:
-            parser.error("mode set needs --admin-gate enforce|warn (or --device NAME --clear)")
+        if args.clear and args.device is None:
+            parser.error("mode set --clear needs --device")
+        if args.reason is None:
+            parser.error("mode set requires --reason")
     if args.mode_action == "accept-firmware" and not args.revoke:
         if bool(args.device) == bool(args.all_devices):
             parser.error("mode accept-firmware needs --device NAME (repeatable) or --all-devices; "
@@ -69,60 +78,83 @@ def actor():
     return "uid=%d" % euid()
 
 
-def inventory_names():
-    """Device names of the Helper, Auditor and Admin inventories; None when none can be read."""
+def inventory_devices():
+    """Device platforms and configured firmware; None when no inventory can be read."""
     from .files import read_private
-    found, readable = set(), False
+    found = None
     for path, owner in ((STATE / "helper" / "inventory.json", UIDS["helper"]),
                         (STATE / "auditor" / "inventory.json", UIDS["auditor"])):
         try:
             document = json.loads(read_private(path, INVENTORY_LIMIT, owner))
-        except FileNotFoundError:
-            continue
         except (OSError, ValueError, RecursionError):
             continue
         devices = document.get("devices") if isinstance(document, dict) else None
         if isinstance(devices, list):
-            readable = True
-            found.update(item["name"] for item in devices if isinstance(item, dict) and isinstance(item.get("name"), str))
+            if found is None:
+                found = {}
+            for item in devices:
+                if isinstance(item, dict) and isinstance(item.get("name"), str):
+                    name = item["name"]
+                    platform, _ = found.get(name, (None, None))
+                    found[name] = (platform or catalog_platform(item.get("platform")), None)
     try:
         document = json.loads(read_private(STATE / "admin" / "config.json", INVENTORY_LIMIT, UIDS["admin"]))
     except (OSError, ValueError, RecursionError):
         document = None
     devices = document.get("devices") if isinstance(document, dict) else None
-    if isinstance(devices, dict):
-        readable = True
-        found.update(name for name in devices if isinstance(name, str))
-    return found if readable else None
+    if not isinstance(devices, dict):
+        return found
+    if found is None:
+        found = {}
+    for name, item in devices.items():
+        platform, _ = found.get(name, (None, None))
+        admin_platform = catalog_platform(item.get("platform")) if isinstance(item, dict) else None
+        firmware = None
+        if admin_platform is not None and platform in (None, admin_platform):
+            firmware = item.get("firmware")
+        found[name] = (platform or admin_platform, firmware if isinstance(firmware, str) else None)
+    return found
 
 
 def show():
-    config = modes.load(directory(), UIDS["gateway"])
+    owner = UIDS["gateway"]
+    with modes.directory_lock(directory()):
+        config = modes.load(directory(), owner)
+        record = modes.record_file_change(directory(), owner, config) or modes.last_record(directory(), owner)
     document = config.document or {}
     effective = modes.resolve(config)
-    known = inventory_names()
+    devices = document.get("devices", {})
+    inventory = inventory_devices()
     warnings = []
     if config.error is not None:
         warnings.append("config_error: " + config.error + "; the default (strictest) mode applies")
-    if known is None:
+    if "disclosure" in document or any("disclosure" in entry for entry in devices.values()):
+        warnings.append("NetOps 1.0.19 cannot load this file (config_error; admin_gate falls back to enforce). "
+                        "To make it readable by 1.0.19, run netops mode set --clear-axis disclosure "
+                        '--reason "Make the modes file readable by 1.0.19" for each configured scope, with '
+                        "--device NAME for device exceptions. A rollback uses the preserved 1.0.19 instance.")
+    if inventory is None:
         if modes.names(config):
             warnings.append("no Helper, Auditor or Admin inventory could be read; device names were not checked")
     else:
-        for name in sorted(modes.names(config) - known):
+        for name in sorted(modes.names(config) - inventory.keys()):
             warnings.append("device " + name + " is in no Helper, Auditor or Admin inventory; check the name "
                             "(an unknown name leaves the device at the instance-wide mode)")
     report = {
         "file": str(directory() / modes.CONFIG_NAME),
         "config_present": config.present,
         "config_sha256": config.sha256,
-        "admin_gate": effective["admin_gate"],
-        "admin_gate_source": effective["admin_gate_source"],
-        "devices": document.get("devices", {}),
+        **effective,
+        "devices": devices,
+        "inventory": {name: disclosure_report(config, name, platform, firmware)
+                      for name, (platform, firmware) in (inventory or {}).items()},
         "admin_gate_accept": document.get(modes.ACCEPT_KEY, []),
         "warnings": warnings,
     }
     if config.error is not None:
         report["config_error"] = config.error
+    if config.sha256 is not None and record and record.get("config_sha256_after") == config.sha256:
+        report["source"] = record.get("source")
     print(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=True))
     return 0
 
@@ -134,17 +166,32 @@ def set_mode(args):
             if args.device not in devices:
                 raise ModeUsageError("device " + args.device + " has no exception to clear")
             del devices[args.device]
-        elif args.device is not None:
-            devices[args.device] = {**devices.get(args.device, {}), "admin_gate": args.admin_gate,
-                                    "reason": args.reason}
+        elif args.clear_axis:
+            entry = document if args.device is None else devices.get(args.device, {})
+            if args.clear_axis not in entry:
+                scope = "the instance" if args.device is None else "device " + args.device
+                raise ModeUsageError(scope + " has no " + args.clear_axis + " setting to clear")
+            del entry[args.clear_axis]
+            if args.device is not None and modes.AXES.keys().isdisjoint(entry):
+                del devices[args.device]
         else:
-            document["admin_gate"] = args.admin_gate
+            axis = "disclosure" if args.disclosure is not None else "admin_gate"
+            if args.device is None:
+                document[axis] = getattr(args, axis)
+            else:
+                entry = devices.setdefault(args.device, {})
+                entry[axis] = getattr(args, axis)
+                entry["reason"] = args.reason
         if not devices:
             del document["devices"]
         return document
     if args.device is not None:
         modes.check_name(args.device, "--device")
-    command = "set --clear" if args.clear else "set"
+    command = "set"
+    if args.clear:
+        command = "set --clear"
+    elif args.clear_axis:
+        command = "set --clear-axis " + args.clear_axis
     return modes.change(directory(), UIDS["gateway"], update, command=command, reason=args.reason, actor=actor())
 
 

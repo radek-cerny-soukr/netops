@@ -12,7 +12,7 @@ from types import MappingProxyType
 
 from netops_core.firmware_warnings import firmware_context
 
-from .. import engine, fortios_vdom, normalization, progress, wifi_rest
+from .. import derived_visibility, disclosure, engine, fortios_vdom, normalization, progress, wifi_rest
 from ..auth import TargetAuth, PolicyScopeError
 from . import adapter
 from . import model
@@ -361,6 +361,15 @@ def _assemble(auth, scope, module, steps, budget):
     row = model.blank_device(auth.alias, scope.platform)
     attempt_start = time.monotonic()
     reads = _run_reads(auth, scope, steps, budget)
+    if derived_visibility.active():
+        # The strict view of the row: every answer by the class of its catalogue query; an HTTPS document has none.
+        for read in reads.values():
+            https = read.spec.transport == "https"
+            derived_visibility.record(scope.platform, None if https else read.spec.query, read.text,
+                                      kind=None if https else "", parameters=dict(read.spec.parameters))
+            if read.document is not None:
+                derived_visibility.record_values(scope.platform, None if https else read.spec.query, read.document,
+                                                 kind=None if https else "")
     attempted = [item for item in reads.values() if item.observed_at is not None]
     if attempted:
         row["duration_ms"] = max(0, int(1000 * (time.monotonic() - attempt_start)))
@@ -469,7 +478,7 @@ def _alias_lane(alias, deadline, cancelled):
                 _LANES[alias] = lock, count - 1
 
 
-def _target(row, auth, deadline, cancelled, secrets):
+def _target(row, auth, deadline, cancelled, secrets, strict=False):
     target, platform = row["target"], row["platform"]
     result = model.blank_device(target, platform)
     try:
@@ -488,7 +497,13 @@ def _target(row, auth, deadline, cancelled, secrets):
         with _alias_lane(target, deadline, cancelled) as acquired:
             target_end = min(deadline, time.monotonic() + model.TARGET_SECONDS)
             budget = Budget(target_end if acquired else time.monotonic(), cancelled)
-            result = engine.network_overview(auth, lambda: _assemble(auth, scope, module, steps, budget))
+            if not strict:
+                result = engine.network_overview(auth, lambda: _assemble(auth, scope, module, steps, budget))
+            else:
+                with derived_visibility.collecting() as sources:
+                    result = engine.network_overview(auth, lambda: _assemble(auth, scope, module, steps, budget))
+                result, coverage = derived_visibility.project(result, sources)
+                result["strict_coverage"] = coverage
             result.pop("ok")
             return result
     except Exception:
@@ -610,12 +625,14 @@ def run(plan, cancelled, deadline):
         if auth is not None:
             secrets.extend(auth.secrets)
     secrets = tuple(dict.fromkeys(secrets))
+    # The mode of each target, decided here: the reads run in worker contexts without the call input.
+    strict = {row["target"] for row in rows if disclosure.mode(row["target"]) == disclosure.STRICT}
     completed = {}
     queue = iter(zip(rows, auths, strict=True))
 
     def execute(row, auth):
         return _target(row, replace(auth, output_secrets=secrets) if auth else None,
-                       deadline, cancelled, secrets)
+                       deadline, cancelled, secrets, row["target"] in strict)
 
     def finish(row, result):
         completed[row["target"]] = result
@@ -650,6 +667,12 @@ def run(plan, cancelled, deadline):
             if field in row:
                 row[field] = engine._overview_redact(row[field], secrets=secrets)
     _size_bound(output)
+    if strict:
+        # A strict row without a projection (not read, or cut to its count) carries no device value.
+        output["strict_layer"] = derived_visibility.strict_fields(derived_visibility.FACTS)["strict_layer"]
+        for row in output["devices"]:
+            if row["target"] in strict:
+                row.setdefault("strict_coverage", derived_visibility.FACTS)
     output["summary"] = _summary(output["devices"])
     if selection["remaining"] or selection["unverified"] or output["summary"]["partial"]:
         output["status"] = "partial"

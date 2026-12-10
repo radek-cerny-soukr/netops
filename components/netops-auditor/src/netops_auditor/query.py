@@ -733,14 +733,13 @@ def _by_fingerprint(findings) -> dict:
     return items
 
 
-def _compare_items(items, fingerprints) -> tuple:
-    entries = [_compare_entry(items[fingerprint]) for fingerprint in fingerprints]
-    return tuple(
-        sorted(entries, key=lambda item: (item["rule_id"], item["object_key"], item["fingerprint"]))
-    )
+def _compare_items(items, fingerprints, present) -> tuple:
+    entries = sorted((items[fingerprint] for fingerprint in fingerprints),
+                     key=lambda item: (item["rule_id"], item["object_key"], item["fingerprint"]))
+    return tuple(present(item, _compare_entry(item)) for item in entries)
 
 
-def compare(store, tenant, device, first_run_id, second_run_id) -> dict:
+def compare(store, tenant, device, first_run_id, second_run_id, *, present=lambda _finding, entry: entry) -> dict:
     _checked_text("tenant", tenant)
     _checked_text("device", device)
     first = _checked_run(store, tenant, device, first_run_id)
@@ -756,9 +755,9 @@ def compare(store, tenant, device, first_run_id, second_run_id) -> dict:
     second_findings = tuple(item for item in second_findings if item["rule_id"] not in skipped)
     before = _by_fingerprint(first_findings)
     after = _by_fingerprint(second_findings)
-    added = _compare_items(after, frozenset(after) - frozenset(before))
-    removed = _compare_items(before, frozenset(before) - frozenset(after))
-    kept = _compare_items(after, frozenset(after) & frozenset(before))
+    added = _compare_items(after, frozenset(after) - frozenset(before), present)
+    removed = _compare_items(before, frozenset(before) - frozenset(after), present)
+    kept = _compare_items(after, frozenset(after) & frozenset(before), present)
     return {
         "tenant": tenant,
         "device": device,

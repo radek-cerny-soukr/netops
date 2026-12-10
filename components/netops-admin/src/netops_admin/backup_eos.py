@@ -225,7 +225,7 @@ def unseal(source, output):
 
 
 def restore_preflight(source, running_text, accounts, *, unsaved, management_addresses):
-    """E42: check an encrypted EOS backup against the switch and plan its session-based restore (eos_maintenance).
+    """Check an encrypted EOS backup against the switch and plan its session-based restore (eos_maintenance).
     This helper plans only. The Admin config-restore operation uses its path checks before staging the archive."""
     from . import eos_maintenance
 

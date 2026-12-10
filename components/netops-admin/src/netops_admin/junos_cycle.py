@@ -1,4 +1,4 @@
-"""Port bounce and PoE cycle (J10) of one Junos port.
+"""Port bounce and PoE cycle of one Junos port.
 
 New requests use the shared one-shot journal. The timer-based runner below describes
 the historical operation whose records still need recovery.
@@ -20,7 +20,8 @@ recover). A link or a powered device that does not return within the wait leaves
 operational failure recorded; a PoE cycle without restored power finishes as reverted.
 
 Not measured on a physical port: the time until a link is up again (vJunos: ge-0/0/9 is a virtual port) and all of PoE
-(vJunos has no PoE controller): the PoE layout comes from the Juniper EX documentation (fixtures/junos_g138).
+(vJunos has no PoE controller): the PoE layout comes from the Juniper EX documentation
+(tests/fixtures/junos_junos_port_maintenance/PROVENANCE.md).
 """
 from __future__ import annotations
 

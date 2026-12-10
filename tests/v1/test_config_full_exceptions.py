@@ -19,7 +19,7 @@ class ExactPublicFieldExceptions(TestCase):
         for path,field,value in CASES:
             with self.subTest(field=field):
                 self.assertIn('set '+field+' '+value+'\n',self.render('fortiadc',path,field,value))
-                # W6: outside its mapped path (or on another platform) the field is published as well.
+                # Outside its mapped path (or on another platform) the field is published as well.
                 self.assertIn('set '+field+' '+value+'\n',
                               self.render('fortiadc',('load-balance profile',),field,value,public_path=path))
                 self.assertIn('set '+field+' '+value+'\n',

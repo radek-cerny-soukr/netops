@@ -1,5 +1,5 @@
-"""E23 Ruckus Unleashed Admin: WLAN tuning (R30), the single-radio action (RUC-06), SNMPv2 agent (R26), AAA server
-(R25), restore (R28) and upgrade (R29), through the common Admin engine and the maintenance command, against the
+"""Ruckus Unleashed Admin: WLAN tuning, the single-radio action, SNMPv2 agent, AAA server,
+restore and upgrade, through the common Admin engine and the maintenance command, against the
 simulated R610 of fake_ruckus_e23 (an interpreter of the documented Unleashed 200.15 CLI lines that applies every typed
 line to its configuration model). Every write test compares independent copies of the device model before, after and
 after the return; where a return cannot restore everything (the undo of enabling the SNMPv2 agent keeps the

@@ -1,0 +1,13 @@
+{"arguments": ["[redacted]"], "command": "no boot config", "kind": "command", "line": 8, "path": []}
+{"arguments": ["[redacted]"], "command": "no boot config", "kind": "command", "line": 9, "path": []}
+{"arguments": ["[redacted]"], "command": "boot config", "kind": "command", "line": 10, "path": []}
+{"arguments": ["[redacted]"], "command": "no boot config", "kind": "command", "line": 11, "path": []}
+{"arguments": ["[redacted]"], "command": "cli", "kind": "command", "line": 13, "path": []}
+{"arguments": ["[redacted]"], "command": "syslog", "kind": "command", "line": 15, "path": []}
+{"arguments": ["[redacted]"], "command": "syslog", "kind": "command", "line": 16, "path": []}
+{"arguments": ["[redacted]"], "command": "no web-server", "kind": "command", "line": 18, "path": []}
+{"arguments": ["[redacted]"], "command": "web-server", "kind": "command", "line": 19, "path": []}
+{"arguments": [], "command": "no ntp", "kind": "command", "line": 21, "path": []}
+{"arguments": ["[redacted]"], "command": "ntp", "kind": "command", "line": 22, "path": []}
+{"arguments": [], "command": "ip routing", "kind": "command", "line": 24, "path": []}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 26, "path": [{"key": "isis", "kind": "router"}]}

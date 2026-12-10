@@ -1,0 +1,90 @@
+<UNVERIFIED:arista-eos-opaque-line>
+hostname edge-eos
+!
+service routing protocols model multi-agent
+no aaa root
+aaa authentication login default local
+aaa authorization exec default local
+ip routing
+no ip routing
+ipv6 unicast-routing
+ip name-server vrf MGMT 192.0.2.53
+vrf instance MGMT
+   ip route 192.0.2.0/24 198.51.100.1
+   ipv6 route 2001:db8:10::/48 2001:db8::1
+vlan 16-18
+   name USERS
+interface Ethernet1
+   description uplink
+<UNVERIFIED:arista-eos-opaque-line>
+   description https://observer:example@router.invalid/
+   ip address 192.0.2.10/24
+   ip access-group EDGE in
+   ipv6 access-group EDGE6 out
+   ip ospf area 0.0.0.1
+   ipv6 address 2001:db8::10/64
+   switchport trunk allowed vlan 16-18
+   mtu 9000
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+   shutdown
+!
+ip access-list EDGE
+   counters per-entry
+   10 permit tcp host 192.0.2.10 any eq https log
+   20 deny icmp any 192.0.2.0/24
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+ipv6 access-list EDGE6
+   10 permit icmpv6 host 2001:db8::1 2001:db8:10::/48
+<UNVERIFIED:arista-eos-opaque-line>
+ip prefix-list CONNECTED seq 10 permit 192.0.2.0/24 le 32
+ipv6 prefix-list CONNECTED6 seq 10 permit 2001:db8::/32
+<UNVERIFIED:arista-eos-opaque-line>
+route-map EXPORT permit 10
+   match ip address prefix-list CONNECTED
+   set local-preference 125
+<UNVERIFIED:arista-eos-opaque-line>
+management ssh
+   idle-timeout 60
+   ip access-group EDGE in
+   vrf MGMT
+      no shutdown
+      ipv6 access-group EDGE6 in
+<UNVERIFIED:arista-eos-opaque-line>
+router ospf 1
+   passive-interface default
+   no passive-interface Ethernet1
+   redistribute connected route-map EXPORT
+router bgp 65000
+   router-id 192.0.2.10
+   neighbor 192.0.2.11 remote-as 65001
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+   maximum-paths 4 ecmp 4
+   address-family ipv4
+      neighbor 192.0.2.11 activate
+      neighbor 192.0.2.11 route-map EXPORT out
+      network 192.0.2.0/24
+!
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+interface Ethernet2
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+   description after-opaque-blocks
+end

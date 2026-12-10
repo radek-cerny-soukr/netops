@@ -569,7 +569,7 @@ def firmware_support(profile: Profile, firmware, *, unmeasured_operation=False, 
     they are part of the enrollment binding). model, the System Type of an ExtremeXOS device, selects the
     (model, build) entries of universal hardware; the result names no model.
 
-    It carries no message (§54): an operation without a live measurement is untested with no tested versions,
+    It carries no message: an operation without a live measurement is untested with no tested versions,
     and docs/verified-support.md describes the measured scope. A profile with measured false counts only the builds
     of its live Admin evidence; on any other build it stays untested with no tested versions."""
     name = PLATFORM_NAMES[profile.platform]

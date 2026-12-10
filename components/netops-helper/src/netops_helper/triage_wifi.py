@@ -883,7 +883,7 @@ def full_page(result, history_limit=100, history_offset=0):
     return result
 
 
-# --- wireless path (RP02, RP09): Ruckus Unleashed client triage --------------------------------------------------------
+# --- wireless path: Ruckus Unleashed client triage --------------------------------------------------------
 #
 # Measured on R610 on Ruckus Unleashed 200.15.6.212.27 (master AP, read with the admin `enable` CLI). Every read is a
 # catalogue `show` query of the same target. The device prints the client signal without a unit, so no signal
@@ -930,7 +930,7 @@ def _link_speed(text: str | None) -> int | None:
 
 def ruckus_relations(ap: dict[str, Any] | None, wlan: dict[str, Any] | None, client: dict[str, Any] | None,
                      ethinfo: list[dict[str, Any]] | None, client_query: str) -> dict[str, Any]:
-    """RP09: the AP management values, its LAN ports and the SSID -> VLAN -> AP port path as relations.
+    """The AP management values, its LAN ports and the SSID -> VLAN -> AP port path as relations.
 
     Only what the reads print is stated; the VLAN carried on the AP LAN port is not printed by Unleashed and is
     listed under `not_reported`, never inferred. `ethinfo` describes the master AP (the CLI's own device).

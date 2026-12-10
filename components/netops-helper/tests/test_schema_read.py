@@ -389,7 +389,7 @@ def test_schema_rejects_cli_failure_anywhere_in_control_output(tmp_path, monkeyp
 
 
 def test_a_secret_name_that_the_policy_lists_as_a_published_field_is_not_masked():
-    # Review sanit-w6, non-blocking: like configuration.FullConfigPolicy.secret, a field that the policy publishes at
+    # Like configuration.FullConfigPolicy.secret, a field that the policy publishes at
     # its path (user group / password: auto-generate|specify|disable) is no secret; elsewhere the name stays one.
     data=document()
     data["config"]["user group"]={"kind":"table","scope":"vdom","available":True,"attrs":{

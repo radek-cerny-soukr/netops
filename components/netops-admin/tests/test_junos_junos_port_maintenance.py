@@ -1,5 +1,5 @@
-"""Junos port maintenance (Junos ELS, vJunos-switch 26.2R1.7): port bounce (J11), PoE cycle (J10), persistent PoE disable (J09),
-speed, auto-negotiation and MTU (J23).
+"""Junos port maintenance (Junos ELS, vJunos-switch 26.2R1.7): port bounce, PoE cycle, persistent PoE disable,
+speed, auto-negotiation and MTU.
 
 Answers of the switch come from outputs measured on the lab switch (fixtures/junos_junos_port_maintenance, PROVENANCE.md); the PoE
 answers of an EX switch come from the Juniper documentation (vJunos has no PoE). Preview, apply, readback and the
@@ -69,7 +69,7 @@ def test_links_up_of_the_lab_switch():
     assert (row["admin"], row["link"]) == ("down", "down")
 
 
-# ---- J23: speed, auto-negotiation, MTU ----
+# ---- speed, auto-negotiation, MTU ----
 
 def test_link_parameters_are_rendered_and_predicted():
     plan = build_plan("junos", BASELINE.encode(), request(key=PORT, changes={"mtu": 9000, "speed": "1g",
@@ -122,7 +122,7 @@ def test_a_link_parameter_of_a_port_in_use_needs_the_impact(tmp_path):
     assert result["result"] == "ready", result
 
 
-# ---- J09: persistent PoE disable ----
+# ---- persistent PoE disable ----
 
 def test_poe_disable_and_enable_by_apply(tmp_path):
     device = FakeJunos()
@@ -156,7 +156,7 @@ def test_the_poe_table_is_changed_only_by_its_operation(tmp_path):
                  request(table="inline-power", key=PORT, changes={"admin-state": "disabled"})) == ["action_only_table"]
 
 
-# ---- J11: port bounce ----
+# ---- port bounce ----
 
 def test_bounce_previews_without_a_write_and_returns_the_port(tmp_path):
     device = FakeJunos()
@@ -254,7 +254,7 @@ def test_a_failed_return_leaves_the_timer_to_bring_the_port_back(legacy_cycle, t
     assert device.lines == BASE and not device.pending()
 
 
-# ---- J10: PoE cycle ----
+# ---- PoE cycle ----
 
 def test_poe_cycle_returns_the_power(tmp_path):
     device = FakeJunos()

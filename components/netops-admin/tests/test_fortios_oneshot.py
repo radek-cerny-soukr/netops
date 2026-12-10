@@ -900,6 +900,8 @@ def test_former_poe_reset_plan_is_only_read_for_status_and_recovery(tmp_path, mo
                 del plan["snapshot_input"], plan["secret_digest"]
                 plan["snapshot_sha256"] = hashlib.sha256(raw.encode()).hexdigest()
                 plan["rest_sha256"] = fortios.load(raw, plan["firmware"]).rest_digest(plan["table"], plan["key"])
+                # a plan of 1.0.13 has no rest scope (1.0.20) and hashes the whole rest
+                plan.pop(engine.REST_SCOPE, None)
             plan["plan_sha256"] = engine.plan_digest(plan)
         journal(runtime, record, name, detail)
         if name == "restored_observed":
@@ -969,6 +971,9 @@ def test_legacy_fortios_safeguard_uses_legacy_recover(tmp_path, monkeypatch):
     record = apply(runtime, "port-bounce", request, preview)
     plan = record["plan"]
     plan["inverse"] = plan.pop("oneshot")["steps"][-1]["commands"]
+    # a safeguarded plan of a former build has no rest scope (1.0.20) and hashes the whole rest
+    plan.pop(engine.REST_SCOPE, None)
+    plan["rest_sha256"] = fortios.load(switch.snapshot(), plan["firmware"]).rest_digest(plan["table"], plan["key"])
     plan["predicted"]["after"] = {**plan["predicted"]["before"], "status": "down"}
     plan["safeguard_id"] = record["change_id"]
     plan["plan_sha256"] = engine.plan_digest(plan)
@@ -987,7 +992,7 @@ def test_legacy_fortios_safeguard_uses_legacy_recover(tmp_path, monkeypatch):
 
 
 def test_fixtures_contain_no_device_derived_identifier():
-    # §19: an automatic trunk name is derived from a hardware address; only documentation values may remain
+    # An automatic trunk name is derived from a hardware address; only documentation values may remain
     for path in [*CAPTURES.glob("*.txt"), *CAPTURES.glob("*.out")]:
         for found in re.findall(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{12}(?![0-9A-Fa-f])", path.read_text()):
             assert found == "00005E005300", (path.name, "device-derived identifier")

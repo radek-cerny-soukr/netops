@@ -87,9 +87,9 @@ SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 # What an alternative notation of an excepted build adds to it: a numeric build id (4.36.1F-48405728.4361F),
 # never a patch name (33.7.1.6-patch1-11 is another build than 33.7.1.6).
 ALTERNATIVE_SUFFIX = re.compile(r"[-.+][0-9][0-9A-Za-z.]*")
-# Exact platform/build pairs that the live role release check (--check-live-roles) does not require for a new
-# release: these builds are not installed live again, their existing evidence stays (maintainer decision §80,
-# NetOps 1.0.18; §81 for the FortiOS and FortiSwitchOS builds replaced in the lab by 7.6.9, 8.0.3 and 8.0.2).
+# The live role release check (--check-live-roles) reuses recorded evidence for these platform/build pairs
+# without requiring a fresh live run. FortiOS 7.6.9 and 8.0.3 and FortiSwitchOS 8.0.2 replaced the corresponding
+# Fortinet builds in the lab.
 LIVE_ROLE_EXCEPTIONS = (("x440-g2", "33.7.1.6"), ("proxmox-ve", "13.7"), ("fortigate-60f", "7.6.8 build3744"),
                         ("fortigate-80f", "8.0.2 build0251"), ("fortiswitch-224e-poe", "8.0.1 build0069"))
 # Tool names of the Auditor server (TOOL_NAMES and its delegated collection tool): their evidence counts for Auditor.

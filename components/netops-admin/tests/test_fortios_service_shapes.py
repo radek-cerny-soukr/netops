@@ -1,4 +1,4 @@
-"""Custom services with protocol ICMP or IP and with several port ranges (FP-26) through Admin preview/apply/undo.
+"""Custom services with protocol ICMP or IP and with several port ranges through Admin preview/apply/undo.
 
 The fake device replays what FortiGate-60F 7.6.8 build3744 showed (fixtures/fortios_7_6_8_service_shapes): an ICMP
 service prints ``unset icmptype``/``unset icmpcode`` while they are empty, an IP service omits protocol-number 0, and

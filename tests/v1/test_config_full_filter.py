@@ -180,7 +180,7 @@ class FullConfigurationFilter(TestCase):
         for response in (marked, field):
             self.fields(response)
             self.assertEqual(response['matched_lines'], 1)
-            # W6: a field outside the policy is published and can be searched.
+            # A field outside the policy is published and can be searched.
             self.assertEqual(response['untrusted_device_output'],
                              '    set future-decode-mode DECODE-FIXTURE\n')
         self.assertNotEqual(marked['filter_sha256'], field['filter_sha256'])

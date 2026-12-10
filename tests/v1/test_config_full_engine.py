@@ -447,10 +447,12 @@ class FullConfigurationEngine(TestCase):
                     with self.assertRaises(PolicyScopeError):
                         Proxy._authorize_tool('config_read',args,entry,section)
     def test_mcp_forwards_modes_and_keeps_auth_context_position(self):
-        from netops_helper import server
+        from netops_helper import disclosure, server
         auth=enrolled()
         tool=getattr(server.config_read,'fn',server.config_read)
-        with mock.patch.object(server,'_auth',return_value=auth) as decode, mock.patch.object(server,'engine_config_read',return_value={'ok':True}) as read:
+        # The standard view forwards the call unchanged (the strict view reads the snapshot it projects).
+        standard=disclosure.Input({'schema':'netops-security-modes-1','disclosure':'standard'})
+        with disclosure.use(standard), mock.patch.object(server,'_auth',return_value=auth) as decode, mock.patch.object(server,'engine_config_read',return_value={'ok':True}) as read:
             self.assertEqual(tool('fixture','fortios','all',True,'',0,48000,'context',redaction='full',include_defaults=True,
                                   redaction_context=['fixture-session-redaction']),{'ok':True})
             decode.assert_called_once_with('fixture','context')
@@ -491,7 +493,7 @@ class FullConfigurationEngine(TestCase):
                 self.read()
         self.assertEqual(len(c._SNAPSHOTS),0)
         auth=replace(enrolled(),ssh_platform='fortiadc')
-        # STARTUP (2026-11-17): an untested FortiADC build is no failure category; another product still is.
+        # An untested FortiADC build is no failure category; another product still is.
         with mock.patch.object(engine,'read_from_device',side_effect=self.wire(status=ADC_STATUS.replace('FortiADC-KVM v','FortiGate-VM64 v'))):
             with self.assertRaises(ValueError) as error:
                 engine.config_read(auth,'fortiadc','all',True,redaction='full')

@@ -1,4 +1,4 @@
-"""IPSEC-STATUS (1.0.12, FP-09): FortiOS IPsec tunnel detail (phase 1/2, selectors, counters, DPD) with key redaction.
+"""IPSEC-STATUS (1.0.12): FortiOS IPsec tunnel detail (phase 1/2, selectors, counters, DPD) with key redaction.
 
 Device text comes from tests/fixtures/real/fortios/fg60f_7.6.8_ipsec_ipsec_status_20261118 (PROVENANCE.md): the exec output a
 read-only account received from the lab FortiGate-60F 7.6.8 build 3744 for the permanent test tunnel `netops-ipsec`
@@ -375,7 +375,7 @@ def test_r2_redacts_labeled_keys_before_hash_paging_and_parsing(wire):
     output = "".join(pages)
     assert len(pages) > 1
     for label, _ in lines:
-        # W1: every label stays and only its value is masked; after psksecret = the worker writes its own marker
+        # Every label stays and only its value is masked; after psksecret = the worker writes its own marker
         # over the whole multiword value.
         expected = re.compile(re.escape(label.rstrip(" ")) + r" ?(?:<REDACTED>|\[REDACTED\])")
         assert any(expected.fullmatch(line) for line in output.splitlines()), label

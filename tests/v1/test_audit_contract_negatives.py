@@ -11,6 +11,7 @@ from netops import gateway
 from netops.audit import Audit
 from netops.gateway import AuditBoundary, RemoteTool
 from netops.redaction import redact
+from netops_core.disclosure_strict import strict_layer
 
 TOKEN = "synthetic-gateway-token-for-test-only-123456"
 NO_FINDING = "No finding matches the requested fingerprint for this device"
@@ -193,17 +194,21 @@ class AuditContractNegatives(unittest.IsolatedAsyncioTestCase):
     async def test_same_shape_for_other_role_or_tool_is_not_rewritten(self):
         for role, name in (("helper", "finding_detail"), ("auditor", "list_findings")):
             with self.subTest(role=role, name=name):
-                result = await self.run_tool(role, name, self.wire({"result": None}))
+                body = {"result": None}
+                if role == "auditor":
+                    body["strict_layer"] = strict_layer()
+                result = await self.run_tool(role, name, self.wire(body))
                 self.assertFalse(result.is_error)
                 self.assertEqual(result.content, [])
-                self.assertEqual(result.structured_content, {"result": None})
+                self.assertEqual(result.structured_content, body)
                 self.assertNotIn(NO_FINDING, self.rendered(result))
 
     async def test_existing_finding_passes_unchanged(self):
-        result = await self.run_tool("auditor", "finding_detail", self.wire({"result": {"id": 1}}))
+        finding = {"id": 1, "strict_layer": strict_layer()}
+        result = await self.run_tool("auditor", "finding_detail", self.wire({"result": finding}))
         self.assertFalse(result.is_error)
         self.assertEqual(result.content, [])
-        self.assertEqual(result.structured_content, {"result": {"id": 1}})
+        self.assertEqual(result.structured_content, {"result": finding, "strict_layer": strict_layer()})
         self.assertNotIn(NO_FINDING, self.rendered(result))
 
     async def test_token_recheck_read_failure_closes_connection_without_request_audit(self):

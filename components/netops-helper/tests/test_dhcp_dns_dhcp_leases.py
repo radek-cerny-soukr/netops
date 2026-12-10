@@ -1,4 +1,4 @@
-"""DHCP-DNS (1.0.12, FP-12): all DHCP leases of a FortiGate in one read.
+"""DHCP-DNS (1.0.12): all DHCP leases of a FortiGate in one read.
 
 Real RO captures of the lab FG-60F, FortiOS 7.6.8 build3744, 2026-11-20 (anonymised, see the README next to the
 fixtures). The SSH transport is faked; the captured text goes through the real engine and parser. Variants made by

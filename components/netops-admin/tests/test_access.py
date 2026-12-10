@@ -259,7 +259,7 @@ def stderr_access(monkeypatch, answers, platform="exos"):
 
 
 def test_ssh_client_warning_on_stderr_keeps_the_poe_not_capable_code(monkeypatch):
-    """N01: rc 250, the single stdout line and the SSH client warning on stderr give poe_not_capable."""
+    """Exit status 250, the single stdout line and the SSH client warning on stderr give poe_not_capable."""
     import pytest
     from netops_admin import exos
     command = "show inline-power info ports 13"
@@ -291,7 +291,7 @@ def test_stderr_only_answers_stay_joined_for_the_readers_that_need_them(monkeypa
     assert "admin" in handle.own_query("show accounts")
 
 
-# verification (B02): the refusal exactly as the runtime engine image received it live on 2026-11-17 from X440 port 13 and
+# verification: the refusal exactly as the runtime engine image received it live on 2026-11-17 from X440 port 13 and
 # X435 port 9 over a lab R/W account (EXOS 33.7.1.6-patch1-11): stdout "Port N is not inline-power capable", exit status 250,
 # and the OpenSSH post-quantum warning on stderr. The replay goes through DeviceAccess._query, as the live call did.
 def _replay(name):

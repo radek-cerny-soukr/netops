@@ -1,6 +1,6 @@
 """Per-operation firmware_support and plan digests are independent of connection warnings.
 
-The golden digests were computed by private measurement record on the unchanged dev-1.0.12 tree (fef1757),
+The golden digests were computed by private measurement record on the unchanged dev-1.0.12 tree,
 where the same plans had no firmware_support: a tested plan keeps the plan_sha256 of 1.0.10/1.0.11.
 """
 from __future__ import annotations
@@ -19,10 +19,9 @@ from netops_admin.request import parse_request
 # A FortiOS plan also binds snapshot_input and secret_digest, so its digest differs from
 # the one of 1.0.10-1.0.13 on purpose (a preview of 1.0.13 is never approvable after the upgrade: plan_changed)
 FORTIOS_1013 = "72f85c581357136f1e2f9f457cb42555b76d78e06c2edaa3685fee3873858823"
-# The FortiOS plan of 1.0.14-1.0.17 bound snapshot_input "redacted-v1". 1.0.18 (W13, commit 27cbfc53 "Svaž náhledy
-# FortiOS a Fabric Engine s redakcí v2", §83) binds "redacted-v2", so the digest changed on purpose; the rest of the
-# bound content is unchanged (test_the_redacted_v1_form_differs_only_in_its_snapshot_input), and a plan of the old
-# form ends with redaction_version_changed.
+# FortiOS plans in 1.0.14–1.0.17 bound snapshot_input "redacted-v1". Version 1.0.18 binds "redacted-v2",
+# which intentionally changes the digest while preserving the other bound content. A redacted-v1 plan
+# ends with redaction_version_changed.
 FORTIOS_REDACTED_V1 = "b9d8269c081cdeb629b0b5e100d1939f764d4c66f6446e2e60cfed8b66a438b7"
 GOLDEN = {
     ("fortios", None): "fa0b4f4e46b5ef7ca877563143c8a4bc13d8e6398bbda5bf48c133e0a3e820e8",
@@ -58,7 +57,7 @@ def test_tested_plans_keep_the_golden_digest(platform, firmware, fortios_snapsho
 
 
 def test_the_redacted_v1_form_differs_only_in_its_snapshot_input(fortios_snapshot):
-    """The golden FortiOS digest changed only by the redaction version of W13: the same content with
+    """The golden FortiOS digest changed only by the switch to redaction version 2: the same content with
     snapshot_input redacted-v1 has the digest of 1.0.14-1.0.17, and such a plan needs a new preview."""
     plan = _plan("fortios", fortios_snapshot)
     assert plan["snapshot_input"] == fortios_redact.SNAPSHOT_INPUT == "redacted-v2"
@@ -77,7 +76,7 @@ def test_untested_plan_binds_its_status_in_the_digest(firmware, exos_snapshot):
     # the profile versions and the builds with live Admin evidence of the table (live_admin_builds, 1.0.19)
     assert support["tested_versions"] == ["33.7.1.6", "33.6.1.14", "33.7.1.6-patch1-11",
                                           "4220-12P-4X-SwitchEngine 33.7.1.6-patch1-32"]
-    assert support["message"] is None  # §54: no qualifying sentence (int-a9-r4)
+    assert support["message"] is None  # No qualifying sentence
     content = _content_1011(plan)
     assert plan["plan_sha256"] != content
     unbound = json.loads(json.dumps(plan))
@@ -226,7 +225,7 @@ def test_tool_descriptions_omit_operation_qualification():
             return {tool.name: tool for tool in await client.list_tools()}
 
     tools = asyncio.run(run())
-    # §54 (int-a9-r4): the field is named, but no instruction or description qualifies a firmware or function
+    # The field is named, but no instruction or description qualifies a firmware or function
     qualifying = ("untested", "show the warning", "tested version", "live verification", "verified scope",
                   "is not among the versions", "may or may not", "firmware outside", "measur", "qualif",
                   "unverified function", "without a live")

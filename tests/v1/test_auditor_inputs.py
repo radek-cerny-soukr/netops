@@ -62,6 +62,9 @@ class AuditorImports(unittest.TestCase):
         self.assertEqual(path.stat().st_uid, os.geteuid())
         self.assertEqual(path.stat().st_nlink, 1)
         self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+        metadata = path.with_suffix(".conf.disclosure.json")
+        self.assertEqual(json.loads(metadata.read_bytes()), {"disclosure_at_capture": "standard"})
+        self.assertEqual(metadata.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.invoke("import-snapshot", b"changed")[0], 2)
         self.assertEqual(path.read_bytes(), data)
         self.assert_clean_staging()
@@ -118,6 +121,9 @@ class AuditorImports(unittest.TestCase):
             ["run", "--platform", "fortios", "--config", str(snapshot)],
             ["collect", "--inventory", str(inventory)],
         ):
+            if command[0] == "collect":
+                # Prior releases wrote just the configuration file.
+                snapshot.with_suffix(".conf.disclosure.json").unlink()
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = cli.main([*command, "--tenant", "example-tenant", "--device", "example-device",
@@ -323,19 +329,36 @@ class AuditorImports(unittest.TestCase):
     def test_post_publish_sync_failure_reports_uncertain_complete_file(self):
         (self.root / "inputs").mkdir(mode=0o700)
         original = os.fsync
-        calls = 0
+        snapshot = self.root / "inputs/example.conf"
+
         def fail_directory(fd):
-            nonlocal calls
-            calls += 1
-            if calls == 2:
+            if snapshot.is_file():
                 raise OSError(CANARY)
             return original(fd)
         with patch("netops.auditor_inputs.os.fsync", fail_directory):
             code, output, errors = self.invoke("import-snapshot", b"complete")
         self.assertEqual((code, output), (2, ""))
         self.assertIn("uncertain", errors)
-        self.assertEqual((self.root / "inputs/example.conf").read_bytes(), b"complete")
-        self.assertEqual((self.root / "inputs/example.conf").stat().st_nlink, 1)
+        self.assertEqual(snapshot.read_bytes(), b"complete")
+        self.assertEqual(snapshot.stat().st_nlink, 1)
+        self.assert_clean_staging()
+
+    def test_import_retry_reuses_metadata_after_interrupted_publication(self):
+        snapshot = self.root / "inputs/example.conf"
+        original = os.link
+
+        def fail_snapshot(source, destination, **kwargs):
+            if destination == snapshot.name:
+                raise OSError(CANARY)
+            return original(source, destination, **kwargs)
+
+        with patch("netops.auditor_inputs.os.link", fail_snapshot):
+            self.assertEqual(self.invoke("import-snapshot", b"first")[0], 2)
+        self.assertFalse(snapshot.exists())
+        metadata = snapshot.with_suffix(".conf.disclosure.json")
+        self.assertEqual(json.loads(metadata.read_bytes()), {"disclosure_at_capture": "standard"})
+        self.assertEqual(self.invoke("import-snapshot", b"second")[0], 0)
+        self.assertEqual(snapshot.read_bytes(), b"second")
         self.assert_clean_staging()
 
     def test_preexisting_staging_collision_is_never_removed(self):

@@ -16,13 +16,17 @@ import pytest
 from netops import auditor_delegation, gateway, ipc, operator, worker
 from netops.files import write_private
 from netops_auditor import cli, fortios_audit, inventory, l1_linux, mcp_server, store as store_module
+from netops_auditor.disclosure import COVERAGE_ORDER, NO_DEVICE_TEXT_TOOLS, STRICT_TOOLS
 from netops_auditor.store import Store
+from netops_core import security_modes
+from netops_core.disclosure_strict import strict_layer
 from test_channel_events_on_failure import CONSOLE, DEVICE, DUMP, LOGIN, stored, write_inventory, write_vault
 from test_fabric_engine_auditor import _fake_transport, _responses
 from netops_auditor import fabric_engine_collect as fabric
 from test_fortinet_ssh_collection import LDAP_COMMAND, PUBLIC_KEY, READBACKS, _fake_client
 from test_fortios_delegated_profile import HIDDEN_RULES, SNAPSHOT, live_replies, restricted_client
 from test_linux_auditor import CANARY, LinuxHost, _canary_sources
+from test_schema_reports import fixture as schema_report_fixture
 
 OWNER = "synthetic-owner-authentication-token-for-tests"
 COLLECTOR = "synthetic-collector-authentication-token-for-tests"
@@ -30,17 +34,23 @@ OBSERVER = "synthetic-observer-authentication-token-for-tests"
 OUTSIDER = "synthetic-outsider-authentication-token-for-tests"
 SECOND_DEVICE = "other-firewall"
 PROFILE_PASSWORD = "audit-canary"
-SECURITY_MODES = {"admin_gate": "enforce", "admin_gate_source": "default"}
+SECURITY_MODES = {"admin_gate": "enforce", "admin_gate_source": "default", "disclosure": "strict",
+                  "disclosure_source": "default"}
 
 
 def split_security_modes(result):
-    """Check the security_modes field the gateway adds to every tool response (structured and text) and return
-    the structured content without it, so the rest of the response is still compared exactly."""
+    """Check the gateway's disclosure metadata before comparing the tool payload."""
     structured = dict(result["structuredContent"])
     assert structured.pop("security_modes") == SECURITY_MODES
     texts = [json.loads(block["text"]) for block in result["content"] if block["type"] == "text"]
-    # A non-object result (a list) gets a separate text block that carries only the field.
-    assert any(isinstance(text, dict) and text.get("security_modes") == SECURITY_MODES for text in texts)
+    expected = {"security_modes": SECURITY_MODES, **{key: structured[key] for key in
+                ("strict_layer", "strict_coverage", "disclosure_summary")}}
+    assert any(isinstance(text, dict) and all(key in text and text[key] == value for key, value in expected.items())
+               for text in texts)
+    assert structured.pop("disclosure_summary") is None
+    if structured["strict_layer"] in (None, "no-device-text"):
+        structured.pop("strict_layer")
+        assert structured.pop("strict_coverage") == "none"
     return structured
 
 
@@ -112,7 +122,7 @@ def test_legacy_grants_migrate_once_and_require_read_only_group_access(tmp_path,
 
 @pytest.mark.parametrize("case", ("scope", "revoked-before-ssh", "revoked-before-commit",
                                   "changed-collect", "revoked-before-delivery", "cancelled-rpc",
-                                  "catalog", "complete", "fabric-engine", "linux"))
+                                  "catalog", "complete", "fabric-engine", "linux", "disclosure"))
 def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplog, capsys, case):
     settings = _settings(tmp_path)
     profiles, grants = operator._delegation_document(settings, OWNER)
@@ -264,6 +274,79 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
                 return split_security_modes(result), result.get("isError", False)
 
             store_path = private / auditor_delegation.PROFILE_DIR / "collection" / "store.sqlite"
+            if case == "disclosure":
+                async def strict_call(bearer, name, arguments):
+                    result = await rpc(bearer, "tools/call", {"name": name, "arguments": arguments})
+                    assert not result.get("isError"), (name, result)
+                    answer = result["structuredContent"]
+                    expected_layer = "no-device-text" if name in NO_DEVICE_TEXT_TOOLS else strict_layer()
+                    assert answer["strict_layer"] == expected_layer, name
+                    assert answer["security_modes"]["disclosure"] == "strict", name
+                    assert answer["security_modes"]["disclosure_source"] == "default", name
+                    assert "disclosure_summary" in answer and isinstance(answer["strict_coverage"], str), name
+                    return answer
+
+                collected = await strict_call(COLLECTOR, "audit_collect", {"device": DEVICE})
+                assert collected["ok"]
+                with mcp_server.ReadOnlyStore(store_path) as store:
+                    run = store.last_run("default", DEVICE)
+                    assert run["disclosure_at_capture"] == "strict"
+                    finding = store.findings_for_run("default", run["id"])[0]
+                # The restricted profile keeps unevaluated rules. Compare two evaluated owner runs.
+                with Store(private / "store.sqlite") as store:
+                    next_owner_id = store.record_run("default", DEVICE, "c" * 64, "owner-second-run", "fortios", ())
+                report_dir = tmp_path / "schema"
+                report_dir.mkdir()
+                manifest, _, _ = schema_report_fixture(report_dir, tenant="default")
+                monkeypatch.setenv("NETOPS_AUDITOR_SCHEMA_REPORTS", str(manifest))
+                rules = await strict_call(COLLECTOR, "list_rules", {})
+                cases = {
+                    "audit_status": (COLLECTOR, {"device": DEVICE}),
+                    "list_findings": (COLLECTOR, {"device": DEVICE}),
+                    "finding_detail": (COLLECTOR, {"device": DEVICE, "fingerprint": finding["fingerprint"]}),
+                    "findings_summary": (COLLECTOR, {"device": DEVICE}),
+                    "rule_detail": (COLLECTOR, {"rule_id": rules["result"][0]["id"]}),
+                    "compare": (OWNER, {"device": DEVICE, "first_run_id": owner_id, "second_run_id": next_owner_id}),
+                    "schema_report": (OWNER, {"device": "device-a", "view": "reference"}),
+                }
+                assert {*cases, "audit_collect", "list_rules"} == STRICT_TOOLS
+                for name, (bearer, arguments) in cases.items():
+                    await strict_call(bearer, name, arguments)
+                # The read tools answer in the mode of the call: the strict answer projects the evidence of the
+                # same verdicts, the standard answer is that of 1.0.19.
+                answers = {}
+                modes_path = state / "gateway" / security_modes.CONFIG_NAME
+                for wanted in ("strict", "standard"):
+                    document = {"schema": security_modes.SCHEMA, "devices": {
+                        DEVICE: {"disclosure": wanted, "reason": "disclosure test"}}}
+                    write_private(modes_path, json.dumps(document).encode(), uid, replace=modes_path.exists())
+                    for name, arguments in (("list_findings", {"device": DEVICE}),
+                                            ("audit_status", {"device": DEVICE})):
+                        reply = await rpc(COLLECTOR, "tools/call", {"name": name, "arguments": arguments})
+                        assert not reply.get("isError")
+                        answer = dict(reply["structuredContent"])
+                        modes = answer.pop("security_modes")
+                        assert (modes["disclosure"], modes["disclosure_source"]) == (wanted, "device")
+                        assert answer.pop("disclosure_summary") is None
+                        answers[wanted, name] = answer
+                strict, standard = answers["strict", "list_findings"], answers["standard", "list_findings"]
+                assert (strict.pop("strict_layer"), strict.pop("strict_coverage") in COVERAGE_ORDER) == (
+                    strict_layer(), True)
+                assert standard.pop("strict_layer") is None
+                assert standard.pop("strict_coverage") == "none"
+                for wanted, layer in (("strict", "no-device-text"), ("standard", None)):
+                    status = answers[wanted, "audit_status"]
+                    assert status.pop("strict_layer") == layer
+                    assert status.pop("strict_coverage") == "none"
+                assert answers["strict", "audit_status"] == answers["standard", "audit_status"]
+                assert standard["findings"] and len(strict["findings"]) == len(standard["findings"])
+                assert [{**item, "evidence": sorted(item["evidence"])} for item in strict["findings"]] == [
+                    {**item, "evidence": sorted(item["evidence"])} for item in standard["findings"]]
+                assert {key: value for key, value in strict.items() if key != "findings"} == {
+                    key: value for key, value in standard.items() if key != "findings"}
+                with mcp_server.ReadOnlyStore(store_path) as store:
+                    assert len(store.findings_for_run("default", run["id"])) == len(standard["findings"])
+                return
             if case != "scope":
                 await exercise_collection(boundary, state, store_path, post, rpc, call)
                 return
@@ -342,6 +425,7 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
                             if item.get("evidence", {}).get("interface") == "[REDACTED]")
             detail, err = await call(OBSERVER, "finding_detail", device=DEVICE, fingerprint=redacted["fingerprint"])
             assert not err and detail["result"]["evidence"]["interface"] == "[REDACTED]"
+            assert detail["strict_layer"] == detail["result"]["strict_layer"] == strict_layer()
             for name, params in (
                 ("audit_status", {"device": DEVICE}), ("findings_summary", {"device": DEVICE}),
                 ("list_findings", {"device": DEVICE}),
@@ -449,7 +533,10 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
 
             first, error = await call(COLLECTOR, "audit_collect", device=DEVICE)
             assert not error and first["ok"] and first["device"] == DEVICE
-            assert set(first) == {"ok", "device", "run_id", "evaluation_complete", "coverage"}
+            # The default strict mode marks the receipt; it holds no device text.
+            assert set(first) == {"ok", "device", "run_id", "evaluation_complete", "coverage", "strict_layer",
+                                  "strict_coverage"}
+            assert (first["strict_layer"], first["strict_coverage"]) == (strict_layer(), "facts")
             snmp_command = l1_linux.SOURCES["snmpd"][0]
             rc, stdout, stderr = linux_host.answers[snmp_command]
             linux_host.answers[snmp_command] = (rc, stdout.replace(CANARY.encode(), (CANARY + "Longer").encode()), stderr)

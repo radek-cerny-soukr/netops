@@ -1,4 +1,4 @@
-"""Z1: real journal and access failures through the execution error paths."""
+"""Real journal and access failures through the execution error paths."""
 from __future__ import annotations
 
 import json

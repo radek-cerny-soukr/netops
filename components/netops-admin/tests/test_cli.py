@@ -21,11 +21,12 @@ def test_plan_and_verify_round_trip(tmp_path, capsys):
     snapshot = str(FIXTURES / "fortios_8_0_0.conf")
     code, document = run(capsys, "plan", "--platform", "fortios", "--snapshot", snapshot,
                          "--request", str(request))
-    assert code == 0
+    assert code == 0 and document["strict_layer"] is None
     plan = tmp_path / "plan.json"
     plan.write_text(json.dumps(document), encoding="utf-8")
     code, result = run(capsys, "verify", "--plan", str(plan), "--snapshot", snapshot, "--expect", "before")
     assert (code, result["result"]) == (0, "match")
+    assert result["strict_layer"] is None
     code, result = run(capsys, "verify", "--plan", str(plan), "--snapshot", snapshot)
     assert (code, result["result"]) == (EXIT_MISMATCH, "mismatch")
     assert result["differences"] == ["comment: expected 'reserved', found 'unused'"]

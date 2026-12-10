@@ -35,6 +35,8 @@ CAPABILITIES = "mcp:capabilities"
 PLACEHOLDER_REASON = re.compile(r"\bTODO\(")
 # Optional key of the API change declaration: lines of `netops connection` that the release changes on purpose.
 CONNECTION = "connection"
+# Metadata shared by successful tool replies, including tools outside the upgrade smoke sample.
+SUCCESSFUL_RESPONSES = "successful_responses"
 # The CA lifetime lines that `netops connection` prints last (`ca_notice` of src/netops/certificates.py, the same
 # text in 1.0.13 and 1.0.14): only these lines carry the remaining days and are left out of the comparison.
 CA_ROTATE_HINT = "stop the instance, run `docker compose run --rm netops ca rotate`, export the new CA and update every client"
@@ -185,6 +187,12 @@ def diff_manifest(old, new, may_change, *, upgrade=None):
     return problems
 
 
+def disclosure_files(manifest):
+    return {path: entry for path, entry in manifest.items()
+            if path in {"gateway/security-modes.json", "gateway/security-modes.audit.jsonl"}
+            or (path.startswith("helper/") and path.endswith(".disclosure"))}
+
+
 def load_api_changes(path, env):
     if not path or not Path(path).is_file():
         return [], [], None
@@ -201,10 +209,10 @@ def load_api_changes(path, env):
     except ValueError as error:
         return [], ["declaration is not JSON: %s" % error], info
     if not isinstance(doc, dict) or not {"from", "to", "changes"} <= set(doc) <= {
-            "from", "to", "changes", CONNECTION, "source_registrations"} \
+            "from", "to", "changes", CONNECTION, "source_registrations", SUCCESSFUL_RESPONSES} \
             or not isinstance(doc["changes"], list):
-        return [], ["declaration requires from, to, changes (list) and permits %s (list) and "
-                    "source_registrations (object)" % CONNECTION], info
+        return [], ["declaration requires from, to, changes (list) and permits %s (list), "
+                    "source_registrations (object) and %s (object)" % (CONNECTION, SUCCESSFUL_RESPONSES)], info
     problems = connection_declaration_problems(doc.get(CONNECTION, []))
     if not isinstance(doc.get("source_registrations", {}), dict):
         problems.append("source_registrations must be an object")
@@ -244,7 +252,28 @@ def load_api_changes(path, env):
     info["changes"] = doc["changes"]
     if CONNECTION in doc:
         info[CONNECTION] = doc[CONNECTION]
+    if SUCCESSFUL_RESPONSES in doc:
+        successful = doc[SUCCESSFUL_RESPONSES]
+        if valid_successful_responses(successful):
+            info[SUCCESSFUL_RESPONSES] = successful
+        else:
+            problems.append("invalid " + SUCCESSFUL_RESPONSES)
     return items, problems, info
+
+
+def valid_successful_responses(entry):
+    if not isinstance(entry, dict) or set(entry) != {"tools", "added_keys", "reason"}:
+        return False
+    reason = entry["reason"]
+    if not isinstance(reason, str) or not reason.strip() or PLACEHOLDER_REASON.search(reason):
+        return False
+    for key in ("tools", "added_keys"):
+        values = entry[key]
+        if not isinstance(values, list) or not values or not all(isinstance(value, str) and value.strip() for value in values):
+            return False
+        if len(set(values)) != len(values):
+            return False
+    return all(pointer.startswith("/") for pointer in entry["added_keys"])
 
 
 def connection_declaration_problems(lines):
@@ -525,6 +554,22 @@ def report(args):
     check("audit-record-upgrade", upgrade_ok, "instance_start upgrade=%s found=%s" % (want, upgrade_ok))
 
     mf, mt = load("from-mcp.json") or {}, load("to-mcp.json") or {}
+    if transition == ("1.0.19", "1.0.20"):
+        old_scope = ((mf.get("calls", {}).get("target_scope") or {}).get("reply"))
+        new_scope = ((mt.get("calls", {}).get("target_scope") or {}).get("reply"))
+        old_payload = tool_payload(old_scope, transition[0])
+        new_payload = tool_payload(new_scope, transition[1])
+        old_modes = old_payload["content"].get("security_modes", {}) if isinstance(old_payload["content"], dict) else {}
+        new_modes = new_payload["content"].get("security_modes", {}) if isinstance(new_payload["content"], dict) else {}
+        mode_ok = (not old_payload["isError"] and not new_payload["isError"] and
+                   old_modes.keys() == {"admin_gate", "admin_gate_source"} and
+                   new_modes == {**old_modes, "disclosure": "strict", "disclosure_source": "default"})
+        # A backup capture or baseline approval can publish a sidecar. Starting an
+        # upgraded instance leaves stored records and explicit mode settings alone.
+        files_ok = bool(m0 and m1 and m2) and disclosure_files(m0) == disclosure_files(m1) == disclosure_files(m2)
+        check("disclosure-after-upgrade", mode_ok and files_ok,
+              "strict default with unchanged Admin gate in MCP=%s, disclosure files preserved=%s"
+              % (mode_ok, files_ok))
     api_items, problems, api_info = load_api_changes(args.api_changes, env)
     tools_ok, tools_detail, resp_ok, resp_detail = compare_mcp(mf, mt, env["FROM_VERSION"], env["TO_VERSION"], api_items, problems)
     def populated_roles(m, product):

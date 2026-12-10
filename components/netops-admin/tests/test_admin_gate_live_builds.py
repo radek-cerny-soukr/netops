@@ -136,7 +136,7 @@ def test_x435_port_bounce_on_its_verified_build_passes_enforce(monkeypatch, tmp_
     assert support["status"] == "tested" and support["device_version"] == X4XX
     assert X4XX in support["tested_versions"] and support["model"] == MODELS["x435"]
     assert applied["firmware_support"]["status"] == "tested"
-    assert record["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "tested"}
+    assert record["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "tested", "disclosure": "strict"}
     assert device.applied_blocks == [["disable ports 3"], ["enable ports 3"]]
 
 
@@ -167,7 +167,7 @@ def test_operation_with_live_admin_evidence_passes_enforce(monkeypatch, tmp_path
     assert support["status"] == "tested", support
     assert support["device_version"] == IDENTITY[switch][2] and support["model"] == MODELS[switch]
     assert applied["firmware_support"]["status"] == "tested"
-    assert record["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "tested"}
+    assert record["plan"]["security_modes"] == {"admin_gate": "enforce", "gate_basis": "tested", "disclosure": "strict"}
 
 
 def test_universal_hardware_build_is_keyed_by_its_model(monkeypatch, tmp_path):

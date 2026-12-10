@@ -46,6 +46,10 @@ CANCELLABLE_TOOLS = frozenset({"network_overview", "history_capture", "topology"
 MAX_PROGRESS_EVENTS = 64
 PROGRESS_SINK = contextvars.ContextVar("netops_progress_sink", default=None)
 AUDITOR_GRANT = contextvars.ContextVar("netops_auditor_grant", default=None)
+AUDITOR_DISCLOSURE = contextvars.ContextVar("netops_auditor_disclosure", default=None)
+RESPONSE_DISCLOSURE = contextvars.ContextVar("netops_response_disclosure", default=None)
+STRICT = security_modes.AXES["disclosure"][0]
+PROJECTION_DEFAULTS = {"strict_layer": None, "strict_coverage": "none", "disclosure_summary": None}
 # The security modes input of the current tools/call for the Admin worker (netops_admin.gate): the validated
 # document of security-modes.json, the problem of an unusable file and the client header. The Admin user cannot read
 # the private gateway file and resolves each device it touches with the Core functions.
@@ -59,16 +63,19 @@ def _tool_request(scope, body):
         message = json.loads(body, object_pairs_hook=strict_pairs, parse_constant=invalid_constant)
     except (ValueError, RecursionError):
         return None
-    params = message.get("params") if isinstance(message, dict) else None
-    if (isinstance(params, dict) and message.get("method") == "tools/call"
-            and isinstance(params.get("name"), str)):
+    if isinstance(message, dict) and message.get("method") == "tools/call":
         return message
     return None
 
 
+def tool_params(request):
+    params = request.get("params") if request is not None else None
+    return params if isinstance(params, dict) else {}
+
+
 def modes_target(request):
     """Target or device that a tools/call names (None: the instance-wide mode applies)."""
-    arguments = request["params"].get("arguments") if request is not None else None
+    arguments = tool_params(request).get("arguments")
     if not isinstance(arguments, dict):
         return None
     for key in ("target", "device"):
@@ -88,9 +95,10 @@ ADMIN_GATE_TOOLS = frozenset({"admin_preview", "admin_apply", "admin_schema_prev
 def requested_modes(request, modes):
     """The modes of the answer with the admin_gate parameter of the call applied as Admin applies it: enforce can
     only make the mode stricter (admin_gate_source: request)."""
-    params = request["params"] if request is not None else {}
+    params = tool_params(request)
     arguments = params.get("arguments")
-    if params.get("name") not in ADMIN_GATE_TOOLS or not isinstance(arguments, dict):
+    name = params.get("name")
+    if not isinstance(name, str) or name not in ADMIN_GATE_TOOLS or not isinstance(arguments, dict):
         return modes
     value = arguments.get("admin_gate")
     nested = arguments.get("arguments")
@@ -117,26 +125,24 @@ def _structured_text(text, structured):
 
 
 def with_security_modes(message, modes):
-    """Add the security_modes field to one JSON-RPC response: to error.data of an error; to the
-    structuredContent object of a result and to the text block that carries its JSON form, otherwise as an
-    extra text block. Other text (device output) is never changed. Returns whether the message changed."""
+    """Add security modes and projection metadata to the error data or tool result."""
     if not isinstance(message, dict):
         return False
     error = message.get("error")
     if isinstance(error, dict):
         data = error.get("data")
         if data is None:
-            error["data"] = data = {}
+            data = {}
         if not isinstance(data, dict):
             return False
-        data["security_modes"] = modes
+        error["data"] = {**PROJECTION_DEFAULTS, **data, "security_modes": modes}
         return True
     result = message.get("result")
     if not isinstance(result, dict):
         return False
     structured = result.get("structuredContent")
     content = result.get("content")
-    field = json.dumps(modes, separators=(",", ":"), ensure_ascii=False)
+    fields = {**PROJECTION_DEFAULTS, "security_modes": modes}
     matched = None
     if isinstance(structured, dict) and isinstance(content, list):
         for block in content:
@@ -145,14 +151,22 @@ def with_security_modes(message, modes):
                 matched = block
                 break
     if isinstance(structured, dict):
-        structured["security_modes"] = modes
+        existing_modes = "security_modes" in structured
+        fields = {key: value for key, value in fields.items() if key not in structured or key == "security_modes"}
+        structured.update(fields)
     if matched is not None:
         text = matched["text"]
         body = text.rstrip()
-        insert = ('"security_modes":' if body == "{}" or body[:-1].rstrip().endswith("{") else ',"security_modes":') + field
-        matched["text"] = body[:-1] + insert + "}" + text[len(body):]
+        if existing_modes:
+            body = json.dumps(structured, separators=(",", ":"), ensure_ascii=False)
+        else:
+            separator = "" if body[:-1].rstrip().endswith("{") else ","
+            body = body[:-1] + separator + json.dumps(fields, separators=(",", ":"), ensure_ascii=False)[1:]
+        matched["text"] = body + text[len(text.rstrip()):]
     elif isinstance(content, list):
-        content.append({"type": "text", "text": '{"security_modes":' + field + "}"})
+        if isinstance(structured, dict):
+            fields = {key: structured[key] for key in (*PROJECTION_DEFAULTS, "security_modes")}
+        content.append({"type": "text", "text": json.dumps(fields, separators=(",", ":"), ensure_ascii=False)})
     elif not isinstance(structured, dict):
         return False
     return True
@@ -178,22 +192,25 @@ def decorated_response(emitted, raw_response, modes):
 
 
 def modes_refusal(body, problem, modes):
-    """JSON-RPC error for a client header that asks to relax a security mode."""
+    """JSON-RPC error for a client request that asks to relax a security mode."""
     try:
         message = json.loads(body)
     except (ValueError, RecursionError):
         message = None
     identifier = message.get("id") if isinstance(message, dict) else None
-    return {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32602, "message": problem, "data": {
-        "category": "invalid_params", "field": security_modes.HEADER_NAMES["admin_gate"], "security_modes": modes}}}
+    response = {"jsonrpc": "2.0", "id": identifier, "error": {"code": -32602, "message": str(problem), "data": {
+        "category": "invalid_params", "field": problem.field}}}
+    with_security_modes(response, modes)
+    return response
 
 
 def progress_request(scope, body, *, request=None):
     """Return the request ID and token of a Helper call that asked for progress."""
     message = _tool_request(scope, body) if request is None else request
-    if message is None or message["params"]["name"] not in PROGRESS_TOOLS:
+    params = tool_params(message)
+    name = params.get("name")
+    if not isinstance(name, str) or name not in PROGRESS_TOOLS:
         return None
-    params = message["params"]
     meta = params.get("_meta")
     token = meta.get("progressToken") if isinstance(meta, dict) else None
     identifier = message.get("id")
@@ -290,12 +307,49 @@ def schema_hint(field, error):
         limit = ", ".join(str(item) for item in limit)
     return field + " " + SCHEMA_LIMITS[error.validator].format(limit) + ", as shown by tools/list"
 
+
+def requires_projection(role, name, arguments, modes, selection_targets):
+    if role == "helper":
+        from netops_helper import disclosure, strict_tools
+        handling = strict_tools.TOOLS.get(name)
+        if handling is None:
+            return False
+        if modes is None:
+            return True
+        inputs = disclosure.Input(modes["document"], modes["error"], modes["header"])
+        if handling.projection == strict_tools.NO_DEVICE_TEXT:
+            effective = security_modes.resolve(inputs.config(), header=inputs.header)
+        else:
+            if isinstance(selection_targets, list) and all(isinstance(target, str) for target in selection_targets):
+                # The Helper proxy planned this selection against the enrolled inventory.
+                arguments = {**arguments, "overview_plan": {"rows": [{"target": target} for target in selection_targets]}}
+            with disclosure.use(inputs):
+                effective = strict_tools.disclosure_modes(arguments)
+        response = RESPONSE_DISCLOSURE.get()
+        if response is not None:
+            reported, from_argument = response
+            reported["disclosure"] = effective["disclosure"]
+            source = effective["disclosure_source"]
+            reported["disclosure_source"] = "request" if source == "header" and from_argument else source
+        return effective["disclosure"] == STRICT
+    if role == "auditor" and AUDITOR_DISCLOSURE.get() in (None, STRICT):
+        from netops_auditor.disclosure import STRICT_TOOLS
+        return name in STRICT_TOOLS
+    return False
+
+
 class RemoteTool(Tool):
     role: str
     async def run(self, arguments):
         authorization = AUDITOR_GRANT.get()
+        # The disclosure override is checked here against the schema the tool publishes and never reaches the worker.
+        requested = arguments
+        if "disclosure" in arguments:
+            arguments = {key: value for key, value in arguments.items() if key != "disclosure"}
+            if "disclosure" not in self.parameters.get("properties", {}):
+                requested = arguments
         try:
-            error = await asyncio.to_thread(argument_error, self.parameters, arguments)
+            error = await asyncio.to_thread(argument_error, self.parameters, requested)
         except jsonschema.SchemaError:
             raise RoleUnavailable("Tool schema could not be validated; no automatic retry") from None
         if error is not None:
@@ -313,9 +367,15 @@ class RemoteTool(Tool):
             return ToolResult(content=[TextContent(type="text", text=json.dumps(payload))], is_error=True)
         sink = PROGRESS_SINK.get() if self.role == "helper" and self.name in PROGRESS_TOOLS else None
         message = {"action": "call", "name": self.name, "arguments": arguments}
-        admin_modes = ADMIN_SECURITY_MODES.get() if self.role == "admin" else None
-        if admin_modes is not None:
-            message["security_modes"] = admin_modes
+        mode_input = ADMIN_SECURITY_MODES.get() if self.role in {"admin", "helper"} else None
+        if mode_input is not None:
+            message["security_modes"] = mode_input
+        if self.role == "auditor":
+            # The disclosure mode the boundary resolved for this call: the Auditor records it with a collection and
+            # projects the evidence its read tools return.
+            disclosure = AUDITOR_DISCLOSURE.get()
+            if disclosure is not None:
+                message["security_modes"] = {"disclosure": disclosure}
         if authorization is not None:
             key, grant = authorization
             message["auditor_grant"] = {"caller": grant.caller, "profile": grant.profile, "collect": grant.collect}
@@ -323,11 +383,28 @@ class RemoteTool(Tool):
         if sink is None:
             response = await rpc(self.role, message)
         else:
-            response = await rpc(self.role, {"action": "call", "name": self.name, "arguments": arguments, "progress": True}, on_progress=sink)
+            response = await rpc(self.role, {**message, "progress": True}, on_progress=sink)
         result = response["result"]
-        if self.role == "auditor" and self.name == "finding_detail" and result.get("structuredContent") == {"result": None}:
-            return ToolResult(content=[TextContent(type="text", text="No finding matches the requested fingerprint for this device")], is_error=True)
-        return ToolResult(content=CONTENT.validate_python(result["content"]), structured_content=result.get("structuredContent"), is_error=tool_failed(self.role, self.name, result), meta=result.get("_meta"))
+        structured = result.get("structuredContent")
+        if self.role == "auditor" and self.name == "finding_detail" and isinstance(structured, dict):
+            if structured == {"result": None}:
+                return ToolResult(content=[TextContent(type="text", text="No finding matches the requested fingerprint for this device")], is_error=True)
+            # FastMCP wraps the nullable finding in a result field.
+            if isinstance(finding := structured.get("result"), dict):
+                projection = {key: finding[key] for key in PROJECTION_DEFAULTS if key in finding}
+                structured = {**projection, **structured}
+        failed = tool_failed(self.role, self.name, result)
+        public = self.parameters.get("properties", {})
+        selection = {key: value for key, value in arguments.items()
+                     if key in public and key in ("target", "targets", "groups", "inventory_groups")}
+        check_projection = requires_projection(self.role, self.name, selection, mode_input, result.get("_selection_targets"))
+        if not failed and check_projection:
+            layer = structured.get("strict_layer") if isinstance(structured, dict) else None
+            if not isinstance(layer, str) or not layer:
+                category = "disclosure_not_applied"
+                payload = {"code": -32603, "message": category, "data": {"category": category}}
+                return ToolResult(content=[TextContent(type="text", text=json.dumps(payload))], is_error=True)
+        return ToolResult(content=CONTENT.validate_python(result["content"]), structured_content=structured, is_error=failed, meta=result.get("_meta"))
 
 
 def _delegated_tool_denied(reason):
@@ -550,15 +627,6 @@ class AuditBoundary:
         self.no_waiters.set()
         self.security_modes = security_modes.Store(STATE / "gateway", UIDS["gateway"])
 
-    async def modes(self, target=None, header=None):
-        # Read for each request: a change of security-modes.json applies without a restart.
-        return await asyncio.to_thread(self.security_modes.resolve, target, header)
-
-    async def admin_modes(self, header=None):
-        """The input of the Admin gate for this request (ADMIN_SECURITY_MODES)."""
-        config = await asyncio.to_thread(self.security_modes.current)
-        return {"document": config.document, "error": config.error, "header": dict(header or {})}
-
     def token(self):
         return read_private(STATE / "gateway" / "token", 256, UIDS["gateway"]).decode().strip()
 
@@ -614,6 +682,8 @@ class AuditBoundary:
         large = large_request(scope)
         await self._admit(scope, large)
         caller_context = AUDITOR_GRANT.set(grant)
+        disclosure_context = AUDITOR_DISCLOSURE.set(None)
+        response_disclosure_context = RESPONSE_DISCLOSURE.set(None)
         try:
             try:
                 if scope.get("path") == "/healthz" and scope.get("method") == "GET":
@@ -627,6 +697,8 @@ class AuditBoundary:
                     raise
                 await JSONResponse({"error": "audit_unavailable", "automatic_retry": False, "operation_may_have_completed": False}, 503)(scope, receive, send)
         finally:
+            RESPONSE_DISCLOSURE.reset(response_disclosure_context)
+            AUDITOR_DISCLOSURE.reset(disclosure_context)
             AUDITOR_GRANT.reset(caller_context)
             self.slots.release()
             if large:
@@ -796,18 +868,35 @@ class AuditBoundary:
                 await JSONResponse(response)(scope, receive, send)
                 return
             request = _tool_request(scope, body)
+            params = tool_params(request)
+            tool = params.get("name")
             modes = None
             if scope["path"] == "/mcp" and scope["method"] == "POST":
+                arguments = params.get("arguments")
+                disclosure_requested = isinstance(arguments, dict) and "disclosure" in arguments
                 try:
                     header_modes = security_modes.requested(header_pairs)
-                except security_modes.ConfigError as problem:
-                    response = modes_refusal(body, str(problem), await self.modes(modes_target(request)))
+                    if disclosure_requested and arguments["disclosure"] != STRICT:
+                        raise security_modes.RequestError("disclosure", "disclosure")
+                except security_modes.RequestError as problem:
+                    baseline = await asyncio.to_thread(self.security_modes.resolve, modes_target(request))
+                    response = modes_refusal(body, problem, baseline)
                     await self.audit.record("response", response, correlation, secret_values=(original_token,), status=200, heavy=False)
                     await JSONResponse(response)(scope, receive, send)
                     return
                 if request is not None:
-                    modes = requested_modes(request, await self.modes(modes_target(request), header_modes))
-                    ADMIN_SECURITY_MODES.set(await self.admin_modes(header_modes))
+                    # The workers and the response use the same snapshot of the operator's policy.
+                    config = await asyncio.to_thread(self.security_modes.current)
+                    disclosure_from_argument = disclosure_requested and "disclosure" not in header_modes
+                    if disclosure_requested:
+                        header_modes["disclosure"] = STRICT
+                    modes = security_modes.resolve(config, modes_target(request), header_modes)
+                    if disclosure_from_argument and modes["disclosure_source"] == "header":
+                        modes["disclosure_source"] = "request"
+                    modes = requested_modes(request, modes)
+                    RESPONSE_DISCLOSURE.set((modes, disclosure_from_argument))
+                    AUDITOR_DISCLOSURE.set(modes.get("disclosure"))
+                    ADMIN_SECURITY_MODES.set({"document": config.document, "error": config.error, "header": header_modes})
             if large_request(scope) and await client_gone(receive):
                 await self.audit.record("client_disconnect", {"phase": "before_dispatch", "complete_body": True, "received_bytes": len(body), "operation_executed": False}, correlation, heavy=False)
                 await self.audit.record("connection_end", {"delivery": "not_started"}, correlation, heavy=False)
@@ -829,7 +918,7 @@ class AuditBoundary:
                     return {"type": "http.request", "body": bytes(body), "more_body": False}
                 return await dispatch_receive()
             asked = progress_request(scope, body, request=request)
-            overview_call = request is not None and request["params"]["name"] in CANCELLABLE_TOOLS
+            overview_call = isinstance(tool, str) and tool in CANCELLABLE_TOOLS
             dispatch_receive = receive
             streamed = False
             async def refuse_streamed(message):

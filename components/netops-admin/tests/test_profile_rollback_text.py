@@ -1,4 +1,4 @@
-"""§54 (2026-11-28): the rollback_evidence of a profile, which the preview returns, describes the return mechanism only.
+"""The rollback_evidence of a profile, which the preview returns, describes the return mechanism only.
 
 Where and when a return was measured, and what was not, is recorded in docs/verified-support.md ("Rollback
 measurements of Admin profiles"), not in the product text.

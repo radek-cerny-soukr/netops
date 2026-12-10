@@ -1,4 +1,4 @@
-"""ExtremeXOS local accounts, RADIUS and TACACS+ servers (X32) and SNMPv3 users, groups and trap targets (X33).
+"""ExtremeXOS local accounts, RADIUS and TACACS+ servers and SNMPv3 users, groups and trap targets.
 
 Measured on X440-G2-12p-10G4 with 33.7.1.6-patch1-11 (2026-12-02, lab, private measurement record; the switch
 answers of the check account are in tests/fixtures/exos_aaa):

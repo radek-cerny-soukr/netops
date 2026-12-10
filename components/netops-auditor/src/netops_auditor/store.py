@@ -12,6 +12,8 @@ from .state import evaluation_complete
 
 MOMENT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 SCHEMA_VERSION = 2
+DEFAULT_DISCLOSURE = "standard"
+_DISCLOSURE_COLUMN = "disclosure_at_capture TEXT NOT NULL DEFAULT '%s'" % DEFAULT_DISCLOSURE
 # Explicit busy timeout for every store connection (writer and read-only MCP reader).
 # The store uses the write-ahead log (journal_mode=WAL, kept in the file; the writer
 # switches an older rollback-journal store once when it opens it, see _write_ahead_log).
@@ -33,8 +35,9 @@ SCHEMA = (
         started_at TEXT NOT NULL,
         snapshot_sha256 TEXT NOT NULL,
         snapshot_source TEXT NOT NULL,
-        rules_version TEXT NOT NULL
-    )""",
+        rules_version TEXT NOT NULL,
+        %s
+    )""" % _DISCLOSURE_COLUMN,
     """CREATE TABLE IF NOT EXISTS findings (
         id INTEGER PRIMARY KEY,
         run_id INTEGER NOT NULL REFERENCES runs(id),
@@ -109,8 +112,8 @@ FINDING_COLUMNS = (
 BASELINE_COLUMNS = "fingerprint, rule_id, object_key, accepted_at, accepted_by, note, run_id"
 
 _INSERT_RUN = (
-    "INSERT INTO runs (tenant, device, started_at, snapshot_sha256, snapshot_source, rules_version)"
-    " VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT INTO runs (tenant, device, started_at, snapshot_sha256, snapshot_source, rules_version,"
+    " disclosure_at_capture) VALUES (?, ?, ?, ?, ?, ?, ?)"
 )
 
 _INSERT_FINDING = (
@@ -247,11 +250,15 @@ def _rollback(connection) -> None:
         connection.execute("ROLLBACK")
 
 
+def _has_disclosure_column(connection) -> bool:
+    return any(row[1] == "disclosure_at_capture" for row in connection.execute("PRAGMA table_info(runs)"))
+
+
 def _schema_current(connection) -> bool:
     if checked_schema(connection) != SCHEMA_VERSION:
         return False
     present = {row[0].lower() for row in connection.execute(_SELECT_SCHEMA_OBJECTS).fetchall()}
-    return present.issuperset(SCHEMA_OBJECTS)
+    return present.issuperset(SCHEMA_OBJECTS) and _has_disclosure_column(connection)
 
 
 def _initialize(connection) -> None:
@@ -262,6 +269,8 @@ def _initialize(connection) -> None:
         checked_schema(connection)
         for statement in SCHEMA:
             connection.execute(statement)
+        if not _has_disclosure_column(connection):
+            connection.execute("ALTER TABLE runs ADD COLUMN " + _DISCLOSURE_COLUMN)
         connection.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
         connection.execute("COMMIT")
     except BaseException:
@@ -406,6 +415,7 @@ class Store:
             self._connection.row_factory = sqlite3.Row
             self._connection.execute("PRAGMA foreign_keys = ON")
             _initialize(self._connection)
+            self._select_run_columns()
             if str(path) not in ("", ":memory:"):
                 _write_ahead_log(self._connection)
         except StoreError:
@@ -425,6 +435,13 @@ class Store:
         self.close()
         return False
 
+    def _select_run_columns(self) -> None:
+        # A read-only connection can open a version 2 store before the first writable open.
+        disclosure = "disclosure_at_capture" if _has_disclosure_column(self._connection) else (
+            "'%s' AS disclosure_at_capture" % DEFAULT_DISCLOSURE
+        )
+        self._run_columns = RUN_COLUMNS + ", " + disclosure
+
     def record_run(
         self,
         tenant,
@@ -440,10 +457,11 @@ class Store:
         events=(),
         *,
         before_commit=None,
+        disclosure_at_capture=DEFAULT_DISCLOSURE,
     ) -> int:
         return self._record_run(
             tenant, device, snapshot_sha256, snapshot_source, rules_version, findings,
-            started_at, rule_status, admit, observe, events, None, before_commit,
+            started_at, rule_status, admit, observe, events, None, before_commit, disclosure_at_capture,
         )[0]
 
     def record_accepted_run(
@@ -461,23 +479,27 @@ class Store:
         admit=None,
         observe=None,
         events=(),
+        *,
+        disclosure_at_capture=DEFAULT_DISCLOSURE,
     ) -> tuple:
         _checked_text("accepted_by", accepted_by)
         _checked_text("note", note)
         return self._record_run(
             tenant, device, snapshot_sha256, snapshot_source, rules_version, findings,
-            started_at, rule_status, admit, observe, events, (accepted_by, note), None,
+            started_at, rule_status, admit, observe, events, (accepted_by, note), None, disclosure_at_capture,
         )
 
     def _record_run(
         self, tenant, device, snapshot_sha256, snapshot_source, rules_version, findings,
-        started_at, rule_status, admit, observe, events, acceptance, before_commit,
+        started_at, rule_status, admit, observe, events, acceptance, before_commit, disclosure_at_capture,
     ) -> tuple:
         _checked_text("tenant", tenant)
         _checked_text("device", device)
         _checked_text("snapshot_sha256", snapshot_sha256)
         _checked_text("snapshot_source", snapshot_source)
         _checked_text("rules_version", rules_version)
+        if disclosure_at_capture not in (DEFAULT_DISCLOSURE, "strict"):
+            raise StoreError("disclosure_at_capture must be standard or strict")
         statuses = _checked_rule_status(rule_status)
         moment = _now_utc() if started_at is None else _checked_moment(started_at)
         connection = self._connection
@@ -490,7 +512,7 @@ class Store:
                 observe()
             run_id = connection.execute(
                 _INSERT_RUN,
-                (tenant, device, moment, snapshot_sha256, snapshot_source, rules_version),
+                (tenant, device, moment, snapshot_sha256, snapshot_source, rules_version, disclosure_at_capture),
             ).lastrowid
             for finding in findings:
                 item = finding.as_dict()
@@ -547,7 +569,7 @@ class Store:
 
     def last_run(self, tenant, device):
         row = self._connection.execute(
-            "SELECT %s FROM runs WHERE tenant = ? AND device = ? ORDER BY id DESC LIMIT 1" % RUN_COLUMNS,
+            "SELECT %s FROM runs WHERE tenant = ? AND device = ? ORDER BY id DESC LIMIT 1" % self._run_columns,
             (tenant, device),
         ).fetchone()
         return None if row is None else dict(row)
@@ -557,7 +579,7 @@ class Store:
             return None
         try:
             row = self._connection.execute(
-                "SELECT %s FROM runs WHERE id = ? AND tenant = ? AND device = ?" % RUN_COLUMNS,
+                "SELECT %s FROM runs WHERE id = ? AND tenant = ? AND device = ?" % self._run_columns,
                 (run_id, tenant, device),
             ).fetchone()
         except OverflowError:
@@ -566,7 +588,7 @@ class Store:
 
     def runs_for_device(self, tenant, device) -> tuple:
         rows = self._connection.execute(
-            "SELECT %s FROM runs WHERE tenant = ? AND device = ? ORDER BY id DESC" % RUN_COLUMNS,
+            "SELECT %s FROM runs WHERE tenant = ? AND device = ? ORDER BY id DESC" % self._run_columns,
             (tenant, device),
         ).fetchall()
         return tuple(dict(row) for row in rows)

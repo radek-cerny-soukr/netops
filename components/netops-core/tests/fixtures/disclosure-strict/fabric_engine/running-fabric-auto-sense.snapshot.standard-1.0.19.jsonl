@@ -1,0 +1,14 @@
+{"kind": "comment", "line": 2, "path": [], "text": "# SPBM CONFIGURATION"}
+{"arguments": [], "command": "spbm", "kind": "command", "line": 3, "path": []}
+{"kind": "comment", "line": 4, "path": [], "text": "# ISIS SPBM CONFIGURATION"}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 5, "path": [{"key": "isis", "kind": "router"}]}
+{"kind": "comment", "line": 7, "path": [], "text": "# MLT CONFIGURATION"}
+{"kind": "comment", "line": 8, "path": [], "text": "# VLAN CONFIGURATION"}
+{"arguments": ["remove", "1", "1/1-1/26", "portmember"], "command": "vlan members", "kind": "command", "line": 9, "path": [{"key": "1", "kind": "vlan"}]}
+{"arguments": ["4048", "15999999"], "command": "vlan i-sid", "kind": "command", "line": 10, "path": [{"key": "4048", "kind": "vlan"}]}
+{"kind": "comment", "line": 11, "path": [], "text": "# VIRTUAL IST CONFIGURATION"}
+{"kind": "comment", "line": 12, "path": [], "text": "# MLT INTERFACE CONFIGURATION"}
+{"kind": "comment", "line": 13, "path": [], "text": "# ISIS CONFIGURATION"}
+{"arguments": [], "command": "router isis", "kind": "context", "line": 14, "path": [{"key": "isis", "kind": "router"}]}
+{"arguments": ["enable"], "command": "router isis", "kind": "command", "line": 16, "path": []}
+{"kind": "comment", "line": 17, "path": [], "text": "# I-SID CONFIGURATION"}

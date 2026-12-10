@@ -81,7 +81,7 @@ def test_a_known_pager_value_is_named():
 
 
 def test_the_words_of_the_device_reach_the_refusal_only_as_the_quoted_field_value():
-    # §83: the refusal names the value of the device field as it was read (secrets masked), but only as a quoted
+    # The refusal names the value of the device field as it was read (secrets masked), but only as a quoted
     # value of the named field, apart from the words of the product, and nothing the device said is acted on.
     device = Device(INJECTED)
     error = refusal(device)

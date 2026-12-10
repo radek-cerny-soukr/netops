@@ -576,7 +576,7 @@ _CLASS_RULES = (
     # Manual SA keys (OSPFv3 `… ipsec spi N …`, crypto map `set session-key …`): only the key positions, after md5|sha1,
     # after the cipher of esp (3des, des, aes-cbc 128|192|256: IOS requires the key size of aes-cbc), after
     # cipher|authenticator and after `ah SPI`, each with an optional type 0|7. The SPI, the algorithms, the key sizes
-    # and the types stay (review sanit-integ-r2, 1; review sanit-r3, non-blocking).
+    # and the types stay.
     ("ipsec-sa-key", "manual-sa-key",
      _rule(r"(?:\bipsec\s+spi\s+\S+\s+(?:\S+\s+)*?(?:md5|sha1|(?:esp\s+(?:\S+\s+)*?)?(?:3des|des|aes-cbc"
            r"\s+(?:128|192|256)))|\bsession-key\s+(?:inbound|outbound)\s+(?:esp\s+\S+\s+(?:\S+\s+)*?"
@@ -751,7 +751,7 @@ def mask_webhook_path_secrets(text, mask):
     return text
 
 # Authentication schemes of `Authorization:`/`Proxy-Authorization:` (IANA registry and common vendor schemes),
-# compared case-insensitively. Only these words before the credential are not values (review sanit-r3, 1): a PVE
+# compared case-insensitively. Only these words before the credential are not values: a PVE
 # token `PVEAPIToken=…` or a credential without a scheme is the value even when the line continues after it.
 _AUTHORIZATION_SCHEMES = frozenset((
     "basic", "bearer", "digest", "negotiate", "ntlm", "token", "ssws", "aws4-hmac-sha256", "hoba", "mutual",

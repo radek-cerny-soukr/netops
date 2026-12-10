@@ -95,7 +95,7 @@ SCENARIOS = {
                '        set passwd ENC %s\n'
                '    next\n'
                'end\n') % (JSON_TOKEN, ROUTING_KEY, HOOK_PATH, HOOK_TOKEN, ACTIVATION_CODE, PASSWORD),
-    # N1: the account of the target (b-user) with an access profile of full visibility, a webhook URL and an
+    # The account of the target (b-user) with an access profile of full visibility, a webhook URL and an
     # activation code: the capture is complete.
     'visible': ('config system admin\n'
                 '    edit "b-user"\n'
@@ -110,7 +110,7 @@ SCENARIOS = {
                 '    next\n'
                 'end\n' + WEBHOOK % ('discord-ops', DISCORD_PATH + TOKEN) +
                 FORTITOKEN % ('FTKMOB1234567890', ACTIVATION_CODE)),
-    # N2: multi-VDOM: a webhook inside config global, an activation code in each of two VDOMs (config vdom /
+    # Multi-VDOM: a webhook inside config global, an activation code in each of two VDOMs (config vdom /
     # edit <vdom> / config user fortitoken, the VDOM names of the measured multi-VDOM 60F).
     'vdom': ('config global\n' + (WEBHOOK % ('discord-global', 'https://' + HOOK_PATH + HOOK_TOKEN)) + 'end\n'
              'config vdom\n'
@@ -273,7 +273,7 @@ def test_records_of_1_0_18_are_read_as_the_records_of_the_current_rules(env, arc
     assert result['secrets_changed_count'] == 0 and result['hidden_lines_compared'] is False, result
     assert result['base_capture']['redaction_profile'] == result['other_capture']['redaction_profile'] == current_profile
     if scenario == 'visible':
-        # N1: an account with full visibility; the record of 1.0.18 and the new one are complete and identical, and
+        # An account with full visibility; the record of 1.0.18 and the new one are complete and identical, and
         # no digest of a hidden value (webhook token, activation code) reports a changed secret
         assert all(json.loads(data)['metadata']['configuration_complete'] is True for data in installed.values())
         assert fresh_record['metadata']['configuration_complete'] is True
@@ -357,7 +357,7 @@ def test_fortiadc_archives_of_1_0_18(env, archive_paths, monkeypatch):
 
 
 def test_a_capture_refuses_the_policy_of_the_1_0_18_value_rules():
-    """N3: the value rules of 1.0.18 (RELEASED_VALUE_RULES) only name an identifier in the Helper. A capture never
+    """The value rules of 1.0.18 (RELEASED_VALUE_RULES) only name an identifier in the Helper. A capture never
     accepts a policy of those rules (it would publish webhook path tokens and integration keys); only an explicit
     request for the public text of 1.0.18 (StreamRedactor(released=True), Admin netops_admin.fortios_redact) does,
     and that request with no other policy."""

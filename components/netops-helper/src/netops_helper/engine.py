@@ -48,7 +48,7 @@ from netops_core import ssh as core_ssh
 from netops_core.inputs import InputError, read_regular
 
 from . import junos_poe, junos_redundancy
-from . import fortiadc_diagnostics, progress
+from . import derived_visibility, fortiadc_diagnostics, progress
 from .audit import AuditPostOperationError, AuditPreflightError, record
 from .auth import (
     LEGACY_SSH_PROFILES, AuthenticationContextError, EgressScopeError,
@@ -1760,7 +1760,10 @@ def _redact_output(output: str, auth: TargetAuth, *, extra_secrets: Iterable[str
     """
     from .sanitize import redact_response
 
-    return redact_response(output, _redaction_secret_forms(auth, extra_secrets))
+    cleaned = redact_response(output, _redaction_secret_forms(auth, extra_secrets))
+    # A derived tool in the strict mode does not show a cleaned text unless its read is known to be visible.
+    derived_visibility.record_redacted(cleaned)
+    return cleaned
 
 
 _SCHEMA_REDACTION_UNVERIFIED = "schema redaction could not be verified; report withheld"
@@ -2335,7 +2338,7 @@ def _load_continuation(key: tuple[Any, ...], auth: TargetAuth, *, device_log=Fal
             cleaned = product_redact(sanitize_object(text, added_secrets), added_secrets)[0]
         if cleaned != text:
             return None
-        # Contract K1: the log coverage stored with the page (`log_history`, the EOS log metadata) lists device
+        # The log coverage stored with the page (`log_history`, the EOS log metadata) lists device
         # lines that are not in the text (`unparsed_lines_text`), redacted with the same secrets as the text. An
         # added secret that one of them carries expires the result like a secret in the text.
         with _SSH_CACHE_LOCK:
@@ -2599,6 +2602,22 @@ def _junos_platform_output(auth, profile, query, output, rc, parameters, clock_r
 
 
 def _ssh_read(
+    auth: TargetAuth,
+    platform: str,
+    query: str,
+    parameters: dict[str, str] | None,
+    offset: int,
+    max_bytes: int,
+    content_sha256: str | None = None,
+) -> dict[str, Any]:
+    result = _ssh_read_page(auth, platform, query, parameters, offset, max_bytes, content_sha256)
+    if derived_visibility.active() and isinstance(result, dict):
+        derived_visibility.record(normalize_platform(platform), query, result.get("untrusted_device_output"),
+                                  parameters=parameters)
+    return result
+
+
+def _ssh_read_page(
     auth: TargetAuth,
     platform: str,
     query: str,
@@ -3154,7 +3173,7 @@ def _ssh_read(
     forwarding_failed = (normalized == "cisco_nxos" and query == "forwarding_ipv4_route"
                          and (rc not in (0, None) or re.search(r"(?m)^\s*Cmd exec error\.[ \t]*$", cleaned)))
     partial_forwarding = forwarding_failed and not refused and re.search(r"(?m)^IPv4 routes for table ", cleaned)
-    # FortiADC (adc statistics ADC-C13, measured 7.6.7 build0676): a profile without diagnose rejects the first diagnose word.
+    # FortiADC (measured 7.6.7 build0676): a profile without diagnose rejects the first diagnose word.
     adc_diagnose_denied = normalized == "fortiadc" and not sequence and _fortiadc_diagnose_refused(command, cleaned)
     adc_interface_failed = adc_interface_read and rc not in (0, None)
     adc_interface_denied = (adc_interface_read and auth.account_role == "read-only"
@@ -3544,7 +3563,7 @@ def _chassis_page(parse, text, capture_state, page):
 
 
 def _eos_health_routing_payload(query, output, parameters, capture_state, page, unreadable_logs):
-    """eos health (EP09/EP10): EOS log window, health and routing summaries."""
+    """eos health: EOS log window, health and routing summaries."""
     from .triage_health import eos_health_payload
     from .triage_routing import eos_routing_payload
     return (eos_health_payload(query, output, capture_state, page["offset"], page["offset"] + page["returned_bytes"],
@@ -4579,6 +4598,18 @@ def ssh_read(
     return result
 
 
+def ssh_read_capture(
+    auth: TargetAuth, platform: str, query: str, parameters: dict[str, str] | None, content_sha256: str,
+) -> str | None:
+    """The whole stored text of a paged ssh_read result, rechecked as for a continuation page; None when expired."""
+    if not _named_snapshot(content_sha256):
+        return None
+    key = (*_ssh_read_state(auth, platform, query, parameters)[2], content_sha256)
+    cached = _load_continuation(key, auth, device_log=is_log_query(normalize_platform(platform), query),
+                                known_secrets_only=_label_preserving_ssh_read(platform, query))
+    return None if cached is None else cached[1]
+
+
 class _FortiosDiagnosticShell:
     def __init__(self, session, platform="fortinet", answer_refusal_raises=True):
         self.session = session
@@ -4814,7 +4845,7 @@ def _fortiadc_logs(auth, recipe, address, interface, count, timeout, max_bytes, 
         answer["header_only"] = result["header_only"]
         answer["source_address"] = result["source_address"]
         answer["filter_mismatch"] = result["filter_mismatch"]
-        # adc statistics ADC-C08: the parsed columns of the returned rows (device text, redacted like the output); only for a
+        # the parsed columns of the returned rows (device text, redacted like the output); only for a
         # complete answer, so a row never appears without the text it was parsed from.
         answer["records"] = [{key: redact(value, auth.secrets) if isinstance(value, str) else value
                               for key, value in row.items()} for row in result["records"]] if complete else []
@@ -4831,7 +4862,7 @@ def _fortiadc_logs(auth, recipe, address, interface, count, timeout, max_bytes, 
     return answer
 
 
-# wireless network services (RP10): the Unleashed identity the reads were checked on (R610, wireless inventory-wireless network services live runs).
+# wireless network services: the Unleashed identity the reads were checked on (R610, wireless inventory-wireless network services live runs).
 TESTED_RUCKUS = (("r610", "%s build %s" % (wifi_parse.RUCKUS_R610_RELEASE, wifi_parse.RUCKUS_R610_BUILD)),)
 
 
@@ -4863,8 +4894,8 @@ def _ruckus_firmware_fields(auth, model, version):
 
 
 def _firmware_fields(support: dict[str, Any]) -> dict[str, Any]:
-    """The startup result fields: firmware_support only. A version outside the tested ones adds no warning
-    (decision of 2026-11-28, §54); the data are returned either way and qualification is in the docs."""
+    """The startup result fields: firmware_support only. A version outside the tested ones adds no warning.
+    The data are returned either way. See the documentation for firmware qualification."""
     return {"firmware_support": support}
 
 
@@ -5364,6 +5395,7 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
             cleaned = wifi_parse.filter_events_by_mac(cleaned, sequence_filter["mac_literal"])[0]
         if query == "wifi_ap_status" and _OVERVIEW_BUDGET.get() is None:
             _remember_wtp_ids(auth, [item["serial"] for item in wifi_parse.summarize(query, cleaned)["records"]])
+    derived_visibility.record(normalized, query, cleaned, parameters=parameters)
     owners = None
     if extras:
         membership = _redact_output(extras[0], auth)
@@ -5674,6 +5706,8 @@ def _flow_session_text(auth: TargetAuth, flow: dict[str, Any], interface: str) -
     cleaned = _redact_output(raw, auth)
     if len(cleaned.encode("utf-8")) > _SSH_CAPTURE_MAX_BYTES:
         return {"ok": False, "reason": "truncated"}
+    from .tool_visibility import recipe_visibility
+    derived_visibility.record("fortinet", None, cleaned, kind=recipe_visibility("fortinet", "sessions"))
     return {"ok": True, "content_sha256": digest_text(cleaned), "text": cleaned}
 
 
@@ -6301,7 +6335,7 @@ def triage_wifi(auth: TargetAuth, mac: str | None = None, ip: str | None = None,
 
 def _triage_wifi_ruckus(auth: TargetAuth, mac: str | None, ip: str | None, summary: bool, name: str | None,
                         history_limit: int, history_offset: int) -> dict[str, Any]:
-    """wireless path (RP02): Ruckus Unleashed client triage over catalogue reads of this target (inside the audited call)."""
+    """wireless path: Ruckus Unleashed client triage over catalogue reads of this target (inside the audited call)."""
     from datetime import datetime, timezone
     from . import triage_wifi as triage
     triage.validate_history(history_limit, history_offset)
@@ -7127,20 +7161,20 @@ def config_read(auth: TargetAuth, platform: str, section: str, include_all: bool
                 redaction: str = 'full', include_defaults: bool = False, *,
                 contains: str | None = None, context: int = 0,
                 content_sha256: str | None = None, filter_sha256: str | None = None,
-                approve_baseline: bool = False) -> dict[str, Any]:
+                approve_baseline: bool = False, strict_view=None) -> dict[str, Any]:
     from .configuration import HistoryRedactionChanged
 
     try:
         return _config_read(auth, platform, section, include_all, snapshot_id, offset, limit, redaction,
                             include_defaults, contains=contains, context=context, content_sha256=content_sha256,
-                            filter_sha256=filter_sha256, approve_baseline=approve_baseline)
+                            filter_sha256=filter_sha256, approve_baseline=approve_baseline, strict_view=strict_view)
     except HistoryRedactionChanged:
         raise _pagination_refused(_CONFIG_REDACTION_CHANGED) from None
 
 
 def _config_read(auth, platform, section, include_all=False, snapshot_id='', offset=0, limit=48000,
                  redaction='full', include_defaults=False, *, contains=None, context=0,
-                 content_sha256=None, filter_sha256=None, approve_baseline=False, persist=False):
+                 content_sha256=None, filter_sha256=None, approve_baseline=False, persist=False, strict_view=None):
     from . import configuration
     configuration.require(auth, platform, 'read')
     if type(approve_baseline) is not bool:
@@ -7152,14 +7186,15 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
         if (not snapshot_id or content_sha256 is None or offset != 0 or contains is not None or
                 filter_sha256 is not None or context != 0):
             raise ValueError('baseline approval requires an existing unfiltered snapshot and content_sha256')
+        source_sha256 = strict_view.source_sha256 if strict_view is not None else content_sha256
         response = config_read(auth, platform, section, include_all, snapshot_id, offset, limit,
-                               redaction, include_defaults, content_sha256=content_sha256)
+                               redaction, include_defaults, content_sha256=source_sha256)
         if response.get('ok'):
             stored = 'fortios' if platform == 'fortinet' else platform
             with configuration.capture(auth.configuration_limits, target=configuration.scope(auth, stored)):
                 try:
-                    response.update(configuration.approve_baseline(auth, snapshot_id, section,
-                                                                   content_sha256, platform=stored))
+                    response.update(configuration.approve_baseline(auth, snapshot_id, section, content_sha256,
+                                                                   platform=stored, strict_view=strict_view))
                 except configuration.ConfigurationBaselineError as exc:
                     raise ConfigurationRefusal('config_baseline_unavailable', str(exc)) from None
         return response
@@ -7503,12 +7538,11 @@ _IDENTITY_UNVERIFIABLE = 'configuration identity-unverifiable; output withheld'
 
 
 def _config_firmware_fields(adapter, firmware, *, backup=False):
-    """startup (decision of 2026-11-17): the reply fields of the identity against the adapter's tested identity.
+    """Return firmware fields based on the identity and the adapter's tested builds.
 
     A tested identity adds nothing, so its reply stays as before.  Another model, version or build is no
-    refusal: the reply carries ``firmware_support`` (netops_core.tested, machine-readable) and no warning
-    (decision of 2026-11-28, §54).  backup: the pages of a stored config_backup, compared with the identities
-    the adapter lists for config_backup (EXOS: without the read-only Switch Engine evidence).
+    refusal: the reply carries ``firmware_support`` (netops_core.tested, machine-readable) and no warning. Pages of a stored config_backup use the tested identities for config_backup. The
+    EXOS adapter excludes read-only Switch Engine evidence from that list.
 
     Only the EXOS adapter (config_exos_adapter.firmware_support) accepts the keyword ``backup``; the other
     adapters take the firmware alone, so ``backup=True`` is passed only with the EXOS adapter (_exos_capture).
@@ -7867,6 +7901,7 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
     # Credentials plus the private session handoff, as for EXOS: redaction input only; the snapshot
     # scope stays the target/credential HMAC.
     forbidden = auth.redaction_secrets
+    whole = None
     with configuration.capture(auth.configuration_limits, target=configuration.scope(auth, platform)):
         if snapshot_id:
             cached = configuration.get_full_snapshot(auth, snapshot_id, section, platform=platform,
@@ -7951,6 +7986,7 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
                 hidden = configuration.HiddenRecords()
                 metadata = adapter.assess(metadata, capture.summary())
                 if projecting:
+                    whole = text
                     text, metadata['section_matches'] = config_cisco_projection.select(text, platform, section, forbidden)
                     metadata['configuration_complete'] = False
                     metadata['visibility_limitations'].append('requested-section-only')
@@ -7972,6 +8008,11 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
                 capture.close()
         capture = hidden = cached = None
         try:
+            if whole is not None:
+                # The strict view of a section is selected from the strict view of the whole capture.
+                from . import config_visibility
+                config_visibility.capture_section(auth, identity, platform, section, whole, text, firmware)
+                whole = None
             if persist:
                 return configuration.retain_backup(auth, identity, section, platform=platform)
             view_fields = _filtered_view(
@@ -8207,6 +8248,7 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
         if rc not in (0, None) or _cli_refused("fortiadc", status):
             return identity_failure("device_cli_error", "device_cli_error",
                                     "The identity read was refused; check the account permissions")
+        derived_visibility.record("fortiadc", "system_status", status)
         try:
             found, identity = config_fortiadc.verify_identity(status)
             # Another model or build is triaged with firmware_support "untested" and a warning.
@@ -8254,6 +8296,7 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
             if not transport_miss(step, result):
                 miss(step, "device_cli_error")
             return None
+        derived_visibility.record("fortiadc", None, result.get("untrusted_device_output"), kind=derived_visibility.CONFIG)
         sources[step] = {"call": "config_read", "section": section,
                          "content_sha256": result["content_sha256"], "captured_at": _triage_now()}
         if result.get("next_offset") is not None:
@@ -8311,7 +8354,7 @@ def triage_slb(auth: TargetAuth, virtual_server: str, vdom: str = "root") -> dic
     required = rules.REQUIRED_STEPS
     content_routing = bool(vs) and vs["content_routing"] == "enable"
     if content_routing:
-        # adc statistics ADC-C04: the pool is chosen per request by the content-routing entries; read each entry (at most
+        # the pool is chosen per request by the content-routing entries; read each entry (at most
         # MAX_CONTENT_ROUTES) and name its pool as a configured candidate. With exactly one candidate pool and every
         # entry read, that pool is the pool of every routed request and is evaluated like a static pool.
         chain["pool"]["selection"] = "content_routing"
@@ -9604,8 +9647,10 @@ def triage_port(auth: TargetAuth, interface: str, domain: str = 's0') -> dict[st
         if query not in auth.enabled_queries:
             return tables.parse(auth.ssh_platform, table, query, '', status='permission_denied')
         if table == 'lldp_neighbor':
-            return normalized_query(auth, auth.ssh_platform, query, table, {'interface': interface})
-        return switch_read(auth, table, interface=interface, limit=500, max_bytes=48000)
+            return derived_visibility.record_table(auth.ssh_platform, normalized_query(
+                auth, auth.ssh_platform, query, table, {'interface': interface}), query)
+        return derived_visibility.record_table(
+            auth.ssh_platform, switch_read(auth, table, interface=interface, limit=500, max_bytes=48000))
 
     def read_raw(query, params):
         if query not in auth.enabled_queries:
@@ -9627,7 +9672,8 @@ def _triage_port_eos(auth: TargetAuth, interface: str, domain: str) -> dict[str,
         query = tables.request(auth.ssh_platform, table, interface=interface)[0]
         if query not in auth.enabled_queries:
             return tables.parse(auth.ssh_platform, table, query, '', status='permission_denied')
-        return switch_read(auth, table, interface=interface, limit=500, max_bytes=48000)
+        return derived_visibility.record_table(
+            auth.ssh_platform, switch_read(auth, table, interface=interface, limit=500, max_bytes=48000))
 
     def read_raw(query, params):
         if query not in auth.enabled_queries:

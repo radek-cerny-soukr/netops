@@ -7,7 +7,7 @@ from test_config_block import enrolled
 from netops_helper import config_fortiadc as f
 
 
-# W6: the ENC prefix of FortiADC ciphertext stays visible in front of the masked value.
+# The ENC prefix of FortiADC ciphertext stays visible in front of the masked value.
 CREDENTIAL = r'(?:ENC )?<REDACTED:credential#[0-9]+>'
 
 
@@ -268,7 +268,7 @@ class FortiADCConfiguration(TestCase):
         self.assertEqual(metadata, {'product': 'FortiADC-KVM', 'version': '7.6.7', 'build': '0676'})
         self.assertEqual(f.verify_identity(STATUS.replace('\n', '\r\n'))[0], f.SUPPORTED)
         self.assertEqual(f.firmware_support(f.SUPPORTED)['status'], 'tested')
-        # STARTUP (2026-11-17): another version or build is read and reported as untested, not refused.
+        # Another version or build is read and reported as untested, not refused.
         for status, firmware in ((STATUS.replace('v7.6.7', 'v7.6.6'), ('FortiADC-KVM', '7.6.6', '0676')),
                                  (STATUS.replace('build0676', 'build0677'), ('FortiADC-KVM', '7.6.7', '0677'))):
             self.assertEqual(f.verify_identity(status)[0], firmware)
@@ -350,7 +350,7 @@ class FortiADCServerLoadBalancing(TestCase):
             with self.subTest(field=field):
                 self.assertRegex(output, 'edit HC-HTTP\n(?:    set .*\n)*    set %s %s\n' % (field, CREDENTIAL))
         self.assertRegex(output, '    set additional-string "Authorization: Basic %s"\n' % CREDENTIAL)
-        # W6: a token query parameter is a secret class (url-secret); the request line around it stays.
+        # A token query parameter is a secret class (url-secret); the request line around it stays.
         self.assertRegex(output, '    set send-string "GET /health\\?token=%s"\n' % CREDENTIAL)
         self.assertNotIn('SEND-FIXTURE', output)
         for line in ('set username hc-user-fixture', 'set bindDN "cn=bind-fixture"',
@@ -369,7 +369,7 @@ class FortiADCServerLoadBalancing(TestCase):
         output = run('"Authorization: Bearer HC-TOKEN-FIXTURE"')
         self.assertNotIn('HC-TOKEN-FIXTURE', output)
         self.assertRegex(output, '    set additional-string "Authorization: Bearer %s"\n' % CREDENTIAL)
-        # W6: a value the header rule cannot read as one header is published with the credential values inside
+        # A value the header rule cannot read as one header is published with the credential values inside
         # it masked; text that holds no credential is published as printed.
         for value in ('"X-A: a\\r\\nAuthorization: Basic CRLF-FIXTURE"', '"X-B: b\nAuthorization: Basic NL-FIXTURE"',
                       'Authorization: TWO-FIXTURE'):
@@ -530,7 +530,7 @@ class FortiADCNetworkAndProfiles(TestCase):
                 extra = ('config load-balance profile\n  edit "LB_PROF_R"\n    config client-request-header-insert\n'
                          '      edit 1\n        set string "%s"\n      next\n    end\n  next\nend\n' % value)
                 output = text(capture(live(config() + extra))[0])
-                # W6: not one RFC header, and no credential in it: published as printed.
+                # Not one RFC header, and no credential in it: published as printed.
                 self.assertIn('    set string ' + c._quoted_value(value) + '\n', output)
                 self.assertNotIn('UNVERIFIED', output)
 
@@ -542,7 +542,7 @@ class FortiADCNetworkAndProfiles(TestCase):
         content, _ = capture(live(config() + NETWORK + extra))
         output = text(content)
         self.assertNotIn('CIPHER-ENC-FIXTURE', output)
-        # W6: fields outside their mapped context are published (no secret names).
+        # Fields outside their mapped context are published (no secret names).
         self.assertIn('edit LB_PROF_X\n    set sess-keyword custom\n'
                       '    set backend-ssl-customized-ciphers ECDHE-ECDSA-AES256-GCM-SHA384\n'
                       '    set keyword SRV\n', output)

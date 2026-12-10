@@ -1,0 +1,13 @@
+    edit "qtn.mac_00:00:5e:00:53:01"
+        set uuid 7645a3c0-f420-51f1-368e-00005e005302
+        set type mac
+        set comment "Quarantine MAC"
+        set macaddr "00:00:5e:00:53:01"
+    next
+    edit "qtn.mac_00:00:00:00:00:00"
+        set uuid 7646a87e-f420-51f1-1c7c-00005e005303
+        set type mac
+        set comment "Quarantine dummy MAC to keep the addrgrp"
+        set macaddr "00:00:00:00:00:00"
+    next
+end

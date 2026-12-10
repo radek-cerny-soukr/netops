@@ -1,0 +1,115 @@
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+!
+no aaa root
+!
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+!
+<UNVERIFIED:arista-eos-opaque-line>
+!
+service routing protocols model multi-agent
+!
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+<UNVERIFIED:arista-eos-opaque-line>
+!
+hostname switch-example
+!
+spanning-tree mode mstp
+!
+<UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+vlan 10
+   name D10
+!
+vlan 20
+   name D20
+!
+vlan 304
+   name EXAMPLE-DOWNSTREAM
+!
+aaa authorization exec default local
+<UNVERIFIED:arista-eos-opaque-line>
+!
+interface Port-Channel104
+   description EXAMPLE-MLAG
+   switchport access vlan 304
+!
+interface Ethernet1
+   switchport trunk allowed vlan 10,20
+   switchport mode trunk
+!
+interface Ethernet2
+   switchport trunk allowed vlan 10,20
+   switchport mode trunk
+!
+interface Ethernet3
+   switchport trunk allowed vlan 10,20
+   switchport mode trunk
+!
+interface Ethernet4
+   switchport trunk allowed vlan 10,20
+   switchport mode trunk
+!
+interface Ethernet5
+   switchport trunk allowed vlan 10,20
+   switchport mode trunk
+!
+interface Ethernet6
+!
+interface Ethernet7
+!
+interface Ethernet8
+!
+interface Ethernet9
+!
+interface Ethernet10
+!
+interface Ethernet11
+!
+interface Ethernet12
+!
+interface Ethernet13
+   description example-trunk
+   switchport trunk allowed vlan 20
+   switchport mode trunk
+!
+interface Ethernet14
+   description EXAMPLE-MLAG
+   channel-group 104 mode active
+!
+interface Ethernet15
+   description EXAMPLE-MLAG
+   channel-group 104 mode active
+!
+interface Loopback0
+   ip address 203.0.113.203/32
+!
+interface Management0
+   ip address 192.0.2.53/24
+!
+interface Vlan10
+   ip address 198.51.100.3/24
+!
+interface Vlan20
+   ip address 203.0.113.3/24
+!
+ip routing
+!
+ip route 0.0.0.0/0 192.0.2.1
+!
+router ospf 29
+   router-id 203.0.113.203
+   passive-interface Loopback0
+   network 198.51.100.0/24 area 0.0.0.0
+   network 203.0.113.203/32 area 0.0.0.0
+ <UNVERIFIED:arista-eos-opaque-line>
+!
+end

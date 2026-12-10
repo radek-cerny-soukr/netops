@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Review regressions for the unregistered EXOS consumer ``config_exos`` (verification).
 
-73-N1 (P1): inside a quoted value a backslash escapes the very next real character, also an ordinary
+Inside a quoted value a backslash escapes the very next real character, also an ordinary
 one such as ``b``/``t``/``c``; it must not swallow a later quote.  Otherwise a multi-line quoted payload
 falls apart into apparently separate commands.  Since redaction version 2 every line is returned; the
 quote state still decides what one logical record is, so a secret command after it is masked and the
 record itself comes back unchanged.
 
-73-N2 (P2): ``memory_bytes`` must cover the consumer's own live working memory of one ``feed``
+``memory_bytes`` must cover the consumer's own live working memory of one ``feed``
 (decoded text, line pieces), not only the builder and pending buffers.  One large ``feed`` must be
 processed in small bounded internal slices.
 
@@ -93,7 +93,7 @@ def fragments(value, minimum=4):
 
 
 # ---------------------------------------------------------------------------------------------
-# 73-N1 escaped ordinary character inside a quoted value
+# escaped ordinary character inside a quoted value
 # ---------------------------------------------------------------------------------------------
 
 def test_n1_escaped_ordinary_character_keeps_multiline_quoted_record_whole():
@@ -152,7 +152,7 @@ def test_n1_unclosed_quote_including_escaped_quote_stays_withheld(data):
 
 
 # ---------------------------------------------------------------------------------------------
-# 73-N2 live internal working memory of one large feed
+# live internal working memory of one large feed
 # ---------------------------------------------------------------------------------------------
 
 def small(**values):

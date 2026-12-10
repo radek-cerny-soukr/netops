@@ -1,0 +1,8 @@
+{"arguments": ["[redacted]"], "command": "no boot config", "kind": "command", "line": 12, "path": []}
+{"arguments": ["[redacted]"], "command": "no boot config", "kind": "command", "line": 13, "path": []}
+{"arguments": ["[redacted]"], "command": "no boot config", "kind": "command", "line": 14, "path": []}
+{"arguments": ["[redacted]"], "command": "cli", "kind": "command", "line": 19, "path": []}
+{"arguments": ["[redacted]"], "command": "syslog", "kind": "command", "line": 24, "path": []}
+{"arguments": ["[redacted]"], "command": "no web-server", "kind": "command", "line": 29, "path": []}
+{"arguments": ["[redacted]"], "command": "web-server", "kind": "command", "line": 30, "path": []}
+{"arguments": [], "command": "ip routing", "kind": "command", "line": 35, "path": []}

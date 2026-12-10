@@ -1,4 +1,4 @@
-"""Wireless wlans (R03, R04, R05, RUC-03): WLAN lifecycle, VLAN and service of Ruckus Unleashed through the common Admin
+"""Wireless wlans: WLAN lifecycle, VLAN and service of Ruckus Unleashed through the common Admin
 engine, against the measured listings and CLI answers of the lab R610 (200.15.6.212 build 27, tests/fixtures/ruckus_wireless_wlans).
 """
 from __future__ import annotations

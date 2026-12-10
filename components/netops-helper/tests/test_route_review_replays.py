@@ -1,4 +1,4 @@
-"""A20 B2/B3: connected gateways and active route entries."""
+"""Connected gateways and active route entries."""
 import json
 import pytest
 

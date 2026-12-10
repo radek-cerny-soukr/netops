@@ -76,7 +76,7 @@ class SemanticRedaction(TestCase):
             self.assertNotIn('fixture-private-',output);self.assertIn('<REDACTED:credential#1>',output)
             self.assertEqual(count,1);self.assertFalse(hidden.data)
     def test_unknown_fields_are_published_and_the_summary_stays_value_free(self):
-        # W6: a field outside the policy (a newer firmware) is published; only secret names are masked.
+        # A field outside the policy (a newer firmware) is published; only secret names are masked.
         raw='config system global\n'+''.join(' set new-field-'+str(n)+' fixture-unknown-value-'+str(n)+'\n' for n in range(40))+'end\n'
         output,hidden,count,summary=render(raw,policy())
         for n in range(40):self.assertIn('set new-field-'+str(n)+' fixture-unknown-value-'+str(n),output)
@@ -104,7 +104,7 @@ class SemanticRedaction(TestCase):
             kwargs['stdout_consumer'](raw.encode());return 0,''
         with mock.patch.object(config_fortios,'policy_for',return_value=selected),mock.patch.object(engine,'read_from_device',side_effect=wire):
             result=engine.config_read(auth,'fortios','all',True,redaction='full')
-        # W6: the community is masked, the unlisted field is published (no unverified fields any more).
+        # The community is masked, the unlisted field is published (no unverified fields any more).
         self.assertNotIn('set name monitoring',result['untrusted_device_output']);self.assertEqual(result['unverified_count'],0)
         self.assertIn('set new-field fixture-unclassified',result['untrusted_device_output'])
         self.assertNotIn('schema-fields-unverified',result['visibility_limitations']);self.assertFalse(result['configuration_complete'])
@@ -119,7 +119,7 @@ class SemanticRedaction(TestCase):
         selected=c.FullConfigPolicy('fortios',public_fields=frozenset(((path,'start'),)),
                     public_edit_sections=frozenset((path,)),unverified_fields=frozenset(((path,'script'),)))
         raw='config system auto-script\n edit inspect-status\n set start manual\n set script "fixture-unknown-operation argument"\nnext\nend\n'
-        # W6: a script the redactor cannot read is published as printed, with secret values inside masked.
+        # A script the redactor cannot read is published as printed, with secret values inside masked.
         output,hidden,count,summary=render(raw,selected,1)
         self.assertIn('edit inspect-status',output);self.assertIn('set start manual',output)
         self.assertIn('set script "fixture-unknown-operation argument"',output)
@@ -145,7 +145,7 @@ class SemanticRedaction(TestCase):
         self.assertIn('set oci-cert ""', output)
         self.assertEqual((len(hidden), count, summary['unverified_count']), (0, 0, 0))
         output, hidden, count, summary = render('config system sdn-connector\nset oci-cert "fixture-payload"\nend\n', selected, 1)
-        # W6: a value of a free format is published as printed (secret values inside it would be masked).
+        # A value of a free format is published as printed (secret values inside it would be masked).
         self.assertIn('set oci-cert fixture-payload', output)
         self.assertEqual(summary['unsupported_format_count'], 0)
 

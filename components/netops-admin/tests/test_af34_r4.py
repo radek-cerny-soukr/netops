@@ -1,4 +1,4 @@
-"""AF3/AF4 regressions through Admin and a simulated FortiOS SSH session."""
+"""FortiOS vault-backed operation regressions through Admin and a simulated FortiOS SSH session."""
 from __future__ import annotations
 
 import json

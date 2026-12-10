@@ -26,6 +26,8 @@ import re
 import pytest
 
 from netops_core import failed_login, pseudonym
+from netops_core.disclosure_strict import assert_idempotent, assert_subset
+from netops_core.disclosure_strict.markers import LOG_BODY
 from netops_helper import engine, login_pseudonyms, server
 from netops_helper.read_policy import READ_QUERIES
 
@@ -164,6 +166,24 @@ def test_only_the_missing_name_gets_a_pseudonym(env, root):  # noqa: F811
     source = capture.read_text(encoding="utf-8")
     output = _bridge_read(env, query)
     _assert_only_missing_changed(env["platform"], source, output, _key(root), missing, visible)
+
+
+def _assert_strict_login_body_hidden(platform, standard, raw_name, alias):
+    result = assert_idempotent(platform, "log", standard)
+    assert_subset(standard, result.text, result, platform=platform)
+    assert alias in standard
+    assert alias not in result.text and raw_name not in result.text
+    for record, strict in zip(standard.splitlines(), result.text.splitlines(), strict=True):
+        if alias in record:
+            assert raw_name not in record
+            assert strict.endswith(LOG_BODY) and record.startswith(strict.removesuffix(LOG_BODY))
+
+
+@pytest.mark.parametrize("env,platform", [("extreme_exos", "exos"), ("juniper_junos_els", "juniper_junos_els")],
+                         indirect=["env"])
+def test_strict_log_hides_failed_login_bodies_after_ssh_read(env, platform, root):  # noqa: F811
+    query, _, _, missing, _ = CASES[env["platform"]]
+    _assert_strict_login_body_hidden(platform, _bridge_read(env, query), missing, _key(root).user(missing))
 
 
 @pytest.mark.parametrize("env", ["cisco_xe"], indirect=True)
@@ -370,6 +390,7 @@ def test_fortios_event_log_pseudonymizes_only_the_invalid_name(tmp_path, monkeyp
     assert key.user(MISSING) in output and MISSING not in output
     # passwd_invalid says netops-test-ro exists; user01 is in no failed-login line.
     assert 'user="netops-test-ro"' in output and "user01" in output
+    _assert_strict_login_body_hidden("fortios", output, MISSING, key.user(MISSING))
 
 
 # --- the description of the tools ------------------------------------------------------------------------------

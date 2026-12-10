@@ -16,7 +16,7 @@ from test_junos_junos_port_maintenance import NAME, PORT, cycle_request, make_ru
 from test_port_guard import enforcing, recorded, refused
 
 OOB = ("192.0.2.56", "192.0.2.1")  # the measured session: fxp0 address -> the QEMU host of the lab
-IN_BAND = ("198.51.100.6", "198.51.100.80")  # an SSH peer in the VLAN of irb.10 (D10)
+IN_BAND = ("198.51.100.6", "198.51.100.80")  # an SSH peer in the VLAN of irb.10
 PEER_MAC = "00:00:5e:00:53:80"
 GATEWAY_MAC = "00:00:5e:00:53:81"
 
